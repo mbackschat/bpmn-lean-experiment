@@ -1,6 +1,7 @@
 module
 
 public import Besieging
+public import Family
 public import Swaps
 public import Moves
 public import Meeting
@@ -121,6 +122,8 @@ import all Stilled
 import all Removing
 import all Withdrawing
 import all Besieging
+import all Family
+import all Leaving
 
 /-!
 # Spike (K5b, fifteenth pilot): an interrupting boundary, as three kinds of the class
@@ -184,9 +187,6 @@ theorem Walled.keeps (walled : Walled ctx s x r o (.signal key signal) hung) (re
         rw [← formed'.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, record⟩), formed'.distinct.occurrencesKeyed _ _ record, at_]
         exact List.suffix_rfl
   · exact (moved.marks x).elim id fun same => same.1.trans walled.unmarked
-
-theorem Always.runless (always : Always ctx s) (asked : K5bDue.Asked ctx.program) : s.slots.compensation.runMap = ∅ :=
-  Std.ExtTreeMap.ext_getElem? fun k => by rw [Kernel.Proofs.Concurrency.Absence.no_run (always.whole.mixed.absent.2 asked.plain) k]; simp
 
 theorem Always.untokened (always : Always ctx s) (waits : s.queuedSignals[v]? = some signal) : s.queuedTokens[v]? = none := by
   cases found : s.queuedTokens[v]? with
@@ -412,9 +412,125 @@ theorem Walled.cancel_acts (walled : Walled ctx s x r o (.signal v (.cancel o.id
       obtain rfl := walled.fort.leaf y e ((cancel_shrinks wired known ran).scopes y e found) above
       rw [gone] at found; cases found
 
+/-- **A boundary that waits to complete.** -/
+structure Passing_ (ctx : Ctx) (s : State) (v : UnitKey) (b : Occurrence) (flows : List FlowId) (type_ : String) : Prop where
+  passer : Passer ctx b type_
+  held : Held_ s b (.signal v (passes b flows)) (fun _ => False) (fun _ => False) fun _ => False
+
+theorem home_stands (always : Always ctx s) (held : Held_ s o one owns waits hung) : o.id.scope = o.scope ∧ o.scope ∈ s.scopeMap := by
+  have formed := always.rest.formed
+  exact ⟨formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, held.record⟩), scopeMap_of_ids formed.distinct (formed.owned.occurrenceScopes _ (mem_occurrenceList.mpr ⟨_, held.record⟩))⟩
+
+/-- What nothing rests on but its own signal owns nothing. -/
+theorem Held_.unowning (held : Held_ s o (.signal key signal) (fun _ => False) waits hung) (always : Always ctx s) (y : ScopeOccurrenceId) (e : ScopeOccurrence) (found : s.scopeMap[y]? = some e) : e.occurrence ≠ some o.id := fun owned =>
+  (held.sole (.room y e) ⟨found, unrooted always.rest.formed found owned⟩ (.inl owned)).elim (fun same => nomatch same) id
+
+theorem Passing_.known {flows : List FlowId} {type_ : String} (passing : Passing_ ctx s v b flows type_) (always : Always ctx s) (unrun : s.transitions.contains v = false) (unseeded : v ≠ .ofRoot .seed) : (Kind.pass b flows type_).Known ctx v s := by
+  have formed := always.rest.formed
+  refine ⟨unseeded, passing.passer, ⟨⟨always.rest, passing.held.there, unrun⟩, passing.held.record, fun item inside => ?_, ?_, passing.held.unlooped⟩, (home_stands always passing.held).2, passing.held.unheld, always.untokened passing.held.there⟩
+  · obtain ⟨key, found⟩ := mem_itemList.mp inside
+    exact ⟨fun at_ => passing.held.waits key item found (formed.distinct.items _ _ found ▸ at_), fun at_ => passing.held.hung key item found at_⟩
+  · refine Std.ExtTreeMap.ext_getElem? fun y => ?_
+    cases at_ : (s.owners.getD b.id ∅)[y]? with
+    | none => simp
+    | some _ =>
+      obtain ⟨e, found, owned⟩ := (region_iff formed).mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (show ((s.owners.getD b.id ∅)[y]?).isSome = true by rw [at_]; rfl))
+      exact (passing.held.unowning always y e found owned).elim
+
+theorem Passing_.keeps {flows : List FlowId} {type_ : String} (passing : Passing_ ctx s key b flows type_) (always : Always ctx s) (moved : Stepped Loose Cls spent mine v σ s t) (unspent : ¬ spent (.signal key (passes b flows))) : Passing_ ctx t key b flows type_ :=
+  ⟨passing.passer, passing.held.keeps always moved unspent (passing.held.guarded (fun _ _ => Thing.noConfusion) moved unspent (by rw [(home_stands always passing.held).1]; exact (home_stands always passing.held).2) (.inl rfl) fun _ _ _ _ no => no.elim) fun _ no => no.elim⟩
+
+/-- **The boundary's own completion.** -/
+theorem Passing_.acts {flows : List FlowId} {type_ : String} (passing : Passing_ ctx s v b flows type_) (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (good : Good ctx Cls s) (unrun : s.transitions.contains v = false) (unseeded : v ≠ .ofRoot .seed)
+    (onward : Lands Cls v (Feature.Flow.queued ctx false flows)) : Acts ctx Loose Cls v (.signal v (passes b flows) (batchOf v)) s := by
+  have always := good.always
+  have known := passing.known always unrun unseeded
+  have bare : ∀ {x}, x ∉ s.owners.getD b.id ∅ := fun {x} inside => by rw [known.start.unowning] at inside; exact Std.ExtTreeMap.not_mem_empty inside
+  have only : ∀ {h}, Onto s (.signal v (passes b flows)) h → h = b.id := fun onto => by
+    rcases onto with same | ⟨_, _, _, _, same, _⟩
+    · exact (Option.some.inj same).symm
+    · cases same
+  refine Ender.unit (k := .pass b flows type_) wired asked good known rfl ⟨(home_stands always passing.held).1.symm, rfl, passing.held, .inl rfl, fun _ no => no.elim, fun y e there owned => (passing.held.unowning always y e there.1 owned).elim, fun h _ _ onto _ _ => only onto,
+    fun key item found hangs => (passing.held.hung key item found hangs).elim⟩ (fun o' writes _ => closer_idles) fun t ran => ?_
+  have on_ := passed_on wired known ran
+  refine ⟨pass_shrinks wired known ran, fun i token found => ?_, fun i one found => ?_, fun y e found ⟨z, ⟨_, same, inside⟩, above⟩ => ?_⟩
+  · rcases on_.back _ _ found with was | ⟨j, flow, inside, is_, _⟩
+    · rw [tokenless always unseeded unrun i] at was; cases was
+    · obtain rfl : i = j := by rename_i same; exact (UnitKey.tokenUnit_inj.mp same).2
+      exact is_ ▸ onward _ _ _ i flow inside
+  · have := (K5bLanes.erased_back (on_.signals ▸ found)).2; rw [signalless always unseeded unrun i] at this; cases this
+  · cases same; exact (bare inside).elim
+
+/-- **An interrupting firing that waits**: `o` hosts it and owns `x`, `b` is the boundary's reservation. The last six are the model's. -/
+structure FiringAt (ctx : Ctx) (s : State) (v : UnitKey) (item : OpenItem) (fired : Fired) (o : Occurrence) (x : ScopeOccurrenceId) (r : ScopeOccurrence) (b : Occurrence) (flows : List FlowId) (type_ : String) : Prop where
+  walled : Walled ctx s x r o (.signal v (.fire item.id fired)) (· = item.id)
+  held : Held_ s b (.signal v (.fire item.id fired)) (fun _ => False) (· = item.id) fun _ => False
+  opened : s.openItems[item.id]? = some item
+  named : b.id = item.id.occurrence
+  firing : K5bFired.Firing ctx v item fired o.id
+  addressed : Addressed UsedAt ctx.program item
+  used : UsedAt ctx.program item o.id.element
+  passer : Passer ctx b type_
+  leads : ∃ owner boundary, ctx.program.boundary? item.element = some (owner, boundary) ∧ boundary.outgoing = flows
+
+namespace FiringAt
+
+variable {item : OpenItem} {fired : Fired} {flows : List FlowId} {type_ : String}
+
+theorem rests (at_ : FiringAt ctx s v item fired o x r b flows type_) : Onto s (.signal v (.fire item.id fired)) o.id := .inr ⟨v, item.id, fired, item, rfl, at_.opened, at_.firing.hangs⟩
+
+/-- Neither its host nor its boundary is another step's. -/
+theorem guarded (at_ : FiringAt ctx s key item fired o x r b flows type_) (always : Always ctx s) (moved : Stepped Loose Cls spent mine v σ s t) (unspent : ¬ spent (.signal key (.fire item.id fired))) :
+    ¬ spent (.room x r) ∧ ¬ mine o.id ∧ ¬ mine b.id := by
+  obtain ⟨safe, free⟩ := at_.walled.guarded at_.rests always moved unspent
+  refine ⟨safe, free, at_.held.guarded (fun _ _ => Thing.noConfusion) moved unspent (by rw [(home_stands always at_.held).1]; exact (home_stands always at_.held).2) (.inl (congrArg some at_.named.symm)) fun k item' h found same hangs th there onto takes => ?_⟩
+  subst same
+  cases found.symm.trans at_.opened
+  obtain rfl := Option.some.inj (hangs.symm.trans at_.firing.hangs)
+  exact (at_.walled.host.sole th there onto).elim (fun is_ => unspent (is_ ▸ takes)) fun is_ => safe (is_ ▸ takes)
+
+theorem keeps (at_ : FiringAt ctx s key item fired o x r b flows type_) (always : Always ctx s) (always' : Always ctx t) (moved : Stepped Loose Cls spent mine v σ s t) (unspent : ¬ spent (.signal key (.fire item.id fired))) :
+    FiringAt ctx t key item fired o x r b flows type_ := by
+  obtain ⟨safe, free, own⟩ := at_.guarded always moved unspent
+  have freed : ∀ k, k = item.id → ¬ mine k.occurrence := fun k same => by rw [same, ← at_.named]; exact own
+  refine { at_ with walled := at_.walled.keeps at_.rests always always' moved unspent freed, held := at_.held.keeps always moved unspent own fun _ no => no.elim, opened := moved.kept _ _ at_.opened (freed _ rfl) fun k item' h found hangs taken same => ?_ }
+  obtain rfl := at_.held.waits k item' found (same.trans at_.named.symm)
+  cases found.symm.trans at_.opened
+  obtain rfl := Option.some.inj (hangs.symm.trans at_.firing.hangs)
+  exact free taken
+
+theorem level (at_ : FiringAt ctx s v item fired o x r b flows type_) (always : Always ctx s) : item.id.occurrence.scope = o.id.scope := by
+  have formed := always.rest.formed
+  rw [← at_.named, (home_stands always at_.held).1]
+  exact hung_scope formed ⟨at_.opened, at_.firing.hangs⟩ (at_.named ▸ at_.held.record)
+
+theorem known (at_ : FiringAt ctx s v item fired o x r b flows type_) (always : Always ctx s) (asked : K5bDue.Asked ctx.program) (unrun : s.transitions.contains v = false) : (Kind.fire item fired o.id).Known ctx v s := by
+  have formed := always.rest.formed
+  obtain ⟨home, stands⟩ := home_stands always at_.walled.host
+  refine ⟨at_.firing, ⟨⟨always.rest, at_.held.there, unrun⟩, at_.opened, alike_self formed (always.runless asked), ?_⟩, ⟨⟨o, at_.walled.host.record⟩, home ▸ stands, fun other hung => ?_, fun other found at_' => (at_.walled.host.waits _ _ found at_').elim⟩, fun y inside e found => ?_, always.untokened at_.held.there⟩
+  · unfold Unlooped; rw [← at_.named]; exact at_.held.unlooped
+  · have same := at_.walled.host.hung _ _ hung.1 hung.2
+    have found := hung.1
+    rw [same] at found
+    cases found.symm.trans at_.opened
+    exact .inl ⟨⟨⟨b, at_.named ▸ at_.held.record⟩, at_.addressed, fun key other found' same' => at_.held.waits key other found' (same'.trans at_.named.symm), fun key other found' hangs => (at_.held.hung key other found' (hangs.trans (congrArg some at_.named.symm))).elim,
+      fun y e found' owned => at_.held.unowning always y e found' (owned.trans (congrArg some at_.named.symm))⟩, at_.used⟩
+  · obtain rfl := (at_.walled.region (fun _ _ => Thing.noConfusion) always).mp inside
+    cases found.symm.trans at_.walled.fort.stands.1; exact at_.walled.interior
+
+theorem heir (at_ : FiringAt ctx s v item fired o x r b flows type_) (always : Always ctx s) : K5bGeneral.Heir ctx item o.id (.cancel o.id x o) o b flows type_ s :=
+  ⟨at_.walled.host.record, rfl, .inl ⟨x, rfl, at_.walled.owner (fun _ _ => Thing.noConfusion) always⟩, at_.walled.host.unheld, at_.held.record, at_.named, at_.passer, at_.leads⟩
+
+end FiringAt
+
 end K5bAlways
 
 #print axioms K5bAlways.Walled.keeps
 #print axioms K5bAlways.Walled.cancels
 #print axioms K5bAlways.Ender.unit
 #print axioms K5bAlways.Walled.cancel_acts
+#print axioms K5bAlways.Passing_.acts
+#print axioms K5bAlways.Passing_.keeps
+#print axioms K5bAlways.FiringAt.keeps
+#print axioms K5bAlways.FiringAt.known
+#print axioms K5bAlways.FiringAt.heir

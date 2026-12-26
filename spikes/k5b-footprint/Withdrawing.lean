@@ -307,6 +307,19 @@ theorem left_steady {item : OpenItem} {host : OccurrenceId} {boundary : Boundary
   simp only [left, signal_eq, interrupted]
   exact ⟨(held _).1.trans one, (held _).2.trans two⟩
 
+/-- A firing's own part leaves the slots of parked arrivals and of what is retained. -/
+theorem left_slots {item : OpenItem} {host : OccurrenceId} {boundary : Boundary} (u : State) : (left item host boundary u).slots.parkedMap = u.slots.parkedMap ∧ (left item host boundary u).slots.compensation = u.slots.compensation := by
+  have folds : ∀ (l : List ScopeOccurrence) (u : State), (l.foldl (fun u e => u.withdrawInside e.id) u).slots = u.slots := fun l => by
+    induction l with
+    | nil => exact fun _ => rfl
+    | cons e rest ih => exact fun u => (ih _).trans (by dsimp only; rw [withdrawInside_eq])
+  have one : ((u.closeItem item.id).withdrawOccurrence host).slots = u.slots := by
+    rw [withdrawOccurrence_def, folds, disarm_def, closeOwnItems_def]; rfl
+  have held : ∀ w : State, (w.withdrawHeldOf host).slots.parkedMap = w.slots.parkedMap ∧ (w.withdrawHeldOf host).slots.compensation = w.slots.compensation := fun w =>
+    withdrawHeldOf_induction (fun t => t.slots.parkedMap = w.slots.parkedMap ∧ t.slots.compensation = w.slots.compensation) (fun t scope same => by rw [withdrawHeld_def, dropHeld_eq]; exact same) w host ⟨rfl, rfl⟩
+  simp only [left, signal_eq, interrupted]
+  exact ⟨(held _).1.trans (congrArg _ one), (held _).2.trans (congrArg _ one)⟩
+
 /-- What a firing leaves queued. -/
 theorem fire_queued (wired : Wired ctx) {item : OpenItem} {fired : Fired} {host : OccurrenceId} (known : (Kind.fire item fired host).Known ctx v s) (ran : act ctx v (.fire item.id fired) s = .ok t) :
     (∃ flows, t.queuedSignals = ((s.queuedSignals.erase v).insert (v.signalUnit 0) (.cancel host)).insert (v.signalUnit 1) (.complete item.id.occurrence (.flows flows) (.values []) .outward) ∧
@@ -322,9 +335,51 @@ theorem fire_queued (wired : Wired ctx) {item : OpenItem} {fired : Fired} {host 
   · rw [ended_marks, (left_steady _).2]; rfl
   · rw [ended_same.2.2.2.2.1]; exact left_begun (taken v s) found begun
 
+/-- What is queued after a firing. -/
+theorem fired_queue {m : TreeMap UnitKey Signal compare} {a b : Signal} {key : UnitKey} {signal : Signal} (found : (((m.erase v).insert (v.signalUnit 0) a).insert (v.signalUnit 1) b)[key]? = some signal) :
+    (key ≠ v ∧ m[key]? = some signal) ∨ key = v.signalUnit 0 ∧ signal = a ∨ key = v.signalUnit 1 ∧ signal = b := by
+  rw [Std.ExtTreeMap.getElem?_insert] at found
+  split at found
+  · rename_i same; exact .inr (.inr ⟨(Std.LawfulEqCmp.eq_of_compare same).symm, (Option.some.inj found).symm⟩)
+  · rw [Std.ExtTreeMap.getElem?_insert] at found
+    split at found
+    · rename_i same; exact .inr (.inl ⟨(Std.LawfulEqCmp.eq_of_compare same).symm, (Option.some.inj found).symm⟩)
+    · exact .inl (K5bLanes.erased_back found)
+
+/-- **A firing only takes away**, but for its two heirs. -/
+theorem fire_shrinks (wired : Wired ctx) {item : OpenItem} {fired : Fired} {host : OccurrenceId} (known : (Kind.fire item fired host).Known ctx v s) (hung : item.id.occurrence.scope = host.scope)
+    (mine : Mine_ ⟨host.scope, some host, false⟩ s item.id.occurrence) (ran : act ctx v (.fire item.id fired) s = .ok t) : Shrinks v ⟨host.scope, some host, false⟩ s t := by
+  obtain ⟨⟨flows, signals, _⟩, marks, _⟩ := fire_queued wired known ran
+  obtain ⟨firing, ready⟩ := known
+  obtain ⟨fewer, _, _, bodies, tokens⟩ := fire_leaves wired firing ready.start ran
+  have start := ready.start
+  have slots : t.slots.parkedMap = s.slots.parkedMap ∧ t.slots.compensation.retained = s.slots.compensation.retained := by
+    obtain ⟨owner, boundary, found, interrupts⟩ := firing.found
+    have works := fire_works (v := v) wired firing.queued firing.site firing.hangs found interrupts firing.evented (taken v s)
+    obtain ⟨made, dispatched, batched, rfl⟩ := act_ended wired firing.unseeded works start.site start.body ran
+    obtain rfl := fire_left wired firing.queued firing.site firing.hangs found interrupts firing.evented start.body dispatched
+    rw [ended_same.2.2.2.2.2.1]
+    exact ⟨(left_slots _).1, congrArg (·.retained) (left_slots (taken v s)).2⟩
+  have queued : ∀ (key : UnitKey) signal, t.queuedSignals[key]? = some signal → (key ≠ v ∧ s.queuedSignals[key]? = some signal) ∨ key = v.signalUnit 0 ∧ signal = .cancel host ∨ key = v.signalUnit 1 ∧ signal = .complete item.id.occurrence (.flows flows) (.values []) .outward :=
+    fun key signal found => fired_queue (signals ▸ found)
+  refine ⟨?_, fun key token found => .inl (tokens ▸ found), fun key signal found => ?_, fewer.records, fun z r found => fewer.scopes ▸ found, fewer.items, fun i flow found => slots.1 ▸ found, fewer.held, fun i run found => bodies ▸ found, fun i r found => slots.2 ▸ found,
+    fun z => .inr (by rw [marks])⟩
+  · cases found : t.queuedSignals[v]? with
+    | none => rfl
+    | some signal =>
+      rcases queued v signal found with ⟨no, _⟩ | ⟨same, _⟩ | ⟨same, _⟩
+      · exact (no rfl).elim
+      · exact (K5bStands.signalUnit_ne v 0 same.symm).elim
+      · exact (K5bStands.signalUnit_ne v 1 same.symm).elim
+  · rcases queued key signal found with ⟨_, was⟩ | ⟨same, rfl⟩ | ⟨same, rfl⟩
+    · exact .inl was
+    · exact .inr ⟨⟨0, same⟩, fun id named => .inl named, fun y at_ => .at (Option.some.inj at_).symm⟩
+    · exact .inr ⟨⟨1, same⟩, fun id named => Option.some.inj named ▸ mine, fun y at_ => .at ((Option.some.inj at_).symm.trans hung)⟩
+
 end K5bAlways
 
 #print axioms K5bAlways.cancel_shrinks
 #print axioms K5bAlways.pass_shrinks
 #print axioms K5bAlways.fire_queued
 #print axioms K5bAlways.cancel_queues
+#print axioms K5bAlways.fire_shrinks
