@@ -314,13 +314,13 @@ theorem _root_.K5bGeneral.Tells.record {id : OccurrenceId} {o : Occurrence} (wri
     | marked _ at_ => cases at_
     | closing _ _ at_ => cases at_
 
-theorem _root_.K5bGeneral.Tells.parked {id : OccurrenceId} {o : Occurrence} (written : F.writes (.parked id)) (stands : s.occurrenceMap[id]? = some o) : Within q s id.scope := by
+theorem _root_.K5bGeneral.Tells.parked {id : OccurrenceId} (written : F.writes (.parked id)) (old : ¬ Of w id.ordinal) : Within q s id.scope := by
   rcases told.spoils formed written (fun h => h) with extra | spoils
   · cases extra with
     | gone _ _ _ gone => cases gone
     | departed _ _ _ _ departed => cases departed with | gone gone => cases gone
   · cases spoils with
-    | own owns => cases owns with | parked own => exact (record_untabled formed untabled stands own).elim
+    | own owns => cases owns with | parked own => exact (old own).elim
     | acted _ at_ => cases at_
     | attached at_ => cases at_
     | taken _ at_ => cases at_
