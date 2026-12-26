@@ -709,11 +709,6 @@ theorem fair {entry entry' : ScopeOccurrence} {w : UnitKey} {o o' : Occurrence} 
   · exact apart_names model model' fun m inside m' inside' same => by rw [outputs_Z model is_ m inside, outputs_Y model' is' m' inside'] at same; revert same; decide
   · exact (alone (key.trans key'.symm)).elim
 
-theorem unoffered (s : State) (key : UnitKey) (signal : Signal) (claim : Cls s (.signal key signal)) : ∀ s' : State, s'.issuing = key → offerFiring at_ s' = false := by
-  rcases claim with ⟨⟨p, i, rfl⟩, _⟩ | departs
-  · exact signalUnit_unoffered
-  · exact departs.1
-
 theorem class_ : Whole_ at_ Loose Cls where
   keeps := keeps
   acts := fun {s e v} good waits keyed unrun unseeded => by
@@ -731,7 +726,7 @@ theorem class_ : Whole_ at_ Loose Cls where
   rooms := fun {s entry} good idle => by
     obtain ⟨w, o, room, _⟩ := good.claims (.room entry.id entry) ((show K5bAlways.Waits s (.idle entry) from idle).there good.always)
     exact ⟨w, o, room⟩
-  fires := fun good ran => fires_good wired asked keeps good (fun _ _ _ arrived => arrived) unoffered (fun _ _ _ departs => .inr departs) ran
+  fires := fun good ran => fires_good wired asked keeps good (fun _ _ _ arrived => arrived) (fun _ _ _ departs => .inr departs) ran
 
 /-! ## Where the closure starts -/
 
@@ -741,6 +736,7 @@ theorem starts : Good at_ Cls first where
     rest := by rw [named]; exact rested
     tokenKeys := fun key token found => ⟨.ofRoot .input, 0, (token_only key token found).1⟩
     signalKeys := fun key signal found => (no_signals key signal found).elim
+    unoffered := fun key signal found => (no_signals key signal found).elim
     marks := fun z => .inl (by rw [empty_of (m := first.interrupted) (by decide +kernel)]; simp) }
   claims := fun th there => by
     cases th with

@@ -130,6 +130,8 @@ structure Always (ctx : Ctx) (s : State) : Prop where
   rest : Rested ctx.program s
   tokenKeys : ∀ (key : UnitKey) token, s.queuedTokens[key]? = some token → ∃ (p : UnitKey) (i : Nat), key = p.tokenUnit i
   signalKeys : ∀ (key : UnitKey) signal, s.queuedSignals[key]? = some signal → (∀ (p : UnitKey) (i : Nat), key ≠ p.tokenUnit i) ∧ ∀ y : ScopeOccurrenceId, UnitKey.idleUnit? y ≠ some key
+  /-- No queued signal waits under an offer, the key a join's firing runs under. -/
+  unoffered : ∀ (key : UnitKey) signal, s.queuedSignals[key]? = some signal → ∀ s' : State, s'.issuing = key → offerFiring ctx s' = false
   /-- A mark that an interruption leaves is of a scope occurrence that stands. -/
   marks : ∀ z : ScopeOccurrenceId, s.interrupted[z]? = none ∨ ∃ entry, s.scopeMap[z]? = some entry
 
@@ -340,6 +342,10 @@ theorem Always.next {v : UnitKey} {σ : ScopeOccurrenceId} (always : Always ctx 
     rcases moved.signals key signal found with was | ⟨⟨i, rfl⟩, _⟩
     · exact always.signalKeys key signal was
     · exact ⟨fun p j same => K5bLanes.unlike same.symm, fun y same => (K5bLanes.idleUnit_other (ctx := ctx) same).2.2.1 v i rfl⟩
+  unoffered key signal found := by
+    rcases moved.signals key signal found with was | ⟨⟨i, rfl⟩, _⟩
+    · exact always.unoffered key signal was
+    · exact K5bLanes.signalUnit_unoffered
   marks z := by
     rcases moved.marks z with none_ | ⟨same, open_⟩
     · exact .inl none_

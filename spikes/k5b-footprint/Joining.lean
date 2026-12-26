@@ -654,7 +654,7 @@ theorem fired_moved (formed : WellFormed ctx.program t) (invariant : ctx.program
 
 /-- **A round's join is a step the class keeps**: what a class needs to hold a join is this. -/
 theorem fires_good (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (keeps : Keeps ctx Loose Cls) (good : Good ctx Cls s) (arrived : ∀ s id flow, Cls s (.arrival id flow) → Arrived_ (Meets ctx goes) s (.arrival id flow))
-    (unoffered : ∀ s key signal, Cls s (.signal key signal) → ∀ s' : State, s'.issuing = key → offerFiring ctx s' = false) (births : ∀ s key signal, Departing ctx goes s (.signal key signal) → Cls s (.signal key signal)) {slot : SlotKey} {p : UnitKey × State}
+    (births : ∀ s key signal, Departing ctx goes s (.signal key signal) → Cls s (.signal key signal)) {slot : SlotKey} {p : UnitKey × State}
     (ran : fireJoin Registry.hooks ctx slot s = .ok p) : Good ctx Cls { p.2 with reporting := [] } := by
   have invariant := wired.stage.invariant
   have always := good.always
@@ -668,7 +668,7 @@ theorem fires_good (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (keeps
     obtain ⟨q, i, same⟩ := always.tokenKeys _ _ found
     exact ((offer_other invariant s keyed).1 q i same).elim
   have moved := fired_moved (Loose := Loose) (Cls := Cls) whole.mixed.placed.1 invariant always fired arrivals (fun key signal there same => by
-    have := unoffered _ _ _ (good.claims (.signal key signal) there) { s with issuing := key } rfl
+    have := always.unoffered _ _ there { s with issuing := key } rfl
     rw [offer_offers invariant keyed (show ({ s with issuing := key } : State).issuing = p.1 from same)] at this; cases this) (births _)
   exact good.moved keeps whole ⟨whole.mixed.placed.1, fired.joined.compact, fired.joined.quiet, fired.joined.running⟩ moved
 

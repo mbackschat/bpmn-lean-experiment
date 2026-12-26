@@ -33,7 +33,7 @@ The twelfth pilot's modules (the chain over a general record, widened by a paral
 
 | Module | What it holds |
 |---|---|
-| Always | the general record, five facts of every admitted stage-one state; the claims on what waits; what a unit says of its own step (`Moved`); that both last |
+| Always | the general record, six facts of every admitted stage-one state; the claims on what waits; what a unit says of its own step (`Moved`); that both last |
 | Shifting | what passing a token, entering a Sub-Process and completing one say of their steps |
 | Acting | what a unit kind owes (`Acts`, `Class`) and the exchange of any two units of a class |
 | Freely | the agreement of all orders for any class (`agrees_class`), with several signals caused by one unit |
