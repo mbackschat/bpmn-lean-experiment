@@ -3,8 +3,9 @@
  * turns the draft into one `Transition` of the closure, keyed by the unit that ran it, and `orderJournal` commits a
  * settled closure: its transitions and intents in run order, read from the run log (`runPosition`), every family keyed by
  * a unit key emptied, so no unit key outlives its closure (DC4), and every identity the closure issued renamed to its
- * committed ordinal (`compact`, DC12). `step.ts#conclude` applies the first before it tells the features what the
- * micro-step removed and wrote, since only `step.ts` calls those hooks (guard 17). The renaming itself writes the state,
+ * committed ordinal (`compact`, DC12). `step.ts#conclude` applies the first once it has told the features what the
+ * micro-step removed and wrote, since what they add to the draft (a dropped firing) is this micro-step's; only `step.ts`
+ * calls those hooks (guard 17). The renaming itself writes the state,
  * so it is `state/rename.ts`'s, which takes the continuation renaming from here: `continuationRekey` is `step.ts`'s
  * match on `Continuation`.
  */

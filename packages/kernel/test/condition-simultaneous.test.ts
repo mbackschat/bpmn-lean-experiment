@@ -198,6 +198,18 @@ const nested = (innerInterrupts: boolean, over: Json = {}): Program => admitted(
   flow("bo", "BO", "HO"), flow("ho", "HO", "EHO"), flow("rs", "RS", "T2"), flow("t2", "T2", "RE"), flow("bi", "BI", "HI"), flow("hi", "HI", "EHI")),
   ["amount"], over);
 
+test("a dropped firing is journalled in the transition whose write made it true", () => {
+  const cases: [string, Outcome][] = [
+    ["Event Sub-Process starts", run(handlers(false), [begin(), complete("T", amount(2000), ranked("HS2", "HS1"))])],
+    ["nested boundaries", run(nested(true), [begin(), complete("W", amount(2000), ranked("BI", "BO"))])],
+  ];
+  for (const [name, result] of cases) {
+    assert.ok(result.ok, JSON.stringify(result));
+    const holding = result.value.journal.filter((transition) => (transition.dropped ?? []).length > 0);
+    assert.deepEqual(holding.map((transition) => (transition.writes ?? []).map((fact) => fact.name)), [["amount"]], name);
+  }
+});
+
 test("an outer boundary and an inner one inside its host true at one write fire in the ranked order, outer first", () => {
   for (const inner of [true, false]) {
     assert.deepEqual(run(nested(inner), [begin(), complete("W", amount(2000))]), refused("conditions-simultaneous"), "unranked");

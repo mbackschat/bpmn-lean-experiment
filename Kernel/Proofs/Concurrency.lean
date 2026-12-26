@@ -569,7 +569,7 @@ theorem fire_pending {waits : Work → Bool} {hooks : Hooks} (obligations : Wait
       | idle => simp [ClosureUnit.names] at named
       | round => simp [ClosureUnit.names] at named
       | finish => simp [ClosureUnit.names] at named
-    refine ⟨⟨fun k o queued waiting => ?_, (runEnabled_quiet obligations ran :)⟩,
+    refine ⟨⟨fun k o queued waiting => ?_, (runEnabled_quiet ran :)⟩,
       fun k o queued waiting other => (carried k o queued waiting (by simpa using other)).2.2.1⟩
     by_cases before : CompletionAt s k o ∧ WaitingTask waits ctx.program s o ∧ k ≠ key
     · obtain ⟨draining, _, holds, shape⟩ := carried k o before.1 before.2.1 before.2.2
@@ -577,7 +577,7 @@ theorem fire_pending {waits : Work → Bool} {hooks : Hooks} (obligations : Wait
     · exact establishes k o queued waiting before
   · have quietAfter : Quiet after := fireRound_keeps (P := Quiet) (fun _ _ _ _ _ _ fired => by
       cases Laws.Step.fireJoin_ok fired with
-      | intro _ _ stepped => exact (microStep_quiet obligations stepped :)) quiet ran
+      | intro _ _ stepped => exact (microStep_quiet stepped :)) quiet ran
     refine ⟨⟨fun k o queued waiting => ?_, quietAfter⟩, fun k o queued => absurd queued (none_ empty k o)⟩
     cases keys with
     | nil =>
@@ -586,7 +586,7 @@ theorem fire_pending {waits : Work → Bool} {hooks : Hooks} (obligations : Wait
     | cons key rest => exact establishes key (.head _) k o queued waiting fun held => none_ empty k o held.1
   · subst ended
     exact ⟨⟨fun k o queued waiting => establishes _ (.head _) k o queued waiting fun held => none_ empty k o held.1,
-      (microStep_quiet obligations stepped :)⟩, fun k o queued => absurd queued (none_ empty k o)⟩
+      (microStep_quiet stepped :)⟩, fun k o queued => absurd queued (none_ empty k o)⟩
 
 /-- **The clause's carrier**: at every state the closure relation reaches from `start`, every waiting Task whose
 completion is queued holds its item, the completion in `Shape` while the batch drains, and the state is quiet. -/
@@ -629,15 +629,15 @@ theorem noWithdrawal {waits : Work → Bool} {hooks : Hooks} (obligations : Wait
     waiting other
 
 /-- Where an attempted input's closure begins is quiet: it is a micro-step's result. -/
-theorem opensAttempt_quiet {hooks : Hooks} (obligations : WaitingHooks hooks) {program : Program} {input : Input}
+theorem opensAttempt_quiet {hooks : Hooks} {program : Program} {input : Input}
     {start : State} (opens : OpensAttempt hooks program input start) : Quiet start := by
   rcases opens with ⟨_, _, _, rest⟩ | ⟨_, _, _, rest⟩
   · obtain ⟨_, _, _, rest⟩ := rest
     obtain ⟨_, _, stepped⟩ := rest
-    exact microStep_quiet obligations stepped
+    exact microStep_quiet stepped
   · obtain ⟨_, _, _, rest⟩ := rest
     obtain ⟨_, _, stepped⟩ := rest
-    exact microStep_quiet obligations stepped
+    exact microStep_quiet stepped
 
 end Waiting
 

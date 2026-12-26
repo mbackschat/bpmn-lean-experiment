@@ -10,10 +10,10 @@ How a micro-step's effects become the input's journal: `journalDraft` turns the 
 closure, keyed by the unit that ran it, and `orderJournal` commits a settled closure: its transitions and intents in run
 order, read from the run log (`RunLog.runPosition`), every family keyed by a unit key emptied, so no unit key outlives
 its closure (DC4), and every identity the closure issued renamed to its committed ordinal (`compact`, DC12).
-`Kernel.Step.conclude` applies the first before it tells the features what the micro-step removed and wrote, since only
-`Kernel.Step` calls those hooks (guard 17). The renaming itself writes the state, so it is `Kernel.State.Rename`'s, which
-takes the continuation renaming from here: `Continuation.rekey` is `Kernel.Step`'s match on `Continuation`; nothing
-else here matches a guarded type.
+`Kernel.Step.conclude` applies the first once it has told the features what the micro-step removed and wrote, since what
+they add to the draft (a dropped firing) is this micro-step's; only `Kernel.Step` calls those hooks (guard 17). The
+renaming itself writes the state, so it is `Kernel.State.Rename`'s, which takes the continuation renaming from here:
+`Continuation.rekey` is `Kernel.Step`'s match on `Continuation`; nothing else here matches a guarded type.
 -/
 
 public section

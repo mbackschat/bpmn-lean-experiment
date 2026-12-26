@@ -835,11 +835,8 @@ theorem step_nested (contract : Laws.Step.HookContract Registry.hooks Proofs.Ste
     (fun instanceId variables businessKey => ⟨initial_wellFormed program instanceId variables businessKey,
       Laws.State.initial_nests (program := program) instanceId variables businessKey⟩) held ran
 
-/-- The registered hooks' notices note no cancellation and log no write, and a notice of no write changes nothing. -/
+/-- The registered hooks' notice of no write changes nothing. -/
 theorem registered_notices : Laws.Step.NoticesDrained Registry.hooks where
-  written ctx writes state _ ran :=
-    ⟨Cancellation.registered_keeps (·.cancelled = state.draft.cancelled) ctx writes state _ (by simp) ran,
-      Cancellation.registered_writes state.writes ctx writes state _ (by simp) ran⟩
   unwritten ctx state := by rw [Laws.Registry.hooks_written]; exact Laws.Subscriptions.offerWrites_nil ctx state
 
 /-- Flow's gateway hook gives a round its turns (`Laws.Flow.join_turn`, `Laws.Flow.fires_after`). -/
@@ -890,7 +887,7 @@ theorem reaches_ready_in_turn {ctx : Ctx} (ends : Laws.IL.IncomingEnds ctx.progr
     (ran : Concurrency.fireRound Registry.hooks ctx earlier state = .ok (keys, mid)) :
     ∃ found, Step.offerSlot Registry.hooks ctx mid slot = .ok (some found) :=
   have reached := reaches_wellFormed reach holds between
-  registered_ready_in_turn ends reached.1 reached.2 (Concurrency.reaches_drained registered_notices reach drained)
+  registered_ready_in_turn ends reached.1 reached.2 (Concurrency.reaches_drained reach drained)
     ready split ran
 
 /-- **Under the registered hooks, a round fails only as one of its joins does at every state the closure relation
@@ -905,7 +902,7 @@ theorem reaches_round_failed (parks : Laws.Step.ParkedHooks Registry.hooks Proof
   obtain ⟨mid, held, fails⟩ := Concurrency.fire_round_failed registered_turns registered_notices ends
     (inv := fun s => Laws.Step.ParkedInv ctx.program s ∧ Laws.Step.Between s) (fun _ held => held.1)
     (fun _ _ _ _ held fired => registered_fireJoin_keeps parks held fired) (reaches_parked parks reach holds between)
-    (Concurrency.reaches_drained registered_notices reach drained) fired
+    (Concurrency.reaches_drained reach drained) fired
   exact ⟨mid, held.1, fails⟩
 
 /-- Every committed state of a run under the registered hooks is one an input may start from. -/

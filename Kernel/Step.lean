@@ -203,19 +203,19 @@ def absorb (hooks : Hooks) (ctx : Ctx) (before : Nat) (state : State) : Outcome 
     else .ok state
   | _ => .ok state
 
-/-- Turn the draft into the transition of the unit `unit` (`journalDraft`), tell the features what the micro-step
-removed and wrote, queue the releases its writes make (`queueReleases`, behind the Conditional firings they offered), and
-queue the micro-step's batches under `unit` (`State.queueBatch`), a body's finish and a
-compensation run's readiness under their group roots (`groupKey?`), each fresh (`groupsFresh`), and refuse a batch that queues a
-variable change ahead of a raise or a loop instance's completion (`writeAheadOfEnd`). `microStep` refused a unit key the closure already ran before its body, and nothing the body
-or the absorbed completion runs writes a transition, so the journalled key is new (DC4). -/
+/-- Tell the features what the micro-step removed and wrote, turn the draft, with what they add to it (a dropped
+firing), into the transition of the unit `unit` (`journalDraft`), queue the releases its writes make (`queueReleases`,
+behind the Conditional firings they offered), and queue the micro-step's batches under `unit` (`State.queueBatch`), a
+body's finish and a compensation run's readiness under their group roots (`groupKey?`), each fresh (`groupsFresh`), and
+refuse a batch that queues a variable change ahead of a raise or a loop instance's completion (`writeAheadOfEnd`).
+`microStep` refused a unit key the closure already ran before its body, and nothing the body, the absorbed completion or
+a feature told here runs writes a transition, so the journalled key is new (DC4). -/
 def conclude (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (cause : Cause) (element : Option ElementId)
     (owner : ScopeOccurrenceId) (state : State) : Outcome := do
   let state ← state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) state
   let state ← processEnd hooks ctx state
-  let journalled := journalDraft unit cause element owner state
-  let offered ← hooks.written ctx (state.writes.drop state.draft.offered) journalled
-  let written := queueReleases ctx state.writes offered
+  let offered ← hooks.written ctx (state.writes.drop state.draft.offered) state
+  let written := queueReleases ctx state.writes (journalDraft unit cause element owner offered)
   let groups ← written.batchSignals.mapM fun signal => groupKey? ctx written (signalWork hooks ctx signal)
   if !groupsFresh written groups then .error (.semanticFailure .invariant "group-key-collision") else
   if writeAheadOfEnd written (written.batchSignals.map (signalWork hooks ctx)) then .error (.semanticFailure .invariant "queued-write-ahead-of-end") else

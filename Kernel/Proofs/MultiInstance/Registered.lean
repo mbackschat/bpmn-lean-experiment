@@ -887,22 +887,26 @@ theorem sided_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Caus
   obtain ⟨folded, written, grouped, rest⟩ := Laws.Step.conclude_ok ran
   obtain ⟨notifying, writing, ⟨groups, queued⟩, made⟩ := rest
   subst made
-  obtain ⟨-, ⟨transitions, -⟩, -⟩ := Laws.Step.notified_keeps
+  have framed := Laws.Step.notified_keeps
     (fun _ _ _ kept ran => (Proofs.Step.registered_framing.contract _).cancelled _ _ _ _ kept ran)
     (fun _ _ _ kept ran => ((Proofs.Step.registered_framing.contract _).processListen _ _ _ _ _ kept ran).1) framed notifying
   have holds := Laws.Step.notified_keeps (P := Sided before.transitions log unit ctx.program)
     (fun _ _ _ kept ran => (sided_contract _ _ _).cancelled _ _ _ _ kept ran)
     (fun _ _ _ kept ran => ((sided_contract _ _ _).processListen _ _ _ _ _ kept ran).1) holds notifying
-  have fresh : folded.transitions.contains unit = false := by rw [transitions]; exact unrun
-  let transition : Transition := folded.draft.transition cause element owner
-  have journalled : Sided (folded.transitions.insert unit transition) log unit ctx.program
-      { folded with transitions := folded.transitions.insert unit transition, offerRounds := folded.offerCounted unit, draft := {}, writes := [] } :=
-    ⟨Proofs.Step.phases.journal _ folded unit transition holds.1 (Laws.State.getElem?_of_contains fresh)
+  have ⟨offered, wrote, released⟩ := writing
+  have holds := (sided_contract _ _ _).written _ _ _ _ holds wrote
+  have fresh : offered.transitions.contains unit = false := by
+    rw [((Proofs.Step.registered_framing.contract _).written _ _ _ _ framed wrote).2.1.1]; exact unrun
+  let transition : Transition := offered.draft.transition cause element owner
+  have journalled : Sided (offered.transitions.insert unit transition) log unit ctx.program
+      { offered with transitions := offered.transitions.insert unit transition, offerRounds := offered.offerCounted unit, draft := {}, writes := [] } :=
+    ⟨Proofs.Step.phases.journal _ offered unit transition holds.1 (Laws.State.getElem?_of_contains fresh)
       (by simp [transition]) (by simp [transition]), holds.2.1.journal transition (Laws.State.getElem?_of_contains fresh) (Laws.State.transition_started ..),
       framedNumbered_unmoved holds.2.2⟩
-  have kept := writing.keeps (P := Sided (folded.transitions.insert unit transition) log unit ctx.program)
-    (fun _ wrote => (sided_contract _ log unit).written _ _ _ _ journalled wrote)
-    fun _ _ kept => (sided_bodyPhases _ log unit).queueRelease _ _ _ kept
+  have kept : Sided (offered.transitions.insert unit transition) log unit ctx.program written := by
+    rw [released, Laws.Step.journalDraft_eq]
+    exact Laws.Step.queueReleases_induction (Sided (offered.transitions.insert unit transition) log unit ctx.program)
+      (fun _ _ kept => (sided_bodyPhases _ log unit).queueRelease _ _ _ kept) _ _ _ journalled
   have recorded : FramedNumbered (RunBelow (log.record unit)) ctx.program written :=
     ⟨⟨kept.2.2.1.1, fun apart => by
       obtain ⟨settled, issuing, frame⟩ := kept.2.1 apart
@@ -912,7 +916,7 @@ theorem sided_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Caus
       exact (kept.2.2.1.2 apart).record frame.running (order apart).bounded fun o oIn other index pending =>
         (activation_logged kept.1 logFrame oIn other index pending).imp_left (·.trans issuing)⟩, kept.2.2.2⟩
   exact ⟨formedAfter, framedNumbered_unmoved (composed_queueBatch unit grouped groups queued
-    (Proofs.Step.registered_framing.journalled journalled.1 writing) ⟨kept.1, recorded⟩).2⟩
+    (Proofs.Step.registered_framing.journalled framed unrun writing) ⟨kept.1, recorded⟩).2⟩
 
 /-- The numbering in run order rides the log-aware walk beside `BeginsKept` under the registered hooks. -/
 theorem composed_ridesLog : RidesLog Registry.hooks Proofs.Step.registeredWrites (fun log => Composed (RunBelow log)) Sided where

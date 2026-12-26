@@ -1853,33 +1853,44 @@ theorem reaches_queued (obligations : ReadiedHooks Registry.hooks Proofs.Step.re
       (pipelinePhases_queued Proofs.Step.pipelinePhases) Proofs.State.stateFacts)
     Proofs.Step.registered_framing (fun _ _ held => held.1) reach holds between
 
+/-- What a conclusion queues its batch from has `Q`: the notices and the write notice keep `inv`, journalling the draft
+they leave turns it into `Q`, and each queued release keeps `Q`. -/
+theorem concluded_keeps {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {inv : Program → State → Prop}
+    {Q : State → Prop} (contract : Laws.Step.HookContract hooks hookWrites inv) {ctx : Ctx} {fresh writes : List WriteEvent}
+    {journal : State → State} {state notified written : State} (holds : inv ctx.program state)
+    (told : Laws.Step.Notified hooks ctx state notified)
+    (offers : Laws.Step.Offers hooks ctx fresh writes journal notified written)
+    (journalled : ∀ t, inv ctx.program t → Q (journal t))
+    (queued : ∀ t occurrence, Q t → Q (t.signal (.release occurrence))) : Q written :=
+  offers.keeps (fun _ wrote => contract.written _ _ _ _ (Laws.Step.notified_keeps
+    (fun _ _ _ kept ran => contract.cancelled _ _ _ _ kept ran)
+    (fun _ _ _ kept ran => (contract.processListen _ _ _ _ _ kept ran).1) holds told) wrote) journalled queued
+
 /-- **A conclusion's readiness roots are fresh** (#196 L2, the readiness half): when the queued readiness work fits and
-the readiness roots are apart at the state a conclusion journalled, under hooks that keep both, every root the
+the readiness roots are apart at the state a conclusion starts from, under hooks that keep both, every root the
 conclusion computes for a readiness work of its batch is queued nowhere and taken by no other signal of the batch
 (`readyRoot_fresh`), so `Step.conclude` fails with `group-key-collision` only over finish roots
 (`Laws.Step.conclude_collision`). -/
 theorem conclude_readyRoot_fresh {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} (readiness : ReadinessHooks hooks hookWrites) (rooted : RootsHooks hooks hookWrites)
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {state notified written : State} {groups : List (Option UnitKey)}
-    (fits : ReadiedInv ctx.program (Step.journalDraft unit cause element owner state))
-    (roots : RootedInv ctx.program (Step.journalDraft unit cause element owner state))
-    (folded : state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state)
-      (Step.journalDraft unit cause element owner state) = .ok notified)
-    (wrote : hooks.written ctx (state.writes.drop state.draft.offered) notified = .ok written)
+    (fits : ReadiedInv ctx.program state) (roots : RootedInv ctx.program state)
+    (told : Laws.Step.Notified hooks ctx state notified)
+    (offers : Laws.Step.Offers hooks ctx (notified.writes.drop notified.draft.offered) notified.writes
+      (Step.journalDraft unit cause element owner) notified written)
     (keyed : written.batchSignals.mapM (fun signal => Step.groupKey? ctx written (Step.signalWork hooks ctx signal)) = .ok groups)
     {index : Nat} {key : UnitKey} (found : groups[index]?.join = some key)
     {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat}
     (queued : written.batchSignals[index]? = some (.compensationReady scope trigger ordinal)) :
     key ∉ written.queuedSignals ∧ ∀ other, groups[other]?.join = some key → other = index :=
-  have keep := fun {inv : Program → State → Prop} (contract : Laws.Step.HookContract hooks hookWrites inv)
-      (holds : inv ctx.program (Step.journalDraft unit cause element owner state)) =>
-    contract.written _ _ _ _ (Laws.Step.foldlM_keeps (fun _ _ _ kept ran => contract.cancelled _ _ _ _ kept ran) _ _ _
-      holds folded) wrote
-  readyRoot_fresh (keep readiness.contract fits).2 (keep rooted.contract roots).2 (Laws.Step.groupsRoots_of keyed) found
-    queued
+  have fitsW : ReadinessFits written := concluded_keeps readiness.contract fits told offers
+    (fun _ held => by rw [Laws.Step.journalDraft_eq]; exact held.2.same) fun _ _ held => held.signal _
+  have rootsW : ReadyRoots written := concluded_keeps rooted.contract roots told offers
+    (fun _ held => by rw [Laws.Step.journalDraft_eq]; exact held.2.same) fun _ _ held => held.signal _
+  readyRoot_fresh fitsW rootsW (Laws.Step.groupsRoots_of keyed) found queued
 
 /-- **A conclusion's group roots are fresh** (#196 L2): under the pairs beside `WellFormed` for the queued readiness
-work, for the readiness roots and for the bodies a batch finishes at the state a conclusion journalled, and hooks that
+work, for the readiness roots and for the bodies a batch finishes at the state a conclusion starts from, and hooks that
 keep all three, a readiness root is fresh (`readyRoot_fresh`), a finish root is queued nowhere (`finishRoot_free`), no
 finish root is a readiness root, and the batch finishes at most one body (`FinishesOnce`), so `Step.groupsFresh` holds
 and `group-key-collision` (`Laws.Step.conclude_collision`) does not fire. -/
@@ -1887,22 +1898,19 @@ theorem conclude_groupsFresh {hooks : Hooks} {hookWrites : Laws.Step.PipelineWri
     (finishing : FinishHooks hooks hookWrites)
     {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {state notified written : State} {groups : List (Option UnitKey)}
-    (fits : ReadiedInv ctx.program (Step.journalDraft unit cause element owner state))
-    (roots : RootedInv ctx.program (Step.journalDraft unit cause element owner state))
-    (once : FinishedInv ctx.program (Step.journalDraft unit cause element owner state))
-    (folded : state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state)
-      (Step.journalDraft unit cause element owner state) = .ok notified)
-    (wrote : hooks.written ctx (state.writes.drop state.draft.offered) notified = .ok written)
+    (fits : ReadiedInv ctx.program state) (roots : RootedInv ctx.program state) (once : FinishedInv ctx.program state)
+    (told : Laws.Step.Notified hooks ctx state notified)
+    (offers : Laws.Step.Offers hooks ctx (notified.writes.drop notified.draft.offered) notified.writes
+      (Step.journalDraft unit cause element owner) notified written)
     (keyed : written.batchSignals.mapM (fun signal => Step.groupKey? ctx written (Step.signalWork hooks ctx signal)) = .ok groups) :
     Step.groupsFresh written groups = true := by
-  have keep := fun {inv : Program → State → Prop} (contract : Laws.Step.HookContract hooks hookWrites inv)
-      (holds : inv ctx.program (Step.journalDraft unit cause element owner state)) =>
-    contract.written _ _ _ _ (Laws.Step.foldlM_keeps (fun _ _ _ kept ran => contract.cancelled _ _ _ _ kept ran) _ _ _
-      holds folded) wrote
-  have fitsW := (keep readiness.contract fits).2
-  have rootsW := (keep rooted.contract roots).2
+  have fitsW : ReadinessFits written := concluded_keeps readiness.contract fits told offers
+    (fun _ held => by rw [Laws.Step.journalDraft_eq]; exact held.2.same) fun _ _ held => held.signal _
+  have rootsW : ReadyRoots written := concluded_keeps rooted.contract roots told offers
+    (fun _ held => by rw [Laws.Step.journalDraft_eq]; exact held.2.same) fun _ _ held => held.signal _
   have groupsW := Laws.Step.groupsRoots_of keyed
-  have onceW := (keep finishing.contract once).2
+  have onceW : FinishesOnce ctx.program written := concluded_keeps finishing.contract once told offers
+    (fun _ held => by rw [Laws.Step.journalDraft_eq]; exact held.2.same) fun _ _ held => held.signal _
   have finishes : ∀ (i j : Nat) (a b : Signal), written.batchSignals[i]? = some a → written.batchSignals[j]? = some b →
       (Step.finishOf? ctx written (Step.signalWork hooks ctx a)).isSome = true →
       (Step.finishOf? ctx written (Step.signalWork hooks ctx b)).isSome = true → i = j :=

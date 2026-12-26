@@ -126,27 +126,25 @@ theorem cancelled_fold {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx :
     obtain ⟨mid, stepped, ran⟩ := bind_ok ran
     exact (ih mid after ran).trans (obligations.cancelled _ _ _ _ stepped)
 
-/-- **A micro-step leaves the draft without cancellations and no running batch**: the conclusion empties the draft, its
-notices note none, and `State.queueBatch` moves the batch. -/
-theorem microStep_quiet {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
+/-- **A micro-step leaves the draft without cancellations and no running batch**: the conclusion empties the draft once
+its notices ran, and `State.queueBatch` moves the batch. -/
+theorem microStep_quiet {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
     {element : Option ElementId} {owner : ScopeOccurrenceId} {body : State → Outcome} {state after : State}
     (ran : microStep hooks ctx unit cause element owner body state = .ok after) : Quiet after := by
   obtain ⟨-, -, steps⟩ := microStep_ok ran
   obtain ⟨next, absorbed, -, steps⟩ := steps
   obtain ⟨-, concluded⟩ := steps
   obtain ⟨notified, written, grouped, rest⟩ := conclude_ok concluded
-  obtain ⟨-, ⟨offered, wrote, rfl⟩, -, made⟩ := rest
+  obtain ⟨-, ⟨offered, -, rfl⟩, -, made⟩ := rest
   subst made
-  refine ⟨?_, by simp [queueBatch_grouped_eq]⟩
-  have kept := (obligations.written _ _ _ _ wrote).1.cancelled
-  simpa [queueBatch_grouped_eq, queueReleases_eq] using kept
+  exact ⟨by simp [queueBatch_grouped_eq, queueReleases_eq, journalDraft_eq], by simp [queueBatch_grouped_eq]⟩
 
 /-- **Every unit `Step.runEnabled` runs leaves a quiet state.** -/
-theorem runEnabled_quiet {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx : Ctx} {enabled : Enabled}
+theorem runEnabled_quiet {hooks : Hooks} {ctx : Ctx} {enabled : Enabled}
     {state after : State} {key : UnitKey} (ran : runEnabled hooks ctx enabled state = .ok (key, after)) : Quiet after :=
   let ⟨_, _, _, rest⟩ := runEnabled_microStep ran
   let ⟨_, _, stepped⟩ := rest
-  microStep_quiet obligations stepped
+  microStep_quiet stepped
 
 /-! ## The schedule: while a completion waits in `Shape`, only a `write` of its batch runs -/
 
@@ -266,9 +264,9 @@ structure WriteLeaves (key : UnitKey) (s after : State) : Prop where
   kept : ∀ k', k' ≠ key → batchOf k' ≠ key → after.queuedSignals[k']? = s.queuedSignals[k']?
 
 /-- **The `write` unit keeps every waiting Task's item** (DC18 (D)): its body only keeps the frame and queues nothing
-to absorb, it noted no cancellation (`Quiet`), and its write notice keeps the frame and queues Conditional firings, and
-the conclusion the releases behind them (`Offers`), which it keys under the unit, since they are neither completions nor
-readinesses (`GroupsRoots`). -/
+to absorb, it noted no cancellation (`Quiet`), its write notice keeps the frame and queues Conditional firings, and
+the conclusion, once it journalled the draft, queues the releases behind them (`Offers`), all keyed under the unit, since
+they are neither completions nor readinesses (`GroupsRoots`). -/
 theorem writeUnit_waits {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx : Ctx} {key batch key' : UnitKey}
     {scope : ScopeOccurrenceId} {writes : List (String × Value)} {writer : Writer} {s after : State} (quiet : Quiet s)
     (ran : runEnabled hooks ctx (.signal key (.write scope writes writer) batch) s = .ok (key', after)) :
@@ -300,8 +298,9 @@ theorem writeUnit_waits {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx 
   obtain ⟨notice, fires, appended, onlyFires⟩ := obligations.written _ _ _ _ wrote
   subst made
   have shape := released.trans (queueReleases_eq _ _ _)
-  have batch : written.batchSignals = fires ++ (releases ctx notified.writes offered).map (.release ·.id) := by
-    rw [shape, appended, heardBatch, batched]; simp [quiet.2]
+  rw [journalDraft_eq] at shape
+  obtain ⟨freed, batch⟩ : ∃ freed : List Occurrence, written.batchSignals = fires ++ freed.map (.release ·.id) :=
+    ⟨_, by rw [shape, appended, heardBatch, batched]; simp [quiet.2]; rfl⟩
   have woken : ∀ signal ∈ written.batchSignals,
       (∃ item fired, signal = .fire item fired) ∨ ∃ occurrence, signal = .release occurrence := by
     intro signal inside

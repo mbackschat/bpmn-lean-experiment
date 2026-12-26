@@ -97,18 +97,20 @@ theorem hold_activated (state : State) (occurrence : Occurrence) :
   rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq]
 
 /-- What a conclusion makes of the writes `writes` from the state `notified`: `Hooks.written` offers `fresh`, the ones no
-stage or raise offered first (`Draft.offered`), then the releases all of them may make are queued behind its firings
-(`Step.queueReleases`). -/
-abbrev Offers (hooks : Hooks) (ctx : Ctx) (fresh writes : List WriteEvent) (notified written : State) : Prop :=
-  ∃ offered, hooks.written ctx fresh notified = .ok offered ∧ written = queueReleases ctx writes offered
+stage or raise offered first (`Draft.offered`), `journal` journals the draft that leaves, what the notice recorded in it
+included, and the releases all of them may make are queued behind its firings (`Step.queueReleases`). -/
+abbrev Offers (hooks : Hooks) (ctx : Ctx) (fresh writes : List WriteEvent) (journal : State → State)
+    (notified written : State) : Prop :=
+  ∃ offered, hooks.written ctx fresh notified = .ok offered ∧ written = queueReleases ctx writes (journal offered)
 
-/-- What a conclusion makes of its writes keeps a property `Hooks.written` and each queued release keep. -/
-theorem Offers.keeps {P : State → Prop} {hooks : Hooks} {ctx : Ctx} {fresh writes : List WriteEvent}
-    {notified written : State} (offers : Offers hooks ctx fresh writes notified written)
-    (offered : ∀ after, hooks.written ctx fresh notified = .ok after → P after)
-    (queued : ∀ t occurrence, P t → P (t.signal (.release occurrence))) : P written := by
+/-- What a conclusion makes of its writes has a property `Q` each queued release keeps, when `Hooks.written` leaves `P`
+and journalling turns `P` into `Q`. -/
+theorem Offers.keeps {P Q : State → Prop} {hooks : Hooks} {ctx : Ctx} {fresh writes : List WriteEvent}
+    {journal : State → State} {notified written : State} (offers : Offers hooks ctx fresh writes journal notified written)
+    (offered : ∀ after, hooks.written ctx fresh notified = .ok after → P after) (journalled : ∀ t, P t → Q (journal t))
+    (queued : ∀ t occurrence, Q t → Q (t.signal (.release occurrence))) : Q written := by
   obtain ⟨_, wrote, rfl⟩ := offers
-  exact queueReleases_induction P queued ctx writes _ (offered _ wrote)
+  exact queueReleases_induction Q queued ctx writes _ (journalled _ (offered _ wrote))
 
 /-- An Activity's lookup names its element by its header and finds no start Event. -/
 theorem activity_named {program : Program} {id : ElementId} {header : Header} {payload : ActivityPayload}

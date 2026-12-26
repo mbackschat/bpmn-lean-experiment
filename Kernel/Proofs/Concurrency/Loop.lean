@@ -70,7 +70,7 @@ theorem fireJoin_failed {hooks : Hooks} {ctx : Ctx} {state : State} {slot : Slot
     · exact .inr ⟨key, gateway, scope, offered, stepped⟩
 
 /-- Every micro-step of the closure relation leaves a drained state, so every state it reaches from one is drained. -/
-theorem reaches_drained {hooks : Hooks} (notices : NoticesDrained hooks) {ctx : Ctx} {d d' : Option UnitKey}
+theorem reaches_drained {hooks : Hooks} {ctx : Ctx} {d d' : Option UnitKey}
     {log log' : RunLog} {state after : State} (reach : Reaches hooks ctx d log state d' log' after)
     (drained : Drained state) : Drained after := by
   have cleared : ∀ s, Drained s → Drained { s with reporting := [] } := fun _ held => ⟨held.1, held.2, held.3, held.4⟩
@@ -79,38 +79,38 @@ theorem reaches_drained {hooks : Hooks} (notices : NoticesDrained hooks) {ctx : 
   | step _ fired _ ih =>
     refine ih (fire_keeps (P := Drained) (fun key s left _ ran => ?_) cleared drained fired)
     cases ran with
-    | signal _ stepped => exact microStep_drained notices stepped
+    | signal _ stepped => exact microStep_drained stepped
     | token _ _ moved =>
       obtain ⟨_, _, _, ⟨_, stepped⟩⟩ := moveToken_microStep moved
-      exact microStep_drained notices stepped
-    | idle _ _ stepped => exact microStep_drained notices stepped
-    | offer _ _ _ stepped => exact microStep_drained notices stepped
-    | finish stepped => exact microStep_drained notices stepped
+      exact microStep_drained stepped
+    | idle _ _ stepped => exact microStep_drained stepped
+    | offer _ _ _ stepped => exact microStep_drained stepped
+    | finish stepped => exact microStep_drained stepped
 
 /-- A closure micro-step leaves a drained state. -/
-theorem closureStep_drained {hooks : Hooks} {ctx : Ctx} (notices : NoticesDrained hooks) {log : RunLog} {unit : UnitKey} {state after : State}
+theorem closureStep_drained {hooks : Hooks} {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state after : State}
     (step : ClosureStep hooks ctx log unit state after) : Drained { after with reporting := [] } := by
   have drained : Drained after := by
     cases step with
-    | signal _ _ stepped => exact microStep_drained notices stepped
+    | signal _ _ stepped => exact microStep_drained stepped
     | token _ _ _ moved =>
       obtain ⟨_, _, _, ⟨_, stepped⟩⟩ := moveToken_microStep moved
-      exact microStep_drained notices stepped
-    | idle _ _ _ _ _ stepped => exact microStep_drained notices stepped
-    | join _ _ _ stepped => exact microStep_drained notices stepped
-    | finish _ _ _ _ _ _ _ stepped => exact microStep_drained notices stepped
+      exact microStep_drained stepped
+    | idle _ _ _ _ _ stepped => exact microStep_drained stepped
+    | join _ _ _ stepped => exact microStep_drained stepped
+    | finish _ _ _ _ _ _ _ stepped => exact microStep_drained stepped
   exact ⟨drained.1, drained.2, drained.3, drained.4⟩
 
 /-- The state an attempted input's closure begins at is drained: the input's own micro-step left it. -/
-theorem opensAttempt_drained {hooks : Hooks} (notices : NoticesDrained hooks) {program : Program} {input : Input}
+theorem opensAttempt_drained {hooks : Hooks} {program : Program} {input : Input}
     {start : State} (opens : OpensAttempt hooks program input start) : Drained start := by
   rcases opens with ⟨_, _, _, rest⟩ | ⟨_, _, _, rest⟩
   · obtain ⟨_, _, _, rest⟩ := rest
     obtain ⟨_, _, stepped⟩ := rest
-    exact microStep_drained notices stepped
+    exact microStep_drained stepped
   · obtain ⟨_, _, _, rest⟩ := rest
     obtain ⟨_, _, stepped⟩ := rest
-    exact microStep_drained notices stepped
+    exact microStep_drained stepped
 
 /-- A round that fires one join alone lists at most one. -/
 theorem roundOf_alone {α β ε : Type} {offer : α → Except ε (Option β)} :
@@ -197,7 +197,7 @@ theorem fireRound_changes (turns : JoinTurns hooks) (notices : NoticesDrained ho
       have join := Laws.Step.fireJoin_ok fired
       have running : s.status = .running := by simpa using ‹¬(!s.status.isRunning) = true›
       have one := fireJoin_changes turns notices invariant ends (formed s holds) drained running join
-      have left_ : Drained left := by cases join with | intro _ _ stepped => exact microStep_drained notices stepped
+      have left_ : Drained left := by cases join with | intro _ _ stepped => exact microStep_drained stepped
       obtain ⟨more, holds', drained'⟩ := fireRound_changes turns notices invariant ends formed kept
         (kept _ _ _ _ holds fired) ⟨left_.1, left_.2, left_.3, left_.4⟩ later
       exact ⟨(one.trans more).mono fun x went => went.elim (fun same => same ▸ .head _) (.tail _), holds', drained'⟩
@@ -327,11 +327,11 @@ theorem enters_ready (turns : JoinTurns hooks) (notices : NoticesDrained hooks) 
     (waiting : RoundReady hooks ctx round state) : inv state' ∧ RoundReady hooks ctx round' state' := by
   induction enters with
   | refl => exact ⟨holds, waiting⟩
-  | pick _ _ stepped _ _ ih => exact ih (kept _ _ _ _ holds stepped) (closureStep_drained notices stepped) .nil
+  | pick _ _ stepped _ _ ih => exact ih (kept _ _ _ _ holds stepped) (closureStep_drained stepped) .nil
   | @join _ _ _ later _ slot s left _ _ running fires fired _ ih =>
     have stepped := closureStep_join running fired
     have after := kept _ _ _ _ holds stepped
-    have drained' := closureStep_drained notices stepped
+    have drained' := closureStep_drained stepped
     refine ih after drained' ?_
     by_cases more : later = []
     · rw [more]; exact .nil
@@ -455,7 +455,7 @@ theorem opensAttempt_unrefused (contract : HookContract hooks hookWrites WellFor
     have same : (inputCtx hooks program before input).program = program := inputCtx_program
     refine settle_unrefused turns notices (by rw [same]; exact ends) (fun invariant log s => ?_)
       (inv := fun s => WellFormed (inputCtx hooks program before input).program s ∧ Between s)
-      (fun _ held => held.1) (fun _ _ _ _ held step => ?_) ?_ (opensAttempt_drained notices opens) ran
+      (fun _ held => held.1) (fun _ _ _ _ held step => ?_) ?_ (opensAttempt_drained opens) ran
     · rw [same] at invariant
       rw [inputCtx_orderInvariant invariant]
       exact settleCtx_orderInvariant invariant

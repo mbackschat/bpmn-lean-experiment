@@ -796,7 +796,7 @@ theorem groupsRoots_of {hooks : Hooks} {ctx : Ctx} {written : State} {groups : L
       exact .inr ⟨_, _, _, queued, run⟩
     all_goals simp [signalWork] at readied
 
-/-- What a conclusion runs before it journals: the cancelled occurrences' end listeners, then, where the micro-step
+/-- What a conclusion runs before it offers its writes: the cancelled occurrences' end listeners, then, where the micro-step
 stopped the instance, its process's end listeners (`Step.processEnd`). -/
 def Notified (hooks : Hooks) (ctx : Ctx) (state folded : State) : Prop :=
   ∃ cancelled, state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) state =
@@ -820,25 +820,21 @@ theorem processEnd_ok {hooks : Hooks} {ctx : Ctx} {state after : State} (ran : p
   · exact .inl (Except.ok.inj ran).symm
   all_goals exact .inr ⟨_, ran⟩
 
-/-- A committed transition journalled the draft under its unit, emptied the draft and the write log,
-told `Hooks.cancelled` of each cancelled occurrence in order and, where it stopped the instance, `Hooks.processListen`
-(`Notified`), then `Hooks.written` of the writes, queued the releases they may make (`Offers`), queued the batches
+/-- A committed transition told `Hooks.cancelled` of each cancelled occurrence in order and, where it stopped the
+instance, `Hooks.processListen` (`Notified`), then `Hooks.written` of the writes, journalled the draft this left under its
+unit, emptied the draft and the write log, queued the releases the writes may make (`Offers`), queued the batches
 under its unit, a body's finish and a compensation run's readiness under their group roots (`grouped`, DC30), and reset the issuer to the seed's (DC12). -/
 theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {state after : State} (ran : conclude hooks ctx unit cause element owner state = .ok after) :
     ∃ (folded written : State) (grouped : Nat → Option UnitKey),
       Notified hooks ctx state folded ∧
-      Offers hooks ctx (folded.writes.drop folded.draft.offered) folded.writes
-        { folded with
-          transitions := folded.transitions.insert unit
-            (folded.draft.transition cause element owner),
-          offerRounds := folded.offerCounted unit, draft := {}, writes := [] } written ∧
+      Offers hooks ctx (folded.writes.drop folded.draft.offered) folded.writes (journalDraft unit cause element owner)
+        folded written ∧
       (GroupsRoots written grouped ∧ GroupsQueued written grouped) ∧
       after = { written.queueBatch unit grouped with issuing := .ofRoot .seed, issueNext := 0 } := by
   unfold conclude at ran
   obtain ⟨cancelled, fold, ran⟩ := bind_ok ran
   obtain ⟨folded, ended, ran⟩ := bind_ok ran
-  rw [journalDraft_eq] at ran
   obtain ⟨offered, wrote, ran⟩ := bind_ok ran
   obtain ⟨groups, keyed, ran⟩ := bind_ok ran
   split at ran
@@ -862,11 +858,11 @@ theorem conclude_collision {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause :
     {owner : ScopeOccurrenceId} {state cancelled notified offered : State} {groups : List (Option UnitKey)}
     (folded : state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) state = .ok cancelled)
     (ended : processEnd hooks ctx cancelled = .ok notified)
-    (wrote : hooks.written ctx (notified.writes.drop notified.draft.offered) (journalDraft unit cause element owner notified)
-      = .ok offered)
-    (keyed : (queueReleases ctx notified.writes offered).batchSignals.mapM
-      (fun signal => groupKey? ctx (queueReleases ctx notified.writes offered) (signalWork hooks ctx signal)) = .ok groups)
-    (stale : groupsFresh (queueReleases ctx notified.writes offered) groups = false) :
+    (wrote : hooks.written ctx (notified.writes.drop notified.draft.offered) notified = .ok offered)
+    (keyed : (queueReleases ctx notified.writes (journalDraft unit cause element owner offered)).batchSignals.mapM
+      (fun signal => groupKey? ctx (queueReleases ctx notified.writes (journalDraft unit cause element owner offered))
+        (signalWork hooks ctx signal)) = .ok groups)
+    (stale : groupsFresh (queueReleases ctx notified.writes (journalDraft unit cause element owner offered)) groups = false) :
     conclude hooks ctx unit cause element owner state = .error (.semanticFailure .invariant "group-key-collision") := by
   simp only [conclude, bind, Except.bind, folded, ended, wrote, keyed, stale, Bool.not_false, ite_true]
 

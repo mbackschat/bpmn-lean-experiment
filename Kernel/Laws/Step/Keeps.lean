@@ -776,30 +776,32 @@ section Walk
 
 variable {base : Program → State → Prop}
 
-/-- The hooks a conclusion runs once it journalled `unit` keep `Framed` from the journalled state. -/
-theorem Framing.written (framing : Framing hooks hookWrites base) {ctx : Ctx} {unit : UnitKey} {transition : Transition}
-    {state written : State}
-    (based : base ctx.program
-      { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] })
-    (writing : Offers hooks ctx (state.writes.drop state.draft.offered) state.writes
-      { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] }
-      written) :
-    Framed base
-      { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] }
-      ctx.program written :=
-  writing.keeps (fun _ wrote => (framing.contract _).written _ _ _ _ ⟨based, ⟨rfl, rfl⟩, .refl _, .refl _, .refl _⟩ wrote)
-    fun _ _ kept => (framing.body _).queueRelease _ _ _ kept
+/-- A conclusion's write notice keeps `Framed` of the state `b` its body started from, so `unit`, which `b` has not run,
+is free to journal, and queueing the releases keeps `Framed` of the state journalling leaves. -/
+theorem Framing.written (framing : Framing hooks hookWrites base) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
+    {element : Option ElementId} {owner : ScopeOccurrenceId} {fresh writes : List WriteEvent} {b notified written : State}
+    (framed : Framed base b ctx.program notified) (unrun : b.transitions.contains unit = false)
+    (writing : Offers hooks ctx fresh writes (journalDraft unit cause element owner) notified written) :
+    ∃ offered, Framed base b ctx.program offered ∧ Framed base
+      { offered with transitions := offered.transitions.insert unit (offered.draft.transition cause element owner), offerRounds := offered.offerCounted unit, draft := {}, writes := [] }
+      ctx.program written := by
+  obtain ⟨offered, wrote, rfl⟩ := writing
+  have kept := (framing.contract b).written _ _ _ _ framed wrote
+  refine ⟨offered, kept, queueReleases_induction (Framed base _ ctx.program)
+    (fun _ _ held => (framing.body _).queueRelease _ _ _ held) _ _ _ ?_⟩
+  rw [journalDraft_eq]
+  exact ⟨framing.phases.journal _ offered unit _ kept.1 (Laws.State.getElem?_of_contains (by rw [kept.2.1.1]; exact unrun))
+    (Laws.State.transition_started ..) (Laws.State.transition_ended ..), ⟨rfl, rfl⟩, .refl _, .refl _, .refl _⟩
 
-/-- The hooks a conclusion runs once it journalled `unit` keep its transition, so `State.queueBatch` then moves the
-batches under a journalled unit (`Laws.State.Journalled`). -/
-theorem Framing.journalled (framing : Framing hooks hookWrites base) {ctx : Ctx} {unit : UnitKey} {transition : Transition}
-    {state written : State}
-    (based : base ctx.program
-      { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] })
-    (writing : Offers hooks ctx (state.writes.drop state.draft.offered) state.writes
-      { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] }
-      written) : Laws.State.Journalled written unit :=
-  .ran (by rw [(framing.written based writing).2.1.1]; exact Std.ExtTreeMap.contains_insert_self)
+/-- What a conclusion queues its batches from holds the transition of its unit, so `State.queueBatch` then moves them
+under a journalled unit (`Laws.State.Journalled`). -/
+theorem Framing.journalled (framing : Framing hooks hookWrites base) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
+    {element : Option ElementId} {owner : ScopeOccurrenceId} {fresh writes : List WriteEvent} {b notified written : State}
+    (framed : Framed base b ctx.program notified) (unrun : b.transitions.contains unit = false)
+    (writing : Offers hooks ctx fresh writes (journalDraft unit cause element owner) notified written) :
+    Laws.State.Journalled written unit := by
+  obtain ⟨_, -, framedWritten⟩ := framing.written framed unrun writing
+  exact .ran (by rw [framedWritten.2.1.1]; exact Std.ExtTreeMap.contains_insert_self)
 
 /-- A micro-step's conclusion from a state that keeps `inv`, and beside `base` the transitions and the issuer of the
 state `b` its body started from, keeps `inv` and leaves the closure `Between` micro-steps: it journals the unit, which
@@ -814,23 +816,22 @@ theorem conclude_carries (contract : HookContract hooks hookWrites inv) (phases 
   obtain ⟨folded, written, grouped, ⟨fold, writing, ⟨groups, grouping⟩, rfl⟩⟩ := conclude_ok ran
   have foldKept := notified_keeps (fun _ _ _ kept ran => contract.cancelled _ _ _ _ kept ran)
     (fun _ _ _ kept ran => (contract.processListen _ _ _ _ _ kept ran).1) holds fold
-  obtain ⟨based, ⟨transitions, issuer⟩, -⟩ := notified_keeps (P := Framed base b ctx.program)
+  have foldFramed := notified_keeps (P := Framed base b ctx.program)
     (fun _ _ _ kept ran => (framing.contract b).cancelled _ _ _ _ kept ran)
     (fun _ _ _ kept ran => ((framing.contract b).processListen _ _ _ _ _ kept ran).1) framed fold
-  have fresh : folded.transitions.contains unit = false := by rw [transitions]; exact unrun
-  let transition : Transition := folded.draft.transition cause element owner
-  have journalled := phases.journal _ folded unit transition foldKept (Laws.State.getElem?_of_contains fresh)
-    (by simp [transition]) (by simp [transition])
-  have journalledBase := framing.phases.journal _ folded unit transition based (Laws.State.getElem?_of_contains fresh)
-    (by simp [transition]) (by simp [transition])
-  have kept := writing.keeps (fun _ wrote => contract.written _ _ _ _ journalled wrote)
+  have kept := writing.keeps (P := fun t => inv ctx.program t ∧ Framed base b ctx.program t) (Q := inv ctx.program)
+    (fun _ wrote => ⟨contract.written _ _ _ _ foldKept wrote, (framing.contract b).written _ _ _ _ foldFramed wrote⟩)
+    (fun t held => by
+      rw [journalDraft_eq]
+      exact phases.journal _ t unit _ held.1 (Laws.State.getElem?_of_contains (by rw [held.2.2.1.1]; exact unrun))
+        (Laws.State.transition_started ..) (Laws.State.transition_ended ..))
     fun _ _ kept => phases.queueRelease _ _ _ kept
-  have framedWritten := framing.written journalledBase writing
+  obtain ⟨offered, ⟨-, ⟨transitions, issuer⟩, -⟩, framedWritten⟩ := framing.written foldFramed unrun writing
   have queued := phases.queueBatch _ _ unit grouped groups grouping
     (.ran (by rw [framedWritten.2.1.1]; exact Std.ExtTreeMap.contains_insert_self)) kept
   obtain ⟨queuedTransitions, queuedIssuing⟩ := framing.queueBatch written unit grouped
-  have recorded : (written.queueBatch unit grouped).transitions = folded.transitions.insert unit transition :=
-    queuedTransitions.trans framedWritten.2.1.1
+  have recorded : (written.queueBatch unit grouped).transitions =
+      offered.transitions.insert unit (offered.draft.transition cause element owner) := queuedTransitions.trans framedWritten.2.1.1
   have issued : (written.queueBatch unit grouped).issuing = unit :=
     queuedIssuing.trans (framedWritten.2.1.2.trans (issuer.trans issuing))
   have seedAbsent : (written.queueBatch unit grouped).transitions.contains (.ofRoot .seed) = false := by
@@ -877,28 +878,23 @@ theorem conclude_grows (framing : Framing hooks hookWrites base) {ctx : Ctx} {un
     after.transitions.size = state.transitions.size + 1 ∧
     ∃ (folded written : State) (grouped : Nat → Option UnitKey),
       Notified hooks ctx mid folded ∧
-      Offers hooks ctx (folded.writes.drop folded.draft.offered) folded.writes
-        { folded with
-          transitions := folded.transitions.insert unit
-            (folded.draft.transition cause element owner),
-          offerRounds := folded.offerCounted unit, draft := {}, writes := [] } written ∧
+      Offers hooks ctx (folded.writes.drop folded.draft.offered) folded.writes (journalDraft unit cause element owner)
+        folded written ∧
       after = { written.queueBatch unit grouped with issuing := .ofRoot .seed, issueNext := 0 } ∧
       Laws.State.QueuedFrom state written ∧
       after.queuedTokens.size = written.queuedTokens.size + written.batchTokens.length ∧
       after.queuedSignals.size = written.queuedSignals.size + written.batchSignals.length ∧
       after.outboxes.size = written.outboxes.size + if written.batchIntents.isEmpty then 0 else 1 := by
   obtain ⟨folded, written, grouped, ⟨fold, writing, ⟨-, ⟨apart, fresh, -⟩⟩, rfl⟩⟩ := conclude_ok concluded
-  obtain ⟨based, ⟨transitions, _⟩, queuedMid, -⟩ := notified_keeps (P := Framed base _ ctx.program)
-    (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran)
-    (fun _ _ _ kept ran => ((framing.contract _).processListen _ _ _ _ _ kept ran).1) framedMid fold
-  have unrunMid : folded.transitions.contains unit = false := by rw [transitions]; exact unrun
-  let transition : Transition := folded.draft.transition cause element owner
-  have journalled := framing.phases.journal _ folded unit transition based (Laws.State.getElem?_of_contains unrunMid)
-    (Laws.State.transition_started ..) (Laws.State.transition_ended ..)
-  have queuedWritten := (framing.written journalled writing).2.2.1
+  obtain ⟨offered, ⟨-, ⟨transitions, _⟩, queuedMid, -⟩, ⟨-, ⟨recorded, -⟩, queuedWritten, -⟩⟩ :=
+    framing.written (notified_keeps
+      (P := Framed base _ ctx.program)
+      (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran)
+      (fun _ _ _ kept ran => ((framing.contract _).processListen _ _ _ _ _ kept ran).1) framedMid fold) unrun writing
+  have unrunMid : offered.transitions.contains unit = false := by rw [transitions]; exact unrun
   have absent := keyed.absent unrun unseeded
   have journal : (written.queueBatch unit grouped).transitions.size = state.transitions.size + 1 := by
-    rw [Laws.State.queueBatch_grouped_eq, (framing.written journalled writing).2.1.1, ← transitions]
+    rw [Laws.State.queueBatch_grouped_eq, recorded, ← transitions]
     exact Laws.State.Keyed.size_insert_fresh (Laws.State.getElem?_of_contains unrunMid)
   have queuedState : Laws.State.QueuedFrom state written := ⟨fun _ inside => queuedMid.1 _ (queuedWritten.1 _ inside),
     fun _ inside => queuedMid.2.1 _ (queuedWritten.2.1 _ inside), fun _ inside => queuedMid.2.2 _ (queuedWritten.2.2 _ inside)⟩

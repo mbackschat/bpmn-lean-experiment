@@ -248,10 +248,10 @@ function absorb(hooks: Hooks, ctx: Ctx, before: number, state: State): Outcome {
 }
 
 /**
- * Turn the draft into the transition of the unit `unit` (`journalDraft`), tell the features what the micro-step removed
- * and wrote, and queue the micro-step's batches under `unit` (`queueBatch`), a body's finish and a compensation run's
- * readiness under their group roots (`groupKey`), each fresh (`groupsFresh`), refusing a batch that queues a variable change
- * ahead of a raise or a loop instance's completion (`writeAheadOfEnd`).
+ * Tell the features what the micro-step removed and wrote, turn the draft, with what they add to it (a dropped firing),
+ * into the transition of the unit `unit` (`journalDraft`), and queue the batches under `unit` (`queueBatch`), a body's
+ * finish and a compensation run's readiness under their group roots (`groupKey`), each fresh (`groupsFresh`), refusing
+ * a batch that queues a variable change ahead of a raise or a loop instance's completion (`writeAheadOfEnd`).
  */
 function conclude(hooks: Hooks, ctx: Ctx, unit: UnitKey, cause: Cause, element: ElementId | null, owner: ScopeOccurrenceId, state: State): Outcome {
   let folded = state;
@@ -263,9 +263,9 @@ function conclude(hooks: Hooks, ctx: Ctx, unit: UnitKey, cause: Cause, element: 
   const ended = processEnd(hooks, ctx, folded);
   if (!ended.ok) return ended;
   folded = ended.value;
-  const offered = hooks.written(ctx, folded.writes.slice(folded.draft.offered), journalDraft(unit, cause, element, owner, folded));
+  const offered = hooks.written(ctx, folded.writes.slice(folded.draft.offered), folded);
   if (!offered.ok) return offered;
-  const written = queueReleases(ctx, folded.writes, offered.value);
+  const written = queueReleases(ctx, folded.writes, journalDraft(unit, cause, element, owner, offered.value));
   const groups: (UnitKey | null)[] = [];
   for (const next of written.batchSignals) {
     const key = groupKey(ctx, written, signalRun(hooks, ctx, next));

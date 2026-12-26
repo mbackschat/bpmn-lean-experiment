@@ -48,7 +48,7 @@ section Walk
 variable {hooks : Hooks} {hookWrites : Laws.Step.PipelineWrites} {inv : Program → State → Prop} {base : Program → State → Prop}
 
 /-- A conclusion from a state the hooks framed since the body began at `state` leaves what `ReachSince` says: the
-journal and the hooks it runs keep what the body reported (`Laws.State.Reported`), and queueing the batch reports what
+hooks it runs and the journal keep what the body reported (`Laws.State.Reported`), and queueing the batch reports what
 it unmarks (`Framing.queueReach`). -/
 theorem conclude_reach (framing : Framing hooks hookWrites base) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
     {element : Option ElementId} {owner : ScopeOccurrenceId} {state mid after : State}
@@ -56,20 +56,17 @@ theorem conclude_reach (framing : Framing hooks hookWrites base) {ctx : Ctx} {un
     (unrun : state.transitions.contains unit = false)
     (concluded : conclude hooks ctx unit cause element owner mid = .ok after) : ReachSince unit state after := by
   obtain ⟨folded, written, grouped, ⟨fold, writing, _, rfl⟩⟩ := conclude_ok concluded
-  obtain ⟨based', ⟨transitions, _⟩, -, ⟨-, ⟨parkedMid, reachMid⟩⟩⟩ :=
-    notified_keeps (P := Framed base _ ctx.program) (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran)
-      (fun _ _ _ kept ran => ((framing.contract _).processListen _ _ _ _ _ kept ran).1) framedMid fold
-  have fresh : folded.transitions.contains unit = false := by rw [transitions]; exact unrun
-  let transition : Transition := folded.draft.transition cause element owner
-  have journalledBase := framing.phases.journal _ folded unit transition based' (Laws.State.getElem?_of_contains fresh)
-    (by simp [transition]) (by simp [transition])
-  have framedWritten := framing.written journalledBase writing
+  obtain ⟨offered, ⟨-, -, -, ⟨-, ⟨parkedMid, reachMid⟩⟩⟩, framedWritten⟩ :=
+    framing.written (notified_keeps
+      (P := Framed base _ ctx.program) (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran)
+      (fun _ _ _ kept ran => ((framing.contract _).processListen _ _ _ _ _ kept ran).1) framedMid fold) unrun writing
+  let transition : Transition := offered.draft.transition cause element owner
   obtain ⟨_, -, -, ⟨-, ⟨parkedWritten, reachWritten⟩⟩⟩ := framedWritten
   have parkedKept : ParkedReported { state with issuing := unit, issueNext := 0 }
-      { folded with transitions := folded.transitions.insert unit transition, offerRounds := folded.offerCounted unit, draft := {}, writes := [] } :=
+      { offered with transitions := offered.transitions.insert unit transition, offerRounds := offered.offerCounted unit, draft := {}, writes := [] } :=
     parkedMid.kept rfl (.same rfl rfl)
   have reachKept : ReachReported { state with issuing := unit, issueNext := 0 }
-      { folded with transitions := folded.transitions.insert unit transition, offerRounds := folded.offerCounted unit, draft := {}, writes := [] } :=
+      { offered with transitions := offered.transitions.insert unit transition, offerRounds := offered.offerCounted unit, draft := {}, writes := [] } :=
     reachMid
   obtain ⟨-, -, local_⟩ := framing.queueReach _ _ unit grouped
     ⟨parkedKept.trans parkedWritten, reachKept.trans parkedKept reachWritten parkedWritten⟩

@@ -1,7 +1,6 @@
 module
 
 public import Kernel.Proofs.Cancellation
-public import Kernel.Proofs.Cancellation.Draft
 public import Kernel.Proofs.Step.Contract
 public import Kernel.Proofs.State
 public import Kernel.Proofs.Frame.Both
@@ -1109,37 +1108,12 @@ theorem endsInv_sourced (ops : Proofs.Step.RegisteredOps WellFormed) (b : State)
 
 /-! ## The draft the registered hooks leave -/
 
-/-- The registered hooks keep whatever holds of the draft, but for the dropped firings and the opened items
-(`untraced`), when told of a cancellation, which no feature hears, or of variable writes, which Subscriptions offers to Conditional items by
-queueing the firings they decide and recording the others (`Laws.Subscriptions`). -/
-theorem registered_keeps (keeps : Draft → Prop) :
-    ∀ ctx writes state after, keeps (untraced state.draft) → Registry.hooks.written ctx writes state = .ok after →
-      keeps (untraced after.draft) :=
-  fun ctx _ _ _ kept ran => by
-    rw [Laws.Registry.hooks_written] at ran
-    exact Laws.Subscriptions.offerWrites_keeps (subscriptionsOps_draft ctx.program keeps) kept ran
-
-/-- The registered hooks log no write when told of variable writes. -/
-theorem registered_writes (log : List WriteEvent) :
-    ∀ ctx writes state after, state.writes = log → Registry.hooks.written ctx writes state = .ok after →
-      after.writes = log :=
-  fun ctx _ _ _ kept ran => by
-    rw [Laws.Registry.hooks_written] at ran
-    exact Laws.Subscriptions.offerWrites_keeps (subscriptionsOps_writes ctx.program log) kept ran
-
-/-- The registered hooks journal no end when told of variable writes (`registered_keeps`), so
-each micro-step leaves the draft without end facts (`Laws.Step.microStep_drafts`). -/
-theorem registered_quiet :
-    ∀ ctx writes state after, state.draft.ended = [] → Registry.hooks.written ctx writes state = .ok after →
-      after.draft.ended = [] :=
-  registered_keeps (·.ended = [])
-
 /-- PD2: every committed micro-step of the registered hooks leaves the draft's Ready list empty, so the Ready list the
 next micro-step journals names only the occurrences it holds (`Laws.Hooks.hold_ready`). -/
 theorem registered_ready {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State}
     (ran : Step.microStep Registry.hooks ctx unit cause element owner body state = .ok after) : after.draft.ready = [] :=
-  Laws.Step.microStep_ready (registered_keeps (·.ready = [])) ran
+  Laws.Step.microStep_ready ran
 
 /-- `MicroStepsKeepEnds` of the registered hooks, from the records and phases of `WellFormed`; `removedEndOnce` then
 gives `RemovedEndOnce`. -/
@@ -1154,10 +1128,10 @@ theorem microStepsKeepEnds_registered (ops : Proofs.Step.RegisteredOps WellForme
     (framing_registered ops phases.toClosurePhases pipeline)
   refine ⟨fun ctx unit cause transition b state after runs holds between first ran =>
     ⟨(kept b).1 ctx unit cause transition state after runs holds between first ran,
-      Laws.Step.microStep_drafts registered_quiet ran⟩,
+      Laws.Step.microStep_drafts ran⟩,
     fun ctx log unit b state after holds between step => ⟨(kept b).2 ctx log unit state after holds between step, ?_⟩⟩
   obtain ⟨_, _, _, ⟨_, _, ran⟩⟩ := step.microStep
-  exact Laws.Step.microStep_drafts registered_quiet ran
+  exact Laws.Step.microStep_drafts ran
 
 /-- `RemovedEndOnce` of the registered hooks, from the records and phases of `WellFormed`. -/
 theorem removedEndOnce_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases : Laws.Step.Phases WellFormed)

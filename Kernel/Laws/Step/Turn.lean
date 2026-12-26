@@ -32,23 +32,19 @@ structure Drained (s : State) : Prop where
   signals : s.batchSignals = []
   tokens : s.batchTokens = []
 
-/-- What the two notices of a micro-step's conclusion (`Hooks.cancelled`, `Hooks.written`) must leave for the next:
-neither notes a cancellation nor logs a write, and a notice of no write changes nothing. -/
+/-- What an offered firing's conclusion reads of the write notice (`Hooks.written`): a notice of no write changes
+nothing. What a notice notes in the draft or logs, the conclusion journals after it, so it never reaches the next
+micro-step. -/
 structure NoticesDrained (hooks : Hooks) : Prop where
-  written : ∀ ctx writes state after, hooks.written ctx writes state = .ok after →
-    after.draft.cancelled = state.draft.cancelled ∧ after.writes = state.writes
   unwritten : ∀ ctx state, hooks.written ctx [] state = .ok state
 
-/-- **Every micro-step leaves a drained state.** -/
-theorem microStep_drained {hooks : Hooks} (notices : NoticesDrained hooks) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
+/-- **Every micro-step leaves a drained state**: its conclusion journals the draft once it has told the hooks. -/
+theorem microStep_drained {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
     {element : Option ElementId} {owner : ScopeOccurrenceId} {body : State → Outcome} {state after : State}
     (ran : microStep hooks ctx unit cause element owner body state = .ok after) : Drained after := by
   obtain ⟨-, -, next, ⟨absorbed, -, -, concluded⟩⟩ := microStep_ok ran
-  obtain ⟨_, written, grouped, ⟨_, ⟨offered, wrote, rfl⟩, -, rfl⟩⟩ := conclude_ok concluded
-  have told := notices.written _ _ _ _ wrote
-  refine ⟨?_, ?_, by simp [queueBatch_grouped_eq], by simp [queueBatch_grouped_eq]⟩
-  · simpa [queueBatch_grouped_eq, queueReleases_eq] using told.1
-  · simpa [queueBatch_grouped_eq, queueReleases_eq] using told.2
+  obtain ⟨_, written, grouped, ⟨_, ⟨offered, -, rfl⟩, -, rfl⟩⟩ := conclude_ok concluded
+  constructor <;> simp [queueBatch_grouped_eq, queueReleases_eq, journalDraft_eq]
 
 /-- **An offered firing's micro-step changes nothing a parked join's offer reads beyond its body**: under
 `orderInvariant` it absorbs no completion (`offerFiring`), and its conclusion, of an instance still running, notes and
@@ -81,7 +77,7 @@ theorem microStep_offered {hooks : Hooks} (notices : NoticesDrained hooks) {ctx 
   cases ended
   rw [writes, List.drop_nil, notices.unwritten] at wrote
   cases wrote
-  rw [writes, queueReleases_nil, queueBatch_grouped_eq]
+  rw [writes, queueReleases_nil, queueBatch_grouped_eq, journalDraft_eq]
   simp only [tokens, List.zipIdx_nil, List.flatMap_nil, reachUnmark_nil]
   exact .same rfl rfl rfl rfl rfl rfl
 
