@@ -50,6 +50,15 @@ def setVariable (state : State) (target : ScopeOccurrenceId) (name : String) (va
       writes := state.writes ++ [({ scope := target, name, kind } : WriteEvent)]
       variables := state.variables.insert target (current.insert name value) }
 
+/-- Set `name` in `target`'s own variables without logging the write, so that no Conditional item is offered it
+(`Writer.offered`). -/
+def setUnoffered (state : State) (target : ScopeOccurrenceId) (name : String) (value : Value) : State :=
+  { state.setVariable target name value with writes := state.writes }
+
+/-- Set `name` in `target`'s own variables, logging the write when the writer's writes are `offered` (`Writer.offered`). -/
+def setVariableAs (state : State) (offered : Bool) (target : ScopeOccurrenceId) (name : String) (value : Value) : State :=
+  if offered then state.setVariable target name value else state.setUnoffered target name value
+
 /-- Delete `name` from `target`'s own variables and log the deletion. -/
 def removeVariable (state : State) (target : ScopeOccurrenceId) (name : String) : State :=
   { state with

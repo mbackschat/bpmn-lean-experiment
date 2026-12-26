@@ -6,6 +6,8 @@
 
 The approved direct runtime dependency is [`bpmn-moddle@10.0.0`](https://www.npmjs.com/package/bpmn-moddle), isolated in the [`@bpmn-lean/bpmn-source`](../packages/bpmn-source/README.md) workspace package. Lean, the TypeScript kernel and the Temporal host remain independent of the parser.
 
+The owner raised the direct dependency to `bpmn-moddle@10.3.1` on 2026-12-16; the decision and audit below record the 2026-07-24 adoption of `10.0.0` as history, and [SOURCES](SOURCES.md#bpmn-xmlmetamodel-reference) owns the current graph.
+
 The kernel rewrite kept this decision unchanged and replaced only what consumes the parser's output: the package's [kernel reader](../packages/bpmn-source/src/kernel-reader/index.ts) reads the model directly into the [kernel IL](kernel/IL-SPEC.md), and every semantic refusal moved to kernel admission. The bounded evidence behind the original adoption is the [BPMN XML ingestion experiment at `404a39d7`](https://github.com/mbackschat/bpmn-lean-experiment/blob/404a39d7/docs/experiments/BPMN-XML-INGESTION-EXPERIMENT.md).
 
 ## Decision

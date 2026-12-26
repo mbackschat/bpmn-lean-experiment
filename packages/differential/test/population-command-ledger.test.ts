@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { runPopulation } from "@bpmn-lean/kernel";
+import { runPopulation } from "../../kernel/test/lean-paired.ts";
 import { canonicalJson } from "@bpmn-lean/temporal-host/host";
 
 import { populationStepDigests } from "./population-digest.ts";

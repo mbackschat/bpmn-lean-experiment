@@ -78,7 +78,7 @@ export type IncidentActionResult =
           }
         | {
             kind: "processClosed";
-            status: "completed" | "cancelled" | "failed";
+            status: "completed" | "cancelled" | "failed" | "terminated";
           };
     }>
   | DeepReadonly<{

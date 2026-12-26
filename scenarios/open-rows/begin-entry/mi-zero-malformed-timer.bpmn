@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_MiZeroMalformedTimer"
+  targetNamespace="urn:bpmn-lean:scenarios:begin-entry:mi-zero-malformed-timer">
+  <bpmn:message id="Message_Poke" name="poke" />
+  <bpmn:process id="Process_MiZeroMalformedTimer" name="A parallel Multi-Instance User Task of zero instances whose Timer boundary has a malformed duration" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:sequenceFlow id="F_Start_Each" sourceRef="Start" targetRef="Each" />
+    <bpmn:userTask id="Each" name="Each">
+      <bpmn:multiInstanceLoopCharacteristics isSequential="false">
+        <bpmn:loopCardinality>${n}</bpmn:loopCardinality>
+      </bpmn:multiInstanceLoopCharacteristics>
+    </bpmn:userTask>
+    <bpmn:boundaryEvent id="Expire" attachedToRef="Each">
+      <bpmn:timerEventDefinition id="Expire_Timer">
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT5</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:boundaryEvent id="Poke" attachedToRef="Each" cancelActivity="false">
+      <bpmn:messageEventDefinition id="Poke_Med" messageRef="Message_Poke" />
+    </bpmn:boundaryEvent>
+    <bpmn:boundaryEvent id="Hit" attachedToRef="Each">
+      <bpmn:conditionalEventDefinition id="Hit_Ced" camunda:variableName="hit">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${hit == true}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:sequenceFlow id="F_Each_After" sourceRef="Each" targetRef="After" />
+    <bpmn:userTask id="After" name="After" />
+    <bpmn:endEvent id="Done" />
+    <bpmn:sequenceFlow id="F_After_Done" sourceRef="After" targetRef="Done" />
+    <bpmn:sequenceFlow id="F_Expire_TimerRoute" sourceRef="Expire" targetRef="TimerRoute" />
+    <bpmn:sequenceFlow id="F_Poke_MsgRoute" sourceRef="Poke" targetRef="MsgRoute" />
+    <bpmn:sequenceFlow id="F_Hit_CondRoute" sourceRef="Hit" targetRef="CondRoute" />
+    <bpmn:userTask id="TimerRoute" name="TimerRoute" />
+    <bpmn:endEvent id="End_TimerRoute" />
+    <bpmn:sequenceFlow id="F_TimerRoute_End" sourceRef="TimerRoute" targetRef="End_TimerRoute" />
+    <bpmn:userTask id="MsgRoute" name="MsgRoute" />
+    <bpmn:endEvent id="End_MsgRoute" />
+    <bpmn:sequenceFlow id="F_MsgRoute_End" sourceRef="MsgRoute" targetRef="End_MsgRoute" />
+    <bpmn:userTask id="CondRoute" name="CondRoute" />
+    <bpmn:endEvent id="End_CondRoute" />
+    <bpmn:sequenceFlow id="F_CondRoute_End" sourceRef="CondRoute" targetRef="End_CondRoute" />
+  </bpmn:process>
+</bpmn:definitions>

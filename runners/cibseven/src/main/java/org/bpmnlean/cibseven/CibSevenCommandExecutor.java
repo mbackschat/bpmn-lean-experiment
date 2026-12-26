@@ -198,7 +198,9 @@ final class CibSevenCommandExecutor {
    * `MismatchingMessageCorrelationException` while it selects the target (`CorrelateMessageCmd.java:86-88`,
    * `DefaultCorrelationHandler.java:46-53`), before it triggers anything, so the input changed no state. A payload
    * fills the catch's Data Output, which CIB never parses (CIB-LIM-0013): CIB's Message carries only variables, so the
-   * payload has no CIB form and is not sent.
+   * payload has no CIB form and is not sent. Local and triggered-scope variables travel only with a correlation
+   * (`MessageCorrelationBuilderImpl.java:179-193`), so a delivery carrying them correlates even without criteria; an
+   * addressless Receive Task's signal and a Signal delivery have no form for them.
    */
   Execution deliver(String engineRootId, String stableRootId, Deliver deliver) {
     var wait = open(engineRootId, stableRootId, deliver.occurrence());
@@ -207,6 +209,7 @@ final class CibSevenCommandExecutor {
     }
     var runtime = engine.getRuntimeService();
     var variables = ScenarioVariableBindings.toEngineMap(deliver.declaredVariables());
+    var scoped = !deliver.declaredLocalVariables().isEmpty() || !deliver.declaredTriggeredScopeVariables().isEmpty();
     var criteria = deliver.declaredCorrelation();
     return switch (deliver.trigger()) {
       case MessageDelivery message -> {
@@ -216,14 +219,15 @@ final class CibSevenCommandExecutor {
         var delivered = true;
         switch (wait.handle()) {
           case AddresslessHandle addressless when message.channel() instanceof UnspecifiedMessageChannel -> {
-            if (!criteria.isEmpty()) {
-              throw new IllegalStateException("Criteria on an addressless Receive Task have no CIB form");
+            if (!criteria.isEmpty() || scoped) {
+              throw new IllegalStateException(
+                  "Criteria or scoped variables on an addressless Receive Task have no CIB form");
             }
             runtime.signal(addressless.executionId(), variables);
           }
           case SubscriptionHandle subscription -> {
             var engineInstance = engineInstanceOf(subscription);
-            if (criteria.isEmpty()) {
+            if (criteria.isEmpty() && !scoped) {
               runtime.messageEventReceived(subscription.eventName(), subscription.executionId(), variables);
             } else {
               delivered = correlate(engineRootId, stableRootId, deliver, subscription, engineInstance, variables);
@@ -249,8 +253,8 @@ final class CibSevenCommandExecutor {
             || !detail.name().equals(signalName(signal, subscription))) {
           yield Execution.of(REJECTED);
         }
-        if (!criteria.isEmpty()) {
-          throw new IllegalStateException("Criteria on a Signal delivery have no CIB form");
+        if (!criteria.isEmpty() || scoped) {
+          throw new IllegalStateException("Criteria or scoped variables on a Signal delivery have no CIB form");
         }
         runtime.signalEventReceived(subscription.eventName(), subscription.executionId(), variables);
         yield Execution.of(COMMITTED);
@@ -285,7 +289,16 @@ final class CibSevenCommandExecutor {
     });
     MessageCorrelationResult result;
     try {
-      result = builder.setVariables(variables).correlateWithResult();
+      builder.setVariables(variables);
+      // Only a non-empty list reaches CIB, so a delivery without them correlates exactly as before.
+      if (!deliver.declaredLocalVariables().isEmpty()) {
+        builder.setVariablesLocal(ScenarioVariableBindings.toEngineMap(deliver.declaredLocalVariables()));
+      }
+      if (!deliver.declaredTriggeredScopeVariables().isEmpty()) {
+        builder.setVariablesToTriggeredScope(
+            ScenarioVariableBindings.toEngineMap(deliver.declaredTriggeredScopeVariables()));
+      }
+      result = builder.correlateWithResult();
     } catch (MismatchingMessageCorrelationException noSingleTarget) {
       return false;
     }

@@ -11,7 +11,7 @@ import { loadTree, repositoryRoot, type KernelTree } from "./kernel-guard-scan.t
 import { kernelModulesChanged, tsMatchSiteCounts, type Commit } from "./kernel-guards-dispatch.ts";
 import { longFunctions } from "./kernel-guards-placement.ts";
 import { dynamicOnlyReport } from "./kernel-guards-refusal.ts";
-import { ilRecordPaths, shapeEditReport } from "./kernel-rebuild-model.ts";
+import { coneReportLines, ilRecordPaths, shapeEditReport, shapeStructurePaths, type ShapeCommit } from "./kernel-rebuild-model.ts";
 
 /**
  * The commit the commit-scope rule of guard 18 starts after: the last commit before the guards landed. Earlier history
@@ -51,6 +51,57 @@ export function ilRecordCommits(root: string = repositoryRoot, mainRef = "origin
   return parseCommits(commitsOutput(root, [`${base}..HEAD`, "--", ...ilRecordPaths.map((prefix) => prefix.replace(/\/$/u, ""))]));
 }
 
+/** A commit with its whole message, for the history rules that read a mark in it. */
+export type MessageCommit = Commit & Readonly<{ message: string }>;
+
+/**
+ * The commits after main's merge base that touch the kernel, with only their kernel files and their whole messages, for
+ * guard 8's same-commit pairing and guard 15's hub-edit scope. Empty on main itself, whose history no branch rule reads.
+ */
+export function kernelHistoryCommits(root: string = repositoryRoot, mainRef = "origin/main"): MessageCommit[] {
+  const base = execFileSync("git", ["merge-base", "HEAD", mainRef], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const output = execFileSync("git", ["log", "--format=%x00%H%x01%B%x02", "--name-only", `${base}..HEAD`, "--", "Kernel", "packages/kernel/src"],
+    { cwd: root, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
+  return output.split("\0").slice(1).map((entry) => {
+    const [header = "", list = ""] = entry.split("\x02");
+    const [sha = "", message = ""] = header.split("\x01");
+    return { sha, subject: message.split("\n")[0] ?? "", message, files: list.split("\n").filter((file) => file !== "") };
+  });
+}
+
+/**
+ * The commits after main's merge base that touch a file declaring `State`, `FeatureSlots` or `Hooks`, each with those
+ * files' text before and after it, for guard 9's field half. The texts come from one `git cat-file --batch` read.
+ */
+export function shapeFieldCommits(root: string = repositoryRoot, mainRef = "origin/main"): ShapeCommit[] {
+  const base = execFileSync("git", ["merge-base", "HEAD", mainRef], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const commits = parseCommits(commitsOutput(root, [`${base}..HEAD`, "--", ...shapeStructurePaths.map((prefix) => prefix.replace(/\/$/u, ""))]));
+  const objects = commits.flatMap((commit) => commit.files.flatMap((file) => [`${commit.sha}^:${file}`, `${commit.sha}:${file}`]));
+  const output = execFileSync("git", ["cat-file", "--batch"], {
+    cwd: root, input: `${objects.join("\n")}\n`, maxBuffer: 1 << 30, stdio: ["pipe", "pipe", "ignore"],
+  });
+  const texts = new Map<string, string | null>();
+  let offset = 0;
+  for (const object of objects) {
+    const newline = output.indexOf(10, offset);
+    const header = output.subarray(offset, newline).toString("utf8");
+    if (header.endsWith(" missing")) {
+      texts.set(object, null);
+      offset = newline + 1;
+      continue;
+    }
+    const size = Number(header.split(" ")[2]);
+    texts.set(object, output.subarray(newline + 1, newline + 1 + size).toString("utf8"));
+    offset = newline + 1 + size + 1;
+  }
+  return commits.map((commit) => ({
+    ...commit,
+    revisions: commit.files.map((file) => ({
+      file, before: texts.get(`${commit.sha}^:${file}`) ?? null, after: texts.get(`${commit.sha}:${file}`) ?? null,
+    })),
+  }));
+}
+
 function largestFile(tree: KernelTree): string {
   const sources = [...tree.lean, ...tree.typeScript];
   const largest = sources.reduce((best, source) => (source.nonblank > best.nonblank ? source : best));
@@ -65,6 +116,7 @@ export function reportLines(tree: KernelTree, commits: readonly Commit[]): strin
   return [
     "== guard reports (never blocking) ==",
     ...shapeEditReport(commits),
+    ...coneReportLines(tree),
     ...longFunctions(tree).map((span) => `function above 80 lines: ${span.file}:${span.line} ${span.name} (${span.lines})`),
     `growth: ${tree.lean.reduce((sum, source) => sum + source.nonblank, 0)} Lean kernel lines, ${tree.typeScript.reduce((sum, source) => sum + source.nonblank, 0)} TypeScript kernel lines, ${tree.lean.length + tree.typeScript.length} modules, largest ${largestFile(tree)}, ${siteTotal} TypeScript match sites`,
     ...rowCommits.map((commit) => `modules changed by ${commit.sha.slice(0, 8)} (${commit.subject}): ${kernelModulesChanged(commit.files).size}`),

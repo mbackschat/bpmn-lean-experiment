@@ -36,12 +36,13 @@ function runProjectCommand(command: string, args: ReadonlyArray<string>): string
   return result.stdout;
 }
 
+/** Sorted as `doctor.sh` sorts them: pnpm lists projects in dependency order since a release between 12.18.0 and 12.29.0. */
 function workspacePackagePaths(): ReadonlyArray<string> {
   const packages = JSON.parse(runProjectCommand(
     "./scripts/pnpm.sh",
     ["list", "--recursive", "--depth", "-1", "--json"],
   )) as ReadonlyArray<WorkspacePackage>;
-  return packages.map(({ path: packagePath }) => packagePath);
+  return packages.map(({ path: packagePath }) => packagePath).sort();
 }
 
 async function workspaceDependencyOwner(dependencyName: string): Promise<string> {

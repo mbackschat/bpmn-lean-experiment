@@ -128,6 +128,16 @@ inductive MultiInstanceCompensation where
   | perInstance
   deriving DecidableEq
 
+/-- Whether a Multi-Instance Activity that ended while instances it had begun still ran, cancelling them, can be
+compensated. -/
+inductive CancelledInstanceCompensation where
+  /-- BPMN 2.0.2 §13.3.7: "The MI Activity is compensated only if all its instances have completed successfully", its
+  instances being the ones it began (Table 10.30). It retains nothing, nor does anything inside it. -/
+  | notCompensable
+  /-- CIB-INT-0048: CIB compensates what the completed instances retained (`AbstractBpmnActivityBehavior.java:69-74`). -/
+  | compensable
+  deriving DecidableEq
+
 /-- Which BPMN `transactionMethod` values a Transaction runs. -/
 inductive TransactionMethods where
   /-- `##Compensate` alone. -/
@@ -150,6 +160,14 @@ inductive AbnormalScopeEnd where
   /-- BPMN 2.0.2 §13.3.4, §13.5.6. -/
   | withoutOutflow
   | completesNormally
+  deriving DecidableEq
+
+/-- What becomes of a Sub-Process, or of the instance at its root, whose interrupting Event Sub-Process ends. -/
+inductive InterruptedScopeEnd where
+  /-- BPMN 2.0.2 §10.5.6, §13.3.2, §13.5.4: it ends terminated or failed. -/
+  | terminated
+  /-- CIB completes it as if its own flow had ended. -/
+  | completed
   deriving DecidableEq
 
 /-- What an Error that finds no catcher does. -/
@@ -208,11 +226,13 @@ inductive MultiInstanceBinding where
   | loopReferences
   deriving DecidableEq
 
-/-- What becomes of an effect result value that no output mapping consumes. -/
-inductive ResultValues where
-  /-- BPMN 2.0.2 §10.4.1: the result is the Activity's OutputSet, so such a value is rejected (`undeclared-output`). -/
+/-- Where a value an Activity's work writes as its own lives: which values no output mapping consumes a completion may
+carry. -/
+inductive LocalValues where
+  /-- BPMN 2.0.2 §10.4.1: nowhere, since the result is the Activity's OutputSet, so such a value is rejected (`undeclared-output`). -/
   | outputSet
-  /-- CIB-EXT-0015: the delegate writes it as an Activity local, which ends with the Activity. -/
+  /-- CIB-EXT-0015: in a local, as a delegate's `setVariableLocal` leaves it: of the Activity's frame
+  (`Program.framesElement`), or of the enclosing scope occurrence where it has none. -/
   | activityLocals
   deriving DecidableEq
 
@@ -327,6 +347,17 @@ inductive ConditionalRetrigger where
   | eachWrite
   deriving DecidableEq
 
+/-- What a firing does whose work an interruption of the same evaluation removes before that work begins. BPMN 2.0.2
+orders no simultaneous triggers (§13.4.4) and times no token on a Sequence Flow (§13.3.1), so the interruption may come
+before the work (`Feature.Subscriptions.settleOvertaken`). -/
+inductive OvertakenFiring where
+  /-- The input is refused (`interrupted-before-wait`): CIB runs the first firing to its wait first (CIB-LIM-0055). -/
+  | refused
+  /-- The firing occurred and is consumed, and its continuation is cancelled before it begins, which the journal says
+  (`Transition.dropped`). -/
+  | dropped
+  deriving DecidableEq
+
 /-- What a literal Timer value the pinned parser cannot read does. -/
 inductive MalformedTimer where
   /-- BPMN 2.0.2 Table 10.101: the value MUST conform to ISO 8601, so such a model is refused at admission. -/
@@ -366,7 +397,8 @@ inductive SignalNames where
 
 /-- What a Signal carries besides its address. -/
 inductive SignalPayload where
-  /-- BPMN 2.0.2 §10.5.1: a Signal is a broadcast trigger and carries no data to its catchers. -/
+  /-- No variables. BPMN 2.0.2 §10.5.1 moves a Signal's data only through a throw's Data Input and a catch's Data Output,
+  which admission refuses (`throw.signal.dataInput`, `event.outputs`). -/
   | none
   /-- CIB installs a Signal's variables into the receiving scope and the instance a Signal start creates
   (`EventHandlerImpl.java:56-58`, `SignalEventHandler.java:56-57`, `SignalEventReceivedCmd.java:179`). -/
@@ -439,12 +471,13 @@ inductive SoleConditionalOutflow where
   | evaluated
   deriving DecidableEq
 
-/-- What a Start Event that no Sequence Flow leaves means. -/
-inductive StartOutflow where
-  /-- BPMN 2.0.2 §10.5.2 (`BPMN-2.0.2.md:7430`): a Start Event is a source of a Sequence Flow, so the form is refused
-  (`start.withoutOutflow`). -/
+/-- What an Event that no Sequence Flow leaves means, where BPMN requires one. -/
+inductive EventOutflow where
+  /-- BPMN 2.0.2 §10.5.2 and §10.5.4 (`BPMN-2.0.2.md:7430`, `:7707`, `:7729`): a Start Event, a boundary Event but a
+  Compensation one and an intermediate Event but a throwing Link are sources of a Sequence Flow, so the form is refused
+  (`start.withoutOutflow`, `event.withoutOutflow`). -/
   | required
-  /-- CIB-EXT-0054: CIB deploys it and ends the path at the start (`BpmnActivityBehavior.java:118-127`). -/
+  /-- CIB-EXT-0054: CIB deploys it and ends the path at the Event (`BpmnActivityBehavior.java:118-127`). -/
   | endsPath
   deriving DecidableEq
 
@@ -505,6 +538,16 @@ inductive StartForm where
   | initialMetadata
   deriving DecidableEq
 
+/-- Whether a host may change an open User Task as CIB's `TaskService` does (`CommandAction.updateUserTask`): its
+assignee (CIB-INT-0099), its owner, its delegation and its own variables (CIB-EXT-0065). BPMN 2.0.2 names a task's
+potential and actual owners (§10.3.4.1) and no operation on them. -/
+inductive TaskOperations where
+  /-- Every update is refused (`task-operations`). -/
+  | refused
+  /-- CIB-INT-0099 and CIB-EXT-0065: each update acts as its `TaskService` call (`Feature.Work.updateUserTask`). -/
+  | taskService
+  deriving DecidableEq
+
 /-- What a process-level Start Event's `camunda:initiator` names (`StartPayload.initiator`), which CIB keeps on the process
 definition from whichever start names it (`BpmnParse.java:1006-1012`). -/
 inductive Initiator where
@@ -559,6 +602,13 @@ structure Bounds where
   (`script-answer-bound`), so the host's reruns of one input stay bounded and one kernel run of the recorded input
   reproduces the outcome (SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 7). -/
   scriptAnswers : Nat := 64
+  /-- Answers to listener requests one input carries at most: a run that needs one more ends `unsupported`
+  (`listener-answer-bound`), for the script bound's reason, so the host's reruns of one input stay bounded and one kernel
+  run of the recorded input reproduces the outcome. Its own figure, so listener answers never take a script's share. -/
+  listenerAnswers : Nat := 64
+  /-- Variable operations one Script Task result or one listener answer carries at most (`VariableOp`, R-48, R-67): one
+  with more ends `unsupported` (`script-operation-bound`), so what one answer can make the kernel do stays bounded. -/
+  scriptOperations : Nat := 64
   /-- Micro-steps one input's closure runs at most (`Step.closureBound`): a closure that does not settle within them is
   `unsupported "closure-bound"`, committing nothing, never truncated (CIB-LIM-0016). The closure budget is a host
   capacity (O-T65) a program carries, so an instance keeps the budget it started with. -/
@@ -618,16 +668,18 @@ structure ProfileOptions where
   implicitCompensation : ImplicitCompensation := .refused
   errorExitCompensation : ErrorExitCompensation := .drops
   multiInstanceCompensation : MultiInstanceCompensation := .perSubProcessInstance
+  cancelledInstanceCompensation : CancelledInstanceCompensation := .notCompensable
   transactionMethods : TransactionMethods := .compensateOnly
   compensationReferenceScope : CompensationReferenceScope := .visible
   abnormalScopeEnd : AbnormalScopeEnd := .withoutOutflow
+  interruptedScopeEnd : InterruptedScopeEnd := .terminated
   unhandledError : UnhandledError := .failsInstance
   rootOutputsRerun : RootOutputsRerun := .none
   errorCatchVariables : ErrorCatchVariables := .refused
   callBindingTime : CallBindingTime := .programAssembly
   timerZone : Option String := none
   multiInstanceBinding : MultiInstanceBinding := .dataAssociations
-  effectResultValues : ResultValues := .outputSet
+  localValues : LocalValues := .outputSet
   outputContext : OutputContext := .submission
   multiInstanceCounters : MultiInstanceCounters := .none
   multiInstanceInputFailure : MultiInstanceInputFailure := .hold
@@ -639,6 +691,7 @@ structure ProfileOptions where
   inclusiveJoinReach : InclusiveJoinReach := .withBoundaries
   branchSchedule : BranchSchedule := .orderInvariant
   conditionalRetrigger : ConditionalRetrigger := .edge
+  overtakenFiring : OvertakenFiring := .dropped
   malformedTimer : MalformedTimer := .refused
   messageNames : MessageNames := .description
   scopeStart : ScopeStart := .implicit
@@ -652,7 +705,7 @@ structure ProfileOptions where
   handlerEscalation : HandlerEscalation := .passesHandler
   taskDescription : TaskDescription := .informational
   soleConditionalOutflow : SoleConditionalOutflow := .refused
-  startOutflow : StartOutflow := .required
+  eventOutflow : EventOutflow := .required
   levelEnd : LevelEnd := .required
   linkCatchInflow : LinkCatchInflow := .refused
   gatewayFlows : GatewayFlows := .mergeOrSplit
@@ -661,6 +714,7 @@ structure ProfileOptions where
   startForm : StartForm := .refused
   initiator : Initiator := .refused
   structuredParameters : StructuredParameters := .refused
+  taskOperations : TaskOperations := .refused
   /-- CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none or an empty
   one (AD8, `Hooks.retryCycleOf`); admission refuses one outside what the kernel reads (`profile.defaultRetryCycle`). -/
   defaultRetryCycle : Option String := none

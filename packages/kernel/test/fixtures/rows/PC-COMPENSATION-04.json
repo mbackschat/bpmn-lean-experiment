@@ -6,7 +6,8 @@
     "profile": "cibseven-2.2.0",
     "deployment": null,
     "version": null,
-    "versionTag": null
+    "versionTag": null,
+    "tenant": null
   },
   "options": {
     "relations": [
@@ -106,6 +107,8 @@
       "CIB-EXT-0062",
       "CIB-EXT-0063",
       "CIB-EXT-0064",
+      "CIB-EXT-0065",
+      "CIB-EXT-0066",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -137,7 +140,9 @@
       "CIB-INT-0038",
       "CIB-INT-0039",
       "CIB-INT-0043",
+      "CIB-INT-0048",
       "CIB-INT-0097",
+      "CIB-INT-0099",
       "CIB-LIM-0001",
       "CIB-LIM-0002",
       "CIB-LIM-0003",
@@ -185,6 +190,8 @@
       "textBytes": 1024,
       "instanceIdentityBytes": 1024,
       "scriptAnswers": 64,
+      "listenerAnswers": 64,
+      "scriptOperations": 64,
       "closureSteps": 100000,
       "closureWork": 10000000
     },
@@ -204,16 +211,18 @@
     "implicitCompensation": "everySubProcess",
     "errorExitCompensation": "drops",
     "multiInstanceCompensation": "perSubProcessInstance",
+    "cancelledInstanceCompensation": "compensable",
     "transactionMethods": "compatibilityAsCompensate",
     "compensationReferenceScope": "eventSubProcessParent",
     "abnormalScopeEnd": "completesNormally",
+    "interruptedScopeEnd": "completed",
     "unhandledError": "endsThrowingPath",
     "rootOutputsRerun": "rollsBack",
     "errorCatchVariables": "eventScope",
     "callBindingTime": "programAssembly",
     "timerZone": null,
     "multiInstanceBinding": "loopReferences",
-    "effectResultValues": "activityLocals",
+    "localValues": "activityLocals",
     "outputContext": "activityScope",
     "multiInstanceCounters": "cibLocals",
     "multiInstanceInputFailure": "rollback",
@@ -225,6 +234,7 @@
     "inclusiveJoinReach": "outgoingOnly",
     "branchSchedule": "declarationDepthFirst",
     "conditionalRetrigger": "eachWrite",
+    "overtakenFiring": "refused",
     "malformedTimer": "rollsBackArming",
     "messageNames": "addresses",
     "scopeStart": "required",
@@ -238,7 +248,7 @@
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
     "soleConditionalOutflow": "evaluated",
-    "startOutflow": "endsPath",
+    "eventOutflow": "endsPath",
     "levelEnd": "implicit",
     "linkCatchInflow": "passesOn",
     "gatewayFlows": "passThrough",
@@ -247,6 +257,7 @@
     "startForm": "initialMetadata",
     "initiator": "installsActor",
     "structuredParameters": "built",
+    "taskOperations": "taskService",
     "defaultRetryCycle": null,
     "defaultJobRetries": 3,
     "inertExtensions": [
@@ -1250,7 +1261,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1286,7 +1298,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1322,7 +1335,9 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "taskListeners": [],
+                "properties": []
               }
             }
           },
@@ -1349,7 +1364,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1385,7 +1401,9 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "taskListeners": [],
+                "properties": []
               }
             }
           },
@@ -1412,7 +1430,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1448,7 +1467,9 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "taskListeners": [],
+                "properties": []
               }
             }
           },
@@ -1475,7 +1496,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1514,7 +1536,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1556,7 +1579,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1658,7 +1682,8 @@
                   "priorities": {
                     "job": null,
                     "task": null
-                  }
+                  },
+                  "listeners": []
                 }
               }
             ],
@@ -1675,7 +1700,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1712,7 +1738,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1748,7 +1775,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1784,7 +1812,9 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "taskListeners": [],
+                "properties": []
               }
             }
           },
@@ -1811,7 +1841,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1844,7 +1875,8 @@
                 "resultVariable": null,
                 "fields": [],
                 "taskDefinition": false,
-                "properties": []
+                "properties": [],
+                "connector": null
               }
             }
           },
@@ -1871,7 +1903,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1910,7 +1943,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1971,7 +2005,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2010,7 +2045,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2062,7 +2098,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2099,7 +2136,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2135,7 +2173,9 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "taskListeners": [],
+                "properties": []
               }
             }
           },
@@ -2162,7 +2202,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2289,7 +2330,8 @@
                   "priorities": {
                     "job": null,
                     "task": null
-                  }
+                  },
+                  "listeners": []
                 }
               }
             ],
@@ -2306,7 +2348,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2342,7 +2385,9 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "taskListeners": [],
+                "properties": []
               }
             }
           },
@@ -2369,7 +2414,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2408,7 +2454,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2447,7 +2494,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2486,7 +2534,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2522,7 +2571,9 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "taskListeners": [],
+                "properties": []
               }
             }
           },
@@ -2549,7 +2600,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2585,7 +2637,9 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "taskListeners": [],
+                "properties": []
               }
             }
           },
@@ -2612,7 +2666,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2651,7 +2706,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2690,7 +2746,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2727,7 +2784,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2763,7 +2821,9 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "taskListeners": [],
+                "properties": []
               }
             }
           },
@@ -2790,7 +2850,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2829,7 +2890,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -2841,189 +2903,216 @@
       "source": "StartEvent_Inner",
       "target": "UserTask_Review",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Inner_Review_Approve",
       "source": "UserTask_Review",
       "target": "CallActivity_Approve",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Inner_Approve_End",
       "source": "CallActivity_Approve",
       "target": "EndEvent_Approved",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Inner_Timeout_Escalate",
       "source": "Boundary_Approve_Timeout",
       "target": "UserTask_Escalate",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Inner_Escalate_End",
       "source": "UserTask_Escalate",
       "target": "EndEvent_Escalated",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Region_Start_Fork",
       "source": "StartEvent_Region",
       "target": "Gateway_RegionFork",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Region_Fork_Draft",
       "source": "Gateway_RegionFork",
       "target": "UserTask_Draft",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Region_Fork_Inner",
       "source": "Gateway_RegionFork",
       "target": "SubProcess_Inner",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Region_Fork_Quote",
       "source": "Gateway_RegionFork",
       "target": "ReceiveTask_Quote",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Region_Draft_Publish",
       "source": "UserTask_Draft",
       "target": "ServiceTask_Publish",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Region_Publish_End",
       "source": "ServiceTask_Publish",
       "target": "EndEvent_Published",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Region_Inner_End",
       "source": "SubProcess_Inner",
       "target": "EndEvent_InnerDone",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Region_Quote_End",
       "source": "ReceiveTask_Quote",
       "target": "EndEvent_Quoted",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Start_Fork",
       "source": "StartEvent_Launched",
       "target": "Gateway_Fork",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Fork_North",
       "source": "Gateway_Fork",
       "target": "UserTask_IntakeNorth",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Fork_South",
       "source": "Gateway_Fork",
       "target": "UserTask_IntakeSouth",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Fork_Outside",
       "source": "Gateway_Fork",
       "target": "UserTask_Outside",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Outside_End",
       "source": "UserTask_Outside",
       "target": "EndEvent_Outside",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_North_Merge",
       "source": "UserTask_IntakeNorth",
       "target": "Gateway_Merge",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_South_Merge",
       "source": "UserTask_IntakeSouth",
       "target": "Gateway_Merge",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Merge_Region",
       "source": "Gateway_Merge",
       "target": "SubProcess_Region",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Region_After",
       "source": "SubProcess_Region",
       "target": "UserTask_AfterRegion",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Abort_Record",
       "source": "Boundary_Region_Abort",
       "target": "UserTask_Aborted",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_After_End",
       "source": "UserTask_AfterRegion",
       "target": "EndEvent_Closed",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Aborted_End",
       "source": "UserTask_Aborted",
       "target": "EndEvent_Aborted",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Approve_Start_Sign",
       "source": "StartEvent_Approve",
       "target": "UserTask_Sign",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Approve_Sign_End",
       "source": "UserTask_Sign",
       "target": "EndEvent_Signed",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     }
   ],
   "variables": [],
@@ -3049,7 +3138,8 @@
       "priorities": {
         "job": null,
         "task": null
-      }
+      },
+      "listeners": []
     }
   ],
   "executable": true,
@@ -3062,5 +3152,6 @@
     "job": null,
     "task": null
   },
+  "listeners": [],
   "jobPriorityOverrides": []
 }

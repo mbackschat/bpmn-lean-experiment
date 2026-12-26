@@ -9,6 +9,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+// guard-exception(16): harness: the hosted ingress driver's own kernel binding, the subject compared with the paired
+// `runPopulation` answer.
 import {
   DeploymentOutcomeTag,
   cascadeBound,
@@ -24,7 +26,6 @@ import {
   hostViewJson,
   observationJson,
   recorded,
-  runPopulation,
   step,
   stimuliOfPopulation,
   type Deployment,
@@ -36,6 +37,7 @@ import { firstValueDisagreement } from "@bpmn-lean/differential";
 import { Scheduling, canonicalBytes, chainCapacity, type HostView, type JsonValue } from "@bpmn-lean/temporal-host/host";
 import { MemoryPopulation, heldChains, populationPort, type PopulationChain } from "@bpmn-lean/temporal-host/memory-host";
 
+import { runPopulation } from "../../kernel/test/lean-paired.ts";
 import { populationStepDigests } from "./population-digest.ts";
 import { populationPrograms } from "./population-programs.ts";
 import { DiscoveredKind, discoverScenarios, type PopulationScenarioDocument } from "./scenario-discovery.ts";

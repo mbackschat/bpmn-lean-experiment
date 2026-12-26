@@ -6,7 +6,8 @@
     "profile": "cibseven-2.2.0",
     "deployment": null,
     "version": null,
-    "versionTag": null
+    "versionTag": null,
+    "tenant": null
   },
   "options": {
     "relations": [
@@ -106,6 +107,8 @@
       "CIB-EXT-0062",
       "CIB-EXT-0063",
       "CIB-EXT-0064",
+      "CIB-EXT-0065",
+      "CIB-EXT-0066",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -137,7 +140,9 @@
       "CIB-INT-0038",
       "CIB-INT-0039",
       "CIB-INT-0043",
+      "CIB-INT-0048",
       "CIB-INT-0097",
+      "CIB-INT-0099",
       "CIB-LIM-0001",
       "CIB-LIM-0002",
       "CIB-LIM-0003",
@@ -185,6 +190,8 @@
       "textBytes": 1024,
       "instanceIdentityBytes": 1024,
       "scriptAnswers": 64,
+      "listenerAnswers": 64,
+      "scriptOperations": 64,
       "closureSteps": 100000,
       "closureWork": 10000000
     },
@@ -204,16 +211,18 @@
     "implicitCompensation": "everySubProcess",
     "errorExitCompensation": "drops",
     "multiInstanceCompensation": "perSubProcessInstance",
+    "cancelledInstanceCompensation": "compensable",
     "transactionMethods": "compatibilityAsCompensate",
     "compensationReferenceScope": "eventSubProcessParent",
     "abnormalScopeEnd": "completesNormally",
+    "interruptedScopeEnd": "completed",
     "unhandledError": "endsThrowingPath",
     "rootOutputsRerun": "rollsBack",
     "errorCatchVariables": "eventScope",
     "callBindingTime": "programAssembly",
     "timerZone": null,
     "multiInstanceBinding": "loopReferences",
-    "effectResultValues": "activityLocals",
+    "localValues": "activityLocals",
     "outputContext": "activityScope",
     "multiInstanceCounters": "cibLocals",
     "multiInstanceInputFailure": "rollback",
@@ -225,6 +234,7 @@
     "inclusiveJoinReach": "outgoingOnly",
     "branchSchedule": "declarationDepthFirst",
     "conditionalRetrigger": "eachWrite",
+    "overtakenFiring": "refused",
     "malformedTimer": "rollsBackArming",
     "messageNames": "addresses",
     "scopeStart": "required",
@@ -238,7 +248,7 @@
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
     "soleConditionalOutflow": "evaluated",
-    "startOutflow": "endsPath",
+    "eventOutflow": "endsPath",
     "levelEnd": "implicit",
     "linkCatchInflow": "passesOn",
     "gatewayFlows": "passThrough",
@@ -247,6 +257,7 @@
     "startForm": "initialMetadata",
     "initiator": "installsActor",
     "structuredParameters": "built",
+    "taskOperations": "taskService",
     "defaultRetryCycle": null,
     "defaultJobRetries": 3,
     "inertExtensions": [
@@ -1250,7 +1261,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1285,7 +1297,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1321,7 +1334,9 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "taskListeners": [],
+                "properties": []
               }
             }
           },
@@ -1348,7 +1363,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1387,7 +1403,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1423,7 +1440,9 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "taskListeners": [],
+                "properties": []
               }
             }
           },
@@ -1450,7 +1469,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1496,7 +1516,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1560,7 +1581,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1612,7 +1634,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1648,7 +1671,9 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "taskListeners": [],
+                "properties": []
               }
             }
           },
@@ -1675,7 +1700,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1714,7 +1740,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1726,49 +1753,56 @@
       "source": "Start_Process_Failed",
       "target": "Recover",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Handler_Recover_End",
       "source": "Recover",
       "target": "End_Process_Failed",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Start_Fork",
       "source": "StartEvent_RequestAccepted",
       "target": "Gateway_Fork",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Fork_Ordinary",
       "source": "Gateway_Fork",
       "target": "OrdinaryWork",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Fork_Trigger",
       "source": "Gateway_Fork",
       "target": "TriggerFailure",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Ordinary_End",
       "source": "OrdinaryWork",
       "target": "EndEvent_OrdinaryWork",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Trigger_Error",
       "source": "TriggerFailure",
       "target": "EndError_ProcessFailed",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     }
   ],
   "variables": [],
@@ -1783,5 +1817,6 @@
     "job": null,
     "task": null
   },
+  "listeners": [],
   "jobPriorityOverrides": []
 }

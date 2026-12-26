@@ -3,16 +3,16 @@
  * scope occurrence and the continuation `step.ts` tells when an occurrence completes. Part of `state.ts`, which
  * re-exports it.
  */
-import { type ElementId, type FlowId } from "../il/types.js";
+import { assertNever, type ElementId, type FlowId } from "../il/types.js";
 import {
   type ActivationRole, compareInstanceName, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Issue, type OccurrenceId,
-  rootScope, type ScopeOccurrenceId, scopeParent, type UnitKey, compareScopeSlot, type ScopeSlot,
+  occurrenceIdParts, rootScope, type ScopeOccurrenceId, scopeParent, type UnitKey, compareScopeSlot, type ScopeSlot,
 } from "./key.js";
 import { type OrderedMap, orderedInsert, orderedOfSortedChecked, orderedValues } from "./map.js";
 /** Re-exported for `busy.ts`, as Lean's `Kernel.State.Busy` sees `Kernel.State.Key` only through this module. */
 export {
-  compareInstanceName, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type OccurrenceId, rootScope,
-  type ScopeOccurrenceId, type UnitKey,
+  compareInstanceName, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type OccurrenceId, occurrenceIdParts,
+  rootScope, type ScopeOccurrenceId, type UnitKey,
 };
 /** Re-exported for `state.ts` and `range.ts`, as Lean's `Kernel.State` and `Kernel.State.Range` see `Kernel.State.Map` only
  * through the modules they import. */
@@ -22,22 +22,63 @@ export {
   orderedSelect, orderedSize, orderedTake, orderedValues,
 } from "./map.js";
 
-/** Guarded type: `step.ts` owns matching on it. Whom `Step` tells when an occurrence completes. */
+/** Guarded type: `step.ts` owns matching on it; every other module reads it through `continuationBody` below. Whom `Step` tells when an occurrence completes. */
 export enum ContinuationTag {
   /** Leave through the outgoing flows. */
   Flow = "flow",
   /** One instance of the Multi-Instance body occurrence `body`. */
   MultiInstance = "multiInstance",
-  /** A compensation handler of the run in that scope occurrence. */
+  /**
+   * A compensation handler, published in the scope occurrence `home` (`publishedIn`), which its context lies in but need
+   * not be the context's parent.
+   */
   Compensation = "compensation",
 }
 
 export type Continuation =
   | { readonly tag: ContinuationTag.Flow }
   | { readonly tag: ContinuationTag.MultiInstance; readonly body: OccurrenceId }
-  | { readonly tag: ContinuationTag.Compensation; readonly run: ScopeOccurrenceId };
+  | { readonly tag: ContinuationTag.Compensation; readonly home: ScopeOccurrenceId };
 
 export const flowContinuation: Continuation = { tag: ContinuationTag.Flow };
+
+/** What each continuation names: the type's one dispatch outside `step.ts` and the commit, kept beside the type (guard 1). */
+function continuationView(
+  continuation: Continuation,
+): { readonly body: OccurrenceId | null; readonly home: ScopeOccurrenceId | null } {
+  switch (continuation.tag) {
+    case ContinuationTag.Flow:
+      return { body: null, home: null };
+    case ContinuationTag.MultiInstance:
+      return { body: continuation.body, home: null };
+    case ContinuationTag.Compensation:
+      return { body: null, home: continuation.home };
+  }
+  return assertNever(continuation);
+}
+
+/** Lean's `Continuation.body?`: the Multi-Instance body occurrence an instance's occurrence completes into, else `null`. */
+export function continuationBody(continuation: Continuation): OccurrenceId | null {
+  return continuationView(continuation).body;
+}
+
+/**
+ * Lean's `Continuation.home?`: the scope occurrence a compensation handler is published in, `null` for any other
+ * continuation, whose occurrence is published where it begins.
+ */
+export function continuationHome(continuation: Continuation): ScopeOccurrenceId | null {
+  return continuationView(continuation).home;
+}
+
+/**
+ * Lean's `FlowSource`: the occurrence a flow token's source left by it, by its activation and role (`feature/flow.ts`
+ * `leaveSource`): an element occurrence or a Multi-Instance body, whose `take` listeners name it (R-18), since that
+ * occurrence is gone by the time the token arrives, or by an `asyncAfter` job's anchor that persists it (`released`).
+ */
+export interface FlowSource {
+  readonly activation: Issue;
+  readonly role: ActivationRole;
+}
 
 /**
  * One flow-node occurrence, from its issue until it ends. `activation` counts the activations of `element` in its
@@ -66,6 +107,12 @@ export interface Occurrence {
   readonly continuation: Continuation;
   readonly incoming: FlowId | null;
   readonly begun: boolean;
+  /**
+   * The source the token an `asyncAfter` job's anchor leaves by carries (`leaveSource`): the element occurrence or
+   * Multi-Instance body whose completion opened the job, persisted across the commit that numbers it; null for every
+   * other occurrence.
+   */
+  readonly released: FlowSource | null;
 }
 
 /**
@@ -87,6 +134,11 @@ export interface ScopeOccurrence {
   readonly position: Issue;
   readonly occurrence: OccurrenceId | null;
   readonly calledInstance: InstanceName | null;
+  /**
+   * Whether it is a frame: its occurrence's local variables and nothing else (`enterInputs` in `feature/work.ts`). It ends
+   * with that occurrence, so it is idle while the occurrence waits and no idle check completes it (`idleChecks`).
+   */
+  readonly frame: boolean;
 }
 
 /**

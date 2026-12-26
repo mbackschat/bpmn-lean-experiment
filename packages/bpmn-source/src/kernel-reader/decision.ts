@@ -141,7 +141,9 @@ function decision(element: ElementRecord): KernelJson {
   if (textOf(element, "name") === null) schema(element, "a decision without a name");
   const requires = children(element, "informationRequirement").map((requirement) =>
     textOf(asElement(requirement.requiredDecision) ?? asElement(requirement.requiredInput) ?? {}, "href") ?? "");
-  return { id, logic: logic(element), requires };
+  // A decision's `camunda:versionTag` is an attribute the DMN reader refuses (`requireDeclaredAttributes`); its version
+  // is a population's to stamp.
+  return { id, logic: logic(element), requires, version: null, versionTag: null };
 }
 
 /** Reads one DMN resource; a source the reader cannot read faithfully is refused with a `ReadRefusal`. */
@@ -157,7 +159,9 @@ export async function readDecisionResource(source: DecisionSource, limits: Limit
   if (/<\s*!DOCTYPE\b/iu.test(xml)) throw new ReadRefusal(ReadRefusalCode.SourceDoctype, null, "DOCTYPE present");
   const namespace = rootNamespace(xml);
   if (namespace === null) throw new ReadRefusal(ReadRefusalCode.ParserFailure, null, "no DMN definitions root");
-  if (namespace !== dmnModdle.uri) return { sourceSha256: sha256, namespace, expressionLanguage: null, decisions: [] };
+  if (namespace !== dmnModdle.uri) {
+    return { sourceSha256: sha256, namespace, expressionLanguage: null, decisions: [], deployment: null, tenant: null };
+  }
   let imported: unknown;
   try {
     imported = await withDeadline(() => new BpmnModdle({ dmn: dmnModdle }).fromXML(xml, "dmn:Definitions"),
@@ -180,5 +184,7 @@ export async function readDecisionResource(source: DecisionSource, limits: Limit
     namespace,
     expressionLanguage: textOf(definitions, "expressionLanguage"),
     decisions: children(definitions, "drgElement").map(decision),
+    deployment: null,
+    tenant: null,
   };
 }

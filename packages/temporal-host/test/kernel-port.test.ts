@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 
-const { kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as
+const { hostRecorded, kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as
   typeof import("../src/kernel-port.ts");
 
 const { EffectResultKind } = await import(new URL("../dist/port.js", import.meta.url).href) as
@@ -46,10 +46,14 @@ test("a stimulus's stated time reaches the kernel as its atMs", () => {
   assert.equal(decoded.input.firing, null, "a stimulus that states no firing carries none");
 });
 
-test("a stimulus that brings its own script answers is refused, since only the host's loop authors them", () => {
-  // SCRIPT-SEMANTICS-SPEC, host-evaluated values item 3: a caller-supplied answer would decide a script value no host
-  // evaluated. An empty list is refused too, so the rule never depends on what a caller sends.
-  for (const answers of [[], [{ request: { format: "javascript", source: "1", bindings: [] }, answer: { kind: "value", value: 1 } }]]) {
+test("a stimulus that brings its own answers is refused, since only the host's loop authors them", () => {
+  // SCRIPT-SEMANTICS-SPEC, host-evaluated values item 3: a caller-supplied answer would decide a script value or a
+  // listener's effect no host evaluated. An empty list is refused too, so the rule never depends on what a caller sends.
+  const script = { kind: "script", request: { format: "javascript", source: "1", bindings: [] }, answer: { kind: "value", value: 1 } };
+  const listener = {
+    kind: "listener", request: { key: "k", holder: "T", event: "end", position: 0, bindings: [] }, answer: { kind: "ran", operations: [] },
+  };
+  for (const answers of [[], [script], [listener]]) {
     assert.throws(
       () => kernelPort.decodeStimulus({ kind: "start", commandId: "start", instanceId: "I", variables: [], at: 0, answers } as never),
       /host-authored/u,
@@ -222,6 +226,46 @@ test("a state whose entry carries a scope occurrence its key disagrees with is r
 // CIB-LIM-0053: an input the host makes states no ranking of competing Conditional items, so a contest its closure
 // raises stays `unsupported`; not `rejected`, it halts a durable chain as any unsupported arrival does
 // (`workflow-host.ts`, the arrival loop). The timer's firing arms two interrupting boundaries that are both true.
+// The Error an interrupting Event Sub-Process of the process handles ends the instance only once the handler completes
+// (`State.handledError`, CIB-INT-0007), which may be after a Continue-As-New, so the codec carries it. No admitted program
+// reaches it (`profile.interruptedScopeEnd.terminated`), so this one is stepped without admission.
+test("a handled Error and the mark of the scope it interrupted cross the continuation codec, and the instance fails once its handler completes", async () => {
+  const error = `<bpmn:errorEventDefinition errorRef="Boom"/>`;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
+  <bpmn:error id="Boom" errorCode="BOOM"/>
+  <bpmn:process id="P" isExecutable="true">
+    <bpmn:startEvent id="S"/><bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="T"/><bpmn:userTask id="T"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="T" targetRef="E"/><bpmn:endEvent id="E">${error}</bpmn:endEvent>
+    <bpmn:subProcess id="H" triggeredByEvent="true">
+      <bpmn:startEvent id="HS">${error}</bpmn:startEvent><bpmn:sequenceFlow id="h1" sourceRef="HS" targetRef="HU"/>
+      <bpmn:userTask id="HU"/><bpmn:sequenceFlow id="h2" sourceRef="HU" targetRef="HE"/><bpmn:endEvent id="HE"/>
+    </bpmn:subProcess>
+  </bpmn:process>
+</bpmn:definitions>`;
+  const program = kernelPort.decodeProgram(await inlineProgramWire(xml, "test-profile", kernelProfileOptions([])));
+  let state = null as Parameters<typeof kernelPort.encodeState>[0] | null;
+  const commit = (raw: object): void => {
+    const result = kernelPort.step(program, state, kernelPort.decodeStimulus(raw as never).input);
+    assert.ok(result.committed, JSON.stringify(result));
+    state = result.state;
+  };
+  const complete = (elementId: string) => ({
+    kind: "command", commandId: elementId, occurrence: { ...occurrence, elementId }, action: { kind: "completeUserTask", values: [] },
+  });
+  commit({ kind: "start", commandId: "start", instanceId: "I", variables: [], at: 0 });
+  commit(complete("T"));
+  assert.equal(state!.handledError?.code, "BOOM");
+  const carried = kernelPort.decodeState(program, JSON.parse(JSON.stringify(kernelPort.encodeState(state!))));
+  assert.deepEqual(carried.handledError, state!.handledError);
+  assert.notEqual(state!.interrupted, null);
+  assert.deepEqual(carried.interrupted, state!.interrupted);
+  state = carried;
+  commit(complete("HU"));
+  assert.equal(state.status, "failed");
+  assert.deepEqual(state.failure, carried.handledError);
+});
+
 // The closure's marks are not on the wire (`encodeState`): a committed state holds none, and the encoder refuses one that
 // does rather than drop it, so a mark the commit failed to clear cannot vanish across a host replacement.
 test("a state still holding a closure's compensation or Multi-Instance mark is refused at encode", async () => {
@@ -325,4 +369,11 @@ test("a business Map keyed `$` round-trips through the interned continuation cod
     assert.throws(() => kernelPort.encodeState({ ...started.state, batchSignals: [{}] } as never), /running batch/u);
     assert.ok((encoded as { strings: string[] }).strings.includes("repeated-business-text"), "the text is interned");
   }
+});
+
+test("a listener request is a host failure, never a recorded outcome, so its opaque key never reaches the history", () => {
+  // The key is valid only with its input (SCRIPT-SEMANTICS-SPEC, host-evaluated values item 4): a request that reached a
+  // recorder would carry it into the history and on to the platform.
+  const payload = { key: "on1:I1:Tc3;0;e0;", holder: "T", event: "end", position: 0, bindings: [] };
+  assert.throws(() => hostRecorded({ tag: "request", request: { tag: "listener", payload } } as never), /host-request-unanswered/u);
 });

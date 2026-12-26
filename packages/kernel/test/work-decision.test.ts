@@ -9,9 +9,10 @@ import { test } from "node:test";
 
 import {
   any, b, between, cmp, decision, eq, grades, input, lit, n, nil, not, output, resource, rootValue, rule, ruleProgram, s,
-  started, table, tests,
+  started, startedUngated, table, tests,
 } from "./decision-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
+import { elementReads } from "./lean-paired.ts";
 
 const str = (value: string) => ({ tag: "string", value });
 /** A decision output under `integer`: `IntegerDataTypeTransformer` always gives `Variables.integerValue` (`:32-39`). */
@@ -150,6 +151,8 @@ test("integer conversion: signed ASCII text, integral numbers within int, else a
   assert.deepEqual(run(signs, { score: { kind: "decimal", coefficient: "1234567890123456", scale: 6 } }),
     unsupported("decision-conversion-range"));
   assert.deepEqual(run(signs, { score: { kind: "list", value: [] } }), unsupported("decision-input-kind"));
+  // An opaque value's content, which a transformer would read, is the host's (CIB-LIM-0196).
+  assert.deepEqual(run(signs, { score: { kind: "opaque", type: "json", digest: "sha256:00", size: 2 } }), unsupported("value-opaque"));
 });
 
 test("string conversion: Booleans and integers as their text, a number output literal as its digits", () => {
@@ -188,4 +191,36 @@ test("a mapped result outside the value domain is unsupported, one more matching
 test("a dash and an empty entry both match", () => {
   const logic = oneOutput([input("score"), input("channel", "string")], [rule("r1", [any, any], [lit.str("both")])]);
   assert.deepEqual(rootValue(run(logic, { channel: s("web"), score: s("1") }), "grade"), str("both"));
+});
+
+test("a Business Rule Task's binding selects among the carried definitions of its key, as a Call's does (R-38)", () => {
+  // Admission refuses a pin (`work.rule.binding`) and a key two resources declare (`decision.duplicateId`); the shape
+  // selects through `CallBinding.selects` already, so admitting the pins later reinterprets no accepted model.
+  const labelled = (label: string, version: number, versionTag: string): Json =>
+    ({ ...decision("d", oneOutput([], [rule("r1", [], [lit.str(label)])])), version, versionTag });
+  const resources = [resource([labelled("one", 1, "first")]), resource([labelled("two", 2, "second")])];
+  const graded = (binding: Json | string) =>
+    rootValue(startedUngated(ruleProgram({ resultVariable: "grade", resultMapping: "singleEntry", binding }, resources), {}), "grade");
+  assert.deepEqual(graded("latest"), str("two"));
+  assert.deepEqual(graded({ version: { value: { literal: { value: "1" } } } }), str("one"));
+  assert.deepEqual(graded({ versionTag: { value: { literal: { value: "second" } } } }), str("two"));
+  assert.deepEqual(startedUngated(ruleProgram({ binding: { version: { value: { literal: { value: "3" } } } } }, resources), {}),
+    unsupported("work-rule-decision-missing"));
+});
+
+test("a Business Rule Task reads the inputs of every decision its decision requires, transitively (R-47)", () => {
+  // Admission refuses a requirement (`decision.requirements`); the read account covers it already, and a reference to no
+  // decision of the resource, or a cycle, reads every name.
+  const scored = (id: string, name: string, requires: string[]): Json =>
+    decision(id, oneOutput([input(name)], [rule("r1", [any], [lit.str("x")])]), requires);
+  const readsOf = (decisions: Json[]) => {
+    const program = ruleProgram({ resultVariable: "grade", resultMapping: "singleEntry" }, [resource(decisions)]);
+    const index = (program.elements as Json[]).findIndex((element) => JSON.stringify(element).includes(`"id":"T"`));
+    return elementReads(program)[index]!.run;
+  };
+  const chained = readsOf([scored("d", "score", ["#e"]), scored("e", "budget", ["#f"]), scored("f", "region", [])]);
+  assert.equal(chained.all, false);
+  assert.deepEqual(["score", "budget", "region"].filter((name) => !chained.names.includes(name)), []);
+  assert.equal(readsOf([scored("d", "score", ["#input"])]).all, true);
+  assert.equal(readsOf([scored("d", "score", ["#e"]), scored("e", "budget", ["#d"])]).all, true);
 });

@@ -322,7 +322,7 @@ async function proveTerminalHistory(
   const history = detail.locator('[data-ui="execution-history"]');
   await expect(history).toContainText("ReviewException");
   expect(await historyInputs(history)).toEqual([
-    { input: "start", element: "Start_ExpenseException", signals: ["armScope"], endsInstance: false },
+    { input: "start", element: "Start_ExpenseException", signals: [], endsInstance: false },
     { input: "command", element: "None", signals: [], endsInstance: true },
   ]);
   const revisions = await history.locator("[data-revision]").evaluateAll((rows) =>

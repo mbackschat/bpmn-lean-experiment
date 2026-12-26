@@ -50,15 +50,15 @@ theorem queueBatch_queuesKeyed {s : State} (keyed : QueuesKeyed s) {unit : UnitK
   · rcases (mem_foldl_insert_key unit.tokenUnit _ _ _).mp inside with old | ⟨entry, -, same⟩
     · exact keyed.1 other index old
     · exact (UnitKey.tokenUnit_inj.mp same).1 ▸ journalled
-  · rcases (mem_foldl_insert_key (fun index => (grouped index).getD (unit.signalUnit index)) _ _ _).mp inside with
+  · rcases (mem_foldl_insert_key (batchKey unit grouped) _ _ _).mp inside with
       old | ⟨entry, -, same⟩
     · exact keyed.2.1 other index old
     · cases found : grouped entry.2 with
       | none =>
-        rw [found, Option.getD_none] at same
+        rw [batchKey_none found] at same
         exact (UnitKey.signalUnit_inj.mp same).1 ▸ journalled
       | some root =>
-        rw [found, Option.getD_some] at same
+        rw [batchKey_some found] at same
         exact absurd same.symm (roots _ root found other index)
   · dsimp only at inside
     split at inside
@@ -87,13 +87,13 @@ theorem queueBatch_tokens_size {s : State} {unit : UnitKey} (grouped : Nat → O
 each signal's key, its group root or the unit's signal step, is absent from the queue and no two of the batch's keys
 meet. -/
 theorem queueBatch_signals_size {s : State} {unit : UnitKey} {grouped : Nat → Option UnitKey}
-    (fresh : ∀ index < s.batchSignals.length, (grouped index).getD (unit.signalUnit index) ∉ s.queuedSignals)
+    (fresh : ∀ index < s.batchSignals.length, batchKey unit grouped index ∉ s.queuedSignals)
     (apart : ∀ i < s.batchSignals.length, ∀ j < s.batchSignals.length,
-      (grouped i).getD (unit.signalUnit i) = (grouped j).getD (unit.signalUnit j) → i = j) :
+      batchKey unit grouped i = batchKey unit grouped j → i = j) :
     (s.queueBatch unit grouped).queuedSignals.size = s.queuedSignals.size + s.batchSignals.length := by
   rw [queueBatch_grouped_eq]
   dsimp only
-  rw [foldl_insert_size (fun index => (grouped index).getD (unit.signalUnit index)) _ _
+  rw [foldl_insert_size (batchKey unit grouped) _ _
     (fun _ inside => fresh _ (index_lt inside)) (fun _ inA _ inB same => apart _ (index_lt inA) _ (index_lt inB) same)
     (by rw [List.zipIdx_map_snd]; exact List.nodup_range'), List.length_zipIdx]
 
@@ -102,7 +102,10 @@ by exactly its batch. -/
 theorem queueBatch_signals_size_unit {s : State} {unit : UnitKey}
     (fresh : ∀ index, unit.signalUnit index ∉ s.queuedSignals) :
     (s.queueBatch unit).queuedSignals.size = s.queuedSignals.size + s.batchSignals.length :=
-  queueBatch_signals_size (fun index _ => fresh index) fun _ _ _ _ same => (UnitKey.signalUnit_inj.mp same).2
+  queueBatch_signals_size (fun index _ => batchKey_none (grouped := fun _ => none) (index := index) rfl ▸ fresh _) fun i _ j _ same =>
+    signalPlace_inj (grouped := fun _ => none) (i := i) (j := j) rfl rfl (by
+      rw [batchKey_none (grouped := fun _ => none) rfl, batchKey_none (grouped := fun _ => none) rfl] at same
+      exact (UnitKey.signalUnit_inj.mp same).2)
 
 /-- **Multiplicity of the outboxes** (K0.14): a unit with no outbox gains one when its micro-step made an intent. -/
 theorem queueBatch_outboxes_size {s : State} {unit : UnitKey} (grouped : Nat → Option UnitKey) (fresh : unit ∉ s.outboxes) :

@@ -80,15 +80,22 @@ def stateRows : List Field := [
   ordered ``Kernel.State.batchSignals "the running unit's batch in the order it queued it, its index segment's order (DC2, DC10)",
   content ``Kernel.State.queuedSignals,
   ordered ``Kernel.State.writes "the running unit's writes in the order it made them, which `Hooks.written` reads (PC-CONDITION-01)",
+  ordered ``Kernel.State.transients "the closure's transient variables in no order any reader takes: read by membership, and dropped at commit (`State.dropTransients`)",
   ordered ``Kernel.State.batchIntents "the running unit's broadcast intents in the order it made them (DC4)",
   ordered ``Kernel.State.outboxes "each unit's intents in the order that unit made them, keyed by the unit (DC4)",
   content ``Kernel.State.slots,
   content ``Kernel.State.failure,
+  content ``Kernel.State.handledError,
+  content ``Kernel.State.interrupted,
+  content ``Kernel.State.endRaised,
   ordered ``Kernel.State.journal "a committed input's transitions in run order, fixed at commit (`Step.orderJournal`)",
   ordered ``Kernel.State.intents "a committed input's broadcast intents in run order, fixed at commit (`Step.orderJournal`)",
   content ``Kernel.State.transitions,
   ⟨``Kernel.State.offerRounds, .index [``Kernel.State.transitions] fun state => { state with offerRounds := ∅ }⟩,
-  content ``Kernel.State.draft,
+  content ``Kernel.State.draft]
+
+/-- The rows of `State` after its draft: its indexes and the micro-step's reports. -/
+def stateIndexRows : List Field := [
   ⟨``Kernel.State.busyCount, .index [``Kernel.State.queuedTokens, ``Kernel.State.batchTokens, ``Kernel.State.openItems,
     ``Kernel.State.occurrenceMap, ``Kernel.State.scopeMap, ``Kernel.FeatureSlots.parkedMap, ``Kernel.FeatureSlots.heldMap]
     fun state => { state with busyCount := ∅ }⟩,
@@ -114,6 +121,7 @@ def entryRows : List Field := [
   content ``Kernel.ScopeOccurrence.position,
   content ``Kernel.ScopeOccurrence.occurrence,
   content ``Kernel.ScopeOccurrence.calledInstance,
+  content ``Kernel.ScopeOccurrence.frame,
   -- `Occurrence`
   content ``Kernel.Occurrence.id,
   content ``Kernel.Occurrence.element,
@@ -124,14 +132,17 @@ def entryRows : List Field := [
   content ``Kernel.Occurrence.continuation,
   content ``Kernel.Occurrence.incoming,
   content ``Kernel.Occurrence.begun,
+  content ``Kernel.Occurrence.released,
+  -- `FlowSource`
+  content ``Kernel.FlowSource.activation,
+  content ``Kernel.FlowSource.role,
   -- `OpenItem`
   content ``Kernel.OpenItem.id,
   content ``Kernel.OpenItem.position,
   content ``Kernel.OpenItem.kind,
   content ``Kernel.OpenItem.element,
   content ``Kernel.OpenItem.scope,
-  content ``Kernel.OpenItem.attachedTo,
-  content ``Kernel.OpenItem.passive,
+  content ``Kernel.OpenItem.site,
   -- `WriteEvent`
   content ``Kernel.WriteEvent.scope,
   content ``Kernel.WriteEvent.name,
@@ -162,6 +173,10 @@ def journalRows : List Field := [
   ordered ``Kernel.Transition.ready "one unit's facts in the order it produced them",
   ordered ``Kernel.Transition.activated "one unit's facts in the order it produced them",
   ordered ``Kernel.Transition.instances "one unit's facts in the order it produced them",
+  ordered ``Kernel.Transition.writes "one unit's facts in the order it produced them",
+  ordered ``Kernel.Transition.dropped "one unit's facts in the order it produced them",
+  ordered ``Kernel.Transition.opened "one unit's facts in the order it produced them",
+  ordered ``Kernel.Transition.decisions "one unit's facts in the order it produced them",
   -- `Draft`
   ordered ``Kernel.Draft.started "the running unit's facts in the order it produces them",
   ordered ``Kernel.Draft.ended "the running unit's facts in the order it produces them",
@@ -169,6 +184,15 @@ def journalRows : List Field := [
   ordered ``Kernel.Draft.ready "the running unit's facts in the order it produces them",
   ordered ``Kernel.Draft.activated "the running unit's facts in the order it produces them",
   ordered ``Kernel.Draft.instances "the running unit's facts in the order it produces them",
+  ordered ``Kernel.Draft.writes "the running unit's facts in the order it produces them",
+  ordered ``Kernel.Draft.dropped "the running unit's facts in the order it produces them",
+  ordered ``Kernel.Draft.opened "the running unit's facts in the order it produces them",
+  ordered ``Kernel.Draft.decisions "the running unit's facts in the order it produces them",
+  ordered ``Kernel.Draft.frames "the running unit's removed scope occurrences in its removal order, which its cancellations' listeners read",
+  content ``Kernel.Draft.offered]
+
+/-- The rows of the facts a transition lists. -/
+def factRows : List Field := [
   -- `StartedFact`
   content ``Kernel.StartedFact.occurrence,
   content ``Kernel.StartedFact.parent,
@@ -177,7 +201,32 @@ def journalRows : List Field := [
   content ``Kernel.InstanceFact.processInstanceId,
   content ``Kernel.InstanceFact.definition,
   content ``Kernel.InstanceFact.businessKey,
-  content ``Kernel.InstanceFact.caller]
+  content ``Kernel.InstanceFact.caller,
+  -- `WriteFact`
+  content ``Kernel.WriteFact.scope,
+  content ``Kernel.WriteFact.name,
+  content ``Kernel.WriteFact.kind,
+  content ``Kernel.WriteFact.value,
+  content ``Kernel.WriteFact.source,
+  -- `DroppedFact`
+  content ``Kernel.DroppedFact.occurrence,
+  content ``Kernel.DroppedFact.interruptedBy,
+  -- `OpenedFact`
+  content ``Kernel.OpenedFact.occurrence,
+  content ``Kernel.OpenedFact.kind,
+  -- `DecisionFact`
+  content ``Kernel.DecisionFact.occurrence,
+  content ``Kernel.DecisionFact.evaluation,
+  -- `RemovedFrame`
+  content ``Kernel.RemovedFrame.entry,
+  content ``Kernel.RemovedFrame.variables,
+  ordered ``Kernel.DecisionFact.required "the decisions a decision requires, in the order the definition lists them",
+  content ``Kernel.DecisionEvaluation.decision,
+  ordered ``Kernel.DecisionEvaluation.inputs "the table's input clauses in the definition's order",
+  ordered ``Kernel.DecisionEvaluation.matched "the table's rules in the definition's order",
+  content ``Kernel.DecisionEvaluation.collectResult,
+  content ``Kernel.MatchedRule.ruleId,
+  ordered ``Kernel.MatchedRule.outputs "the table's output clauses in the definition's order"]
 
 /-- The rows of the feature slots. -/
 def slotRows : List Field := [
@@ -191,6 +240,9 @@ def slotRows : List Field := [
   content ``Kernel.FeatureSlots.touchedBodies,
   content ``Kernel.FeatureSlots.compensation,
   content ``Kernel.FeatureSlots.instances,
+  -- `HeldEntry`
+  content ``Kernel.HeldEntry.scope,
+  ordered ``Kernel.HeldEntry.writes "a held start's values in the order its release writes them, the start's own write order (R-24)",
   -- `Parked`
   content ``Kernel.Parked.occurrence,
   content ``Kernel.Parked.flow,
@@ -204,9 +256,12 @@ def slotRows : List Field := [
     slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.map fun _ record => { record with begun := 0 } } }⟩,
   ⟨``Kernel.MultiInstanceRecord.completed, .index [``Kernel.MultiInstanceRecord.iterations] fun state => { state with
     slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.map fun _ record => { record with completed := 0 } } }⟩,
+  ⟨``Kernel.MultiInstanceRecord.terminated, .index [``Kernel.MultiInstanceRecord.iterations] fun state => { state with
+    slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.map fun _ record => { record with terminated := 0 } } }⟩,
   ⟨``Kernel.MultiInstanceRecord.active, .index [``Kernel.MultiInstanceRecord.iterations] fun state => { state with
     slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.map fun _ record => { record with active := ∅ } } }⟩,
   ordered ``Kernel.MultiInstanceRecord.results "the result names one sequential body's instances left, one instance after another",
+  ordered ``Kernel.MultiInstanceRecord.awaiting "one instance's writes in the order its completing unit made them, kept beside its activation until its `asyncAfter` job counts them (R-04)",
   -- `Compensations`
   content ``Kernel.Compensations.retained,
   content ``Kernel.Compensations.runMap,
@@ -219,11 +274,20 @@ def slotRows : List Field := [
   ⟨``Kernel.Compensations.triggers, .index [``Kernel.Compensations.runMap]
     fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with triggers := ∅ } } }⟩,
   ⟨``Kernel.Compensations.retainedIn, .index [``Kernel.Compensations.retained]
-    fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with retainedIn := ∅ } } }⟩,
+    fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with retainedIn := ∅ } } }⟩]
+
+/-- The rows of each process instance's facts. -/
+def instanceRows : List Field := [
   -- `InstanceData`
   content ``Kernel.InstanceData.businessKey,
   content ``Kernel.InstanceData.definition,
-  content ``Kernel.InstanceData.suspension]
+  content ``Kernel.InstanceData.suspension,
+  keyedLater ``Kernel.InstanceData.suspendedDefinitions
+    "a set keyed by the job definition once the suspension commands write it (R-31), PLAN:G",
+  -- `JobDefinitionRef`
+  content ``Kernel.JobDefinitionRef.element,
+  content ``Kernel.JobDefinitionRef.kind,
+  content ``Kernel.JobDefinitionRef.inner]
 
 /-- The rows of the compensation records. -/
 def compensationRows : List Field := [
@@ -241,7 +305,7 @@ def compensationRows : List Field := [
   content ``Kernel.RunRecord.pending,
   content ``Kernel.RunRecord.running,
   content ``Kernel.RunRecord.leave,
-  content ``Kernel.RunRecord.resume,
+  content ``Kernel.RunRecord.onEnd,
   content ``Kernel.RunRecord.joins,
   content ``Kernel.RunRecord.readied,
   -- `CompensableChild`
@@ -256,7 +320,7 @@ def compensationRows : List Field := [
 
 /-- The table, kept in blocks under guard 6's literal bound; rows follow each structure's field order. -/
 def fields : List Field :=
-  stateRows ++ entryRows ++ journalRows ++ slotRows ++ compensationRows
+  stateRows ++ stateIndexRows ++ entryRows ++ journalRows ++ factRows ++ slotRows ++ instanceRows ++ compensationRows
 
 /-- The content projection: the state with every index the table lists erased (DC29), which KD2′'s `Frame` and every
 law over several fields compare, so no law reads an index as content. -/

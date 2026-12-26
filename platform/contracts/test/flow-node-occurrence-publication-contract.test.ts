@@ -212,9 +212,9 @@ test("keeps each step's revision inside its batch and in increasing order", () =
 });
 
 test("requires every step to begin or end an occurrence and every fact to be exact", () => {
-  rejectPage(singleStepPage([], []), /must start, end, make Ready or activate an occurrence, or begin a process instance/u);
-  rejectPage(singleStepPage("none", []), /must start, end, make Ready or activate an occurrence, or begin a process instance/u);
-  rejectPage(singleStepPage([], new Array<unknown>(1)), /must start, end, make Ready or activate an occurrence, or begin a process instance/u);
+  rejectPage(singleStepPage([], []), /must start, end, make Ready or activate an occurrence, begin a process instance or drop a firing/u);
+  rejectPage(singleStepPage("none", []), /must start, end, make Ready or activate an occurrence, begin a process instance or drop a firing/u);
+  rejectPage(singleStepPage([], new Array<unknown>(1)), /must start, end, make Ready or activate an occurrence, begin a process instance or drop a firing/u);
 
   const rejectedStarts: Array<[unknown, RegExp]> = [
     [{ ...start(startEvent), owner: 0 }, /public fields/u],
@@ -413,6 +413,29 @@ test("decodes a released occurrence's activated list and refuses an empty, repea
   ]), /activates an occurrence the page started without making it Ready/u);
 });
 
+test("decodes the firings an interruption overtook and refuses an empty, repeated, started, self-interrupted or inexact one", () => {
+  const handler = { ...reviewTask, activation: reviewTask.activation + 7 };
+  const fact = { occurrence: handler, interruptedBy: reviewTask };
+  const droppedOnly = pageWithTransitions([{ revision: 1, started: [], ended: [], dropped: [fact] }]);
+  assert.deepEqual(decodePage(droppedOnly), droppedOnly, "a step that only drops a firing is a step");
+
+  const withDropped = (dropped: unknown) => pageWithTransitions([{ revision: 1, started: [], ended: [], dropped }]);
+  rejectPage(withDropped([]), /dropped must be a nonempty dense array/u);
+  rejectPage(withDropped(null), /dropped must be a nonempty dense array/u);
+  rejectPage(withDropped([fact, fact]), /drops a firing again/u);
+  rejectPage(withDropped([{ ...fact, interruptedBy: handler }]), /must be another occurrence/u);
+  rejectPage(withDropped([{ occurrence: handler }]), /public fields/u);
+  rejectPage(withDropped([{ ...fact, owner: 0 }]), /public fields/u);
+  rejectPage(pageWithTransitions([
+    { revision: 1, started: [start(handler)], ended: [] },
+    { revision: 2, started: [], ended: [], dropped: [fact] },
+  ]), /drops a firing whose occurrence started/u);
+  rejectPage(pageWithTransitions([
+    { revision: 1, started: [], ended: [], dropped: [fact] },
+    { revision: 2, started: [start(handler)], ended: [] },
+  ]), /starts an occurrence whose firing was dropped/u);
+});
+
 test("binds the page to the requested cursor and batch limit", () => {
   const page = positiveCursorPage();
   assert.deepEqual(decodePage(page, { afterRevision: 3, limit: 2 }), page);
@@ -499,10 +522,12 @@ test("keeps role, terminal and member names synchronized with the producer schem
   assert.deepEqual(keys(schema.flowNodeOccurrencePage), Object.keys(occurrencePage()).toSorted());
   assert.deepEqual(keys(schema.flowNodeOccurrenceBatch), Object.keys(startOccurrenceBatch).toSorted());
   const released = { revision: 2, started: [], ended: [], activated: [reviewTask] };
+  const overtaken = { revision: 3, started: [], ended: [], dropped: [{ occurrence: startEvent, interruptedBy: reviewTask }] };
   assert.deepEqual(
     keys(schema.flowNodeOccurrenceTransition),
-    [...new Set([...Object.keys(heldOccurrenceBatch.transitions[1]), ...Object.keys(released), ...Object.keys(first)])].toSorted(),
+    [...new Set([...Object.keys(heldOccurrenceBatch.transitions[1]), ...Object.keys(released), ...Object.keys(overtaken), ...Object.keys(first)])].toSorted(),
   );
+  assert.deepEqual(keys(schema.droppedFiring), Object.keys(overtaken.dropped[0]!).toSorted());
   assert.deepEqual(keys(schema.processInstanceRecord), Object.keys(first.instances[0]).toSorted());
   assert.deepEqual(keys(schema.calledDefinition), [
     "deployment", "key", "namespace", "sourceSha256", "tenant", "version", "versionTag",

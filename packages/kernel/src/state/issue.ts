@@ -4,21 +4,22 @@
  * issue of the closure in progress (`scopeFresh`, `occurrenceFresh`), the unit keys of the idle check, the offer, the
  * finish and the readiness it owns (`idleUnit`, `offerUnit`, `finishUnit`, `readyUnit`), and the slot an issue takes its committed ordinal in at commit (`ClaimSlot`), the issue
  * table's value (`State.issued`), beside the issuing unit's key, which a fresh issue's text names only by its digest
- * (`IssuerText`). Part of `state.ts`, which re-exports it.
+ * (`IssuerText`), and the opaque key of a listener request, which writes an in-closure name (`listenerKey`). Part of
+ * `state.ts`, which re-exports it.
  */
-import { assertNever, compareStrings, type ElementId } from "../il/types.js";
+import { assertNever, compareStrings, type ElementId, type FlowId, utf8ByteSize } from "../il/types.js";
 import {
   ActivationRole, compareInstanceName, compareIssue, compareOccurrenceId, compareScopeSlot, type InstanceName, type FreshIssue, freshIssue, type Issue, occurrenceIdParts, type OccurrenceId, type OccurrenceKey, pushUnit,
-  type IssuerLead, issuerLead, type IssuerText, roleRank, rootScope, sameUnitKey, scopeHead, type ScopeOccurrenceId, type ScopeSlot, type UnitKey, unitRoot, UnitRootTag,
-  UnitStepTag,
+  type IssuerLead, issuerLead, type IssuerText, type OccurrenceName, roleRank, rootScope, sameUnitKey, scopeHead, type ScopeOccurrenceId, scopeSegments,
+  type ScopeSlot, spelledRole, type UnitKey, unitRoot, type UnitRoot, UnitRootTag, type UnitStep, UnitStepTag,
 } from "./key.js";
-import { orderedGet, type OrderedMap, orderedOfSortedChecked, orderedSize } from "./map.js";
+import { ListenerEvent } from "./request.js";
+import { orderedGet, type OrderedMap, orderedOfSortedChecked } from "./map.js";
 /** Re-exported for `parked-order.ts`, as Lean's `Kernel.State.ParkedOrder` sees `Kernel.State.Key` only through this module. */
 export {
   breadthUnitKey, compareOccurrenceId, compareScopeOccurrenceId, type FreshIssue, freshIssue, issueNumber, occurrenceAnchor,
   occurrenceIdParts, type OccurrenceId, type ScopeOccurrenceId, type UnitKey,
 } from "./key.js";
-import type { State } from "../state.js";
 
 /**
  * Lean's `ScopeOccurrenceId.committed?`: `scope` itself, the text of its committed path, when every segment is
@@ -47,7 +48,7 @@ export function occurrenceFresh(id: OccurrenceId): boolean {
 }
 
 /** The key of the unit that issued the fresh issue `issue`, read from the issue table, `null` for one it does not hold. */
-function issuerOf(issued: IssueTable, issue: Issue): UnitKey | null {
+export function issuerOf(issued: IssueTable, issue: Issue): UnitKey | null {
   return orderedGet(issued, issue, compareIssue)?.unit ?? null;
 }
 
@@ -290,20 +291,138 @@ export function positionUnit(issued: IssueTable, issue: Issue): UnitKey {
 /** The seed's unit key, which no micro-step runs under: the issuer between micro-steps (`State.issuing`). */
 export const seedUnit: UnitKey = unitRoot({ tag: UnitRootTag.Seed });
 
-/** The unit `state` issues under: the running micro-step's, the seed's between micro-steps (Lean's `State.issuing`). */
-export function issuerUnit(state: State): UnitKey {
-  return state.issuing?.unit ?? seedUnit;
-}
-
-/**
- * The issuer of the micro-step of `unit` that starts on `state`: its run ordinal in the closure is the number of
- * transitions the closure journalled before it, since every unit that ran journalled one (`journalDraft`).
- */
-export function issuerFor(state: State, unit: UnitKey): IssuingUnit {
-  return issuerOfRun(unit, orderedSize(state.transitions));
-}
-
 /** The issuer of the unit `unit`, the `run`th unit its closure ran. */
 export function issuerOfRun(unit: UnitKey, run: number): IssuingUnit {
   return { unit, lead: issuerLead(unit, run) };
+}
+
+/*
+ * Listener request keys (Lean's `ListenerHolder.listenerKey`): the opaque key a listener request carries, a canonical,
+ * injective text of what the listener runs for, its event and its position. Every part is self-delimiting (a string
+ * behind its UTF-8 byte length, a number closed by `;`, one letter per form), so distinct keys have distinct texts by
+ * construction, never by a fingerprint. A fresh issue is written as its unit key's root and path and its index, as Lean's
+ * holds them; this kernel's fresh issue holds only its issuer's lead (`IssuerText`), so `unitOf` gives the unit that
+ * issued it, the issue table's (`issuerOf`). The host only echoes a key and nothing decodes it.
+ */
+
+export enum ListenerHolderTag { Occurrence = "occurrence", Process = "process", Taken = "taken" }
+
+/**
+ * What a listener runs for (Lean's `ListenerHolder`): an element occurrence, a process instance for its process's own
+ * listeners, or a Sequence Flow's take, named by the occurrence that left by it and the flow, since one occurrence takes
+ * each of its flows once.
+ */
+export type ListenerHolder =
+  | Readonly<{ tag: ListenerHolderTag.Occurrence; name: OccurrenceName }>
+  | Readonly<{ tag: ListenerHolderTag.Process; name: InstanceName }>
+  | Readonly<{ tag: ListenerHolderTag.Taken; source: OccurrenceName; flow: FlowId }>;
+
+/** The unit that issued a fresh issue. */
+export type UnitOf = (issue: FreshIssue) => UnitKey;
+
+/** A string behind its UTF-8 byte length. */
+const keyText = (value: string): string => `${utf8ByteSize(value)}:${value}`;
+
+/** A number closed by `;`. */
+const keyNumber = (value: number): string => `${value};`;
+
+/** A committed scope key's path, innermost segment first, behind its length (Lean's `List CommittedSegment`). */
+function keySegments(scope: ScopeOccurrenceId): string {
+  const path = scopeSegments(scope);
+  return keyNumber(path.length) + path.map((segment) => keyText(segment.element) + keyNumber(segment.ordinal as number)).join("");
+}
+
+/** A committed occurrence key (Lean's `CommittedOccurrence`). */
+function keyCommitted(occurrence: OccurrenceId): string {
+  const { scope, element, ordinal } = occurrenceIdParts(occurrence);
+  return keySegments(scope) + keyText(element) + keyNumber(ordinal as number);
+}
+
+function keyRoot(unitRoot: UnitRoot): string {
+  switch (unitRoot.tag) {
+    case UnitRootTag.Seed:
+      return "S";
+    case UnitRootTag.Input:
+      return "I";
+    case UnitRootTag.Idle:
+      return "D" + keySegments(unitRoot.scope);
+    case UnitRootTag.Offer:
+      return "O" + keyCommitted(unitRoot.occurrence) + keyNumber(unitRoot.round);
+    case UnitRootTag.Finish:
+      return "F" + keySegments(unitRoot.scope) + keyText(unitRoot.element) + keyNumber(unitRoot.ordinal);
+    case UnitRootTag.Ready:
+      return "R" + keySegments(unitRoot.scope) + (unitRoot.trigger === null ? "-" : "+" + keyCommitted(unitRoot.trigger)) + keyNumber(unitRoot.ordinal);
+  }
+  return assertNever(unitRoot);
+}
+
+function keyStep(unitStep: UnitStep): string {
+  switch (unitStep.tag) {
+    case UnitStepTag.Signal:
+      return "s" + keyNumber(unitStep.index);
+    case UnitStepTag.Token:
+      return "t" + keyNumber(unitStep.index);
+    case UnitStepTag.Idle:
+      return "i" + keyNumber(unitStep.index);
+    case UnitStepTag.Offer:
+      return "o" + keyNumber(unitStep.index) + keyNumber(unitStep.round);
+    case UnitStepTag.Finish:
+      return "f" + keyNumber(unitStep.index) + keyNumber(unitStep.ordinal);
+    case UnitStepTag.Ready:
+      return "r" + keyNumber(unitStep.index) + keyNumber(unitStep.ordinal);
+  }
+  return assertNever(unitStep);
+}
+
+/** A unit key: its root, then its path, innermost step first, behind the path's length (Lean's `UnitKey.path`). */
+function keyUnit(key: UnitKey): string {
+  const steps: string[] = [];
+  for (let at: UnitKey = key; at.step !== null && at.parent !== null; at = at.parent) steps.push(keyStep(at.step));
+  return keyRoot(key.root) + keyNumber(steps.length) + steps.join("");
+}
+
+function keyIssue(unitOf: UnitOf, value: Issue): string {
+  const fresh = freshIssue(value);
+  return fresh === null ? "c" + keyNumber(value as number) : "f" + keyUnit(unitOf(fresh)) + keyNumber(fresh.index);
+}
+
+function keyInstance(unitOf: UnitOf, name: InstanceName): string {
+  return typeof name === "string" ? "n" + keyText(name) : "k" + keyInstance(unitOf, name.caller) + keyText(name.call) + keyIssue(unitOf, name.activation);
+}
+
+/** An occurrence's name, its role by `roleRank`, which tells the roles apart. */
+function keyOccurrence(unitOf: UnitOf, name: OccurrenceName): string {
+  return keyInstance(unitOf, name.processInstanceId) + keyText(name.element as ElementId) + keyIssue(unitOf, name.activation) +
+    keyNumber(roleRank(spelledRole(name)));
+}
+
+function keyEvent(value: ListenerEvent): string {
+  switch (value) {
+    case ListenerEvent.Start:
+      return "s";
+    case ListenerEvent.End:
+      return "e";
+    case ListenerEvent.CancelledEnd:
+      return "c";
+    case ListenerEvent.Take:
+      return "t";
+  }
+  return assertNever(value);
+}
+
+/** The key of the `position`th `value` listener `holder` runs (Lean's `ListenerHolder.key`). */
+export function listenerKey(unitOf: UnitOf, holder: ListenerHolder, value: ListenerEvent, position: number): string {
+  return keyHolder(unitOf, holder) + keyEvent(value) + keyNumber(position);
+}
+
+function keyHolder(unitOf: UnitOf, holder: ListenerHolder): string {
+  switch (holder.tag) {
+    case ListenerHolderTag.Occurrence:
+      return "o" + keyOccurrence(unitOf, holder.name);
+    case ListenerHolderTag.Process:
+      return "p" + keyInstance(unitOf, holder.name);
+    case ListenerHolderTag.Taken:
+      return "f" + keyOccurrence(unitOf, holder.source) + keyText(holder.flow);
+  }
+  return assertNever(holder);
 }

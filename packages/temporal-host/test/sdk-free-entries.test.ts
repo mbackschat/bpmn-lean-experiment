@@ -1,7 +1,7 @@
 /**
- * Locks that the `host` and `memory-host` entries declare nothing from the Temporal SDK: the SDK 1.21.0 declarations
- * fail a consumer's lib check under `exactOptionalPropertyTypes` and lack the `ms` types, so a leak would force every
- * engine and platform package to skip lib checks. The oracle is the emitted declaration graph.
+ * Locks that the `host` and `memory-host` entries declare nothing from the Temporal SDK: the SDK 1.27.0 declarations
+ * fail a consumer's lib check under `exactOptionalPropertyTypes`, so a leak would force every engine and platform package
+ * to skip lib checks. The oracle is the emitted declaration graph.
  */
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";

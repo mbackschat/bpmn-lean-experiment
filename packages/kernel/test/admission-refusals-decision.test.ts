@@ -50,7 +50,7 @@ const inCalled = (copied: boolean) => (program: Json): Json => {
       copy(activity(`CT${suffix}`, ruleWork(), { incoming: [], outgoing: [] }), "CT"), copy(end(`CE${suffix}`), "CE")),
     flow(`cs${suffix}`, `CS${suffix}`, `CT${suffix}`), flow(`ce${suffix}`, `CT${suffix}`, `CE${suffix}`)),
     processes: [{ definition: definitionRef("Called", { deployment: copied ? 2 : null }),
-      children: [`CS${suffix}`, `CT${suffix}`, `CE${suffix}`], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+      children: [`CS${suffix}`, `CT${suffix}`, `CE${suffix}`], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
   };
 };
 
@@ -76,6 +76,9 @@ const rows: Row[] = [
     mutate: inCalled(true), control: inCalled(false) },
   { code: "work.rule.resultVariable", description: "a result variable named decisionResult",
     mutate: withRule({ resultVariable: "decisionResult" }), control: withRule({ resultVariable: "grade" }) },
+  { code: "process.definition.binding", description: "a DMN resource bound to a tenant",
+    mutate: withRule({}, [resource([grades("d", "unique")], { tenant: "t" })]),
+    control: withRule({}, [resource([grades("d", "unique")], { tenant: null })]) },
   { code: "decision.namespace", description: "a DMN 1.1 resource",
     mutate: withRule({}, [resource([grades("d", "unique")], { namespace: "http://www.omg.org/spec/DMN/20151101/dmn.xsd" })]), control: admitted },
   { code: "decision.expressionLanguage", description: "a resource whose expression language is JUEL",

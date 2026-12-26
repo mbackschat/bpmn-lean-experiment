@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Definitions_OwnHandler" targetNamespace="urn:bpmn-lean:scenarios:compensation-event-subprocess-nesting:event-subprocess-own-handler">
+  <bpmn:escalation id="Escalation_Undo" escalationCode="UNDO" />
+  <bpmn:process id="Process_OwnHandler" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Start" />
+    <bpmn:intermediateThrowEvent id="IntermediateThrow_Ask">
+      <bpmn:escalationEventDefinition id="EscalationDefinition_Ask" escalationRef="Escalation_Undo" />
+    </bpmn:intermediateThrowEvent>
+    <bpmn:userTask id="UserTask_Main" name="Main work" />
+    <bpmn:endEvent id="EndEvent_Done" />
+    <bpmn:sequenceFlow id="Flow_Start_Ask" sourceRef="StartEvent_Start" targetRef="IntermediateThrow_Ask" />
+    <bpmn:sequenceFlow id="Flow_Ask_Main" sourceRef="IntermediateThrow_Ask" targetRef="UserTask_Main" />
+    <bpmn:sequenceFlow id="Flow_Main_Done" sourceRef="UserTask_Main" targetRef="EndEvent_Done" />
+    <bpmn:subProcess id="EventSubProcess_Side" triggeredByEvent="true">
+      <bpmn:startEvent id="StartEvent_Side" isInterrupting="false">
+        <bpmn:escalationEventDefinition id="EscalationDefinition_Side" escalationRef="Escalation_Undo" />
+      </bpmn:startEvent>
+      <bpmn:userTask id="UserTask_Reserve" name="Reserve" />
+      <bpmn:boundaryEvent id="Boundary_CompensateReserve" attachedToRef="UserTask_Reserve">
+        <bpmn:compensateEventDefinition id="CompensateDefinition_Reserve" />
+      </bpmn:boundaryEvent>
+      <bpmn:userTask id="UserTask_UndoReserve" name="Undo reserve" isForCompensation="true" />
+      <bpmn:parallelGateway id="Gateway_Fork" />
+      <bpmn:intermediateThrowEvent id="IntermediateThrow_Undo">
+        <bpmn:compensateEventDefinition id="CompensateDefinition_Undo" />
+      </bpmn:intermediateThrowEvent>
+      <bpmn:userTask id="UserTask_Note" name="Note" />
+      <bpmn:parallelGateway id="Gateway_Join" />
+      <bpmn:userTask id="UserTask_Inspect" name="Inspect" />
+      <bpmn:endEvent id="EndEvent_Side" />
+      <bpmn:sequenceFlow id="Flow_Side_Reserve" sourceRef="StartEvent_Side" targetRef="UserTask_Reserve" />
+      <bpmn:sequenceFlow id="Flow_Reserve_Fork" sourceRef="UserTask_Reserve" targetRef="Gateway_Fork" />
+      <bpmn:sequenceFlow id="Flow_Fork_Undo" sourceRef="Gateway_Fork" targetRef="IntermediateThrow_Undo" />
+      <bpmn:sequenceFlow id="Flow_Fork_Note" sourceRef="Gateway_Fork" targetRef="UserTask_Note" />
+      <bpmn:sequenceFlow id="Flow_Undo_Join" sourceRef="IntermediateThrow_Undo" targetRef="Gateway_Join" />
+      <bpmn:sequenceFlow id="Flow_Note_Join" sourceRef="UserTask_Note" targetRef="Gateway_Join" />
+      <bpmn:sequenceFlow id="Flow_Join_Inspect" sourceRef="Gateway_Join" targetRef="UserTask_Inspect" />
+      <bpmn:sequenceFlow id="Flow_Inspect_End" sourceRef="UserTask_Inspect" targetRef="EndEvent_Side" />
+      <bpmn:subProcess id="EventSubProcess_UndoSide" triggeredByEvent="true">
+        <bpmn:startEvent id="StartEvent_UndoSide">
+          <bpmn:compensateEventDefinition id="CompensateDefinition_UndoSide" />
+        </bpmn:startEvent>
+        <bpmn:endEvent id="EndEvent_UndoSide" />
+        <bpmn:sequenceFlow id="Flow_UndoSide" sourceRef="StartEvent_UndoSide" targetRef="EndEvent_UndoSide" />
+      </bpmn:subProcess>
+      <bpmn:association id="Association_CompensateReserve" associationDirection="One" sourceRef="Boundary_CompensateReserve" targetRef="UserTask_UndoReserve" />
+    </bpmn:subProcess>
+  </bpmn:process>
+</bpmn:definitions>

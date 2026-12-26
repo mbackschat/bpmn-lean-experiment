@@ -4,10 +4,10 @@ import { envelopeFor, headerOf } from "./build.js";
 import { formMetadata } from "./form.js";
 import {
   activityProtocol, declaredImplementation, declaredJson, delegateRoot, effectBinding, extensionProperties, fieldInjections, keyed, operation,
-  operationOf,
+  operationOf, taskListeners,
 } from "./binding.js";
 import {
-  associationMapping, associationMappings, associationTargetId, associationTargetItem, inputOutputParameters, itemDecl, javaTrim,
+  associationMapping, associationMappings, associationTargetId, associationTargetItem, connectorOf, inputOutputParameters, itemDecl, javaTrim,
   valueCopy, valueSource, variableCopies,
 } from "./data.js";
 import { messageTrigger } from "./events.js";
@@ -38,6 +38,7 @@ function serviceWork(ctx: ReadContext, element: ElementRecord): KernelJson {
     fields: fieldInjections(ctx, element),
     taskDefinition: false,
     properties: extensionProperties(ctx, element),
+    connector: connectorOf(ctx, element),
   } });
 }
 
@@ -52,7 +53,7 @@ function configuredTaskWork(element: ElementRecord): KernelJson | null {
   return ctor("service", {
     payload: {
       protocol: activityProtocol, operation: configuredHandlers.get(handler) ?? handler, keyed: false, declared: null, delegateRoot: null, resultVariable: null,
-      fields: [], taskDefinition: true, properties: [],
+      fields: [], taskDefinition: true, properties: [], connector: null,
     },
   });
 }
@@ -109,6 +110,10 @@ function userWork(ctx: ReadContext, element: ElementRecord): KernelJson {
     followUpDate: optionalSource(ctx.attribute(element, "followUpDate")),
     priority: optionalSource(ctx.attribute(element, "priority")),
     description: description(element),
+    taskListeners: taskListeners(ctx, element),
+    // None is read until the task's entry writes them (R-51): the reader refuses a `bpmn:property`
+    // (`reader.unknownProperty`).
+    properties: [],
   } });
 }
 
@@ -219,6 +224,7 @@ function sendWork(ctx: ReadContext, element: ElementRecord): KernelJson {
     messageRef: optionalId(message ?? {}),
     operationRef: optionalId(operation ?? {}),
     properties: extensionProperties(ctx, element),
+    connector: connectorOf(ctx, element),
   } });
 }
 
@@ -315,7 +321,8 @@ function workOf(ctx: ReadContext, element: ElementRecord, kind: ActivityKind): R
     case FlowElementKind.BusinessRuleTask: {
       const decisionRef = ctx.attribute(element, "decisionRef");
       if (decisionRef !== null) return { work: ruleWork(ctx, element, decisionRef), sourceType: kind };
-      return declaredImplementation(ctx, element) !== null
+      // A connector makes the task Service-Task-like as a declared implementation does (`BpmnParse.java:4763-4776`).
+      return declaredImplementation(ctx, element) !== null || ctx.extensions(element, "connector").length > 0
         ? { work: serviceWork(ctx, element), sourceType: kind }
         : { work: ruleWork(ctx, element, ""), sourceType: kind };
     }

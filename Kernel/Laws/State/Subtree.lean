@@ -207,7 +207,7 @@ theorem WellFormed.rangeKeyed {s : State} (formed : WellFormed program s) : Rang
 /-- What only cuts the three maps keeps them `RangeKeyed`: every removal (`clearInside_rangeKeyed`, …). -/
 theorem RangeKeyed.sub {s t : State} (ready : RangeKeyed s) (scopes : ScopesSub t.scopeMap s.scopeMap)
     (occurrences : OccurrencesSub t.occurrenceMap s.occurrenceMap) (items : ItemsSub t.openItems s.openItems)
-    (held : ∀ (k : OccurrenceId) (v : ScopeOccurrenceId), t.slots.heldMap[k]? = some v → s.slots.heldMap[k]? = some v) :
+    (held : ∀ (k : OccurrenceId) (v : HeldEntry), t.slots.heldMap[k]? = some v → s.slots.heldMap[k]? = some v) :
     RangeKeyed t where
   held k v found := ready.held k v (held k v found)
   scopes := scopes.keyed ready.scopes
@@ -297,10 +297,10 @@ held occurrences by the scope occurrence their keys lead with, whatever the stat
 theorem heldWithin_eq (s : State) (scope : ScopeOccurrenceId) :
     s.heldWithin scope = (heldList s.slots.heldMap).filter (State.atOrBelow scope ·.occurrence.scope) := by
   rw [heldWithin_def, Range.rangeKeys_eq_filter _ (occurrenceWithin_interval scope), heldList_toList]
-  suffices read : ∀ l : List (OccurrenceId × ScopeOccurrenceId), (∀ e ∈ l, e ∈ s.slots.heldMap.toList) →
+  suffices read : ∀ l : List (OccurrenceId × HeldEntry), (∀ e ∈ l, e ∈ s.slots.heldMap.toList) →
       ((l.map (·.1)).filter (State.atOrBelow scope ·.scope)).filterMap (fun occurrence =>
-        (s.slots.heldMap[occurrence]?).map fun held => ({ occurrence, scope := held } : Held)) =
-      (l.map fun (occurrence, held) => ({ occurrence, scope := held } : Held)).filter
+        (s.slots.heldMap[occurrence]?).map fun held => ({ occurrence, scope := held.scope } : Held)) =
+      (l.map fun (occurrence, held) => ({ occurrence, scope := held.scope } : Held)).filter
         (State.atOrBelow scope ·.occurrence.scope) from
     read _ fun _ h => h
   intro l
@@ -324,7 +324,9 @@ theorem heldWithin_subtree {s : State} (keyed : HeldKeyed s.slots.heldMap) (le :
   refine List.filter_congr fun held listed => ?_
   cases member : (s.subtree le scope).contains held.scope
   · simp
-  · rw [← keyed _ _ (mem_heldList.mp listed)]
+  · obtain ⟨v, found, same⟩ := Option.map_eq_some_iff.mp (mem_heldList.mp listed)
+    have keyedAt : held.scope = held.occurrence.scope := by rw [← same, keyed _ _ found]
+    rw [keyedAt] at member
     simp [subtree_atOrBelow (List.contains_iff_mem.mp member)]
 
 /-- The scope occurrences in `scope`'s subtree that a slot keeps alive, the parked arrivals and the held occurrences read

@@ -9,6 +9,7 @@ import type * as RealMap from "../../kernel/src/state/map.ts";
 import type * as RealRename from "../../kernel/src/state/rename.ts";
 
 // This module's parent is not the counting substitute, so the loader resolves this import to the counting module.
+// guard-exception(16): harness: counts operations on the built TypeScript kernel and asserts no semantic answer
 const map = await import(new URL("./state/map.js", import.meta.resolve("@bpmn-lean/kernel")).href) as typeof RealMap;
 
 let rename: typeof RealRename | null = null;
@@ -20,6 +21,7 @@ let rename: typeof RealRename | null = null;
  * with 13, 2026-12-06). The probe program calls it once the kernel has loaded.
  */
 export async function loadRecount(): Promise<void> {
+  // guard-exception(16): harness: counts operations on the built TypeScript kernel and asserts no semantic answer
   rename = await import(new URL("./state/rename.js", import.meta.resolve("@bpmn-lean/kernel")).href) as typeof RealRename;
 }
 

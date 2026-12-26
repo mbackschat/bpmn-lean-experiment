@@ -44,7 +44,7 @@ const callsCopy = (suffix: string, boundarySource = "QB") => (program: Json): Js
     ...withFlows(append(called, authored(start(id("QS")), "QS"), authored(activity(id("QT"), "manual", { boundaries: [late] }), "QT"),
       authored(end(id("QE")), "QE")), flow(id("q1"), id("QS"), id("QT")), flow(id("q2"), id("QT"), id("QE")),
     flow(id("q3"), id("QB"), id("QE"))),
-    processes: [{ definition: definitionRef("Q", { deployment: 2 }), children: [id("QS"), id("QT"), id("QE")], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+    processes: [{ definition: definitionRef("Q", { deployment: 2 }), children: [id("QS"), id("QT"), id("QE")], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
   };
 };
 
@@ -55,7 +55,7 @@ const callsCopy = (suffix: string, boundarySource = "QB") => (program: Json): Js
 const copying = (copies: Json, deploymentErrors: string) => (program: Json): Json => {
   const called = task(activity("T", callWork({ calledElement: text("Q"), ...copies })))(withOptions(program, { deploymentErrors }));
   return { ...withFlows(append(called, start("QS"), end("QE")), flow("q1", "QS", "QE")),
-    processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] };
+    processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] };
 };
 
 /** `T` becomes a Sub-Process declaring `items`, with the envelope `env`, whose instance runs `TS → inner → TE`. */
@@ -177,6 +177,12 @@ export const rows: readonly Row[] = [
     description: "a literal Double inside a List",
     mutate: userTaskMapping(literalValue({ kind: "list", value: [{ kind: "double", bits: "4607182418800017408" }] })),
     control: userTaskMapping(literalValue({ kind: "list", value: [{ kind: "decimal", coefficient: "1", scale: 0 }] })),
+  },
+  {
+    code: "value.opaque",
+    description: "a literal opaque value inside a Map",
+    mutate: userTaskMapping(literalValue({ kind: "map", value: [{ name: "f", value: { kind: "opaque", type: "file", digest: "d", size: 1 } }] })),
+    control: userTaskMapping(literalValue({ kind: "map", value: [{ name: "f", value: { kind: "string", value: "d" } }] })),
   },
   {
     code: "value.date",

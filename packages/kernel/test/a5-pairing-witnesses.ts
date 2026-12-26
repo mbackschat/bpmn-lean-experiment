@@ -1,11 +1,12 @@
 /**
- * The witnesses of admission's wake pairing (`pendingApart`): the A5 review's pairs, issue #211's and audit B1's,
- * shared by the refusal table (`admission-refusals-flow-fan-out.test.ts`) and the schedule oracle
+ * The witnesses of admission's wake pairing (`pendingApart`): the A5 review's pairs, issue #211's and audit B1's, and of a
+ * Conditional subscription opened beside a write or left unevaluated behind a job, of a completion beside a removal, and of two paths a contest starts, shared by the refusal tables (`admission-refusals-flow-fan-out.test.ts`,
+ * `admission-refusals-flow-conditional-races.test.ts`) and the schedule oracle
  * (`packages/differential/test/schedule-oracle.test.ts`), which runs each under every order of its closures: a control
  * admission must admit and the oracle finds no race in, and a twin admission must refuse.
  */
 import {
-  activity, boundary, catchEvent, end, flow, gateway, loop, mapping, model, scope, start, userWork, variable, writer,
+  activity, boundary, catchEvent, end, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, scope, signal, signalThrow, start, userWork, variable, withEventEnvelope, writer,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -135,4 +136,76 @@ export const loopItemRedeclared = (declared: boolean) => (program: Json): Json =
     flow("fy", "F", "Y"), flow("yc", "Y", "C"), flow("ck", "C", "K"), flow("kj", "K", "J"), flow("fx", "F", "X"), flow("xj", "X", "J"),
     flow("jm", "J", "ME"), ...inner])(program);
   return { ...shaped, variables: declared ? ["go", "item", "outcome"] : ["go", "outcome"] };
+};
+
+/**
+ * A fork into a writer `W` of `name` and, `entries` times, into the Sub-Process `H`, whose User Task `U` opens a
+ * non-interrupting Conditional boundary `CB` on the presence of `go`, its path leading to the User Task `V`. A write of `go`
+ * fires `CB` in either order, but under the writer's unit when `CB` stands and under the opener's when it opens after. With
+ * two entries the order the two `V`s are numbered in depends on those units, so `V#1` stands in either `H`.
+ */
+export const openedBesideWriter = (entries: 1 | 2, name: string) => {
+  const [written, inner] = writer("W", name, "2");
+  return model([start("S"), gateway("P", "parallel"), ...written, end("E"), scope("H", "embedded"), start("HS", null, [], "H"),
+    activity("U", userWork(), { boundaries: [boundary("CB", whenPresent("go"), { interrupting: false })] }, "H"),
+    activity("V", userWork(), {}, "H"), end("HE", "none", "H")],
+  [flow("f", "S", "P"), flow("pw", "P", "W"), ...Array.from({ length: entries }, (_, index) => flow(`ph${String(index)}`, "P", "H")),
+    flow("w", "W", "E"), flow("h", "H", "E"), flow("h1", "HS", "U"), flow("u", "U", "HE"), flow("cb", "CB", "V"), flow("v", "V", "HE"), ...inner]);
+};
+
+/**
+ * `openedBesideWriter` without its Sub-Process, small enough to run in every order: the User Tasks `U1` and `U2`, each with
+ * a non-interrupting boundary on the presence of `go`, whose paths both lead to the User Task `V`, beside the writer of `name`.
+ */
+export const hostsBesideWriter = (name: string) => {
+  const [written, inner] = writer("W", name, "2");
+  return model([start("S"), gateway("P", "parallel"), ...written, end("E"), ...["1", "2"].map((at) =>
+    activity(`U${at}`, userWork(), { boundaries: [boundary(`B${at}`, whenPresent("go"), { interrupting: false })] })), activity("V", userWork())],
+  [flow("f", "S", "P"), flow("pw", "P", "W"), flow("w", "W", "E"), flow("p1", "P", "U1"), flow("p2", "P", "U2"), flow("u1", "U1", "E"),
+    flow("u2", "U2", "E"), flow("b1", "B1", "V"), flow("b2", "B2", "V"), flow("v", "V", "E"), ...inner]);
+};
+
+/**
+ * The root's non-interrupting Conditional Event Sub-Process `K` on `flag` writes `outcome`; its Signal Event Sub-Process
+ * `G` writes `other`, which `K` does not read, then `outcome`. While the start `S` stands as its job when `stands`, `K`
+ * is open and unevaluated, so with `flag` set at the start the write of `other` fires it beside the write of `outcome`.
+ */
+export const unevaluatedHandler = (stands: boolean) => {
+  const [watching, watchingInner] = writer("KW", "outcome", "watched", "K");
+  const [other, otherInner] = writer("GO", "other", "x", "G");
+  const [outcome, outcomeInner] = writer("GW", "outcome", "signalled", "G");
+  return model([withEventEnvelope(start("S"), { asyncBefore: stands }), activity("U", userWork()), end("E"),
+    scope("K", eventSubProcess(whenPresent("flag"), false)), start("KS", whenPresent("flag"), [], "K"), ...watching, end("KE", "none", "K"),
+    scope("G", eventSubProcess(signal(), false)), start("GS", signal(), [], "G"), ...other, ...outcome, end("GE", "none", "G")],
+  [flow("f1", "S", "U"), flow("u", "U", "E"), flow("ks", "KS", "KW"), flow("kw", "KW", "KE"), flow("gs", "GS", "GO"),
+    flow("go", "GO", "GW"), flow("gw", "GW", "GE"), ...watchingInner, ...otherInner, ...outcomeInner]);
+};
+
+/**
+ * A root fork into the Signal End `T` behind the User Task `V`, the Signal catch `C`, which leads to the End `X` throwing
+ * `record`, and the Sub-Process `Q`, whose output writes `outcome` and which runs `U -> K -> KE` itself or in the
+ * Sub-Process `P`, as `level` says. `T` resumes both catches, and with `P`, `Q` completes with nothing begun in it since,
+ * beside what `X` removes.
+ */
+export const completedBesideRemoval = (record: Json | string, level: "P" | "Q" = "P") => (program: Json): Json =>
+  model([start("S"), gateway("F", "parallel"), activity("V", userWork()), end("T", signalThrow), catchEvent("C", signal()), end("X", record),
+    scope("Q", "embedded", {}, { outputs: [mapping("outcome", literalValue({ kind: "string", value: "v" }))] }),
+    ...(level === "P" ? [scope("P", "embedded", {}, {}, "Q")] : []),
+    start("US", null, [], level), activity("U", userWork(), {}, level), catchEvent("K", signal(), [], level), end("KE", "none", level)],
+  [flow("s", "S", "F"), flow("fv", "F", "V"), flow("fc", "F", "C"), flow("fq", "F", "Q"), flow("v", "V", "T"), flow("c", "C", "X"),
+    flow("us", "US", "U"), flow("u", "U", "K"), flow("k", "K", "KE")])(program);
+
+/**
+ * The User Task `H` with the Conditional boundaries `N` and `M` on one name, interrupting as `interrupts` says, whose paths
+ * write `outcome`, `M`'s only when `writes`. Ranked first, a boundary that leaves `H` standing starts its path before the
+ * other one removes `H`, and both paths go on.
+ */
+export const contestedPaths = (interrupts: readonly [boolean, boolean], writes = true) => (program: Json): Json => {
+  const [first, firstInner] = writer("NW", "outcome", "first");
+  const [second, secondInner] = writes ? writer("MW", "outcome", "second") : [[activity("MW", userWork())], []];
+  return model([start("S"), activity("H", userWork(), { boundaries: [
+    boundary("N", whenPresent("flag"), { interrupting: interrupts[0] }), boundary("M", whenPresent("flag"), { interrupting: interrupts[1] }),
+  ] }), end("HE"), ...first, end("NE"), ...second, end("ME")],
+  [flow("f1", "S", "H"), flow("h", "H", "HE"), flow("n", "N", "NW"), flow("nw", "NW", "NE"), flow("m", "M", "MW"),
+    flow("mw", "MW", "ME"), ...firstInner, ...secondInner])(program);
 };

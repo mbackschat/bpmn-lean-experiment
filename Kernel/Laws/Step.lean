@@ -2,16 +2,19 @@ module
 
 public import Kernel.Step
 public import Kernel.Laws.Hooks
-public import Kernel.Laws.Step.Ran
+public import Kernel.Laws.Step.Context
+public import Kernel.Laws.Step.Deferred
 public import Kernel.Laws.Step.Release
 public import Kernel.Laws.Step.Commit.Derived
-public import Kernel.Laws.Step.Order
 public import Kernel.Laws.Step.Jobs
 public import Kernel.Laws.Step.Stale
+public import Kernel.Laws.Step.Root
 public import Kernel.Laws.Step.Offer
 public import Kernel.Laws.Step.Finish
+public import Kernel.Laws.Step.Begin
+public import Kernel.Laws.Step.Listens
+public import Kernel.Laws.Step.Budget
 import all Kernel.Step
-import all Kernel.Step.Context
 
 /-! # Laws of the step function
 
@@ -23,14 +26,17 @@ made of, phase by phase; and which hook or state operation each committed body r
 `Kernel.Laws.Step.Ran`). This is the one module that sees `Kernel.Step`'s bodies
 ([module table](../../docs/kernel/ARCHITECTURE-SPEC.md#modules-and-build-shape)), and it holds only these body
 equations; it names no feature, no registry and no law of a feature, so a feature edit never rebuilds it. The bodies of
-`Kernel.Step.Commit`, `Kernel.Step.Jobs`, `Kernel.Step.Stale` and `Kernel.Step.Offer` are their own `Laws` modules'
-(`Kernel.Laws.Step.Commit`, `Kernel.Laws.Step.Jobs`, `Kernel.Laws.Step.Stale`, `Kernel.Laws.Step.Offer`, `Kernel.Laws.Step.Finish`), whose facts this module composes and re-exports; the bodies of `Kernel.Step.Inputs` (the clock, the issuer, the occurrence lookup, a command and an effect result) are `Kernel.Laws.Step.Inputs`'. Nothing executable imports this module.
+`Kernel.Step.Commit`, `Kernel.Step.Jobs`, `Kernel.Step.Stale`, `Kernel.Step.Offer` and `Kernel.Step.Context` are their own `Laws` modules'
+(`Kernel.Laws.Step.Commit`, `Kernel.Laws.Step.Jobs`, `Kernel.Laws.Step.Stale`, the root start's `Kernel.Laws.Step.Root`, `Kernel.Laws.Step.Offer`, `Kernel.Laws.Step.Finish`, `Kernel.Laws.Step.Context`, the begin pipeline's `Kernel.Laws.Step.Begin`, and the end listeners' `Kernel.Laws.Step.Listens`), whose facts this module composes and re-exports; the bodies of `Kernel.Step.Inputs` (the clock, the issuer, the occurrence lookup, a command and an effect result) are `Kernel.Laws.Step.Inputs`'. Nothing executable imports this module.
 
 What the registered hooks do is `Kernel.Laws.Registry`'s and each feature's `Laws` module's; an input body is restated
 whole here (`step_eq` and its siblings) and `Kernel.Laws.Step.Inputs` derives from it what a committed or rejected input
 ran; `Kernel.Laws.Step.Keeps` carries an invariant through `Step.step` from these equations, and `Kernel.Proofs`
 composes them with the feature lemmas, never opening a body.
 -/
+
+-- guard-exception(10): the body equations read `Kernel.Step`'s bodies, which only this module may open (guard 5);
+-- 2026-12-18: the completion pipeline's outputs stage took it past the ceiling, and `complete_continues` needs that body.
 
 public section
 
@@ -51,6 +57,7 @@ theorem microStep_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause
     ∃ next absorbed, body { state with issuing := unit, issueNext := 0 } = .ok next ∧ absorb hooks ctx state.batchSignals.length next = .ok absorbed ∧
       conclude hooks ctx unit cause element owner absorbed = .ok after := by
   unfold microStep at ran
+  replace ran := mapError_ok.mp ran
   split at ran
   · simp at ran
   · rename_i fresh
@@ -67,75 +74,242 @@ abbrev Unreported (state : State) : Prop := state.reporting = []
 
 /-- Emptying the reach reports of a state that reports nothing leaves it. -/
 theorem unreported_eq {state : State} (unreported : Unreported state) : { state with reporting := [] } = state := by
-  cases state
-  change _ = [] at unreported
-  subst unreported
-  rfl
+  cases state; cases (unreported : _ = []); rfl
 
 /-- A state settles as it does with its reach reports emptied, which `Step.settle` empties first. -/
-theorem settle_unreport {hooks : Hooks} {ctx : Ctx} (fuel work : Nat) (log : RunLog) (state : State) :
-    settle hooks ctx fuel work log { state with reporting := [] } = settle hooks ctx fuel work log state := by
+theorem settle_unreport {hooks : Hooks} {ctx : Ctx} (fuel work : Nat) (log : RunLog) (round : List SlotKey) (state : State) :
+    settle hooks ctx fuel work log round { state with reporting := [] } = settle hooks ctx fuel work log round state := by
   cases fuel <;> rfl
+
+/-- A join of a round commits as `JoinFired` says. -/
+theorem fireJoin_ok {hooks : Hooks} {ctx : Ctx} {slot : SlotKey} {state after : State} {unit : UnitKey}
+    (ran : fireJoin hooks ctx slot state = .ok (unit, after)) : JoinFired hooks ctx slot state unit after := by
+  unfold fireJoin at ran
+  obtain ⟨found, fires, ran⟩ := bind_ok ran
+  split at ran
+  · cases ran
+  · split at ran
+    · cases ran
+    · rename_i keyed
+      obtain ⟨left, stepped, same⟩ := bind_ok ran
+      cases same
+      exact .intro fires keyed stepped
+
+/-- How a join of a round fails in its turn (`Step.fireJoin`): its offer does, or its slot does not fire there, or the
+offer that fires is unkeyed or its micro-step fails. -/
+theorem fireJoin_error {hooks : Hooks} {ctx : Ctx} {slot : SlotKey} {state : State} {failure : Failure}
+    (errored : fireJoin hooks ctx slot state = .error failure) : offerSlot hooks ctx state slot = .error failure ∨
+      (offerSlot hooks ctx state slot = .ok none ∧ failure = .semanticFailure .invariant "ready-join-refused") ∨
+      ∃ gateway scope occurrence offered, offerSlot hooks ctx state slot = .ok (some (gateway, scope, occurrence, offered)) ∧
+        (UnitKey.offerUnit? occurrence (offerRound state occurrence) = none ∨
+          ∃ unit, microStep hooks ctx unit (.idle scope) (some gateway) scope (fun _ => .ok offered) state = .error failure) := by
+  unfold fireJoin at errored
+  cases offer : offerSlot hooks ctx state slot with
+  | error => rw [offer] at errored; cases errored; exact .inl rfl
+  | ok found =>
+    rw [offer] at errored
+    simp only [bind, Except.bind] at errored
+    split at errored
+    · cases errored; exact .inr (.inl ⟨rfl, rfl⟩)
+    · refine .inr (.inr ⟨_, _, _, _, rfl, ?_⟩)
+      split at errored
+      · exact .inl (by assumption)
+      · split at errored
+        · cases errored; exact .inr ⟨_, by assumption⟩
+        · cases errored
+
+/-- A join of a round that fires in its turn is a closure micro-step. -/
+theorem closureStep_join {hooks : Hooks} {ctx : Ctx} {log : RunLog} {slot : SlotKey} {state after : State} {unit : UnitKey}
+    (running : state.status = .running) (ran : fireJoin hooks (settleCtx ctx log state) slot state = .ok (unit, after)) :
+    ClosureStep hooks ctx log unit state after := by
+  cases fireJoin_ok ran with
+  | intro fires keyed stepped => exact .join running fires keyed stepped
+
+/-- What one entry of a closure that commits `out` does, from the entered state with its reach reports emptied, whatever
+its status, `round` the joins of a round still to fire: it stops there, the instance not running or, with no join left to
+fire, nothing left to run but a busy root; or it returns the instance's completion, the unit a quiescent state is left
+with, as its micro-step left it, reports included; or it runs one unit, the first of the joins it fires next (`Fires`) or,
+with no join left to fire, the signal, token or idle check it picks (`Picked`), and enters again from its state. So the
+one state `Step.settle` returns without emptying its reports is the completion's. -/
+theorem settle_entry {hooks : Hooks} {ctx : Ctx} {fuel work : Nat} {log : RunLog} {round : List SlotKey}
+    {entered state : State} {out : State × RunLog} (emptied : state = { entered with reporting := [] })
+    (ran : settle hooks ctx fuel work log round entered = .ok out) :
+    (out = (state, log) ∧ (state.status ≠ .running ∨
+      round = [] ∧ Quiescent hooks ctx log state ∧ (state.idle State.root && state.queuedSignals.isEmpty) = false)) ∨
+    ∃ unit after, ClosureStep hooks ctx log unit state after ∧
+      ((unit = .ofRoot (.idle []) ∧ out = (after, log.record unit) ∧ round = [] ∧ Quiescent hooks ctx log state ∧
+        state.idle State.root = true ∧ state.queuedSignals.isEmpty = true ∧
+        microStep hooks (settleCtx ctx log state) unit (.idle State.root) none State.root
+          (fun s => .ok (endInstance (settleCtx ctx log state).positionLe .completed none s)) state = .ok after) ∨
+      ∃ fuel' work' later, fuel = fuel' + 1 ∧ settle hooks ctx fuel' work' (log.record unit) later after = .ok out ∧
+        ((∃ slot, Fires hooks ctx log round state (slot :: later) ∧
+            fireJoin hooks (settleCtx ctx log state) slot state = .ok (unit, after)) ∨
+          round = [] ∧ later = [] ∧ ∃ enabled, Picked ctx log state enabled ∧
+            runEnabled hooks (settleCtx ctx log state) enabled state = .ok (unit, after))) := by
+  unfold settle at ran
+  rw [← emptied] at ran
+  dsimp only at ran
+  split at ran
+  · cases ran; exact .inl ⟨rfl, .inl (by simpa using ‹(!state.status.isRunning) = true›)⟩
+  have running : state.status = .running := by simpa using ‹¬(!state.status.isRunning) = true›
+  split at ran
+  · obtain ⟨_, more, ran⟩ := spend_ok ran
+    cases fuel <;> cases more
+    obtain ⟨⟨unit, mid⟩, fired, ran⟩ := bind_ok ran
+    exact .inr ⟨unit, mid, closureStep_join running fired, .inr ⟨_, _, _, rfl, ran, .inl ⟨_, .inl rfl, fired⟩⟩⟩
+  split at ran
+  · obtain ⟨_, more, ran⟩ := spend_ok ran
+    cases fuel <;> cases more
+    obtain ⟨mid, stepped, ran⟩ := bind_ok ran
+    exact .inr ⟨_, mid, .signal running (by assumption) stepped, .inr ⟨_, _, _, rfl, ran, .inr ⟨rfl, rfl, .signal _ _ _,
+      ⟨rfl, by assumption⟩, by simp only [runEnabled, stepped]; rfl⟩⟩⟩
+  · split at ran
+    · obtain ⟨_, more, ran⟩ := spend_ok ran
+      cases fuel <;> cases more
+      obtain ⟨mid, stepped, ran⟩ := bind_ok ran
+      exact .inr ⟨_, mid, .token running (by assumption) (by assumption) stepped, .inr ⟨_, _, _, rfl, ran,
+        .inr ⟨rfl, rfl, .token _ _, ⟨by assumption, by assumption⟩, by simp only [runEnabled, stepped]; rfl⟩⟩⟩
+    · split at ran
+      · obtain ⟨_, more, ran⟩ := spend_ok ran
+        cases fuel <;> cases more
+        split at ran
+        · simp at ran
+        · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
+          exact .inr ⟨_, mid, .idle running (by assumption) (by assumption) (by assumption) (by assumption) stepped,
+            .inr ⟨_, _, _, rfl, ran, .inr ⟨rfl, rfl, .idle _, ⟨by assumption, by assumption, by assumption⟩, by
+              rename_i keyed _
+              simp only [runEnabled, keyed, stepped]; rfl⟩⟩⟩
+      · obtain ⟨found, offered, ran⟩ := bind_ok ran
+        split at ran
+        · obtain ⟨_, more, ran⟩ := spend_ok ran
+          cases fuel <;> cases more
+          obtain ⟨⟨unit, mid⟩, fired, ran⟩ := bind_ok ran
+          exact .inr ⟨unit, mid, closureStep_join running fired, .inr ⟨_, _, _, rfl, ran,
+            .inl ⟨_, .inr ⟨rfl, by assumption, by assumption, by assumption, offered⟩, fired⟩⟩⟩
+        · have quiet : Quiescent hooks ctx log state := ⟨by assumption, by assumption, by assumption, offered⟩
+          split at ran
+          · obtain ⟨_, _, ran⟩ := spend_ok ran
+            obtain ⟨mid, stepped, ran⟩ := bind_ok ran
+            cases ran
+            have idle := ‹(state.idle State.root && state.queuedSignals.isEmpty) = true›
+            simp only [Bool.and_eq_true] at idle
+            exact .inr ⟨_, mid, .finish running quiet.1 quiet.2.1 quiet.2.2.1 offered idle.1 idle.2 stepped,
+              .inl ⟨rfl, rfl, rfl, quiet, idle.1, idle.2, stepped⟩⟩
+          · cases ran
+            exact .inl ⟨rfl, .inr ⟨rfl, quiet, by simpa using ‹¬(state.idle State.root && state.queuedSignals.isEmpty) = true›⟩⟩
+
+/-- **A closure fails on a bound, or at an entry of its loop as the unit it runs there does.** -/
+theorem settle_error {hooks : Hooks} {ctx : Ctx} {failure : Failure} : ∀ {fuel work : Nat} {log : RunLog}
+    {round : List SlotKey} {entered : State}, settle hooks ctx fuel work log round entered = .error failure →
+    failure = .unsupported "closure-bound" ∨ ∃ log' round' state,
+      Enters hooks ctx log round { entered with reporting := [] } log' round' state ∧ state.status = .running ∧
+        EntryFails hooks ctx log' round' state failure := by
+  intro fuel
+  induction fuel using Nat.strongRecOn with
+  | ind fuel ih =>
+    intro work log round entered ran
+    unfold settle at ran
+    generalize ({ entered with reporting := [] } : State) = state at ran ⊢
+    -- The unit run here fails, or the entry after it leads to the failure.
+    have stops (running : state.status = .running) (fails : EntryFails hooks ctx log round state failure) :
+        ∃ log' round' s, Enters hooks ctx log round state log' round' s ∧ State.status s = .running ∧
+          EntryFails hooks ctx log' round' s failure := ⟨_, _, _, .refl _ _ _, running, fails⟩
+    have goes {fuel' work : Nat} {later : List SlotKey} {unit : UnitKey} {mid : State} (fewer : fuel' < fuel)
+        (enter : ∀ {log' round' s}, Enters hooks ctx (log.record unit) later { mid with reporting := [] } log' round' s →
+          Enters hooks ctx log round state log' round' s)
+        (ran : settle hooks ctx fuel' work (log.record unit) later mid = .error failure) :
+        failure = .unsupported "closure-bound" ∨ ∃ log' round' s, Enters hooks ctx log round state log' round' s ∧
+          State.status s = .running ∧ EntryFails hooks ctx log' round' s failure :=
+      (ih fuel' fewer ran).imp id fun ⟨log', round', s, rest⟩ => ⟨log', round', s, enter rest.1, rest.2⟩
+    dsimp only at ran
+    split at ran
+    · cases ran
+    have running : state.status = .running := by simpa using ‹¬(!state.status.isRunning) = true›
+    split at ran
+    · refine spend_error_or ran fun _ more ran => ?_
+      cases fuel <;> cases more
+      rcases bind_error ran with fails | ⟨⟨unit, mid⟩, fired, ran⟩
+      · exact .inr (stops running (.join (.inl rfl) fails))
+      · exact goes (Nat.lt_succ_self _) (.join running (.inl rfl) fired) ran
+    split at ran
+    · rename_i first
+      refine spend_error_or ran fun _ more ran => ?_
+      cases fuel <;> cases more
+      rcases bind_error ran with fails | ⟨mid, stepped, ran⟩
+      · exact .inr (stops running (.pick (enabled := .signal _ _ _) ⟨rfl, first⟩ (by simp only [runEnabled, fails]; rfl)))
+      · exact goes (Nat.lt_succ_self _) (.pick (enabled := .signal _ _ _) running ⟨rfl, first⟩ (.signal running first stepped)
+          (by simp only [runEnabled, stepped]; rfl)) ran
+    · rename_i unsignalled
+      split at ran
+      · rename_i next
+        refine spend_error_or ran fun _ more ran => ?_
+        cases fuel <;> cases more
+        rcases bind_error ran with fails | ⟨mid, stepped, ran⟩
+        · exact .inr (stops running (.pick (enabled := .token _ _) ⟨unsignalled, next⟩ (by simp only [runEnabled, fails]; rfl)))
+        · exact goes (Nat.lt_succ_self _) (.pick (enabled := .token _ _) running ⟨unsignalled, next⟩
+            (.token running unsignalled next stepped) (by simp only [runEnabled, stepped]; rfl)) ran
+      · rename_i untokened
+        split at ran
+        · rename_i idle
+          refine spend_error_or ran fun _ more ran => ?_
+          cases fuel <;> cases more
+          split at ran
+          · rename_i unkeyed
+            cases ran
+            exact .inr (stops running (.pick (enabled := .idle _) ⟨unsignalled, untokened, idle⟩ (by
+              simp only [runEnabled, unkeyed])))
+          · rename_i keyed
+            rcases bind_error ran with fails | ⟨mid, stepped, ran⟩
+            · exact .inr (stops running (.pick (enabled := .idle _) ⟨unsignalled, untokened, idle⟩ (by
+                simp only [runEnabled, keyed, fails]; rfl)))
+            · exact goes (Nat.lt_succ_self _) (.pick (enabled := .idle _) running ⟨unsignalled, untokened, idle⟩
+                (.idle running unsignalled untokened idle keyed stepped) (by simp only [runEnabled, keyed, stepped]; rfl)) ran
+        · rename_i unidle
+          rcases bind_error ran with fails | ⟨found, offered, ran⟩
+          · exact .inr (stops running (.ready fails))
+          · split at ran
+            · have fires : Fires hooks ctx log [] state (_ :: _) := .inr ⟨rfl, unsignalled, untokened, unidle, offered⟩
+              refine spend_error_or ran fun _ more ran => ?_
+              cases fuel <;> cases more
+              rcases bind_error ran with fails | ⟨⟨unit, mid⟩, fired, ran⟩
+              · exact .inr (stops running (.join fires fails))
+              · exact goes (Nat.lt_succ_self _) (.join running fires fired) ran
+            · split at ran
+              · refine spend_error_or ran fun _ _ ran => ?_
+                rcases bind_error ran with fails | ⟨_, _, ran⟩
+                · exact .inr (stops running (.finish ⟨unsignalled, untokened, unidle, offered⟩ fails))
+                · cases ran
+              · cases ran
 
 /-- The induction principle of a closure over its run log: an invariant of the run log and the state that every closure
 micro-step preserves, the log gaining the unit it ran, and that emptying the reach reports keeps, is preserved by
-`Step.settle`, whatever its fuel and work bounds; a closure that stops on either bound commits nothing. -/
+`Step.settle`, whatever its fuel and work bounds and the joins of a round it still has to fire; a closure that stops on
+either bound commits nothing. -/
 theorem settle_induction_log {hooks : Hooks} {ctx : Ctx} (invariant : RunLog → State → Prop)
     (preserved : ∀ log unit before after, invariant log before → ClosureStep hooks ctx log unit before after →
       invariant (log.record unit) after)
     (cleared : ∀ log state, invariant log state → invariant log { state with reporting := [] }) :
-    ∀ (fuel work : Nat) (log : RunLog) (state : State) (after : State × RunLog), invariant log state →
-      settle hooks ctx fuel work log state = .ok after → invariant after.2 after.1 := by
+    ∀ (fuel work : Nat) (log : RunLog) (round : List SlotKey) (state : State) (after : State × RunLog), invariant log state →
+      settle hooks ctx fuel work log round state = .ok after → invariant after.2 after.1 := by
   intro fuel
-  induction fuel with
-  | zero => intro work log state after _ ran; simp [settle] at ran
-  | succ fuel ih =>
-    intro work log entered after entering ran
-    unfold settle at ran
+  induction fuel using Nat.strongRecOn with
+  | ind fuel ih =>
+    intro work log round entered after entering ran
     have holds := cleared _ _ entering
-    generalize ({ entered with reporting := [] } : State) = state at ran holds
-    dsimp only at ran
-    split at ran
-    · simp at ran
-    split at ran
-    · cases ran; exact holds
-    have running : state.status = .running := by simpa using ‹¬(state.status != .running) = true›
-    split at ran
-    · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
-      exact ih _ _ _ _ (preserved _ _ _ _ holds (.signal running (by assumption) stepped)) ran
-    · split at ran
-      · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
-        exact ih _ _ _ _ (preserved _ _ _ _ holds (.token running (by assumption) (by assumption) stepped)) ran
-      · split at ran
-        · split at ran
-          · simp at ran
-          · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
-            exact ih _ _ _ _ (preserved _ _ _ _ holds
-              (.idle running (by assumption) (by assumption) (by assumption) (by assumption) stepped)) ran
-        · obtain ⟨found, offered, ran⟩ := bind_ok ran
-          split at ran
-          · split at ran
-            · simp at ran
-            · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
-              exact ih _ _ _ _ (preserved _ _ _ _ holds
-                (.reoffer running (by assumption) (by assumption) (by assumption) offered (by assumption) stepped)) ran
-          · split at ran
-            · obtain ⟨mid, stepped, ran⟩ := bind_ok ran
-              cases ran
-              have quiet := ‹(state.idle State.root && state.queuedSignals.isEmpty) = true›
-              simp only [Bool.and_eq_true] at quiet
-              exact preserved _ _ _ _ holds
-                (.finish running (by assumption) (by assumption) (by assumption) offered quiet.1 quiet.2 stepped)
-            · cases ran; exact holds
+    rcases settle_entry rfl ran with ⟨rfl, _⟩ | ⟨unit, mid, stepped, ⟨_, rfl, _⟩ | ⟨_, _, _, next⟩⟩
+    · exact holds
+    · exact preserved _ _ _ _ holds stepped
+    · obtain ⟨more, later, _⟩ := next
+      subst more; exact ih _ (Nat.lt_succ_self _) _ _ _ _ _ (preserved _ _ _ _ holds stepped) later
 
 /-- The induction principle of a closure: an invariant that every closure micro-step preserves, and that emptying the
-reach reports keeps, is preserved by `Step.settle`, whatever its run log, fuel and work bounds; a closure
-that stops on either bound commits nothing. -/
+reach reports keeps, is preserved by `Step.settle`, whatever its run log, fuel and work bounds and the joins of a round it
+still has to fire; a closure that stops on either bound commits nothing. -/
 theorem settle_induction {hooks : Hooks} {ctx : Ctx} (invariant : State → Prop)
     (preserved : ∀ log unit before after, invariant before → ClosureStep hooks ctx log unit before after → invariant after)
     (cleared : ∀ state, invariant state → invariant { state with reporting := [] }) :
-    ∀ (fuel work : Nat) (log : RunLog) (state : State) (after : State × RunLog), invariant state →
-      settle hooks ctx fuel work log state = .ok after → invariant after.1 :=
+    ∀ (fuel work : Nat) (log : RunLog) (round : List SlotKey) (state : State) (after : State × RunLog), invariant state →
+      settle hooks ctx fuel work log round state = .ok after → invariant after.1 :=
   settle_induction_log (fun _ state => invariant state) (fun log unit before after holds step =>
     preserved log unit before after holds step) fun _ state holds => cleared state holds
 
@@ -143,47 +317,25 @@ theorem settle_induction {hooks : Hooks} {ctx : Ctx} (invariant : State → Prop
 root is busy or that still queues a signal, or with the instance's completion micro-step from a quiescent state whose
 root is idle and that queues no signal, the log gaining that unit. Which hooks `Step.conclude` then runs decides the
 completed state's status, so it is not stated here. -/
-theorem settle_ok_settled {hooks : Hooks} {ctx : Ctx} : ∀ {fuel work : Nat} {log : RunLog} {state : State}
-    {after : State × RunLog}, settle hooks ctx fuel work log state = .ok after → after.1.status ≠ .running ∨
+theorem settle_ok_settled {hooks : Hooks} {ctx : Ctx} : ∀ {fuel work : Nat} {log : RunLog} {round : List SlotKey} {state : State}
+    {after : State × RunLog}, settle hooks ctx fuel work log round state = .ok after → after.1.status ≠ .running ∨
       (Quiescent hooks ctx after.2 after.1 ∧ (after.1.idle State.root && after.1.queuedSignals.isEmpty) = false) ∨
       ∃ last earlier, Quiescent hooks ctx earlier last ∧ last.idle State.root = true ∧ last.queuedSignals.isEmpty = true ∧
         microStep hooks (settleCtx ctx earlier last) (.ofRoot (.idle [])) (.idle State.root) none State.root
           (fun state => .ok (endInstance (settleCtx ctx earlier last).positionLe .completed none state)) last = .ok after.1 ∧
         after.2 = earlier.record (.ofRoot (.idle [])) := by
   intro fuel
-  induction fuel with
-  | zero => intro _ _ _ _ ran; simp [settle] at ran
-  | succ fuel ih =>
-    intro work log entered after ran
-    unfold settle at ran
-    generalize ({ entered with reporting := [] } : State) = state at ran
-    dsimp only at ran
-    split at ran
-    · simp at ran
-    split at ran
-    · cases ran; exact .inl (by simpa using ‹(state.status != .running) = true›)
-    split at ran
-    · obtain ⟨_, _, ran⟩ := bind_ok ran; exact ih ran
-    · split at ran
-      · obtain ⟨_, _, ran⟩ := bind_ok ran; exact ih ran
-      · split at ran
-        · split at ran
-          · simp at ran
-          · obtain ⟨_, _, ran⟩ := bind_ok ran; exact ih ran
-        · obtain ⟨found, offered, ran⟩ := bind_ok ran
-          split at ran
-          · split at ran
-            · simp at ran
-            · obtain ⟨_, _, ran⟩ := bind_ok ran; exact ih ran
-          · have quiet : Quiescent hooks ctx log state := ⟨by assumption, by assumption, by assumption, offered⟩
-            split at ran
-            · obtain ⟨_, stepped, ran⟩ := bind_ok ran
-              cases ran
-              have idle := ‹(state.idle State.root && state.queuedSignals.isEmpty) = true›
-              simp only [Bool.and_eq_true] at idle
-              exact .inr (.inr ⟨state, log, quiet, idle.1, idle.2, stepped, rfl⟩)
-            · cases ran
-              exact .inr (.inl ⟨quiet, by simpa using ‹¬(state.idle State.root && state.queuedSignals.isEmpty) = true›⟩)
+  induction fuel using Nat.strongRecOn with
+  | ind fuel ih =>
+    intro work log round entered after ran
+    rcases settle_entry rfl ran with
+      ⟨rfl, stopped | ⟨_, quiet⟩⟩ | ⟨_, _, _, ⟨rfl, rfl, _, ends⟩ | ⟨_, _, _, next⟩⟩
+    · exact .inl stopped
+    · exact .inr (.inl quiet)
+    · obtain ⟨quiet, idle, unsignalled, stepped⟩ := ends
+      exact .inr (.inr ⟨_, log, quiet, idle, unsignalled, stepped, rfl⟩)
+    · obtain ⟨more, later, _⟩ := next
+      subst more; exact ih _ (Nat.lt_succ_self _) later
 
 /-- `Step.nextToken` restated: the earliest queued token, or the latest under `declarationDepthFirst` once no scope
 occurrence is idle. -/
@@ -193,6 +345,12 @@ theorem nextToken_eq {ctx : Ctx} {log : RunLog} {state : State} :
       | .orderInvariant => earliest log state.queuedTokens
       | .declarationDepthFirst => if (idleScope? ctx state).isSome then none else latest log state.queuedTokens := by
   unfold nextToken; rfl
+
+/-- Under `orderInvariant` the next token is the earliest queued one. -/
+theorem nextToken_orderInvariant {ctx : Ctx} {log : RunLog} {state : State}
+    (invariant : ctx.program.options.branchSchedule = .orderInvariant) :
+    nextToken ctx log state = earliest log state.queuedTokens := by
+  rw [nextToken_eq, invariant]
 
 /-- `Step.nextIndexed` restated: `nextToken`'s choice read off the token schedule index, whether an idle scope
 occurrence completes first read off the idle index. -/
@@ -209,7 +367,7 @@ theorem nextIndexed_eq {ctx : Ctx} {log : RunLog} {queue : TokenQueue} {idle : I
 
 theorem settleFrom_eq {hooks : Hooks} {ctx : Ctx} {fuel work : Nat} {unit : UnitKey} {start state : State} :
     settleFrom hooks ctx fuel work unit start state =
-      settleIndexed hooks ctx fuel work (RunLog.record {} unit) (TokenQueue.ofQueued (RunLog.record {} unit) state.queuedTokens)
+      settleIndexed hooks ctx fuel work (RunLog.record {} unit) [] (TokenQueue.ofQueued (RunLog.record {} unit) state.queuedTokens)
         (IdleRanked.seeded ctx.program.options.branchSchedule (RunLog.record {} unit) state)
         (seededRuns ctx.program.options.branchSchedule (RunLog.record {} unit) state)
         (OfferQueue.markReported unit state { pending := start.offerSeed }) { state with reporting := [] } := by
@@ -224,8 +382,8 @@ private theorem bind_congr_ok {ε α β : Type} {x : Except ε α} {f g : α →
 
 /-- `Step.settleIndexed` runs as `Step.settle` along a relation `R` of the run log, the token schedule index, the idle
 index, the settle record, the offer queue and the state under which each body's context is the one `Step.settle` builds
-(`settleCtx`), the indexes' reads of the next token, of the next idle scope occurrence and of the next offer agree with
-`Step.nextToken`, `Step.idleScope?` and `Step.reoffer?` and keep `R`, and that every closure micro-step keeps, the
+(`settleCtx`), the indexes' reads of the next token, of the next idle scope occurrence and of a rest's round agree with
+`Step.nextToken`, `Step.idleScope?` and `Step.readyJoins` and keep `R`, and that every closure micro-step keeps, the
 indexes adding the places of the tokens the micro-step queued (`TokenQueue.ran`) and of the scope occurrences it
 reported (`IdleRanked.reported`), the record re-reading the arrivals it reported (`rereadRuns`) and the queue taking
 pending the scope occurrences it reported (`OfferQueue.markReported`), from the micro-step's result with its
@@ -244,34 +402,42 @@ theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx}
       (idleIndexed (settleCtx ctx log state) log idle state).1 = idleScope? (settleCtx ctx log state) state ∧
         R log queue (idleIndexed (settleCtx ctx log state) log idle state).2 runs offers state)
     (offer : ∀ log queue idle runs offers state, R log queue idle runs offers state → state.status = .running →
-      (reofferIndexed hooks (settleCtx ctx log state) log state offers).1 = reoffer? hooks (settleCtx ctx log state) state ∧
-        R log queue idle runs (reofferIndexed hooks (settleCtx ctx log state) log state offers).2 state)
+      (readyIndexed hooks (settleCtx ctx log state) log state offers).1 = readyJoins hooks (settleCtx ctx log state) state ∧
+        R log queue idle runs (readyIndexed hooks (settleCtx ctx log state) log state offers).2 state)
     (preserved : ∀ log queue idle runs offers unit before after, R log queue idle runs offers before →
       ClosureStep hooks ctx log unit before after →
       R (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
         (idle.reported ctx.program.options.branchSchedule (log.record unit) unit after)
         (rereadRuns ctx.program.options.branchSchedule runs (log.record unit) unit after)
         (offers.markReported unit after) { after with reporting := [] }) :
-    ∀ (fuel work : Nat) (log : RunLog) (queue : TokenQueue) (idle : IdleRanked) (runs : ParkedIndex) (offers : OfferQueue)
-      (state : State), R log queue idle runs offers state →
-      settleIndexed hooks ctx fuel work log queue idle runs offers state = settle hooks ctx fuel work log state := by
+    ∀ (fuel work : Nat) (log : RunLog) (round : List SlotKey) (queue : TokenQueue) (idle : IdleRanked) (runs : ParkedIndex)
+      (offers : OfferQueue) (state : State), R log queue idle runs offers state →
+      settleIndexed hooks ctx fuel work log round queue idle runs offers state = settle hooks ctx fuel work log round state := by
   intro fuel
-  induction fuel with
-  | zero => intros; simp [settle, settleIndexed]
-  | succ fuel ih =>
-    intro work log queue idle runs offers state holds
+  induction fuel using Nat.strongRecOn with
+  | ind fuel ih =>
+    intro work log round queue idle runs offers state holds
+    -- both closures run a unit with one fewer left, or neither
+    have bounded : (match fuel with | 0 => none | fuel + 1 => some (settleIndexed hooks ctx fuel)) = none ↔
+        (match fuel with | 0 => none | fuel + 1 => some (settle hooks ctx fuel)) = none := by
+      cases fuel <;> simp
     unfold settle settleIndexed
     rw [unreported_eq (unreported _ _ _ _ _ _ holds)]
     dsimp only
     split
     · rfl
-    split
-    · rfl
-    have running : state.status = .running := by simpa using ‹¬(state.status != .running) = true›
+    have running : state.status = .running := by simpa using ‹¬(!state.status.isRunning) = true›
     rw [agree _ _ _ _ _ _ holds]
     split
+    · refine spend_congr bounded fun _ _ _ more more' => ?_
+      cases fuel <;> cases more <;> cases more'
+      exact bind_congr_ok fun (unit, after) ran => (settle_unreport _ _ _ _ _).symm ▸
+        ih _ (Nat.lt_succ_self _) _ _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ holds (closureStep_join running ran))
+    split
     · next unit signal heads =>
-      exact bind_congr_ok fun after ran => (settle_unreport _ _ _ _).symm ▸ ih _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ holds (.signal running heads ran))
+      refine spend_congr bounded fun _ _ _ more more' => ?_
+      cases fuel <;> cases more <;> cases more'
+      exact bind_congr_ok fun after ran => (settle_unreport _ _ _ _ _).symm ▸ ih _ (Nat.lt_succ_self _) _ _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ holds (.signal running heads ran))
     · next quiet =>
       obtain ⟨agree, kept⟩ := next log queue idle runs offers state holds running
       revert agree kept
@@ -284,8 +450,10 @@ theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx}
       | some pick =>
         obtain ⟨unit, token⟩ := pick
         dsimp only
-        exact bind_congr_ok fun after ran =>
-          (settle_unreport _ _ _ _).symm ▸ ih _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ kept (.token running quiet chosen ran))
+        refine spend_congr bounded fun _ _ _ more more' => ?_
+        cases fuel <;> cases more <;> cases more'
+        exact bind_congr_ok fun after ran => (settle_unreport _ _ _ _ _).symm ▸
+          ih _ (Nat.lt_succ_self _) _ _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ kept (.token running quiet chosen ran))
       | none =>
         dsimp only
         obtain ⟨agreeIdle, keptIdle⟩ := idleNext log queue' idle' runs offers state kept running
@@ -298,16 +466,18 @@ theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx}
         cases idle : idleScope? (settleCtx ctx log state) state with
         | some scope =>
           dsimp only
+          refine spend_congr bounded fun _ _ _ more more' => ?_
+          cases fuel <;> cases more <;> cases more'
           split
           · rfl
           · next unit keyed =>
-            exact bind_congr_ok fun after ran =>
-              (settle_unreport _ _ _ _).symm ▸ ih _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ keptIdle (.idle running quiet chosen idle keyed ran))
+            exact bind_congr_ok fun after ran => (settle_unreport _ _ _ _ _).symm ▸
+              ih _ (Nat.lt_succ_self _) _ _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ keptIdle (.idle running quiet chosen idle keyed ran))
         | none =>
           dsimp only
           obtain ⟨agreeOffer, keptOffer⟩ := offer log queue' idle'' runs offers state keptIdle running
           revert agreeOffer keptOffer
-          generalize reofferIndexed hooks (settleCtx ctx log state) log state offers = pair
+          generalize readyIndexed hooks (settleCtx ctx log state) log state offers = pair
           obtain ⟨found, offers'⟩ := pair
           intro agreeOffer keptOffer
           simp only at agreeOffer keptOffer
@@ -315,19 +485,18 @@ theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx}
           dsimp only
           refine bind_congr_ok fun found offered => ?_
           split
-          · split
-            · rfl
-            · next unit keyed =>
-              exact bind_congr_ok fun after ran =>
-                (settle_unreport _ _ _ _).symm ▸ ih _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ keptOffer (.reoffer running quiet chosen idle offered keyed ran))
-          · rfl
+          · refine spend_congr bounded fun _ _ _ more more' => ?_
+            cases fuel <;> cases more <;> cases more'
+            exact bind_congr_ok fun (unit, after) ran => (settle_unreport _ _ _ _ _).symm ▸
+              ih _ (Nat.lt_succ_self _) _ _ _ _ _ _ _ _ (preserved _ _ _ _ _ _ _ _ keptOffer (closureStep_join running ran))
+          · split <;> first | rfl | exact spend_congr bounded fun _ _ _ _ _ => rfl
 
 /-! ## Routing a flow token -/
 
 /-- A committed move of a flow token is one micro-step whose body routes the token along its flow. -/
 theorem moveToken_flow {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {flow : FlowId} {scope : ScopeOccurrenceId}
-    {state after : State} (ran : moveToken hooks ctx unit (.flow flow scope) state = .ok after) :
-    microStep hooks ctx unit (.arrive flow) (ctx.program.target? flow) scope (arrive hooks ctx flow scope) state =
+    {source : Option FlowSource} {state after : State} (ran : moveToken hooks ctx unit (.flow flow scope source) state = .ok after) :
+    microStep hooks ctx unit (.arrive flow) (ctx.program.target? flow) scope (arrive hooks ctx flow scope source) state =
       .ok after := by
   simpa [moveToken] using ran
 
@@ -339,6 +508,12 @@ theorem moveToken_begin {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {request : 
       (dispatchSignal hooks ctx (.begin request)) state = .ok after := by
   simpa [moveToken] using ran
 
+/-- A committed move of a deferred action is one micro-step whose body runs it (`Step.runDeferred`). -/
+theorem moveToken_deferred {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {scope : ScopeOccurrenceId} {action : DeferredAction}
+    {state after : State} (ran : moveToken hooks ctx unit (.deferred scope action) state = .ok after) :
+    microStep hooks ctx unit (.signal "deferred") none scope (fun _ => runDeferred action) state = .ok after := by
+  simpa [moveToken] using ran
+
 /-- A queued signal runs its work unless what it names is gone (`Step.SignalWork.perform`). -/
 theorem dispatchSignal_eq {hooks : Hooks} {ctx : Ctx} {signal : Signal} {state : State} :
     dispatchSignal hooks ctx signal state = (signalWork hooks ctx signal).perform state := by
@@ -346,7 +521,7 @@ theorem dispatchSignal_eq {hooks : Hooks} {ctx : Ctx} {signal : Signal} {state :
 
 /-- The work of a `write` signal is its hook. -/
 theorem writeWork_run {hooks : Hooks} {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (String × Value)}
-    {rule : WriteRule} : (signalWork hooks ctx (.write scope writes rule)).run = hooks.writeOutputs ctx scope writes rule := by
+    {writer : Writer} : (signalWork hooks ctx (.write scope writes writer)).run = hooks.writeOutputs ctx scope writes writer := by
   simp [signalWork]
 
 /-- A committed signal unit (`Step.runEnabled`) ran under its own key one micro-step of its signal's work, the signal
@@ -389,6 +564,22 @@ theorem runEnabled_idle {hooks : Hooks} {ctx : Ctx} {scope : ScopeOccurrence} {s
       cases ran
       exact ⟨keyed, stepped⟩
 
+/-- What `Step.settle` committed as a signal, token or idle unit, `Step.runEnabled` commits as that enabled unit, whatever
+batch a signal is listed under. -/
+theorem runEnabled_ran {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {state after : State} :
+    (∀ {next : Signal} {batch : UnitKey}, microStep hooks ctx unit (.signal (signalName next)) none State.root (dispatchSignal hooks ctx next)
+        { state with queuedSignals := state.queuedSignals.erase unit } = .ok after →
+      runEnabled hooks ctx (.signal unit next batch) state = .ok (unit, after)) ∧
+    (∀ {token : Token}, moveToken hooks ctx unit token (state.takeToken unit) = .ok after →
+      runEnabled hooks ctx (.token unit token) state = .ok (unit, after)) ∧
+    ∀ {scope : ScopeOccurrence}, UnitKey.idleUnit? scope.id = some unit →
+      microStep hooks ctx unit (.idle scope.id) scope.element scope.id (completeIdleScope hooks ctx scope) state = .ok after →
+      runEnabled hooks ctx (.idle scope) state = .ok (unit, after) := by
+  refine ⟨fun ran => ?_, fun ran => ?_, fun keyed ran => ?_⟩
+  · simp only [runEnabled, ran]; rfl
+  · simp only [runEnabled, ran]; rfl
+  · simp only [runEnabled, keyed, ran]; rfl
+
 /-- Every unit `Step.runEnabled` commits is one micro-step under the key it returns. -/
 theorem runEnabled_microStep {hooks : Hooks} {ctx : Ctx} {enabled : Enabled} {state after : State} {key : UnitKey}
     (ran : runEnabled hooks ctx enabled state = .ok (key, after)) :
@@ -402,6 +593,7 @@ theorem runEnabled_microStep {hooks : Hooks} {ctx : Ctx} {enabled : Enabled} {st
     cases token with
     | flow => exact ⟨_, _, _, _, _, moveToken_flow moved⟩
     | begin => exact ⟨_, _, _, _, _, moveToken_begin moved⟩
+    | deferred => exact ⟨_, _, _, _, _, moveToken_deferred moved⟩
   | idle scope => exact ⟨_, _, _, _, _, (runEnabled_idle ran).2⟩
 
 /-- The work of a `begin` signal is its begin. -/
@@ -409,74 +601,48 @@ theorem beginWork_run {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} :
     (signalWork hooks ctx (.begin request)).run = begin hooks ctx request := by
   simp [signalWork]
 
-/-- A committed arrival begins an occurrence of the element at the end of the flow, in the token's scope occurrence. -/
-theorem arrive_ok {hooks : Hooks} {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {state next : State}
-    (ran : arrive hooks ctx flow scope state = .ok next) :
-    ∃ target, ctx.program.target? flow = some target ∧
-      begin hooks ctx { element := target, scope, incoming := some flow } state = .ok next := by
+/-- A `begin` signal and an `occur` signal name the scope occurrence they begin in, which `Step.stale` reads. -/
+theorem beginWork_scopes {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} :
+    (signalWork hooks ctx (.begin request)).scopes = [request.scope] := by
+  simp [signalWork]
+
+theorem occurWork_scopes {hooks : Hooks} {ctx : Ctx} {element : ElementId} {scope : ScopeOccurrenceId} {leave : Leave}
+    {writes : List (String × Value)} {rule : WriteRule} {offers : List WriteEvent} :
+    (signalWork hooks ctx (.occur element scope leave writes rule offers)).scopes = [scope] := by
+  simp [signalWork]
+
+/-- A committed arrival at the element at the end of the flow runs the flow's take (`TookTo`), which ends it or lets it
+go on from `taken`; then it opens the element's `before` job in the token's scope occurrence, which stands, where the
+element stands its `asyncBefore` as a job (`Element.jobBefore`), and otherwise begins an occurrence of the element
+there. -/
+theorem arrive_ok {hooks : Hooks} {ctx : Ctx} {flow : FlowId} {scope : ScopeOccurrenceId} {source : Option FlowSource}
+    {state next : State} (ran : arrive hooks ctx flow scope source state = .ok next) :
+    ∃ target, ctx.program.target? flow = some target ∧ ∃ taken goes, TookTo hooks ctx flow scope source state taken goes ∧
+      ((goes = false ∧ next = taken) ∨ (goes = true ∧
+      (((ctx.program.element? target).any (·.jobBefore) = true ∧ ScopeStands taken scope ∧
+          hooks.standBefore ctx target (some flow) scope taken = .ok next) ∨
+        ((ctx.program.element? target).any (·.jobBefore) = false ∧
+          begin hooks ctx { element := target, scope, incoming := some flow } taken = .ok next)))) := by
   unfold arrive at ran
-  split at ran <;> first | simp at ran; done | exact ⟨_, by assumption, ran⟩
-
-/-- A committed begin issued the occurrence `State.beginOccurrence` makes, numbered under `Step.roleOf`, dispatched it
-to its element's hook and wrote its start's values (`writeStart_ok`). -/
-theorem begin_ok {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {state next : State}
-    (ran : begin hooks ctx request state = .ok next) :
-    ∃ sourceType begun occurrence entered, ctx.program.sourceType? request.element = some sourceType ∧
-      state.beginOccurrence request (roleOf ctx.program request) sourceType = (begun, occurrence) ∧
-      dispatch hooks ctx occurrence { inner := request.inner } request.trigger begun = .ok entered ∧
-      writeStart hooks ctx occurrence.id request.writes entered = .ok next := by
-  unfold begin at ran
   split at ran
-  · rename_i sourceType known
-    obtain ⟨_, _, ran⟩ := bind_ok ran
-    dsimp only at ran
-    obtain ⟨entered, dispatched, written⟩ := bind_ok (deferred_ok ran)
-    exact ⟨sourceType, _, _, entered, known, by simp, dispatched, written⟩
   · simp at ran
-
-/-- A begin writes no start values, or writes them outward from the scope occurrence its occurrence owns. -/
-theorem writeStart_ok {hooks : Hooks} {ctx : Ctx} {occurrence : OccurrenceId} {writes : List (String × Value)} {state after : State}
-    (ran : writeStart hooks ctx occurrence writes state = .ok after) : (writes = [] ∧ after = state) ∨ writes ≠ [] ∧
-      ∃ scope, state.localScope? occurrence = some scope ∧ hooks.writeOutputs ctx scope writes .outward state = .ok after := by
-  unfold writeStart at ran
+  rename_i target found
+  obtain ⟨⟨taken, goes⟩, took, ran⟩ := bind_ok ran
+  refine ⟨target, found, taken, goes, takeFlow_ok took, ?_⟩
+  cases goes with
+  | false => cases ran; exact .inl ⟨rfl, rfl⟩
+  | true =>
+  refine .inr ⟨rfl, ?_⟩
+  simp only [Bool.not_true, Bool.false_eq_true, ite_false] at ran
   split at ran
-  · exact .inl ⟨List.isEmpty_iff.mp ‹_›, (Except.ok.inj ran).symm⟩
-  · split at ran
-    · exact .inr ⟨fun empty => by simp_all, _, ‹_›, ran⟩
-    · simp at ran
-
-/-- An Event's occurrence numbers under its element's counter: an Event has no envelope, so no Multi-Instance body. -/
-theorem roleOf_event {program : Program} {request : BeginRequest}
-    (event : ((program.element? request.element).bind (·.event?)).isSome = true) : roleOf program request = .element := by
-  unfold roleOf
-  cases found : program.element? request.element with
-  | none => simp [found] at event
-  | some element => cases element <;> split <;> simp_all [Laws.IL.envelope?_event, Laws.IL.event?_activity,
-      Laws.IL.event?_scope, Laws.IL.event?_gateway, Laws.IL.event?_start]
-
-/-- A begin never numbers on a job counter. -/
-theorem roleOf_notJob {program : Program} {request : BeginRequest} : roleOf program request ≠ .job := by
-  unfold roleOf
-  dsimp only
-  split
-  · simp
-  · split <;> simp
-
-/-- A body numbers apart exactly for an element with a Multi-Instance envelope begun as no instance. -/
-theorem roleOf_body {program : Program} {request : BeginRequest} : roleOf program request = .multiInstanceBody ↔
-    (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true ∧
-      ∀ body, request.continuation ≠ .multiInstance body := by
-  unfold roleOf
-  dsimp only
-  generalize (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = loops
-  cases request.continuation <;> cases loops <;> simp
-
-/-- An occurrence of a Gateway goes to `Hooks.arriveGateway`: a Gateway has no envelope, so no loop wraps it. -/
-theorem dispatch_gateway {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {entry : ScopeEntry}
-    {trigger : StartTrigger} {state : State} {header : Header} {payload : GatewayPayload}
-    (element : ctx.program.element? occurrence.element = some (.gateway header payload)) :
-    dispatch hooks ctx occurrence entry trigger state = hooks.arriveGateway ctx header payload occurrence state := by
-  simp [dispatch, element, bodyLoop?, Laws.IL.envelope?_gateway]
+  · rename_i standing
+    simp only [bind, Except.bind] at ran
+    split at ran
+    · cases ran
+    rename_i required
+    exact .inl ⟨standing, requireScope_stands required, ran⟩
+  · rename_i unstanding
+    exact .inr ⟨Bool.not_eq_true _ ▸ unstanding, ran⟩
 
 /-! ## Decomposition
 
@@ -497,7 +663,7 @@ ran without opening `Kernel.Step`; it restates the bodies of `Kernel.Step.Inputs
 
 theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {input : Input} :
     step hooks program before input =
-      let ctx := { issuerContext hooks program (inputHead input).2.2.2 (inputAnswers input) with
+      let ctx := { issuerContext hooks program (inputHead input).2.2.2.1 (inputAnswers input) with
         conditionChoices := (inputHead input).2.2.1 }
       match input with
       | .start payload =>
@@ -506,35 +672,43 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
         | none => do
           let start ← chooseStart payload.startEvent (← admittedStartsFired hooks ctx payload)
           let initial ← advanceClock payload.atMs
-            (((State.initial payload.instanceId (startVariables program payload) payload.businessKey).signal (.armScope State.root)).queueBatch
+            ((State.initial payload.instanceId (startVariables program payload) payload.businessKey).queueBatch
               (.ofRoot .seed))
-          admitHead hooks ctx .start
+          admitHead hooks ctx .start payload.transients
           let unit := UnitKey.ofRoot .input
           boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule initial
             (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx) unit initial (← microStep hooks ctx unit
-            (.input .start) (some start) State.root (begin hooks ctx { element := start, scope := State.root, trigger := payload.trigger })
+            (.input .start) (some start) State.root (beginRoot hooks ctx start payload.trigger)
             initial))
-      | .command data => onRunning hooks ctx input before (command hooks ctx data)
-      | .deliver data => onRunning hooks ctx input before fun state => do
-        let (item, fired) ← hooks.delivered ctx data state
-        fireItem hooks ctx item fired state
+      | .command data =>
+        let ctx := withTakeOrder ctx before .lastFirst (commandResumed? ctx · data)
+        onRunning hooks ctx input before (command hooks ctx data)
+      | .deliver data =>
+        let ctx := withTakeOrder ctx before .lastFirst (deliveredResumed? hooks ctx data)
+        onRunning hooks ctx input before fun state => do
+          let (item, fired) ← hooks.delivered ctx data state
+          fireItem hooks ctx item fired state
       | .timerFire data =>
+        let ctx := withTakeOrder ctx before .lastFirst fun state => (timerItem? ctx state data.occurrence).bind (firedResumed? ctx state)
         let fired := onRunning hooks ctx input before fun state =>
-          match (item? ctx state data.occurrence (·.deadlineMs) <|> item? ctx state data.occurrence (·.job)) <|>
-              item? ctx state data.occurrence (·.timer) with
+          match timerItem? ctx state data.occurrence with
           | none => .error (.rejected "unknown-timer")
           | some item => fireItem hooks ctx item (.timer data.logicalTimeMs) state
-        jobRun ctx.program.options.continuationFailure fired fun _ => onRunning hooks ctx input before (jobFailure hooks ctx data)
+        jobRun ctx.program.options.continuationFailure fired fun element code =>
+          onRunning hooks ctx input before (jobFailure hooks ctx data element code)
       | .effectResult data =>
+        let ctx := { withTakeOrder ctx before .declared (effectResumed? ctx · data) with userUnknown := true }
         effectContinuation ctx data fun data =>
           onRunning hooks ctx (.effectResult data) before (deliverEffectResult hooks ctx data)
-      | .cancelInstance _ => .error (.unsupported "cancel-instance") := by
+      | .cancelInstance data => cancelInstance data := by
   unfold step; rfl
 
-/-- `Step.admittedStartsFired` restated: a start's submitted values are admitted before its starts are fired. -/
+/-- `Step.admittedStartsFired` restated: a start's submitted values are admitted and its form checked before its starts
+are fired. -/
 theorem admittedStartsFired_eq {hooks : Hooks} {ctx : Ctx} {input : StartInput} :
     admittedStartsFired hooks ctx input =
-      (admitValues ctx.program.options.bounds (input.variables.map (·.2)) *> hooks.startsFired ctx input) := by
+      (admitValues ctx.program.options.bounds (input.variables.map (·.2)) *>
+        (startForm input *> hooks.startsFired ctx input)) := by
   unfold admittedStartsFired; rfl
 
 theorem onRunning_eq {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Option State}
@@ -543,11 +717,11 @@ theorem onRunning_eq {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Optio
       (match before with
       | none => .error (.rejected "instance-not-started")
       | some state =>
-        if state.status != .running then .error (.rejected "instance-not-running")
+        if !state.status.isRunning then .error (.rejected "instance-not-running")
         else do
-          let (tag, at?, _) := inputHead input
+          let (tag, at?, _, _, transients) := inputHead input
           let start ← advanceClock at? { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder }
-          admitHead hooks ctx tag
+          admitHead hooks ctx tag transients
           let unit := UnitKey.ofRoot .input
           boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule start
             (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx) unit start
@@ -561,7 +735,7 @@ theorem microStep_rejected {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause :
     (unrun : state.transitions.contains unit = false) (unseeded : unit ≠ .ofRoot .seed)
     (rejected : body { state with issuing := unit, issueNext := 0 } = .error (.rejected code)) :
     microStep hooks ctx unit cause element owner body state = .error (.rejected code) := by
-  simp [microStep, bind, Except.bind, unrun, unseeded, rejected, deferred_rejected]
+  simp [microStep, bind, Except.bind, unrun, unseeded, rejected, deferred_rejected, Except.mapError]
 
 /-- A micro-step of a unit the closure has not run whose body fails with an invariant failure fails with it, after a transaction boundary too (#148). -/
 theorem microStep_invariant {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
@@ -569,14 +743,14 @@ theorem microStep_invariant {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause 
     (unrun : state.transitions.contains unit = false) (unseeded : unit ≠ .ofRoot .seed)
     (faulted : body { state with issuing := unit, issueNext := 0 } = .error (.semanticFailure .invariant code)) :
     microStep hooks ctx unit cause element owner body state = .error (.semanticFailure .invariant code) := by
-  simp [microStep, bind, Except.bind, unrun, unseeded, faulted, deferred_invariant]
+  simp [microStep, bind, Except.bind, unrun, unseeded, faulted, deferred_invariant, Except.mapError]
 
 /-- A committed absorb left the micro-step's state as it was, or ran the micro-step's sole completion after taking it
 off the queue. -/
 theorem absorb_ok {hooks : Hooks} {ctx : Ctx} {before : Nat} {state after : State}
     (ran : absorb hooks ctx before state = .ok after) :
     after = state ∨ ∃ occurrence leave writes rule, state.batchSignals.drop before = [.complete occurrence leave writes rule] ∧
-      complete hooks ctx occurrence leave writes rule { state with batchSignals := state.batchSignals.take before } = .ok after := by
+      complete hooks ctx occurrence leave writes rule [] { state with batchSignals := state.batchSignals.take before } = .ok after := by
   unfold absorb at ran
   split at ran
   · rename_i sole queued
@@ -622,32 +796,54 @@ theorem groupsRoots_of {hooks : Hooks} {ctx : Ctx} {written : State} {groups : L
       exact .inr ⟨_, _, _, queued, run⟩
     all_goals simp [signalWork] at readied
 
-/-- A committed transition journalled the draft under its unit, emptied the draft and the write log,
-told `Hooks.cancelled` of each cancelled occurrence in order, then `Hooks.written` of the writes, queued the releases
-they may make (`Offers`), queued the batches
+/-- What a conclusion runs before it offers its writes: the cancelled occurrences' end listeners, then, where the micro-step
+stopped the instance, its process's end listeners (`Step.processEnd`). -/
+def Notified (hooks : Hooks) (ctx : Ctx) (state folded : State) : Prop :=
+  ∃ cancelled, state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) state =
+    .ok cancelled ∧ processEnd hooks ctx cancelled = .ok folded
+
+/-- A running instance's conclusion runs no process listener. -/
+theorem processEnd_running {hooks : Hooks} {ctx : Ctx} {state : State} (running : state.status = .running) :
+    processEnd hooks ctx state = .ok state := by
+  simp only [processEnd, running, Laws.State.endMark?_running]
+
+/-- A conclusion's notices, read off: the cancelled end listeners' fold, then `Step.processEnd`. -/
+theorem Notified.parts {hooks : Hooks} {ctx : Ctx} {state folded : State} (notified : Notified hooks ctx state folded) :
+    ∃ cancelled, state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) state =
+      .ok cancelled ∧ processEnd hooks ctx cancelled = .ok folded := notified
+
+/-- `Step.processEnd` runs the process's listeners or nothing. -/
+theorem processEnd_ok {hooks : Hooks} {ctx : Ctx} {state after : State} (ran : processEnd hooks ctx state = .ok after) :
+    after = state ∨ ∃ event, hooks.processListen ctx event State.root state = .ok after := by
+  unfold processEnd at ran
+  split at ran
+  · exact .inl (Except.ok.inj ran).symm
+  all_goals exact .inr ⟨_, ran⟩
+
+/-- A committed transition told `Hooks.cancelled` of each cancelled occurrence in order and, where it stopped the
+instance, `Hooks.processListen` (`Notified`), then `Hooks.written` of the writes, journalled the draft this left under its
+unit, emptied the draft and the write log, queued the releases the writes may make (`Offers`), queued the batches
 under its unit, a body's finish and a compensation run's readiness under their group roots (`grouped`, DC30), and reset the issuer to the seed's (DC12). -/
 theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {state after : State} (ran : conclude hooks ctx unit cause element owner state = .ok after) :
-    ∃ (notified written : State) (grouped : Nat → Option UnitKey),
-      state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state)
-        { state with
-          transitions := state.transitions.insert unit
-            { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready,
-              activated := state.draft.activated, instances := state.draft.instances },
-          offerRounds := state.offerCounted unit, draft := {}, writes := [] } = .ok notified ∧
-      Offers hooks ctx state.writes notified written ∧
+    ∃ (folded written : State) (grouped : Nat → Option UnitKey),
+      Notified hooks ctx state folded ∧
+      Offers hooks ctx (folded.writes.drop folded.draft.offered) folded.writes (journalDraft unit cause element owner)
+        folded written ∧
       (GroupsRoots written grouped ∧ GroupsQueued written grouped) ∧
       after = { written.queueBatch unit grouped with issuing := .ofRoot .seed, issueNext := 0 } := by
   unfold conclude at ran
-  rw [journalDraft_eq] at ran
-  obtain ⟨notified, folded, ran⟩ := bind_ok ran
+  obtain ⟨cancelled, fold, ran⟩ := bind_ok ran
+  obtain ⟨folded, ended, ran⟩ := bind_ok ran
   obtain ⟨offered, wrote, ran⟩ := bind_ok ran
   obtain ⟨groups, keyed, ran⟩ := bind_ok ran
   split at ran
   · cases ran
   rename_i passed
+  split at ran
+  · cases ran
   obtain ⟨unqueued, apart⟩ := groupsFresh_spec (by simpa using passed)
-  refine ⟨notified, _, _, folded, ⟨offered, wrote, rfl⟩, ⟨groupsRoots_of keyed, ⟨fun index key found => ?_,
+  refine ⟨folded, _, _, ⟨cancelled, fold, ended⟩, ⟨offered, wrote, rfl⟩, ⟨groupsRoots_of keyed, ⟨fun index key found => ?_,
     ⟨fun index key found inside => ?_, apart⟩, groupsReadied_of keyed⟩⟩, (Except.ok.inj ran).symm⟩
   · rcases groupKeys_rooted keyed index key found with ⟨_, _, _, rooted⟩ | ⟨_, _, _, rooted⟩
     · exact Laws.State.finishUnit_apart rooted
@@ -659,15 +855,16 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
 (`groupsFresh_repeat`), fails as an invariant failure instead of committing a batch with a signal overwritten. The law
 that no reachable micro-step queues such a batch is issue #196's L2. -/
 theorem conclude_collision {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
-    {owner : ScopeOccurrenceId} {state notified offered : State} {groups : List (Option UnitKey)}
-    (folded : state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state)
-      (journalDraft unit cause element owner state) = .ok notified)
-    (wrote : hooks.written ctx state.writes notified = .ok offered)
-    (keyed : (queueReleases ctx state.writes offered).batchSignals.mapM
-      (fun signal => groupKey? ctx (queueReleases ctx state.writes offered) (signalWork hooks ctx signal)) = .ok groups)
-    (stale : groupsFresh (queueReleases ctx state.writes offered) groups = false) :
+    {owner : ScopeOccurrenceId} {state cancelled notified offered : State} {groups : List (Option UnitKey)}
+    (folded : state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) state = .ok cancelled)
+    (ended : processEnd hooks ctx cancelled = .ok notified)
+    (wrote : hooks.written ctx (notified.writes.drop notified.draft.offered) notified = .ok offered)
+    (keyed : (queueReleases ctx notified.writes (journalDraft unit cause element owner offered)).batchSignals.mapM
+      (fun signal => groupKey? ctx (queueReleases ctx notified.writes (journalDraft unit cause element owner offered))
+        (signalWork hooks ctx signal)) = .ok groups)
+    (stale : groupsFresh (queueReleases ctx notified.writes (journalDraft unit cause element owner offered)) groups = false) :
     conclude hooks ctx unit cause element owner state = .error (.semanticFailure .invariant "group-key-collision") := by
-  simp only [conclude, bind, Except.bind, folded, wrote, keyed, stale, Bool.not_false, ite_true]
+  simp only [conclude, bind, Except.bind, folded, ended, wrote, keyed, stale, Bool.not_false, ite_true]
 
 /-- A micro-step runs forward through its body, absorb and conclusion: `microStep_ok` read backwards. -/
 theorem microStep_of {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
@@ -679,13 +876,7 @@ theorem microStep_of {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause
     microStep hooks ctx unit cause element owner body state = .ok after := by
   have notSeed : (unit == UnitKey.ofRoot .seed) = false := by simpa using unseeded
   simp only [microStep, fresh, notSeed, Bool.false_or, Bool.false_eq_true, ite_false, bind, Except.bind, ran,
-    deferred_pass, absorbs, concludes]
-
-/-- A body that enqueued no signal leaves nothing to absorb. -/
-theorem absorb_quiet {hooks : Hooks} {ctx : Ctx} {before : Nat} {state : State}
-    (none_ : state.batchSignals.drop before = []) : absorb hooks ctx before state = .ok state := by
-  unfold absorb
-  rw [none_]
+    deferred_pass, absorbs, concludes, Except.mapError]
 
 /-- A body that enqueued no lone signal, two or more included, leaves nothing to absorb. -/
 theorem absorb_unsole {hooks : Hooks} {ctx : Ctx} {before : Nat} {state : State}
@@ -695,30 +886,42 @@ theorem absorb_unsole {hooks : Hooks} {ctx : Ctx} {before : Nat} {state : State}
   · rename_i sole same; exact absurd same (several sole)
   · rfl
 
-/-- A transition that cancelled nothing, under hooks whose notification of its writes changes nothing, is its
-journalled draft with the batches queued under its unit and the issuer reset (`conclude_ok`, forward). -/
+/-- A body that enqueued no signal leaves nothing to absorb. -/
+theorem absorb_quiet {hooks : Hooks} {ctx : Ctx} {before : Nat} {state : State}
+    (none_ : state.batchSignals.drop before = []) : absorb hooks ctx before state = .ok state := absorb_unsole (by simp [none_])
+
+/-- An offered join firing leaves its completions queued, a lone one included (DC22). -/
+theorem absorb_offered {hooks : Hooks} {ctx : Ctx} {before : Nat} {state : State} (firing : offerFiring ctx state = true) :
+    absorb hooks ctx before state = .ok state := by
+  unfold absorb
+  split <;> simp [firing]
+
+/-- A transition that cancelled nothing and left the instance running, under hooks whose notification of its writes
+changes nothing, is its journalled draft with the batches queued under its unit and the issuer reset (`conclude_ok`,
+forward). -/
 theorem conclude_quiet {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {state : State} (quiet : ∀ t, hooks.written ctx state.writes t = .ok t)
-    (clean : state.draft.cancelled = []) (unsignalled : state.batchSignals = []) (unwritten : state.writes = []) :
+    (clean : state.draft.cancelled = []) (unsignalled : state.batchSignals = []) (unwritten : state.writes = [])
+    (running : state.status = .running) :
     conclude hooks ctx unit cause element owner state = .ok
       { ({ state with
           transitions := state.transitions.insert unit
-            { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready,
-              activated := state.draft.activated, instances := state.draft.instances },
+            (state.draft.transition cause element owner),
           offerRounds := state.offerCounted unit, draft := {}, writes := [] } : State).queueBatch unit with issuing := .ofRoot .seed, issueNext := 0 } := by
   unfold conclude
   have quiet : ∀ t, hooks.written ctx [] t = .ok t := unwritten ▸ quiet
-  simp only [journalDraft_eq, clean, List.foldlM_nil, pure, Except.pure, bind, Except.bind, unwritten, quiet,
+  simp only [journalDraft_eq, clean, List.foldlM_nil, processEnd, running, Laws.State.endMark?_running, pure, Except.pure, bind, Except.bind, unwritten, List.drop_nil, quiet,
     queueReleases_nil, unsignalled, List.mapM_nil, List.getElem?_nil, Option.join_none, groupsFresh_nil,
-    Bool.not_true, Bool.false_eq_true, ite_false]
+    Bool.not_true, Bool.false_eq_true, ite_false, List.map_nil, writeAheadOfEnd_nil]
 
-/-- A transition that cancelled nothing, under hooks whose write notification changes nothing, whose batch's signals
-take no group root (`groupKey?`: no body's finish and no compensation readiness, DC30), is its journalled draft with
-the batches queued under its unit, each signal at its index, and the issuer reset (`conclude_quiet` for a batch with
-signals). -/
+/-- A transition that cancelled nothing and left the instance running, under hooks whose write notification changes
+nothing, whose batch's signals take no group root (`groupKey?`: no body's finish and no compensation readiness, DC30),
+is its journalled draft with the batches queued under its unit, each signal at its index, and the issuer reset
+(`conclude_quiet` for a batch with signals), which queues no change ahead of what it ends (`ordered`, `writeAheadOfEnd`). -/
 theorem conclude_ungrouped {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {state : State} (quiet : ∀ writes t, hooks.written ctx writes t = .ok t)
-    (clean : state.draft.cancelled = [])
+    (clean : state.draft.cancelled = []) (running : state.status = .running)
+    (ordered : writeAheadOfEnd (journalDraft unit cause element owner state) (state.batchSignals.map (signalWork hooks ctx)) = false)
     (unreleased : queueReleases ctx state.writes (journalDraft unit cause element owner state) =
       journalDraft unit cause element owner state)
     (ungrouped : ∀ signal ∈ state.batchSignals,
@@ -744,8 +947,8 @@ theorem conclude_ungrouped {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause :
     | nil => exact groupsFresh_nil t
     | cons _ _ ih => simp only [List.map_cons, groupsFresh_none, ih]
   unfold conclude
-  simp only [clean, List.foldlM_nil, pure, Except.pure, bind, Except.bind, quiet, unreleased, signals,
-    keyed _ ungrouped, fresh, Bool.not_true, Bool.false_eq_true, ite_false]
+  simp only [clean, List.foldlM_nil, processEnd, running, Laws.State.endMark?_running, pure, Except.pure, bind, Except.bind, quiet, unreleased, signals,
+    keyed _ ungrouped, fresh, Bool.not_true, Bool.false_eq_true, ite_false, ordered]
   have grouped : (fun (index : Nat) => (state.batchSignals.map fun _ => (none : Option UnitKey))[index]?.join) =
       fun _ => none := by
     funext index
@@ -774,23 +977,44 @@ theorem closureStep_unbatched (queued : ∀ (state : State) unit grouped, Unbatc
   | signal _ _ ran => exact microStep_unbatched queued ran
   | token _ _ _ ran => unfold moveToken at ran; split at ran <;> exact microStep_unbatched queued ran
   | idle _ _ _ _ _ ran => exact microStep_unbatched queued ran
-  | reoffer _ _ _ _ _ _ ran => exact microStep_unbatched queued ran
+  | join _ _ _ ran => exact microStep_unbatched queued ran
   | finish _ _ _ _ _ _ _ ran => exact microStep_unbatched queued ran
 
 /-- A committed closure from a micro-step's result settles with no running batch: what `Phases.runOrder` orders. -/
 theorem settle_unbatched (queued : ∀ (state : State) unit grouped, Unbatched (state.queueBatch unit grouped)) {hooks : Hooks}
-    {ctx : Ctx} {fuel work : Nat} {log : RunLog} {state : State} {after : State × RunLog} (unbatched : Unbatched state)
-    (ran : settle hooks ctx fuel work log state = .ok after) : Unbatched after.1 :=
+    {ctx : Ctx} {fuel work : Nat} {log : RunLog} {round : List SlotKey} {state : State} {after : State × RunLog} (unbatched : Unbatched state)
+    (ran : settle hooks ctx fuel work log round state = .ok after) : Unbatched after.1 :=
   settle_induction Unbatched (fun _ _ _ _ _ step => closureStep_unbatched queued step) (fun _ held => held) fuel work log
-    state after unbatched ran
+    round state after unbatched ran
+
+/-- The offer a completed Multi-Instance instance makes of its micro-step's unoffered writes (`Step.continueAfter`):
+the take's offer (`Hooks.evaluateTaken`) on the instance's scope occurrence, marked offered. -/
+abbrev InstanceOffered (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (state offered : State) (interrupted : Bool) :
+    Prop :=
+  ∃ evaluated, hooks.evaluateTaken ctx occurrence.scope (state.writes.drop state.draft.offered) state = .ok (evaluated, interrupted) ∧
+    offered = markOffered .ran state evaluated
+
+/-- A constant map that succeeded mapped a success to its constant. -/
+private theorem ok_const_map {α β ε : Type} {x : Except ε α} {b c : β} (ran : (fun _ => b) <$> x = .ok c) :
+    c = b ∧ ∃ a, x = .ok a := by
+  cases x with
+  | error _ => cases ran
+  | ok a => exact ⟨(Except.ok.inj ran).symm, a, rfl⟩
 
 /-- How a completed occurrence goes on (`Step.continueAfter`): by its continuation's hook, or, raised away, not at all
-unless it was a compensation handler. -/
+unless it was a Multi-Instance instance (`Hooks.instanceEnded`) or a compensation handler; a completed instance goes on
+only past the offer of its writes, and only where that offer interrupted nothing, else leaving the offer once its
+completion passed its check. The outflow never takes a raised leave, so `Feature.Flow.outflow`'s
+`outflow-of-raised-occurrence` failure is unreachable, though the code keeps the check. -/
 theorem continueAfter_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {leave : Leave}
     {writes : List (String × Value)} {state after : State}
     (ran : continueAfter hooks ctx occurrence leave writes state = .ok after) :
-    after = state ∨ hooks.outflow ctx occurrence leave state = .ok after ∨
-      (∃ body, hooks.instanceCompleted ctx body occurrence writes state = .ok after) ∨
+    after = state ∨ (leave ≠ .raised ∧ hooks.outflow ctx occurrence leave state = .ok after) ∨
+      (∃ body offered, (InstanceOffered hooks ctx occurrence state offered true ∧ after = offered ∧
+          (∃ checked, hooks.instanceCompleted ctx body occurrence writes .interrupted offered = .ok checked) ∨
+        InstanceOffered hooks ctx occurrence state offered false ∧
+          hooks.instanceCompleted ctx body occurrence writes .counted offered = .ok after)) ∨
+      (∃ body, hooks.instanceEnded ctx body occurrence state = .ok after) ∨
       hooks.handlerCompleted ctx occurrence state = .ok after ∨
         hooks.handlerEnded ctx occurrence state = .ok after := by
   unfold continueAfter at ran
@@ -798,24 +1022,53 @@ theorem continueAfter_ok {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {
     simp only [continuation, Bool.false_eq_true, ite_true, ite_false] at ran
   all_goals first
     | exact .inl (Except.ok.inj ran).symm
-    | exact .inr (.inl ran)
-    | exact .inr (.inr (.inl ⟨_, ran⟩))
-    | exact .inr (.inr (.inr (.inl ran)))
-    | exact .inr (.inr (.inr (.inr ran)))
+    | exact .inr (.inl ⟨nofun, ran⟩)
+    | exact .inr (.inr (.inr (.inl ⟨_, ran⟩)))
+    | exact .inr (.inr (.inr (.inr (.inl ran))))
+    | exact .inr (.inr (.inr (.inr (.inr ran))))
+    | skip
+  all_goals
+    obtain ⟨⟨evaluated, interrupted⟩, evaluation, ran⟩ := bind_ok ran
+    cases interrupted
+    · exact .inr (.inr (.inl ⟨_, _, .inr ⟨⟨evaluated, evaluation, rfl⟩, ran⟩⟩))
+    · obtain ⟨same, checked⟩ := ok_const_map ran
+      exact .inr (.inr (.inl ⟨‹OccurrenceId›, _, .inl ⟨⟨evaluated, evaluation, rfl⟩, same, checked⟩⟩))
+
+/-- A completed Multi-Instance instance whose writes' offer interrupts its scope occurrence takes none of the loop's
+continuation (the count, the completion condition, the next instance or the finish): `Hooks.instanceCompleted`, told
+the interruption, only checks the completion, whose state the step discards, leaving only the offer, and the body is
+left to the cancellation the interrupting firing queued (CIB-INT-0042, CIB-OP-0016). A completion the check rejects
+fails the step, whether or not its writes interrupt. -/
+theorem continueAfter_interrupted {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {body : OccurrenceId}
+    {leave : Leave} {writes : List (String × Value)} {state evaluated : State}
+    (loop : occurrence.continuation = .multiInstance body) (unraised : leave ≠ .raised)
+    (evaluation : hooks.evaluateTaken ctx occurrence.scope (state.writes.drop state.draft.offered) state = .ok (evaluated, true)) :
+    continueAfter hooks ctx occurrence leave writes state = (fun _ => markOffered .ran state evaluated) <$>
+      hooks.instanceCompleted ctx body occurrence writes .interrupted (markOffered .ran state evaluated) := by
+  unfold continueAfter
+  cases leave <;> simp_all [bind, Except.bind]
 
 /-- The completion pipeline (`Step.complete`): a committed completion found its occurrence; its reservation, if it
-is one, starts, its own items close, `Hooks.leave` disarms what hangs on it, `Hooks.select` resolves how it leaves,
-`Hooks.writeOutputs` makes its writes, and it finishes (`Finishes`). -/
-theorem complete_ok {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)}
-    {rule : WriteRule} {state after : State} (ran : complete hooks ctx id leave writes rule state = .ok after) :
-    ∃ occurrence sourceType begun left selected written,
-        state.occurrence? id = some occurrence ∧ ctx.program.sourceType? occurrence.element = some sourceType ∧
-        hooks.leave ctx (state.startReserved occurrence sourceType).2
-          ((state.startReserved occurrence sourceType).1.closeOwnItems id) = .ok left ∧
+is one, starts, its own items close, `Hooks.leave` disarms what hangs on it, `Hooks.select` resolves how it leaves, its
+end listeners run (`Hooks.listen`) and either end it (`ListensOut`) or let it go on (`ListensThrough`), its outputs
+resolve (`Step.resolveOutputs`), which changes no state, `Hooks.writeOutputs` makes its writes, and it finishes
+(`Finishes`). -/
+theorem complete_ok {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {outputs : Outputs}
+    {rule : WriteRule} {offers : List WriteEvent} {state after : State}
+    (ran : complete hooks ctx id leave outputs rule offers state = .ok after) :
+    ∃ occurrence sourceType caught cut,
+      state.occurrence? id = some occurrence ∧ ctx.program.sourceType? occurrence.element = some sourceType ∧
+      offerCaught hooks ctx (state.startReserved occurrence sourceType).2 offers
+        ((state.startReserved occurrence sourceType).1.closeOwnItems id) = .ok (caught, cut) ∧
+      (cut = true ∧ after = caught ∨ ∃ begun left selected,
+        hooks.leave ctx (state.startReserved occurrence sourceType).2 caught = .ok left ∧
         begun = (state.startReserved occurrence sourceType).2 ∧
         hooks.select ctx begun leave left = .ok selected ∧
-        hooks.writeOutputs ctx begun.scope writes rule left = .ok written ∧
-        Finishes hooks ctx id begun writes selected written after := by
+        (ListensOut hooks ctx begun selected left after ∨ ∃ offered writes written,
+          ListensThrough hooks ctx begun selected left offered ∧
+          resolveOutputs ctx begun outputs offered = .ok writes ∧
+          hooks.writeOutputs ctx begun.scope writes { rule, source := .occurrence (offered.keyOf begun) } offered = .ok written ∧
+          Finishes hooks ctx id begun writes selected written after)) := by
   unfold complete at ran
   cases found : state.occurrence? id with
   | none => simp [found] at ran
@@ -827,11 +1080,23 @@ theorem complete_ok {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Lea
       simp only [known] at ran
       rcases reserved : state.startReserved occurrence sourceType with ⟨started, begun⟩
       simp only [reserved] at ran
+      obtain ⟨⟨caught, cut⟩, catching, ran⟩ := bind_ok ran
+      refine ⟨occurrence, sourceType, caught, cut, rfl, known, by rw [reserved]; exact catching, ?_⟩
+      cases cut
+      case true => exact .inl ⟨rfl, (Except.ok.inj ran).symm⟩
+      refine .inr ?_
+      simp only [Bool.false_eq_true, ↓reduceIte] at ran
       obtain ⟨left, leaving, ran⟩ := bind_ok ran
       obtain ⟨selected, selecting, ran⟩ := bind_ok ran
+      obtain ⟨⟨offered, through⟩, listening, ran⟩ := bind_ok ran
+      refine ⟨begun, left, selected, by rw [reserved]; exact leaving, by simp [reserved], selecting, ?_⟩
+      rcases listenEnd_ok listening with ⟨rfl, out⟩ | ⟨rfl, through⟩
+      · cases ran; exact .inl out
+      refine .inr ?_
+      simp only [Bool.not_true] at ran
+      obtain ⟨writes, resolving, ran⟩ := bind_ok ran
       obtain ⟨written, writing, ran⟩ := bind_ok ran
-      refine ⟨occurrence, sourceType, begun, left, selected, written, rfl, known, by simpa [reserved] using leaving,
-        by simp [reserved], selecting, writing, ?_⟩
+      refine ⟨offered, writes, written, through, resolving, writing, ?_⟩
       split at ran
       · exact .raised ran
       · obtain ⟨retained, retaining, ran⟩ := bind_ok ran
@@ -852,12 +1117,63 @@ occurrence is gone (#151), fail it as invariant failures (`perform_gone`, `compl
 `cancel_occurrence_gone`, `complete_absent`); a firing of an item that is gone changes nothing (`fire_absent`). The
 facts of `SignalWork.perform` itself are `Kernel.Laws.Step.Stale`'s. -/
 
-theorem complete_absent {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)}
-    {rule : WriteRule} {state : State} (absent : state.occurrence? id = none) :
-    complete hooks ctx id leave writes rule state = .error (.semanticFailure .invariant "queued-work-occurrence-gone") := by
+/-- `Step.complete` of `id`, from `state`, reached the continuation of `occurrence`, the occurrence keyed `id` there,
+of source type `sourceType`: it started the reservation and closed its items, the pipeline's hooks left (`left`),
+selected `selected`, which is no raise, wrote (`written`) and retained (`retained`), and `mid` is the state once the
+occurrence's record is removed, on which `Step.continueAfter` runs. -/
+structure Continues (hooks : Hooks) (ctx : Ctx) (id : OccurrenceId) (leave : Leave) (outputs : Outputs)
+    (writes : List (String × Value)) (rule : WriteRule) (state : State) (occurrence : Occurrence) (sourceType : String)
+    (left offered written retained : State) (selected : Leave) (mid : State) : Prop where
+  found : state.occurrence? id = some occurrence
+  known : ctx.program.sourceType? occurrence.element = some sourceType
+  departs : hooks.leave ctx (state.startReserved occurrence sourceType).2
+    ((state.startReserved occurrence sourceType).1.closeOwnItems id) = .ok left
+  selects : hooks.select ctx (state.startReserved occurrence sourceType).2 leave left = .ok selected
+  listens : ListensThrough hooks ctx (state.startReserved occurrence sourceType).2 selected left offered
+  resolves : resolveOutputs ctx (state.startReserved occurrence sourceType).2 outputs offered = .ok writes
+  wrote : hooks.writeOutputs ctx (state.startReserved occurrence sourceType).2.scope writes
+    { rule, source := .occurrence (offered.keyOf (state.startReserved occurrence sourceType).2) } offered = .ok written
+  unraised : selected ≠ .raised
+  retains : hooks.completed ctx (state.startReserved occurrence sourceType).2 written = .ok retained
+  removed : mid = retained.removeOccurrence ctx.positionLe id
+
+/-- A completion that reached its continuation (`Continues`) is that continuation's outcome, run on `mid` with the
+occurrence begun, then journalled: the only call `Step.complete` makes of a continuation's hook. -/
+theorem complete_continues {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {outputs : Outputs}
+    {writes : List (String × Value)} {rule : WriteRule} {state : State} {occurrence : Occurrence} {sourceType : String}
+    {left offered written retained : State} {selected : Leave} {mid : State}
+    (reaches : Continues hooks ctx id leave outputs writes rule state occurrence sourceType left offered written retained
+      selected mid) :
+    complete hooks ctx id leave outputs rule [] state =
+      (deferred ctx.program (mid.recordEnd (written.keyOf { occurrence with begun := true })
+          (if written.interruptedIn id then .cancelled else .completed))
+        (continueAfter hooks ctx { occurrence with begun := true } selected writes mid)).bind
+        fun after => .ok (after.recordEnd (written.keyOf { occurrence with begun := true })
+          (if written.interruptedIn id then .cancelled else .completed)) := by
+  have begun := Laws.State.startReserved_snd state occurrence sourceType
+  have resolves := reaches.resolves
+  have departs := reaches.departs
+  have selects := reaches.selects
+  have listens := reaches.listens
+  have wrote := reaches.wrote
+  have retains := reaches.retains
+  rw [reaches.removed]
+  unfold Step.complete
+  simp only [reaches.found, reaches.known]
+  rcases reserved : state.startReserved occurrence sourceType with ⟨started, starting⟩
+  rw [reserved] at resolves departs selects listens wrote retains begun
+  subst begun
+  simp only [offerCaught_nil, departs, selects, listenEnd_through listens, resolves, wrote, bind, Except.bind]
+  cases selected with
+  | raised => exact (reaches.unraised (Eq.refl _)).elim
+  | outgoing | flows _ => simp [retains]
+
+theorem complete_absent {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : Outputs}
+    {rule : WriteRule} {offers : List WriteEvent} {state : State} (absent : state.occurrence? id = none) :
+    complete hooks ctx id leave writes rule offers state = .error (.semanticFailure .invariant "queued-work-occurrence-gone") := by
   simp [complete, absent]
 
-theorem complete_occurrence_gone {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : List (String × Value)}
+theorem complete_occurrence_gone {hooks : Hooks} {ctx : Ctx} {id : OccurrenceId} {leave : Leave} {writes : Outputs}
     {rule : WriteRule} {state : State} (absent : state.occurrence? id = none) : dispatchSignal hooks ctx
       (.complete id leave writes rule) state = .error (.semanticFailure .invariant "queued-work-occurrence-gone") := by
   rw [dispatchSignal_eq]
@@ -886,15 +1202,6 @@ theorem signalWork_targets (hooks hooks' : Hooks) (ctx ctx' : Ctx) (signal : Sig
 Which hook or state operation each committed body of `Kernel.Step` ran, and what `Step` had established when it ran it:
 the facts `Kernel.Laws.Step.Keeps` composes into the preservation of an invariant without opening a body. -/
 
-/-- A committed begin began in a scope occurrence that stands (`Step.requireScope`). -/
-theorem begin_scope {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {state next : State}
-    (ran : begin hooks ctx request state = .ok next) : ScopeStands state request.scope := by
-  unfold begin at ran
-  split at ran
-  · obtain ⟨_, required, _⟩ := bind_ok ran
-    exact requireScope_stands required
-  · simp at ran
-
 /-- A fired item goes back to its Activity's hook, or to `Hooks.trigger`. -/
 theorem fireItem_ok {hooks : Hooks} {ctx : Ctx} {item : OpenItem} {fired : Fired} {state after : State}
     (ran : fireItem hooks ctx item fired state = .ok after) :
@@ -905,6 +1212,23 @@ theorem fireItem_ok {hooks : Hooks} {ctx : Ctx} {item : OpenItem} {fired : Fired
   split at ran
   · exact .inr ran
   split at ran <;> first | exact .inl ⟨_, _, ‹_›, ran⟩ | exact .inr ran
+
+/-- `Step.fireItem` restated: a job's item goes to `Hooks.trigger`, an Activity's other item back to its Activity. -/
+theorem fireItem_eq {hooks : Hooks} {ctx : Ctx} {item : OpenItem} {fired : Fired} {state : State} :
+    fireItem hooks ctx item fired state = if item.kind.view.job.isSome then hooks.trigger ctx item fired state else
+      ((ctx.program.element? item.element).bind (·.activity?)).elim (hooks.trigger ctx item fired state)
+        fun found => hooks.triggerActivity ctx found.1 found.2 item fired state := by
+  unfold fireItem; rcases (ctx.program.element? item.element).bind (·.activity?) with _ | ⟨_, _⟩ <;> rfl
+
+/-- A queued firing fires the item open under its key, a failure at the item's element: it names no target `stale` or
+`gone` reads. -/
+theorem dispatchSignal_fire {hooks : Hooks} {ctx : Ctx} {key : ItemKey} {fired : Fired} {state : State} {item : OpenItem}
+    (found : state.openItems[key]? = some item) :
+    dispatchSignal hooks ctx (.fire key fired) state =
+      (fireItem hooks ctx item fired state).mapError (locate (some item.element)) := by
+  unfold dispatchSignal signalWork
+  rw [perform_run (by rw [stale_eq]; rfl) (by rw [gone_eq]; rfl)]
+  simp [found]
 
 /-- What `completeIdleScope` ran, which `completeIdleScope_ok` and `completeIdleScope_called` state. -/
 private theorem completeIdleScope_owner {hooks : Hooks} {ctx : Ctx} {scope : ScopeOccurrence} {state after : State}
@@ -980,13 +1304,13 @@ theorem leastPosition_eq (le : Issue → Issue → Bool) (scopes : List ScopeOcc
 complete. -/
 theorem idleScope?_eq {ctx : Ctx} {state : State} :
     idleScope? ctx state = leastPosition ctx.positionLe (state.scopes.filter fun scope =>
-      scope.id != State.root && state.idle scope.id && !activityLocal ctx state scope) := by
+      scope.id != State.root && state.idle scope.id && !scope.frame) := by
   unfold idleScope?
   rw [idleChecks_eq]
   split
   · next rooted =>
     have empty : (state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id &&
-        !activityLocal ctx state scope) = [] :=
+        !scope.frame) = [] :=
       List.filter_eq_nil_iff.mpr fun scope member => by
         simp only [Bool.not_eq_true', List.any_eq_false] at rooted
         simp [rooted scope member]
@@ -997,7 +1321,7 @@ theorem idleScope?_eq {ctx : Ctx} {state : State} :
 /-- `Step.idleIndexed` restated: the idle index's read under the reader `idleScope?` applies. -/
 theorem idleIndexed_eq {ctx : Ctx} {log : RunLog} {idle : IdleRanked} {state : State} :
     idleIndexed ctx log idle state = idle.pick ctx.program.options.branchSchedule log state fun entry =>
-      !activityLocal ctx state entry := by
+      !entry.frame := by
   simp only [idleIndexed]
 
 theorem idleScope_mem {ctx : Ctx} {state : State} {scope : ScopeOccurrence}
@@ -1008,16 +1332,13 @@ theorem idleScope_mem {ctx : Ctx} {state : State} {scope : ScopeOccurrence}
   · rw [idleChecks_eq] at idle
     exact (List.mem_filter.mp (leastPosition_mem idle)).1
 
-/-- The idle check reads no context but the program: a context of the same program finds no idle scope occurrence
-where another found none. -/
-theorem idleScope?_program {ctx ctx' : Ctx} {state : State}
-    (same : ctx'.program = ctx.program) (found : idleScope? ctx state = none) : idleScope? ctx' state = none := by
+/-- The idle check's context only orders what it finds: any other finds no idle scope occurrence where one found none. -/
+theorem idleScope?_none {ctx ctx' : Ctx} {state : State}
+    (found : idleScope? ctx state = none) : idleScope? ctx' state = none := by
   have nil : ∀ {l : List ScopeOccurrence} {le}, l.mergeSort le = [] ↔ l = [] := by
     intro l le; rw [← List.length_eq_zero_iff, List.length_mergeSort, List.length_eq_zero_iff]
   rw [idleScope?_eq, leastPosition_eq, List.head?_eq_none_iff, nil] at found ⊢
-  rw [← found]
-  refine List.filter_congr fun scope _ => ?_
-  simp only [activityLocal_program same]
+  exact found
 
 /-- The idle scope occurrence the closure completes has no child scope occurrence, since a parent is busy
 (`StateFacts.parentBusy`) in every state the busy index counts (`Laws.State.idle_busyScopes`): a nested Call's root
@@ -1054,18 +1375,18 @@ theorem dispatchSignal_ok {hooks : Hooks} {ctx : Ctx} {signal : Signal} {state a
     (ran : dispatchSignal hooks ctx signal state = .ok after) : Performed hooks ctx signal state after := by
   obtain ⟨fresh, present, ran⟩ := perform_ok (dispatchSignal_eq ▸ ran)
   cases signal with
-  | arm host element scope =>
-    exact .onArm (occurrence_of_fresh fresh (by simp [signalWork])) (scope_of_fresh fresh (by simp [signalWork])) ran
-  | armScope scope => exact .onArmScope (scope_of_fresh fresh (by simp [signalWork])) ran
-  | armGateway occurrence gateway scope =>
-    exact .onArmGateway (occurrence_of_fresh fresh (by simp [signalWork])) (scope_of_fresh fresh (by simp [signalWork])) ran
-  | raise event origin => exact .onRaise ran
+  | raise event origin =>
+    obtain ⟨⟨raised, carried⟩, raisedRan, wrote⟩ := bind_ok ran
+    dsimp only at wrote
+    split at wrote
+    · exact .onRaise raisedRan (.inl (Except.ok.inj wrote).symm)
+    · exact .onRaise raisedRan (.inr wrote)
   | begin request => exact .onBegin ran
   | release id => exact .onRelease ran
   | complete occurrence leave writes rule => exact .onComplete ran
-  | write scope writes rule => exact .onWrite (scope_of_present present (by simp [signalWork])) ran
-  | remove scope names => exact .onRemove (scope_of_present present (by simp [signalWork])) ran
-  | occur element scope leave writes rule =>
+  | write scope writes writer => exact .onWrite (scope_of_present present (by simp [signalWork])) ran
+  | remove scope names source => exact .onRemove (scope_of_present present (by simp [signalWork])) ran
+  | occur element scope leave writes rule offers =>
     simp only [signalWork] at ran
     obtain ⟨_, required, ran⟩ := bind_ok ran
     exact .onOccur (requireScope_stands required) ran
@@ -1084,8 +1405,6 @@ theorem dispatchSignal_ok {hooks : Hooks} {ctx : Ctx} {signal : Signal} {state a
     exact (Except.ok.inj ran) ▸ .onEndInstance
   | compensate scope activity trigger leave resume =>
     exact .onCompensate (scope_of_present present (by simp [signalWork])) ran
-  | compensationFailed handler code message origin =>
-    exact .onCompensationFailed (scope_of_present present (by simp [signalWork])) ran
   | compensationReady scope trigger ordinal =>
     exact .onCompensationReady (scope_of_present present (by simp [signalWork])) ran
 
@@ -1095,131 +1414,22 @@ theorem dispatchBegin_ok {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {s
   obtain ⟨_, _, ran⟩ := perform_ok (dispatchSignal_eq ▸ ran)
   exact beginWork_run ▸ ran
 
-/-! ## The program of a step and the elements a dispatch reaches
+theorem release_acts {hooks : Hooks} {ctx : Ctx} {request : BeginRequest} {body id : OccurrenceId}
+    (on : request.continuation = .multiInstance body) (named : request.reserved = some id) :
+    id ∈ (signalWork hooks ctx (.begin request)).acts := by simp [signalWork, beginActs_eq, on, named]
 
-The context `Step.step` builds runs the step's program, so an invariant relative to the program (`Laws.State.WellFormed`)
-passes through the closure; and an occurrence that a dispatch hands to an Activity's or an intermediate Event's hook is
-of an element the program declares no start Event, which `Laws.State.Typed` reads, and is no body of an element with a
-Multi-Instance envelope, which with `Laws.State.BodyRoles` makes it one of the element role. -/
-
-theorem inputCtx_program {hooks : Hooks} {program : Program} {input : Input} :
-    (inputCtx hooks program input).program = program := by
-  cases input <;> simp only [inputCtx, issuerContext, context]
-
-theorem context_program (hooks : Hooks) (program : Program) : (context hooks program).program = program := by
-  simp only [context]
-
-theorem issuerContext_program (hooks : Hooks) (program : Program) (issuer : Option Issuer) (answers : Answers) :
-    (issuerContext hooks program issuer answers).program = program := by
-  simp only [issuerContext, context]
-
-/-- The context `Step.step` gives every hook answers how a catch trigger catches, an Event Sub-Process's start and what
-a scope occurrence is as the hooks record and `Step.scopeRole` do. -/
-theorem inputCtx_queries (hooks : Hooks) (program : Program) (input : Input) :
-    (inputCtx hooks program input).catches = hooks.catches ∧
-      (inputCtx hooks program input).eventStart = hooks.eventStart ∧
-      (inputCtx hooks program input).scopeRole = scopeRole := by
-  cases input <;> simp only [inputCtx, issuerContext, context, and_self]
-
-/-- A committed dispatch ran a start Event's or a Multi-Instance body's hook, or the hook of its element (`Arrives`),
-which is no start Event and declares no Multi-Instance envelope if the occurrence is numbered as a body. -/
-theorem dispatch_unstarted {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence} {entry : ScopeEntry}
-    {trigger : StartTrigger} {state after : State} (ran : dispatch hooks ctx occurrence entry trigger state = .ok after) :
-    (∃ header payload, hooks.arriveStart ctx header payload trigger occurrence state = .ok after) ∨
-      BodyArrives hooks ctx occurrence state after ∨
-      ((ctx.program.element? occurrence.element).bind (·.start?) = none ∧ (occurrence.role = .multiInstanceBody →
-        ((ctx.program.element? occurrence.element).bind (·.envelope?)).bind (·.multiInstance) = none) ∧
-        Arrives hooks ctx occurrence entry trigger state after) := by
-  unfold dispatch at ran
-  dsimp only at ran
-  cases known : ctx.program.element? occurrence.element with
-  | none => simp [known] at ran
-  | some element =>
-    simp only [known] at ran
-    cases loop : bodyLoop? element occurrence with
-    | some pair =>
-      simp only [loop] at ran; unfold bodyLoop? at loop; split at loop
-      · obtain ⟨_, found, picked⟩ := Option.bind_eq_some_iff.mp loop
-        obtain ⟨_, carried, rfl⟩ := Option.map_eq_some_iff.mp picked
-        have named := Laws.IL.element?_header known
-        exact .inr (.inl ⟨_, _, _, beq_iff_eq.mp ‹_›, named, by simp [named, known, found, carried], ran⟩)
-      · cases loop
-    | none =>
-      simp only [loop] at ran
-      have single : occurrence.role = .multiInstanceBody →
-          ((some element).bind (·.envelope?)).bind (·.multiInstance) = none := fun body => by
-        simpa [bodyLoop?, body] using loop
-      cases element with
-      | start header payload =>
-        dsimp only at ran
-        split at ran
-        · simp at ran
-        · exact .inl ⟨_, _, ran⟩
-      | activity header payload =>
-        exact .inr (.inr ⟨by simp [Laws.IL.start?_activity], single, .atActivity (Laws.IL.header_activity header payload ▸
-          Laws.IL.element?_header known) (by rw [known]; exact Laws.IL.activity?_activity header payload) ran⟩)
-      | scope header payload => exact .inr (.inr ⟨by simp [Laws.IL.start?_scope], single,
-          .atScope (Laws.IL.header_scope header payload ▸ Laws.IL.element?_header known) ran⟩)
-      | gateway header payload => exact .inr (.inr ⟨by simp [Laws.IL.start?_gateway], single,
-          .atGateway (by rw [known]; exact Laws.IL.gateway?_gateway header payload) ran⟩)
-      | event header payload =>
-        refine .inr (.inr ⟨by simp [Laws.IL.start?_event], single, ?_⟩)
-        dsimp only at ran
-        cases role : payload.role with
-        | «catch» subscription => simp only [role] at ran; exact .atCatch ran
-        | «throw» thrown => simp only [role] at ran; exact .atThrow (Laws.IL.element?_event known) ran
-        | linkCatch name => simp only [role] at ran; exact .atLink ⟨_, known, Laws.IL.header_event _ _⟩ ran
-        | linkThrow name => simp only [role] at ran; exact .atLink ⟨_, known, Laws.IL.header_event _ _⟩ ran
-
-/-- `Step` calls a scope occurrence a compensation handler's context (`Step.scopeRole`) exactly when the running-context
-index finds a run holding it (`Compensations.held`, read as the runs' content by `held_any`). -/
-theorem scopeRole_handler {state : State} {scope : ScopeOccurrenceId} :
-    Step.scopeRole state scope = .compensationHandler ↔ state.slots.compensation.held scope = true := by
-  unfold Step.scopeRole
-  dsimp only
-  split
-  · simp_all
-  · split <;> simp_all
-
-/-- `Step` calls a scope occurrence a Multi-Instance instance's (`Step.scopeRole`) exactly as the list reader the
-running-scope index replaced did, written out below, for a state whose runs are coherent and owned, as `WellFormed` holds
-them (`SlotsSettled.coherent`, `Laws.State.WellFormed.bodiesOwned`): the index lists exactly the running instances
-(`Laws.State.Coherent.contains_eq`), and the owner of an instance's parent keys its run (`Laws.State.instanceRunning_eq`). -/
-theorem scopeRole_eq {state : State} (coherent : ∀ run ∈ state.slots.multiInstances, Laws.State.Coherent run)
-    (owned : Laws.State.BodiesOwned (fun body => (state.scopeOf? body).bind (·.occurrence)) state.slots.multiInstanceMap)
-    (scope : ScopeOccurrenceId) :
-    Step.scopeRole state scope =
-      let ownedByInstance := (((state.scopeOf? scope).bind (·.occurrence)).bind state.occurrence?).any fun owner =>
-        owner.continuation.body?.isSome
-      if state.slots.compensation.held scope then .compensationHandler
-      else if ownedByInstance || state.slots.multiInstances.any (fun run => run.instances.any fun
-          | .active held => held == scope
-          | .waiting => false
-          | .completed _ => false) then .multiInstanceInstance
-      else .ordinary := by
-  have same : Kernel.instanceRunning (fun body => (state.scopeOf? body).bind (·.occurrence))
-      state.slots.multiInstanceMap scope =
-      state.slots.multiInstances.any (fun run => run.instances.any fun
-        | .active held => held == scope
-        | .waiting => false
-        | .completed _ => false) := by
-    rw [Laws.State.instanceRunning_eq coherent owned scope, Bool.eq_iff_iff, List.any_eq_true, List.any_eq_true]
-    exact exists_congr fun run => and_congr_right fun member => by
-      rw [(coherent run member).contains_eq scope]; exact Iff.rfl
-  unfold Step.scopeRole
-  rw [same]
-
-/-- `settle` under the default schedule is `settle` (K3): `chosenUnit` chooses nothing, so every unit runs in `settle`'s
-order, and the laws stated over `settle` are the default schedule's. -/
+/-- `settle` under the default schedule is `settle` (K3): `chosenUnit` chooses nothing and `drawnRound` draws
+nothing, so every unit runs in `settle`'s order, and the laws stated over `settle` are the default schedule's. -/
 theorem settleUnder_default (hooks : Hooks) (ctx : Ctx) :
-    ∀ (fuel : Nat) (batch : Option UnitKey) (work : Nat) (log : RunLog) (state : State),
-      settleUnder hooks ctx .default batch fuel work log state = settle hooks ctx fuel work log state := by
+    ∀ (fuel : Nat) (batch : Option UnitKey) (work : Nat) (log : RunLog) (round : List SlotKey) (state : State),
+      settleUnder hooks ctx .default batch fuel work log round state = settle hooks ctx fuel work log round state := by
   intro fuel
-  induction fuel with
-  | zero => intros; simp [settle, settleUnder]
-  | succ fuel ih =>
-    intro batch work log state
+  induction fuel using Nat.strongRecOn with
+  | ind fuel ih =>
+    intro batch work log round state
     unfold settleUnder settle
-    simp only [chosenUnit_default, ih]
+    cases fuel with
+    | zero => simp only [chosenUnit_default, drawnRound_default, spend_none]
+    | succ fuel => simp only [chosenUnit_default, drawnRound_default, spend_some, ih fuel (Nat.lt_succ_self fuel)]
 
 end Kernel.Laws.Step

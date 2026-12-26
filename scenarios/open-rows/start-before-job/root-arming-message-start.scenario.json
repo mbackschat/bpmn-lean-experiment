@@ -1,0 +1,73 @@
+{
+  "kind": "scenario",
+  "id": "start-before-job-root-arming-message-start",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "start-before-job-root-arming-message-start",
+    "relativePath": "scenarios/open-rows/start-before-job/root-arming-message-start.bpmn",
+    "sha256": "2e2ca793e2cdc4d504933a7806c1bc54eadfed74c9a51ec99b444e392c9dcad7",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "overdue",
+          "value": {
+            "kind": "boolean",
+            "value": true
+          }
+        }
+      ],
+      "startEvent": "Start_OrderPlaced",
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_OrderPlaced"
+        }
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Chase",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Chase",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-Register",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Register",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.2",
+      "BPMN 2.0.2 §13.3.2"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationProcessStart.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/EventSubProcessStartConditionalEventActivityBehavior.java"
+    ]
+  }
+}

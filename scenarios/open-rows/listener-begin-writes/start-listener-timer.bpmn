@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_StartListenerTimer"
+  targetNamespace="urn:bpmn-lean:scenarios:listener-begin-writes:start-listener-timer">
+  <bpmn:process id="Process_StartListenerTimer" name="A start listener writes the variable the Timer of its Human Task reads" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:userTask id="Host_Work" name="Work against a limit">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="start" expression="${execution.setVariable('limit', 'PT5S')}" />
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:boundaryEvent id="Limit" name="Limit reached" attachedToRef="Host_Work">
+      <bpmn:timerEventDefinition>
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">${limit}</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="Handler_Limit" name="Handle the limit" />
+    <bpmn:endEvent id="End_Work" />
+    <bpmn:endEvent id="End_Limit" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Host_Work" sourceRef="Start_Order" targetRef="Host_Work" />
+    <bpmn:sequenceFlow id="Flow_Host_Work_End_Work" sourceRef="Host_Work" targetRef="End_Work" />
+    <bpmn:sequenceFlow id="Flow_Limit_Handler_Limit" sourceRef="Limit" targetRef="Handler_Limit" />
+    <bpmn:sequenceFlow id="Flow_Handler_Limit_End_Limit" sourceRef="Handler_Limit" targetRef="End_Limit" />
+  </bpmn:process>
+</bpmn:definitions>

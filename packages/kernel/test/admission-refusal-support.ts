@@ -29,7 +29,8 @@ export const text = (value: string): Json => ({ literal: { value } });
 /** A `ValueSource` given by an expression. */
 export const computed = (body: Json): Json => ({ expression: { body } });
 export const variable = (name: string): Json => ({ variable: { name } });
-export const literalValue = (value: Json): Json => ({ literal: { value } });
+/** A literal value source: a wire value, or the text of a `ValueSource String` such as a retry cycle's. */
+export const literalValue = (value: Json | string): Json => ({ literal: { value } });
 export const simpleBoolean = (value = true): Json => ({ simpleBoolean: { body: { literal: { value } } } });
 export const foreign = (): Json => ({ foreign: { language: "juel", source: "${x}" } });
 /** A JUEL node table (`Kernel.IL.Types.Juel`), in its wire form. */
@@ -91,12 +92,12 @@ const header = (id: string, sourceType: string, parent: string | null): Json =>
 export const envelope = (over: Json = {}): Json => ({
   incoming: ["f1"], outgoing: ["f2"], inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false,
   defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null,
-  priorities: { job: null, task: null }, ...over,
+  priorities: { job: null, task: null }, listeners: [], ...over,
 });
 
 /** An Event's or Gateway's `EventEnvelope` with `over` merged into the empty one. */
 export const eventEnvelope = (over: Json = {}): Json => ({
-  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, ...over,
+  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [], ...over,
 });
 
 export const boundary = (id: string, trigger: Json | string, over: Json = {}, outputs: Json[] = []): Json =>
@@ -109,13 +110,19 @@ export const userWork = (over: Json = {}): Json => ({
   user: {
     payload: {
       name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null }, dueDate: null,
-      followUpDate: null, priority: null, description: null, ...over,
+      followUpDate: null, priority: null, description: null, taskListeners: [], properties: [], ...over,
     },
   },
 });
 /** Service work; `taskDefinition` marks a Task's `bpmnLean:taskDefinition` extension. */
 export const serviceWork = (protocol = "http", operation = "get", delegateRoot: string | null = null, taskDefinition = false): Json =>
-  ({ service: { payload: { protocol, operation, keyed: false, declared: null, delegateRoot, resultVariable: null, fields: [], taskDefinition, properties: [] } } });
+  ({ service: { payload: { protocol, operation, keyed: false, declared: null, delegateRoot, resultVariable: null, fields: [], taskDefinition, properties: [], connector: null } } });
+/** Service work bound as `serviceWork()`'s and declared an external task of topic `invoices`, with `errorDefinitions`. */
+export const externalWork = (errorDefinitions: Json[] = []): Json => {
+  const work = serviceWork() as { service: { payload: Json } };
+  const declared = { family: "externalTask", text: "invoices", topic: { literal: { value: "invoices" } }, errorDefinitions };
+  return { service: { payload: { ...work.service.payload, declared } } };
+};
 export const receiveWork = (over: Json = {}, instantiate = false, data: Json = {}): Json =>
   ({ receive: { payload: { message: messageBody(over), instantiate, dataOutputs: [], outputSets: 0, ...data } } });
 /**
@@ -135,7 +142,7 @@ export const callWork = (over: Json = {}): Json => {
   };
 };
 
-export const sendWork = (over: Json = {}): Json => ({ send: { payload: { binding: { protocol: "http", operation: "post" }, declared: null, delegateRoot: null, resultVariable: null, fields: [], recipient: null, correlation: [], messageRef: null, operationRef: null, properties: [], ...over } } });
+export const sendWork = (over: Json = {}): Json => ({ send: { payload: { binding: { protocol: "http", operation: "post" }, declared: null, delegateRoot: null, resultVariable: null, fields: [], recipient: null, correlation: [], messageRef: null, operationRef: null, properties: [], connector: null, ...over } } });
 export const scriptWork = (over: Json = {}): Json =>
   ({ script: { payload: { format: "js", source: "1", resultVariable: null, resource: null, ...over } } });
 export const ruleWork = (over: Json = {}): Json =>
@@ -218,11 +225,16 @@ function withStartOf(program: Json, id: string): Json {
 }
 
 export const flow = (id: string, source: string, target: string, conditionExpression: Json | null = null): Json =>
-  ({ id, source, target, condition: conditionExpression, immediate: true });
+  ({ id, source, target, condition: conditionExpression, immediate: true, listeners: [] });
 
 /** The throw record of a Signal `signal()` names, sent to every receiver. */
 export const signalThrow: Json = { signal: { payload: { ...(signal() as { signal: { payload: Json } }).signal.payload,
   payload: [], businessKey: null, asynchronous: false } } };
+
+const renamed = (of: Json, name: string): Json => ({ signal: { payload: { ...(of.signal as { payload: Json }).payload, signalRef: qName(name), name: text(name) } } });
+/** `signal()` and `signalThrow` of the Signal `name`, for a model that needs more than one. */
+export const hears = (name: string): Json => renamed(signal(), name);
+export const throws = (name: string): Json => renamed(signalThrow, name);
 
 /** An intermediate throw Event `id` in `parent` throwing `record`. */
 export const throwing = (id: string, record: Json | string, parent: string | null = null): Json => ({
@@ -298,13 +310,29 @@ export function endAfter(program: Json, id: string): Json {
 }
 
 /**
+ * `shape` with a task in its Scope `id` that the Scope's entry begins: a Scope without a start Event or a child to begin
+ * is refused (`scope.implicitStart`).
+ */
+export const beginning = (shape: (program: Json) => Json, id = "T") => (program: Json): Json =>
+  append(shape(program), activity(`${id}Task`, "manual", { incoming: [], outgoing: [] }, id));
+
+/**
  * `T` becomes an Exclusive Gateway choosing among `candidates` with the default `fd`, a second flow to `E`: a sole
  * conditioned candidate without a default is refused (`gateway.exclusive.singleConditionWithoutDefault`).
  */
 export const choice = (candidates: string[]) => (program: Json): Json =>
   withFlows(replace(program, "T", gateway("T", { exclusive: { candidates, default: "fd" } })), flow("fd", "T", "E"));
 
-export const withOptions = (program: Json, over: Json): Json => ({ ...program, options: { ...(program.options as Json), ...over } });
+/**
+ * `program` with `over` merged into its options. Where `over` selects a value other than the standards reading's, the
+ * program runs under the fixed schedule unless `over` names one, since admission refuses such a value beside
+ * `orderInvariant` (`profile.branchSchedule.orderInvariant`), `abnormalScopeEnd`'s and `interruptedScopeEnd`'s excepted.
+ */
+export const withOptions = (program: Json, over: Json): Json => {
+  const standards = base().options as Json;
+  const selects = Object.entries(over).some(([field, value]) => field !== "abnormalScopeEnd" && field !== "interruptedScopeEnd" && JSON.stringify(value) !== JSON.stringify(standards[field]));
+  return { ...program, options: { ...(program.options as Json), ...(selects ? { branchSchedule: "declarationDepthFirst" } : {}), ...over } };
+};
 
 /**
  * The base program with its Task replaced by `element`. No Sequence Flow enters or leaves an Event Sub-Process
@@ -331,6 +359,27 @@ export type Row = Readonly<{
 }>;
 
 const payloadOf = (element: Json): Json => (Object.values(element)[0] as Json).payload as Json;
+
+/**
+ * `program` with an End Event `<id>End` beside its host for each boundary Event `id` the program gives no flow, entered by
+ * a flow from it, as BPMN 2.0.2 requires of every boundary Event but a Compensation one (`event.withoutOutflow`).
+ */
+export function continuingBoundaries(program: Json): Json {
+  const left = new Set((program.flows as Json[]).map((entry) => entry.source));
+  const bare = (program.elements as Json[]).flatMap((element) =>
+    (((payloadOf(element).envelope as Json | undefined)?.boundaries as Json[] | undefined) ?? [])
+      .filter((entry) => !left.has(entry.id) && (entry.subscription as Json).trigger !== compensationTrigger)
+      .map((entry) => ({ id: entry.id as string, parent: ((Object.values(element)[0] as Json).header as Json).parent as string | null })));
+  return withFlows(append(program, ...bare.map(({ id, parent }) => end(`${id}End`, "none", parent))),
+    ...bare.map(({ id }) => flow(`${id}_toEnd`, id, `${id}End`)));
+}
+
+/** `row` with both its forms' boundary Events continued (`continuingBoundaries`). */
+export const continued = (row: Row): Row => {
+  const { control } = row;
+  return { ...row, mutate: (program) => continuingBoundaries(row.mutate(program)),
+    ...(control === undefined ? {} : { control: (program: Json): Json => continuingBoundaries(control(program)) }) };
+};
 
 /**
  * The program with the flows whose endpoints it lacks removed, every element's and boundary's flow lists rebuilt from

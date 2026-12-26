@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_InclusiveJoinBefore" targetNamespace="urn:bpmn-lean:scenarios:event-gateway-jobs:InclusiveJoinBefore">
+  <process id="Process_InclusiveJoinBefore" name="An Inclusive join with asyncBefore" isExecutable="true">
+    <startEvent id="Started" />
+    <inclusiveGateway id="Fork" gatewayDirection="Diverging" />
+    <userTask id="TaskA" name="A" />
+    <userTask id="TaskB" name="B" />
+    <inclusiveGateway id="Join" gatewayDirection="Converging" camunda:asyncBefore="true" />
+    <userTask id="After" name="After" />
+    <endEvent id="Done" />
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Fork" />
+    <sequenceFlow id="F2" sourceRef="Fork" targetRef="TaskA"><conditionExpression xsi:type="tFormalExpression">${true}</conditionExpression></sequenceFlow>
+    <sequenceFlow id="F3" sourceRef="Fork" targetRef="TaskB"><conditionExpression xsi:type="tFormalExpression">${true}</conditionExpression></sequenceFlow>
+    <sequenceFlow id="F4" sourceRef="TaskA" targetRef="Join" />
+    <sequenceFlow id="F5" sourceRef="TaskB" targetRef="Join" />
+    <sequenceFlow id="F6" sourceRef="Join" targetRef="After" />
+    <sequenceFlow id="F7" sourceRef="After" targetRef="Done" />
+  </process>
+</definitions>

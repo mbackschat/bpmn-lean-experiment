@@ -1,0 +1,125 @@
+{
+  "kind": "scenario",
+  "id": "compensation-order-and-multiplicity-user-sequential-quorum-ends-after-one-standards",
+  "profile": "bpmn-2.0.2",
+  "bpmn": {
+    "id": "compensation-order-and-multiplicity-user-sequential-stop-standards",
+    "relativePath": "scenarios/open-rows/compensation-order-and-multiplicity/user-sequential-stop-standards.bpmn",
+    "sha256": "2e20c30fb88fc48fd4d66c227dd5747bc94a041e3f570d4c7f2d4f5a8e7ac612",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "items",
+          "value": {
+            "kind": "stringList",
+            "value": [
+              "stop",
+              "b",
+              "c"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s01-complete-UserTask_Review-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_Review",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": [
+          {
+            "name": "DataOutput_Result",
+            "value": {
+              "kind": "string",
+              "value": "reviewed-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-UserTask_Review-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_Review",
+        "activation": 2
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": [
+          {
+            "name": "DataOutput_Result",
+            "value": {
+              "kind": "string",
+              "value": "reviewed-2"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-UserTask_Pause-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_Pause",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-UserTask_UndoReview-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_UndoReview",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s05-complete-UserTask_After-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_After",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a710.7",
+      "BPMN 2.0.2 \u00a710.7.2",
+      "BPMN 2.0.2 \u00a713.5.5",
+      "BPMN 2.0.2 \u00a710.5.1",
+      "BPMN 2.0.2 \u00a713.3.7",
+      "BPMN 2.0.2 \u00a713.5.3",
+      "BPMN 2.0.2 Table 10.88"
+    ],
+    "cibRevision": "not-applicable",
+    "cibRefs": []
+  }
+}

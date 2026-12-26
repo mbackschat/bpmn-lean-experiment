@@ -19,7 +19,7 @@ type ModdlePackage = Readonly<Record<string, unknown>> & Readonly<{
  * The pinned parser descriptor with the BPMN 2.0.2 Conversation QName property corrected.
  *
  * BPMN 2.0.2 `Semantic.xsd` declares singular `tConversationNode/messageFlowRef`; the bundled
- * `bpmn-moddle@10.0.0` descriptor instead names `messageFlowRefs`, so `moddle-xml` cannot match the
+ * `bpmn-moddle@10.3.1` descriptor instead names `messageFlowRefs`, so `moddle-xml` cannot match the
  * schema-defined child element and discards it with a warning. Replacing that one property name
  * preserves the upstream descriptor as the source while restoring the standard parser graph.
  */

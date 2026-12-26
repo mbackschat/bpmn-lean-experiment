@@ -1,12 +1,13 @@
 module
 
 public import Kernel.Hooks
+public import Kernel.Step.Begin
 
 /-! # Step: inputs
 
 What every input states besides its payload (`inputHead`), the clock it advances (`advanceClock`), the issuer and
 ranking of competing Conditional items it may carry (`admitHead`), the variables a start's root instance begins with
-(`startVariables`), and the transitions of a command (`command`) and an effect
+(`startVariables`), a start's form beside its start Event (`startForm`), and the transitions of a command (`command`) and an effect
 result (`deliverEffectResult`) on a running instance. `Kernel.Step` runs them; the match on `Input` here is
 `Kernel.Step`'s own, in its submodule.
 -/
@@ -25,16 +26,16 @@ def advanceClock (at? : Option Nat) (state : State) : Outcome :=
     else .ok { state with logicalTimeMs := atMs }
 
 /-- What every input states besides its payload: its tag, its logical time, its ranking of competing Conditional
-items and its issuing user. A Timer firing without its own time happens at the deadline it names; a host that wakes
+items, its issuing user and the variables it marks transient. A Timer firing without its own time happens at the deadline it names; a host that wakes
 later states the later time. -/
-def inputHead : Input → InputTag × Option Nat × List ConditionChoice × Option Issuer
-  | .start payload => (.start, payload.atMs, payload.conditionChoices, payload.issuer)
-  | .command payload => (.command, payload.atMs, payload.conditionChoices, payload.issuer)
-  | .deliver payload => (.deliver, payload.atMs, payload.conditionChoices, payload.issuer)
+def inputHead : Input → InputTag × Option Nat × List ConditionChoice × Option Issuer × List TransientMark
+  | .start payload => (.start, payload.atMs, payload.conditionChoices, payload.issuer, payload.transients)
+  | .command payload => (.command, payload.atMs, payload.conditionChoices, payload.issuer, payload.transients)
+  | .deliver payload => (.deliver, payload.atMs, payload.conditionChoices, payload.issuer, payload.transients)
   | .timerFire payload =>
-    (.timerFire, some (payload.atMs.getD payload.logicalTimeMs), payload.conditionChoices, payload.issuer)
-  | .effectResult payload => (.effectResult, payload.atMs, payload.conditionChoices, payload.issuer)
-  | .cancelInstance payload => (.cancelInstance, payload.atMs, payload.conditionChoices, payload.issuer)
+    (.timerFire, some (payload.atMs.getD payload.logicalTimeMs), payload.conditionChoices, payload.issuer, [])
+  | .effectResult payload => (.effectResult, payload.atMs, payload.conditionChoices, payload.issuer, payload.transients)
+  | .cancelInstance payload => (.cancelInstance, payload.atMs, payload.conditionChoices, payload.issuer, [])
 
 /-- The host's answers to script requests an input carries (`Input.answers`), which `issuerContext` gives the evaluator. -/
 def inputAnswers : Input → Answers
@@ -45,21 +46,30 @@ def inputAnswers : Input → Answers
   | .effectResult payload => payload.answers
   | .cancelInstance payload => payload.answers
 
-/-- The `camunda:initiator` the root process names, from whichever of its starts names it, as CIB keeps it on the process
-definition (`BpmnParse.java:1006-1012`); admission admits one name per process (`start.initiator.conflicting`). -/
-def rootInitiator? (program : Program) : Option String :=
-  ((program.children none).filterMap Element.start?).findSome? (·.2.initiator)
-
 /-- The bindings a start input's root instance begins with (`State.initial`): under `Initiator.installsActor` the root
 process's initiator variable bound to the issuing user, `null` without one, first, so a start variable of that name
 replaces it, as CIB sets it before the start variables (`ExecutionEntity.java:400-406`, `PvmExecutionImpl.java:278-295`).
 A Conditional start's predicate reads the submitted variables alone (`Step.admittedStartsFired`), never this one. -/
 def startVariables (program : Program) (input : StartInput) : List (String × Value) :=
   if program.options.initiator == .installsActor then
-    match rootInitiator? program with
+    match program.initiatorOf none with
     | some name => (name, (input.issuer.map (.string ·.userId)).getD (.null .untyped)) :: input.variables
     | none => input.variables
   else input.variables
+
+/-- A start's form beside its start Event: its instantiation instructions and their execution's options
+(`StartInput.instructions`). CIB refuses either option without an instruction
+(`ProcessInstantiationBuilderImpl.java:152-156`). -/
+def startForm (input : StartInput) : Except Failure Unit :=
+  if input.instructions.isEmpty then
+    if input.skipCustomListeners || input.skipIoMappings then .error (.rejected "start-skip-without-instructions")
+    else .ok ()
+  -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping custom listeners is R-26's
+  else if input.skipCustomListeners then .error (.unsupported "start-skip-custom-listeners")
+  -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping input/output mappings is R-26's
+  else if input.skipIoMappings then .error (.unsupported "start-skip-io-mappings")
+  -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; its instructions run as modification's (R-N1)
+  else .error (.unsupported "start-instructions")
 
 /-- Reject an input's issuing user (`Ctx.issuer`) before its transition: any on a Timer firing or an effect result
 (`issuer-not-admitted`), which CIB runs in a job or in the command that reached the effect (`Input`); one naming CIB's
@@ -78,12 +88,14 @@ def admitIssuer (bounds : Bounds) (tag : InputTag) : Option Issuer → Except Fa
           (issuer.groupIds.getD []).length ≤ bounds.containerMembers then .ok ()
       else .error (.rejected "issuer-outside-domain")
 
-/-- Reject what an input states besides its payload before its transition (`inputHead`): its issuing user
+/-- Reject what an input states besides its payload before its transition (`inputHead`): a variable marked transient
+(`transient-variables-not-admitted`), since no profile selects the mark yet (R-41), then its issuing user
 (`admitIssuer`), then its ranking of competing Conditional items: an element listed twice
 (`condition-choice-duplicate`; the schema's `uniqueItems` does not reach a caller that decodes without it), or one that
 opens no Conditional item (`condition-choice-not-candidate`, `Hooks.competes`), so a ranking never names what no
 contest can contain. -/
-def admitHead (hooks : Hooks) (ctx : Ctx) (tag : InputTag) : Except Failure Unit := do
+def admitHead (hooks : Hooks) (ctx : Ctx) (tag : InputTag) (transients : List TransientMark) : Except Failure Unit := do
+  if !transients.isEmpty then .error (.rejected "transient-variables-not-admitted")
   admitIssuer ctx.program.options.bounds tag ctx.issuer
   let elements := ctx.conditionChoices.map (·.element)
   if elements.eraseDups.length != elements.length then .error (.rejected "condition-choice-duplicate")
@@ -106,15 +118,26 @@ def atActivity (ctx : Ctx) (item : OpenItem) (onActivity : Header → ActivityPa
   | some (header, payload) => onActivity header payload
   | none => .error (.semanticFailure .invariant "activity-item-without-activity")
 
-/-- A command's transition. Every action but a variable command names an occurrence (`command-subject-instance`). A
-variable command acts from the occurrence's own scope outward, its input-mapped locals first (DATA-SEMANTICS-SPEC,
+/-- A command's transition. Every action but a variable command, a suspension and a modification names an occurrence
+(`command-subject-instance`). A variable command acts from the occurrence's own scope outward, its input-mapped locals first (DATA-SEMANTICS-SPEC,
 Scope data), as CIB's `setVariables` on the waiting activity's execution does (`AbstractVariableScope#setVariable`);
 its other forms are refused until H3: one addressed to a process instance (`variable-subject-instance`) and a local one
 (`variable-local`), which writes the occurrence's own scope occurrence (`State.localScope?`), refused for good where the
 occurrence owns none (`variable-local-without-scope`, CIB-LIM-0099). A User Task's raised Error or Escalation is
 refused until H3 (`user-task-raise-error`, `user-task-raise-escalation`). Suspending or activating an instance or a job
 is refused until the owner scopes suspension (`suspension-instance`, `suspension-job` for every job kind a wait stands
-for, `WaitView.jobSuspension?`; a job no open item holds is `unknown-job`). -/
+for, `WaitView.jobSuspension?`; a job no open item holds is `unknown-job`). A modification or a migration names a
+process instance (`command-subject-occurrence`) and is refused whatever its instructions or plan (`instance-modification`,
+`instance-migration`), a modification that skips custom listeners or input/output mappings by its own code first
+(`instance-modification-skip-custom-listeners`, `instance-modification-skip-io-mappings`, R-26).
+
+An operator's job and incident operations (R-32) find their job, occurrence or incident first, so one that names none is
+rejected as any other command is, and are then refused: a due date's forms that stay limits under every reading
+(`job-due-null`, `job-due-effect`, `job-due-cascade`, `job-due-creation`, CIB-LIM-0138) before the behaviour after K5b
+(`job-due-date`, `job-due-recalculate`); a recalculation of a job that is no Timer is rejected as CIB's `checkJobType`
+rejects it (`job-not-timer`); deleting a job (`job-delete`, CIB-LIM-0135); creating an incident, on an occurrence or a
+process instance, and resolving one (`incident-create`, `incident-create-instance`, `incident-resolve`, CIB-LIM-0137).
+A User Task's update finds its task as a completion does and hands it to `Hooks.updateUserTask`. -/
 def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) : Outcome :=
   let atOccurrence (act : OccurrenceRef → Outcome) : Outcome :=
     match input.subject with
@@ -147,6 +170,11 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
             -- dynamic-only(mechanism CIB-LIM-0099): an input, which no admission sees; the kernel keeps no per-path frame
             .error (.unsupported "variable-local-without-scope")
         else .ok (state.signal (act (state.ownScope occurrence.id occurrence.scope)))
+  -- The job an operator's job operation names: a continuation's, a Timer's or an effect's (`WaitView.jobSuspension?`).
+  let job (act : OpenItem → Outcome) : Outcome := atOccurrence fun ref =>
+    match item? ctx state ref (·.jobSuspension?) with
+    | none => .error (.rejected "unknown-job")
+    | some item => act item
   let suspension : Outcome :=
     match input.subject with
     -- dynamic-only(mechanism PLAN:P2): an input, which no admission sees; suspension waits for the owner's scope (O-S-2)
@@ -159,6 +187,10 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
   match input.action with
   | .completeUserTask values => userTask fun item => atActivity ctx item fun header payload =>
     hooks.completeUserTask ctx header payload item values state
+  | .updateUserTask update => atOccurrence fun ref =>
+    match itemDetail? ctx state ref (·.userTask) with
+    | none => .error (.rejected "unknown-user-task")
+    | some (item, task) => hooks.updateUserTask ctx item task update state
   -- A retry runs the failed work once more, at once: no due date, and one retry, which an effect's incident can count
   -- only so (AD8), so a failed job's and a failed Timer's too (R4).
   | .retryIncident generation retries dueMs => incident fun item current _ =>
@@ -174,22 +206,88 @@ def command (hooks : Hooks) (ctx : Ctx) (input : CommandInput) (state : State) :
     else if cancellable then hooks.cancelIncidentProcess ctx state
     else .error (.rejected "incident-process-cancellation-unavailable")
   | .setVariables values isLocal =>
-    admitValues ctx.program.options.bounds (values.map (·.2)) *> variables isLocal fun scope => .write scope values .outward
-  | .removeVariables names isLocal => variables isLocal fun scope => .remove scope names
+    admitValues ctx.program.options.bounds (values.map (·.2)) *> variables isLocal fun scope => .write scope values { rule := .outward, source := .command }
+  | .removeVariables names isLocal => variables isLocal fun scope => .remove scope names .command
   -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Error is H3's
   | .raiseError .. => userTask fun _ => .error (.unsupported "user-task-raise-error")
   -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; a User Task's raised Escalation is H3's
   | .raiseEscalation .. => userTask fun _ => .error (.unsupported "user-task-raise-escalation")
   | .suspend | .activate => suspension
+  | .modify _ skipCustomListeners skipIoMappings cancellationSourceExternal =>
+    match input.subject with
+    | .occurrence _ => .error (.rejected "command-subject-occurrence")
+    | .processInstance _ =>
+      -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping custom listeners is R-26's
+      if skipCustomListeners then .error (.unsupported "instance-modification-skip-custom-listeners")
+      -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping input/output mappings is R-26's
+      else if skipIoMappings then .error (.unsupported "instance-modification-skip-io-mappings")
+      -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; an external cancellation's end listeners are R-18's
+      else if cancellationSourceExternal then .error (.unsupported "instance-modification-cancellation-source-external")
+      -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; its instructions run as deferred tokens (R-N1)
+      else .error (.unsupported "instance-modification")
+  | .setJobDuedate dueMs cascade => job fun item =>
+    -- dynamic-only(extension CIB-LIM-0138): an input, which no admission sees; the kernel's due time is a logical time
+    if dueMs.isNone then .error (.unsupported "job-due-null")
+    -- dynamic-only(extension CIB-LIM-0138): an input, which no admission sees; an effect's next run is its host's
+    else if item.kind.view.effect.isSome then .error (.unsupported "job-due-effect")
+    -- dynamic-only(extension CIB-LIM-0138): an input, which no admission sees; a cycle's successor counts from the deadline
+    else if !cascade && (item.kind.view.recurrence.bind Timer.periodMs?).isSome then .error (.unsupported "job-due-cascade")
+    -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; an operator's due date is R-32's behaviour
+    else .error (.unsupported "job-due-date")
+  | .recalculateJobDuedate creationDateBased => job fun item =>
+    if item.kind.view.timer.isNone then .error (.rejected "job-not-timer")
+    -- dynamic-only(extension CIB-LIM-0138): an input, which no admission sees; a Timer keeps no creation time
+    else if creationDateBased then .error (.unsupported "job-due-creation")
+    -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; an operator's due date is R-32's behaviour
+    else .error (.unsupported "job-due-recalculate")
+  -- dynamic-only(extension CIB-LIM-0135): an input, which no admission sees; a deleted job would strand its position
+  | .deleteJob => job fun _ => .error (.unsupported "job-delete")
+  | .createIncident .. =>
+    match input.subject with
+    -- dynamic-only(extension CIB-LIM-0137): an input, which no admission sees; an incident opens only from a failure
+    | .processInstance _ => .error (.unsupported "incident-create-instance")
+    | .occurrence ref =>
+      match occurrenceOf? ctx state ref with
+      | none => .error (.rejected "unknown-occurrence")
+      -- dynamic-only(extension CIB-LIM-0137): an input, which no admission sees; an incident opens only from a failure
+      | some _ => .error (.unsupported "incident-create")
+  -- dynamic-only(extension CIB-LIM-0137): an input, which no admission sees; an incident opens only from a failure
+  | .resolveIncident _ => incident fun _ _ _ => .error (.unsupported "incident-resolve")
+  | .migrate _ =>
+    match input.subject with
+    | .occurrence _ => .error (.rejected "command-subject-occurrence")
+    -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; the migration's re-key is R-N5's, undesigned
+    | .processInstance _ => .error (.unsupported "instance-migration")
 
 /-- An effect result on the open effect it names. A retry cycle moves a failed effect's next run (`EffectDetail.dueMs`),
 which CIB's job executor acquires only once due, so a result before then is refused as a job's early firing is
-(`Feature.Subscriptions.jobDue`). -/
+(`Feature.Subscriptions.jobDue`). What the result wrote in place, a Script Task's operations and result (R-48), is
+offered to the open Conditional items at once (`offerBegun`), before its queued completion runs, as CIB dispatches a
+leaving Activity's variable events before it leaves (`FlowNodeActivityBehavior.java:52`); a firing it queues runs after
+the completion, CIB-INT-0042's reading. Where it wrote nothing in place this offers nothing. A loop instance's result is
+not offered here: its completion, its sole signal, runs inside the micro-step (`absorb`) and offers it before the loop
+goes on (`continueAfter`), so a firing that interrupts the body ends the loop before its next instance or finish. -/
 def deliverEffectResult (hooks : Hooks) (ctx : Ctx) (input : EffectInput) (state : State) : Outcome :=
   match item? ctx state input.occurrence (·.effect) with
   | none => .error (.rejected "unknown-effect")
   | some item =>
     if ((item.kind.view.effect.bind (·.dueMs)).any (state.logicalTimeMs < ·)) then .error (.rejected "job-not-due")
-    else hooks.effectResult ctx item input.outcome state
+    else if (state.occurrence? item.id.occurrence).any (·.continuation.body?.isSome) then hooks.effectResult ctx item input.outcome state
+    else hooks.effectResult ctx item input.outcome state >>= offerBegun hooks ctx
+
+/-- A general cancellation of an instance, refused until its stage fills it (HD4); one that would detach the called
+instances first by its own code (R-66), then one that would skip custom listeners or input/output mappings (R-26), then
+an external one, whose end listeners CIB runs on inactive scopes too (R-18). -/
+def cancelInstance (input : CancelInstanceInput) : Outcome :=
+  -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; detaching called instances is R-66's, undesigned
+  if input.skipSubprocesses then .error (.unsupported "cancel-instance-skip-subprocesses")
+  -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping custom listeners is R-26's
+  else if input.skipCustomListeners then .error (.unsupported "cancel-instance-skip-custom-listeners")
+  -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; skipping input/output mappings is R-26's
+  else if input.skipIoMappings then .error (.unsupported "cancel-instance-skip-io-mappings")
+  -- dynamic-only(mechanism PLAN:G): an input, which no admission sees; an external cancellation's end listeners are R-18's
+  else if input.externallyTerminated then .error (.unsupported "cancel-instance-externally-terminated")
+  -- dynamic-only(mechanism PLAN:H3): an input, which no admission sees; general cancellation is HD4's, refused until its stage fills it
+  else .error (.unsupported "cancel-instance")
 
 end Kernel.Step

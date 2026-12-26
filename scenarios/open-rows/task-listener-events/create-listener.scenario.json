@@ -1,0 +1,43 @@
+{
+  "kind": "scenario",
+  "id": "task-listener-events-create-listener",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "task-listener-events-create-listener",
+    "relativePath": "scenarios/open-rows/task-listener-events/create-listener.bpmn",
+    "sha256": "3384e75c391521f5b78c9cc0c5b9204e76142923f76b3219a94cc24826651d93",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Review_Order",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Review_Order",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 10.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/TaskEntity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/UserTaskActivityBehavior.java"
+    ]
+  }
+}

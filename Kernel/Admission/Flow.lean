@@ -1,8 +1,10 @@
 module
 
+public import Kernel.IL.Paths
 public import Kernel.IL.Types
 
-/-! # Admission of starts, gateways, Links and flow references. A refusal carries a stable code. A start's trigger is
+/-! # Admission of starts, gateways, Links and flow references, and where a token goes next along those flows, which the
+order checks of `Kernel.Admission.Flow.Closure` and its readers ask. A refusal carries a stable code. A start's trigger is
 admitted by `Kernel.Admission.Subscriptions.start`. -/
 
 public section
@@ -56,7 +58,9 @@ def handlerResolves (program : Program) (element : Element) : Bool :=
   ((element.envelope?.map (·.compensationHandlers)).getD []).all fun id => (program.element? id).isSome
 
 /-- An element's compensation handlers are elements in its own place, as the handler its compensation boundary's
-Association names is, or its children, as its Compensation Event Sub-Process is. `Kernel.Feature.Compensation` begins a
+Association names is, or its children, as its Compensation Event Sub-Process is, which is the handler of the Scope
+containing it alone (BPMN 2.0.2 §13.5.5): named by an element beside it, the throws in it would compensate that element's
+restored records from a level they do not lie in (`Laws.Flow.TakenFrom`). `Kernel.Feature.Compensation` begins a
 handler in a context inside the scope occurrence its subject completed in, an occurrence of the parent of a handler
 beside the subject, and for a Compensation Event Sub-Process a context holding the subject's own variables, so a handler
 anywhere else would run outside its Scope; BPMN 2.0.2 gives a handler meaning only within its subject's compensation
@@ -66,7 +70,9 @@ scope (`BpmnParse.java:848-901`, CIB-LIM-0060); every other Association is refus
 def handlerReference (program : Program) (element : Element) : Bool :=
   ((element.envelope?.map (·.compensationHandlers)).getD []).all fun id =>
     (program.element? id).any fun target =>
-      place program id == place program element.header.id || target.header.parent == some element.header.id
+      (place program id == place program element.header.id &&
+          ((target.scope?).bind (·.2.kind.start?)).all fun start => !(triggerView start.trigger).compensation) ||
+        target.header.parent == some element.header.id
 
 /-- Whether `container` declares the element `id` at any depth: a Sub-Process every element its parent chain passes
 through, a Process every element of it (`Program.processOf`, the root's otherwise). -/
@@ -92,19 +98,8 @@ def associationScope (program : Program) (element : Element) : Bool :=
     holds program association.declaredIn element.header.id &&
       ((program.element? association.handler).isNone || holds program association.declaredIn association.handler)
 
-/-- What the admissions read of a Gateway's kind: the candidates and default of a conditional Gateway, whether one
-activation may leave on several flows at once, and whether it waits for an event. -/
-structure Routing where
-  conditional : Option (List FlowId × Option FlowId)
-  concurrent : Bool
-  waits : Bool
-
-def routing (payload : GatewayPayload) : Routing :=
-  match payload.kind with
-  | .exclusive candidates default => { conditional := some (candidates, default), concurrent := false, waits := false }
-  | .inclusive candidates default => { conditional := some (candidates, default), concurrent := true, waits := false }
-  | .parallel => { conditional := none, concurrent := true, waits := false }
-  | .eventBased _ => { conditional := none, concurrent := false, waits := true }
+/-- What the admissions read of a Gateway's kind (`GatewayKind.routes`). -/
+def routing (payload : GatewayPayload) : Routing := payload.kind.routes
 
 /-- A gateway's candidates and default are its own outgoing flows, the default not a candidate. -/
 def gatewayReference (payload : GatewayPayload) : Bool :=
@@ -242,6 +237,22 @@ and never takes the flow (CIB-LIM-0062). -/
 def endOutflow (payload : EventPayload) : Option String :=
   if payload.placement == .finish && !payload.outgoing.isEmpty then some "event.end.outgoing" else none
 
+/-- An intermediate Event in normal flow and an End Event "MUST be a target for a Sequence Flow" (BPMN 2.0.2 §10.5.4,
+`BPMN-2.0.2.md:7721`; §10.5.3, `:7532`), which the caller asks of no catching Link, whose source is its throwing Link.
+Pinned CIB deploys one that no execution from a start runs, so a profile that admitted it would drop an Event the model writes
+(CIB-LIM-0062). -/
+def isEntered (payload : EventPayload) : Option String :=
+  if payload.incoming.isEmpty then some "event.withoutInflow" else none
+
+/-- An Event at a boundary or in normal flow "MUST be a source for a Sequence Flow" (BPMN 2.0.2 §10.5.4,
+`BPMN-2.0.2.md:7707`, `:7729`), which the caller asks of no Compensation boundary and no throwing Link, its exceptions.
+Pinned CIB ends the path at the Event, as the kernel does, so the form is refused unless the profile selects CIB's reading
+(`EventOutflow.endsPath`, CIB-EXT-0054). Under `orderInvariant` the refusal also carries a race check: an interrupting
+boundary Event of a Scope's last work ends that Scope, whose way on the closure walk does not follow from the firing
+(`Closure.firedVisits`). -/
+def continues (options : ProfileOptions) (outgoing : List FlowId) : Option String :=
+  if options.eventOutflow == .required && outgoing.isEmpty then some "event.withoutOutflow" else none
+
 /-! ## Concurrent footprints -/
 
 /-- An element a token waits at for a stimulus: a User, Service or Receive Task, a catch Event or an Event-Based
@@ -257,13 +268,13 @@ def flowTargets (program : Program) (flows : List FlowId) : List Element :=
 Start Event, then there MUST be at least one End Event" at its level, a Process or an expanded Sub-Process (§10.5.3,
 `:7490`). Pinned CIB checks neither: a start without an outgoing flow ends its path at once and a level without an End
 Event ends each path where no flow leaves (`BpmnActivityBehavior.java:118-127`), as the kernel does, so each form is
-refused unless the profile selects CIB's reading (`StartOutflow.endsPath`, CIB-EXT-0054; `LevelEnd.implicit`,
+refused unless the profile selects CIB's reading (`EventOutflow.endsPath`, CIB-EXT-0054; `LevelEnd.implicit`,
 CIB-EXT-0055). -/
 def startFlows (program : Program) (header : Header) (payload : StartPayload) : Option String :=
   let here := place program header.id
   let ends := program.elements.any fun element =>
     element.event?.any fun (other, event) => event.placement == .finish && place program other.id == here
-  if program.options.startOutflow == .required && payload.outgoing.isEmpty then some "start.withoutOutflow"
+  if program.options.eventOutflow == .required && payload.outgoing.isEmpty then some "start.withoutOutflow"
   else if program.options.levelEnd == .required && !ends then some "start.withoutEnd"
   else none
 
@@ -322,5 +333,39 @@ def link (program : Program) (header : Header) (payload : EventPayload) : Option
     else if program.options.linkCatchInflow == .refused && !payload.incoming.isEmpty then some "link.catchWithIncoming"
     else none
   | none, none => none
+
+/-! ## Where a token goes next -/
+
+/-- The flows a token leaving `id`, an element or a boundary Event, goes on along (`Kernel.Laws.Flow.StepsOn`). -/
+def leavingOn (program : Program) (id : ElementId) : List FlowId :=
+  match program.element? id with
+  | some element => onward program element
+  | none => ((program.boundary? id).map (·.2.outgoing)).getD []
+
+/-- The flows a token at `id`, an element or a boundary Event, may leave on next: `leavingOn`'s, and an element's boundary
+Events' flows (`Kernel.Laws.Flow.StepsAround`). -/
+def around (program : Program) (id : ElementId) : List FlowId :=
+  leavingOn program id ++ ((((program.element? id).bind (·.envelope?)).map (·.boundaries)).getD []).flatMap (·.outgoing)
+
+/-- Whether a token leaving one of `sources`, elements or boundary Events, may reach `target` along Sequence Flows, Link
+pairs (`onward`) and the flows of the boundary Events of every element it reaches, through any element. Unlike
+`Kernel.flowReaches`, which ends a path at an Activity because its record carries the order on, this is every place the
+token can go next. A source's own boundary Events are left out: a token has left it. Each round visits only elements
+not visited before, so the element count bounds the walk. -/
+def reaches (program : Program) (sources : List ElementId) (target : ElementId) : Bool :=
+  let rec go : Nat → List ElementId → List ElementId → Bool
+    | 0, _, _ => false
+    | fuel + 1, seen, next =>
+      let fresh := (next.filter (!seen.contains ·)).eraseDups
+      next.contains target || (!fresh.isEmpty && go fuel (seen ++ fresh) ((fresh.flatMap (around program)).filterMap program.target?))
+  go (program.elements.length + 1) [] ((sources.flatMap (leavingOn program)).filterMap program.target?)
+
+/-- The elements `element`'s outgoing flows and throwing Link lead to. -/
+def continuing (program : Program) (element : Element) : List Element :=
+  flowTargets program (onward program element)
+
+/-- The elements a token entering `element` begins inside it: a Scope's entered children, none for any other element. -/
+def begunInside (program : Program) (element : Element) : List Element :=
+  ((element.scope?).map fun (header, _) => program.enteredChildren header.id).getD []
 
 end Kernel.Admission.Flow

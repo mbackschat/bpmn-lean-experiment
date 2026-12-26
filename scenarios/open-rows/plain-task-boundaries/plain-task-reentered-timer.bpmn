@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_PlainTaskReenteredTimer"
+  targetNamespace="urn:bpmn-lean:scenarios:plain-task-boundaries:plain-task-reentered-timer">
+  <bpmn:message id="Message_Poke" name="poke" />
+  <bpmn:process id="Process_PlainTaskReenteredTimer" name="A plain Task re-entered through a loop, with an interrupting Timer and a non-interrupting Message boundary" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:sequenceFlow id="F_Start_Plain" sourceRef="Start" targetRef="Plain" />
+    <bpmn:task id="Plain" name="Plain" />
+    <bpmn:boundaryEvent id="Expire" attachedToRef="Plain">
+      <bpmn:timerEventDefinition id="Expire_Timer">
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT1H</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:boundaryEvent id="Ping" attachedToRef="Plain" cancelActivity="false">
+      <bpmn:messageEventDefinition id="Ping_Med" messageRef="Message_Poke" />
+    </bpmn:boundaryEvent>
+    <bpmn:sequenceFlow id="F_Plain_After" sourceRef="Plain" targetRef="After" />
+    <bpmn:userTask id="After" name="After" />
+    <bpmn:exclusiveGateway id="Again" gatewayDirection="Diverging" default="F_Again_Done" />
+    <bpmn:endEvent id="Done" />
+    <bpmn:sequenceFlow id="F_After_Again" sourceRef="After" targetRef="Again" />
+    <bpmn:sequenceFlow id="F_Again_Plain" sourceRef="Again" targetRef="Plain">
+      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${again == true}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="F_Again_Done" sourceRef="Again" targetRef="Done" />
+    <bpmn:sequenceFlow id="F_Ping_Pinged" sourceRef="Ping" targetRef="Pinged" />
+    <bpmn:userTask id="Pinged" name="Pinged" />
+    <bpmn:endEvent id="End_Pinged" />
+    <bpmn:sequenceFlow id="F_Pinged_End" sourceRef="Pinged" targetRef="End_Pinged" />
+    <bpmn:sequenceFlow id="F_Expire_TimerRoute" sourceRef="Expire" targetRef="TimerRoute" />
+    <bpmn:userTask id="TimerRoute" name="TimerRoute" />
+    <bpmn:endEvent id="End_TimerRoute" />
+    <bpmn:sequenceFlow id="F_TimerRoute_End" sourceRef="TimerRoute" targetRef="End_TimerRoute" />
+  </bpmn:process>
+</bpmn:definitions>

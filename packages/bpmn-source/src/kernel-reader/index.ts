@@ -8,6 +8,7 @@
  */
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
+import { executionListeners } from "./binding.js";
 import { priorities } from "./build.js";
 import { indexCompensation } from "./compensation.js";
 import { flowCondition, processDeclarations } from "./data.js";
@@ -258,10 +259,19 @@ function buildProgramElements(ctx: ReadContext): KernelJson[] {
     return !ctx.handlers.has(id) && !inHandler.has(id) && !deferredBoundaries.has(id);
   });
   const built = normal.map((node) => readNode(ctx, node));
+  // A Compensation Event Sub-Process handles the Scope containing it, and a boundary's Association may name it as well: one
+  // handler of two subjects, built once, whose place admission then judges (`compensation.handlerPlacement`).
+  const builtHandlers = new Set<string>();
   for (const entry of ctx.compensation) {
-    const handler = ctx.nodes.get(entry.handler);
-    if (handler !== undefined) built.push(readNode(ctx, handler));
-    built.push(...handlerDescendants(ctx, entry.handler).map((node) => readNode(ctx, node)));
+    // A handler inside another handler is among that handler's descendants, as its subject's boundary is, and is built with
+    // them; building it here too would list both twice, which admission refuses as malformed (`il.reference`).
+    if (inHandler.has(entry.handler)) continue;
+    if (!builtHandlers.has(entry.handler)) {
+      builtHandlers.add(entry.handler);
+      const handler = ctx.nodes.get(entry.handler);
+      if (handler !== undefined) built.push(readNode(ctx, handler));
+      built.push(...handlerDescendants(ctx, entry.handler).map((node) => readNode(ctx, node)));
+    }
     const boundary = entry.boundary === null ? undefined : ctx.nodes.get(entry.boundary);
     if (boundary !== undefined) built.push(readNode(ctx, boundary));
   }
@@ -293,6 +303,7 @@ function readFlow(ctx: ReadContext, flow: ElementRecord): KernelJson {
     condition: condition === undefined ? null : flowCondition(ctx, condition),
     // BPMN 2.0.2 §10.9 (`BPMN-2.0.2.md:9254`): an executable Process reads an absent `isImmediate` as true.
     immediate: flow.isImmediate !== false,
+    listeners: executionListeners(ctx, flow),
   };
 }
 
@@ -348,11 +359,13 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     const flows = ctx.flows.map((flow) => readFlow(ctx, flow));
     const versionTag = ctx.attribute(ctx.rootProcess, "versionTag");
     const rootPriorities = priorities(ctx, ctx.rootProcess, true);
+    const rootListeners = executionListeners(ctx, ctx.rootProcess);
     const calledProcesses = processes.filter((process) => process !== ctx.rootProcess)
       .sort((left, right) => compareIds(requireId(left), requireId(right)))
       .map((process) => ({ definition: processDefinition(requireId(process), targetNamespace, ctx.attribute(process, "versionTag")),
         children: childIds(ctx, process), variables: declaredItems(process), executable: process.isExecutable === true,
-        declarations: processDeclarations(process), priorities: priorities(ctx, process, true) }));
+        declarations: processDeclarations(process), priorities: priorities(ctx, process, true),
+        listeners: executionListeners(ctx, process) }));
     const retainedExtensions = requireClassified({
       definitions: ctx.definitions, consumedBy: ctx.consumedBy, standardReadBy: ctx.standardReadBy, inertAttributes: ctx.inertAttributes,
       extensionNamespaces,
@@ -361,7 +374,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     const program: KernelJson = {
       identity: {
         processId: requireId(ctx.rootProcess), namespace: targetNamespace, sourceSha256: parsed.sha256, profile: source.profile,
-        deployment: null, version: null, versionTag,
+        deployment: null, version: null, versionTag, tenant: null,
       },
       options,
       elements,
@@ -376,6 +389,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       declarations: processDeclarations(ctx.rootProcess),
       deploymentFacts: deploymentFacts.map((fact) => ({ ...fact })),
       priorities: rootPriorities,
+      listeners: rootListeners,
       // No deployment carries an override: CIB sets one only through its job-definition API (CIB-LIM-0173).
       jobPriorityOverrides: [],
     };

@@ -13,6 +13,7 @@ import {
   ExecutionRoleKind,
   ProcessStatus,
   executionPublicationExportFormat,
+  stateOccurrenceRoles,
 } from "./execution-publications.js";
 import type {
   CommittedTransitionBatch,
@@ -22,6 +23,7 @@ import type {
   ExecutionPublicationRequest,
   ExecutionPublicationResult,
   ExecutionState,
+  StateOccurrenceRole,
 } from "./execution-publications.js";
 import { isDenseArray, requirePublicJsonObject } from "./public-json-value.js";
 import {
@@ -296,7 +298,7 @@ function requireBinding(value: unknown, label: string): void {
   requireKinded(readOwn(value, "value"), `${label}.value`);
 }
 
-/** `scenario.schema.json#/$defs/occurrenceId`, whose `role` is absent for the element's own counter. */
+/** `scenario.schema.json#/$defs/publishedOccurrenceId`, whose `role` is absent for the element's own counter. */
 function requireOccurrenceId(value: unknown, label: string): void {
   requireObject(value, label);
   const role = Object.hasOwn(value, "role");
@@ -304,7 +306,9 @@ function requireOccurrenceId(value: unknown, label: string): void {
   requireNonemptyString(readOwn(value, "processInstanceId"), `${label}.processInstanceId`);
   requireNonemptyString(readOwn(value, "elementId"), `${label}.elementId`);
   requirePositiveSafeInteger(readOwn(value, "activation"), `${label}.activation`);
-  if (role && readOwn(value, "role") !== "multiInstanceBody") throw new TypeError(`${label}.role must be multiInstanceBody`);
+  if (role && !stateOccurrenceRoles.includes(readOwn(value, "role") as StateOccurrenceRole)) {
+    throw new TypeError(`${label}.role must be one of ${JSON.stringify(stateOccurrenceRoles)}`);
+  }
 }
 
 /** `canonical-result.schema.json#/$defs/instanceFailure`: the failure's code, message, failed and related occurrences. */

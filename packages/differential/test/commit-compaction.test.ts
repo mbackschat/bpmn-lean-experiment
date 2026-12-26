@@ -11,6 +11,8 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 
+// guard-exception(16): lean-law Kernel.Step.compact: the internal function on hand-built issue tables, read from the built
+// kernel; multi-instance-sub-process/parallel-two-bodies-reversed drives it end to end in the paired corpus.
 import { occurrenceList, scopeList, variablesList, type ScopeOccurrenceId, type State } from "@bpmn-lean/kernel";
 
 import { projectRoot } from "./pipeline-target-support.ts";
@@ -18,6 +20,7 @@ import { projectRoot } from "./pipeline-target-support.ts";
 type Module = Readonly<Record<string, any>>;
 
 const kernelModule = async (relative: string): Promise<Module> =>
+  // guard-exception(16): lean-law Kernel.Step.compact: the modules that build and compact the hand-built issue tables.
   await import(path.join(projectRoot, "packages/kernel/dist", relative)) as Module;
 
 const root = "" as ScopeOccurrenceId;

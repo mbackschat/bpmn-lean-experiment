@@ -9,8 +9,11 @@
  * Also guard 9's report of shape-file edits per branch: no record file exists, and a commit scoped `kernel-shape` is the
  * accepted form of a shape edit.
  */
-import { emptyInputFinding, normalizeSegment, type KernelTree, type Source } from "./kernel-guard-scan.ts";
+import {
+  closeOf, emptyInputFinding, normalizeSegment, TokenKind, tokenizeLean, tokenizeTypeScript, type KernelTree, type Source,
+} from "./kernel-guard-scan.ts";
 import { commitScope, type Commit } from "./kernel-guards-dispatch.ts";
+import { leanStructureFields } from "./kernel-guards-effects.ts";
 
 export type ImportGraph = ReadonlyMap<string, readonly string[]>;
 
@@ -171,6 +174,53 @@ export function rebuildModelFindings(graph: ImportGraph, language: Language): st
   return findings;
 }
 
+/**
+ * The transitive importer cone of every module: how many other modules rebuild when it changes. Guard 15's direct
+ * importer cap bounds one edge, and a module can stay under it while its cone, which drives rebuild time and edit
+ * locality, keeps growing (hub register H13).
+ */
+export function importerCones(graph: ImportGraph): ReadonlyMap<string, number> {
+  const importers = reverse(graph);
+  return new Map([...graph.keys()].sort().map((module) => [module, reachable(importers, module).size - 1]));
+}
+
+/** The value at nearest rank `fraction` of the cone sizes; 0 for no modules. */
+export function coneQuantile(cones: ReadonlyMap<string, number>, fraction: number): number {
+  const sizes = [...cones.values()].sort((left, right) => left - right);
+  return sizes[Math.max(0, Math.ceil(fraction * sizes.length) - 1)] ?? 0;
+}
+
+/**
+ * The base layer is guard 9's shape files: every kernel module imports the IL records, `State`, `Hooks` and their
+ * submodules, so each new module raises their cones by one and their cone measures the kernel's size, not a module's
+ * own reach. The report ranks every other module by its cone as a fraction of all modules.
+ */
+const baseFile: Readonly<Record<string, (module: string) => string>> = {
+  Lean: (module) => `${module.split(".").join("/")}.lean`,
+  TypeScript: (module) => `${kernelPrefix}${module}.ts`,
+};
+
+/** Guard 15's report of one language's importer-cone distribution, its widest modules and its widest non-base modules. */
+export function coneReport(label: string, graph: ImportGraph, top: number): string[] {
+  const cones = importerCones(graph);
+  const isBase = (module: string) => isShapeFile(baseFile[label]?.(module) ?? module);
+  const sorted = (entries: Iterable<readonly [string, number]>) =>
+    [...entries].sort(([leftName, left], [rightName, right]) => right - left || (leftName < rightName ? -1 : 1)).slice(0, top);
+  return [
+    `${label} importer cone of ${cones.size} modules: max ${coneQuantile(cones, 1)}, p90 ${coneQuantile(cones, 0.9)}, median ${coneQuantile(cones, 0.5)}`,
+    ...sorted(cones).map(([module, size]) => `  ${size} ${module}`),
+    `${label} widest non-base cones as a fraction of all ${cones.size} modules (base: the shape files of guard 9)`,
+    ...sorted([...cones].filter(([module]) => !isBase(module))).map(([module, size]) => `  ${size} (${((100 * size) / cones.size).toFixed(1)}%) ${module}`),
+  ];
+}
+
+export function coneReportLines(tree: KernelTree): string[] {
+  return [
+    ...coneReport("Lean", leanImportGraph(tree.lean), 15),
+    ...coneReport("TypeScript", typeScriptImportGraph(tree.typeScript), 15),
+  ];
+}
+
 export function rebuildFindings(tree: KernelTree): string[] {
   return [
     ...rebuildModelFindings(leanImportGraph(tree.lean), leanLanguage),
@@ -197,12 +247,103 @@ export const ilRecordPaths: readonly string[] = [
   "Kernel/IL/Types.lean", "Kernel/IL/Types/", "packages/kernel/src/il/types.ts", "packages/kernel/src/il/types/",
 ];
 
+/** The hub modules of guard 15 and their sub-modules, by path, in both languages: `IL.Types`, `State`, `Hooks`, and the
+ * laws modules of `State` and `Hooks`. */
+export const hubPaths: readonly string[] = ["Kernel/IL/Types", "Kernel/State", "Kernel/Hooks", "Kernel/Laws/State", "Kernel/Laws/Hooks",
+  "packages/kernel/src/il/types", "packages/kernel/src/state", "packages/kernel/src/hooks"];
+
+/**
+ * Guard 15's hub clause: every edit to a hub is a shape edit (owner decision, 2026-12-05), so a commit that touches a hub
+ * module or one of its sub-modules is scoped `kernel-shape`, an edit to a comment alone included.
+ */
+export function hubEditScopeFindings(commits: readonly Commit[]): string[] {
+  return commits.flatMap((commit) => {
+    if (commitScope(commit.subject) === "kernel-shape") return [];
+    const edited = commit.files.filter((file) => hubPaths.some((hub) => file === `${hub}.lean` || file === `${hub}.ts` || file.startsWith(`${hub}/`)));
+    return edited.length === 0 ? [] : [`G15 ${commit.sha.slice(0, 8)} ${commit.subject}: edits a hub outside a kernel-shape commit (${edited.join(", ")})`];
+  });
+}
+
 /** Guard 9's failing half: a commit that edits an IL record file and is not scoped `kernel-shape`, with no exemption. */
 export function ilRecordScopeFindings(commits: readonly Commit[]): string[] {
   return commits.flatMap((commit) => {
     if (commitScope(commit.subject) === "kernel-shape") return [];
     const edited = commit.files.filter((file) => ilRecordPaths.some((prefix) => file === prefix || (prefix.endsWith("/") && file.startsWith(prefix))));
     return edited.length === 0 ? [] : [`G9 ${commit.sha.slice(0, 8)} ${commit.subject}: edits IL records outside a kernel-shape commit (${edited.join(", ")})`];
+  });
+}
+
+/** The structures whose fields guard 9 fixes outside a kernel-shape commit: the top-level state, the feature slots and the hooks. */
+const shapeStructures = ["State", "FeatureSlots", "Hooks"] as const;
+
+/** The files that declare them, by path prefix, in both languages; a structure may move among them. */
+export const shapeStructurePaths: readonly string[] = [
+  "Kernel/State.lean", "Kernel/State/", "Kernel/Hooks.lean", "packages/kernel/src/state.ts", "packages/kernel/src/state/",
+  "packages/kernel/src/hooks.ts",
+];
+
+/** A shape-structure file before and after a commit, `null` where the commit adds or deletes it. */
+export type ShapeRevision = Readonly<{ file: string; before: string | null; after: string | null }>;
+export type ShapeCommit = Commit & Readonly<{ revisions: readonly ShapeRevision[] }>;
+
+/** The field names of TypeScript `interface <name> {`: each name at the body's top level that starts a member and is
+ * followed by `:` or `?:`, so a parameter, a generic argument or a nested object type is not one. */
+function typeScriptInterfaceFields(text: string, name: string): string[] | null {
+  const { tokens } = tokenizeTypeScript(text);
+  const at = tokens.findIndex((token, index) => token.text === "interface" && tokens[index + 1]?.text === name);
+  const open = at === -1 ? -1 : tokens.findIndex((token, index) => index > at && token.text === "{");
+  if (open === -1) return null;
+  const close = closeOf(tokens, open) - 1;
+  const fields: string[] = [];
+  let depth = 0;
+  for (let k = open + 1; k < close; k += 1) {
+    const token = tokens[k];
+    if (token === undefined) break;
+    if (token.kind === TokenKind.Punct && ["(", "[", "{"].includes(token.text)) depth += 1;
+    if (token.kind === TokenKind.Punct && [")", "]", "}"].includes(token.text)) depth -= 1;
+    if (depth !== 0 || token.kind !== TokenKind.Word) continue;
+    const previous = tokens[k - 1]?.text;
+    const leads = previous === "{" || previous === ";" || previous === "," || previous === "readonly";
+    const next = tokens[k + 1]?.text === "?" ? tokens[k + 2]?.text : tokens[k + 1]?.text;
+    if (leads && next === ":") fields.push(token.text);
+  }
+  return fields;
+}
+
+/** The fields of each shape structure the given files declare, as `<language> <structure>.<field>`. */
+function shapeFieldsOf(files: ReadonlyArray<readonly [string, string]>): Set<string> {
+  const fields = new Set<string>();
+  for (const [file, text] of files) {
+    const lean = file.endsWith(".lean");
+    for (const structure of shapeStructures) {
+      const names = lean
+        ? leanStructureFields({ file, text, ...tokenizeLean(text), nonblank: 0 }, structure)?.map((field) => field.name)
+        : typeScriptInterfaceFields(text, structure);
+      for (const name of names ?? []) fields.add(`${lean ? "Lean" : "TypeScript"} ${structure}.${name}`);
+    }
+  }
+  return fields;
+}
+
+/**
+ * Guard 9's field half: a commit not scoped `kernel-shape` that adds or removes a field of `State`, `FeatureSlots` or
+ * `Hooks`, in either language. The fields are read from the files the commit touched, before and after, so a structure
+ * moving between two touched files changes nothing.
+ */
+export function shapeFieldScopeFindings(commits: readonly ShapeCommit[]): string[] {
+  return commits.flatMap((commit) => {
+    if (commitScope(commit.subject) === "kernel-shape") return [];
+    const side = (pick: (revision: ShapeRevision) => string | null) => shapeFieldsOf(commit.revisions.flatMap((revision) => {
+      const text = pick(revision);
+      return text === null ? [] : [[revision.file, text] as const];
+    }));
+    const before = side((revision) => revision.before);
+    const after = side((revision) => revision.after);
+    const added = [...after].filter((field) => !before.has(field)).sort();
+    const removed = [...before].filter((field) => !after.has(field)).sort();
+    if (added.length + removed.length === 0) return [];
+    const changes = [...added.map((field) => `adds ${field}`), ...removed.map((field) => `removes ${field}`)].join(", ");
+    return [`G9 ${commit.sha.slice(0, 8)} ${commit.subject}: ${changes} outside a kernel-shape commit`];
   });
 }
 

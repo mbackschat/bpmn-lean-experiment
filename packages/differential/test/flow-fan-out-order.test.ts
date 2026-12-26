@@ -11,7 +11,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 
-import { runScenario } from "@bpmn-lean/kernel";
+import { runScenario } from "../../kernel/test/lean-paired.ts";
 
 import { readSourceFor } from "./scenario-discovery.ts";
 import type { ScenarioDocument } from "./scenario-discovery.ts";
@@ -45,6 +45,7 @@ const refused: ReadonlyArray<readonly [string, string]> = [
   ["handlers-reentered", "flow.concurrentWrite"],
   ["handlers-returning", "flow.concurrentWrite"],
   ["handlers-in-reentered-scope", "flow.concurrentWrite"],
+  ["handlers-root-arming", "compensation.unorderedDependency"],
   ["instances-woken-together", "multiInstance.concurrentInstances"],
   ["implicit-begins", "flow.concurrentWrite"],
   ["implicit-begins-swapped", "flow.concurrentWrite"],

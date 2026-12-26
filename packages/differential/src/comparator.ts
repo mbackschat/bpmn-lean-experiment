@@ -141,21 +141,24 @@ function without(record: Readonly<Record<string, unknown>>, members: ReadonlyArr
 /**
  * The members of a value, by its `kind`, that no CIB observation holds: an Integer's Java class, which the runner hands
  * over but observes none of (CIB-CFG-0009), a typed null's type, which it refuses as input and observes as an untyped
- * null, and a Double's or a Date's payload, whose host carrier fails its projection.
+ * null, a Double's or a Date's payload, whose host carrier fails its projection, and an opaque value's type, digest
+ * and size, which the runner does not project (R-N6, CIB-LIM-0196).
  */
 const unobservedValueMembers: ReadonlyMap<unknown, ReadonlyArray<string>> = new Map([
   ["integer", ["carrier"]], ["null", ["carrier", "type"]], ["double", ["bits"]], ["date", ["epochMs"]],
+  ["opaque", ["type", "digest", "size"]],
 ]);
 
 /**
  * The members of a wait detail, by its `kind`, that the runner writes only at the kernel's default: an effect's arguments,
  * which the asynchronous continuation has not mapped yet (CIB-OP-0013), and its Send descriptor; a Signal's reference,
  * as CIB addresses a Signal by name; a Message's correlation criteria and a Conditional's last value, which CIB's
- * subscription does not expose; and an incident's Timer subject, which no projected wait has.
+ * subscription does not expose; an incident's Timer subject, which no projected wait has; and a User Task's owner,
+ * delegation and own variables, which the runner does not map from `updateUserTask` (R-N4, CIB-EXT-0065).
  */
 const unobservedDetailMembers: ReadonlyMap<unknown, ReadonlyArray<string>> = new Map([
   ["effect", ["arguments", "send"]], ["signal", ["signalRef"]], ["message", ["criteria", "messageName"]],
-  ["conditional", ["lastValue"]], ["incident", ["timer", "cause"]],
+  ["conditional", ["lastValue"]], ["incident", ["timer", "cause"]], ["userTask", ["owner", "delegationState", "locals"]],
 ]);
 
 /** A value tree, at every depth, without the members of each value its kind lists in `unobservedValueMembers`. */
@@ -334,8 +337,8 @@ export function compareTargetResults(
 
 /** The inputs a CIB Seven evidence document records about delegates it ran inside another command. */
 export type SynchronousEffects = Readonly<{
-  /** Commands after which CIB recorded a delegate or Script Task execution (`producerObservations.mappingExecutions`). */
-  synchronousAfter: ReadonlySet<string>;
+  /** How many delegate or Script Task executions CIB recorded after each command (`producerObservations.mappingExecutions`). */
+  delegateRuns: ReadonlyMap<string, number>;
   /** The scenario's effect-result inputs. */
   effectInputs: ReadonlySet<string>;
 }>;
@@ -345,31 +348,43 @@ const commandIdOf = (observation: Readonly<{ kind: string }>): string | null => 
   return observation.kind === "command" && typeof commandId === "string" ? commandId : null;
 };
 
+/** Whether `observation` is a state in which an effect wait is open. */
+function awaitsEffect(observation: Readonly<{ kind: string }> | undefined): boolean {
+  if (observation?.kind !== "state") return false;
+  const waits = (observation as Readonly<Record<string, unknown>>)["openWaits"];
+  return Array.isArray(waits) && waits.some((wait: unknown) => {
+    const detail = isJsonRecord(wait) ? wait["detail"] : undefined;
+    return isJsonRecord(detail) && detail["kind"] === "effect";
+  });
+}
+
 /**
  * The candidate trace at the observation boundary of a synchronous CIB delegate (`CIB-OP-0002`, `CIB-OP-0003`,
  * `CIB-OP-0007`): CIB runs the delegate inside the command that reached it and exposes no state in between, while the
- * kernel opens an effect wait and takes the outcome as an input of its own. An effect input the reference never observed,
- * following a command after which the reference recorded a delegate run, is dropped with the open-effect state before
- * it, so the final observations of that command are compared; every other observation is kept, so any other gap still
- * fails as a trace disagreement.
+ * kernel opens an effect wait and takes the outcome as an input of its own. A committed effect input the reference never
+ * observed is dropped with the open-effect state before it, once per delegate run the reference recorded after the
+ * preceding command, so the final observations of that command are compared; every other observation is kept, so any
+ * other gap still fails as a trace disagreement. An input the kernel did not commit, or that no open effect awaited, is
+ * such a gap: the kernel never ran what CIB ran there.
  */
 export function foldSynchronousEffects(
   candidate: CanonicalResult,
   reference: CanonicalResult,
-  { synchronousAfter, effectInputs }: SynchronousEffects,
+  { delegateRuns, effectInputs }: SynchronousEffects,
 ): CanonicalResult {
   const observed = new Set(reference.trace.map(commandIdOf));
   const trace: Array<Readonly<{ kind: string }>> = [];
-  let lastCommand: string | null = null;
+  let unmatchedRuns = 0;
   for (const observation of candidate.trace) {
     const commandId = commandIdOf(observation);
-    const folds = commandId !== null && effectInputs.has(commandId) && !observed.has(commandId) &&
-      lastCommand !== null && synchronousAfter.has(lastCommand) && trace.at(-1)?.kind === "state";
+    const folds = commandId !== null && effectInputs.has(commandId) && !observed.has(commandId) && unmatchedRuns > 0 &&
+      (observation as Readonly<Record<string, unknown>>)["outcome"] === "committed" && awaitsEffect(trace.at(-1));
     if (folds) {
+      unmatchedRuns -= 1;
       trace.pop();
       continue;
     }
-    if (commandId !== null) lastCommand = commandId;
+    if (commandId !== null) unmatchedRuns = delegateRuns.get(commandId) ?? 0;
     trace.push(observation);
   }
   return { ...candidate, trace };

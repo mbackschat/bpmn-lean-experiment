@@ -21,6 +21,7 @@ Every per-form model holds `Process_BindingCaller` (`Process_TagCaller` for the 
 | [tag-stable](tag-stable.bpmn) | *Call the stable version* (binding `versionTag`, tag `stable`); `Process_Callee` carries the version tag `stable`. |
 | [tag-unknown](tag-unknown.bpmn) | *Call the beta version* (binding `versionTag`, tag `beta`); `Process_Callee` carries the version tag `stable`. |
 | [tenant-binding](tenant-binding.bpmn) | `Process_TenantCaller` with one Call Activity *Call the callee of tenant A* (`Process_Callee`, `camunda:calledElementTenantId` `tenant-a`) leading to *Confirm the request*. The same document holds `Process_Callee` with no tenant. |
+| [binding-message-start-only](binding-message-start-only.bpmn) | *Call a process a message starts* (`Process_Callee`), whose only start is the Message start *Assessment requested* (`assessment-requested`): BPMN invokes a called Process only at a None Start Event, while CIB starts it at its only start ([CIB-LIM-0199](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-lim-0199--a-call-of-a-process-without-a-none-start-event-is-refused-which-cib-starts-at-its-only-start)). |
 
 ## Single-instance schedules
 
@@ -39,5 +40,6 @@ Each schedule starts its caller (`binding-dynamic` with the Process variable `ca
 | [tag-stable](tag-stable.scenario.json) | tag-stable | yes |
 | [tag-unknown](tag-unknown.scenario.json) | tag-unknown | no |
 | [call-tenant-selector](call-tenant-selector.scenario.json) | tenant-binding | no |
+| [binding-message-start-only](binding-message-start-only.scenario.json) | binding-message-start-only | no |
 
 The schedules carry no expected called definition, task or variable; the retained CIB evidence is the answer.

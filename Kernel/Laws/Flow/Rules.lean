@@ -124,7 +124,7 @@ occurrence, or an element holding work there, with a path to it (Table 13.3, CIB
 [flow, Inclusive Gateway](../../docs/kernel/semantics/FLOW-SEMANTICS-SPEC.md#inclusive-gateway)). -/
 def CanReach (flows : List Flow) (extra : ElementId → FlowId → Prop) (s : State) (gateway : ElementId)
     (scope : ScopeOccurrenceId) (target : FlowId) : Prop :=
-  (∃ start, Token.flow start scope ∈ Laws.State.allQueuedTokens s ∧ Leads flows extra gateway start target) ∨
+  (∃ start source, Token.flow start scope source ∈ Laws.State.allQueuedTokens s ∧ Leads flows extra gateway start target) ∨
     ∃ element next, Holds s scope gateway element ∧ Continues flows extra element next ∧
       Leads flows extra gateway next target
 

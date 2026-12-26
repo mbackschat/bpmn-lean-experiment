@@ -5,7 +5,7 @@
  * modules read.
  */
 import {
-  IntClass, NullTypeTag, ValueTag, assertNever, carrierOf, compareStrings, intClassInRange, intClassWireName, intValue, nullValue, valueNullType,
+  IntClass, NullTypeTag, OpaqueType, ValueTag, assertNever, carrierOf, compareStrings, intClassInRange, intClassWireName, intValue, nullValue, valueNullType,
   type NullType, type Value,
 } from "../types.js";
 import type { Binding } from "../../state.js";
@@ -20,15 +20,43 @@ export type JsonValue =
 
 export type Decoded<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly refusal: string };
 
+export enum ShapeTag {
+  Leaf = "leaf",
+  List = "list",
+  Option = "option",
+  Pair = "pair",
+  Struct = "struct",
+  Inductive = "inductive",
+}
+
+type ShapeFields = readonly (readonly [key: string, shape: Shape])[];
+
+/**
+ * What a codec reads, as data, so a check can walk every field of the IL without a list of its own
+ * (`packages/kernel/test/evaluation-sites.test.ts`). The combinators below derive it; a codec written by hand is a leaf
+ * with one JSON value it accepts.
+ */
+export type Shape =
+  | Readonly<{ tag: ShapeTag.Leaf; sample: JsonValue }>
+  | Readonly<{ tag: ShapeTag.List; item: Shape }>
+  | Readonly<{ tag: ShapeTag.Option; item: Shape }>
+  | Readonly<{ tag: ShapeTag.Pair; first: Shape; second: Shape }>
+  | Readonly<{ tag: ShapeTag.Struct; name: string; fields: ShapeFields }>
+  | Readonly<{ tag: ShapeTag.Inductive; name: string; constructors: readonly (readonly [tag: string, fields: ShapeFields])[] }>;
+
 export interface Codec<T> {
   readonly decode: (json: unknown) => Decoded<T>;
   readonly encode: (value: T) => JsonValue;
+  readonly shape: Shape;
 }
+
+export const leaf = (sample: JsonValue): Shape => ({ tag: ShapeTag.Leaf, sample });
 
 /** The untyped view the generic structure and constructor tables work through. */
 interface LooseCodec {
   readonly decode: (json: unknown) => Decoded<unknown>;
   readonly encode: (value: unknown) => JsonValue;
+  readonly shape: Shape;
 }
 
 type Fields<T> = { readonly [K in keyof T]-?: Codec<T[K]> };
@@ -81,11 +109,13 @@ export function loose<T>(codec: Codec<T>): LooseCodec {
 export const string: Codec<string> = {
   decode: (json) => (typeof json === "string" ? accept(json) : refuseDecoding("String expected")),
   encode: (value) => value,
+  shape: leaf("x"),
 };
 
 export const bool: Codec<boolean> = {
   decode: (json) => (typeof json === "boolean" ? accept(json) : refuseDecoding("Bool expected")),
   encode: (value) => value,
+  shape: leaf(false),
 };
 
 export const nat: Codec<number> = {
@@ -94,12 +124,14 @@ export const nat: Codec<number> = {
       ? accept(json)
       : refuseDecoding("Natural number expected"),
   encode: (value) => value,
+  shape: leaf(0),
 };
 
 export const int: Codec<number> = {
   decode: (json) =>
     typeof json === "number" && Number.isSafeInteger(json) ? accept(json) : refuseDecoding("Integer expected"),
   encode: (value) => value,
+  shape: leaf(0),
 };
 
 /**
@@ -128,6 +160,7 @@ export function list<T>(item: Codec<T>): Codec<readonly T[]> {
       return accept(items);
     },
     encode: (values) => values.map(item.encode),
+    shape: { tag: ShapeTag.List, item: item.shape },
   };
 }
 
@@ -135,6 +168,7 @@ export function option<T>(inner: Codec<T>): Codec<T | null> {
   return {
     decode: (json) => (json === null ? accept(null) : inner.decode(json)),
     encode: (value) => (value === null ? null : inner.encode(value)),
+    shape: { tag: ShapeTag.Option, item: inner.shape },
   };
 }
 
@@ -152,6 +186,7 @@ export function pair<A, B>(first: Codec<A>, second: Codec<B>): Codec<readonly [A
       return b.ok ? accept([a.value, b.value] as const) : b;
     },
     encode: (value) => [first.encode(value[0]), second.encode(value[1])],
+    shape: { tag: ShapeTag.Pair, first: first.shape, second: second.shape },
   };
 }
 
@@ -174,6 +209,7 @@ export function struct<T>(name: string, fields: Fields<T>): Codec<T> {
       const record = value as Readonly<Record<string, unknown>>;
       return Object.fromEntries(entries.map(([key, codec]) => [key, codec.encode(record[key])]));
     },
+    shape: { tag: ShapeTag.Struct, name, fields: entries.map(([key, codec]) => [key, codec.shape] as const) },
   };
 }
 
@@ -223,6 +259,10 @@ export function inductive<T extends { readonly tag: string }>(name: string, cons
       const record = value as unknown as Readonly<Record<string, unknown>>;
       return { [value.tag]: Object.fromEntries(fields.map(([key, codec]) => [key, codec.encode(record[key])])) };
     },
+    shape: {
+      tag: ShapeTag.Inductive, name,
+      constructors: [...table].map(([tag, fields]) => [tag, fields.map(([key, codec]) => [key, codec.shape] as const)] as const),
+    },
   };
 }
 
@@ -247,6 +287,7 @@ export function nullary<E extends string>(name: string, members: Readonly<Record
       return member === undefined ? refuseDecoding(`${name}: no inductive constructor matched`) : accept(member);
     },
     encode: (value) => value,
+    shape: leaf([...table.keys()][0] ?? null),
   };
 }
 
@@ -280,7 +321,7 @@ function entryFromJson(entry: unknown): Decoded<Binding> {
 export const bindingOrder = "codec.bindingOrder";
 
 export function entriesFromJson(json: unknown): Decoded<readonly Binding[]> {
-  const entries = list<Binding>({ decode: entryFromJson, encode: entryToJson }).decode(json);
+  const entries = list<Binding>({ decode: entryFromJson, encode: entryToJson, shape: leaf({ name: "x", value: { kind: "null" } }) }).decode(json);
   if (!entries.ok) return entries;
   const ascending = entries.value.every((entry, index) =>
     index === 0 || compareStrings(entries.value[index - 1]![0], entry[0]) < 0);
@@ -333,6 +374,21 @@ const nullTypes = kindTable<"boolean" | "integer" | "double" | "string" | "date"
   double: () => accept<NullType>({ tag: NullTypeTag.Double }),
   string: () => accept<NullType>({ tag: NullTypeTag.String }),
   date: () => accept<NullType>({ tag: NullTypeTag.Date }),
+});
+
+/** An opaque value's `type` member (`Codec.opaqueTypeOf`). */
+function opaqueTypeOf(json: unknown): Decoded<OpaqueType> {
+  const name = string.decode(objValD(json, "type"));
+  if (!name.ok) return name;
+  const type = opaqueTypes(name.value);
+  return type === undefined ? refuseDecoding(`unknown opaque type ${name.value}`) : accept(type);
+}
+
+const opaqueTypes = kindTable<OpaqueType, OpaqueType>({
+  [OpaqueType.File]: OpaqueType.File,
+  [OpaqueType.Bytes]: OpaqueType.Bytes,
+  [OpaqueType.Json]: OpaqueType.Json,
+  [OpaqueType.Xml]: OpaqueType.Xml,
 });
 
 /** The members a typed null adds: `type`, then an Integer type's `carrier` (`Codec.nullTypeMembers`). */
@@ -425,6 +481,17 @@ const valueKinds: ReadonlyMap<string, (json: unknown) => Decoded<Value>> = new M
     (json) => mapDecoded(list(valueCodec).decode(objValD(json, "value")), (items) => ({ tag: ValueTag.List, items })),
   ],
   ["map", (json) => mapDecoded(entriesFromJson(objValD(json, "value")), (entries) => ({ tag: ValueTag.Map, entries }))],
+  [
+    "opaque",
+    (json) => {
+      const type = opaqueTypeOf(json);
+      if (!type.ok) return type;
+      const digest = string.decode(objValD(json, "digest"));
+      if (!digest.ok) return digest;
+      return mapDecoded(nat.decode(objValD(json, "size")), (size): Value =>
+        ({ tag: ValueTag.Opaque, value: { type: type.value, digest: digest.value, size } }));
+    },
+  ],
 ]);
 
 function valueToJson(value: Value): JsonValue {
@@ -451,6 +518,8 @@ function valueToJson(value: Value): JsonValue {
       return { kind: "list", value: value.items.map(valueToJson) };
     case ValueTag.Map:
       return { kind: "map", value: value.entries.map(entryToJson) };
+    case ValueTag.Opaque:
+      return { kind: "opaque", type: value.value.type, digest: value.value.digest, size: value.value.size };
   }
   return assertNever(value);
 }
@@ -465,6 +534,7 @@ export const valueCodec: Codec<Value> = {
     return decoder === undefined ? refuseDecoding(`unknown value kind ${kind.value}`) : decoder(json);
   },
   encode: valueToJson,
+  shape: leaf({ kind: "null" }),
 };
 
 

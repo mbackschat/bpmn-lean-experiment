@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_BoundaryAfterNoOutflow" targetNamespace="urn:bpmn-lean:scenarios:event-gateway-jobs:BoundaryAfterNoOutflow">
+  <message id="Message_Ping" name="ping" />
+  <process id="Process_BoundaryAfterNoOutflow" name="A non-interrupting Message boundary with asyncAfter and no outgoing flow" isExecutable="true">
+    <startEvent id="Started" />
+    <userTask id="Host" name="Host" />
+    <boundaryEvent id="Ping" attachedToRef="Host" cancelActivity="false" camunda:asyncAfter="true">
+      <messageEventDefinition id="Ping_Med" messageRef="Message_Ping" />
+    </boundaryEvent>
+    <endEvent id="Done" />
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Host" />
+    <sequenceFlow id="F2" sourceRef="Host" targetRef="Done" />
+  </process>
+</definitions>

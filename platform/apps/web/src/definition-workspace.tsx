@@ -124,6 +124,7 @@ export function DefinitionWorkspace({
           </label>
           <label>
             Semantic profile ID
+            {/* guard-exception(7): PLAN P1: a placeholder naming the standards profile, which P1, whose exit extends guard 7 to the platform, replaces */}
             <input disabled={deploying} name="semanticProfile" type="text" placeholder="bpmn-2.0.2" required />
           </label>
           <label>

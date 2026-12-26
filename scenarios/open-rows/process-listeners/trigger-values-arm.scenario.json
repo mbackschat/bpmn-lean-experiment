@@ -1,0 +1,76 @@
+{
+  "kind": "scenario",
+  "id": "process-listeners-trigger-values-arm",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "process-listeners-trigger-values-arm",
+    "relativePath": "scenarios/open-rows/process-listeners/trigger-values-arm.bpmn",
+    "sha256": "f8a4070e5ad0cc003d1c3de0a6b26e86ac822ed393d547ea872677af03635e97",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "refArm",
+          "value": {
+            "kind": "string",
+            "value": "none"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "deliver",
+      "commandId": "s02-deliver-Arm",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Arm",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Arm"
+        }
+      },
+      "variables": [
+        {
+          "name": "refArm",
+          "value": {
+            "kind": "string",
+            "value": "A1"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-After",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "After",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a710.4.2",
+      "BPMN 2.0.2 \u00a713.3.2"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/event/EventHandlerImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/EventBasedGatewayActivityBehavior.java"
+    ]
+  }
+}

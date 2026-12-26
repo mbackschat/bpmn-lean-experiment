@@ -5,17 +5,17 @@
  * and the arrivals reports the scope occurrence (`parkedBy`, `reporting`), a compensation writer only the resumes it
  * moves. So `settle` in `step.ts` keeps, beside the run log, the slots that may fire: a slot refused at a quiescent point
  * stays out until a micro-step reports its scope occurrence, which the next read marks. The queue orders the slots as
- * Lean's `offerKeys` does, so the first one that fires is `reoffer`'s. Its places under `declarationDepthFirst` carry run
+ * Lean's `offerKeys` does, so the round it finds is `readyJoins`'. Its places under `declarationDepthFirst` carry run
  * positions, so the queue lives beside the log, never in the State (DC4).
  */
 import { BranchSchedule, assertNever } from "../il/types.js";
 import {
-  compareScopeOccurrenceId, compareUnitKey, committed, freshIssue, orderedErase, orderedGet, orderedGetD, orderedInsert, orderedMinKey,
+  compareScopeOccurrenceId, compareUnitKey, committed, failedWith, freshIssue, orderedErase, orderedGet, orderedGetD, orderedInsert, orderedMinKey,
   orderedSize, positionUnit, type ReportList, seedUnit, type OrderedMap, type Result, type ScopeOccurrenceId, type State, type UnitKey,
 } from "../state.js";
 import { type Ctx, type Hooks } from "../hooks.js";
 import {
-  compareSlotKey, offerParked, scopeSlots, slotPick, slotPosition, type Reoffered, type SlotKey,
+  compareSlotKey, offerSlot, oneAtATime, scopeSlots, slotPosition, type SlotKey,
 } from "./offer.js";
 import { orderKey, type RunLog } from "./order.js";
 
@@ -105,36 +105,35 @@ function markPending(ctx: Ctx, log: RunLog, state: State, queue: OfferQueue): Of
 }
 
 /**
- * Lean's `OfferQueue.sweep`: `reoffer` over the queue's live places, the least first: a slot that is refused, or holds no
- * arrival, leaves the queue; the first that fires, or fails, ends the read and keeps its place. Bounded by the queue's
- * size.
+ * Lean's `OfferQueue.sweep`: the round of the queue's live places, the least first: a slot that is refused, or holds no
+ * arrival, leaves the queue; one that fires joins the round and leaves it too, its scope occurrence pending, since its
+ * firing changes what its join slots' offers read; where a round is one join (`oneAtATime`) the first that fires ends the
+ * read, as one that fails does, its queue unused. Bounded by the queue's size.
  */
-function sweep(hooks: Hooks, ctx: Ctx, state: State, start: OfferQueue): readonly [Result<Reoffered | null>, OfferQueue] {
-  let queue = start;
+function sweep(hooks: Hooks, ctx: Ctx, state: State, start: OfferQueue): readonly [Result<readonly SlotKey[]>, OfferQueue] {
+  const round: SlotKey[] = [];
+  let { places, dirty, pending } = start;
   for (let fuel = orderedSize(start.places); fuel > 0; fuel -= 1) {
-    const place = orderedMinKey(queue.places);
+    const place = orderedMinKey(places);
     if (place === undefined) break;
-    const rest: OfferQueue = { ...queue, places: orderedErase(queue.places, place, compareOfferPlace) };
-    const live = orderedGet(queue.dirty, place.slot, compareSlotKey);
-    if (live === undefined || compareOfferPlace(live, place) !== 0) {
-      queue = rest;
-      continue;
-    }
-    const dropped: OfferQueue = { ...rest, dirty: orderedErase(rest.dirty, place.slot, compareSlotKey) };
-    const offer = slotPick(ctx, state, place.slot);
-    if (offer !== null) {
-      const found = offerParked(hooks, ctx, state, offer, [offer]);
-      if (!found.ok || found.value !== null) return [found, queue];
-    }
-    queue = dropped;
+    const live = orderedGet(dirty, place.slot, compareSlotKey);
+    places = orderedErase(places, place, compareOfferPlace);
+    if (live === undefined || compareOfferPlace(live, place) !== 0) continue;
+    const offered = offerSlot(hooks, ctx, state, place.slot);
+    if (!offered.ok) return [failedWith(offered.failure), start];
+    dirty = orderedErase(dirty, place.slot, compareSlotKey);
+    if (offered.value === null) continue;
+    round.push(place.slot);
+    pending = { scopes: { scope: place.slot.scope, rest: null }, rest: pending };
+    if (oneAtATime(ctx.program.options.branchSchedule)) break;
   }
-  return [committed(null), queue];
+  return [committed(round), { places, dirty, pending }];
 }
 
 /**
- * Lean's `reofferIndexed`: `reoffer` read off the queue `queue` under the run log `log` (DC21), its pending scope
- * occurrences' join slots marked first, and the queue without the slots it found refused.
+ * Lean's `readyIndexed`: `readyJoins` read off the queue `queue` under the run log `log` (DC21), its pending scope
+ * occurrences' join slots marked first, and the queue without the slots it found refused or ready.
  */
-export function reofferIndexed(hooks: Hooks, ctx: Ctx, log: RunLog, state: State, queue: OfferQueue): readonly [Result<Reoffered | null>, OfferQueue] {
+export function readyIndexed(hooks: Hooks, ctx: Ctx, log: RunLog, state: State, queue: OfferQueue): readonly [Result<readonly SlotKey[]>, OfferQueue] {
   return sweep(hooks, ctx, state, queue.pending === null ? queue : markPending(ctx, log, state, queue));
 }

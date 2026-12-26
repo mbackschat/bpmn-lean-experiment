@@ -35,11 +35,11 @@ test("binds the complete output-affecting layout and parser graph", () => {
   const exactGeneratorIdentity = [
     "bpmn-presentation-adapter-epoch@2",
     "bpmn-auto-layout@1.3.0",
-    "bpmn-moddle@10.0.0",
-    "moddle@8.2.0",
-    "moddle-xml@12.1.0",
+    "bpmn-moddle@10.3.1",
+    "moddle@8.2.1",
+    "moddle-xml@12.3.2",
     "min-dash@5.1.0",
-    "saxen@11.1.0",
+    "saxen@11.2.0",
     "",
   ].join("\n");
   assert.equal(
@@ -344,4 +344,11 @@ test("rejects non-self-contained generated DI and terminates a genuinely stalled
     /deadline/u,
   );
   assert.ok(performance.now() - startedAt < 1_000);
+});
+
+test("rejects with an Error when the layout worker throws a value that is none", async () => {
+  await assert.rejects(
+    runLayoutWorker("", 5_000, 1, new URL("./throwing-worker.ts", import.meta.url)),
+    (failure: unknown) => failure instanceof Error && /BPMN layout worker failed: layout engine stopped/u.test(failure.message),
+  );
 });

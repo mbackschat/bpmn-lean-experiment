@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, hostViewJson, valuesOf } from "./lean-paired.ts";
+import { decodeProgram, hostViewJson, rootScope, valuesOf, variablesOf } from "./lean-paired.ts";
 
 import {
   activity, append, base, boundary, callWork, catchEvent, definitionRef, duration, end, errorTrigger, eventSubProcess, flow, gateway, juel, loop, mapping, scope,
@@ -115,7 +115,7 @@ function calling(held: Json, extra: Json[] = [], extraFlows: Json[] = [], writer
     [flow("c1", "CS", "CT"), flow("c2", "CT", "CE"), ...extraFlows], writer);
   return wired({
     ...program,
-    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
   });
 }
 
@@ -189,12 +189,12 @@ test("W12: an interrupting Error boundary whose catch writes a held occurrence's
 /** The cibseven-2.2.0 profile's option selections (`profiles/cibseven-2.2.0/README.md`), whose branch schedule is CIB's. */
 const cibseven = {
   submission: "installsVariables", undeclaredWrite: "atInstanceRoot", errorPathOutputs: "mapped", raisedCallOutputs: "atCalledRoot",
-  technicalFailure: "incident", incidentProcessCancellation: true, abnormalScopeEnd: "completesNormally",
+  technicalFailure: "incident", incidentProcessCancellation: true, abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed",
   unhandledError: "endsThrowingPath", rootOutputsRerun: "rollsBack", compensationHandlerFailure: "propagatesFromHandler",
   implicitCompensation: "everySubProcess", errorCatchVariables: "eventScope", multiInstanceBinding: "loopReferences",
   multiInstanceFinalBody: "modeSpecific", multiInstanceOutputs: "none", multiInstanceCounters: "cibLocals",
   multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt", multiInstanceCollection: "sequentialReread",
-  effectResultValues: "activityLocals", outputContext: "activityScope", conditionOrder: "beforeOutputs", evaluator: "juel",
+  localValues: "activityLocals", outputContext: "activityScope", conditionOrder: "beforeOutputs", evaluator: "juel",
   businessRuleTask: "decisionTable", scriptTask: "javascript", configuredTask: "refused", inclusiveJoinReach: "outgoingOnly",
   branchSchedule: "declarationDepthFirst", conditionalRetrigger: "eachWrite", conditionalStart: "submittedContext",
   calledElementResolution: "cibKey", compensationReferenceScope: "eventSubProcessParent", messageThrowForms: "cibForms",
@@ -202,7 +202,7 @@ const cibseven = {
   scopeStart: "required", signalNames: "addresses", signalPayload: "variables", signalDelivery: "occurrenceTargeted",
   transactionMethods: "compatibilityAsCompensate", calledBusinessKey: "evaluated", startForm: "initialMetadata",
   implementationKeys: "opaque", initiator: "installsActor", structuredParameters: "built", taskDescription: "published",
-  deploymentErrors: "cibDeployment", soleConditionalOutflow: "evaluated", startOutflow: "endsPath", levelEnd: "implicit",
+  deploymentErrors: "cibDeployment", soleConditionalOutflow: "evaluated", eventOutflow: "endsPath", levelEnd: "implicit",
   linkCatchInflow: "passesOn", gatewayFlows: "passThrough",
 };
 const underCib = (program: Json): Json => wired(withOptions(program, cibseven));
@@ -259,8 +259,9 @@ test("PLAN:A5b: a held Multi-Instance body stays held after a write of its colle
   assert.deepEqual(activated(journal), []);
 });
 
-test("an Event Sub-Process entered with an unavailable input source is unsupported, since it cannot wait in Ready", () => {
-  // The root's non-interrupting Conditional Event Sub-Process `K` on `go` reads the unset `missing` as it begins.
+test("R-24: a Conditional Event Sub-Process entered with an unavailable input source is held, and a write of its source releases it", () => {
+  // The root's non-interrupting Conditional Event Sub-Process `K` on `go` reads the unset `missing` as it begins; its
+  // firing reserves no start, so the hold cancels nothing (`held-event-subprocess.test.ts` covers a Message start's).
   const go = { condition: { payload: { condition: juel({ identifier: { name: "go" } }), variableName: null, variableEvents: [] } } };
   const program = wired(withOptions({
     ...base(),
@@ -269,8 +270,12 @@ test("an Event Sub-Process entered with an unavailable input source is unsupport
       start("KS", go, [], "K"), end("KE", "none", "K")],
     flows: [flow("f", "S", "W"), flow("w", "W", "E"), flow("k", "KS", "KE")],
   }, { ...rootWrites, evaluator: "juel" }));
-  const outcome = driveFrom(program, [], write("W", [["go", { kind: "boolean", value: true }]]));
-  assert.deepEqual(JSON.parse(JSON.stringify(outcome)), { ok: false, failure: { tag: "unsupported", code: "event-subprocess-input-unavailable" } });
+  const triggered = run(program, [], write("W", [["go", { kind: "boolean", value: true }]]));
+  assert.equal(triggered.held, 1);
+  assert.deepEqual(activated(triggered.journal), []);
+  const released = run(program, [], write("W", [["go", { kind: "boolean", value: true }]]), write("W", [["missing", str("here")]]));
+  assert.equal(released.held, 0);
+  assert.deepEqual(activated(released.journal), [key("K")]);
 });
 
 test("a Call's return with an unavailable output source fails the instance as a semantic failure", () => {
@@ -283,4 +288,18 @@ test("a Call's return with an unavailable output source fails the instance as a 
   assert.ok(called !== undefined, JSON.stringify(waits));
   const outcome = driveFrom(program, [], { kind: "command", occurrence: called.id, action: { kind: "completeUserTask", values: [] } });
   assert.deepEqual(JSON.parse(JSON.stringify(outcome)), { ok: false, failure: { tag: "semanticFailure", cause: "model", code: "mapping-source-unavailable" } });
+});
+
+/**
+ * R-51: a held User Task's entry wrote no property (`work-user-task-properties.test.ts`), so its release, which begins it
+ * again, writes each, reading the state the release finds: `W` writes `late` with the name that releases `T`, and `T`'s
+ * property copies it.
+ */
+test("a held User Task writes its property at its release, from the state the release finds", () => {
+  const held = activity("T", userWork({ properties: [mapping("copy", variable("late"))] }), { inputs: reads("missing") });
+  const { open, held: stillHeld, state } = run(forked(held), [], write("W", [["late", str("now")], ["missing", str("here")]]));
+  assert.deepEqual(open, ["T", "W"]);
+  assert.equal(stillHeld, 0);
+  assert.deepEqual(new Map(variablesOf(state.variables)).get(rootScope),
+    [["copy", { tag: "string", value: "now" }], ["late", { tag: "string", value: "now" }], ["missing", { tag: "string", value: "here" }]]);
 });

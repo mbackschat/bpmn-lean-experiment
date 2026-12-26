@@ -10,11 +10,15 @@ import {
   elementActivity,
   elementEnvelope,
   elementEvent,
+  elementExecutionListeners,
   elementHeader,
   elementBodyStanding,
   elementJobAfter,
   elementJobBefore,
   elementScope,
+  elementStandsHandler,
+  elementStandsParent,
+  programStartStands,
   elementStart,
   eventPayloadCatch,
   eventPayloadThrow,
@@ -22,6 +26,7 @@ import {
   programElement,
   programProcessOf,
   programPublicId,
+  programStagesInstances,
   scopeKindStart,
   SignalPayload,
   throwEffect,
@@ -46,16 +51,22 @@ import {
   type Work,
   programPublishesOccurrences,
 } from "./il/types.js";
-import { resolve, type Resolved } from "./il/timer.js";
 import {
   ActivationRole,
   instanceOf, instanceText,
   instanceRoot,
+  type DecisionFact,
+  mapDecisions,
+  mapDropped,
+  mapWriteFact,
   messageChannelEquals,
   occurrenceOf,
   openKindView,
   ownScope,
+  type JobDefinitionRef,
   type BroadcastIntent,
+  type WriteFact,
+  writeFacts,
   type InstanceFailure,
   type InstanceStatus,
   type MessageChannel,
@@ -71,14 +82,23 @@ import {
   compareScopeOccurrenceId, type OrderedMap, orderedGet, orderedMapValues, type ScopeOccurrenceId,
   roleMember,
   activationRolePublished,
-  type JobPhase, JobPhaseTag,
+  jobPhaseMapFlows,
 } from "./state.js";
-import { messageTriggerChannel } from "./hooks.js";
+import { messageTriggerChannel, resolve, type Resolved } from "./hooks.js";
+
+// The host records a step's failure and bounds the names it publishes as the kernel does; `Kernel/Host.lean` imports
+// `Hooks` and through it `State` publicly, so these are the host interface's in Lean too.
+export { nameWithinBound } from "./hooks.js";
+export { recorded } from "./state.js";
 
 /**
  * What a program needs from its host. `maxConcurrentWaits` is `null` when the shape bounds nothing, which is every
  * program that can hold a wait: tokens can multiply through implicit splits and loops, and no finer bound is selected.
  * Every declared subscription counts as one that can, a Signal or Conditional one included, which no flag names.
+ * `requests` is whether a step can ask the host something it answers inside the transaction (`HostRequest`), so a host
+ * without a request loop refuses the program: every execution listener asks, whatever implements it (`runAt` in
+ * `feature/listeners.ts`). A script expression is the other asker; admission refuses it at every site, and the change
+ * that admits one sets this flag for it.
  */
 export interface Requirements {
   readonly timers: boolean;
@@ -86,6 +106,7 @@ export interface Requirements {
   readonly effects: boolean;
   readonly userTasks: boolean;
   readonly calls: boolean;
+  readonly requests: boolean;
   readonly maxConcurrentWaits: number | null;
 }
 
@@ -123,6 +144,17 @@ function throws(program: Program): readonly Throw[] {
   });
 }
 
+/**
+ * Lean's `declaresListeners`: whether the program declares an execution listener anywhere: on its root or a called
+ * process, an element, a boundary Event or a Sequence Flow.
+ */
+function declaresListeners(program: Program): boolean {
+  return program.listeners.length > 0 || program.processes.some((process) => process.listeners.length > 0) ||
+    program.flows.some((flow) => flow.listeners.length > 0) ||
+    program.elements.some((element) => elementExecutionListeners(element).length > 0 ||
+      (elementEnvelope(element)?.boundaries ?? []).some((boundary) => boundary.envelope.listeners.length > 0));
+}
+
 export function hostRequirements(program: Program): Requirements {
   const triggers = subscriptions(program).map(([, subscription]) => subscription.trigger);
   const work = activityWork(program);
@@ -133,7 +165,7 @@ export function hostRequirements(program: Program): Requirements {
   const userTasks = work.some(workIsUser);
   const calls = work.some((entry) => workCall(entry) !== null);
   const waits = triggers.length > 0 || messages || effects || userTasks || calls;
-  return { timers, messages, effects, userTasks, calls, maxConcurrentWaits: waits ? null : 0 };
+  return { timers, messages, effects, userTasks, calls, requests: declaresListeners(program), maxConcurrentWaits: waits ? null : 0 };
 }
 
 /**
@@ -175,35 +207,62 @@ export interface Capabilities {
 }
 
 /**
- * Lean's `jobDefinitions`: the job definitions of the root process, in document order and per element its `asyncBefore`
- * job, its `asyncAfter` job, then each Timer it declares, a boundary's under the boundary. Which positions stand jobs is
- * the profile's compiled decision, so a host never re-derives it from the BPMN; a called process's definitions belong to
- * its own deployed definition, and an Event Sub-Process's Timer start is published under the Event Sub-Process.
+ * Lean's `jobDefinitionRefs`: the job definitions of the root process, in document order and per element its `asyncBefore`
+ * job, its `asyncAfter` job, then its instances' `asyncBefore` job where it stages them (`programStagesInstances`) and
+ * their `asyncAfter` job (R-04), CIB's at the inner activity, parsed after the body's (`BpmnParse.java:2412-2426`), then each Timer it declares, then per boundary its `asyncAfter` job and its Timer, under the
+ * boundary, as CIB parses a boundary's continuation before its definition (`BpmnParse.java:3281`); a start Event's
+ * `asyncBefore`, the root's, a Sub-Process's or an Event Sub-Process's (`programStartStands`), as CIB declares a job for
+ * every activity's mark and deploys a definition per declaration (`BpmnParse.java:953`, `:1942-1947`,
+ * `BpmnDeployer.java:174-178`). Whether a consumer
+ * compares CIB's parse-phase order across elements is open (R-36's D13). Which positions stand jobs is the profile's
+ * compiled decision, so a host never re-derives it from the BPMN; a called process's definitions belong to its own deployed
+ * definition, and an Event Sub-Process's Timer start is published once, under its start Event, which CIB's job definition
+ * names (`BpmnParse.java:3483`, `JobDefinitionEntity.java:75`); the copy of its subscription the Event Sub-Process holds
+ * names no job definition of its own.
  */
-export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
+export function jobDefinitionRefs(program: Program): readonly JobDefinitionRef[] {
   return program.elements.filter((element) => programProcessOf(program, elementHeader(element)) === null).flatMap((element) => {
-    const job = (id: ElementId, kind: JobDefinitionKind, subject: JobSubject = JobSubject.Element): JobDefinitionKey =>
-      ({ element: programPublicId(program, id), subject, kind });
+    const job = (id: ElementId, kind: JobDefinitionKind, inner = false): JobDefinitionRef => ({ element: id, kind, inner });
     const timed = (subscription: Subscription | null): boolean => subscription !== null && triggerTimer(subscription.trigger) !== null;
     const id = elementHeader(element).id;
     const event = elementEvent(element);
-    const scope = elementScope(element);
     const own = [
       event === null ? null : eventPayloadCatch(event[1]),
       elementStart(element)?.[1].subscription ?? null,
-      scope === null ? null : scopeKindStart(scope[1].kind),
     ];
     return [
-      // A looping element's marks are its Multi-Instance body's, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`).
-      ...(elementJobBefore(element)
-        ? [job(id, JobDefinitionKind.AsyncBefore, elementBodyStanding(element) ? JobSubject.MultiInstanceBody : JobSubject.Element)]
-        : []),
+      ...(elementJobBefore(element) ? [job(id, JobDefinitionKind.AsyncBefore)] : []),
       ...(elementJobAfter(element) ? [job(id, JobDefinitionKind.AsyncAfter)] : []),
+      ...(programStagesInstances(program, id) ? [job(id, JobDefinitionKind.AsyncBefore, true)] : []),
+      ...(programStartStands(program, id) ? [job(id, JobDefinitionKind.AsyncBefore)] : []),
+      // A Compensation Event Sub-Process's `asyncBefore` job (R-07, `elementStandsHandler`).
+      ...(elementStandsHandler(element) || elementStandsParent(element) ? [job(id, JobDefinitionKind.AsyncBefore)] : []),
+      ...(elementEnvelope(element)?.multiInstance?.asyncAfter ?? false ? [job(id, JobDefinitionKind.AsyncAfter, true)] : []),
       ...own.filter(timed).map(() => job(id, JobDefinitionKind.Timer)),
-      ...(elementEnvelope(element)?.boundaries ?? []).filter((boundary) => timed(boundary.subscription))
-        .map((boundary) => job(boundary.id, JobDefinitionKind.Timer)),
+      ...(elementEnvelope(element)?.boundaries ?? []).flatMap((boundary) => [
+        ...(boundary.envelope.asyncAfter ? [job(boundary.id, JobDefinitionKind.AsyncAfter)] : []),
+        ...(timed(boundary.subscription) ? [job(boundary.id, JobDefinitionKind.Timer)] : []),
+      ]),
     ];
   });
+}
+
+/**
+ * Lean's `jobDefinitionKey`: the published key of the job definition `definition` names (R-31): its element's public
+ * identifier, and as subject the element, for an instance definition or a plain element, or a looping element's
+ * Multi-Instance body, CIB's `<id>#multiInstanceBody` (`BpmnParse.java:2412-2426`), whose marks the body stands
+ * (`elementBodyStanding`). The one derivation of a key, which publication reads and by which a host names the definition
+ * a suspension addresses.
+ */
+export function jobDefinitionKey(program: Program, definition: JobDefinitionRef): JobDefinitionKey {
+  const element = programElement(program, definition.element);
+  const body = !definition.inner && element !== null && elementBodyStanding(element);
+  return { element: programPublicId(program, definition.element), subject: body ? JobSubject.MultiInstanceBody : JobSubject.Element, kind: definition.kind };
+}
+
+/** Lean's `jobDefinitions`: the job definitions of the root process as their keys (`jobDefinitionRefs`, `jobDefinitionKey`). */
+export function jobDefinitions(program: Program): readonly JobDefinitionKey[] {
+  return jobDefinitionRefs(program).map((definition) => jobDefinitionKey(program, definition));
 }
 
 /** `catches` grouped by channel, each channel once, in the order of its first catch. */
@@ -323,12 +382,16 @@ function publicKey(program: Program, key: OccurrenceKey): OccurrenceKey {
   return { ...key, element: programPublicId(program, key.element) };
 }
 
-/** `transition` as published, with the facts `publicJournal` kept of it. */
+/**
+ * `transition` as a host publishes it, with the facts `publicJournal` kept of it and without its variable writes, its opened
+ * items and its decisions, which `publishedWrites`, `publishedOpened` and `publishedDecisions` give apart.
+ */
 function publicTransition(
   program: Program, transition: Transition, started: Transition["started"], ended: Transition["ended"], ready: Transition["ready"],
 ): Transition {
   return {
-    ...transition,
+    cause: transition.cause,
+    owner: transition.owner,
     element: transition.element === null ? null : programPublicId(program, transition.element),
     started: started.map((fact) => ({
       ...fact, occurrence: publicKey(program, fact.occurrence), parent: fact.parent === null ? null : publicKey(program, fact.parent),
@@ -339,6 +402,7 @@ function publicTransition(
     ...(transition.instances === undefined ? {} : {
       instances: transition.instances.map((fact) => ({ ...fact, caller: fact.caller === null ? null : publicKey(program, fact.caller) })),
     }),
+    ...mapDropped(transition, (key) => publicKey(program, key)),
   };
 }
 
@@ -387,10 +451,7 @@ function publicFlow(program: Program, element: ElementId, flow: FlowId): FlowId 
 /** Lean's `Host.publicJob`: a job wait's view with its phase's flow as its author wrote it, as `publicRef` publishes its element. */
 function publicJob(program: Program, element: ElementId, view: WaitView): WaitView {
   if (view.job === null) return view;
-  const phase: JobPhase = view.job.phase.tag === JobPhaseTag.Before
-    ? { tag: JobPhaseTag.Before, incoming: publicFlow(program, element, view.job.phase.incoming) }
-    : { tag: JobPhaseTag.After, flow: publicFlow(program, element, view.job.phase.flow) };
-  return { ...view, job: { ...view.job, phase } };
+  return { ...view, job: { ...view.job, phase: jobPhaseMapFlows((flow) => publicFlow(program, element, flow), view.job.phase) } };
 }
 
 function openWait(program: Program, state: State, definitions: OrderedMap<ScopeOccurrenceId, DefinitionRef | null>, item: OpenItem): OpenWait {
@@ -431,6 +492,37 @@ function publicJournal(program: Program, journal: readonly Transition[]): Transi
     if (kept) published.push(publicTransition(program, transition, started, ended, ready));
   }
   return published;
+}
+
+/**
+ * Lean's `Host.publishedWrites`: the variable writes of the last input in run order, by public element identifiers. Apart
+ * from `View`, since a host reads a view after every input and publishes no write yet: five values at the value bound
+ * written in one input, or a start at its own bound, would outgrow the publication batch's 64 KiB
+ * (`packages/temporal-host/src/capacity.ts`), so publishing them needs paging or stored values (R-33 in the conformance
+ * risk register).
+ */
+export function publishedWrites(program: Program, state: State): WriteFact[] {
+  return state.journal.flatMap((transition) =>
+    writeFacts(transition).map((fact) => mapWriteFact(fact, (key) => publicKey(program, key), (scope) => scope, (name) => name)));
+}
+
+/**
+ * Lean's `Host.publishedOpened`: the open items the last input added, in run order, each with its occurrence and its view
+ * as it opened, the ones it also closed and a job's anchor included, whose role publication otherwise leaves out
+ * (`publicFact`). Apart from `View` as `publishedWrites`, and for its reason: each would add its wait's detail, inputs
+ * included, to the publication batch.
+ */
+export function publishedOpened(program: Program, state: State): (readonly [OccurrenceKey, WaitView])[] {
+  return state.journal.flatMap((transition) => (transition.opened ?? []).map((fact) =>
+    [publicKey(program, fact.occurrence), publicJob(program, fact.occurrence.element, openKindView(fact.kind))] as const));
+}
+
+/**
+ * Lean's `Host.publishedDecisions`: the decisions the last input evaluated, in run order, by public element identifiers.
+ * Apart from `View` as `publishedWrites`, and for its reason: each would add its inputs and outputs to the publication batch.
+ */
+export function publishedDecisions(program: Program, state: State): DecisionFact[] {
+  return state.journal.flatMap((transition) => mapDecisions(transition, (key) => publicKey(program, key)).decisions ?? []);
 }
 
 export function hostView(program: Program, state: State): View {

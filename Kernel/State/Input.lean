@@ -1,6 +1,5 @@
 module
 
-public import Kernel.State.Key
 public import Kernel.State.Wait
 public import Kernel.State.Request
 
@@ -49,6 +48,11 @@ inductive SignalReach where
   | targeted
   /-- One receiver of a broadcast or of a thrown Signal's intent, taken from the population's snapshot. -/
   | broadcast
+  /-- A receiver in the thrower's own instance of a Signal thrown with `camunda:async` (R-35): an intermediate catch or an
+  Event-Based Gateway arm takes a delivery job instead (`Feature.Subscriptions.scheduleDelivery`), as CIB schedules one
+  for each subscription that declares one (`EventSubscriptionEntity.java:108-121`); a boundary and an Event Sub-Process
+  start, which declare none, fire at once with the payload. Only a throw builds it. -/
+  | scheduled
   deriving DecidableEq
 
 /-- What a delivery delivers. An addressless Receive stays a delivery on the unspecified channel (CIB-INT-0004). -/
@@ -74,12 +78,29 @@ structure CorrelationMatch where
   target : CriterionTarget
   expected : Value
 
+/-- Which of an input's variable lists a mark names: its one list, whatever its form calls it, or one of the two further
+targets of a correlation, the first of them a modification's start's too. -/
+inductive VariableTarget where
+  | variables
+  | localVariables
+  | triggeredScopeVariables
+  deriving DecidableEq
+
+/-- A variable an input sets for its transaction alone, as a typed value marked transient does in CIB
+(`TypedValue#isTransient`): its name, the list that binds it, and in a modification the position of the instruction that
+sets it. Every payload that sets variables carries its marks as `transients`, which `Step.admitHead` rejects until a
+profile selects them (`transient-variables-not-admitted`). -/
+structure TransientMark where
+  name : String
+  target : VariableTarget := .variables
+  instruction : Option Nat := none
+
 /-- A Message or Signal delivered to the subscription `occurrence` names. `variables` are the delivery's own variables
 beside its payload, which CIB installs in the receiving scope (CIB-EXT-0025); `Kernel.Step` rejects a non-empty list
 (`delivery-variables-not-admitted`) unless the profile selects `DeliveryVariables.installs`. CIB's three variable
 targets are three lists, since one correlation may set all three (`EventHandlerImpl.java:56-70`): `variables` outward
 from the receiving execution, `localVariables` on it, and `triggeredScopeVariables` on the scope the firing triggers;
-the last two are refused until H3 (`Feature.Subscriptions.delivered`). -/
+where the last two land is the receiver's (`Feature.Subscriptions.firedTargets`). -/
 structure DeliveryInput where
   occurrence : OccurrenceRef
   trigger : DeliveryTrigger
@@ -96,6 +117,8 @@ structure DeliveryInput where
   issuer : Option Issuer := none
   /-- The host's answers to the script requests of the input's closure (`Input.answers`). -/
   answers : Answers := []
+  /-- The variables the input sets for its transaction alone (`TransientMark`). -/
+  transients : List TransientMark := []
 
 /-- What a Signal firing hands the item it fires: the delivery's trigger, payload and variables. The item is the
 firing's own (`Signal.fire`), so the firing names no occurrence, and a throw within a closure stores no number its commit
@@ -107,6 +130,31 @@ structure SignalFiring where
 
 /-! ## Inputs -/
 
+/-- Where a modification or a deferred token places a begin: before an element, which enters it; after one, on its one
+outgoing flow; or on a flow. -/
+inductive PlacementSite where
+  | before (element : ElementId)
+  | after (element : ElementId)
+  | flow (flow : FlowId)
+
+/-- One instruction of a modification (`CommandAction.modify`) or of a start at chosen elements
+(`StartInput.instructions`). `start` is CIB's `startBeforeActivity`, `startAfterActivity` and `startTransition` with the
+ancestor instance they may name, its `variables` and `locals` what `setVariables` and `setVariablesLocal` set on it.
+`cancel` is `cancelActivityInstance` and `cancelTransitionInstance`, whose job's occurrence carries the job's role. `cancelAll` is `cancelAllForActivity`: the occurrences there when the
+instruction runs, those that earlier instructions started included, or under `current` the ones from before the command,
+which only the modification of many instances asks for (`ProcessInstanceModificationCmd.java:114-134`). -/
+inductive ModifyInstruction where
+  | start (site : PlacementSite) (ancestor : Option OccurrenceRef) (variables locals : List (String × Value))
+  | cancel (occurrence : OccurrenceRef)
+  | cancelAll (element : ElementId) (current : Bool)
+
+/-- A start of an instance. `instructions` are CIB's instantiation instructions
+(`ProcessInstantiationBuilder#startBeforeActivity`, `startAfterActivity`, `startTransition`), which start the instance at
+the elements they name in place of its start Event, and `skipCustomListeners` and `skipIoMappings` the options of their
+execution (`ProcessInstantiationBuilder#execute(boolean, boolean)`); CIB refuses either option without an instruction
+(`ProcessInstantiationBuilderImpl.java:152-156`). A restart is such a start, whose instructions, variables and business
+key the host rebuilds from the historic instance (`RestartProcessInstancesCmd.java:102-116`), so it has no input of its
+own. `Step.admittedStartsFired` refuses the instructions until they run (R-N1) and the options by their own codes (R-26). -/
 structure StartInput where
   instanceId : String
   startEvent : Option ElementId := none
@@ -121,6 +169,44 @@ structure StartInput where
   issuer : Option Issuer := none
   /-- The host's answers to the script requests of the input's closure (`Input.answers`). -/
   answers : Answers := []
+  /-- The variables the input sets for its transaction alone (`TransientMark`). -/
+  transients : List TransientMark := []
+  instructions : List ModifyInstruction := []
+  skipCustomListeners : Bool := false
+  skipIoMappings : Bool := false
+
+/-- A host's change of an open User Task (`CommandAction.updateUserTask`), each as CIB's `TaskService` call of its name:
+`assign` is `setAssignee`, `claim` is `claim` and `none` its release, `setOwner` is `setOwner`, `delegate` is
+`delegateTask`, `resolve` is `resolveTask` with its variables, and `setLocals` and `removeLocals` are
+`setVariablesLocal` and `removeVariablesLocal` on the task. Only `Feature.Work.updateUserTask` reads it. -/
+inductive UserTaskUpdate where
+  | assign (user : Option String)
+  | claim (user : Option String)
+  | setOwner (user : Option String)
+  | delegate (user : Option String)
+  | resolve (variables : List (String × Value))
+  | setLocals (values : List (String × Value))
+  | removeLocals (names : List String)
+
+/-- One instruction of a migration plan, CIB's `MigrationInstruction`: the occurrences of the source definition's
+`source` move to the target definition's `target`, and `updateEventTrigger` re-arms an Event's subscription from the
+target's definition. -/
+structure MigrationInstruction where
+  source : ElementId
+  target : ElementId
+  updateEventTrigger : Bool := false
+
+/-- A migration plan with its execution's options, CIB's `MigrationPlan` and `MigrationPlanExecutionBuilder`: the
+definitions it maps from and to, its instructions, the variables it sets on the instance's scope after the migration,
+and whether the migration skips custom listeners and input/output mappings (`MigrationPlan.java`,
+`MigrationPlanExecutionBuilder.java:53-58`). -/
+structure MigrationPlan where
+  source : DefinitionRef
+  target : DefinitionRef
+  instructions : List MigrationInstruction
+  variables : List (String × Value) := []
+  skipCustomListeners : Bool := false
+  skipIoMappings : Bool := false
 
 /-- An incident command names the incident's `generation` (`IncidentDetail.generation`) beside its occurrence, so a
 command issued against an incident that has since been resolved or reopened is rejected rather than applied to another
@@ -135,7 +221,26 @@ form but a current one until its stage (H3).
 
 `suspend` and `activate` are CIB's suspension of a process instance or a job and its reverse
 (`RuntimeService#suspendProcessInstanceById`, `ManagementService#suspendJobById`), which `SuspensionState` records;
-`Step.command` refuses both until the owner scopes suspension's behaviour (O-S-2, recommended for P2). -/
+`Step.command` refuses both until the owner scopes suspension's behaviour (O-S-2, recommended for P2).
+
+`modify` is CIB's modification of a process instance (`RuntimeService#createProcessInstanceModification`), its
+instructions run in order, each to its waits; `Step.command` refuses it until they run (R-N1). `skipCustomListeners`
+and `skipIoMappings` are its execution's options (`ProcessInstanceModificationBuilder#execute`, `:174`), refused by
+their own codes until their stage (R-26). `cancellationSourceExternal` is the builder's mark of an external
+cancellation (`:143`), which CIB passes as `externallyTerminated` into each cancelled scope's `clearScope` and
+`deleteCascade` (`ModifyProcessInstanceCmd.java:78`, `:89`): it fires the end listeners of an inactive scope execution
+too (`PvmExecutionImpl.java:364`) and marks the history it ends externally terminated; refused by its own code until R-18
+runs listeners.
+
+The job and incident operations of an operator (R-32) keep CIB's arguments and are refused by `Step.command`:
+`setJobDuedate` is `ManagementService#setJobDuedate`, `dueMs` its date, `none` CIB's `null`, and `cascade` whether a
+cycle Timer's later occurrences move with it (`SetJobDuedateCmd`); `recalculateJobDuedate` re-resolves a Timer's due date
+from now or, under `creationDateBased`, from the job's creation (`RecalculateJobDuedateCmd`); `deleteJob` removes a job
+(`DeleteJobCmd`); `createIncident` opens an incident of a free type on an execution at an activity (`CreateIncidentCmd`),
+and `resolveIncident` resolves one, by the incident's `generation` as the other incident commands name it
+(`ResolveIncidentCmd`).
+`migrate` is CIB's migration of a process instance to another definition (`RuntimeService#newMigration`);
+`Step.command` refuses it whatever its plan until the migration's re-key is designed (R-N5). -/
 inductive CommandAction where
   | completeUserTask (values : List (String × Value))
   | retryIncident (generation : Nat) (retries : Nat := 1) (dueMs : Option Nat := none)
@@ -146,10 +251,20 @@ inductive CommandAction where
   | raiseEscalation (code : String) (variables : List (String × Value))
   | suspend
   | activate
+  | modify (instructions : List ModifyInstruction) (skipCustomListeners : Bool := false) (skipIoMappings : Bool := false)
+      (cancellationSourceExternal : Bool := false)
+  | setJobDuedate (dueMs : Option Nat) (cascade : Bool)
+  | recalculateJobDuedate (creationDateBased : Bool)
+  | deleteJob
+  | createIncident (incidentType : String) (configuration message : Option String)
+  | resolveIncident (generation : Nat)
+  | updateUserTask (update : UserTaskUpdate)
+  | migrate (plan : MigrationPlan)
 
 /-- What a command addresses: a process instance, as CIB's runtime calls name one by its process instance's ID, or one
 occurrence by its public identity, as they name an execution, task or job. Only the variable and suspension commands
-act on an instance, and `Step.command` refuses that form until its stage; every other action names an occurrence. -/
+and a modification, which names nothing else, act on an instance, and `Step.command` refuses that form until its stage;
+every other action names an occurrence. -/
 inductive CommandSubject where
   | processInstance (processInstanceId : String)
   | occurrence (ref : OccurrenceRef)
@@ -165,6 +280,8 @@ structure CommandInput where
   issuer : Option Issuer := none
   /-- The host's answers to the script requests of the input's closure (`Input.answers`). -/
   answers : Answers := []
+  /-- The variables the input sets for its transaction alone (`TransientMark`). -/
+  transients : List TransientMark := []
 
 structure TimerInput where
   occurrence : OccurrenceRef
@@ -178,14 +295,37 @@ structure TimerInput where
   /-- The host's answers to the script requests of the input's closure (`Input.answers`). -/
   answers : Answers := []
 
+/-- An external task's worker's failure report beside its message (CIB's `ExternalTaskEntity.failed`, R-N3): `retries` is
+the absolute retry count the worker sets, never a decrement, and `variables` and `locals` the variables it writes, as a
+completion's outputs and locals. -/
+structure WorkerReport where
+  retries : Nat
+  variables : List (String × Value) := []
+  locals : List (String × Value) := []
+
+/-- Who failed an effect: its host or worker (`reported`), or the kernel, which under `ContinuationFailure.incident`
+turns a failed continuation of a success or business-failure result into the effect's technical failure (`continuation`,
+with the continuation's code; `Step.effectContinuation`). Only the kernel sets `continuation`; no codec reads it, so a
+feature that owns the effect's work tells a job's failed run from a client command's (CIB-DEV-0018). -/
+inductive FailureCause where
+  | reported
+  | continuation (code : String)
+
 /-- An effect's result as its host reports it. `unsupported` reports a value or behavior the effect produced or needed that
 the portable domain cannot represent, such as a result outside the value domain; the kernel ends the input as the
 semantic outcome `unsupported` with that code and the state unchanged, for every effect kind alike. A host never
 reports a transport or infrastructure failure through it: those are host outcomes, kept apart from semantic ones. -/
 inductive EffectOutcome where
-  | success (outputs : List (String × Value))
+  /-- `locals` are an external task's worker's local variables (`complete(variables, localVariables)`, R-N3);
+  `operations` are what a Script Task's script did through `execution` before it returned (R-48), which a business failure
+  never carries, since a script reaches no `BpmnError` (SCRIPT-SEMANTICS-SPEC item 7). -/
+  | success (outputs : List (String × Value)) (locals : List (String × Value) := [])
+      (operations : List VariableOp := [])
   | businessFailure (code : String) (message : Option String) (outputs : List (String × Value))
-  | technicalFailure (message : Option String := none)
+  /-- `worker` is an external task's worker's own report of the failure (`failed(..., retries, ..., variables,
+  localVariables)`, R-N3); `none` for a host's failure of the effect. -/
+  | technicalFailure (message : Option String := none) (worker : Option WorkerReport := none)
+      (cause : FailureCause := .reported)
   | unsupported (code : String)
 
 structure EffectInput where
@@ -199,12 +339,27 @@ structure EffectInput where
   issuer : Option Issuer := none
   /-- The host's answers to the script requests of the input's closure (`Input.answers`). -/
   answers : Answers := []
+  /-- The variables the input sets for its transaction alone (`TransientMark`). -/
+  transients : List TransientMark := []
 
 /-- General cancellation of the process instance `processInstanceId` names (HD4): an input of its own, since an
 instance holding no published wait has no occurrence a command could address. `Kernel.Step` refuses it until the
-cancellation's stage fills it. -/
+cancellation's stage fills it. `skipSubprocesses` is CIB's `deleteProcessInstance(..., skipSubprocesses = true)`, which detaches each called
+instance to run on as a root (`PvmAtomicOperationDeleteCascade.java:57-59`); `Step` refuses it by its own code until the
+split of a called subtree into its own instance is designed (R-66). `skipCustomListeners` and `skipIoMappings` are the
+same call's options that skip the custom listeners and the input/output mappings of what the cancellation ends
+(`RuntimeService.java:940`); `Step` refuses each by its own code until their stage (R-26). `externallyTerminated` is the
+same call's mark of an external cancellation, `false` in its overloads without it (`RuntimeServiceImpl.java:176-178`,
+`:246-248`), which CIB passes into the instance's `deleteCascade` and into the cancellation of a called instance's Call
+(`AbstractDeleteProcessInstanceCmd.java:87-89`, `:100-103`), where it fires the end listeners of an inactive scope
+execution too (`PvmExecutionImpl.java:364`), and records as the history's terminated state; `Step` refuses it by its own
+code until R-18 runs listeners. -/
 structure CancelInstanceInput where
   processInstanceId : String
+  skipSubprocesses : Bool := false
+  skipCustomListeners : Bool := false
+  skipIoMappings : Bool := false
+  externallyTerminated : Bool := false
   /-- The input's logical time (`Input.atMs`). -/
   atMs : Option Nat := none
   /-- The input's ranking of competing Conditional items (`Input.conditionChoices`). -/

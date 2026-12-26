@@ -2,15 +2,37 @@ module
 
 public import Kernel.IL.Types.Expression
 
-/-! # Messages and effects
+/-! # Timers, Messages and effects
 
-The correlation, Message and effect records that Triggers, Throws and Work share. Part of `Kernel.IL.Types`, which
+The Timer, correlation, Message and effect records that Triggers, Throws and Work share. Part of `Kernel.IL.Types`, which
 re-exports it.
 -/
 
 public section
 
 namespace Kernel
+
+inductive CycleDialect where
+  | iso8601
+  | cron
+  deriving DecidableEq
+
+inductive TimerSchedule where
+  | duration (value : ValueSource)
+  | date (value : ValueSource)
+  | cycle (value : ValueSource) (dialect : CycleDialect)
+
+/-- The value a schedule of any family is read from. -/
+def TimerSchedule.value : TimerSchedule → ValueSource
+  | .duration value => value
+  | .date value => value
+  | .cycle value _ => value
+
+/-- `exclusive` is the definition's `camunda:exclusive`, `none` when absent (`BpmnParse.java:3602`); admission refuses
+it (`job.exclusive`). -/
+structure TimerTrigger where
+  schedule : TimerSchedule
+  exclusive : Option Bool := none
 
 /-- A reference to an ItemDefinition (BPMN 2.0.2 §8.4.10): its identifier and its `isCollection` (Table 8.47, absent read
 as `false`), resolved where the reference stands, as `MessageTrigger.name` carries its Message's name, so that a
@@ -43,6 +65,17 @@ structure MessageTrigger where
   interfaceRef : Option String := none
   operationRef : Option String := none
   itemRef : Option ItemRef := none
+
+/-- A `camunda:connector` on a Service Task-like element or a Message throw's definition: its `connectorId`, which keys
+the handler that runs it, and its own `camunda:inputOutput`, a second mapping layer CIB evaluates around the call: the
+inputs over the execution into the request, the outputs over the response's values into the host's scope
+(`ConnectorParseListener.java:33-79`, `ServiceTaskConnectorActivityBehavior.java:70-90`). Admission refuses every one
+(`work.service.connector`, `throw.message.connector`) until the connector's effect contract is designed (R-39). -/
+-- guard-exception(19): refused whole with its holder (`work.service.connector`, `throw.message.connector`), so no field is read.
+structure Connector where
+  id : String
+  inputs : List Mapping := []
+  outputs : List Mapping := []
 
 /-- The Data Store an item declaration stands for (BPMN 2.0.2 §10.4.2, Tables 10.55 and 10.56): `store` is the
 identifier of the root Data Store, the declared element's own for a Data Store and its `dataStoreRef` for a Data Store
@@ -82,7 +115,7 @@ structure EffectBinding where
 /-- A `camunda:field` CIB injects into the delegate a `camunda:class` or `camunda:delegateExpression` names
 (`BpmnParse.java:2612-2700`): its `name` and the text of its `stringValue` or `expression`, each read from the attribute
 or else from the child element of that name. -/
--- guard-exception(19): refused whole with its holder (`work.field`, `throw.message.field`), so no field is read.
+-- guard-exception(19): refused whole with its holder (`work.field`, `throw.message.field`, `listener.execution.field`).
 structure FieldInjection where
   name : String
   stringValue : Option String := none

@@ -36,6 +36,7 @@ export const witnesses = {
   cleared: { mechanisms: ["removal of called instances"], families: ["instances", "scopes"], per: "probe", n: 2048 },
   attached: { mechanisms: ["item index"], families: ["attached", "openItems"], per: "probe", n: 1024 },
   items: { mechanisms: ["reference index"], families: ["refs", "openItems", "occurrences"], per: "probe", n: 1024 },
+  frames: { mechanisms: ["frames outside the idle reports"], families: ["scopes", "openItems"], per: "probe", n: 1024 },
   release: { mechanisms: ["held release by owner"], families: ["scopes"], per: "probe", n: 2048 },
   ordered: { mechanisms: ["instance items by reference"], families: ["occurrences"], per: "probe", n: 2048 },
   rekind: { mechanisms: ["item rekinding by key"], families: ["openItems"], per: "probe", n: 1024 },
@@ -52,6 +53,7 @@ export type Edit = Readonly<{ module: RegExp; from: string; to: string }>;
 /** A mutant: the mechanism it breaks, the witness that must see it, and its edits of built kernel modules. */
 export type Mutant = Readonly<{ mechanism: string; witness: WitnessId; edits: readonly Edit[] }>;
 
+// guard-exception(16): harness: counts operations on the built TypeScript kernel and asserts no semantic answer
 const dist = (path: string): RegExp => new RegExp(`/packages/kernel/dist/${path.replaceAll(".", "\\.")}$`, "u");
 
 /** `from`, an expression of the built module, answered by `mutant` while the probe program has switched mutant `name` on. */
@@ -129,9 +131,9 @@ export const mutants: Readonly<Record<string, Mutant>> = {
   "multi-instance-records": {
     mechanism: "Multi-Instance record index", witness: "record",
     edits: [
-      answered("multi-instance-records", "state/slots.js", "orderedGet(runs, body, compareOccurrenceId)?.scope === scope",
+      answered("multi-instance-records", "state/multi-instance-run.js", "orderedGet(runs, body, compareOccurrenceId)?.scope === scope",
         "__cw.scanGet(runs, body, compareOccurrenceId)?.scope === scope"),
-      answered("multi-instance-records", "state/slots.js", "orderedGet(runs, body, compareOccurrenceId)?.active",
+      answered("multi-instance-records", "state/multi-instance-run.js", "orderedGet(runs, body, compareOccurrenceId)?.active",
         "__cw.scanGet(runs, body, compareOccurrenceId)?.active"),
     ],
   },
@@ -144,8 +146,6 @@ export const mutants: Readonly<Record<string, Mutant>> = {
     edits: [
       answered("called", "step/commit.js", "sameInstanceName(name, state.instanceId) || orderedGetD(state.calledIn, name, compareInstanceName, 0) !== 0",
         "sameInstanceName(name, state.instanceId) || __cw.scanGetD(state.calledIn, name, compareInstanceName, 0) !== 0"),
-      answered("called", "step/commit.js", "orderedGetD(state.calledIn, name, compareInstanceName, 0) !== 0 && utf8ByteSize(instanceText(name)) > bound",
-        "__cw.scanGetD(state.calledIn, name, compareInstanceName, 0) !== 0 && utf8ByteSize(instanceText(name)) > bound"),
     ],
   },
   activations: {
@@ -159,6 +159,10 @@ export const mutants: Readonly<Record<string, Mutant>> = {
   elements: {
     mechanism: "element index", witness: "elements",
     edits: [answered("elements", "state/tree.js", itemKeysRange, "__cw.keysWhole(items, (key) => atOrBelow(scope, occurrenceIdParts(key.occurrence).scope))")],
+  },
+  frames: {
+    mechanism: "frames outside the idle reports", witness: "frames",
+    edits: [answered("frames", "step/idle.js", "orderedEntries(state.idleSeed).map(([scope]) => scope)", "__cw.keysWhole(state.scopes, () => true)")],
   },
   reach: {
     mechanism: "reach index", witness: "reach",

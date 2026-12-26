@@ -338,6 +338,31 @@
           "items": {
             "$ref": "#/$defs/processInstanceRecord"
           }
+        },
+        "dropped": {
+          "description": "The firings this micro-step consumed without their work: each subscription's event occurred, and an interruption of the same evaluation cancelled its continuation before it began (BPMN 2.0.2 §13.4.4 orders no simultaneous triggers), so no started fact follows. Absent when the micro-step drops none.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/droppedFiring"
+          }
+        }
+      }
+    },
+    "droppedFiring": {
+      "description": "A firing overtaken by an interruption: the occurrence its subscription reserved, and the interrupting firing's.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "occurrence",
+        "interruptedBy"
+      ],
+      "properties": {
+        "occurrence": {
+          "$ref": "#/$defs/occurrenceKey"
+        },
+        "interruptedBy": {
+          "$ref": "#/$defs/occurrenceKey"
         }
       }
     },

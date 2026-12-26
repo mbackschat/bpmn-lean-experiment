@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_AfterReachReload" targetNamespace="urn:bpmn-lean:scenarios:event-gateway-jobs:AfterReachReload">
+  <process id="Process_AfterReachReload" name="An Exclusive Gateway with asyncAfter and another path both reach an Inclusive join" isExecutable="true">
+    <startEvent id="Started" />
+    <inclusiveGateway id="Fork" gatewayDirection="Diverging" />
+    <exclusiveGateway id="Pick" name="Pick" camunda:asyncAfter="true" />
+    <userTask id="Other" name="Other" />
+    <inclusiveGateway id="Join" gatewayDirection="Converging" />
+    <userTask id="After" name="After" />
+    <endEvent id="Done" />
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Fork" />
+    <sequenceFlow id="F2" sourceRef="Fork" targetRef="Pick"><conditionExpression xsi:type="tFormalExpression">${true}</conditionExpression></sequenceFlow>
+    <sequenceFlow id="F3" sourceRef="Fork" targetRef="Other"><conditionExpression xsi:type="tFormalExpression">${true}</conditionExpression></sequenceFlow>
+    <sequenceFlow id="F4" sourceRef="Pick" targetRef="Join" />
+    <sequenceFlow id="F5" sourceRef="Other" targetRef="Join" />
+    <sequenceFlow id="F6" sourceRef="Join" targetRef="After" />
+    <sequenceFlow id="F7" sourceRef="After" targetRef="Done" />
+  </process>
+</definitions>

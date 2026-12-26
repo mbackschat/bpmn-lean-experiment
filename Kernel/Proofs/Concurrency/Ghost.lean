@@ -42,8 +42,8 @@ inductive Tag where
 
 /-- The account that names nothing: no footprint, no work, no removal. -/
 def Account.none : Account :=
-  { footprint := fun _ => False, begins := fun _ => False, completes := fun _ => False, withdraws := fun _ => False,
-    resumes := fun _ => False, compensates := fun _ => False, exposed := fun _ => False }
+  { footprint := fun _ => False, withdraws := fun _ => False, opens := fun _ => False, uses := fun _ => False,
+    ends := fun _ => False, exposed := fun _ => False }
 
 /-- One mechanism's fan-out (`QueuingMechanism`): the branches it may queue (`tags`), the account of each branch against
 another (`arm`, since a resumption's account depends on the unit it is held against), and the ordered pairs, which never
@@ -211,7 +211,7 @@ def Birth.Survives (birth : Birth program Item) (y : Item) : Prop := ¬ birth.re
 surviving the step parts from the consumed item `parent` inside the part of its lineage a born item's `keep` cuts away.
 For a closing join's firing, whose continuation keeps only the lineage outside the block, it is the review's clause: the
 firing consumes exactly one activation's tokens, one per region, none foreign, and leaves no descendant of that
-activation live. A step that cuts nothing away meets it (`Birth.provenance_whole`). -/
+activation live. An admitted program refutes the last part (docs/kernel/k5b/PILOT-FINDINGS-LEDGER.md, PF14). A step that cuts nothing away meets it (`Birth.provenance_whole`). -/
 def Birth.Provenance (birth : Birth program Item) (live' : Item → Prop) (lineage : Item → List (Branch program) → Prop)
     (parent : Item) : Prop :=
   ∀ y lu z lz common rest rest' (a b : Branch program), live' y → ¬ birth.rerooted y → birth.born y →

@@ -1,6 +1,7 @@
 /**
  * Admission registry, transcribed from `Kernel/AdmissionRegistry.lean`: the first refusal of any element, in program
- * order. Only `run.ts` imports it.
+ * order. Within the kernel only `run.ts` imports it; the package index publishes it to the host and the engine API
+ * (guard 4's host clause, `scripts/kernel-guards-host.ts`).
  */
 import {
   DeploymentErrors,
@@ -12,25 +13,34 @@ import {
   elementActivity,
   elementEnvelope,
   elementEvent,
+  elementExecutionListeners,
   elementGateway,
   elementHeader,
   elementScope,
   elementStart,
   eventPayloadCatch,
+  eventPayloadLinkCatch,
+  eventPayloadLinkThrow,
   eventPayloadThrow,
   firstOf,
   programChildren,
   programElement,
+  programArmedBy,
+  programBoundary,
   programInCalledProcess,
+  programKeepsScope,
   programProcessOf,
+  programRootStart,
   programSiblings,
   programSource,
+  programStandingStart,
   throwView,
   triggerMessage,
   triggerView,
   workCall,
   workIsUser,
   workReceive,
+  ErrorExitCompensation,
   type ActivityPayload,
   type Boundary,
   type CalledProcess,
@@ -38,6 +48,7 @@ import {
   type ElementId,
   type Envelope,
   type EventEnvelope,
+  type ExecutionListener,
   type ScopePayload,
   type EventPayload,
   type Flow,
@@ -46,6 +57,7 @@ import {
   type Mapping,
   type MessageTrigger,
   type ProfileOptions,
+  ErrorPathOutputs,
   type Program,
   type QName,
   type RetainedExtension,
@@ -62,8 +74,10 @@ import * as FlowAdmission from "./admission/flow.js";
 import * as FlowCheck from "./admission/flow/check.js";
 import * as FlowClosure from "./admission/flow/closure.js";
 import * as Concurrency from "./admission/flow/concurrency.js";
+import * as Level from "./admission/flow/level.js";
 import * as Order from "./admission/flow/order.js";
 import * as Decision from "./admission/work/decision.js";
+import * as Listeners from "./admission/listeners.js";
 import * as Profile from "./admission/profile.js";
 import * as Work from "./admission/work.js";
 import * as MultiInstance from "./admission/multi-instance.js";
@@ -73,6 +87,12 @@ import * as Subscriptions from "./admission/subscriptions.js";
 import * as Starts from "./admission/subscriptions/starts.js";
 import { catchWrites, writes } from "./il/footprint.js";
 
+// The Script Task formats admission accepts, which the host's evaluator must match; `Kernel/AdmissionRegistry.lean`
+// imports `Admission.Work` publicly.
+export { isJavascriptFormat } from "./admission/work.js";
+// The accounts admission compares branches by, which the runner answers for (`run.ts#readsAnswer`).
+export { footprint, heldReads, type NameSet } from "./il/footprint.js";
+
 /** Whether an element is some Activity's or Scope's compensation handler. */
 function associated(program: Program, id: ElementId): boolean {
   return program.elements.some((element) => elementEnvelope(element)?.compensationHandlers.includes(id) ?? false);
@@ -80,7 +100,7 @@ function associated(program: Program, id: ElementId): boolean {
 
 /**
  * Refusals an Activity owes because of how it begins. A compensation handler begins as a token would
- * (`feature/work.ts#arriveActivity`), so it may have inputs and do any admitted work.
+ * (`feature/work.ts#behaveActivity`), so it may have inputs and do any admitted work.
  */
 function activityOrigin(program: Program, header: Header, payload: ActivityPayload): string | null {
   // CIB skips a compensation handler's loop marks (`BpmnParse.java:2416`), which `state/journal.ts` `marks` would read.
@@ -97,16 +117,37 @@ function activityOrigin(program: Program, header: Header, payload: ActivityPaylo
  * under every profile (`compensation.handlerBoundary`, CIB-LIM-0096): a handler runs in a compensation context, which its
  * run leaves once the handler completes, so a boundary's path there would have no place to run (`compensation.ts`
  * `handlerCompleted`); BPMN 2.0.2 does not forbid the boundary, and CIB refuses it at deployment, as it parses boundaries
- * before handlers (`BpmnParse.java:729-743`, `:3283-3286`). A Compensation Event Sub-Process carries no
- * mark and is placed by `processEventSubProcess`. Where a handler sits relative to its subject is `admission/flow.ts`
- * `handlerReference` (`compensation.handlerPlacement`).
+ * before handlers (`BpmnParse.java:729-743`, `:3283-3286`). An Event Sub-Process, whose start is `eventSubProcess`, is
+ * a handler by that start, not by a mark: a handler list may name it only when the start is a Compensation start, the
+ * one Event Sub-Process §10.7.1 and §13.5.5 make a handler, which `compensation.ts` `beginHandler` would otherwise begin
+ * as one whatever its trigger (`compensation.handlerEventSubProcessStart`, under every profile; CIB makes an Event
+ * Sub-Process its scope's handler only from a Compensation start, `BpmnParse.java:1182-1195`, and refuses an Association
+ * to one not marked, `:905-910`). It is placed by `processEventSubProcess`. Where a handler sits relative to its subject
+ * is `admission/flow.ts` `handlerReference` (`compensation.handlerPlacement`).
  */
-function handlerPlacement(program: Program, header: Header, envelope: Envelope, eventSubProcess: boolean): string | null {
-  if (eventSubProcess) return null;
+function handlerPlacement(
+  program: Program, header: Header, envelope: Envelope, eventSubProcess: Subscription | null,
+): string | null {
+  if (eventSubProcess !== null) {
+    return associated(program, header.id) && !Subscriptions.compensates(eventSubProcess)
+      ? "compensation.handlerEventSubProcessStart" : null;
+  }
   if (associated(program, header.id) && !envelope.forCompensation) return "compensation.handlerNotForCompensation";
   if (envelope.forCompensation && (envelope.incoming.length > 0 || envelope.outgoing.length > 0)) return "compensation.handlerFlow";
   if (envelope.forCompensation && envelope.boundaries.length > 0) return "compensation.handlerBoundary";
   return null;
+}
+
+/**
+ * A compensation handler that is neither an Activity nor a Scope: an Event, a Gateway or a start Event carries no
+ * `isForCompensation` mark, which BPMN 2.0.2 gives an Activity alone (§10.7.1, Table 10.3), so an Association naming one
+ * is refused as an unmarked handler, under every profile; CIB parses it as an activity without the mark and refuses the
+ * Association at deployment (`BpmnParse.java:905-910`). `handlerPlacement` reads the mark of Activities and Scopes, and
+ * `compensation.ts` `beginHandler` begins only those.
+ */
+function handlerKind(program: Program, entry: Element): string | null {
+  return elementActivity(entry) === null && elementScope(entry) === null && associated(program, entry.header.id)
+    ? "compensation.handlerNotForCompensation" : null;
 }
 
 /**
@@ -193,6 +234,7 @@ function throwSite(program: Program, header: Header, envelope: EventEnvelope): P
     mappings: (list) => Data.mappings(program.options, [[typed(program, header, [], site(program, header.id)), list]]) ??
       Data.copies(program.options.deploymentErrors, list),
     delegateRoot: (token) => Work.delegateRoot(program, token),
+    literal: Data.literal,
     reference: (target) => compensationTarget(program, header, target),
     envelope,
   };
@@ -226,11 +268,16 @@ function subscriptionData(program: Program, owner: Header, id: ElementId | null,
     MultiInstance.counterTarget(MultiInstance.countersAt(program, id), targets(subscription.outputs));
 }
 
-/** A boundary belongs to its host's body, so its outputs are in the scope enclosing the host; its envelope follows its data. */
+/**
+ * A boundary belongs to its host's body, so its outputs are in the scope enclosing the host; its envelope
+ * and its outflow (`FlowAdmission.continues`) follow its data.
+ */
 function boundaryData(program: Program, host: Header, boundaries: readonly Boundary[]): string | null {
   for (const boundary of boundaries) {
     const refused = subscriptionData(program, host, host.parent, boundary.subscription) ??
-      Work.eventEnvelope(Subscriptions.retryCycleAdmitted, "job.asynchronous.boundary", false, boundary.envelope);
+      // A boundary's marks are its host's `deferredPosition`'s (`boundaryPosition` in `admission/work.ts`).
+      Work.eventEnvelope(Subscriptions.retryCycleAdmitted, null, false, boundary.envelope) ??
+      (Subscriptions.compensates(boundary.subscription) ? null : FlowAdmission.continues(program.options, boundary.outgoing));
     if (refused !== null) return refused;
   }
   return null;
@@ -299,7 +346,6 @@ function eventRole(program: Program, header: Header, payload: EventPayload): str
   return assertNever(role);
 }
 
-/** The starts of the Event Sub-Processes among `elements`, in document order. */
 /**
  * An Event Sub-Process's start and whether it interrupts its parent (`Subscriptions.startInterrupts`), `null` for any other
  * Scope: admission's one reading of an Event Sub-Process's interruption.
@@ -314,6 +360,17 @@ function interruptingEventSubProcess(payload: ScopePayload): boolean {
   return eventSubProcessReading(payload)?.[1] === true;
 }
 
+/**
+ * Lean's `carriesRaise`: whether an element is an Event Sub-Process whose start catches a raise (`Subscriptions.catchView`),
+ * whose begin a search hands the raise's unoffered writes (`feature/propagation.ts`, `carryUnoffered`).
+ */
+function carriesRaise(entry: Element): boolean {
+  const scope = elementScope(entry);
+  const reading = scope === null ? null : eventSubProcessReading(scope[1]);
+  return reading !== null && Subscriptions.catchView(reading[0]).raised;
+}
+
+/** The starts of the Event Sub-Processes among `elements`, in document order. */
 function eventSubProcessStarts(elements: readonly Element[]): readonly (readonly [Subscription, boolean])[] {
   return elements.flatMap((entry) => {
     const scope = elementScope(entry);
@@ -347,15 +404,33 @@ function processLevel(program: Program, id: ElementId): Subscriptions.EventScope
   return { tag: Subscriptions.EventScopeTag.Process, definition: process === undefined ? null : process.definition };
 }
 
-/** The Event-Based Gateway a catch Event is an arm of, if a flow from one enters it. */
-function armOf(program: Program, payload: EventPayload): ElementId | null {
-  for (const flowId of payload.incoming) {
-    const source = programSource(program, flowId);
-    const found = source === null ? null : programElement(program, source);
-    const gateway = found === null ? null : elementGateway(found);
-    if (gateway !== null && FlowAdmission.routing(gateway[1]).waits) return gateway[0].id;
-  }
-  return null;
+/**
+ * Lean's `eventSite`: what `Work.deferredPosition` reads of an element's site (`Work.EventSite`), each part from its
+ * owner: of an Event, whether an Event-Based Gateway arms it (`programArmedBy`) and what its throw does
+ * (`Propagation.throwReading`); of an Activity or Scope, which of its boundaries catch compensation
+ * (`Subscriptions.compensates`); of a Scope, whether a child is an Event Sub-Process (`eventSubProcessStarts`);
+ * `noEventSite` for every other element.
+ */
+function eventSite(program: Program, entry: Element): Work.EventSite {
+  const compensationBoundaries = (elementEnvelope(entry)?.boundaries ?? [])
+    .filter((boundary) => Subscriptions.compensates(boundary.subscription)).map((boundary) => boundary.id);
+  const scope = elementScope(entry);
+  const eventSubProcesses = scope !== null && eventSubProcessStarts(
+    scope[1].children.flatMap((child) => { const found = programElement(program, child); return found === null ? [] : [found]; }),
+  ).length > 0;
+  const event = elementEvent(entry);
+  if (event === null) return { ...Work.noEventSite, keepsScope: programKeepsScope(program, entry), compensationBoundaries, eventSubProcesses };
+  const record = eventPayloadThrow(event[1]);
+  const thrown = record === null
+    ? null
+    : Propagation.throwReading(program.options, neutralSite, Propagation.CancelSite.Caught, record);
+  return {
+    eventBasedTarget: programArmedBy(program, event[1]) !== null,
+    endOnly: thrown !== null && thrown.endOnly !== null,
+    keepsScope: programKeepsScope(program, entry),
+    compensationBoundaries,
+    eventSubProcesses: false,
+  };
 }
 
 /**
@@ -400,7 +475,7 @@ function sites<T>(program: Program, picks: Picks<T>, entry: Element): Subscripti
     : { tag: Subscriptions.EventScopeTag.Element, id: scopeEntry[0].parent }, false, picks.handled(handler[0]));
   const eventEntry = elementEvent(entry);
   const caughtSubscription = eventEntry === null ? null : eventPayloadCatch(eventEntry[1]);
-  const gateway = eventEntry === null ? null : armOf(program, eventEntry[1]);
+  const gateway = eventEntry === null ? null : programArmedBy(program, eventEntry[1]);
   const caught = caughtSubscription === null ? [] : declared(
     gateway === null ? own : { tag: Subscriptions.EventScopeTag.Element, id: gateway }, false, picks.caught(caughtSubscription));
   const startEntry = elementStart(entry);
@@ -488,12 +563,14 @@ function signalDeclarations(program: Program): string | null {
 }
 
 /**
- * An element's own check: its origin's (`Data.origin`), which every kind shares, then its kind's (`kindChecks`), then
- * its asynchronous continuations' run order (`Work.deferredContinuation`). `throws` is `kindChecks`'s.
+ * An element's own check: its origin's (`Data.origin`), which every kind shares, then whether it may be a compensation
+ * handler (`handlerKind`), then its kind's (`kindChecks`), then its asynchronous continuations' run order (`Work.deferredContinuation`), then whether a framed or
+ * raise-carrying occurrence of it may hold (`Concurrency.heldFrame`, `carriesRaise`). `throws` is `kindChecks`'s.
  */
 function element(program: Program, throws: readonly Element[], entry: Element): string | null {
-  return Data.origin(program, entry.header) ?? kindChecks(program, throws, entry) ??
-    Work.deferredContinuation(program.options.branchSchedule, entry);
+  return Data.origin(program, entry.header) ?? handlerKind(program, entry) ?? kindChecks(program, throws, entry) ??
+    Work.deferredContinuation(program.options.branchSchedule, eventSite(program, entry), entry) ??
+    Concurrency.heldFrame(program, entry, carriesRaise(entry));
 }
 
 /**
@@ -519,16 +596,17 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
             Data.copies(program.options.deploymentErrors, copiedMappings([...call.inputs, ...call.outputs]))),
         () => Work.activity(program, header, payload, (expression) => Data.loopAt(site(program, header.id), expression)),
         () => activityOrigin(program, header, payload),
-        () => handlerPlacement(program, header, payload.envelope, false),
+        () => handlerPlacement(program, header, payload.envelope, null),
         () => (loop === null ? null
           : MultiInstance.activityLoop(program.options, Data.loopExpression, Data.loopCardinality, Work.instanceBody(payload.work),
             payload.envelope, loop)),
         () => outputTargets(program, header, [...payload.envelope.outputs, ...copiedMappings(call?.outputs ?? [])]),
         () => Subscriptions.boundaries(program.options, subscriptionReading(program, header.parent),
           { transaction: false, escalation: workIsUser(payload.work) || call !== null }, payload.envelope.boundaries),
+        () => Subscriptions.payloadHostLocal(payload.envelope.inputs.map((input) => input.target), payload.envelope.boundaries),
         () => boundaryData(program, header, payload.envelope.boundaries),
-        () => Scopes.nestedCompensation(program, throws, header, payload.envelope),
-        () => Scopes.boundaryDependency(program, header, payload.envelope),
+        () => Scopes.nestedCompensation(program, interruptingEventSubProcess, throws, header, payload.envelope),
+        () => Order.boundaryDependency(program, header),
       );
     }
     case ElementTag.Scope: {
@@ -539,7 +617,7 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
         () => Work.handlerCount(payload.envelope),
         () => Work.jobs(Subscriptions.retryCycleAdmitted, payload.envelope),
         () => Scopes.scope(program, header, payload),
-        () => handlerPlacement(program, header, payload.envelope, subProcess !== null),
+        () => handlerPlacement(program, header, payload.envelope, subProcess === null ? null : subProcess[0]),
         () => processEventSubProcess(header, payload),
         // A Sub-Process instance submits no output data item, so `submits` is false (PC-MI-10).
         () => (payload.envelope.multiInstance === null
@@ -559,17 +637,24 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
         () => Subscriptions.boundaries(
           program.options, subscriptionReading(program, header.parent), { transaction: Scopes.isTransaction(payload), escalation: true },
           payload.envelope.boundaries),
+        () => Subscriptions.payloadHostLocal(payload.envelope.inputs.map((input) => input.target), payload.envelope.boundaries),
         () => boundaryData(program, header, payload.envelope.boundaries),
-        () => Scopes.nestedCompensation(program, throws, header, payload.envelope),
-        () => Scopes.boundaryDependency(program, header, payload.envelope),
+        () => Scopes.nestedCompensation(program, interruptingEventSubProcess, throws, header, payload.envelope),
+        () => Order.boundaryDependency(program, header),
       );
     }
     case ElementTag.Event:
       return FlowAdmission.endOutflow(entry.payload) ?? eventRole(program, header, entry.payload) ??
-        Work.eventEnvelope(Subscriptions.retryCycleAdmitted, "job.asynchronous.event", entry.payload.placement === Placement.Finish, entry.payload.envelope);
+        // An intermediate or End Event's marks stand jobs at the positions `deferredPosition` admits.
+        Work.eventEnvelope(Subscriptions.retryCycleAdmitted, null, entry.payload.placement === Placement.Finish, entry.payload.envelope) ??
+        (entry.payload.placement === Placement.Finish || eventPayloadLinkThrow(entry.payload) !== null
+          ? null
+          : FlowAdmission.continues(program.options, entry.payload.outgoing)) ??
+        (eventPayloadLinkCatch(entry.payload) !== null ? null : FlowAdmission.isEntered(entry.payload));
     case ElementTag.Gateway:
       return FlowAdmission.gateway(program, entry.payload) ??
-        Work.eventEnvelope(Subscriptions.retryCycleAdmitted, "job.asynchronous.gateway", false, entry.payload.envelope);
+        // A Gateway's marks stand jobs at the positions `deferredPosition` admits.
+        Work.eventEnvelope(Subscriptions.retryCycleAdmitted, null, false, entry.payload.envelope);
     case ElementTag.Start: {
       const subscription = entry.payload.subscription;
       return first(
@@ -583,11 +668,12 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
           ? null
           : Starts.start(program.options, subscriptionReading(program, header.id), header.parent !== null, subscription) ??
             subscriptionData(program, header, header.id, subscription)),
-        // A process-level start's job is no job the kernel fails (`timerStart` in `population/timers.ts`), so no cycle of
-        // it is read.
+        // A process-level start's Timer job is no job the kernel fails (`timerStart` in `population/timers.ts`), so only an
+        // empty cycle is admitted, which leaves its `asyncBefore` job the profile's default (`retryCycleOf`, R-37).
         () => Work.eventEnvelope(
           header.parent !== null ? Subscriptions.retryCycleAdmitted : (text: string) => text.length === 0,
-          "job.asynchronous.start", false, entry.payload.envelope),
+          Work.startPosition(header.parent === null && programInCalledProcess(program, header.id), entry.payload.envelope), false,
+          entry.payload.envelope),
         () => FlowAdmission.startFlows(program, header, entry.payload),
       );
     }
@@ -595,17 +681,20 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
   return assertNever(entry);
 }
 
-/**
- * Whether the program's shape reaches an abnormal scope end: a Terminate in a Sub-Process or at a called process's level
- * (which ends the called instance, not the caller), or an interrupting Event Sub-Process.
- */
-function abnormalScope(program: Program): boolean {
+/** Whether a Terminate ends a Sub-Process or a called process's level, which ends the called instance, not the caller. */
+function terminatedScope(program: Program): boolean {
   return program.elements.some((entry) => {
     const throw_ = thrown(entry);
+    return throw_ !== null && (throw_[0].parent !== null || programInCalledProcess(program, throw_[0].id)) &&
+      throw_[1].terminates;
+  });
+}
+
+/** Whether the program has an interrupting Event Sub-Process. */
+function interruptedScope(program: Program): boolean {
+  return program.elements.some((entry) => {
     const scope = elementScope(entry);
-    return (throw_ !== null && (throw_[0].parent !== null || programInCalledProcess(program, throw_[0].id)) &&
-      throw_[1].terminates) ||
-      (scope !== null && interruptingEventSubProcess(scope[1]));
+    return scope !== null && interruptingEventSubProcess(scope[1]);
   });
 }
 
@@ -616,11 +705,13 @@ function loops(program: Program): boolean {
 
 /**
  * Whether a Sub-Process an Error can leave retains compensable work: an element with a compensation handler lies in a
- * Sub-Process. Any work may raise an Error, so every such Sub-Process counts.
+ * Sub-Process, or is itself a looping one, whose body retains its instances' records until the loop ends. Any work may
+ * raise an Error, so every such Sub-Process counts.
  */
 function errorExit(program: Program): boolean {
   return program.elements.some((entry) =>
-    elementHeader(entry).parent !== null && (elementEnvelope(entry)?.compensationHandlers.length ?? 0) > 0);
+    (elementHeader(entry).parent !== null || (elementScope(entry)?.[1].envelope.multiInstance ?? null) !== null) &&
+    (elementEnvelope(entry)?.compensationHandlers.length ?? 0) > 0);
 }
 
 /** Whether a Multi-Instance Task or Call has a compensation handler. */
@@ -637,9 +728,10 @@ const neutralSite: Propagation.ThrowSite = {
   eventsExpression: () => null,
   mappings: () => null,
   delegateRoot: () => null,
+  literal: () => null,
   reference: () => ({ level: Propagation.ReferenceLevel.Elsewhere, activity: false }),
   envelope: {
-    asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: noPriorities,
+    asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: noPriorities, listeners: [],
   },
 };
 
@@ -663,16 +755,20 @@ function reading(program: Program): FlowClosure.Reading {
     return activity === null ? null : Work.traits(activity[1].work);
   };
   const loop = (element: Element) => elementEnvelope(element)?.multiInstance ?? null;
-  return {
+  // Any raise counts, not only an Error's: `Laws.Flow.ExitCompensates` reads the same over-approximation.
+  const exits = (element: Element): boolean => program.options.errorExitCompensation === ErrorExitCompensation.CompensatesContained &&
+    (traits(element)?.raises === true || thrownOf(element)?.raises === true);
+  const read: FlowClosure.Reading = {
     writes,
     locals: (element) => {
       const found = loop(element);
       return found === null ? [] : MultiInstance.loopLocals(found);
     },
-    fires: (attached) => catchWrites(attached.subscription),
+    fires: (attached) => ({ names: catchWrites(attached.subscription), all: false }),
     raises: (element) => traits(element)?.raises === true || thrownOf(element)?.raises === true,
     catchesRaise: (subscription) => Subscriptions.catchView(subscription).raised,
-    compensates: (element) => thrownOf(element)?.compensates === true,
+    compensates: (element) => thrownOf(element)?.compensates === true || exits(element),
+    exitCompensates: exits,
     compensationStart: Subscriptions.compensates,
     mayRunNone: (element) => {
       const found = loop(element);
@@ -682,6 +778,10 @@ function reading(program: Program): FlowClosure.Reading {
       const found = loop(element);
       return found !== null && MultiInstance.beginsNext(program.options, found);
     },
+    runsAtOnce: (element) => {
+      const found = loop(element);
+      return found !== null && MultiInstance.runsAtOnce(found);
+    },
     interrupts: (element) => {
       const scope = elementScope(element);
       return scope !== null && interruptingEventSubProcess(scope[1]);
@@ -689,7 +789,10 @@ function reading(program: Program): FlowClosure.Reading {
     errorCode: (element) => thrownOf(element)?.errorCode ?? (traits(element)?.raises === true ? { code: null } : null),
     catchesError: Subscriptions.catchesError,
     escalates: (element) => thrownOf(element)?.escalates === true,
+    begins: [],
+    releases: Level.unblocks(program),
   };
+  return { ...read, begins: FlowCheck.handlersBegun(read, program) };
 }
 
 /**
@@ -701,44 +804,97 @@ export function closureReach(program: Program, begun: readonly FlowClosure.Visit
 }
 
 /**
- * Whether `taken`, an answer of `closureReach`'s walk from `begun`, passes the walk checker (`admission/flow/check.ts`
+ * Lean's `startLanding`: where `closureReach`'s walk of a start input that starts the root start Event `id` begins: an
+ * unmarked start lands where its entry does (`startEntered` in `admission/flow/concurrency.ts`), the root level's
+ * Conditional Event Sub-Processes included, so an interrupting one that leaves the start unbegun too; a start whose
+ * `asyncBefore` stands its job (R-37) lands nowhere, its run being the job's (`jobLanding`).
+ */
+export function startLanding(program: Program, id: ElementId): FlowClosure.Visit[] {
+  const start = programRootStart(program, id);
+  const element = programElement(program, id);
+  return start === null || element === null || start.envelope.asyncBefore ? [] : Concurrency.startEntered(program, element);
+}
+
+/**
+ * Lean's `jobLanding`: where `closureReach`'s walk of a job's run on the element or boundary `id` begins: a run that
+ * begins its element afresh (`JobPhaseView.beginsAfresh`) enters it, so a Scope's run, an Event Sub-Process's that
+ * stood its `asyncBefore` (R-06) or a Sub-Process's, enters its interior as any entry does, and a root start's lands
+ * where its entry does (`startEntered`); any other completes its element, whose anchor left already; a boundary's job
+ * fires the boundary afresh, leaving by its flows. Admission's own walks cross a job's mark inline, holding every run
+ * within the closure that stood its job, so only the closure law walks from here.
+ */
+export function jobLanding(program: Program, id: ElementId, beginsAfresh: boolean): FlowClosure.Visit[] {
+  const element = programElement(program, id);
+  if (element !== null) {
+    if (!beginsAfresh) return [FlowClosure.toComplete(element)];
+    return programStandingStart(program, id) !== null ? Concurrency.startEntered(program, element) : [FlowClosure.toEnter(element)];
+  }
+  const boundary = programBoundary(program, id);
+  return boundary === null ? [] : [{ tag: FlowClosure.VisitTag.Fires, boundary: boundary[1] }];
+}
+
+/**
+ * Whether `found`, an answer of `closureReach`'s walk from `begun`, passes the walk checker (`admission/flow/check.ts`
  * `walkChecked`), with which KD4's corpus guard (`packages/differential/test/walk-checker-corpus.integration-test.ts`)
  * holds the search to the law.
  */
-export function closureChecked(program: Program, begun: readonly FlowClosure.Visit[], taken: readonly FlowClosure.Taken[]): boolean {
-  return FlowCheck.walkChecked(reading(program), program, { stop: FlowAdmission.awaitsStimulus, ascends: true }, begun, taken);
+export function closureChecked(program: Program, begun: readonly FlowClosure.Visit[], found: FlowClosure.Closure): boolean {
+  return FlowCheck.walkChecked(reading(program), program, { stop: FlowAdmission.awaitsStimulus, ascends: true }, begun, found);
+}
+
+/**
+ * What `closureReach`'s walk costs from the entry of the program's first element, the operation count that shows how a walk
+ * grows with nested Calls (issue #361) and with compensation handlers: the visits it took, the tasks they lead to, and
+ * whether the walk checker accepts them.
+ */
+export function closureCost(program: Program): readonly [visits: number, tasks: number, checked: boolean] {
+  const begun = program.elements.slice(0, 1).map(FlowClosure.toEnter);
+  const found = closureReach(program, begun);
+  const tasks = FlowCheck.tasksLed(reading(program), program, { stop: FlowAdmission.awaitsStimulus, ascends: true }, found);
+  return [found.taken.length, tasks, closureChecked(program, begun, found)];
+}
+
+/**
+ * What each closure an input begins may complete (`admission/flow/order.ts` `completions`), `null` for one the walk
+ * checker does not accept: the compensation order checks answer from these, and the schedule oracle holds every run's records
+ * to them (`packages/differential/test/schedule-oracle.ts` `unforeseenRecords`).
+ */
+export function inputCompletions(program: Program): Array<readonly ElementId[] | null> {
+  return Order.completions(reading(program), program);
 }
 
 /**
  * Whether a looping element's instances race one another where they begin: the closure is `admission/flow/closure.ts`'s, the
  * loop's mode and condition `admission/multi-instance.ts`'s.
  */
-function loopInstances(program: Program, entry: Element): string | null {
+function loopInstances(read: FlowClosure.Reading, program: Program, entry: Element): string | null {
   const loop = elementEnvelope(entry)?.multiInstance ?? null;
   if (loop === null) return null;
-  const closure = Concurrency.instanceClosure(reading(program), program, entry);
+  const closure = Concurrency.instanceClosure(read, program, entry);
   return MultiInstance.concurrentInstances(program.options, loop, closure.races, closure.completes);
 }
 
 /**
- * Whether a flow is immediate, then its condition, evaluated in its source's enclosing scope, then where it may sit, then
- * whether its branch conflicts with a sibling's.
+ * Whether a flow is immediate, then its condition, evaluated in its source's enclosing scope, where a looping source's
+ * instances are gone, then where it may sit, then whether its branch conflicts with a sibling's.
  */
-function flow(program: Program, entry: Flow): string | null {
+function flow(read: FlowClosure.Reading, program: Program, entry: Flow): string | null {
   const source = programElement(program, entry.source);
-  const here = site(program, source === null ? null : source.header.parent);
+  const envelope = source === null ? null : elementEnvelope(source);
+  const here = { ...site(program, source === null ? null : source.header.parent),
+    instances: envelope === null ? [] : MultiInstance.instanceNames(program.options, envelope) };
   return FlowAdmission.immediate(entry) ?? Data.flowCondition(program.options.evaluator, here, entry) ??
     FlowAdmission.conditionalOutflow(program, entry) ??
-    Scopes.eventSubProcessFlow(program, entry) ?? Concurrency.concurrentBranches(reading(program), program, entry);
+    Scopes.eventSubProcessFlow(program, entry) ?? Concurrency.concurrentBranches(read, program, entry);
 }
 
 /**
- * A called process's deployment, version and version tag are the population's stamps, which `Population.deploy`
- * validates against its registry (PC-SCOPE-03); the population has one tenant, so a tenant stays refused
- * (CIB-LIM-0033).
+ * Lean's `definitionBinding`: a process definition's deployment, version and version tag are the population's stamps,
+ * which `Population.deploy` validates against its registry (PC-SCOPE-03); the population has one tenant, so a tenant, the
+ * root process's or a called process's, stays refused (CIB-LIM-0033, R-N2).
  */
-function calledProcessBinding(process: CalledProcess): string | null {
-  return process.definition.tenant !== null ? "process.definition.binding" : null;
+function definitionBinding(tenant: string | null): string | null {
+  return tenant !== null ? "process.definition.binding" : null;
 }
 
 /**
@@ -760,6 +916,74 @@ function retainedExtension(options: ProfileOptions, extension: RetainedExtension
     inert.name.localName === extension.name.localName && inert.form === extension.form &&
     !inert.readOn.includes(extension.elementType))
     ? null : "extension.retained";
+}
+
+/**
+ * Lean's `flowScopeInterrupted`: whether an End Event that interrupts its flow scope (`Propagation.Thrown`'s
+ * `interruptsFlowScope`) can cancel `entry`: one at `entry`'s own level other than `entry`, or at the level of a Scope
+ * enclosing it, or, for an element of a called process, one that can cancel any Call Activity, whose called instance goes
+ * with it; every called process counts. A level is a parent Scope, or a process level (`programProcessOf`).
+ */
+function flowScopeInterrupted(program: Program, entry: Element): boolean {
+  const level = (element: Element): string => {
+    const header = elementHeader(element);
+    if (header.parent !== null) return `scope:${header.parent}`;
+    const process = programProcessOf(program, header);
+    return process === null ? "root" : `process:${process.definition.key}`;
+  };
+  const ends = program.elements.filter((element) => {
+    const event = elementEvent(element);
+    const record = event === null ? null : eventPayloadThrow(event[1]);
+    return record !== null &&
+      Propagation.throwReading(program.options, neutralSite, Propagation.CancelSite.Caught, record).interruptsFlowScope;
+  });
+  const reached = (element: Element): boolean => {
+    const own = elementHeader(element).id;
+    return [element, ...FlowClosure.ancestors(program, elementHeader(element).parent)].some((enclosing) =>
+      ends.some((interrupting) => elementHeader(interrupting).id !== own && level(interrupting) === level(enclosing)));
+  };
+  return reached(entry) || (programProcessOf(program, elementHeader(entry)) !== null && program.elements.some((call) => {
+    const activity = elementActivity(call);
+    return activity !== null && workCall(activity[1].work) !== null && reached(call);
+  }));
+}
+
+/**
+ * Lean's `listenerHolders`: the execution listeners of every holder, with the source's name for it and its site: each
+ * process level, then each Sequence Flow, then each element and its boundary Events, in program order.
+ */
+function listenerHolders(program: Program): ReadonlyArray<readonly [string, Listeners.Site, readonly ExecutionListener[]]> {
+  const processes: ReadonlyArray<readonly [string, readonly ExecutionListener[]]> = [
+    [program.identity.processId, program.listeners],
+    ...program.processes.map((process) => [process.definition.key, process.listeners] as const),
+  ];
+  const ofElement = (entry: Element): readonly [Listeners.Site, readonly ExecutionListener[]] => {
+    const scope = elementScope(entry);
+    const children = scope === null ? [] : scope[1].children.flatMap((id) => {
+      const found = programElement(program, id);
+      return found === null ? [] : [found];
+    });
+    const envelope = elementEnvelope(entry);
+    const held = elementExecutionListeners(entry);
+    return [{
+      ...Listeners.plainSite,
+      ownErrorHandler: scope !== null && eventSubProcessStarts(children).some(([start]) => Subscriptions.catchView(start).errorCode !== null),
+      compensated: envelope !== null && envelope.compensationHandlers.length > 0,
+      interruptedOutputs: program.options.errorPathOutputs === ErrorPathOutputs.Mapped && envelope !== null && envelope.outputs.length > 0,
+      flowScopeInterrupted: flowScopeInterrupted(program, entry),
+    }, held];
+  };
+  return [
+    ...processes.map(([id, listeners]) => [id, { ...Listeners.plainSite, process: true }, listeners] as const),
+    ...program.flows.map((flow) => [flow.id, Listeners.plainSite, flow.listeners] as const),
+    ...program.elements.flatMap((entry) => {
+      const [site, listeners] = ofElement(entry);
+      return [
+        [elementHeader(entry).id, site, listeners] as const,
+        ...(elementEnvelope(entry)?.boundaries ?? []).map((boundary) => [boundary.id, Listeners.plainSite, boundary.envelope.listeners] as const),
+      ];
+    }),
+  ];
 }
 
 /**
@@ -838,7 +1062,8 @@ function levelRefusals(program: Program, check: (elements: readonly Element[], m
 /**
  * The checks of admission, in the order they run and report: references, membership, profile options, a process not
  * marked executable, a process's ItemAwareElement whose `isCollection` differs from its ItemDefinition's
- * (`Data.declaration`), a retained extension attribute outside the profile's inert table, the carried DMN resources,
+ * (`Data.declaration`), a retained extension attribute outside the profile's inert table, the execution listeners
+ * (`admission/listeners.ts`), the carried DMN resources,
  * then called-process bindings, the process levels' Event Sub-Processes, flows and elements in program order, the process
  * levels' start Events (after the elements, so an instantiating gateway or Receive Task names its own refusal), the
  * instances of each loop, the units each element's run fans out to (`admission/flow/concurrency.ts` `fanOutConflict`),
@@ -854,6 +1079,7 @@ export enum Check {
   Executable = "executable",
   Declarations = "declarations",
   RetainedExtensions = "retainedExtensions",
+  Listeners = "listeners",
   DecisionResources = "decisionResources",
   CalledProcesses = "calledProcesses",
   EventSubProcesses = "eventSubProcesses",
@@ -872,21 +1098,23 @@ export enum Check {
 /** Every check, in the order admission runs them. */
 export const checkSequence: readonly Check[] = [
   Check.References, Check.Membership, Check.Options, Check.Executable, Check.Declarations, Check.RetainedExtensions,
-  Check.DecisionResources, Check.CalledProcesses, Check.EventSubProcesses, Check.Flows, Check.Elements,
+  Check.Listeners, Check.DecisionResources, Check.CalledProcesses, Check.EventSubProcesses, Check.Flows, Check.Elements,
   Check.ProcessStarts, Check.LoopInstances, Check.FanOut, Check.CompensationOrder, Check.StartConditions,
   Check.MessageNames, Check.SignalDeclarations, Check.DeploymentFacts,
 ];
 
-/** The checks before `check` in `checkSequence` that later checks read: every one but the three nothing reads. */
+/** The checks before `check` in `checkSequence` that later checks read: every one but the four nothing reads. */
 const before = (check: Check): readonly Check[] => checkSequence.slice(0, checkSequence.indexOf(check))
-  .filter((entry) => entry !== Check.Executable && entry !== Check.RetainedExtensions && entry !== Check.DecisionResources);
+  .filter((entry) => entry !== Check.Executable && entry !== Check.RetainedExtensions && entry !== Check.Listeners &&
+    entry !== Check.DecisionResources);
 
 /**
  * The checks whose refusal skips `check`, since it reads the guarantee they give (AD2). References gate every check
  * that looks an element, a flow or a scope up, since each lookup assumes they resolve; membership and the profile options
  * gate every check after them, which read admitted scopes and options. A process level's executable mark, the
- * declarations, the retained extensions and the DMN resources read only their own data, so they need no earlier check.
- * No later check reads the mark, a retained extension or a resource's admitted shape (an element reads only whether
+ * declarations, the retained extensions and the DMN resources read only their own data, and the listeners only marks
+ * and lists their holders carry, so they need no earlier check. No later check reads the mark, a retained extension, a
+ * listener or a resource's admitted shape (an element reads only whether
  * its decision exists), so their refusals are reported beside the elements'; a later check may read a declaration's
  * ItemDefinition, so it keeps that prerequisite. The Message and Signal name checks and the deployment facts read only
  * names and facts the reader recorded, never an element's admitted shape, so they need only the model-wide checks
@@ -898,6 +1126,7 @@ function prerequisites(check: Check): readonly Check[] {
     case Check.Executable:
     case Check.Declarations:
     case Check.RetainedExtensions:
+    case Check.Listeners:
     case Check.DecisionResources:
       return [];
     case Check.Membership:
@@ -920,15 +1149,18 @@ function prerequisites(check: Check): readonly Check[] {
   return assertNever(check);
 }
 
-/** The refusals of one check, each naming its subject; a subject's own check reports its first code. */
-function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
+/**
+ * The refusals of one check, each naming its subject; a subject's own check reports its first code. `read` gives the
+ * program's reading, which every check of one admission shares, since filling it searches the program (`releases`).
+ */
+function checkFindings(program: Program, read: () => FlowClosure.Reading, check: Check): AdmissionRefusal[] {
   const elementId = (entry: Element): string => elementHeader(entry).id;
   switch (check) {
     case Check.References:
       return FlowAdmission.references(program).map(([code, element]) => ({ code, element, related: [], property: null }));
     case Check.Membership: return unlocated(Scopes.membership(program));
     case Check.Options: return unlocated(Profile.options({
-      abnormalScope: abnormalScope(program), loops: loops(program), errorExit: errorExit(program),
+      terminatedScope: terminatedScope(program), interruptedScope: interruptedScope(program), loops: loops(program), errorExit: errorExit(program),
       loopedHandler: loopedHandler(program),
       defaultRetryCycleOutside: program.options.defaultRetryCycle !== null &&
         !Subscriptions.retryCycleAdmitted(program.options.defaultRetryCycle),
@@ -942,7 +1174,7 @@ function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
       return [
         ...levelRefusals(program, (_, marked) => executable(marked)),
         ...levels.flatMap(([id, carried]) => {
-          const code = Work.priorities(carried);
+          const code = Work.priorityRefusal(carried);
           return code === null ? [] : [{ code, element: id, related: [], property: null }];
         }),
         ...(override === undefined ? [] : [{ code: "job.priorityOverride", element: override.definition.element, related: [], property: null }]),
@@ -954,20 +1186,29 @@ function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
       const code = retainedExtension(program.options, entry);
       return code === null ? [] : [{ code, element: entry.element, related: [], property: entry.name }];
     });
+    case Check.Listeners: return listenerHolders(program).flatMap(([holder, site, declared]) => {
+      const code = Listeners.siteRefusal(program.options.bounds, (token) => Work.delegateRoot(program, token), site, declared);
+      return code === null ? [] : [{ code, element: holder, related: [], property: null }];
+    });
     case Check.DecisionResources: return unlocated(Decision.resources(program));
-    case Check.CalledProcesses: return located(program.processes, (entry) => entry.definition.key, calledProcessBinding);
+    case Check.CalledProcesses:
+      return located([[program.identity.processId, program.identity.tenant] as const,
+        ...program.processes.map((entry) => [entry.definition.key, entry.definition.tenant] as const)],
+      ([key]) => key, ([, tenant]) => definitionBinding(tenant));
     case Check.EventSubProcesses: return levelRefusals(program, (elements) => processEventSubProcesses(elements));
-    case Check.Flows: return located(program.flows, (entry) => entry.id, (entry) => flow(program, entry));
+    case Check.Flows:
+      return located(program.flows, (entry) => entry.id, (entry) => flow(read(), program, entry));
     case Check.Elements: {
-      const throws = program.elements.filter(reading(program).compensates);
+      const throws = program.elements.filter(read().compensates);
       return located(program.elements, elementId, (entry) => element(program, throws, entry));
     }
     case Check.ProcessStarts: return levelRefusals(program, (elements) => processStart(elements));
-    case Check.LoopInstances: return located(program.elements, elementId, (entry) => loopInstances(program, entry));
+    case Check.LoopInstances:
+      return located(program.elements, elementId, (entry) => loopInstances(read(), program, entry));
     case Check.FanOut:
-      return located(program.elements, elementId, (entry) => Concurrency.fanOutConflict(reading(program), program, entry));
+      return located(program.elements, elementId, (entry) => Concurrency.fanOutConflict(read(), program, entry));
     case Check.CompensationOrder: {
-      const refused = Order.unorderedRecords(reading(program), program);
+      const refused = Order.unorderedRecords(read(), program);
       return refused === null ? [] : [{ code: refused[0], element: refused[1], related: refused[2], property: null }];
     }
     case Check.StartConditions: return levelRefusals(program, (elements) => Starts.startConditions(program.options, elements));
@@ -994,12 +1235,14 @@ export function admitAll(program: Program): AdmissionReport {
   const refusals: AdmissionRefusal[] = [];
   const skipped: Check[] = [];
   const refused = new Set<Check>();
+  let filled: FlowClosure.Reading | null = null;
+  const read = (): FlowClosure.Reading => (filled ??= reading(program));
   for (const check of checkSequence) {
     if (prerequisites(check).some((prerequisite) => refused.has(prerequisite))) {
       skipped.push(check);
       continue;
     }
-    const found = checkFindings(program, check);
+    const found = checkFindings(program, read, check);
     if (found.length > 0) refused.add(check);
     refusals.push(...found);
   }

@@ -20,6 +20,7 @@ import {
   isLeanExecutable,
   leanDeclarations,
   optionRecord,
+  optionsFile,
   TokenKind,
   typeScriptEnums,
   type KernelTree,
@@ -557,6 +558,11 @@ export function refusalParityFindings(tree: KernelTree): string[] {
   return dynamicOnlyAnalysis(tree).findings;
 }
 
+/** The runtime `unsupported` codes guard 20 classifies at a `dynamic-only` site, which guard 16's `dynamic-only` marks cite. */
+export function dynamicOnlyCodes(tree: KernelTree): ReadonlySet<string> {
+  return new Set(dynamicOnlyAnalysis(tree).classified.map((site) => site.code));
+}
+
 /** Guard 20's report: the dynamic-only inventory, one line per code with its class, owners and site count. */
 export function dynamicOnlyReport(tree: KernelTree): string[] {
   const { classified } = dynamicOnlyAnalysis(tree);
@@ -576,12 +582,23 @@ export function dynamicOnlyReport(tree: KernelTree): string[] {
 
 export const orderTableFiles: readonly [string, string] = ["Kernel/Admission/Profile.lean", "packages/kernel/src/admission/profile.ts"];
 
-/** One entry of the run-order table: the option field and value it selects, and its refusal code, `null` for an
- * order-free value. */
+/** The code of `unclaimed`, in both tables: what refuses a value beside `orderInvariant` that has no code of its own. */
+const unclaimedCode = "profile.branchSchedule.orderInvariant";
+
+/** The fields whose values every schedule admits, for the reason `orderClasses` states. */
+const everySchedule: ReadonlySet<string> = new Set(["branchSchedule", "abnormalScopeEnd", "interruptedScopeEnd"]);
+
+/** The refusal code an entry's tokens give: its own string, the shared one it names as `unclaimed`, or `null`. */
+const orderCode = (entry: readonly Token[]): string | null =>
+  entry.find((token) => token.kind === TokenKind.String)?.text ?? (entry.some((token) => token.text === "unclaimed") ? unclaimedCode : null);
+
+/** One entry of the run-order table: the option field and value it selects, and its refusal code, `null` for a value
+ * admitted under every schedule (`everySchedule`). */
 type OrderEntry = Readonly<{ field: string; value: string; code: string | null; line: number }>;
 
 /** The entries of `orderClasses` in the Lean admission module: each `⟨(·.<field> == .<value>), …⟩` (or `matches` for a
- * value with arguments), its code the string it carries. */
+ * value with arguments), or, for a guarded type no equality may test, `⟨(match ·.<field> with | … | .<value> => true …),
+ * …⟩`, its value the one alternative answering `true`; its code the string it carries. */
 function leanOrderEntries(source: Source): OrderEntry[] | null {
   const table = leanDeclarations(source.tokens).find((declaration) => declaration.name === "orderClasses");
   if (table === undefined) return null;
@@ -592,16 +609,19 @@ function leanOrderEntries(source: Source): OrderEntry[] | null {
     const close = closeOf(tokens, i);
     const entry = tokens.slice(i, close);
     const dotted = entry.filter((token) => token.kind === TokenKind.Word && token.text.startsWith("."));
-    const code = entry.find((token) => token.kind === TokenKind.String);
-    entries.push({ field: dotted[0]?.text.slice(1) ?? "", value: dotted[1]?.text.slice(1) ?? "", code: code?.text ?? null,
+    const selected = entry.some((token) => token.text === "match")
+      ? entry.find((token, k) => token.text.startsWith(".") && entry[k + 1]?.text === "=>" && entry[k + 2]?.text === "true")
+      : dotted[1];
+    entries.push({ field: dotted[0]?.text.slice(1) ?? "", value: selected?.text.slice(1) ?? "", code: orderCode(entry),
       line: tokens[i]?.line ?? table.line });
     i = close - 1;
   }
   return entries;
 }
 
-/** The entries of the TypeScript `orderClasses`: each `selected.<field>[.tag] === <Enum>.<Member>`, the member read as the
- * enum's wire value. */
+/** The entries of the TypeScript `orderClasses`: each `selected.<field>[.tag] === <Enum>.<Member>`, or, for a guarded type
+ * no equality may test, a `switch (selected.<field>)` whose `case <Enum>.<Member>: return true` names it; the member read
+ * as the enum's wire value. */
 function typeScriptOrderEntries(source: Source, tree: KernelTree): OrderEntry[] | null {
   const tokens = source.tokens;
   const at = tokens.findIndex((token, i) => token.text === "orderClasses" && tokens[i - 1]?.text === "const");
@@ -617,9 +637,11 @@ function typeScriptOrderEntries(source: Source, tree: KernelTree): OrderEntry[] 
     const entry = list.slice(i, close);
     const read = entry.findIndex((token, k) => token.text === "selected" && entry[k + 1]?.text === ".");
     const compare = entry.findIndex((token) => token.text === "===");
-    const member = enums.get(entry[compare + 1]?.text ?? "")?.members.get(entry[compare + 3]?.text ?? "");
-    const code = entry.find((token) => token.kind === TokenKind.String);
-    entries.push({ field: entry[read + 2]?.text ?? "", value: member ?? "", code: code?.text ?? null, line: list[i]?.line ?? 0 });
+    const chosen = entry.findIndex((token, k) => token.text === "case" && entry[k + 4]?.text === ":" && entry[k + 5]?.text === "return" &&
+      entry[k + 6]?.text === "true");
+    const named = compare >= 0 ? compare + 1 : chosen >= 0 ? chosen + 1 : -1;
+    const member = named < 0 ? undefined : enums.get(entry[named]?.text ?? "")?.members.get(entry[named + 2]?.text ?? "");
+    entries.push({ field: entry[read + 2]?.text ?? "", value: member ?? "", code: orderCode(entry), line: list[i]?.line ?? 0 });
     i = close - 1;
   }
   return entries;
@@ -628,8 +650,9 @@ function typeScriptOrderEntries(source: Source, tree: KernelTree): OrderEntry[] 
 /**
  * The run-order table guard (DC28; guard 12's admission refusals): the Lean `orderClasses` classifies every non-default
  * value of every enumerated `ProfileOptions` field exactly once, names no field, value or default the option record does
- * not have, gives each order-dependent value the code `profile.<field>.<value>.orderInvariant`, and the TypeScript table
- * transcribes it entry by entry. So a new option value is classified by run-order dependence when it is added.
+ * not have, refuses each outside `everySchedule` beside `orderInvariant`, under `profile.<field>.<value>.orderInvariant`
+ * or the shared `unclaimed`, and the TypeScript table transcribes it entry by entry. So no new option value reaches the
+ * order checks, which read the standards options only.
  */
 export function orderClassFindings(tree: KernelTree): string[] {
   const record = optionRecord(tree);
@@ -652,18 +675,21 @@ export function orderClassFindings(tree: KernelTree): string[] {
     else if (field.default === entry.value) findings.push(finding(12, lean, entry.line, `orderClasses classifies ${key}, the standards reading`));
     if (seen.has(key)) findings.push(finding(12, lean, entry.line, `orderClasses classifies ${key} twice`));
     seen.add(key);
-    if (entry.code !== null && entry.code !== `profile.${key}.orderInvariant`) {
+    if (entry.code === null && !everySchedule.has(entry.field)) {
+      findings.push(finding(12, lean, entry.line, `orderClasses admits ${key} under orderInvariant, which no order check or argument covers`));
+    }
+    if (entry.code !== null && entry.code !== unclaimedCode && entry.code !== `profile.${key}.orderInvariant`) {
       findings.push(finding(12, lean, entry.line, `orderClasses refuses ${key} as ${entry.code}, not profile.${key}.orderInvariant`));
     }
   }
   for (const field of record) {
     for (const value of field.values) {
       if (value !== field.default && !seen.has(`${field.name}.${value}`)) {
-        findings.push(finding(12, lean, field.line, `ProfileOptions.${field.name} value ${value} is not classified by run-order dependence in orderClasses`));
+        findings.push(finding(12, { file: optionsFile }, field.line, `ProfileOptions.${field.name} value ${value} has no entry in orderClasses`));
       }
     }
   }
-  const render = (entry: OrderEntry): string => `${entry.field}.${entry.value} ${entry.code ?? "order-free"}`;
+  const render = (entry: OrderEntry): string => `${entry.field}.${entry.value} ${entry.code ?? "under every schedule"}`;
   const width = Math.max(leanEntries.length, typeScriptEntries.length);
   for (let i = 0; i < width; i += 1) {
     const [want, got] = [leanEntries[i], typeScriptEntries[i]];

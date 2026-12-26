@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_ForkInterruptingRead"
+  targetNamespace="urn:bpmn-lean:scenarios:delivery-targets:fork-interrupting-read">
+  <bpmn:message id="Message_Note" name="note" />
+  <bpmn:process id="Process_ForkInterruptingRead" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:sequenceFlow id="Flow_Start_Fork" sourceRef="Start" targetRef="Fork" />
+    <bpmn:parallelGateway id="Fork" />
+    <bpmn:sequenceFlow id="Flow_Fork_Host" sourceRef="Fork" targetRef="Host" />
+    <bpmn:sequenceFlow id="Flow_Fork_Other" sourceRef="Fork" targetRef="Other" />
+    <bpmn:userTask id="Host" name="Host" />
+    <bpmn:sequenceFlow id="Flow_Host_End" sourceRef="Host" targetRef="End" />
+    <bpmn:endEvent id="End" />
+    <bpmn:userTask id="Other" name="Other" />
+    <bpmn:sequenceFlow id="Flow_Other_OtherEnd" sourceRef="Other" targetRef="OtherEnd" />
+    <bpmn:endEvent id="OtherEnd" />
+    <bpmn:boundaryEvent id="Stop" attachedToRef="Host" cancelActivity="true">
+      <bpmn:messageEventDefinition id="Definition_Stop" messageRef="Message_Note" />
+    </bpmn:boundaryEvent>
+    <bpmn:sequenceFlow id="Flow_Stop_After" sourceRef="Stop" targetRef="After" />
+    <bpmn:userTask id="After" name="After">
+        <bpmn:extensionElements>
+          <camunda:inputOutput>
+            <camunda:outputParameter name="afterSawT">${execution.getVariable('t')}</camunda:outputParameter>
+          </camunda:inputOutput>
+        </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="Flow_After_AfterEnd" sourceRef="After" targetRef="AfterEnd" />
+    <bpmn:endEvent id="AfterEnd" />
+  </bpmn:process>
+</bpmn:definitions>

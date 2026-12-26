@@ -108,16 +108,18 @@ export type KernelProfileOptions = Readonly<{
   implicitCompensation: "refused" | "everySubProcess";
   errorExitCompensation: "drops" | "compensatesContained";
   multiInstanceCompensation: "perSubProcessInstance" | "perInstance";
+  cancelledInstanceCompensation: "notCompensable" | "compensable";
   transactionMethods: "compensateOnly" | "compatibilityAsCompensate";
   compensationReferenceScope: "visible" | "eventSubProcessParent";
   abnormalScopeEnd: "withoutOutflow" | "completesNormally";
+  interruptedScopeEnd: "terminated" | "completed";
   unhandledError: "failsInstance" | "endsThrowingPath";
   rootOutputsRerun: "none" | "rollsBack";
   errorCatchVariables: "refused" | "eventScope";
   callBindingTime: "programAssembly" | "invocation";
   timerZone: string | null;
   multiInstanceBinding: "dataAssociations" | "loopReferences";
-  effectResultValues: "outputSet" | "activityLocals";
+  localValues: "outputSet" | "activityLocals";
   outputContext: "submission" | "activityScope";
   multiInstanceCounters: "none" | "cibLocals";
   multiInstanceInputFailure: "hold" | "rollback";
@@ -129,6 +131,7 @@ export type KernelProfileOptions = Readonly<{
   inclusiveJoinReach: "withBoundaries" | "outgoingOnly";
   branchSchedule: "orderInvariant" | "declarationDepthFirst";
   conditionalRetrigger: "edge" | "eachWrite";
+  overtakenFiring: "refused" | "dropped";
   malformedTimer: "refused" | "rollsBackArming";
   messageNames: "description" | "addresses";
   scopeStart: "implicit" | "required";
@@ -142,7 +145,7 @@ export type KernelProfileOptions = Readonly<{
   handlerEscalation: "passesHandler" | "reentersHandler";
   taskDescription: "informational" | "published";
   soleConditionalOutflow: "refused" | "evaluated";
-  startOutflow: "required" | "endsPath";
+  eventOutflow: "required" | "endsPath";
   levelEnd: "required" | "implicit";
   linkCatchInflow: "refused" | "passesOn";
   gatewayFlows: "mergeOrSplit" | "passThrough";
@@ -151,6 +154,7 @@ export type KernelProfileOptions = Readonly<{
   startForm: "refused" | "initialMetadata";
   initiator: "refused" | "installsActor";
   structuredParameters: "refused" | "built";
+  taskOperations: "refused" | "taskService";
   defaultRetryCycle: string | null;
   defaultJobRetries: number;
   inertExtensions: { name: { namespace: string | null; localName: string }; form: "attribute" | "element"; readOn: string[] }[];
@@ -165,6 +169,8 @@ export type KernelBounds = Readonly<{
   textBytes: number;
   instanceIdentityBytes: number;
   scriptAnswers: number;
+  listenerAnswers: number;
+  scriptOperations: number;
   closureSteps: number;
   closureWork: number;
 }>;
@@ -176,7 +182,7 @@ export type KernelBounds = Readonly<{
  */
 const valueBounds: KernelBounds = {
   containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
-  scriptAnswers: 64, closureSteps: 100000, closureWork: 10000000,
+  scriptAnswers: 64, listenerAnswers: 64, scriptOperations: 64, closureSteps: 100000, closureWork: 10000000,
 };
 
 /** The BPMN 2.0.2 model namespace (`Semantic.xsd`'s target namespace). */
@@ -352,16 +358,18 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     implicitCompensation: selects("CIB-INT-0036") ? "everySubProcess" : "refused",
     errorExitCompensation: "drops",
     multiInstanceCompensation: "perSubProcessInstance",
+    cancelledInstanceCompensation: selects("CIB-INT-0048") ? "compensable" : "notCompensable",
     transactionMethods: selects("CIB-INT-0039") ? "compatibilityAsCompensate" : "compensateOnly",
     compensationReferenceScope: selects("CIB-EXT-0047") ? "eventSubProcessParent" : "visible",
     abnormalScopeEnd: selects("CIB-INT-0007") ? "completesNormally" : "withoutOutflow",
+    interruptedScopeEnd: selects("CIB-INT-0007") ? "completed" : "terminated",
     unhandledError: selects("CIB-INT-0013") ? "endsThrowingPath" : "failsInstance",
     rootOutputsRerun: selects("CIB-LIM-0006") ? "rollsBack" : "none",
     errorCatchVariables: selects("CIB-EXT-0028") ? "eventScope" : "refused",
     callBindingTime: "programAssembly",
     timerZone: null,
     multiInstanceBinding: selects("CIB-INT-0014") ? "loopReferences" : "dataAssociations",
-    effectResultValues: selects("CIB-EXT-0015") ? "activityLocals" : "outputSet",
+    localValues: selects("CIB-EXT-0015") ? "activityLocals" : "outputSet",
     outputContext: selects("CIB-EXT-0031") ? "activityScope" : "submission",
     multiInstanceCounters: selects("CIB-INT-0018") ? "cibLocals" : "none",
     multiInstanceInputFailure: selects("CIB-INT-0019") ? "rollback" : "hold",
@@ -373,6 +381,7 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     inclusiveJoinReach: selects("CIB-INT-0020") ? "outgoingOnly" : "withBoundaries",
     branchSchedule: selects("CIB-OP-0016") ? "declarationDepthFirst" : "orderInvariant",
     conditionalRetrigger: selects("CIB-EXT-0035") ? "eachWrite" : "edge",
+    overtakenFiring: selects("CIB-OP-0016") ? "refused" : "dropped",
     malformedTimer: selects("CIB-EXT-0036") ? "rollsBackArming" : "refused",
     messageNames: selects("CIB-LIM-0022") ? "addresses" : "description",
     scopeStart: selects("CIB-LIM-0024") ? "required" : "implicit",
@@ -390,9 +399,10 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     startForm: selects("CIB-EXT-0060") ? "initialMetadata" : "refused",
     initiator: selects("CIB-EXT-0062") ? "installsActor" : "refused",
     structuredParameters: selects("CIB-EXT-0063") ? "built" : "refused",
+    taskOperations: selects("CIB-EXT-0065") ? "taskService" : "refused",
     taskDescription: selects("CIB-EXT-0050") ? "published" : "informational",
     soleConditionalOutflow: selects("CIB-EXT-0053") ? "evaluated" : "refused",
-    startOutflow: selects("CIB-EXT-0054") ? "endsPath" : "required",
+    eventOutflow: selects("CIB-EXT-0054") ? "endsPath" : "required",
     levelEnd: selects("CIB-EXT-0055") ? "implicit" : "required",
     linkCatchInflow: selects("CIB-EXT-0056") ? "passesOn" : "refused",
     gatewayFlows: selects("CIB-EXT-0057") ? "passThrough" : "mergeOrSplit",

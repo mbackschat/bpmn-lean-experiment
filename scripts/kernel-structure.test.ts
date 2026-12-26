@@ -9,6 +9,7 @@ import {
   duplicateNameFindings,
   kernelManifestFindings,
   featureFileFindings,
+  importCycleFindings,
   Layer,
   layeringFindings,
   lawsFindings,
@@ -23,6 +24,27 @@ import {
 
 test("the Lean kernel follows the layer table", () => {
   assert.deepEqual(layeringFindings(leanModules(), (name) => name === "Kernel" || name.startsWith("Kernel.")), []);
+});
+
+test("the TypeScript kernel's imports are acyclic", () => {
+  assert.deepEqual(importCycleFindings(typeScriptModules()), []);
+});
+
+test("guard 4 fails an import cycle within a layer, a type-only one and a self-import included, and passes a chain", () => {
+  const module = (name: string, imports: string[]): Module => ({ name, layer: Layer.State, family: "state", file: `${name}.ts`, imports });
+  assert.deepEqual(importCycleFindings([
+    module("state", ["state/slots", "node:fs"]), module("state/slots", ["state/issue"]), module("state/issue", ["state"]),
+    module("state/key", ["state/key"]), module("state/tree", ["state/key"]), module("il/types", []),
+  ]), ["import cycle: state -> state/issue -> state/slots", "import cycle: state/key"]);
+  const root = mkdtempSync(path.join(tmpdir(), "import-cycle-"));
+  try {
+    mkdirSync(path.join(root, "packages", "kernel", "src", "state"), { recursive: true });
+    writeFileSync(path.join(root, "packages", "kernel", "src", "state.ts"), 'import { slot } from "./state/slots.js";\nexport const s = slot;\n');
+    writeFileSync(path.join(root, "packages", "kernel", "src", "state", "slots.ts"), 'import type { State } from "../state.js";\nexport const slot = 1;\n');
+    assert.deepEqual(importCycleFindings(typeScriptModules(root)), ["import cycle: state -> state/slots"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("the TypeScript kernel follows the layer table", () => {
@@ -48,16 +70,72 @@ test("every feature spans at most three files in each language", () => {
 
 test("the feature file limit rejects a fourth file of one feature, counts a sub-feature apart and fails on no features", () => {
   const module = (file: string, family: string): Module => ({ name: file, layer: Layer.Feature, family, file, imports: [] });
-  const work = ["Kernel/Feature/Work.lean", "Kernel/Feature/Work/Call.lean", "Kernel/Feature/Work/Submission.lean"];
+  const work = ["Kernel/Feature/Work.lean", "Kernel/Feature/Work/Call.lean", "Kernel/Feature/Work/UserTask.lean"];
   assert.deepEqual(featureFileFindings([...work.map((file) => module(file, "work")), module("Kernel/Feature/Decision.lean", "decision")]), []);
   assert.deepEqual(featureFileFindings([...work, "Kernel/Feature/Work/Effects.lean"].map((file) => module(file, "work"))), [
-    "feature work: 4 files, above three (Kernel/Feature/Work.lean, Kernel/Feature/Work/Call.lean, Kernel/Feature/Work/Effects.lean, Kernel/Feature/Work/Submission.lean)",
+    "feature work: 4 files, above three (Kernel/Feature/Work.lean, Kernel/Feature/Work/Call.lean, Kernel/Feature/Work/Effects.lean, Kernel/Feature/Work/UserTask.lean)",
   ]);
   assert.notDeepEqual(featureFileFindings([]), []);
 });
 
-test("no profile identifier appears in the kernel", () => {
+test("no profile identifier appears in the kernel, a boundary package, the differential tests, the CIB runner or the platform but under a cited mark", () => {
   assert.deepEqual(profileLiteralFindings(), []);
+});
+
+test("guard 7 reads a boundary package, the differential tests, a testkit and the CIB runner, never a comment or a JSON fixture", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "profile-literals-"));
+  const write = (file: string, text: string): void => {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(path.join(root, file), text);
+  };
+  try {
+    write("profiles/standard/profile.json", '{"id": "standard-1"}\n');
+    write("packages/engine-api/src/deploy.ts", 'export const profile = "standard-1";\n');
+    write("packages/differential/test/witness-run.ts", "// the standard-1 profile\nexport const p = `standard-1`;\n");
+    write("packages/differential/test/fixtures/case.scenario.json", '{"profile": "standard-1"}\n');
+    write("packages/temporal-host/testkit/fixture.ts", "export const p = 'standard-1';\n");
+    write("runners/cibseven/src/main/java/Profiles.java", 'final class Profiles {\n  // "standard-1"\n  static final String P = "standard-1";\n}\n');
+    assert.deepEqual(profileLiteralFindings(root).sort(), [
+      "packages/differential/test/witness-run.ts:2: profile identifier standard-1",
+      "packages/engine-api/src/deploy.ts:1: profile identifier standard-1",
+      "packages/temporal-host/testkit/fixture.ts:1: profile identifier standard-1",
+      "runners/cibseven/src/main/java/Profiles.java:3: profile identifier standard-1",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("guard 7 reads the platform and excuses a literal there only under a mark citing a PLAN stage still to land", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "profile-marks-"));
+  const write = (file: string, text: string): void => {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(path.join(root, file), text);
+  };
+  const reason = "selects the catalog by profile identity";
+  try {
+    write("profiles/standard/profile.json", '{"id": "standard-1"}\n');
+    write("docs/PLAN.md", [
+      "## Mechanism tracks, then rows", "", "| Stage | Content |", "|---|---|", "| K0 core | x |", "| P1 platform | x |", "",
+      "## Landed stages", "", "| Stage | Landed |", "|---|---|", "| K0 core shape | 2026-12-06 |", "",
+    ].join("\n"));
+    write("platform/modules/a/src/unmarked.ts", 'export const p = "standard-1";\n');
+    write("platform/modules/a/src/uncited.ts", `// guard-exception(7): ${reason}\nexport const p = "standard-1";\n`);
+    write("platform/modules/a/src/unknown.ts", `// guard-exception(7): PLAN P9: ${reason}\nexport const p = "standard-1";\n`);
+    write("platform/modules/a/src/landed.ts", `// guard-exception(7): PLAN K0: ${reason}\nexport const p = "standard-1";\n`);
+    write("platform/modules/a/src/cited.ts", `// guard-exception(7): PLAN P1: ${reason}\nexport const p = "standard-1";\n`);
+    write("platform/apps/web/src/form.tsx", `export const f = <label>\n  {/* guard-exception(7): PLAN P1: ${reason} */}\n  <input placeholder="standard-1" />\n</label>;\n`);
+    write("packages/kernel/src/feature/seed.ts", `// guard-exception(7): PLAN P1: ${reason}\nexport const p = "standard-1";\n`);
+    assert.deepEqual(profileLiteralFindings(root).sort(), [
+      "packages/kernel/src/feature/seed.ts:2: profile identifier standard-1, and the kernel takes no guard-exception(7) mark",
+      "platform/modules/a/src/landed.ts:2: profile identifier standard-1, and its guard-exception(7) mark cites PLAN row K0, which has landed",
+      'platform/modules/a/src/uncited.ts:2: profile identifier standard-1, and its guard-exception(7) mark is not "PLAN <row>: <reason>"',
+      "platform/modules/a/src/unknown.ts:2: profile identifier standard-1, and its guard-exception(7) mark cites PLAN row P9, which PLAN's stage table does not carry",
+      "platform/modules/a/src/unmarked.ts:1: profile identifier standard-1",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 // The scans must reject what they exist to reject, so each is checked against a minimal violating module set.
@@ -368,6 +446,43 @@ test("pairing rejects a Lean module without a TypeScript pair and the reverse", 
     assert.deepEqual(pairingFindings(root), [
       "Lean module without a TypeScript pair: step",
       "TypeScript module without a Lean pair: extra",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("guard 5 fails a private declaration in an executable module, outside a comment, a string, Laws, Proofs and the codec", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "private-declaration-"));
+  try {
+    for (const [file, text] of Object.entries({
+      "Kernel.lean": "module\npublic import Kernel.State\n",
+      "Kernel/State.lean": [
+        "module",
+        "-- private def quoted : Nat := 0",
+        "/-- A helper. -/",
+        "private def recordStart (x : Nat) : Nat := x",
+        "@[simp] private theorem start_eq : recordStart 1 = 1 := rfl",
+        'def label : String := "private def inString"',
+        "private noncomputable instance breadth : Inhabited Nat := ⟨0⟩",
+        "",
+      ].join("\n"),
+      "Kernel/Laws/State.lean": "module\nprivate theorem helper : True := trivial\n",
+      "Kernel/Proofs/Step.lean": "module\nprivate theorem helper : True := trivial\n",
+      "Kernel/IL/Codec.lean": "module\nprivate def decodeTag (x : Nat) : Nat := x\n",
+      "Kernel/IL/Codec/Value.lean": "module\nprivate def decodeValue (x : Nat) : Nat := x\n",
+      "Kernel/IL/CodecShape.lean": "module\nprivate def shape (x : Nat) : Nat := x\n",
+      "packages/kernel/src/state.ts": "export const state = 1;\n",
+      "packages/bpmn-source/src/index.ts": "export const source = 1;\n",
+    })) {
+      mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      writeFileSync(path.join(root, file), text);
+    }
+    assert.deepEqual(shapeFindings(root).filter((finding) => / private /u.test(finding)), [
+      "Kernel/IL/CodecShape.lean:2: private def in an executable module (shape)",
+      "Kernel/State.lean:4: private def in an executable module (recordStart)",
+      "Kernel/State.lean:5: private theorem in an executable module (start_eq)",
+      "Kernel/State.lean:7: private instance in an executable module (breadth)",
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });

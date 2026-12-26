@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_MiBeforeEffectHostBeside"
+  targetNamespace="urn:bpmn-lean:scenarios:multi-instance-before-jobs:effect-host-beside">
+  <bpmn:process id="Process_MiBeforeEffectHostBeside" name="A parallel Multi-Instance Service Task and a parallel Multi-Instance User Task, each loop marked asyncBefore, on the two branches of a Parallel Gateway" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Start" />
+    <bpmn:sequenceFlow id="Flow_Start_Fork" sourceRef="StartEvent_Start" targetRef="Gateway_Fork" />
+    <bpmn:parallelGateway id="Gateway_Fork" />
+    <bpmn:sequenceFlow id="Flow_Fork_Notify" sourceRef="Gateway_Fork" targetRef="ServiceTask_Notify" />
+    <bpmn:sequenceFlow id="Flow_Fork_Review" sourceRef="Gateway_Fork" targetRef="UserTask_Review" />
+    <bpmn:serviceTask
+      id="ServiceTask_Notify"
+      name="Notify recipient"
+      implementation="urn:bpmn-lean:effect:probe-v1"
+      camunda:delegateExpression="${bpmnLeanEffectHandler}">
+      <bpmn:multiInstanceLoopCharacteristics camunda:asyncBefore="true" isSequential="false">
+        <bpmn:loopCardinality>${count}</bpmn:loopCardinality>
+      </bpmn:multiInstanceLoopCharacteristics>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="UserTask_Review" name="Review item">
+      <bpmn:multiInstanceLoopCharacteristics camunda:asyncBefore="true" isSequential="false">
+        <bpmn:loopCardinality>${count}</bpmn:loopCardinality>
+      </bpmn:multiInstanceLoopCharacteristics>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="Flow_Notify_Join" sourceRef="ServiceTask_Notify" targetRef="Gateway_Join" />
+    <bpmn:sequenceFlow id="Flow_Review_Join" sourceRef="UserTask_Review" targetRef="Gateway_Join" />
+    <bpmn:parallelGateway id="Gateway_Join" />
+    <bpmn:sequenceFlow id="Flow_Join_Publish" sourceRef="Gateway_Join" targetRef="UserTask_Publish" />
+    <bpmn:userTask id="UserTask_Publish" name="Publish outcome" />
+    <bpmn:sequenceFlow id="Flow_Publish_End" sourceRef="UserTask_Publish" targetRef="EndEvent_Done" />
+    <bpmn:endEvent id="EndEvent_Done" />
+  </bpmn:process>
+</bpmn:definitions>

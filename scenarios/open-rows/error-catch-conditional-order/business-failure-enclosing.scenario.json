@@ -1,0 +1,70 @@
+{
+  "kind": "scenario",
+  "id": "error-catch-conditional-order-business-failure-enclosing",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "error-catch-conditional-order-business-failure-enclosing",
+    "relativePath": "scenarios/open-rows/error-catch-conditional-order/business-failure-enclosing.bpmn",
+    "sha256": "08e53c75aafc94846f32f74f3c8979adaf070b3e65c2dd4b597f361a7d60e889",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "err",
+          "value": {
+            "kind": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "flag",
+          "value": {
+            "kind": "boolean",
+            "value": false
+          }
+        }
+      ]
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "s02-fail-work",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "W",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "businessFailure",
+        "code": "E1",
+        "outputs": [
+          {
+            "name": "flag",
+            "value": {
+              "kind": "boolean",
+              "value": true
+            }
+          }
+        ],
+        "message": "e"
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.5",
+      "BPMN 2.0.2 §13.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/helper/BpmnExceptionHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/BoundaryConditionalEventActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationActivityStart.java"
+    ]
+  }
+}

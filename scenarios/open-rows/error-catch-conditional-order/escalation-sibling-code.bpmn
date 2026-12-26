@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_escalation_sibling_code" targetNamespace="urn:bpmn-lean:scenario:error-catch-conditional-order:escalation-sibling-code">
+  <error id="Err_C" name="C" errorCode="C" />
+  <escalation id="Esc_C" name="C" escalationCode="C" />
+  <process id="Process_escalation_sibling_code" isExecutable="true">
+    <startEvent id="S" />
+    <subProcess id="T">
+      <startEvent id="TS" />
+      <endEvent id="ERR"><escalationEventDefinition id="ERR_Def" escalationRef="Esc_C" /></endEvent>
+      <sequenceFlow id="ts" sourceRef="TS" targetRef="ERR" />
+      <subProcess id="X" triggeredByEvent="true">
+        <startEvent id="XS" isInterrupting="true"><escalationEventDefinition id="XS_Def" escalationRef="Esc_C" camunda:escalationCodeVariable="tag" /></startEvent>
+        <userTask id="Handle" />
+        <endEvent id="XE" />
+        <sequenceFlow id="x1" sourceRef="XS" targetRef="Handle" />
+        <sequenceFlow id="x2" sourceRef="Handle" targetRef="XE" />
+      </subProcess>
+      <subProcess id="R" triggeredByEvent="true">
+        <startEvent id="RS" isInterrupting="false"><conditionalEventDefinition id="RS_Ced" camunda:variableName="tag"><condition xsi:type="tFormalExpression">${tag}</condition></conditionalEventDefinition></startEvent>
+        <endEvent id="RE" />
+        <sequenceFlow id="rs" sourceRef="RS" targetRef="RE" />
+      </subProcess>
+    </subProcess>
+    <endEvent id="E" />
+    <sequenceFlow id="f1" sourceRef="S" targetRef="T" />
+    <sequenceFlow id="f2" sourceRef="T" targetRef="E" />
+  </process>
+</definitions>

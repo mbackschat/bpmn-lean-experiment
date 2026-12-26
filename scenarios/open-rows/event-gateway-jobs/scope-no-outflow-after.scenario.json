@@ -1,0 +1,67 @@
+{
+  "kind": "scenario",
+  "id": "event-gateway-jobs-scope-no-outflow-after",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "scope-no-outflow-after",
+    "relativePath": "scenarios/open-rows/event-gateway-jobs/scope-no-outflow-after.bpmn",
+    "sha256": "1ed98ec0bcf9049898736866e21beef1ffb24c509df5a16fd7b70b9c96d9d23c",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "I_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-Work-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Work",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-Undo-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Undo",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-Throw-job-1",
+      "occurrence": {
+        "processInstanceId": "I_1",
+        "elementId": "Throw",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.2",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncAfterMessageJobDeclaration.java"
+    ]
+  }
+}

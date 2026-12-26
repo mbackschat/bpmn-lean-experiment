@@ -1,10 +1,10 @@
 /**
  * The checked-cache build's observations: one frame per running input, holding the state last observed so each
- * micro-step is checked against the one before it, each quiescent point's offer read off the offer queue against
- * `reoffer`'s, and the violations found, which `takeReport` hands over.
+ * micro-step is checked against the one before it, each quiescent point's round read off the offer queue against
+ * `readyJoins`', and the violations found, which `takeReport` hands over.
  */
 import type { Result, State } from "../../kernel/src/state.ts";
-import type { Reoffered } from "../../kernel/src/step/offer.ts";
+import type { SlotKey } from "../../kernel/src/step/offer.ts";
 import { checkStep, checkWhole, type Violation } from "./checked-cache-check.ts";
 
 /** What the build observed since the last `takeReport`. */
@@ -42,26 +42,23 @@ export function microStep(state: State): void {
 /** JSON text of a value whose keys may hold big integers (issue ordinals). */
 const text = (value: unknown): string => JSON.stringify(value, (_, item: unknown) => typeof item === "bigint" ? `${item}n` : item);
 
-/** What an offer read names: its failure, nothing, or the join it fires, the scope occurrence, occurrence and unit. */
-function offerText(read: Result<Reoffered | null>): string {
-  if (!read.ok) return `failed ${text(read.failure)}`;
-  if (read.value === null) return "none";
-  const { gateway, scope, occurrence, unit } = read.value;
-  return text({ gateway, scope, occurrence, unit });
+/** What a round read names: its failure, or the join slots it fires, in order. */
+function roundText(read: Result<readonly SlotKey[]>): string {
+  return read.ok ? text(read.value) : `failed ${text(read.failure)}`;
 }
 
 /**
- * Lean's `Laws.Step.reofferIndexed_eq` at a quiescent point: the offer read off the offer queue (`read`) is the one
- * `reoffer` finds (`expected`), failing closed: a read that differs, or an `expected` that throws, is a violation.
+ * Lean's `Laws.Step.readyIndexed_eq` at a quiescent point: the round read off the offer queue (`read`) is the one
+ * `readyJoins` finds (`expected`), failing closed: a read that differs, or an `expected` that throws, is a violation.
  */
-export function quiescent(read: Result<Reoffered | null>, expected: () => Result<Reoffered | null>): void {
+export function quiescent(read: Result<readonly SlotKey[]>, expected: () => Result<readonly SlotKey[]>): void {
   book.offers += 1;
   let want: string;
   try {
-    want = offerText(expected());
+    want = roundText(expected());
   } catch (error) {
     want = `threw ${String(error)}`;
   }
-  const got = offerText(read);
-  if (got !== want) book.violations.push({ row: "Kernel.Step.reofferIndexed", at: "quiescent", detail: [got, want] });
+  const got = roundText(read);
+  if (got !== want) book.violations.push({ row: "Kernel.Step.readyIndexed", at: "quiescent", detail: [got, want] });
 }

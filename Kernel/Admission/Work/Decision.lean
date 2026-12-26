@@ -146,8 +146,11 @@ def decision (bounds : Bounds) (entry : Decision) : Option String :=
     | .table table =>
       hitPolicy table <|> table.inputs.findSome? input <|> declaredOutputs table.outputs <|> table.rules.findSome? (rule bounds table)
 
+/-- A resource's tenant is refused as a process definition's is (`AdmissionRegistry.definitionBinding`): the population
+has one tenant, and a Business Rule Task selects within its caller's (`CallerRef`, CIB-LIM-0033, R-N2). -/
 def resource (bounds : Bounds) (entry : DecisionResource) : Option String :=
-  if entry.«namespace» != dmn13 then some "decision.namespace"
+  if entry.tenant.isSome then some "process.definition.binding"
+  else if entry.«namespace» != dmn13 then some "decision.namespace"
   else if entry.expressionLanguage.any (· != feel13) then some "decision.expressionLanguage"
   else entry.decisions.findSome? (decision bounds)
 
@@ -162,13 +165,13 @@ Task's rule engine open; inputs and outputs only as `camunda:inputOutput` parame
 Association on a decision task and the decision semantics give a DataOutput no source; a literal `decisionRef` the
 program carries, the latest binding, no tenant, and a result variable CIB does not write onto the task's transient
 `decisionResult` local (`DecisionEvaluationUtil.java:79-87`). -/
-def task (program : Program) (work : RuleWork) (envelope : Envelope) : Option String :=
+def task (program : Program) (header : Header) (work : RuleWork) (envelope : Envelope) : Option String :=
   if program.options.businessRuleTask == .refused then some "work.rule"
   else if (envelope.inputs ++ envelope.outputs).any (·.dialect == .dataAssociation) then some "work.rule.dataAssociation"
   else
   match work.decision with
   | .expression _ => some "work.rule.decisionExpression"
-  | .literal key =>
+  | .literal _ =>
     let binding : Option String :=
       match work.binding with
       | .latest => none
@@ -178,7 +181,7 @@ def task (program : Program) (work : RuleWork) (envelope : Envelope) : Option St
     binding <|>
       (if work.tenant.isSome then some "work.rule.tenant"
        else if work.resultVariable == some "decisionResult" then some "work.rule.resultVariable"
-       else if (program.decision? key).isNone then some "work.rule.decisionMissing"
+       else if (program.decisionFor? (program.caller header) work).isNone then some "work.rule.decisionMissing"
        else none)
 
 end Kernel.Admission.Work.Decision

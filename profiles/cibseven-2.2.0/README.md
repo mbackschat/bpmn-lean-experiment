@@ -11,10 +11,12 @@ The [profile artifact](profile.json) is the CIB Seven 2.2.0 compatibility profil
 | `technicalFailure` | `incident` | `CIB-EXT-0013`, `CIB-OP-0008`, `CIB-CFG-0008` |
 | `incidentProcessCancellation` | `true` | `CIB-OP-0009` |
 | `abnormalScopeEnd` | `completesNormally` | `CIB-INT-0007` |
+| `interruptedScopeEnd` | `completed` | `CIB-INT-0007` |
 | `unhandledError` | `endsThrowingPath` | `CIB-INT-0013` |
 | `rootOutputsRerun` | `rollsBack` | `CIB-LIM-0006` |
 | `compensationHandlerFailure` | `propagatesFromHandler` | `CIB-INT-0038` |
 | `implicitCompensation` | `everySubProcess` | `CIB-INT-0036` |
+| `cancelledInstanceCompensation` | `compensable` | `CIB-INT-0048` |
 | `errorCatchVariables` | `eventScope` | `CIB-EXT-0028` |
 | `multiInstanceBinding` | `loopReferences` | `CIB-INT-0014` |
 | `multiInstanceFinalBody` | `modeSpecific` | `CIB-INT-0009` |
@@ -23,7 +25,7 @@ The [profile artifact](profile.json) is the CIB Seven 2.2.0 compatibility profil
 | `multiInstanceInputFailure` | `rollback` | `CIB-INT-0019` |
 | `multiInstanceCount` | `javaInt` | `CIB-EXT-0033` |
 | `multiInstanceCollection` | `sequentialReread` | `CIB-INT-0043`, `CIB-LIM-0054` |
-| `effectResultValues` | `activityLocals` | `CIB-EXT-0015` |
+| `localValues` | `activityLocals` | `CIB-EXT-0015` |
 | `outputContext` | `activityScope` | `CIB-EXT-0031` |
 | `conditionOrder` | `beforeOutputs` | `CIB-INT-0011` |
 | `evaluator` | `juel` | `CIB-CFG-0011`, `CIB-EXT-0030` |
@@ -51,10 +53,11 @@ The [profile artifact](profile.json) is the CIB Seven 2.2.0 compatibility profil
 | `implementationKeys` | `opaque` | `CIB-EXT-0061` |
 | `initiator` | `installsActor` | `CIB-EXT-0062` |
 | `structuredParameters` | `built` | `CIB-EXT-0063` |
+| `taskOperations` | `taskService` | `CIB-INT-0099`, `CIB-EXT-0065` |
 | `taskDescription` | `published` | `CIB-EXT-0050` |
 | `deploymentErrors` | `cibDeployment` | `CIB-LIM-0075` |
 | `soleConditionalOutflow` | `evaluated` | `CIB-EXT-0053` |
-| `startOutflow` | `endsPath` | `CIB-EXT-0054` |
+| `eventOutflow` | `endsPath` | `CIB-EXT-0054` |
 | `levelEnd` | `implicit` | `CIB-EXT-0055` |
 | `linkCatchInflow` | `passesOn` | `CIB-EXT-0056` |
 | `gatewayFlows` | `passThrough` | `CIB-EXT-0057` |
@@ -64,7 +67,7 @@ Every other option keeps the standards reading, including `scopeChainSubmissionB
 
 Five CIB behaviours inside this profile's admitted surface are knowingly not imitated, so a run there differs from CIB's:
 
-- **Unconsumed results of a task CIB makes no scope** (`CIB-EXT-0015`, owner `PC-DATA-06`). `effectResultValues = activityLocals` applies to the tasks CIB makes a scope, Multi-Instance instances and tasks with output parameters, where CIB discards the value. On a task without either, an effect result value no output mapping consumes is rejected as `undeclared-output`, while CIB keeps it as a Process variable (`BpmnParse.java:4797-4814`).
+- **A local result beside another path** (`CIB-LIM-0099`, owner `PC-DATA-06`). `localValues = activityLocals` keeps an effect result value no output mapping consumes where CIB does: in an Activity's own frame, which ends with it, or, for a task CIB makes no scope, in the enclosing scope. While another path is live in that scope, CIB keeps the value on the path's own execution, and the kernel refuses the result (`local-variable-beside-path`).
 
 - **Java exception-class codes** (`CIB-EXT-0029`, unselected). CIB lets an Error code name a Java exception class that a technical failure then matches; the kernel catches only business failures by code, so such a technical failure becomes an incident instead of taking the boundary.
 - **A parked Inclusive join without a new arrival** (`CIB-DEV-0002`, candidate deviation). CIB re-examines a waiting join only when another execution arrives, so the instance stalls when the last blocking path ends elsewhere; the kernel fires the join as soon as BPMN 2.0.2 Table 13.3's condition holds, under every profile.

@@ -6,10 +6,10 @@
  * only with the Error catch variables (PC-ESCALATION-01, CIB-EXT-0028).
  */
 import {
-  activity, append, boundary, callWork, definitionRef, end, endAfter, escalationTrigger, eventSubProcess, withEventSubProcessStart, flow, receiveWork, refusalTests, scope,
+  activity, append, beginning, boundary, callWork, continued, definitionRef, end, endAfter, escalationTrigger, eventSubProcess, withEventSubProcessStart, flow, receiveWork, refusalTests, scope,
   serviceWork, start, task, text, userWork, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
-import type { Json } from "./admission-refusal-support.ts";
+import type { Json, Row } from "./admission-refusal-support.ts";
 
 const exact = (code: string) => escalationTrigger({ code });
 const catchAll = escalationTrigger();
@@ -29,7 +29,7 @@ const escalationOnScope = (kind: Json | string) => (program: Json): Json =>
 /** `T` becomes a Call Activity of the carried process `Q`, `QS → QE`, with one interrupting Escalation boundary `B`. */
 const escalationOnCall = (program: Json): Json => ({
   ...withFlows(append(escalationOn(callWork({ calledElement: text("Q") }))(program), start("QS"), end("QE")), flow("q1", "QS", "QE")),
-  processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+  processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
 });
 
 /**
@@ -37,7 +37,7 @@ const escalationOnCall = (program: Json): Json => ({
  * `SSEnd`, under the profile whose abnormal scope end completes normally.
  */
 const nested = (trigger: Json) => (program: Json): Json =>
-  endAfter(append(task(scope("T", eventSubProcess(trigger, true), { children: ["SS"] }))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
+  endAfter(append(task(scope("T", eventSubProcess(trigger, true), { children: ["SS"] }))(withOptions(program, { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })),
     start("SS", trigger, [], "T")), "SS");
 
 const coded = escalationTrigger({ code: "OVERRUN", codeVariable: "code" });
@@ -50,17 +50,17 @@ const catchVariables = (placement: (program: Json) => Json) => (program: Json): 
  * profile that completes normally is selected.
  */
 const handlers = (first: [Json, boolean], second: [Json, boolean], parent: string | null = null) => (program: Json): Json => {
-  const profiled = withOptions(program, { abnormalScopeEnd: "completesNormally" });
+  const profiled = withOptions(program, { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" });
   const [h1, h2] = [scope("H1", eventSubProcess(...first), {}, {}, parent), scope("H2", eventSubProcess(...second), {}, {}, parent)];
   return withEventSubProcessStart(parent === null ? append(task(h1)(profiled), h2)
-    : append(task(scope("T", "embedded"))(profiled), h1, h2), "H1", "H2");
+    : append(beginning(task(scope("T", "embedded")))(profiled), h1, h2), "H1", "H2");
 };
 
 /** `shape` under CIB's deployment errors, which refuse the forms CIB refuses deploying (CIB-LIM-0080). */
 const underCib = (shape: (program: Json) => Json) => (program: Json): Json =>
   shape(withOptions(program, { deploymentErrors: "cibDeployment" }));
 
-refusalTests("escalation declarations", [
+const rows: Row[] = [
   // Pinned CIB admits an Escalation boundary only on a Sub-Process, a Transaction, a Call Activity or a User Task
   // (`BpmnParse.java:3335-3342`); BPMN 2.0.2 §10.5.4 attaches one to any Activity, so the standards reading admits it.
   {
@@ -146,4 +146,6 @@ refusalTests("escalation declarations", [
     mutate: nested(coded),
     control: catchVariables(nested(coded)),
   },
-]);
+];
+
+refusalTests("escalation declarations", rows.map(continued));

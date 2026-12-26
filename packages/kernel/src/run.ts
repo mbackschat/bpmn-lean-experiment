@@ -10,7 +10,8 @@
  * A state observation's open waits are `hostView`'s, in the schema's canonical order: process instance, element,
  * activation, then detail kind, so the order an implementation opens them in is never published.
  *
- * `runHostView` returns `{result, hostRequirements, definitionCapabilities, hostViews}`, one host view per committed
+ * `runHostView` returns `{result, hostRequirements, definitionCapabilities, hostViews}`, one host view, with the input's
+ * variable writes beside it (`runViewJson`), per committed
  * input. `runPopulation` returns the engine-population result for a population scenario
  * (`contracts/schemas/engine-population-scenario.schema.json`), one deployment source per deployment in deploy order
  * (`run/population.ts`) and one digest per step. Its entry lives here because this is the one module that may import
@@ -45,29 +46,39 @@ import {
   type IncidentSubject,
   IncidentSubjectTag,
   type JobDetail,
-  JobPhaseTag,
+  jobPhaseView,
   openIncident,
+  type Binding,
   type Input,
   type InstanceFailure,
+  type Issuer,
+  type MessageChannel,
   type OccurrenceKey,
   type BroadcastIntent,
   type OccurrenceRef,
   type Outcome,
   type Result,
   committed,
+  type SignalAddress,
+  type StartInput,
   type State,
   type Transition,
   type UserTaskDetail,
-  type WaitView, instanceFacts, instanceText, nameRef, roleRank, spelledRole,
+  type DecisionEvaluation, type DecisionFact, type ScopeName, ScopeNameTag, type WriteFact, type WriteSource, WriteSourceTag,
+  type WaitView, instanceFacts, instanceStatusName, instanceText, nameRef, roleRank, spelledRole,
 } from "./state.js";
 import { step, stepUnder } from "./step.js";
 import { defaultSchedule, type Schedule } from "./step/order.js";
 export { type Schedule, ScheduleTag } from "./step/order.js";
-import { publishedScopes, scopeRoleName, statusName, variables, type PublishedScope } from "./publish.js";
+export { ShapeTag, elementShape, type Shape } from "./il/codec.js";
+import { publishedScopes, scopeRoleName, variables, type PublishedScope } from "./publish.js";
 import {
   definitionCapabilities,
   hostRequirements,
   hostView,
+  publishedDecisions,
+  publishedOpened,
+  publishedWrites,
   refusesSignalVariables,
   rootStarts,
   type Capabilities,
@@ -82,18 +93,24 @@ import { ResolvedTag, cron, periodMs, type Resolved } from "./il/timer.js";
 import { runStimuli as runInstances } from "./population.js";
 import { onTimeRefusal, timerOccurrences } from "./population/timers.js";
 import { compactRegistryWith, deploymentSummary, emptyCompactRegistry, registerSummary, type CompactRegistry } from "./population/deploy.js";
-import { signalStartReceivers } from "./population/signals.js";
+import { conditionalStartVerdict, type ConditionalStartVerdict } from "./population/conditions.js";
+import type { Publication, Receiver } from "./population/contract.js";
+import { messageReceivers } from "./population/messages.js";
+import { reachOccurrence, signalStartReceivers, type OccurrenceReach } from "./population/signals.js";
 import { EvaluationTag } from "./hooks.js";
 import { hooks } from "./registry.js";
-import { admit, admitAll, admitLocated, checkSequence, publishedNames, publishedReferences, type AdmissionRefusal } from "./admission-registry.js";
+import {
+  admit, admitAll, admitLocated, checkSequence, closureCost, footprint, heldReads, publishedNames, publishedReferences, type AdmissionRefusal, type NameSet,
+} from "./admission-registry.js";
 import { arrayField, field, nullable, referenceJson, requiredString, stimulusOf } from "./run/wire.js";
 import {
   definitionRefFromJson, deploymentSourceFromJson, failureText, harnessRecorded, populationResultJson, receiverJson, stimuliOfPopulation,
   type Declared, type DeploymentSource,
 } from "./run/population.js";
 import {
-  conditionalVerdictAnswer, fanOutScript, instanceIdAnswer, linearizedAnswer, messageReceiversAnswer, boolFlag, nullableAt,
+  conditionalVerdictAnswer, fanOutScript, instanceIdAnswer, linearizedAnswer, listenerKeysAnswer, messageReceiversAnswer, boolFlag, nullableAt,
   projectedPart, reachAnswers, signalAddressJson, signalReceiversAnswer, startCandidatesAnswer, timerChecks,
+  transientHooks, transientWritesAnswer,
 } from "./run/fixture.js";
 
 const jsonString = (value: string): JsonValue => value;
@@ -135,6 +152,10 @@ function userTaskFields(task: UserTaskDetail): Record<string, JsonValue> {
     // A Java `int` may be negative, which no wire number is (`contracts/README.md`, exact scalar boundary).
     priority: nullable(task.priority, (priority) => jsonString(String(priority))),
     inputs: bindingsToJson(task.inputs),
+    // Published only when an update set them, so a task no host changed keeps its published shape.
+    ...(task.owner === null ? {} : { owner: task.owner }),
+    ...(task.delegation === null ? {} : { delegationState: task.delegation }),
+    ...(task.locals.length === 0 ? {} : { locals: bindingsToJson(task.locals) }),
   };
 }
 
@@ -143,11 +164,12 @@ function userTaskFields(task: UserTaskDetail): Record<string, JsonValue> {
  * CIB's job definition, handler configuration and due date expose them; its retries and failures are not observed (AD8).
  * A `before` job publishes no flow: CIB stores the arrival transition only on the `asyncBefore` job of an element also
  * marked `asyncAfter` (`MessageJobDeclaration.java:74-81` keys on `isAsyncAfter`), which the CIB runner does not read.
+ * A `finish` job publishes none either: CIB's `activity-end` job stores no transition, as its completion cleared it
+ * (`PvmAtomicOperationActivityInstanceEnd.java:60`).
  */
 function jobFields(job: JobDetail): Record<string, JsonValue> {
-  return job.phase.tag === JobPhaseTag.Before
-    ? { phase: "before", flow: null, dueMs: job.dueMs }
-    : { phase: "after", flow: job.phase.flow, dueMs: job.dueMs };
+  const { side, flow } = jobPhaseView(job.phase);
+  return { phase: side, flow, dueMs: job.dueMs };
 }
 
 /** A Timer wait's due time and, for a cycle, its recurrence. */
@@ -220,9 +242,15 @@ interface PublishedWait {
   readonly json: JsonValue;
 }
 
-function renderWait(wait: OpenWait): PublishedWait {
+/** A wait's detail kind and its rendered detail. */
+function detailJson(view: WaitView): readonly [string, JsonValue] {
   // Every view sets exactly one detail field, so the empty fallback never renders.
-  const [kind, fields] = detail(wait.view) ?? ["", {}];
+  const [kind, fields] = detail(view) ?? ["", {}];
+  return [kind, { kind, ...fields }];
+}
+
+function renderWait(wait: OpenWait): PublishedWait {
+  const [kind, shown] = detailJson(wait.view);
   return {
     id: wait.id,
     kind,
@@ -230,7 +258,7 @@ function renderWait(wait: OpenWait): PublishedWait {
       id: referenceJson(wait.id),
       definition: nullable(wait.definition, definitionRefJson),
       input: nullable(wait.view.input, jsonString),
-      detail: { kind, ...fields },
+      detail: shown,
     },
   };
 }
@@ -295,7 +323,7 @@ function observationOf(program: Program, state: State, view: View): Result<JsonV
   return committed({
     kind: "state",
     instanceId: state.instanceId,
-    status: statusName(view.status),
+    status: instanceStatusName(view.status),
     logicalTimeMs: state.logicalTimeMs,
     variables: bindingsToJson(variables(state)),
     scopes: scopes.value.map(scopeJson),
@@ -335,8 +363,66 @@ export function runStepScheduled(program: Program, state: State | null, input: I
   return refusal === null ? stepUnder(hooks, program, state, input, choice) : { ok: false, failure: { tag: FailureTag.Rejected, code: refusal } };
 }
 
+/**
+ * `messageReceivers` under the registered hooks: a host scans an instance for a publication's receivers through the run
+ * layer, which alone supplies the hooks record.
+ */
+export function runMessageReceivers(
+  program: Program,
+  state: State,
+  publication: Publication,
+): Result<readonly (readonly [OccurrenceRef, MessageChannel])[]> {
+  return messageReceivers(hooks, program, state, publication);
+}
+
+/** `reachOccurrence` under the registered hooks: a host reaches one broadcast receiver through the run layer. */
+export function runReachOccurrence(
+  program: Program,
+  state: State,
+  address: SignalAddress,
+  variables: readonly Binding[],
+  issuer: Issuer | null,
+  target: OccurrenceRef,
+  atMs: number,
+): OccurrenceReach {
+  return reachOccurrence(hooks, program, state, address, variables, issuer, target, atMs);
+}
+
+/** `signalStartReceivers` under the registered hooks: the root Signal starts a broadcast fires, for a host's fan-out. */
+export function runSignalStartReceivers(
+  deploymentId: number,
+  program: Program,
+  address: SignalAddress,
+  variables: readonly Binding[],
+): readonly Receiver[] {
+  return signalStartReceivers(hooks, deploymentId, program, address, variables);
+}
+
+/**
+ * `conditionalStartVerdict` under the registered hooks: a host decides a Conditional root start before starting the
+ * instance with the same input.
+ */
+export function runConditionalStartVerdict(program: Program, input: StartInput): ConditionalStartVerdict {
+  return conditionalStartVerdict(hooks, program, input);
+}
+
 /** A scenario stimulus: its command identifier, its input and the Timer firing it states. */
 type RunStimulus = readonly [string, Input, TimerFiring | null];
+
+/**
+ * A committed input as a run shows it: what a host reads (`View`), and the input's variable writes, opened items and
+ * decisions, which it does not (`publishedWrites`, `publishedOpened`, `publishedDecisions`).
+ */
+type RunView = Readonly<{
+  view: View; writes: readonly WriteFact[]; opened: readonly (readonly [OccurrenceKey, WaitView])[]; decisions: readonly DecisionFact[];
+}>;
+
+/** What a run shows of the committed `state`, whose host view is `view`. */
+export function runViewOf(program: Program, state: State, view: View): RunView {
+  return {
+    view, writes: publishedWrites(program, state), opened: publishedOpened(program, state), decisions: publishedDecisions(program, state),
+  };
+}
 
 /**
  * `runStep`, then the committed state's observation and host view, whose failure (`observationOf`) fails the input as the
@@ -344,12 +430,13 @@ type RunStimulus = readonly [string, Input, TimerFiring | null];
  */
 function observedStep(
   program: Program, state: State | null, input: Input, firing: TimerFiring | null, choice: Schedule,
-): Result<readonly [State, JsonValue, View]> {
+): Result<readonly [State, JsonValue, RunView]> {
   const stepped = runStepScheduled(program, state, input, firing, choice);
   if (!stepped.ok) return stepped;
   const view = hostView(program, stepped.value);
   const observed = observationOf(program, stepped.value, view);
-  return observed.ok ? committed([stepped.value, observed.value, view] as const) : observed;
+  if (!observed.ok) return observed;
+  return committed([stepped.value, observed.value, runViewOf(program, stepped.value, view)] as const);
 }
 
 /**
@@ -359,9 +446,9 @@ function observedStep(
  */
 function execute(
   program: Program, stimuli: readonly RunStimulus[], choice: Schedule,
-): readonly [JsonValue[], string, readonly View[]] {
+): readonly [JsonValue[], string, readonly RunView[]] {
   const trace: JsonValue[] = [];
-  const views: View[] = [];
+  const views: RunView[] = [];
   let state: State | null = null;
   let shown: JsonValue[] = [];
   for (const [index, [commandId, input, firing]] of stimuli.entries()) {
@@ -398,7 +485,7 @@ export function unsupportedDeploymentResult(code: string): JsonValue {
 /** The result and every committed input's host view, none when admission refuses the program. */
 function resultAndViews(
   program: Program, stimuli: readonly RunStimulus[], choice: Schedule = defaultSchedule,
-): readonly [JsonValue, readonly View[]] {
+): readonly [JsonValue, readonly RunView[]] {
   const code = admit(program);
   if (code !== null) return [unsupportedDeploymentResult(code), []];
   const [trace, outcome, views] = execute(program, stimuli, choice);
@@ -456,6 +543,47 @@ function causeJson(cause: Cause): JsonValue {
   return assertNever(cause);
 }
 
+/** Lean's `scopeNameJson`: a variable scope by its published identities. */
+function scopeNameJson(scope: ScopeName): JsonValue {
+  switch (scope.tag) {
+    case ScopeNameTag.Instance:
+      return { kind: "instance", processInstanceId: instanceText(scope.name) };
+    case ScopeNameTag.Occurrence:
+      return { kind: "occurrence", occurrence: keyJson(scope.key) };
+    case ScopeNameTag.Item:
+      return { kind: "item", body: keyJson(scope.body), index: scope.index };
+    case ScopeNameTag.Context:
+      return { kind: "context", subject: keyJson(scope.subject) };
+  }
+  return assertNever(scope);
+}
+
+/**
+ * Lean's `writeSourceJson`: a write's writer; a take names its flow alone, since the scope occurrence it carries is no
+ * published identity.
+ */
+function writeSourceJson(source: WriteSource): JsonValue {
+  switch (source.tag) {
+    case WriteSourceTag.Occurrence:
+      return { kind: "occurrence", occurrence: keyJson(source.key) };
+    case WriteSourceTag.Take:
+      return { kind: "take", flow: source.flow };
+    case WriteSourceTag.Instance:
+      return { kind: "instance", processInstanceId: instanceText(source.name) };
+    case WriteSourceTag.Command:
+      return { kind: "command" };
+  }
+  return assertNever(source);
+}
+
+/** Lean's `writeJson`; `value` is absent for a removal. */
+function writeJson(fact: WriteFact): JsonValue {
+  return {
+    scope: scopeNameJson(fact.scope), name: fact.name, kind: fact.kind,
+    ...(fact.value === null ? {} : { value: valueCodec.encode(fact.value) }), source: writeSourceJson(fact.source),
+  };
+}
+
 function transitionJson(transition: Transition): JsonValue {
   return {
     cause: causeJson(transition.cause),
@@ -474,11 +602,16 @@ function transitionJson(transition: Transition): JsonValue {
         businessKey: nullable(fact.businessKey, jsonString), caller: nullable(fact.caller, keyJson),
       })),
     }),
+    ...(transition.dropped === undefined ? {} : {
+      dropped: transition.dropped.map((fact) => ({ occurrence: keyJson(fact.occurrence), interruptedBy: keyJson(fact.interruptedBy) })),
+    }),
   };
 }
 
+/** `lastFailure` is a failed job's or Timer's, which the state observation leaves out (CIB-LIM-0131). */
 function waitJson(wait: OpenWait): JsonValue {
   const view = wait.view;
+  const failure = (view.job ?? view.timer)?.lastFailure;
   const period = view.recurrence === null ? null : periodMs(view.recurrence);
   const incident = openIncident(view);
   return {
@@ -489,6 +622,7 @@ function waitJson(wait: OpenWait): JsonValue {
     ...(period === null ? {} : { period }),
     ...(view.channel === null ? {} : { channel: channelToJson(view.channel) }),
     ...(view.criteria.length === 0 ? {} : { criteria: [...view.criteria] }),
+    ...(failure === undefined ? {} : { lastFailure: { ...failure } }),
     ...(view.effect === null ? {} : {
       effect: {
         protocol: view.effect.protocol,
@@ -532,12 +666,44 @@ function addressJson(address: WaitAddress): JsonValue {
 /** `addresses` appears only when an open wait has one; the scenario contract's `waitJson` stays as it is. */
 export function hostViewJson(view: View): JsonValue {
   return {
-    status: statusName(view.status),
+    status: instanceStatusName(view.status),
     openWaits: view.openWaits.map(waitJson),
     journal: view.journal.map(transitionJson),
     ...(view.failure === null ? {} : { failure: failureViewJson(view.failure) }),
     ...broadcastsJson(view.broadcasts),
     ...(view.addresses.length === 0 ? {} : { addresses: view.addresses.map(addressJson) }),
+  };
+}
+
+function evaluationJson(evaluation: DecisionEvaluation): JsonValue {
+  return {
+    decision: evaluation.decision,
+    inputs: evaluation.inputs.map(valueCodec.encode),
+    matched: evaluation.matched.map((rule) => ({ ruleId: rule.ruleId, outputs: rule.outputs.map(valueCodec.encode) })),
+    ...(evaluation.collectResult === undefined ? {} : { collectResult: valueCodec.encode(evaluation.collectResult) }),
+  };
+}
+
+function decisionJson(fact: DecisionFact): JsonValue {
+  return {
+    occurrence: keyJson(fact.occurrence),
+    evaluation: evaluationJson(fact.evaluation),
+    ...(fact.required === undefined ? {} : { required: fact.required.map(evaluationJson) }),
+  };
+}
+
+/**
+ * Lean's `runViewJson`: `hostViewJson` with the input's `writes`, `opened` items and `decisions` beside it, each absent when
+ * it made none.
+ */
+export function runViewJson({ view, writes, opened, decisions }: RunView): JsonValue {
+  return {
+    ...hostViewJson(view) as Record<string, JsonValue>,
+    ...(writes.length === 0 ? {} : { writes: writes.map(writeJson) }),
+    ...(opened.length === 0 ? {} : {
+      opened: opened.map(([occurrence, wait]) => ({ occurrence: keyJson(occurrence), detail: detailJson(wait)[1] })),
+    }),
+    ...(decisions.length === 0 ? {} : { decisions: decisions.map(decisionJson) }),
   };
 }
 
@@ -610,7 +776,7 @@ function hostViewRun(program: Program, stimuli: readonly RunStimulus[], choice: 
     result: outcome,
     hostRequirements: requirementsJson(hostRequirements(program)),
     definitionCapabilities: capabilitiesJson(definitionCapabilities(program)),
-    hostViews: views.map(hostViewJson),
+    hostViews: views.map(runViewJson),
   };
 }
 
@@ -760,10 +926,17 @@ function admitAllAnswer(fixture: unknown): JsonValue {
   return { refusals: report.refusals.map(refusalJson), skipped: report.skipped.map((check) => checkSequence.indexOf(check)) };
 }
 
+/** What a closure walk over a fixture's program costs (`closureCost`). */
+function closureVisitsAnswer(program: Program): JsonValue {
+  const [visits, tasks, checked] = closureCost(program);
+  return { visits, tasks, checked };
+}
+
 /** The host-facing functions a fixture's `entry` names, each over the fixture and its `input`. */
 const fixtureEntries: Readonly<Record<string, (fixture: unknown, input: unknown) => JsonValue>> = {
   admitLocated: (fixture) => admitLocatedAnswer(fixture),
   admitAll: (fixture) => admitAllAnswer(fixture),
+  closureVisits: (fixture) => closureVisitsAnswer(onlyProgram(fixturePrograms(fixture))),
   rootStarts: (fixture) => rootStarts(onlyProgram(fixturePrograms(fixture))).map(([publicId, own]) => [publicId, own]),
   refusesSignalVariables: (fixture) => refusesSignalVariables(onlyProgram(fixturePrograms(fixture))),
   publishedReferences: (fixture) => [...publishedReferences(onlyProgram(fixturePrograms(fixture)))],
@@ -780,6 +953,11 @@ const fixtureEntries: Readonly<Record<string, (fixture: unknown, input: unknown)
   reachOccurrence: (fixture, input) => {
     const program = onlyProgram(fixturePrograms(fixture));
     return reachAnswers(hooks, program, committedState(program, arrayField(input, "stimuli", "fixture")), input);
+  },
+  transientWrites: (fixture, input) => {
+    const program = onlyProgram(fixturePrograms(fixture));
+    const [, stimulus] = stimulusOf(field(input, "stimulus", "fixture"), "fixture");
+    return transientWritesAnswer(step(transientHooks(hooks, input), program, committedState(program, arrayField(input, "stimuli", "fixture")), stimulus));
   },
   messageReceivers: (fixture, input) => {
     const program = onlyProgram(fixturePrograms(fixture));
@@ -798,6 +976,7 @@ const fixtureEntries: Readonly<Record<string, (fixture: unknown, input: unknown)
   linearizeReceivers: (_fixture, input) => linearizedAnswer(input),
   fanOut: (_fixture, input) => fanOutScript(input),
   instanceId: (_fixture, input) => instanceIdAnswer(input),
+  listenerKeys: () => listenerKeysAnswer(),
   signalAddress: (_fixture, input) => {
     const address = decodeSignalAddress(field(input, "address", "fixture"));
     if (!address.ok) throw new Error(`fixture: ${address.refusal}`);
@@ -828,7 +1007,7 @@ export function runFixture(fixtureJson: unknown): unknown {
  */
 function ungatedRun(program: Program, stimuli: readonly RunStimulus[]): JsonValue {
   const [trace, outcome, views] = execute(program, stimuli, defaultSchedule);
-  return { admission: admit(program), outcome, trace, hostViews: views.map(hostViewJson) };
+  return { admission: admit(program), outcome, trace, hostViews: views.map(runViewJson) };
 }
 
 /**
@@ -864,6 +1043,16 @@ function decodeAnswer(text: string): JsonValue {
   return decoded.ok ? { refusal: null, encoded: encodeProgram(decoded.value) } : { refusal: decoded.refusal, encoded: null };
 }
 
+/**
+ * What the IL's accounts say each element of a program reads: as it runs through (`footprint`) and through the
+ * subscriptions it holds (`heldReads`).
+ */
+function readsAnswer(program: Program): JsonValue {
+  const named = (reads: NameSet): JsonValue => ({ names: reads.names, all: reads.all });
+  return program.elements.map((element) =>
+    ({ run: named(footprint(program, element).reads), held: named(heldReads(element)) }));
+}
+
 /** The batch entries, each a mode of this runner over one case's inline documents. */
 const batchEntries: Readonly<Record<string, (batchCase: unknown) => JsonValue>> = {
   hostView: (batchCase) => hostViewRun(programFromJson(field(batchCase, "program", "batch"), "batch"),
@@ -882,6 +1071,7 @@ const batchEntries: Readonly<Record<string, (batchCase: unknown) => JsonValue>> 
     return { refusal: decoded.ok ? null : decoded.refusal };
   },
   evaluate: evaluationAnswer,
+  reads: (batchCase) => readsAnswer(programFromJson(field(batchCase, "program", "batch"), "batch")),
   fixture: (batchCase) => runFixture(field(batchCase, "fixture", "batch")) as JsonValue,
 };
 

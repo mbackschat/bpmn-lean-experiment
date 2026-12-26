@@ -26,6 +26,7 @@ export {
   compileBpmnDefinition,
   engineHostRefusal,
   engineHostRefusalCodes,
+  engineRequestLoopCode,
   type EngineAcceptedDefinitionCompilation,
   type EngineDefinitionCompilationRequest,
   type EngineDefinitionCompilationResult,

@@ -6,15 +6,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { cascadeInstanceId } from "@bpmn-lean/kernel";
+import { fixture } from "../../kernel/test/lean-paired.ts";
 
 test("the kernel names a cascade-started instance as the CIB runner does, multi-byte identifiers included", () => {
+  /** The kernel's identity of an instance `startEvent` starts for `commandId` in `deploymentId`, thrown by `emitter`. */
+  const cascadeInstanceId = (commandId: string, deploymentId: number, startEvent: string, emitter: object): unknown =>
+    fixture("instanceId", [], { commandId, deploymentId, startEvent, emitter });
   assert.equal(
-    cascadeInstanceId("publish-ä", 2, "Start_Ü", { processInstanceId: "Antrag-ß", element: "Throw_1", activation: 3 }),
+    cascadeInstanceId("publish-ä", 2, "Start_Ü", { processInstanceId: "Antrag-ß", elementId: "Throw_1", activation: 3 }),
     "start:10:publish-ä:1:2:8:Start_Ü:23:9:Antrag-ß:7:Throw_1:3",
   );
   assert.equal(
-    cascadeInstanceId("c-1", 3, "Start", { processInstanceId: "Bestellung-ä", element: "Wurf-€", activation: 2 }),
+    cascadeInstanceId("c-1", 3, "Start", { processInstanceId: "Bestellung-ä", elementId: "Wurf-€", activation: 2 }),
     "start:3:c-1:1:3:5:Start:29:13:Bestellung-ä:8:Wurf-€:2",
   );
 });

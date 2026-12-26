@@ -8,16 +8,20 @@ visible after elaboration; guard 19, field liveness, is [its own scan](kernel-li
 effects: nine completers passed guards 1 and 2 (hence guard 17), so this scan reads calls and writes rather than
 matches.
 
-- One writer per effect (17): one writer per `Token` case, flow tokens emitted only by `Feature.Flow` and deferred begins
-  stacked only by `Feature.MultiInstance`; variables are written only by `Feature.Data`; occurrences and activations are created and removed only by `Step` and `State`; the completion pipeline's hooks are
-  called only by `Step`; a called instance's identifier is spelled only by the commit, publication and the readers of
-  committed names (KD5). A rule that sees no permitted caller fails, so a renamed primitive cannot read as clean.
+- One writer per effect (17): one writer per `Token` case, flow tokens emitted only by `Feature.Flow`, deferred begins
+  stacked only by `Feature.MultiInstance` and deferred actions (`Token.deferred`) built by no executable module but the
+  one defining `Token` until a producer is built (R-15, `unbuiltConstructors` below); variables are written only by `Feature.Data`; occurrences and activations are created and removed only by `Step` and `State`; the completion pipeline's hooks are
+  called only by `Step`, and the begin pipeline's and the join offer's only by `Step`, `Step.Begin` and `Step.Offer`; each `Token` case is built by its one
+  writer declaration (`tokenWriters`), and a held occurrence's Ready entry by `State.hold` alone (`declarationWriters`);
+  a called instance's identifier is spelled only by the commit, publication and the readers of committed names (KD5). A
+  rule that sees no permitted caller fails, so a renamed primitive cannot read as clean.
 - One writer owner per summarized field (DC29, K0.12's coherence-laws group): a content field an index summarizes is
   written only by the State layer and `Step`, whose owner primitives keep the index (`Kernel.State.Summarized` for the
   ones features change), so a feature inherits each index's coherence and adds no coherence proof. A structure update of
   `State`, `FeatureSlots` or `Compensations` writes a field it does not re-project; replacing a field that holds one of
   those structures by anything but an update of it writes every field below.
-- Fan-out (18): match sites per guarded type, codecs excluded, against `budgets` below; a new mechanism that needs
+- Fan-out (18): match sites per guarded type, codecs excluded, against `budgets` below; a guarded type, as the owners
+  table of [the dispatch guard](kernel-dispatch.lean) lists it, with no budget fails; a new mechanism that needs
   another site changes the seam, not the budget, and the budget moves only by owner decision. A site is one matcher
   that destructures the type, counted once per source declaration however many copies the compiler makes of it (#101);
   a derived instance's match is a site (the JUEL budgets count their derived `Repr`).
@@ -65,12 +69,15 @@ def callRules : List CallRule :=
     `Kernel.Step.Inputs, `Kernel.Feature.Correlation, `Kernel.State]
   let spelling := "a called instance's identifier is spelled only at commit, in publication and by readers of committed names"
   -- KD5: a body reads a pending activation's number only through `Hooks`' prospective identifier, and only where it is
-  -- exact or checked again: the Call's identity bound, which the commit's `boundIdentities` re-checks under
-  -- `orderInvariant`, and `declarationDepthFirst`'s receiver order, whose provisional number is exact.
+  -- exact: the Call's identity bound, which asks for the number where `numbersExact` and leaves the name to the commit's
+  -- `boundIdentities` elsewhere, and `declarationDepthFirst`'s receiver order.
   let prospective := "a pending activation's number is read only by the Call's identity bound and the receiver order"
   [ ⟨`Kernel.State.emit, flow, tokens⟩,
     ⟨`Kernel.State.deferBegins, [`Kernel.Feature.MultiInstance], "deferred begins are stacked only by MultiInstance"⟩,
-    ⟨`Kernel.State.setVariable, data, variables⟩,
+    -- Data writes through `setVariableAs`, which State's own `setVariable` and `setUnoffered` serve.
+    ⟨`Kernel.State.setVariableAs, data, variables⟩,
+    ⟨`Kernel.State.setVariable, data ++ [`Kernel.State], variables⟩,
+    ⟨`Kernel.State.setUnoffered, data ++ [`Kernel.State], variables⟩,
     ⟨`Kernel.State.beginOccurrence, lifecycle, occurrences⟩,
     ⟨`Kernel.State.startReserved, lifecycle, occurrences⟩,
     ⟨`Kernel.State.reserve, lifecycle, occurrences⟩,
@@ -87,17 +94,44 @@ def callRules : List CallRule :=
     ⟨`Kernel.Ctx.nameText, [`Kernel.Feature.Propagation.Throws], prospective⟩,
     ⟨`Kernel.Ctx.nameFits, [`Kernel.Feature.Work.Call], prospective⟩ ]
 
-/-- The completion pipeline's hooks, idle completion and the lifecycle notifications, which only `Kernel.Step` calls
-(guard 17). Each must have a caller there, so a renamed hook fails rather than leaving its rule empty. -/
+/-- The Step family, the only modules that call `pipelineHooks` (guard 17): `Kernel.Step`, its begin pipeline
+`Kernel.Step.Begin` and its join offer `Kernel.Step.Offer`, which offers a parked arrival to its join through
+`Hooks.arriveGateway`. Named, not a prefix: no other Step submodule calls a pipeline hook. -/
+def pipelineCallers : List Name := [`Kernel.Step, `Kernel.Step.Begin, `Kernel.Step.Offer]
+
+/-- The hooks of the completion and begin pipelines, the join offer, idle completion and the lifecycle notifications,
+which only `pipelineCallers` call: a module calling a begin stage would be a second begin pipeline. Each must have a
+caller there, so a renamed hook fails rather than leaving its rule empty. -/
 def pipelineHooks : List Name :=
   [`Kernel.Hooks.leave, `Kernel.Hooks.writeOutputs, `Kernel.Hooks.completed, `Kernel.Hooks.outflow,
-   `Kernel.Hooks.instanceCompleted, `Kernel.Hooks.handlerCompleted, `Kernel.Hooks.handlerEnded,
-   `Kernel.Hooks.completeScope,
-   `Kernel.Hooks.completeCall, `Kernel.Hooks.completeBody, `Kernel.Hooks.cancelled, `Kernel.Hooks.written]
+   `Kernel.Hooks.instanceCompleted, `Kernel.Hooks.instanceEnded, `Kernel.Hooks.handlerCompleted,
+   `Kernel.Hooks.handlerEnded, `Kernel.Hooks.completeScope,
+   `Kernel.Hooks.completeCall, `Kernel.Hooks.completeBody, `Kernel.Hooks.cancelled, `Kernel.Hooks.written] ++
+  [`arriveStart, `startValues, `enterActivity, `behaveActivity, `enterBody, `behaveBody, `enterSubProcess,
+   `behaveSubProcess, `enterEvent, `openCatch, `behaveCatch, `arriveThrow, `arriveLink, `opensArms, `openBegun,
+   `openTimers, `evaluateBegun, `evaluateTaken, `openRoot, `listen, `take, `arriveGateway].map (`Kernel.Hooks ++ ·)
+
+/-- Each `Token` case with the one declaration that builds it (guard 17): flow tokens by `State.emit`, which only
+`Feature.Flow` calls, deferred begins by `State.deferBegins`, which only `Feature.MultiInstance` calls. A constructor
+applied anywhere else, the defining module's hand-written declarations included, is a second writer; the auxiliary
+declarations the compiler makes for the constructor are none. A constructor its writer does not apply fails. -/
+def tokenWriters : List (Name × Name) :=
+  [(`Kernel.Token.flow, `Kernel.State.emit), (`Kernel.Token.begin, `Kernel.State.deferBegins)]
+
+/-- Ruled fields with the one declaration that may write them by a structure update (guard 17, PD2): a held
+occurrence's Ready entry only by `State.hold` (in `Kernel.Hooks`), so the micro-step's Ready list names exactly the
+occurrences it holds. Emptying the field (`[]`, as a fresh draft does) adds no entry and is no write of it. -/
+def declarationWriters : List (Name × List Name) := [(`Kernel.Draft.ready, [`Kernel.State.hold])]
+
+/-- Constructors no executable module applies until their producer is built, each with its rule (guard 17): only the
+module defining the type may name one, where its derived instances do. A constructor missing from the environment fails,
+so a renamed one cannot leave its rule empty. -/
+def unbuiltConstructors : List (Name × String) :=
+  [(`Kernel.Token.deferred, "deferred actions are queued by none until one is built (R-15)")]
 
 /-- The structures whose fields a structure update is read for, `State` first: a written field is named by its
 structure, as `Kernel.FeatureSlots.parkedMap`. -/
-def ruledStructures : List Name := [`Kernel.State, `Kernel.FeatureSlots, `Kernel.Compensations]
+def ruledStructures : List Name := [`Kernel.State, `Kernel.FeatureSlots, `Kernel.Compensations, `Kernel.Draft]
 
 /-- The content fields a DC21 or DC29 index summarizes ([the field table](../Kernel/Laws/State/Fields.lean)):
 `busyCount` and `idleRanked` the tokens, open items, occurrences, scope occurrences, parked arrivals and held
@@ -118,13 +152,15 @@ def fieldWriters : List (Name × List Name) :=
   let lifecycle := [`Kernel.State, `Kernel.Step]
   summarizedFields.map (·, lifecycle) ++
   [(`Kernel.State.activations, lifecycle), (`Kernel.State.variables, [`Kernel.State]), (`Kernel.State.writes, lifecycle),
+   (`Kernel.State.handledError, [`Kernel.State]), (`Kernel.State.interrupted, [`Kernel.State]),
    (`Kernel.State.draft, [`Kernel.State, `Kernel.Step, `Kernel.Hooks]), (`Kernel.State.owners, [`Kernel.State]),
    (`Kernel.State.attached, [`Kernel.State]), (`Kernel.State.elements, [`Kernel.State]),
    (`Kernel.State.reachIn, lifecycle), (`Kernel.Compensations.resumes, [`Kernel.State]),
    (`Kernel.State.offerRounds, lifecycle), (`Kernel.State.reporting, lifecycle)]
 
 /-- Maximum match sites per guarded type across the kernel, codecs excluded (guard 18). Values measured 2026-11-08 on
-the mid-rewrite tree; the owner sets them once the W0.1 shape lands, and only by owner decision after. -/
+the mid-rewrite tree; the owner sets them once the W0.1 shape lands, and only by owner decision after. Every guarded
+type of the dispatch guard's owners table has one (`guardedTypes`). -/
 def budgets : List (Name × Nat) := [
   (`Kernel.Element, 13), (`Kernel.EventRole, 7), (`Kernel.Input, 3), (`Kernel.Signal, 3),
   (`Kernel.Continuation, 4), (`Kernel.Raised, 9), (`Kernel.OpenKind, 2), (`Kernel.Trigger, 11),
@@ -132,6 +168,23 @@ def budgets : List (Name × Nat) := [
   (`Kernel.MultiInstanceMode, 4),
   (`Kernel.ActivationRole, 11), -- owner decision 2026-12-09 (O-J-3): the sites measured when it became guarded, its laws and proofs included
   (`Kernel.Population.Command, 2), -- owner decision 2026-12-09 (O-J-5): the sites measured when it became guarded
+  (`Kernel.JobPhase, 5), -- owner decision 2026-12-11: the sites measured when it became guarded
+  (`Kernel.Token, 4), -- owner decision 2026-12-11: the sites measured when it became guarded
+  (`Kernel.DeferredAction, 1), -- root decision 2026-12-17: the sites measured when it became guarded
+  (`Kernel.Outputs, 1), -- R-18 (2026-12-18): `Step.resolveOutputs`, the one site when it became guarded
+  (`Kernel.VariableOp, 1), -- root decision 2026-12-19 (R-48, R-67, audit F5): `Feature.Data.applyOp`, the one site when it became guarded
+  (`Kernel.ItemSite, 6), -- owner decision 2026-12-11: the sites measured when it became guarded
+  (`Kernel.InstanceStatus, 2), -- root decision 2026-12-17: the sites measured when it became guarded
+  (`Kernel.Iteration, 4), -- root decision 2026-12-17: the sites measured when it became guarded
+  (`Kernel.Resume, 2), -- root decision 2026-12-17: the sites measured when it became guarded
+  (`Kernel.WriteSource, 2), -- root decision 2026-12-17: the sites measured when it became guarded
+  (`Kernel.ScopeName, 2), -- root decision 2026-12-17: the sites measured when it became guarded
+  (`Kernel.Halt, 3), -- root decision 2026-12-17: the sites measured when it became guarded
+  -- root decision 2026-12-19 (#388): no site outside the codecs when its missing budget was found; the host request
+  -- loop's site in `Step` (docs/PLAN.md, "Host-evaluated values inside a transition") moves it by owner decision.
+  (`Kernel.HostRequest, 0),
+  (`Kernel.TakeOrder, 1), -- owner decision 2026-12-12: the sites measured when it became guarded
+  (`Kernel.BranchSchedule, 35), -- owner decision 2026-12-12: the sites measured when it became guarded
   -- The JUEL types (M2), measured 2026-11-10; each is its TypeScript budget plus the derived `Repr` instance that
   -- `Expression`'s derived `Repr` requires.
   (`Kernel.JuelNode, 3), -- Admission.Data.juelNode, Feature.Data.Juel.visit, Repr
@@ -145,6 +198,8 @@ structure Uses where
   constants : NameSet := {}
   projections : Std.HashSet (Name × Nat) := {}
   writtenFields : NameSet := {}
+  /-- Fields of `declarationWriters` a constructor application sets to the empty list. -/
+  emptiedFields : NameSet := {}
 
 /-- A ruled structure, its fields and, per field, the ruled structure the field holds, if any. -/
 structure Ruled where
@@ -194,7 +249,11 @@ partial def collect (ruled : Array Ruled) (root : Expr) : Uses := Id.run do
             let keeps := match argument with
               | .proj _ source _ => source == index
               | _ => argument.getAppFn.isConstOf (structure_.name ++ field)
-            unless keeps do
+            let empties := argument.getAppFn.isConstOf ``List.nil &&
+              declarationWriters.any (·.1 == structure_.name ++ field)
+            if empties then
+              uses := { uses with emptiedFields := uses.emptiedFields.insert (structure_.name ++ field) }
+            else unless keeps do
               uses := { uses with writtenFields := uses.writtenFields.insert (structure_.name ++ field) }
               if let some held := structure_.holds[index]!.filter (!buildsStructure · argument) then
                 for below in fieldsBelow ruled held do
@@ -365,10 +424,15 @@ structure Config where
   /-- The module a declaration belongs to; the fixture maps by namespace, a real scan by the module table. -/
   moduleOf : Name → Option Name
   budgets : List (Name × Nat)
+  /-- The guarded types, each of which must have a budget. -/
+  guarded : List Name
   orderContracts : List OrderContract
+  unbuilt : List (Name × String) := unbuiltConstructors
+  tokenWriters : List (Name × Name) := tokenWriters
   runLog : RunLogRule := runLogRule
   keyedMaps : KeyedMapRule := keyedMapRule
-  /-- A real scan requires each guarded type to have at least one site, so a renamed type empties no budget silently. -/
+  /-- A real scan requires each guarded type with a nonzero budget to have at least one site, and one with a zero budget
+  to exist, so a renamed type empties no budget silently. -/
   requireEveryGuardedType : Bool
 
 def allowedFor (config : Config) (module : Name) (writers : List Name) (primitive : Name) : Bool :=
@@ -404,6 +468,7 @@ def scan (config : Config) : MetaM Report := do
   let mut sawCaller : NameSet := {}
   let mut sawHookCaller : NameSet := {}
   let mut sawFieldWriter : NameSet := {}
+  let mut sawTokenWriter : NameSet := {}
   let mut matcherCache : Std.HashMap Name (List Name) := {}
   let mut siteCounts : Std.HashMap Name Nat := {}
   -- A site is one matcher in one source declaration: the copies of a recursive function share its matcher (#101), while
@@ -448,12 +513,26 @@ def scan (config : Config) : MetaM Report := do
           sawCaller := sawCaller.insert rule.primitive
         else
           findings := findings.push s!"G17 {module} {declaration}: calls {rule.primitive} ({rule.label})"
+    for (constructor, label) in config.unbuilt do
+      if uses.constants.contains constructor && config.moduleOf constructor != some module then
+        findings := findings.push s!"G17 {module} {declaration}: applies {constructor} ({label})"
+    for (constructor, writer) in config.tokenWriters do
+      if uses.constants.contains constructor then
+        if privateToUserName declaration == writer then sawTokenWriter := sawTokenWriter.insert constructor
+        else unless isGenerated env declaration || constructor.isPrefixOf declaration ||
+            declaration == constructor.getPrefix ++ `ctorElim do
+          findings := findings.push s!"G17 {module} {declaration}: applies {constructor}, which only {writer} builds"
     for hook in pipelineHooks do
       if uses.constants.contains hook then
-        if module == `Kernel.Step then sawHookCaller := sawHookCaller.insert hook
+        if pipelineCallers.contains module then sawHookCaller := sawHookCaller.insert hook
         else if config.moduleOf hook != some module then
           findings := findings.push s!"G17 {module} {declaration}: calls pipeline hook {hook} outside Step"
     for field in uses.writtenFields do
+      if let some (_, writers) := declarationWriters.find? (·.1 == field) then
+        if writers.contains (privateToUserName declaration) then sawFieldWriter := sawFieldWriter.insert field
+        -- A ruled structure's own constructor auxiliaries rebuild it whole; they are the compiler's, no writer.
+        else unless isGenerated env declaration || ruledStructures.any (fun ruled => (ruled ++ `mk).isPrefixOf declaration) do
+          findings := findings.push s!"G17 {module} {declaration}: writes {field}, which only {writers} writes"
       if let some (_, writers) := fieldWriters.find? (·.1 == field) then
         if writers.any (·.isPrefixOf module) then sawFieldWriter := sawFieldWriter.insert field
         else if summarizedFields.contains field then
@@ -470,15 +549,25 @@ def scan (config : Config) : MetaM Report := do
             pure types
         for type in types.eraseDups do
           let site := (type, sourceOf declaration, used)
-          if config.budgets.any (·.1 == type) && !(`Kernel.IL.Codec).isPrefixOf module && !sitesSeen.contains site then
+          if (config.budgets.any (·.1 == type) || config.guarded.contains type) && !(`Kernel.IL.Codec).isPrefixOf module &&
+              !sitesSeen.contains site then
             sitesSeen := sitesSeen.insert site
             siteCounts := siteCounts.insert type ((siteCounts.getD type 0) + 1)
   for rule in callRules do
     unless sawCaller.contains rule.primitive do
       findings := findings.push s!"G17: {rule.primitive} has no permitted caller, so its rule read nothing"
+  for (constructor, writer) in config.tokenWriters do
+    unless sawTokenWriter.contains constructor do
+      findings := findings.push s!"G17: {writer} applies no {constructor}, so its writer rule read nothing"
+  for (field, _) in declarationWriters do
+    unless sawFieldWriter.contains field do
+      findings := findings.push s!"G17: {field} has no permitted writer, so its rule read nothing"
+  for (constructor, _) in config.unbuilt do
+    unless env.contains constructor do
+      findings := findings.push s!"G17: {constructor} is not in the environment, so its rule read nothing"
   for hook in pipelineHooks do
     unless sawHookCaller.contains hook do
-      findings := findings.push s!"G17: {hook} is not called from Kernel.Step, so its rule read nothing"
+      findings := findings.push s!"G17: {hook} is not called from the Step family, so its rule read nothing"
   for (field, _) in fieldWriters do
     unless sawFieldWriter.contains field do
       findings := findings.push s!"G17: {field} has no permitted writer, so its rule read nothing"
@@ -521,10 +610,17 @@ def scan (config : Config) : MetaM Report := do
   for (type, budget) in config.budgets do
     let count := siteCounts.getD type 0
     sites := sites.push (type, count)
-    if config.requireEveryGuardedType && count == 0 then
+    -- A zero budget states that no site exists yet; only the type's presence shows that it read something.
+    if config.requireEveryGuardedType && count == 0 && budget == 0 && !env.contains type then
+      findings := findings.push s!"G18: {type} is not in the environment, so its zero budget read nothing"
+    if config.requireEveryGuardedType && count == 0 && budget != 0 then
       findings := findings.push s!"G18: {type} has no match site, so the budget read nothing"
     if count > budget then
       findings := findings.push s!"G18: {count} match sites on {type}, above its budget of {budget}"
+  for type in config.guarded do
+    unless config.budgets.any (·.1 == type) do
+      sites := sites.push (type, siteCounts.getD type 0)
+      findings := findings.push s!"G18: guarded {type} has no site budget; adding one is an owner decision"
   pure { findings, sites }
 
 /-- KD7's raw-flag rule (T4b D3): the flag a constructor's field carries, read only through its owners. -/
@@ -715,6 +811,12 @@ def rawFlagFindings (env : Environment) (moduleOf : Name → Option Name) (rule 
       findings := findings.push s!"{label}: {restated} restates the flag's reading with no theorem equating it with an owner's"
   return findings
 
+/-- The guarded types of [the dispatch guard](kernel-dispatch.lean)'s owners table, each entry's first name, read from its
+source text because a script cannot import another; empty where no table is found, which `main` fails. -/
+def guardedTypes (text : String) : List Name :=
+  let table := (((text.splitOn "\ndef owners").getD 1 "").splitOn "\ndef guarded").headD ""
+  ((table.splitOn "(`").drop 1).map fun entry => ((entry.splitOn ",").headD "").toName
+
 def run (env : Environment) (config : Config) : IO Report :=
   Prod.fst <$> (scan config).run'.toIO { fileName := "kernel-effects", fileMap := default } { env }
 
@@ -730,6 +832,9 @@ def KeyMap.size {α β : Type} (map : KeyMap α β) : Nat := map.entries.length
 structure Compensations where
   retained : List Nat := []
   runMap : List Nat := []
+structure Draft where
+  ready : List Nat := []
+  started : List Nat := []
 structure FeatureSlots where
   parkedMap : List Nat := []
   heldMap : List Nat := []
@@ -745,12 +850,14 @@ structure State where
   variables : List Nat := []
   writes : List Nat := []
   slots : FeatureSlots := {}
+  draft : Draft := {}
 structure Hooks where
   outflow : State → State := id
   completed : State → State := id
   leave : State → State := id
   writeOutputs : State → State := id
   instanceCompleted : State → State := id
+  instanceEnded : State → State := id
   handlerCompleted : State → State := id
   handlerEnded : State → State := id
   completeScope : State → State := id
@@ -758,10 +865,14 @@ structure Hooks where
   completeBody : State → State := id
   cancelled : State → State := id
   written : State → State := id
+  enterActivity : State → State := id
+  arriveGateway : State → State := id
 namespace State
 def emit (state : State) : State := { state with batchTokens := 1 :: state.batchTokens }
 def deferBegins (state : State) : State := { state with batchTokens := 2 :: state.batchTokens }
 def setVariable (state : State) : State := { state with variables := 1 :: state.variables, writes := [1] }
+def setUnoffered (state : State) : State := { state.setVariable with writes := state.writes }
+def setVariableAs (state : State) : State := state.setUnoffered
 def beginOccurrence (state : State) : State := { state with occurrenceMap := 1 :: state.occurrenceMap }
 def startReserved (state : State) : State := beginOccurrence state
 def reserve (state : State) : State := beginOccurrence state
@@ -773,19 +884,22 @@ def enterScope (state : State) : State := { state with scopeMap := 1 :: state.sc
 def putItem (state : State) : State := { state with openItems := 1 :: state.openItems }
 def park (state : State) : State := { state with slots := { state.slots with parkedMap := 1 :: state.slots.parkedMap } }
 def putHeld (state : State) : State := { state with slots := { state.slots with heldMap := 1 :: state.slots.heldMap } }
+def hold (state : State) : State := { state with draft := { state.draft with ready := 1 :: state.draft.ready } }
 def storeRun (state : State) : State :=
   { state with slots := { state.slots with
       compensation := { state.slots.compensation with runMap := 1 :: state.slots.compensation.runMap } } }
 end State
 namespace Step
 def complete (hooks : Hooks) (state : State) : State :=
-  hooks.handlerEnded (hooks.handlerCompleted (hooks.instanceCompleted (hooks.writeOutputs (hooks.leave
-    (hooks.completed (hooks.outflow state))))))
+  hooks.handlerEnded (hooks.handlerCompleted (hooks.instanceEnded (hooks.instanceCompleted (hooks.writeOutputs
+    (hooks.leave (hooks.completed (hooks.outflow state)))))))
 def idle (hooks : Hooks) (state : State) : State :=
   hooks.written (hooks.cancelled (hooks.completeBody (hooks.completeCall (hooks.completeScope state))))
 def lifecycle (state : State) : State :=
   state.beginOccurrence.startReserved.reserve.removeOccurrence.cancelOccurrence.activate
 def run (hooks : Hooks) (state : State) : State := complete hooks state
+def resetDraft (state : State) : State := { state with draft := {} }
+def seededReady (state : State) : State := { state with draft := { state.draft with ready := [2] } }
 structure RunLog where
   positions : List Nat := []
 def RunLog.record (log : RunLog) (unit : Nat) : RunLog := ⟨log.positions ++ [unit]⟩
@@ -805,7 +919,7 @@ def good (state : State) : State := state.emit
 def seededPark (state : State) : State := { state with slots := { state.slots with parkedMap := [] } }
 end Feature.Flow
 namespace Feature.Data
-def good (state : State) : State := state.setVariable
+def good (state : State) : State := state.setVariableAs
 end Feature.Data
 namespace Feature.MultiInstance
 def good (state : State) : State := state.deferBegins
@@ -829,10 +943,42 @@ def seededWrite (state : State) : State := { state with batchTokens := [] }
 def seededItems (state : State) : State := { state with openItems := [] }
 def seededSlots (state : State) (slots : FeatureSlots) : State := { state with slots }
 def seededHook (hooks : Hooks) (state : State) : State := hooks.outflow state
+def seededBeginStage (hooks : Hooks) (state : State) : State := hooks.enterActivity state
+def seededVariables (state : State) : State := state.setVariableAs
+def seededOccurrence (state : State) : State := state.beginOccurrence.activate
+def seededComplete (hooks : Hooks) (state : State) : State := Step.complete hooks state
+def seededDraft (state : State) : State := { state with draft := {} }
 end Feature.Work
+namespace Step.Begin
+def stage (hooks : Hooks) (state : State) : State := hooks.enterActivity state
+end Step.Begin
+def Step.Offer.offerParked (hooks : Hooks) (state : State) : State := hooks.arriveGateway state
+def Step.OfferQueue.seededOffer (hooks : Hooks) (state : State) : State := hooks.arriveGateway state
+def Feature.Flow.seededGateway (hooks : Hooks) (state : State) : State := hooks.arriveGateway state
+namespace Feature.Data
+def seededVariablesField (state : State) : State := { state with variables := [] }
+end Feature.Data
 inductive Element where
   | task
   | gateway
+inductive Token where
+  | flow (flow : Nat)
+  | begin (request : Nat)
+  | deferred (action : Nat)
+def Token.idle : Token := .deferred 0
+def State.emitToken (flow : Nat) : Token := .flow flow
+def State.deferToken (request : Nat) : Token := .begin request
+def State.seededEmitAt (flow : Nat) : Token := .flow (flow + 1)
+def Feature.Work.seededFlowToken (flow : Nat) : Token := Token.flow flow
+namespace Step
+def runToken : Token → Nat
+  | .flow flow => flow
+  | .begin request => request
+  | .deferred action => action
+end Step
+namespace Feature.Work
+def seededDeferred (action : Nat) : Token := .deferred action
+end Feature.Work
 namespace Laws.State
 def lawWrite (state : State) : State := { state with batchTokens := [], occurrenceMap := [] }
 def lawLifecycle (state : State) : State := state.emit.beginOccurrence
@@ -934,7 +1080,8 @@ end Kernel
 def fixtureModuleOf (declaration : Name) : Option Name :=
   let declaration := privateToUserName declaration
   let modules := [`Kernel.Step, `Kernel.Feature.Flow, `Kernel.Feature.Data, `Kernel.Feature.MultiInstance,
-    `Kernel.Feature.Work, `Kernel.IL.Types, `Kernel.Hooks, `Kernel.State, `Kernel.Laws.State, `Kernel.Feature.Scopes,
+    `Kernel.Feature.Work, `Kernel.IL.Types, `Kernel.Hooks, `Kernel.State, `Kernel.Laws.State, `Kernel.Step.Begin, `Kernel.Step.Offer,
+    `Kernel.Step.OfferQueue, `Kernel.Feature.Scopes,
     `Kernel.Admission.Scopes, `Kernel.Laws.Scopes, `Kernel.Laws.Flow, `Kernel.Laws.Admission.Subscriptions]
   match modules.filter (·.isPrefixOf declaration) with
   | [] => if (`Kernel).isPrefixOf declaration then some `Kernel.IL.Types else none
@@ -951,7 +1098,21 @@ def expectedInFixture : List String := [
   "calls Kernel.InstanceName.textWith (a called instance's identifier is spelled only at commit",
   "Kernel.Feature.Work.seededProspective: calls Kernel.Ctx.nameText (a pending activation's number is read only",
   "3 match sites on Kernel.Element, above its budget of 1",
+  "G18: guarded Kernel.ScopeKind has no site budget",
+  "Kernel.Feature.Work.seededDeferred: applies Kernel.Token.deferred (deferred actions are queued by none",
   "Kernel.Spine.seededNode: builds a Kernel.Spine.node outside Kernel.Spine.push",
+  "Kernel.Feature.Work.seededBeginStage: calls pipeline hook Kernel.Hooks.enterActivity outside Step",
+  "Kernel.Step.OfferQueue.seededOffer: calls pipeline hook Kernel.Hooks.arriveGateway outside Step",
+  "Kernel.Feature.Flow.seededGateway: calls pipeline hook Kernel.Hooks.arriveGateway outside Step",
+  "Kernel.Feature.Work.seededVariables: calls Kernel.State.setVariableAs (variables are written only by Data)",
+  "Kernel.Feature.Work.seededOccurrence: calls Kernel.State.beginOccurrence (occurrences are created and removed only",
+  "Kernel.Feature.Work.seededOccurrence: calls Kernel.State.activate (occurrences are created and removed only",
+  "Kernel.Feature.Work.seededComplete: calls Kernel.Step.complete (an Activity completes only through Step's one pipeline)",
+  "Kernel.Feature.Work.seededDraft: writes Kernel.State.draft through a structure update",
+  "Kernel.Feature.Data.seededVariablesField: writes Kernel.State.variables through a structure update",
+  "Kernel.State.seededEmitAt: applies Kernel.Token.flow, which only Kernel.State.emitToken builds",
+  "Kernel.Feature.Work.seededFlowToken: applies Kernel.Token.flow, which only Kernel.State.emitToken builds",
+  "Kernel.Step.seededReady: writes Kernel.Draft.ready, which only [Kernel.State.hold] writes",
   "KD7 Kernel.Spine.seededPathFirst: reads [Kernel.Spine.path, Kernel.Spine.depth, Kernel.Spine.fingerprint]",
   "KD7 Kernel.Spine.seededCachedOnly: reads no variable-length component",
   "Kernel.seededUncontracted: an instance on the spine key Kernel.Unkeyed reaches no key-order contract",
@@ -990,8 +1151,9 @@ def selfTest : IO UInt32 := do
     IO.eprintln "the self-test fixture did not elaborate"
     return 1
   let config : Config :=
-    { moduleOf := fixtureModuleOf, budgets := [(`Kernel.Element, 1)], orderContracts := fixtureContracts
-      keyedMaps := fixtureKeyedMaps, requireEveryGuardedType := false }
+    { moduleOf := fixtureModuleOf, budgets := [(`Kernel.Element, 1)], guarded := [`Kernel.Element, `Kernel.ScopeKind],
+      orderContracts := fixtureContracts, keyedMaps := fixtureKeyedMaps, requireEveryGuardedType := false,
+      tokenWriters := [(`Kernel.Token.flow, `Kernel.State.emitToken), (`Kernel.Token.begin, `Kernel.State.deferToken)] }
   let report ← run env config
   let joined := "\n".intercalate report.findings.toList
   let mut failed := false
@@ -1001,9 +1163,15 @@ def selfTest : IO UInt32 := do
       failed := true
   for clean in ["Kernel.Spine.same", "Kernel.instBEqKeyed", "Kernel.Spine.push", "Kernel.Spine.nodeDepth", "Kernel.Step.orderKey",
       "Kernel.Step.RunLog.record", "Kernel.Step.byRun", "Kernel.Step.keyFree", "Kernel.Step.otherKeyOrder",
-      "Kernel.Feature.MultiInstance.goodSlots"] do
+      "Kernel.Feature.MultiInstance.goodSlots", "Kernel.Token.idle", "Kernel.Step.runToken", "Kernel.State.hold",
+      "Kernel.Step.resetDraft", "Kernel.Step.Begin.stage", "Kernel.Step.Offer.offerParked", "Kernel.State.emitToken", "Kernel.State.deferToken",
+      "Kernel.Token.flow.", "Kernel.Token.begin."] do
     if (joined.splitOn (clean ++ ":")).length > 1 then
       IO.eprintln s!"self-test: {clean}, which keeps the spine, run-log and writer rules, was reported"
+      failed := true
+  for kept in ["Kernel.Draft.ready has no permitted writer", "applies no Kernel.Token"] do
+    if (joined.splitOn kept).length > 1 then
+      IO.eprintln s!"self-test: a rule its writer keeps was reported as reading nothing: {kept}"
       failed := true
   -- A law builds states without being an executable effect (`lawWrite`, `lawLifecycle`).
   if (joined.splitOn "Kernel.Laws").length > 1 then
@@ -1035,9 +1203,34 @@ def selfTest : IO UInt32 := do
   unless (rawFlagFindings base fixtureModuleOf).any (fun line => (line.splitOn "read nothing").length > 1) do
     IO.eprintln "self-test: a raw-flag scan of an environment with no kernel did not fail"
     failed := true
-  let empty ← run base { moduleOf := fixtureModuleOf, budgets := [], orderContracts, requireEveryGuardedType := false }
+  let empty ← run base
+    { moduleOf := fixtureModuleOf, budgets := [], guarded := [], orderContracts, requireEveryGuardedType := false }
   unless empty.findings.any (fun line => (line.splitOn "read nothing").length > 1 || (line.splitOn "read no ").length > 1) do
     IO.eprintln "self-test: a scan of an environment with no kernel did not fail"
+    failed := true
+  unless empty.findings.any (fun line => (line.splitOn "Kernel.State.emit applies no Kernel.Token.flow").length > 1) do
+    IO.eprintln "self-test: a Token writer that builds nothing did not fail"
+    failed := true
+  unless empty.findings.any (fun line => (line.splitOn "Kernel.Draft.ready has no permitted writer").length > 1) do
+    IO.eprintln "self-test: a Ready-entry rule that read nothing did not fail"
+    failed := true
+  unless empty.findings.any (fun line => (line.splitOn "Kernel.Token.deferred is not in the environment").length > 1) do
+    IO.eprintln "self-test: an unbuilt constructor missing from the environment did not fail"
+    failed := true
+  let zeroBudgets : List (Name × Nat) :=
+    [(`Kernel.Element, 3), (`Kernel.Token, 0), (`Kernel.Missing, 0), (`Kernel.Compensations, 0)]
+  let zero ← run env { config with budgets := zeroBudgets, guarded := [], requireEveryGuardedType := true }
+  let zeroJoined := "\n".intercalate zero.findings.toList
+  for expected in ["1 match sites on Kernel.Token, above its budget of 0", "Kernel.Missing is not in the environment"] do
+    unless (zeroJoined.splitOn expected).length > 1 do
+      IO.eprintln s!"self-test: a zero budget was not held: {expected}"
+      failed := true
+  if (zeroJoined.splitOn "G18: Kernel.Compensations").length > 1 || (zeroJoined.splitOn "on Kernel.Element").length > 1 then
+    IO.eprintln "self-test: a zero budget on a present type with no site, or a budget the sites keep, was reported"
+    failed := true
+  unless guardedTypes "\ndef owners : List (Name × List Name) := [\n  (`Kernel.A, [`Kernel.Step]),\n  (`Kernel.B.C, [])]\n\ndef guarded" ==
+      [`Kernel.A, `Kernel.B.C] do
+    IO.eprintln "self-test: the owners table was misread"
     failed := true
   if failed then
     IO.eprintln joined
@@ -1058,7 +1251,11 @@ unsafe def main (arguments : List String) : IO UInt32 := do
     {} (loadExts := true)
   let moduleOf (declaration : Name) : Option Name :=
     (env.getModuleIdxFor? declaration).bind fun idx => env.header.moduleNames[idx.toNat]?
-  let report ← run env { moduleOf, budgets, orderContracts, requireEveryGuardedType := true }
+  let guarded := guardedTypes (← IO.FS.readFile "scripts/kernel-dispatch.lean")
+  if guarded.isEmpty then
+    IO.println "G18: scripts/kernel-dispatch.lean's owners table lists no guarded type, so the budget check read nothing"
+    return 1
+  let report ← run env { moduleOf, budgets, guarded, orderContracts, requireEveryGuardedType := true }
   for (type, count) in report.sites do IO.println s!"G18 sites {type}: {count}"
   let lines := (report.findings ++ rawFlagFindings env moduleOf).toList.eraseDups.toArray.qsort (· < ·)
   for line in lines do IO.println line

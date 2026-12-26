@@ -45,25 +45,59 @@ theorem operations_alongside {rel : Program → State → Prop} (side : ∀ prog
   rootStands program s holds := ops.rootStands program s holds.1
   setVariable program s target name value holds stands := ⟨ops.setVariable program s target name value holds.1 stands,
     (side program).setVariable s target name value holds.1 holds.2⟩
+  setUnoffered program s target name value holds stands := ⟨ops.setUnoffered program s target name value holds.1 stands,
+    by rw [Laws.State.setUnoffered_eq]; exact (side program).frame s _ .same holds.2⟩
   removeVariable program s target name holds :=
     ⟨ops.removeVariable program s target name holds.1, (side program).removeVariable s target name holds.1 holds.2⟩
+  recordWrites program s facts holds := ⟨ops.recordWrites program s facts holds.1, (side program).recordWrites facts holds.2⟩
+  holdTransient program s target name holds :=
+    ⟨ops.holdTransient program s target name holds.1, by rw [Laws.State.holdTransient_eq]; exact (side program).frame s _ .same holds.2⟩
+  rewriteFrames program s chain holds :=
+    ⟨ops.rewriteFrames program s chain holds.1, by rw [Laws.State.rewriteFrames_eq]; exact (side program).frame s _ .same holds.2⟩
+
+/-- Closing an item keeps every occurrence. -/
+private theorem closed_occurrences {s : State} {id : ItemKey} :
+    ∀ occurrence ∈ s.occurrences, occurrence ∈ (s.closeItem id).occurrences :=
+  fun _ inside => by rw [Laws.State.closeItem_eq]; exact inside
+
+/-- An open item's scope occurrence stands once any item is closed, which keeps the scope occurrences. -/
+theorem item_stands {program : Program} {s : State} {item : OpenItem} (formed : WellFormed program s)
+    (member : item ∈ itemList s.openItems) {id : ItemKey} : Laws.Step.ScopeStands (s.closeItem id) item.scope := by
+  rw [Laws.State.closeItem_eq]
+  exact List.mem_map.mp (formed.owned.itemScopes item member)
+
+/-- Work linked to what an open item of a well-formed state waits on is anchored in the item's scope occurrence of
+any state that keeps the item's occurrences: the item's reservation lies there (`Owned.itemOccurrences`). -/
+theorem item_anchored {inv : State → Prop} {program : Program} {s t : State} {item : OpenItem} {element : ElementId}
+    (formed : WellFormed program s) (member : item ∈ itemList s.openItems)
+    (kept : ∀ occurrence ∈ s.occurrences, occurrence ∈ t.occurrences)
+    (linked : Laws.Flow.Linked program item.element element) : Laws.Flow.Anchored inv program t element item.scope := by
+  obtain ⟨occurrence, inside, facts⟩ := formed.owned.itemOccurrences item member
+  exact ⟨item.element, linked, .inl (.inl ⟨occurrence, kept _ inside, facts.2.2, facts.2.1⟩)⟩
 
 theorem workOps_alongside {program : Program} (side : FrameAlongside program rel) (occurs : OccursAlongside program rel)
     (ops : Laws.Work.WorkOps program (WellFormed program)) :
     Laws.Work.WorkOps program fun s => WellFormed program s ∧ rel s where
   write s scope writes rule holds := ⟨ops.write s scope writes rule holds.1, side.signal holds.2 _⟩
-  complete s item leave writes rule holds open_ unstarted unnamed :=
-    ⟨ops.complete s item leave writes rule holds.1 open_ unstarted unnamed, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
+  complete s item leave writes rule holds open_ kind unstarted unnamed :=
+    ⟨ops.complete s item leave writes rule holds.1 open_ kind unstarted unnamed, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
   completeOwner s scope occurrence leave writes rule holds member owned link unnamed :=
     ⟨ops.completeOwner s scope occurrence leave writes rule holds.1 member owned link unnamed,
       side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
-  raise s item owner code message patch holds member effect found :=
-    ⟨ops.raise s item owner code message patch holds.1 member effect found, side.raise s _ _ holds.1
-      (Laws.State.isCancel_error _ _) ((holds.1.owned.itemOccurrences item member).imp fun _ ⟨inside, _, rest⟩ =>
-        ⟨inside, rest⟩) holds.2⟩
+  raise s item owner code message patch holds member effect present same :=
+    ⟨ops.raise s item owner code message patch holds.1 member effect present same, by
+      rw [Laws.State.raiseCarrying_eq]
+      exact side.raise _ _ _ (Laws.State.offered_wellFormed holds.1 _) (Laws.State.isCancel_error _ _)
+        (.inl ((holds.1.owned.itemOccurrences item member).imp fun _ ⟨inside, _, rest⟩ => ⟨inside, rest⟩))
+        (side.frame _ _ (Proofs.Frame.offered_unmoved s _) holds.2)⟩
   cancel s holds := ⟨ops.cancel s holds.1, side.signal holds.2 _⟩
-  rekind s id kind holds keep :=
-    ⟨ops.rekind s id kind holds.1 keep, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ .same holds.2⟩
+  decide s fact holds := ⟨ops.decide s fact holds.1, by rw [Laws.State.recordDecision_eq]; exact side.frame s _ .same holds.2⟩
+  rekindEffect s id detail holds keep :=
+    ⟨ops.rekindEffect s id detail holds.1 keep, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ (.same (reachStep := .shift _ _ rfl rfl rfl)) holds.2⟩
+  rekindIncident s id detail holds keep :=
+    ⟨ops.rekindIncident s id detail holds.1 keep, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ (.same (reachStep := .shift _ _ rfl rfl rfl)) holds.2⟩
+  rekindUserTask s id detail holds keep :=
+    ⟨ops.rekindUserTask s id detail holds.1 keep, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ (.same (reachStep := .shift _ _ rfl rfl rfl)) holds.2⟩
   workKind s item holds member waits := ops.workKind s item holds.1 member waits
   activity := ops.activity
   distinct s holds := ops.distinct s holds.1
@@ -72,42 +106,92 @@ theorem workOps_alongside {program : Program} (side : FrameAlongside program rel
   completeBegun s occurrence leave writes rule holds member begun unnamed :=
     ⟨ops.completeBegun s occurrence leave writes rule holds.1 member begun unnamed, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
   housed s occurrence holds member := ops.housed s occurrence holds.1 member
+  recordWrites s facts holds := ⟨ops.recordWrites s facts holds.1, side.recordWrites facts holds.2⟩
   hold s held holds member := ⟨ops.hold s held holds.1 member, side.hold holds.2 held⟩
+  bind s locals occurrence holds member :=
+    ⟨ops.bind s locals occurrence holds.1 member, by rw [Laws.State.bindLocals_eq]; exact side.frame s _ .same holds.2⟩
   enter s element locals occurrence holds member begun named :=
     have entered := ops.enter s element locals occurrence holds.1 member begun named
     ⟨⟨entered.1, side.enterScope s _ _ _ _ holds.1 (holds.1.owned.occurrenceScopes _ member)
       (named ▸ Laws.Flow.Anchored.occurrence member) holds.2⟩,
       entered.2⟩
-  openItem s kind occurrence holds member begun unstarted role :=
-    have opened := ops.openItem s kind occurrence holds.1 member begun unstarted role
-    ⟨⟨opened.1, side.openItem holds.2 holds.1.issuer kind occurrence⟩, opened.2⟩
-  arm s occurrence element holds member begun named := ⟨ops.arm s occurrence element holds.1 member begun named,
-    side.arm s _ _ _ holds.1 ⟨occurrence, member, rfl, named.symm, rfl⟩ holds.2⟩
+  openUserTask s detail occurrence holds member begun unstarted role activity :=
+    have opened := ops.openUserTask s detail occurrence holds.1 member begun unstarted role activity
+    ⟨⟨opened.1, side.openItem holds.2 holds.1.issuer _ occurrence⟩, opened.2⟩
+  openTimeout s detail occurrence listener holds member begun declared :=
+    have opened := ops.openTimeout s detail occurrence listener holds.1 member begun declared
+    ⟨⟨opened.1, side.openTimer occurs holds.1 holds.2 _ _ _ _ (.inr ⟨_, _, rfl⟩)
+      (List.mem_map.mp (holds.1.owned.occurrenceScopes _ member)) (Laws.Flow.Anchored.occurrence member)⟩, opened.2⟩
+  closeTimeout s item holds member timed :=
+    ⟨ops.closeTimeout s item holds.1 member timed, side.signal (side.closeItem holds.2 item.id) _
+      (unplacing := Laws.Step.placing_complete fun _ same => by cases same; rfl)⟩
+  followTimeout s item next holds member timed :=
+    have isTimer : item.kind.view.timer.isSome = true := by obtain ⟨_, found, _⟩ := timed; rw [found]; rfl
+    ⟨ops.followTimeout s item next holds.1 member timed, side.signal (side.openTimer occurs
+      (Laws.State.closeItem_fired holds.1 member).1 (side.closeItem holds.2 item.id) _ _ _ _
+      ((holds.1.sited item member).2.2.1 isTimer) (item_stands holds.1 member)
+      (item_anchored holds.1 member closed_occurrences (.inl rfl))) _
+      (unplacing := Laws.Step.placing_complete fun _ same => by cases same; rfl)⟩
+  openMessage s detail occurrence holds member begun unstarted role activity :=
+    have opened := ops.openMessage s detail occurrence holds.1 member begun unstarted role activity
+    ⟨⟨opened.1, side.openItem holds.2 holds.1.issuer _ occurrence⟩, opened.2⟩
+  openEffect s detail occurrence holds member begun unstarted role activity :=
+    have opened := ops.openEffect s detail occurrence holds.1 member begun unstarted role activity
+    ⟨⟨opened.1, side.openItem holds.2 holds.1.issuer _ occurrence⟩, opened.2⟩
+  crossJob s occurrence holds member :=
+    ⟨ops.crossJob s occurrence holds.1 member, by
+      rw [Laws.State.crossJob_eq]
+      split
+      · exact side.activate holds.2 holds.1.issuer _ _ _
+      · exact holds.2⟩
   enterCalled s call variables definition businessKey holds member begun role activity unowned :=
     have entered := ops.enterCalled s call variables definition businessKey holds.1 member begun role activity unowned
     ⟨⟨entered.1, occurs.enterCalled s call variables definition businessKey holds.1 member begun role activity unowned holds.2⟩,
       entered.2⟩
-  armScope s scope holds stands := ⟨ops.armScope s scope holds.1 stands, side.signal holds.2 _⟩
   begin s element scope holds stands called :=
     ⟨ops.begin s element scope holds.1 stands called, side.signalBegin _ _ holds.1 (.fresh rfl rfl)
       ⟨⟨element, .inl rfl, .inl (.inr (.inr (.inr (.inl called))))⟩, fun _ _ none => (by cases none),
         fun _ none => by cases none⟩ holds.2⟩
 
+/-- A job opened beside `WellFormed` in a scope occurrence that stands, for an element the scope occurrence declares or
+a boundary of one, keeps `rel`. -/
+private theorem openJob_alongside {srel : State → Prop} {program : Program} (side : FrameAlongside program rel srel)
+    (occurs : OccursAlongside program rel) {s : State} (holds : WellFormed program s ∧ rel s) (detail : JobDetail)
+    {element : ElementId} {scope : ScopeOccurrenceId} (stands : ∃ entry ∈ s.scopes, entry.id = scope)
+    (declared : ∃ child ∈ s.childrenOf program scope, ∃ host, program.element? child.header.id = some host ∧
+      host.declares element = true) (released : Option FlowSource := none) :
+    rel (s.openSubscription (.job detail) element scope .job released).1 :=
+  side.openJob (released := released) occurs holds.1 holds.2 _ element scope .job (by simp)
+    (by obtain ⟨entry, inside, named⟩ := stands; exact ⟨entry, inside, named⟩) (by
+      obtain ⟨child, member, hosted⟩ := declared
+      obtain ⟨host, found, declares⟩ := hosted
+      have same := Laws.IL.element?_header found
+      -- A boundary is anchored by its host, the scope occurrence's child, through the host's envelope.
+      rcases Laws.IL.declares_eq_true.mp declares with named | ⟨envelope, has, within⟩
+      · exact ⟨element, .inl rfl, .inl (.inr (.inr (.inl ⟨stands, child, member, same.symm.trans named⟩)))⟩
+      · obtain ⟨boundary, inside, named⟩ := within
+        exact ⟨child.header.id, .inr (.inr (.inr (.inl ⟨host, envelope, found, has, boundary, inside, named⟩))),
+          .inl (.inr (.inr (.inl ⟨stands, child, member, rfl⟩)))⟩)
+
 /-- Flow's record beside `WellFormed`, an outflow's flows read off states that kept `srel` beside it. -/
 theorem flowOps_alongside {srel : State → Prop} {program : Program} (side : FrameAlongside program rel srel)
     (occurs : OccursAlongside program rel) (ops : Laws.Flow.FlowOps program (WellFormed program)) :
     Laws.Flow.FlowOps program (fun s => WellFormed program s ∧ rel s) fun s => WellFormed program s ∧ srel s where
-  emit s occurrence flows holds stands continues :=
-    ⟨ops.emit s occurrence flows holds.1 stands (continues.mono fun _ held => held.1),
-      side.emit s occurrence flows holds.1 stands continues holds.2⟩
+  emit s occurrence flows source holds stands continues :=
+    ⟨ops.emit s occurrence flows source holds.1 stands (continues.mono fun _ held => held.1),
+      side.emit s occurrence flows source holds.1 stands continues holds.2⟩
   complete s occurrence leave writes rule holds member begun offered :=
     ⟨ops.complete s occurrence leave writes rule holds.1 member begun (offered.mono fun _ held => held.1),
       side.complete s _ leave writes rule (.inl offered) holds.2⟩
-  openJob s element scope detail holds stands declared anchorable :=
-    ⟨ops.openJob s element scope detail holds.1 stands declared anchorable,
-      side.openJob occurs holds.1 holds.2 _ element scope none false
-        (by obtain ⟨entry, inside, named⟩ := stands; exact ⟨entry, inside, named⟩) anchorable
-        ⟨element, .inl rfl, .inl (.inr (.inr (.inl ⟨stands, declared⟩)))⟩⟩
+  openBefore s element scope incoming dueMs priority holds stands declared ends :=
+    ⟨ops.openBefore s element scope incoming dueMs priority holds.1 stands declared ends,
+      openJob_alongside side occurs holds _ stands declared⟩
+  openAfter s element scope flow source dueMs priority holds stands declared numbered :=
+    ⟨ops.openAfter s element scope flow source dueMs priority holds.1 stands declared numbered,
+      openJob_alongside side occurs holds _ stands declared source⟩
+  openFinish s element scope dueMs priority holds stands declared outflowless :=
+    ⟨ops.openFinish s element scope dueMs priority holds.1 stands declared outflowless,
+      openJob_alongside side occurs holds _ stands declared⟩
 
 theorem joinOps_alongside {program : Program} (side : FrameAlongside program rel)
     (ops : Laws.Flow.JoinOps program (WellFormed program) Laws.State.Settled) :
@@ -131,9 +215,6 @@ theorem joinOps_alongside {program : Program} (side : FrameAlongside program rel
     ⟨ops.complete s id leave writes rule holds.1 settled (offered.mono fun _ held => held.1),
       side.complete s id leave writes rule (.inl offered) holds.2⟩
   completed := ops.completed
-  armGateway s occurrence header payload holds member begun gateway :=
-    ⟨ops.armGateway s occurrence header payload holds.1 member begun gateway,
-      side.armGateway s occurrence header payload holds.1 member gateway holds.2⟩
 
 /-- Leaving a scope occurrence keeps no instance entry it did not have. -/
 private theorem leaveScope_entries (s : State) (scope : ScopeOccurrenceId) :
@@ -154,14 +235,16 @@ private theorem setRun_anchored {inv : State → Prop} {program : Program} {t : 
 
 /-- Multi-Instance's record beside `WellFormed`, through `Alongside`'s instance leave and run replacement. -/
 theorem multiInstanceOps_alongside {program : Program} (side : Alongside program rel)
+    (instances : InstancesAlongside program rel)
     (ops : Laws.MultiInstance.MultiInstanceOps program (WellFormed program) Laws.State.Settled) :
     Laws.MultiInstance.MultiInstanceOps program (fun s => WellFormed program s ∧ rel s) Laws.State.Settled where
   issued s holds := ops.issued s holds.1
   keyed s holds := ops.keyed s holds.1
-  contexts s holds := ops.contexts s holds.1
-  record le s run index scope output results holds member slot stands fits := by
-    have recorded := ops.record le s run index scope output results holds.1 member slot stands fits
-    have parentOf := (holds.1.settled.placed run member _ (List.mem_of_getElem? slot)).2
+  slotScopesIssued s holds := ops.slotScopesIssued s holds.1
+  record le s run index scope how results holds member slot stands fits := by
+    have recorded := ops.record le s run index scope how results holds.1 member slot stands fits
+    have parentOf := fun entry inside named =>
+      ((holds.1.settled.placed run member _ (List.mem_of_getElem? slot)).2 entry inside named).1
     obtain ⟨entry, inside, named⟩ := List.mem_map.mp stands
     subst named
     obtain ⟨left, -, frame⟩ := Laws.State.leaveChild_wellFormed holds.1 inside (parentOf entry inside rfl)
@@ -183,23 +266,56 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
   housed s occurrence holds member := ops.housed s occurrence holds.1 member
   keys s occurrence holds member := ops.keys s occurrence holds.1 member
   linked s run holds member := ops.linked s run holds.1 member
+  recordWrites s facts holds :=
+    have recorded := ops.recordWrites s facts holds.1
+    ⟨⟨recorded.1, side.recordWrites facts holds.2⟩, recorded.2⟩
   hold s held holds member := ⟨ops.hold s held holds.1 member, side.hold holds.2 held⟩
+  stage s element scope body dueMs priority holds stands unslotted settled looping anchored :=
+    have staged := ops.stage s element scope body dueMs priority holds.1 stands unslotted settled looping
+      (anchored.mono fun _ held => held.1)
+    ⟨⟨staged.1, side.openInstanceJob holds.1 dueMs priority element scope body (instances s element scope body .element holds.1
+      (.staged settled.1 looping unslotted) (List.mem_map.mp stands) anchored holds.2)⟩,
+      staged.2⟩
+  standAfter s run index scope writes priority holds member slot standing anchored := by
+    have stood := ops.standAfter s run index scope writes priority holds.1 member slot standing
+      (anchored.mono fun _ => And.left)
+    -- The record keeping the writes is anchored where the body's is; the anchor where the instance was entered for it.
+    have set : rel (Feature.MultiInstance.setRun s { run with awaiting := run.awaiting.insert index writes }) := by
+      rw [Laws.MultiInstance.setRun_eq]
+      exact side.runs _ _ _ holds.1 (setRun_anchored (next := { run with awaiting := run.awaiting.insert index writes })
+        ⟨run.element, .inl rfl, .inl (.inr (.inr (.inr (.inr (.inl ⟨run, member, rfl, rfl⟩)))))⟩) holds.2
+    obtain ⟨entry, inside, named⟩ := List.mem_map.mp standing
+    have frame : (Feature.MultiInstance.setRun s { run with awaiting := run.awaiting.insert index writes }).scopes =
+        s.scopes := by rw [Laws.MultiInstance.setRun_eq]
+    have issued : Laws.State.OccurrenceIssued
+        (Feature.MultiInstance.setRun s { run with awaiting := run.awaiting.insert index writes }) run.occurrence := by
+      rw [Laws.MultiInstance.setRun_eq]; exact (ops.bodies s run holds.1 member).1
+    refine ⟨⟨stood.1, set⟩, ⟨stood.2.1, ?_⟩, stood.2.2⟩
+    rw [Laws.MultiInstance.stand_eq]
+    have awaits : Laws.MultiInstance.SlotAwaits
+        (Feature.MultiInstance.setRun s { run with awaiting := run.awaiting.insert index writes }) scope run.occurrence :=
+      ⟨{ run with awaiting := run.awaiting.insert index writes }, by
+        rw [Laws.State.multiInstances_eq, Laws.MultiInstance.setRun_runs, Laws.State.mem_multiInstanceList_insert]
+        exact .inl (Eq.refl _), Eq.refl _, index, by rw [Laws.State.activeIndex_def] at slot ⊢; exact slot, by simp only [Std.ExtTreeMap.getElem?_insert_self, Option.isSome_some]⟩
+    exact side.openInstanceAfterJob stood.1 _ _ _ _ _ (instances _ _ _ _ .job stood.1 (.awaited issued awaits)
+      ⟨entry, frame ▸ inside, named⟩ anchored set)
   enter s element parent locals owner holds stands owned anchored :=
     have entered := ops.enter s element parent locals owner holds.1 stands owned (anchored.mono fun _ => And.left)
     ⟨⟨entered.1, side.enterScope s element parent locals owner holds.1 stands anchored holds.2⟩, entered.2⟩
-  arm s occurrence element holds member begun named :=
-    have armed := ops.arm s occurrence element holds.1 member begun named
-    ⟨⟨armed.1, side.arm s _ _ _ holds.1 ⟨occurrence, member, rfl, named.symm, rfl⟩ holds.2⟩, armed.2⟩
-  begin s request holds bare stands continued anchored :=
-    have begun := ops.begin s request holds.1 bare stands continued (anchored.mono fun _ => And.left)
-    ⟨⟨begun.1, side.instanceBegin s request holds.1 anchored holds.2⟩, begun.2⟩
+  bind s scope locals holds stands :=
+    have bound := ops.bind s scope locals holds.1 stands
+    ⟨⟨bound.1, by rw [Laws.State.bindLocals_eq]; exact side.frame s _ .same holds.2⟩, bound.2⟩
+  begin s request holds bare stands continued unheld anchored :=
+    have begun := ops.begin s request holds.1 bare stands continued unheld (anchored.mono fun _ => And.left)
+    ⟨⟨begun.1, side.instanceBegin s request holds.1 unheld anchored holds.2⟩, begun.2⟩
   defer s requests holds bare anchored :=
     have deferred := ops.defer s requests holds.1 bare fun request member => (anchored request member).mono
       fun _ => And.left
-    ⟨⟨deferred.1, side.defer s requests holds.1 anchored holds.2⟩, deferred.2⟩
-  runs s base next loop holds settled placed coherent opens anchored linked parented :=
+    ⟨⟨deferred.1, side.defer s requests holds.1 (fun request member => (bare request member).2.2.2) anchored holds.2⟩,
+      deferred.2⟩
+  runs s base next loop holds settled placed coherent opens anchored linked parented stored :=
     have ran := ops.runs s base next loop holds.1 settled placed coherent opens (anchored.mono fun _ => And.left) linked
-      parented
+      parented stored
     ⟨⟨ran.1, by
       rw [Laws.MultiInstance.setRun_eq]
       exact side.runs _ _ _ holds.1 (setRun_anchored anchored) holds.2⟩, ran.2⟩
@@ -210,15 +326,15 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
 theorem startsOps_alongside {program : Program} (side : FrameAlongside program rel)
     (ops : Laws.Starts.StartsOps (WellFormed program)) :
     Laws.Starts.StartsOps fun s => WellFormed program s ∧ rel s where
-  clock s atMs holds :=
-    ⟨ops.clock s atMs holds.1, side.frame s _ .same holds.2⟩
   complete s occurrence leave writes rule holds member begun unnamed :=
     ⟨ops.complete s occurrence leave writes rule holds.1 member begun unnamed, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
 
 theorem scopesOps_alongside {program : Program} (side : FrameAlongside program rel)
     (ops : Laws.Scopes.ScopesOps program (WellFormed program)) :
     Laws.Scopes.ScopesOps program fun s => WellFormed program s ∧ rel s where
+  recordWrites s facts holds := ⟨ops.recordWrites s facts holds.1, side.recordWrites facts holds.2⟩
   hold s held holds member := ⟨ops.hold s held holds.1 member, side.hold holds.2 held⟩
+  cancel s id holds := ⟨ops.cancel s id holds.1, side.signal holds.2 _⟩
   owner s scope occurrence holds member owned link := ops.owner s scope occurrence holds.1 member owned link
   complete s occurrence leave writes rule holds member begun unnamed :=
     ⟨ops.complete s occurrence leave writes rule holds.1 member begun unnamed, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
@@ -232,19 +348,20 @@ theorem scopesOps_alongside {program : Program} (side : FrameAlongside program r
       · exact strictly.2 ((ready o.id reserved).2.2 o inside rfl)
     ⟨⟨cleared.1, side.clearInside le s _ _ holds.1 (holds.1.owned.occurrenceScopes occurrence member) kept holds.2⟩,
       cleared.2⟩
+  clearFired le s scope holds present :=
+    have cleared := ops.clearFired le s scope holds.1 present
+    ⟨⟨cleared.1, side.clearInside le s scope [] holds.1 present (fun _ _ none => by simp at none) holds.2⟩, cleared.2⟩
   enter s element locals occurrence inner holds member begun named ready :=
     have entered := ops.enter s element locals occurrence inner holds.1 member begun named ready
     ⟨⟨entered.1, side.enterScope s _ _ _ _ holds.1 (holds.1.owned.occurrenceScopes _ member)
       (named ▸ Laws.Flow.Anchored.occurrence member) holds.2⟩,
       entered.2⟩
-  arm s occurrence element holds member begun named := ⟨ops.arm s occurrence element holds.1 member begun named,
-    side.arm s _ _ _ holds.1 ⟨occurrence, member, rfl, named.symm, rfl⟩ holds.2⟩
-  armScope s scope holds stands := ⟨ops.armScope s scope holds.1 stands, side.signal holds.2 _⟩
   begin s request holds stands inner flows owned nodup admitted anchored :=
     ⟨ops.begin s request holds.1 stands inner flows owned nodup admitted (anchored.mono fun _ => And.left),
       side.signalBegin _ _ holds.1 (.flows flows owned) anchored holds.2⟩
-  armed := ops.armed
-  scopeArmed := ops.scopeArmed
+  endInstance s status failure holds recorded := ⟨ops.endInstance s status failure holds.1 recorded, side.signal holds.2 _⟩
+  handling s handledError holds := ⟨ops.handling s handledError holds.1, side.frame s _ .same holds.2⟩
+  interrupt s interrupted holds := ⟨ops.interrupt s interrupted holds.1, side.frame s _ .same holds.2⟩
   signalScopes := ops.signalScopes
 
 /-- A clearing keeps no scope occurrence and no instance entry it did not have. -/
@@ -261,37 +378,59 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
     Laws.Propagation.PropagationOps program fun s => WellFormed program s ∧ rel s where
   complete s occurrence leave writes rule holds member begun unnamed :=
     ⟨ops.complete s occurrence leave writes rule holds.1 member begun unnamed, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
+  hostLeave s host holds settled :=
+    ⟨ops.hostLeave s host holds.1 settled, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete fun _ => nofun)⟩
   raise s raised occurrence holds member begun raises :=
     ⟨ops.raise s raised occurrence holds.1 member begun (raises.imp fun _ => And.left),
       occurs.raise s raised occurrence holds.1 raises holds.2⟩
-  fire s item fired holds := ⟨ops.fire s item fired holds.1, side.signal holds.2 _⟩
+  fire s item address reach variables holds member signalled :=
+    ⟨ops.fire s item address reach variables holds.1 member signalled, side.signal holds.2 _⟩
   batchIntents s batchIntents holds :=
     ⟨ops.batchIntents s batchIntents holds.1, side.frame s _ .same holds.2⟩
   compensate s occurrence scope activity trigger leave holds member begun begunFrom unnamed named :=
     ⟨ops.compensate s occurrence scope activity trigger leave holds.1 member begun (begunFrom.imp fun _ => And.left)
       unnamed named, occurs.throwCompensate s occurrence scope activity trigger leave holds.1 begunFrom named unnamed
         holds.2⟩
+  failScope le s level owner code message decided holds found standing :=
+    ⟨ops.failScope le s level owner code message decided holds.1 found standing, by
+      obtain ⟨entry, inside, named, -⟩ := (Laws.State.exitOwner?_some found).2
+      have disarmed := Laws.State.disarm_wellFormed holds.1 owner.id
+      have stands : level ∈ Laws.State.scopeIds (s.disarm owner.id) := by
+        have kept : (s.disarm owner.id).scopes = s.scopes := by rw [Laws.State.disarm_def]
+        unfold Laws.State.scopeIds; rw [kept]; exact List.mem_map.mpr ⟨entry, inside, named⟩
+      have clearedWell := Laws.State.clearAll_wellFormed (le := le) disarmed stands
+      have clearedRel := side.clearInside le (s.disarm owner.id) level [] disarmed stands
+        (fun _ _ none => by simp at none) (side.disarm s owner.id holds.1 holds.2)
+      rw [Laws.State.failExit_eq]
+      dsimp only
+      refine occurs.errorCompensate _ level _ code message decided ?_ ⟨rfl, _, ⟨clearedWell, clearedRel⟩, rfl⟩
+        (side.activate clearedRel clearedWell.issuer _ _ _)
+      rw [Laws.State.activate_eq, Laws.State.issue_eq]
+      exact Laws.State.issue_wellFormed clearedWell _ fun _ same => by
+        cases same; exact Laws.State.instanceOf_tabled clearedWell.issued _⟩
   terminate le s occurrence holds member begun :=
     have cleared := ops.terminate le s occurrence holds.1 member begun
     ⟨⟨cleared.1, side.clearInside le s _ _ holds.1 (holds.1.owned.occurrenceScopes occurrence member)
       (fun _ inside keeps strictly => strictly.2 (congrArg Occurrence.scope (Laws.State.nodup_map_eq
         holds.1.distinct.occurrences inside member (List.mem_singleton.mp keeps)))) holds.2⟩, cleared.2⟩
-  openItem s kind occurrence holds member begun unstarted role :=
-    ⟨ops.openItem s kind occurrence holds.1 member begun unstarted role, side.openItem holds.2 holds.1.issuer kind occurrence⟩
+  openEffect s detail occurrence holds member begun unstarted role event :=
+    ⟨ops.openEffect s detail occurrence holds.1 member begun unstarted role event,
+      side.openItem holds.2 holds.1.issuer (.effect detail) occurrence⟩
   signalOccurrences := ops.signalOccurrences
+  signalItems := ops.signalItems
   signalFrame := ops.signalFrame
-  begin s element scope holds stands anchored :=
-    ⟨ops.begin s element scope holds.1 stands (anchored.mono fun _ => And.left), side.signalBegin _ _ holds.1
+  begin s element scope handled offers holds stands anchored :=
+    ⟨ops.begin s element scope handled offers holds.1 stands (anchored.mono fun _ => And.left), side.signalBegin _ _ holds.1
       (.fresh rfl rfl) ⟨anchored, fun _ _ none => (by cases none), fun _ none => by cases none⟩ holds.2⟩
   cancel s id holds := ⟨ops.cancel s id holds.1, side.signal holds.2 _⟩
   withdrawHeld s scope holds := ⟨ops.withdrawHeld s scope holds.1, side.withdrawHeld holds.2 scope⟩
-  occur s element scope leave writes rule holds bounded anchored :=
-    ⟨ops.occur s element scope leave writes rule holds.1 bounded (anchored.mono fun _ => And.left),
-      occurs.occur _ _ _ _ _ _ holds.1 (.inl bounded) anchored holds.2⟩
+  carry s carried holds := ⟨ops.carry s carried holds.1, by
+    rw [Laws.State.carryUnoffered_eq]; exact side.frame s _ (Proofs.Frame.offered_unmoved s _) holds.2⟩
+  occur s element scope leave writes rule offers holds bounded anchored :=
+    ⟨ops.occur s element scope leave writes rule offers holds.1 bounded (anchored.mono fun _ => And.left),
+      occurs.occur _ _ _ _ _ _ _ holds.1 (.inl bounded) anchored holds.2⟩
   write s scope writes rule holds := ⟨ops.write s scope writes rule holds.1, side.signal holds.2 _⟩
-  failCompensation s handler code message origin holds :=
-    ⟨ops.failCompensation s handler code message origin holds.1, side.signal holds.2 _⟩
-  fail s failure holds := ⟨ops.fail s failure holds.1, side.signal holds.2 _⟩
+  endInstance s status failure holds recorded := ⟨ops.endInstance s status failure holds.1 recorded, side.signal holds.2 _⟩
   disarm s host holds :=
     have disarmed := ops.disarm s host holds.1
     ⟨⟨disarmed.1, side.disarm s host holds.1 holds.2⟩, disarmed.2⟩
@@ -304,8 +443,8 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
         (side.clearInside le s scope [] holds.1 (List.mem_map.mpr stands) (fun _ _ none => by simp at none) holds.2)⟩
 
 /-- Compensation runs' record beside `WellFormed`: a context `Laws.Compensation.RunsOps` leaves is a running one
-(`LeavesOwned`), the runs it stores hold only contexts held or fresh (`StoresHeldOrFresh`) and resume by pending
-reservations (`ResumesPending`), and an ended run's resume is pending. -/
+(`LeavesOwned`), the runs it stores resume by pending reservations (`ResumesPending`), and an ended run's resume is
+pending. -/
 theorem runsOps_alongside {program : Program} (side : StoresAlongside program rel)
     (occurs : OccursAlongside program rel)
     (ops : Laws.Compensation.RunsOps program (WellFormed program) Laws.State.Settled) :
@@ -315,7 +454,7 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
   triggered s scope activity trigger leave resume holds queued := ops.triggered s scope activity trigger leave resume holds.1 queued
   issued s holds := ops.issued s holds.1
   keyed s holds := ops.keyed s holds.1
-  slotsIssued s holds := ops.slotsIssued s holds.1
+  slotScopesIssued s holds := ops.slotScopesIssued s holds.1
   tabled s holds := ops.tabled s holds.1
   retainedIndexed s holds := ops.retainedIndexed s holds.1
   store s compensation reporting holds kept contexts resumes provenance indexed retainedIn counted triggered tabled committed
@@ -323,19 +462,25 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
     have stored := ops.store s compensation reporting holds.1 kept contexts (fun run member element at_ leave resumed =>
       (resumes run member element at_ leave resumed).imp fun _ => And.imp_left And.left)
       (provenance.weaken fun _ => And.left) indexed retainedIn counted triggered tabled committed reported
-    ⟨⟨stored.1, side.storeRuns s compensation holds.1 (fun run member context running =>
-      (contexts run member context running).imp_right fun none ⟨body, inside, active⟩ => none body inside active)
+    ⟨⟨stored.1, side.storeRuns s compensation holds.1
       (fun run member element at_ leave resumed => .inr ((resumes run member element at_ leave resumed).imp
         fun _ => And.imp_left And.right)) provenance holds.2 reporting reported⟩, stored.2⟩
   enter s element parent locals holds stands anchor :=
     have entered := ops.enter s element parent locals holds.1 stands anchor
     ⟨⟨entered.1, side.enterScope s element parent locals none holds.1 stands
       ⟨element, .inl rfl, .inl (.inr (.inr (.inr (.inr (.inr anchor)))))⟩ holds.2⟩, entered.2⟩
+  recordWrites s facts holds :=
+    have recorded := ops.recordWrites s facts holds.1
+    ⟨⟨recorded.1, side.recordWrites facts holds.2⟩, recorded.2⟩
   entered := ops.entered
   fresh s element parent locals holds stands := ops.fresh s element parent locals holds.1 stands
   signalled := ops.signalled
   signalGrows := ops.signalGrows
   cancel s id holds := have queued := ops.cancel s id holds.1; ⟨⟨queued.1, side.signal holds.2 _⟩, queued.2⟩
+  raise s scope owner code message decided holds found :=
+    have queued := ops.raise s scope owner code message decided holds.1 found
+    ⟨⟨queued.1, side.raise s _ _ holds.1 (Laws.State.isCancel_error _ _) (.inl ⟨owner, (Laws.State.exitOwner?_some found).1,
+      by rw [Laws.State.exitOrigin_def], by rw [Laws.State.exitOrigin_def]⟩) holds.2⟩, queued.2⟩
   ready s scope trigger ordinal holds :=
     have queued := ops.ready s scope trigger ordinal holds.1; ⟨⟨queued.1, side.signal holds.2 _⟩, queued.2⟩
   complete s id leave writes rule holds settled resumed :=
@@ -345,7 +490,7 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
   occur s element scope leave writes rule holds pending resumed :=
     have queued := ops.occur s element scope leave writes rule holds.1 (pending.imp fun _ => And.imp_left And.left)
       (resumed.imp fun _ held => ⟨held.1.1, held.2⟩)
-    ⟨⟨queued.1, occurs.occur _ _ _ _ _ _ holds.1 (.inr (pending.imp fun _ => And.imp_left And.right)) (.inr resumed) holds.2⟩,
+    ⟨⟨queued.1, occurs.occur _ _ _ _ _ _ _ holds.1 (.inr (pending.imp fun _ => And.imp_left And.right)) (.inr resumed) holds.2⟩,
       queued.2⟩
   begin s handler context scope holds stands entered standing :=
     have queued := ops.begin s handler context scope holds.1 stands entered standing
@@ -353,6 +498,13 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
     ⟨⟨queued.1, side.signalBegin _ _ holds.1 (.handler rfl rfl)
       ⟨⟨handler, .inl rfl, .inl (.inr (.inl ⟨entry, member, facts.2.1, .inr ⟨facts.1, facts.2.2⟩⟩))⟩,
         fun _ _ none => (by cases none), fun _ none => by cases none⟩ holds.2⟩, queued.2⟩
+  stand s handler context scope dueMs priority holds stands entered keyed stood :=
+    have opened := ops.stand s handler context scope dueMs priority holds.1 stands entered keyed stood
+    have ⟨entry, member, facts⟩ := entered
+    ⟨⟨opened.1, by
+      rw [Laws.State.openHandlerJob_eq]
+      exact side.openJob occurs holds.1 holds.2 _ handler context .job (by simp) ⟨entry, member, facts.1⟩
+        ⟨handler, .inl rfl, .inl (.inr (.inl ⟨entry, member, facts.2.1, .inr ⟨facts.1, facts.2.2⟩⟩))⟩⟩, opened.2⟩
   leave le s entry parent holds member link running :=
     have left := ops.leave le s entry parent holds.1 member link running
     ⟨⟨left.1, side.leaveScope le s entry.id holds.1 (List.mem_map.mpr ⟨entry, member, rfl⟩) (.inr running)
@@ -376,10 +528,10 @@ private theorem item_completesFrom {program : Program} {s t : State} (formed : W
 those the item's state held. -/
 private theorem reopened_occurrences {program : Program} {s : State} (formed : WellFormed program s) {item : OpenItem}
     (member : item ∈ itemList s.openItems) {kind : OpenKind} {element : ElementId} {scope : ScopeOccurrenceId}
-    (stands : scope ∈ Laws.State.scopeIds s) {host : Option OccurrenceId} {passive : Bool} {o : Occurrence}
-    (inside : o ∈ ((s.closeItem item.id).openSubscription kind element scope host passive).1.occurrences)
+    (stands : scope ∈ Laws.State.scopeIds s) {site : ItemSite} {o : Occurrence}
+    (inside : o ∈ ((s.closeItem item.id).openSubscription kind element scope site).1.occurrences)
     (same : o.id = item.id.occurrence) : o ∈ s.occurrences := by
-  have reserves := Laws.State.reserve_reserves (s.closeItem item.id) element scope
+  have reserves := Laws.State.reserve_reserves (s.closeItem item.id) element scope site.role
   rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq] at inside
   rcases reserves.mem_occurrences inside with old | fresh
   · rwa [Laws.State.closeItem_eq] at old
@@ -394,34 +546,15 @@ private theorem reopened_occurrences {program : Program} {s : State} (formed : W
     exact Laws.State.OccurrenceGrows.of_same (s := s) (t := s.closeItem item.id) (by rw [Laws.State.closeItem_eq])
       (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) (.of_eq (by rw [Laws.State.closeItem_eq])) _ below
 
-/-- Closing an item keeps every occurrence. -/
-private theorem closed_occurrences {s : State} {id : ItemKey} :
-    ∀ occurrence ∈ s.occurrences, occurrence ∈ (s.closeItem id).occurrences :=
-  fun _ inside => by rw [Laws.State.closeItem_eq]; exact inside
-
-/-- An open item's scope occurrence stands once any item is closed, which keeps the scope occurrences. -/
-theorem item_stands {program : Program} {s : State} {item : OpenItem} (formed : WellFormed program s)
-    (member : item ∈ itemList s.openItems) {id : ItemKey} : Laws.Step.ScopeStands (s.closeItem id) item.scope := by
-  rw [Laws.State.closeItem_eq]
-  exact List.mem_map.mp (formed.owned.itemScopes item member)
-
-/-- Work linked to what an open item of a well-formed state waits on is anchored in the item's scope occurrence of
-any state that keeps the item's occurrences: the item's reservation lies there (`Owned.itemOccurrences`). -/
-theorem item_anchored {inv : State → Prop} {program : Program} {s t : State} {item : OpenItem} {element : ElementId}
-    (formed : WellFormed program s) (member : item ∈ itemList s.openItems)
-    (kept : ∀ occurrence ∈ s.occurrences, occurrence ∈ t.occurrences)
-    (linked : Laws.Flow.Linked program item.element element) : Laws.Flow.Anchored inv program t element item.scope := by
-  obtain ⟨occurrence, inside, facts⟩ := formed.owned.itemOccurrences item member
-  exact ⟨item.element, linked, .inl (.inl ⟨occurrence, kept _ inside, facts.2.2, facts.2.1⟩)⟩
-
 /-- `item_begins` when only the occurrences in the item's own scope occurrence named by its reservation stay, as an
 interrupting Event Sub-Process start's withdrawal of its host's boundaries keeps them (`disarm_keeps_owned`). -/
 theorem item_begins_reserved {inv : State → Prop} {program : Program} {s t : State} {item : OpenItem} {element : ElementId}
-    {writes : List (String × Value)} {inner : Option OccurrenceId} (formed : WellFormed program s) (member : item ∈ itemList s.openItems)
+    {writes locals : List (String × Value)} {inner : Option OccurrenceId} (formed : WellFormed program s)
+    (member : item ∈ itemList s.openItems)
     (kept : ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence → occurrence.scope = item.scope →
       occurrence ∈ t.occurrences)
     (linked : Laws.Flow.Linked program item.element element) :
-    Laws.Flow.BeginAnchored inv program t { element, scope := item.scope, writes, inner } := by
+    Laws.Flow.BeginAnchored inv program t { element, scope := item.scope, writes, inner, locals } := by
   obtain ⟨occurrence, inside, facts⟩ := formed.owned.itemOccurrences item member
   exact ⟨⟨item.element, linked, .inl (.inl ⟨occurrence, kept _ inside facts.1 facts.2.2, facts.2.2, facts.2.1⟩)⟩,
     fun _ _ none => (by cases none), fun _ none => by cases none⟩
@@ -429,10 +562,11 @@ theorem item_begins_reserved {inv : State → Prop} {program : Program} {s t : S
 /-- A begin in an open item's scope occurrence, of an element linked to what the item waits on, naming no reservation
 and no incoming flow, comes from the item's reservation. -/
 theorem item_begins {inv : State → Prop} {program : Program} {s t : State} {item : OpenItem} {element : ElementId}
-    {writes : List (String × Value)} {inner : Option OccurrenceId} (formed : WellFormed program s) (member : item ∈ itemList s.openItems)
+    {writes locals : List (String × Value)} {inner : Option OccurrenceId} (formed : WellFormed program s)
+    (member : item ∈ itemList s.openItems)
     (kept : ∀ occurrence ∈ s.occurrences, occurrence ∈ t.occurrences)
     (linked : Laws.Flow.Linked program item.element element) :
-    Laws.Flow.BeginAnchored inv program t { element, scope := item.scope, writes, inner } :=
+    Laws.Flow.BeginAnchored inv program t { element, scope := item.scope, writes, inner, locals } :=
   ⟨item_anchored formed member kept linked, fun _ _ none => (by cases none), fun _ none => by cases none⟩
 
 /-- Disarming the occurrence `host` that owns `scope` keeps every occurrence standing in `scope`: an item attached to
@@ -464,24 +598,53 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
     (occurs : OccursAlongside program rel)
     (ops : Laws.Subscriptions.SubscriptionsOps program (WellFormed program)) :
     Laws.Subscriptions.SubscriptionsOps program fun s => WellFormed program s ∧ rel s where
-  fire s item fired holds := ⟨ops.fire s item fired holds.1, side.signal holds.2 _⟩
-  rekind s id kind holds waits :=
-    ⟨ops.rekind s id kind holds.1 waits, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ .same holds.2⟩
-  awaits := ops.awaits
+  fire s id write holds fireable := ⟨ops.fire s id write holds.1 fireable, side.signal holds.2 _⟩
+  recordDropped s facts holds := ⟨ops.recordDropped s facts holds.1, side.recordDropped facts holds.2⟩
+  rekindJob s item detail holds member phased :=
+    ⟨ops.rekindJob s item detail holds.1 member phased, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ (.same (reachStep := .shift _ _ rfl rfl rfl)) holds.2⟩
+  rekindTimer s item detail holds member kept :=
+    ⟨ops.rekindTimer s item detail holds.1 member kept, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ (.same (reachStep := .shift _ _ rfl rfl rfl)) holds.2⟩
+  rekindConditional s id detail holds stored :=
+    ⟨ops.rekindConditional s id detail holds.1 stored, by rw [Laws.State.rekindItem_eq]; exact side.frame s _ (.same (reachStep := .shift _ _ rfl rfl rfl)) holds.2⟩
   disarm s host holds := ⟨ops.disarm s host holds.1, side.disarm s host holds.1 holds.2⟩
-  openItem s kind occurrence holds member begun unstarted role :=
-    ⟨ops.openItem s kind occurrence holds.1 member begun unstarted role, side.openItem holds.2 holds.1.issuer kind occurrence⟩
-  openSubscription s kind element scope host passive holds stands hangs waits reservable anchored :=
-    ⟨ops.openSubscription s kind element scope host passive holds.1 stands hangs waits reservable
-      (anchored.mono fun _ => And.left),
-      side.openSubscription occurs holds.1 holds.2 kind element scope host passive stands reservable anchored⟩
-  follow s item detail holds member reservable :=
-    ⟨ops.follow s item detail holds.1 member reservable,
-      side.openSubscription occurs holds.1 holds.2 _ _ _ _ _ (List.mem_map.mp (holds.1.owned.itemScopes item member))
-        reservable (item_anchored holds.1 member (fun _ => id) (.inl rfl))⟩
-  subscribed s kind element scope host passive holds := ops.subscribed s kind element scope host passive holds.1
-  closeComplete s item leave writes holds member named :=
-    ⟨ops.closeComplete s item leave writes holds.1 member named, side.complete _ _ _ _ _
+  openTimer s detail occurrence holds member begun unstarted role reservable caught repeating :=
+    ⟨ops.openTimer s detail occurrence holds.1 member begun unstarted role reservable caught repeating,
+      side.openItem holds.2 holds.1.issuer _ occurrence⟩
+  openMessage s detail occurrence holds member begun unstarted role reservable caught :=
+    ⟨ops.openMessage s detail occurrence holds.1 member begun unstarted role reservable caught,
+      side.openItem holds.2 holds.1.issuer _ occurrence⟩
+  openSignal s detail occurrence holds member begun unstarted role reservable caught :=
+    ⟨ops.openSignal s detail occurrence holds.1 member begun unstarted role reservable caught,
+      side.openItem holds.2 holds.1.issuer _ occurrence⟩
+  openConditional s detail occurrence holds member begun unstarted role caught :=
+    ⟨ops.openConditional s detail occurrence holds.1 member begun unstarted role caught,
+      side.openItem holds.2 holds.1.issuer _ occurrence⟩
+  subscribeTimer s detail element scope site holds role stands hangs reservable declared repeating anchored placed :=
+    ⟨ops.subscribeTimer s detail element scope site holds.1 role stands hangs reservable declared repeating
+      (anchored.mono fun _ => And.left) placed,
+      side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
+  subscribeMessage s detail element scope site holds role stands hangs reservable declared anchored placed :=
+    ⟨ops.subscribeMessage s detail element scope site holds.1 role stands hangs reservable declared
+      (anchored.mono fun _ => And.left) placed,
+      side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
+  subscribeSignal s detail element scope site holds role unwaited stands hangs reservable declared anchored placed :=
+    ⟨ops.subscribeSignal s detail element scope site holds.1 role unwaited stands hangs reservable declared
+      (anchored.mono fun _ => And.left) placed,
+      side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
+  subscribeConditional s detail element scope site holds role stands hangs reservable declared anchored placed :=
+    ⟨ops.subscribeConditional s detail element scope site holds.1 role stands hangs reservable declared
+      (anchored.mono fun _ => And.left) placed,
+      side.openSubscription occurs holds.1 holds.2 _ element scope site role stands reservable anchored⟩
+  follow s item next failed holds member recurring :=
+    have timed : item.kind.view.timer.isSome = true := by obtain ⟨_, found, _⟩ := recurring; rw [found]; rfl
+    ⟨ops.follow s item next failed holds.1 member recurring, by
+      rw [Laws.State.rekindItem_eq]
+      refine side.frame _ _ (.same (reachStep := .shift _ _ rfl rfl rfl)) ?_
+      exact side.openTimer occurs holds.1 holds.2 _ _ _ _ ((holds.1.sited item member).2.2.1 timed)
+        (List.mem_map.mp (holds.1.owned.itemScopes item member)) (item_anchored holds.1 member (fun _ => id) (.inl rfl))⟩
+  subscribed s kind element scope site holds := ops.subscribed s kind element scope site holds.1
+  closeComplete s item leave writes holds member unstaged named :=
+    ⟨ops.closeComplete s item leave writes holds.1 member unstaged named, side.complete _ _ _ _ _
       (item_completesFrom holds.1 holds.2 member (fun _ inside _ => by rwa [Laws.State.closeItem_eq] at inside)
         (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) named) (side.closeItem holds.2 item.id)⟩
   gatewayComplete s item gateway leave writes holds member attached named :=
@@ -495,9 +658,9 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
         (by rw [Laws.State.signal_eq, Laws.State.disarm_def, Laws.State.closeItem_eq]) named)
       (side.signal (side.disarm _ gateway (Laws.State.closeItem_fired holds.1 member).1
         (side.closeItem holds.2 item.id)) _)⟩
-  interruptComplete s item host leave writes holds member named :=
+  interruptComplete s item host leave writes holds member unstaged named :=
     have kept := Laws.State.withdrawOccurrence_kept (s.closeItem item.id) host
-    ⟨ops.interruptComplete s item host leave writes holds.1 member named, side.complete _ _ _ _ _
+    ⟨ops.interruptComplete s item host leave writes holds.1 member unstaged named, side.complete _ _ _ _ _
       (item_completesFrom holds.1 holds.2 member
         (fun _ inside _ => by
           rw [Laws.State.signal_eq, (Laws.State.withdrawHeldOf_steady _ host).occurrences] at inside
@@ -507,19 +670,19 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
         (by rw [Laws.State.signal_eq, Laws.State.withdrawHeldOf_instances, kept.2.2, Laws.State.closeItem_eq]) named)
       (side.signal (side.withdrawHeldOf (side.withdrawOccurrence (Laws.State.closeItem_fired holds.1 member).1
         (side.closeItem holds.2 item.id) host) host) _)⟩
-  reopenComplete s item detail leave writes holds member reservable named :=
-    ⟨ops.reopenComplete s item detail leave writes holds.1 member reservable named, side.complete _ _ _ _ _
+  reopenComplete s item detail leave writes holds member timed role reservable repeatable named :=
+    ⟨ops.reopenComplete s item detail leave writes holds.1 member timed role reservable repeatable named, side.complete _ _ _ _ _
       (item_completesFrom holds.1 holds.2 member
         (fun o inside same => reopened_occurrences holds.1 member (holds.1.owned.itemScopes item member) inside same)
-        (by rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq, (Laws.State.reserve_reserves _ _ _).scopes, Laws.State.closeItem_eq])
-        (by rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq, Laws.State.reserve_slots, Laws.State.closeItem_eq]) named)
-      (side.openSubscription occurs (Laws.State.closeItem_fired holds.1 member).1 (side.closeItem holds.2 item.id) _ _ _ _ _
+        (by rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq, (Laws.State.reserve_reserves _ _ _ _).scopes, Laws.State.closeItem_eq])
+        (by rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq, Laws.State.reserve_slots (role := _), Laws.State.closeItem_eq]) named)
+      (side.openSubscription occurs (Laws.State.closeItem_fired holds.1 member).1 (side.closeItem holds.2 item.id) _ _ _ _ role
         (item_stands holds.1 member) reservable (item_anchored holds.1 member closed_occurrences (.inl rfl)))⟩
   occur s item element leave writes holds member bounded named listed :=
-    ⟨ops.occur s item element leave writes holds.1 member bounded named listed, occurs.occur _ _ _ _ _ _ holds.1 (.inl bounded)
+    ⟨ops.occur s item element leave writes holds.1 member bounded named listed, occurs.occur _ _ _ _ _ _ _ holds.1 (.inl bounded)
       (.inl ⟨item_anchored holds.1 member (fun _ => id) (.inl named), fun selected same => named ▸ listed selected same⟩)
       holds.2⟩
-  insideBegin s item element locals holds member start linked :=
+  insideBegin s item element writes locals holds member site start linked :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired holds.1 member
     have hosted : WellFormed program ((s.closeItem item.id).withdrawHost item.scope) ∧
         Laws.State.Fired program ((s.closeItem item.id).withdrawHost item.scope) item ∧
@@ -540,43 +703,141 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
             fun o inside placed => disarm_keeps_owned closed ownerIn stands.1 named inside ?_⟩
           rw [placed, stands.2]
         · exact ⟨closed, fired, side.closeItem holds.2 item.id, fun _ inside _ => inside⟩
-    ⟨ops.insideBegin s item element locals holds.1 member start linked,
+    ⟨ops.insideBegin s item element writes locals holds.1 member site start linked,
       side.signalBegin _ _ (Laws.State.withdrawHeld_wellFormed
           (Laws.State.withdrawInside_fired hosted.1 hosted.2.1 item.scope).1 item.scope) (.fresh rfl rfl)
         (item_begins_reserved holds.1 member (fun o inside named placed => by
           rw [(Laws.State.withdrawHeld_steady _ item.scope).occurrences, Laws.State.withdrawInside_eq]
           exact hosted.2.2.2 o (by rw [Laws.State.closeItem_eq]; exact inside) placed) linked)
         (side.withdrawHeld (side.withdrawInside hosted.2.2.1 item.scope) item.scope)⟩
-  closeBegin s item element locals holds member start linked :=
-    ⟨ops.closeBegin s item element locals holds.1 member start linked,
+  insideStand s item element writes locals holds member site linked :=
+    have ⟨closed, fired⟩ := Laws.State.closeItem_fired holds.1 member
+    have hosted : WellFormed program ((s.closeItem item.id).withdrawHost item.scope) ∧
+        Laws.State.Fired program ((s.closeItem item.id).withdrawHost item.scope) item ∧
+        rel ((s.closeItem item.id).withdrawHost item.scope) ∧
+        ∀ o ∈ (s.closeItem item.id).occurrences, o.scope = item.scope →
+          o ∈ ((s.closeItem item.id).withdrawHost item.scope).occurrences := by
+      rw [Laws.State.withdrawHost_def]
+      split
+      · exact ⟨closed, fired, side.closeItem holds.2 item.id, fun _ inside _ => inside⟩
+      · split
+        · rename_i host found
+          obtain ⟨entry, looked, named⟩ := Option.bind_eq_some_iff.mp found
+          have stands := Laws.State.scopeOf?_some looked
+          obtain ⟨owner, ownerIn, ownerId, _⟩ := closed.owned.scopeOwners entry stands.1 host named
+          subst ownerId
+          refine ⟨Laws.State.disarm_wellFormed closed _, Laws.State.disarm_fired fired _,
+            side.disarm _ _ closed (side.closeItem holds.2 item.id),
+            fun o inside placed => disarm_keeps_owned closed ownerIn stands.1 named inside ?_⟩
+          rw [placed, stands.2]
+        · exact ⟨closed, fired, side.closeItem holds.2 item.id, fun _ inside _ => inside⟩
+    ⟨ops.insideStand s item element writes locals holds.1 member site linked,
+      side.signalBegin _ _ (Laws.State.withdrawHeld_wellFormed
+          (Laws.State.withdrawInside_fired hosted.1 hosted.2.1 item.scope).1 item.scope) (.fresh rfl rfl)
+        (item_begins_reserved holds.1 member (fun o inside named placed => by
+          rw [(Laws.State.withdrawHeld_steady _ item.scope).occurrences, Laws.State.withdrawInside_eq]
+          exact hosted.2.2.2 o (by rw [Laws.State.closeItem_eq]; exact inside) placed) linked)
+        (side.withdrawHeld (side.withdrawInside hosted.2.2.1 item.scope) item.scope)⟩
+  closeBegin s item element writes locals holds member site start linked :=
+    ⟨ops.closeBegin s item element writes locals holds.1 member site start linked,
       side.signalBegin _ _ (Laws.State.closeItem_fired holds.1 member).1 (.fresh rfl rfl)
         (item_begins holds.1 member closed_occurrences linked) (side.closeItem holds.2 item.id)⟩
-  reopenBegin s item detail element locals holds member start reservable linked :=
+  reopenBegin s item detail element writes locals holds member timed site start reservable repeatable linked :=
+    have role : item.site.role = .element := by rw [site, Laws.State.role_start]
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired holds.1 member
-    ⟨ops.reopenBegin s item detail element locals holds.1 member start reservable linked,
+    have sited := Laws.State.timer_sited detail (.inl reservable) fun _ => repeatable
+    ⟨ops.reopenBegin s item detail element writes locals holds.1 member timed site start reservable repeatable linked,
       side.signalBegin _ _ (Laws.State.openSubscription_fired closed fired (.timer detail) item.element fired.1
-          (fun id attached => by rw [Laws.State.closeItem_eq]; exact holds.1.owned.attachments item member id attached)
-          item.passive (Laws.State.triggers_await.1 detail)).1 (.fresh rfl rfl)
-        (item_begins holds.1 member (fun _ inside => (ops.subscribed _ _ _ _ _ _ closed).2.1 _
+          (fun id attached => by
+            rw [Laws.State.closeItem_eq]
+            exact holds.1.owned.attachments item member id (by rwa [Laws.State.openItem_attachedTo_def]))
+          (Laws.State.triggers_await.1 detail) sited.1 sited.2
+          (fun _ => .inl ⟨role, reservable⟩) (Laws.State.SiteFits.rekindTimer (holds.1.sited item member).2.2.2 timed detail)).1 (.fresh rfl rfl)
+        (item_begins holds.1 member (fun _ inside => (ops.subscribed _ _ _ _ _ closed).2.1 _
           (closed_occurrences _ inside)) linked)
-        (side.openSubscription occurs closed (side.closeItem holds.2 item.id) _ _ _ _ _
+        (side.openSubscription occurs closed (side.closeItem holds.2 item.id) _ _ _ _ role
           (item_stands holds.1 member) reservable
           (item_anchored holds.1 member closed_occurrences (.inl rfl)))⟩
-  bareBegin s item element locals holds member linked :=
-    ⟨ops.bareBegin s item element locals holds.1 member linked,
+  bareBegin s item element writes locals holds member linked :=
+    ⟨ops.bareBegin s item element writes locals holds.1 member linked,
       side.signalBegin _ _ holds.1 (.fresh rfl rfl) (item_begins holds.1 member (fun _ => id) linked) holds.2⟩
-  jobBegin s item incoming holds member ends :=
-    have completed := ops.closeComplete s item (.flows []) [] holds.1 member fun _ same _ inside => by
-      cases same; cases inside
-    ⟨ops.jobBegin s item incoming holds.1 member ends,
+  jobRelease s item held holds member site present named first :=
+    have released := BeginFits.released holds.1 member site present named first
+    ⟨ops.jobRelease s item held holds.1 member site present named first,
+      side.signalBegin _ _ (Laws.State.closeItem_fired holds.1 member).1 released.1
+        ⟨item_anchored holds.1 member (fun _ inside => by rw [Laws.State.closeItem_eq]; exact inside) (.inl rfl),
+          fun o inside id => .inl (released.2 o inside id), fun _ none => by cases none⟩
+        (side.closeItem holds.2 item.id)⟩
+  jobBegin s item incoming holds member site ends :=
+    have completed := ops.closeComplete s item (.flows []) (.values []) holds.1 member (Laws.State.job_unstaged site)
+      fun _ same _ inside => by cases same; cases inside
+    ⟨ops.jobBegin s item incoming holds.1 member site ends,
       side.signalBegin _ _ completed (.fresh rfl rfl)
         ⟨item_anchored holds.1 member (fun _ inside => by
             rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact inside) (.inl rfl),
-          fun _ _ none => (by cases none), fun _ same => by cases same; exact ends⟩
+          fun _ _ none => (by cases none), ends⟩
         (side.complete _ _ _ _ _
           (item_completesFrom holds.1 holds.2 member (fun _ inside _ => by rwa [Laws.State.closeItem_eq] at inside)
             (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) fun _ same _ inside => by
               cases same; cases inside) (side.closeItem holds.2 item.id))⟩
+  jobOccur s item host boundary holds member site found :=
+    have completed := ops.closeComplete s item (.flows []) (.values []) holds.1 member (Laws.State.job_unstaged site)
+      fun _ same _ inside => by cases same; cases inside
+    ⟨ops.jobOccur s item host boundary holds.1 member site found,
+      occurs.occur _ _ _ _ _ _ _ completed (.inl (Laws.IL.boundary?_boundaryOf found).1)
+        (.inl ⟨item_anchored holds.1 member (fun _ inside => by
+            rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact inside) (.inl rfl),
+          fun _ same _ inside => by cases same; exact Laws.Subscriptions.boundary_lists found inside⟩)
+        (side.complete _ _ _ _ _
+          (item_completesFrom holds.1 holds.2 member (fun _ inside _ => by rwa [Laws.State.closeItem_eq] at inside)
+            (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) fun _ same _ inside => by
+              cases same; cases inside) (side.closeItem holds.2 item.id))⟩
+  withdrawCancel s host holds :=
+    ⟨ops.withdrawCancel s host holds.1, side.signal (side.withdrawHeldOf (side.withdrawOccurrence holds.1 holds.2 host) host) _⟩
+  write s scope values writer holds := ⟨ops.write s scope values writer holds.1, side.signal holds.2 _⟩
+  closeCancel s item holds member :=
+    ⟨ops.closeCancel s item holds.1 member, side.signal (side.closeItem holds.2 item.id) _⟩
+  reopenCancel s item detail holds member timed role reservable repeatable :=
+    ⟨ops.reopenCancel s item detail holds.1 member timed role reservable repeatable,
+      side.signal (side.openSubscription occurs (Laws.State.closeItem_fired holds.1 member).1 (side.closeItem holds.2 item.id)
+        _ _ _ _ role (item_stands holds.1 member) reservable (item_anchored holds.1 member closed_occurrences (.inl rfl))) _⟩
+  closeCancelBegin s item element writes locals holds member site linked :=
+    ⟨ops.closeCancelBegin s item element writes locals holds.1 member site linked,
+      side.signalBegin _ _ (ops.closeCancel s item holds.1 member) (.fresh rfl rfl)
+        (item_begins holds.1 member (fun _ inside => by rw [Laws.State.signal_eq]; exact closed_occurrences _ inside) linked)
+        (side.signal (side.closeItem holds.2 item.id) _)⟩
+  reopenCancelBegin s item detail element writes locals holds member timed site reservable repeatable linked :=
+    have role : item.site.role = .element := by rw [site, Laws.State.role_start]
+    have closed := (Laws.State.closeItem_fired holds.1 member).1
+    ⟨ops.reopenCancelBegin s item detail element writes locals holds.1 member timed site reservable repeatable linked,
+      side.signalBegin _ _ (ops.reopenCancel s item detail holds.1 member timed role reservable repeatable) (.fresh rfl rfl)
+        (item_begins holds.1 member (fun _ inside => by
+          rw [Laws.State.signal_eq]
+          exact (ops.subscribed _ _ _ _ _ closed).2.1 _ (closed_occurrences _ inside)) linked)
+        (side.signal (side.openSubscription occurs closed (side.closeItem holds.2 item.id) _ _ _ _ role
+          (item_stands holds.1 member) reservable (item_anchored holds.1 member closed_occurrences (.inl rfl))) _)⟩
+  jobHandler s item run home holds member site parented published :=
+    have completed := ops.closeComplete s item (.flows []) (.values []) holds.1 member (Laws.State.job_unstaged site)
+      fun _ same _ inside => by cases same; cases inside
+    ⟨ops.jobHandler s item run home holds.1 member site parented published,
+      side.signalBegin _ _ completed (.handler rfl rfl)
+        ⟨item_anchored holds.1 member (fun _ inside => by
+            rw [Laws.State.signal_eq, Laws.State.closeItem_eq]; exact inside) (.inl rfl),
+          fun _ _ none => (by cases none), fun _ none => by cases none⟩
+        (side.complete _ _ _ _ _
+          (item_completesFrom holds.1 holds.2 member (fun _ inside _ => by rwa [Laws.State.closeItem_eq] at inside)
+            (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) fun _ same _ inside => by
+              cases same; cases inside) (side.closeItem holds.2 item.id))⟩
+  schedule s item held detail holds member phase present begun placed :=
+    ⟨ops.schedule s item held detail holds.1 member phase present begun placed,
+      side.openJob occurs holds.1 holds.2 _ item.element item.scope _ (Laws.State.role_delivery _)
+        (List.mem_map.mp (holds.1.owned.itemScopes item member)) (item_anchored holds.1 member (fun _ => id) (.inl rfl))⟩
+  deliver s item host target address holds member site present signalled :=
+    ⟨ops.deliver s item host target address holds.1 member site present signalled,
+      side.signal (side.complete _ _ _ _ _
+        (item_completesFrom holds.1 holds.2 member (fun _ inside _ => by rwa [Laws.State.closeItem_eq] at inside)
+          (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) fun _ same _ inside => by
+            cases same; cases inside) (side.closeItem holds.2 item.id)) _⟩
 
 theorem compensationOps_alongside {program : Program} (side : StoresAlongside program rel)
     (ops : Laws.Compensation.CompensationOps program (WellFormed program)) :
@@ -588,7 +849,6 @@ theorem compensationOps_alongside {program : Program} (side : StoresAlongside pr
   store s compensation reporting holds runs provenance indexed retainedIn counted triggered tabled committed reported :=
     ⟨ops.store s compensation reporting holds.1 runs provenance indexed retainedIn counted triggered tabled committed reported,
       side.storeRuns s compensation holds.1
-      (fun run member _ inside => .inl ⟨run, runs run member, inside⟩)
       (fun run member _ at_ leave resumed => .inl (.inr (.inr ⟨run, runs run member, at_, leave, resumed⟩)))
       (provenance.mono fun _ => False.elim) holds.2 reporting reported⟩
   issuePosition s holds := ⟨ops.issuePosition s holds.1, side.issuePosition holds.2 holds.1.issuer⟩
@@ -617,6 +877,23 @@ theorem featureOps_frame {rel : Program → State → Prop} (ops : Proofs.Step.F
   scopes _ := scopesOps_alongside (side _) (ops.scopes _)
   subscriptions _ := subscriptionsOps_alongside (side _) (occurs _) (ops.subscriptions _)
   propagation _ := propagationOps_alongside (side _) (occurs _) (ops.propagation _)
+  listeners program := {
+    raise := fun s occurrence code message marked carried holds member begun =>
+      ⟨(ops.listeners program).raise s occurrence code message marked carried holds.1 member begun, by
+        rw [Laws.State.raiseCarrying_eq]
+        cases marked
+        · exact (side program).raise _ _ _ (Laws.State.offered_wellFormed holds.1 _) (Laws.State.isCancel_error _ _)
+            (.inl ⟨occurrence, member, rfl, rfl⟩) ((side program).frame _ _ (Proofs.Frame.offered_unmoved s _) holds.2)
+        · exact (side program).raise _ _ _ (Laws.State.offered_wellFormed (Laws.State.markEndRaised_wellFormed holds.1 _) _)
+            (Laws.State.isCancel_error _ _) (.inl ⟨occurrence, (Laws.State.markEndRaised_occurrences s _).symm ▸ member, rfl, rfl⟩)
+            ((side program).frame _ _ (Proofs.Frame.offered_unmoved _ _)
+              ((side program).frame _ _ (Proofs.Frame.markEndRaised_unmoved s _) holds.2))⟩
+    raiseTaken := fun s flow record scope activation code message holds found ⟨stands, taken⟩ =>
+      ⟨(ops.listeners program).raiseTaken s flow record scope activation code message holds.1 found
+          ⟨stands, taken.mono fun _ => And.left⟩, by
+        rw [Laws.State.raiseCarrying_eq]
+        exact (side program).raise _ _ _ (Laws.State.offered_wellFormed holds.1 _) (Laws.State.isCancel_error _ _)
+          (.inr ⟨flow, record, _, found, rfl, stands, taken⟩) ((side program).frame _ _ (Proofs.Frame.offered_unmoved s _) holds.2)⟩ }
 
 /-- What the registered compensation hooks keep of `WellFormed` and a property beside it that storing runs keeps, from
 the compensation records of `WellFormed`. -/
@@ -628,12 +905,12 @@ theorem compensationKeeps_frame {rel : Program → State → Prop} (ops : Proofs
 
 /-- The feature records of `WellFormed` and a property beside it that `Alongside` and `StoresAlongside` gather, from
 those of `WellFormed`. -/
-theorem registeredOps_alongside {rel : State → Prop} (ops : Proofs.Step.RegisteredOps WellFormed)
-    (side : ∀ program, Alongside program rel) (stores : ∀ program, StoresAlongside program rel)
-    (occurs : ∀ program, OccursAlongside program rel) :
-    Proofs.Step.RegisteredOps fun program s => WellFormed program s ∧ rel s :=
+theorem registeredOps_alongside {rel : Program → State → Prop} (ops : Proofs.Step.RegisteredOps WellFormed)
+    (side : ∀ program, Alongside program (rel program)) (stores : ∀ program, StoresAlongside program (rel program))
+    (occurs : ∀ program, OccursAlongside program (rel program)) :
+    Proofs.Step.RegisteredOps fun program s => WellFormed program s ∧ rel program s :=
   { featureOps_frame ops.toFeatureOps (fun program => (side program).toFrameAlongside) occurs with
-    multiInstance := fun _ => multiInstanceOps_alongside (side _) (ops.multiInstance _)
+    multiInstance := fun _ => multiInstanceOps_alongside (side _) (occurs _).instances (ops.multiInstance _)
     compensation := fun _ => compensationOps_alongside (stores _) (ops.compensation _)
     runs := fun _ => runsOps_alongside (stores _) (occurs _) (ops.runs _) }
 
@@ -643,16 +920,19 @@ theorem registeredOps_alongside {rel : State → Prop} (ops : Proofs.Step.Regist
 identity and enters none. -/
 theorem scopesKept_occursAlongside (before : State) (program : Program) :
     OccursAlongside program (ScopesKept before) where
-  reserve s element scope role formed _ _ _ kept :=
-    have reserves := Laws.State.reserve_reserves s element scope role
+  reserve s element scope role continuation released formed _ _ _ kept :=
+    have reserves := Laws.State.reserve_reserves s element scope role continuation released
     kept.same reserves.scopes reserves.scopeOrdinals (reserves.table formed.issuer)
-  occur s _ _ _ _ _ _ _ _ kept := by
+  occur s _ _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept
   compensate s _ _ _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept
   throwCompensate s _ _ _ _ _ _ _ _ _ kept := by
+    rw [Laws.State.signal_eq]
+    exact kept
+  errorCompensate s _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept
   raise s _ _ _ _ kept := by
@@ -667,14 +947,14 @@ theorem scopesKept_occursAlongside (before : State) (program : Program) :
 
 /-- The registered hooks keep the scope occurrences of any before-state beside `WellFormed`. -/
 theorem keepsScopes_contract (ops : Proofs.Step.RegisteredOps WellFormed) (before : State) :
-    Laws.Step.HookContract Registry.hooks (KeepsScopes before) :=
+    Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites (KeepsScopes before) :=
   Proofs.Step.registered_contract (registeredOps_alongside ops (scopesKept_alongside before)
     (scopesKept_stores before) (scopesKept_occursAlongside before)) Proofs.State.stateFacts
 
 /-- The registered hooks and `Step`'s phases keep beside `WellFormed` the transitions and the issuer a micro-step's body
 starts from (`Laws.Step.Framing`, DC12) and the keys it may queue tokens under (DC21), from `Proofs.Frame.FramedBy`. -/
 theorem framing_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases : Laws.Step.ClosurePhases WellFormed)
-    (pipeline : Laws.Step.PipelinePhases WellFormed) : Laws.Step.Framing Registry.hooks WellFormed :=
+    (pipeline : Laws.Step.PipelinePhases WellFormed) : Laws.Step.Framing Registry.hooks Proofs.Step.registeredWrites WellFormed :=
   have contract := fun b => Proofs.Step.registered_contract (registeredOps_alongside ops (framedBy_alongside b)
     (framedBy_stores b) (framedBy_occurs b)) Proofs.State.stateFacts
   have body := fun b => bodyPhases_alongside phases.toBodyPhases fun program => framedBy_body b program
@@ -690,7 +970,7 @@ theorem framing_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases 
 (`Laws.State.CountersFrom`, DC12) and every occurrence keyed in its scope occurrence (`Proofs.Frame.Keyed`, DC26), for
 every start (`Laws.Step.StartKeeps`). -/
 theorem keysAux_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases : Laws.Step.ClosurePhases WellFormed)
-    (pipeline : Laws.Step.PipelinePhases WellFormed) : Laws.Step.StartKeeps Registry.hooks Proofs.State.KeysAux :=
+    (pipeline : Laws.Step.PipelinePhases WellFormed) : Laws.Step.StartKeeps Registry.hooks Proofs.Step.registeredWrites Proofs.State.KeysAux :=
   have contract := fun start => Proofs.Step.registered_contract (registeredOps_alongside ops
     (fun program => alongside_both (countersFrom_alongside start program) (keyed_alongside program))
     (fun program => storesAlongside_both (countersFrom_stores start program) (keyed_stores program))
@@ -729,19 +1009,13 @@ theorem endsKept_alongside (b : State) (x : Option (OccurrenceId × OccurrenceKe
   frame _ _ moved kept := kept.unmoved moved.occurrences moved.activations ⟨moved.scopeMap, moved.instanceId⟩
     (.of_same (congrArg (List.map ScopeOccurrence.id) moved.scopes) moved.scopeOrdinals moved.occurrenceOrdinals moved.table)
     (.of_eq (by simp only [Laws.Step.endKeys, moved.transitions, moved.ended])) moved.table
-  emit s _ _ _ _ _ kept := by
+  emit s _ _ _ _ _ _ kept := by
     rw [Laws.State.emit_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   complete s _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
-  arm s _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
-  armGateway s _ _ _ _ _ _ kept := by
-    rw [Laws.State.signal_eq]
-    exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   raise s _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
@@ -756,10 +1030,10 @@ theorem endsKept_alongside (b : State) (x : Option (OccurrenceId × OccurrenceKe
   disarm s host formed kept := kept.step formed (Laws.Step.disarm_frame s host)
   setVariable s target name value formed kept := kept.step formed (Laws.Step.setVariable_frame s target name value)
   removeVariable s target name formed kept := kept.step formed (Laws.Step.removeVariable_frame s target name)
-  instanceBegin s _ _ _ kept := by
+  instanceBegin s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
-  defer s _ _ _ kept := by
+  defer s _ _ _ _ kept := by
     rw [Laws.State.deferBegins_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   leaveInstance le _ _ _ formed _ _ present kept := kept.step formed (Laws.Step.leaveScope_frame formed present)
@@ -769,7 +1043,7 @@ theorem endsKept_alongside (b : State) (x : Option (OccurrenceId × OccurrenceKe
 theorem endsKept_stores (b : State) (x : Option (OccurrenceId × OccurrenceKey)) (program : Program) :
     StoresAlongside program (Laws.Step.EndsKept b x) :=
   { (endsKept_alongside b x program).toFrameAlongside with
-    storeRuns := fun _ _ _ _ _ _ kept _ _ => kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _) }
+    storeRuns := fun _ _ _ _ _ kept _ _ => kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _) }
 
 /-- The closure's phases keep an input's end facts from its start: journalling the draft as its unit's transition
 permutes them, and beginning and cancelling frame them (`Kernel.Laws.Step.EndsFrames`). Ordering the journal at the
@@ -796,14 +1070,18 @@ theorem endsKept_closureAlongside (b : State) (program : Program) :
 (`Kernel.Laws.Step.EndsFrames`). -/
 theorem endsKept_occursAlongside (b : State) (x : Option (OccurrenceId × OccurrenceKey)) (program : Program) :
     OccursAlongside program (Laws.Step.EndsKept b x) where
-  reserve _ element _ role formed stands _ _ kept := kept.step formed (Laws.Step.reserve_frame formed element stands.mem role)
-  occur s _ _ _ _ _ _ _ _ kept := by
+  reserve _ element _ role continuation released formed stands _ _ kept :=
+    kept.step formed (Laws.Step.reserve_frame formed element stands.mem role continuation released)
+  occur s _ _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   compensate s _ _ _ _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   throwCompensate s _ _ _ _ _ _ _ _ _ kept := by
+    rw [Laws.State.signal_eq]
+    exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
+  errorCompensate s _ _ _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   raise s _ _ _ _ kept := by
@@ -816,7 +1094,7 @@ theorem endsKept_occursAlongside (b : State) (x : Option (OccurrenceId × Occurr
 /-- The registered hooks keep an input's end facts from its start beside `WellFormed`, under any exemption
 (`Laws.Step.EndsInv`), the hook contract `Laws.Step.complete_ends` and `MicroStepsKeepEnds` rest on. -/
 theorem endsInv_contract (ops : Proofs.Step.RegisteredOps WellFormed) (b : State) (x : Option (OccurrenceId × OccurrenceKey)) :
-    Laws.Step.HookContract Registry.hooks (Laws.Step.EndsInv b x) :=
+    Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites (Laws.Step.EndsInv b x) :=
   Proofs.Step.registered_contract (registeredOps_alongside ops (fun program => endsKept_alongside b x program) (endsKept_stores b x)
     (endsKept_occursAlongside b x))
     Proofs.State.stateFacts
@@ -824,57 +1102,37 @@ theorem endsInv_contract (ops : Proofs.Step.RegisteredOps WellFormed) (b : State
 /-- The registered hooks keep an input's end facts under any exemption, an outflow's flows read off states that kept
 `WellFormed` alone (`Laws.Step.complete_ends`): the end facts read no flow token. -/
 theorem endsInv_sourced (ops : Proofs.Step.RegisteredOps WellFormed) (b : State) (x : Option (OccurrenceId × OccurrenceKey)) :
-    Laws.Step.HookContract Registry.hooks (Laws.Step.EndsInv b x) fun program s => WellFormed program s ∧ True :=
+    Laws.Step.HookContract Registry.hooks Proofs.Step.registeredWrites (Laws.Step.EndsInv b x) fun program s => WellFormed program s ∧ True :=
   Proofs.Step.registered_sourced (endsInv_contract ops b x) fun program =>
     flowOps_alongside (endsKept_alongside b x program (srel := fun _ => True)).toFrameAlongside
       (endsKept_occursAlongside b x program) (ops.flow program)
 
 /-! ## The draft the registered hooks leave -/
 
-/-- The registered hooks keep whatever holds of the draft when told of a cancellation, which no feature hears, or of
-variable writes, which Subscriptions offers to Conditional items by queueing the firings they decide
-(`Laws.Subscriptions`). -/
+/-- The registered hooks keep whatever holds of the draft, but for the dropped firings and the opened items
+(`untraced`), when told of a cancellation, which no feature hears, or of variable writes, which Subscriptions offers to Conditional items by
+queueing the firings they decide and recording the others (`Laws.Subscriptions`). -/
 theorem registered_keeps (keeps : Draft → Prop) :
-    (∀ ctx occurrence state after, keeps state.draft → Registry.hooks.cancelled ctx occurrence state = .ok after →
-      keeps after.draft) ∧
-    ∀ ctx writes state after, keeps state.draft → Registry.hooks.written ctx writes state = .ok after →
-      keeps after.draft :=
-  ⟨fun _ _ _ _ kept ran => by
-    rw [Laws.Registry.hooks_cancelled] at ran
-    cases ran
-    exact kept, fun ctx _ _ _ kept ran => by
+    ∀ ctx writes state after, keeps (untraced state.draft) → Registry.hooks.written ctx writes state = .ok after →
+      keeps (untraced after.draft) :=
+  fun ctx _ _ _ kept ran => by
     rw [Laws.Registry.hooks_written] at ran
-    exact Laws.Subscriptions.offerWrites_keeps (subscriptionsOps_draft ctx.program keeps) kept ran⟩
+    exact Laws.Subscriptions.offerWrites_keeps (subscriptionsOps_draft ctx.program keeps) kept ran
 
-/-- The registered hooks keep the transitions when told of a cancellation or of variable writes: only `Step.conclude`
-journals one (`Kernel.Proofs.MultiInstance.Begins` reads which unit's). -/
-theorem registered_transitions (transitions : TreeMap UnitKey Transition compare) :
-    (∀ ctx occurrence state after, state.transitions = transitions →
-      Registry.hooks.cancelled ctx occurrence state = .ok after → after.transitions = transitions) ∧
-    ∀ ctx writes state after, state.transitions = transitions → Registry.hooks.written ctx writes state = .ok after →
-      after.transitions = transitions :=
-  ⟨fun _ _ _ _ kept ran => by
-    rw [Laws.Registry.hooks_cancelled] at ran
-    cases ran
-    exact kept, fun ctx _ _ _ kept ran => by
+/-- The registered hooks log no write when told of variable writes. -/
+theorem registered_writes (log : List WriteEvent) :
+    ∀ ctx writes state after, state.writes = log → Registry.hooks.written ctx writes state = .ok after →
+      after.writes = log :=
+  fun ctx _ _ _ kept ran => by
     rw [Laws.Registry.hooks_written] at ran
-    exact Laws.Subscriptions.offerWrites_keeps (subscriptionsOps_transitions ctx.program transitions) kept ran⟩
-
-/-- The registered hooks journal no end when told of a cancellation or of variable writes (`registered_keeps`), so
-each micro-step leaves the draft without end facts (`Laws.Step.microStep_drafts`). -/
-theorem registered_quiet :
-    (∀ ctx occurrence state after, state.draft.ended = [] → Registry.hooks.cancelled ctx occurrence state = .ok after →
-      after.draft.ended = []) ∧
-    ∀ ctx writes state after, state.draft.ended = [] → Registry.hooks.written ctx writes state = .ok after →
-      after.draft.ended = [] :=
-  registered_keeps (·.ended = [])
+    exact Laws.Subscriptions.offerWrites_keeps (subscriptionsOps_writes ctx.program log) kept ran
 
 /-- PD2: every committed micro-step of the registered hooks leaves the draft's Ready list empty, so the Ready list the
 next micro-step journals names only the occurrences it holds (`Laws.Hooks.hold_ready`). -/
 theorem registered_ready {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
     {body : State → Outcome} {state after : State}
     (ran : Step.microStep Registry.hooks ctx unit cause element owner body state = .ok after) : after.draft.ready = [] :=
-  Laws.Step.microStep_ready (registered_keeps (·.ready = [])).1 (registered_keeps (·.ready = [])).2 ran
+  Laws.Step.microStep_ready ran
 
 /-- `MicroStepsKeepEnds` of the registered hooks, from the records and phases of `WellFormed`; `removedEndOnce` then
 gives `RemovedEndOnce`. -/
@@ -887,13 +1145,12 @@ theorem microStepsKeepEnds_registered (ops : Proofs.Step.RegisteredOps WellForme
     (Laws.Step.complete_ends (endsInv_sourced ops b) (fun _ _ holds => ⟨holds.1, trivial⟩) phases pipeline
       Proofs.State.stateFacts)
     (framing_registered ops phases.toClosurePhases pipeline)
-  obtain ⟨cancelled, written⟩ := registered_quiet
-  refine ⟨fun ctx unit cause transition b state after runs holds between ran =>
-    ⟨(kept b).1 ctx unit cause transition state after runs holds between ran,
-      Laws.Step.microStep_drafts cancelled written ran⟩,
+  refine ⟨fun ctx unit cause transition b state after runs holds between first ran =>
+    ⟨(kept b).1 ctx unit cause transition state after runs holds between first ran,
+      Laws.Step.microStep_drafts ran⟩,
     fun ctx log unit b state after holds between step => ⟨(kept b).2 ctx log unit state after holds between step, ?_⟩⟩
   obtain ⟨_, _, _, ⟨_, _, ran⟩⟩ := step.microStep
-  exact Laws.Step.microStep_drafts cancelled written ran
+  exact Laws.Step.microStep_drafts ran
 
 /-- `RemovedEndOnce` of the registered hooks, from the records and phases of `WellFormed`. -/
 theorem removedEndOnce_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases : Laws.Step.Phases WellFormed)
@@ -920,41 +1177,46 @@ theorem registered_terminateClears {ctx : Ctx} {header : Header} {payload : Even
     Laws.Scopes.TerminateClears true occurrence.scope occurrence.id state after := fun _ => by
   rw [Laws.Registry.hooks_arriveThrow, Laws.Propagation.arriveThrow_terminate] at ran
   cases ran
-  exact Laws.Scopes.clearsInside_signal
-    (Laws.Scopes.clearInside_clears formed (formed.owned.occurrenceScopes occurrence member) _) _
+  have left := Laws.Scopes.clearsInside_signal
+    (Laws.Scopes.clearInside_clears (le := ctx.positionLe) formed (formed.owned.occurrenceScopes occurrence member) [occurrence.id])
+    (.complete occurrence.id (.flows []) (.values []) .outward)
+  split
+  · exact Laws.Scopes.clearsInside_signal left _
+  · exact left
 
-/-- `Laws.Scopes.InterruptingStart` of the registered hooks: an Event Sub-Process arriving as an occurrence of a
+/-- `Laws.Scopes.InterruptingStart` of the registered hooks: an Event Sub-Process entered as an occurrence of a
 well-formed state, in a context reading its start as the registered hooks do (every Step context,
 `Laws.Step.inputCtx_queries`), enters its Scope on the clearing of its parent scope occurrence that keeps only its own
 occurrence and its start Event's reservation when its start interrupts (`Feature.Subscriptions.startInterrupts`), and on
 the arrival's state otherwise (§13.5.4, IMESP). The declared flag is the one its owner reads (`Feature.Scopes.eventStart`,
 KD7's raw-flag rule). -/
 theorem registered_interruptingStart {ctx : Ctx} {header : Header} {payload : ScopePayload} {occurrence : Occurrence}
-    {entry : ScopeEntry} {state after : State} {start : Subscription} {declared : Bool}
-    (formed : WellFormed ctx.program state) (member : occurrence ∈ state.occurrences)
+    {entry : ScopeEntry} {state after : State} {result : Option ScopeOccurrenceId} {start : Subscription}
+    {declared : Bool} (formed : WellFormed ctx.program state) (member : occurrence ∈ state.occurrences)
     (reads : ctx.eventStart = Registry.hooks.eventStart) (started : Feature.Scopes.eventStart payload = some (start, declared))
-    (ran : Registry.hooks.arriveScope ctx header payload occurrence entry state = .ok after) :
+    (unstood : ctx.program.standsParent header.id = false)
+    (ran : Registry.hooks.enterSubProcess ctx header payload occurrence entry state = .ok (after, result)) :
     ∃ cleared, Laws.Scopes.InterruptingStart (Feature.Subscriptions.startInterrupts start declared) occurrence.scope
       (occurrence.id :: entry.inner.toList) state cleared ∧
       (Feature.Subscriptions.startInterrupts start declared = false → cleared = state) ∧
-      Feature.Scopes.enter ctx header payload occurrence entry (.error (.unsupported "event-subprocess-input-unavailable"))
-        cleared = .ok after := by
-  rw [Laws.Registry.hooks_arriveScope] at ran
-  refine Laws.Scopes.arriveScope_interrupts (read := start) formed (Laws.State.disarm_wellFormed formed) member (Laws.Scopes.eventStart_kind started) ?_ ran
+      Feature.Scopes.enter ctx header payload occurrence (.ok (Feature.Scopes.heldStart occurrence entry.inner cleared, none))
+        cleared = .ok (after, result) := by
+  rw [Laws.Registry.hooks_enterSubProcess] at ran
+  refine Laws.Scopes.enterSubProcess_interrupts (read := start) formed (Laws.State.disarm_wellFormed formed) member (Laws.Scopes.eventStart_kind started) ?_ unstood ran
   simp only [reads, Laws.Registry.hooks_eventStart, started, Option.map_some]
 
 /-- A Compensation Event Sub-Process arriving through the registered hooks, in a context reading its start as they do,
 enters its Scope on the arrival's state whatever `isInterrupting` the IL carries: its start interrupts nothing (BPMN
 2.0.2 Table 10.87), so its arrival leaves its parent scope occurrence's contents as they were. -/
 theorem registered_compensationStart {ctx : Ctx} {header : Header} {payload : ScopePayload} {occurrence : Occurrence}
-    {entry : ScopeEntry} {state after : State} {start : Subscription} {declared : Bool}
-    (reads : ctx.eventStart = Registry.hooks.eventStart) (kind : payload.kind = .eventSubProcess start declared)
-    (compensates : start.trigger = .compensation)
-    (ran : Registry.hooks.arriveScope ctx header payload occurrence entry state = .ok after) :
-    Feature.Scopes.enter ctx header payload occurrence entry (.error (.unsupported "event-subprocess-input-unavailable"))
-      state = .ok after := by
-  rw [Laws.Registry.hooks_arriveScope] at ran
-  refine Laws.Scopes.arriveScope_uninterrupted (read := start) kind ?_ ran
+    {entry : ScopeEntry} {state after : State} {result : Option ScopeOccurrenceId} {start : Subscription}
+    {declared : Bool} (reads : ctx.eventStart = Registry.hooks.eventStart)
+    (kind : payload.kind = .eventSubProcess start declared) (compensates : start.trigger = .compensation)
+    (ran : Registry.hooks.enterSubProcess ctx header payload occurrence entry state = .ok (after, result)) :
+    Feature.Scopes.enter ctx header payload occurrence (.ok (Feature.Scopes.heldStart occurrence entry.inner state, none))
+      state = .ok (after, result) := by
+  rw [Laws.Registry.hooks_enterSubProcess] at ran
+  refine Laws.Scopes.enterSubProcess_uninterrupted (read := start) kind ?_ ran
   simp only [reads, Laws.Registry.hooks_eventStart, Laws.Scopes.eventStart_of_kind kind, Option.map_some,
     Laws.Subscriptions.startInterrupts_compensation compensates]
 

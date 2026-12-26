@@ -71,6 +71,12 @@ if [ "$(uname -s)" != Darwin ] && [ ! -r /proc/self/stat ]; then
   echo "PNPM_REFUSED the memory brake needs a readable /proc" >&2
   exit 69
 fi
+# A brake that cannot read the process table or a footprint sums every tree to zero, so no pnpm process
+# starts under one (see scripts/memory-brake.sh).
+if ! "$script_dir/memory-brake.sh" --check; then
+  echo "PNPM_REFUSED the memory brake cannot measure a process tree here, so no pnpm process would run under it" >&2
+  exit 69
+fi
 
 node_memory_brake_marker="/tmp/bpmn-lean-experiment-$(id -u).node-memory-brake.$$"
 node_memory_brake_pid=
@@ -80,7 +86,7 @@ cleanup_node_memory_brake() {
   if [ -n "$node_memory_brake_pid" ]; then
     kill "$node_memory_brake_pid" 2>/dev/null || true
   fi
-  rm -f "$node_memory_brake_marker" "$node_memory_brake_marker.peak"
+  rm -f "$node_memory_brake_marker" "$node_memory_brake_marker.peak" "$node_memory_brake_marker.blind"
 }
 trap cleanup_node_memory_brake 0
 # A signal for the wrapper belongs to pnpm; the wait below then returns pnpm's own status.
@@ -95,6 +101,37 @@ trap 'kill -TERM "$pnpm_pid" 2>/dev/null || true' 15
 "$script_dir/memory-brake.sh" "$$" "$((node_memory_brake_mib * 1024))" "$node_memory_brake_marker" \
   >/dev/null 2>&1 </dev/null &
 node_memory_brake_pid=$!
+
+# Each Node heap is capped at half the brake, so V8 collects before the tree reaches it: under V8's
+# default limit, far above the brake, collection waits, and on 2026-12-22 one differential test
+# peaked between 1.4 and 2.0 GiB from run to run at the same commit and breached the 2 GiB brake,
+# while it passed at 755 MiB under a 512 MiB heap and the whole lane at 1126 MiB under 1024 MiB.
+# The cap is per process and the brake per tree, so the brake still ends a tree of many capped
+# processes. Like the brake's own environment value, a caller's cap can only lower it: an ambient
+# `--max-old-space-size=4096` kept that breach although the wrapper set its cap. Node itself says what
+# the caller's options amount to, since it has several spellings, quoting and precedence rules for
+# them; the caller's text is never rewritten. The cap reaches every Node process that inherits this
+# environment; a script that passes its own heap option on a command line overrides it, and only the
+# brake stops that one.
+heap_limit() {
+  NODE_OPTIONS=$1 node -p 'require("node:v8").getHeapStatistics().heap_size_limit'
+}
+node_heap_cap="--max-old-space-size=$((node_memory_brake_mib / 2))"
+node_capped_options="${NODE_OPTIONS:+$NODE_OPTIONS }$node_heap_cap"
+case "${NODE_OPTIONS:-}" in
+  *heap* | *space*)
+    node_heap_allowed=$(heap_limit "$node_heap_cap")
+    if [ "$(heap_limit "$NODE_OPTIONS")" -gt "$node_heap_allowed" ]; then
+      if [ "$(heap_limit "$node_capped_options")" -gt "$node_heap_allowed" ]; then
+        echo "PNPM_REFUSED NODE_OPTIONS sets a heap limit that $node_heap_cap cannot lower: $NODE_OPTIONS" >&2
+        exit 64
+      fi
+      NODE_OPTIONS=$node_capped_options
+    fi
+    ;;
+  *) NODE_OPTIONS=$node_capped_options ;;
+esac
+export NODE_OPTIONS
 
 # The wrapper owns exact CLI selection. Letting pnpm honor packageManager again
 # here can recursively download the already-validated version and hang offline.
@@ -123,5 +160,9 @@ if [ -s "$node_memory_brake_marker" ]; then
   wait "$node_memory_brake_pid" 2>/dev/null || true
   echo "NODE_MEMORY_BRAKE terminated the pnpm process tree at $(($(cat "$node_memory_brake_marker") / 1024)) MiB, above the ${node_memory_brake_mib} MiB brake; record the breach and diagnose its mechanism before rerunning" >&2
   exit 70
+fi
+if [ -s "$node_memory_brake_marker.blind" ]; then
+  echo "NODE_MEMORY_BRAKE_BLIND the brake could not measure the process tree for $(cat "$node_memory_brake_marker.blind") consecutive samples, so the pnpm process tree ran unmonitored and its result is not certified within the ${node_memory_brake_mib} MiB brake" >&2
+  exit 69
 fi
 exit "$pnpm_status"

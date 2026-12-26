@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 import { admitAll, admitLocated, Check, decodeProgram } from "./lean-paired.ts";
 import {
-  activity, append, base, boundary, cancelTrigger, compensationTrigger, conditionOn, definitionRef, elementId, end, endAfter, escalationTrigger, eventSubProcess, flow, foreign, loop, mapping, model, receiveWork,
+  activity, append, base, boundary, cancelTrigger, compensationTrigger, conditionOn, definitionRef, duration, elementId, end, endAfter, escalationTrigger, eventSubProcess, flow, foreign, gateway, loop, mapping, model, receiveWork,
   refusalOf, refusalTests, replace, scope, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions, withOrigin,
   wired, withEventSubProcessStart,
 } from "./admission-refusal-support.ts";
@@ -20,13 +20,27 @@ const handledBy = (handler: Json) => (program: Json): Json =>
 
 const handler = (work: Json | string, env: Json = {}): Json => activity("H", work, { incoming: [], outgoing: [], forCompensation: true, ...env });
 
+/** `H`, an intermediate none throw Event no Sequence Flow touches: an Event carries no `isForCompensation` mark. */
+const unconnectedThrow = (): Json => {
+  const built = end("H").event as Json;
+  return { event: { header: { ...(built.header as Json), sourceType: "intermediateThrowEvent" },
+    payload: { ...(built.payload as Json), placement: "intermediate", incoming: [] } } };
+};
+
+type EventSubProcessStart = Readonly<{ trigger: Json | string; interrupting: boolean }>;
+
 /**
- * `T` becomes an embedded Sub-Process `XS -> XE` holding the Compensation Event Sub-Process `K`, `KS -> KSEnd`, or `K`
- * sits beside it at Process level.
+ * `T` becomes an embedded Sub-Process `XS -> XE` holding the Event Sub-Process `K`, `KS -> KSEnd`, a Compensation one
+ * unless `begun` says otherwise, or `K` sits beside it at Process level; `listed` names `K` in `T`'s compensation handler
+ * list, as an IL program may whatever `K`'s start.
  */
-const compensationEventSubProcess = (atProcessLevel: boolean) => (program: Json): Json =>
-  endAfter(withFlows(append(task(scope("T", "embedded"))(program), start("XS", null, [], "T"), end("XE", "none", "T"),
-    scope("K", eventSubProcess(compensationTrigger, true), {}, {}, atProcessLevel ? null : "T"), start("KS", compensationTrigger, [], "K")),
+const compensationEventSubProcess = (
+  atProcessLevel: boolean, begun: EventSubProcessStart = { trigger: compensationTrigger, interrupting: true }, listed = false,
+) => (program: Json): Json =>
+  endAfter(withFlows(append(task(scope("T", "embedded", {}, listed ? { compensationHandlers: ["K"] } : {}))(program),
+    start("XS", null, [], "T"), end("XE", "none", "T"),
+    scope("K", eventSubProcess(begun.trigger, begun.interrupting), {}, {}, atProcessLevel ? null : "T"),
+    start("KS", begun.trigger, [], "K")),
   flow("xx", "XS", "XE")), "KS");
 
 /**
@@ -36,7 +50,7 @@ const compensationEventSubProcess = (atProcessLevel: boolean) => (program: Json)
 const calledProcess = (over: Json = {}, executable = true, others: Json[] = []) => (program: Json): Json => {
   const elements = [start("QS"), ...others];
   return { ...endAfter(append(program, ...elements), "QS"), processes: [{ definition: definitionRef("Q", over),
-    children: [...elements.map((entry) => ((Object.values(entry)[0] as Json).header as Json).id), "QSEnd"], variables: [], executable, declarations: [], priorities: { job: null, task: null } }] };
+    children: [...elements.map((entry) => ((Object.values(entry)[0] as Json).header as Json).id), "QSEnd"], variables: [], executable, declarations: [], priorities: { job: null, task: null }, listeners: [] }] };
 };
 
 /** `calledProcess` whose level holds only the Task `QT`, no start Event. */
@@ -75,6 +89,20 @@ export const rows: readonly Row[] = [
     control: handledBy(handler("manual")),
   },
   {
+    // BPMN 2.0.2 §10.7.1 names a Compensation Activity as the handler, and `isForCompensation` is an Activity's attribute
+    // alone; CIB parses an Event as an activity without the mark and refuses the Association (`BpmnParse.java:905-910`).
+    code: "compensation.handlerNotForCompensation",
+    description: "a compensation Association naming an intermediate throw Event",
+    mutate: handledBy(unconnectedThrow()),
+    control: handledBy(handler("manual")),
+  },
+  {
+    code: "compensation.handlerNotForCompensation",
+    description: "a compensation Association naming a Gateway",
+    mutate: handledBy(gateway("H", "parallel", { incoming: [], outgoing: [] })),
+    control: handledBy(handler("manual")),
+  },
+  {
     // BPMN 2.0.2 §10.7.1: a Compensation Activity lies outside the normal flow; CIB refuses its flows (`BpmnParse.java:4327-4337`).
     code: "compensation.handlerFlow",
     description: "a compensation handler with an outgoing Sequence Flow",
@@ -103,6 +131,13 @@ export const rows: readonly Row[] = [
     description: "a Compensation Event Sub-Process at Process level",
     mutate: compensationEventSubProcess(true),
     control: compensationEventSubProcess(false),
+  },
+  {
+    // BPMN 2.0.2 §10.7.1 and §13.5.5: only a Compensation Event Sub-Process is a handler, though an Association may name any.
+    code: "compensation.handlerEventSubProcessStart",
+    description: "a compensation handler list naming a Timer Event Sub-Process",
+    mutate: compensationEventSubProcess(false, { trigger: duration("PT1H"), interrupting: false }, true),
+    control: compensationEventSubProcess(false, undefined, true),
   },
   {
     // CIB skips a compensation handler's loop marks (`BpmnParse.java:2416`), which `marks` (`Kernel.State.Crossing`) would read.
@@ -245,6 +280,13 @@ test("registry: a called-process binding is refused before flows and elements", 
   assert.equal(refusalOf(withOptions(refusedEverywhere(), { callBindingTime: "programAssembly" })), "process.definition.binding");
 });
 
+test("registry: a root process bound to a tenant is refused as a called process's is, under its own identifier", () => {
+  const program = base();
+  const tenanted = { ...program, identity: { ...(program.identity as Json), tenant: "tenant" } };
+  assert.equal(refusalOf(tenanted), "process.definition.binding");
+  assert.equal(refusalOf({ ...program, identity: { ...(program.identity as Json), tenant: null } }), null);
+});
+
 test("registry: a flow is refused before elements", () => {
   const program = withOptions(refusedEverywhere(), { callBindingTime: "programAssembly" });
   assert.equal(refusalOf({ ...program, processes: [] }), "flow.condition.foreign");
@@ -292,7 +334,8 @@ test("registry: a refused check skips every check that reads its guarantee, and 
 test("registry: a retained extension, a process not marked executable and a refused DMN resource skip no element check", () => {
   // Nothing after those checks reads their guarantee, so each refusal is reported beside the elements' refusals.
   const planted = { ...twoSends(base()), executable: false, retainedExtensions: [ttlRetained],
-    decisionResources: [{ sourceSha256: "0".repeat(64), namespace: "urn:other", expressionLanguage: null, decisions: [] }] };
+    decisionResources: [{ sourceSha256: "0".repeat(64), namespace: "urn:other", expressionLanguage: null, decisions: [], deployment: null,
+      tenant: null }] };
   const report = admitAll(decoded(planted));
   assert.deepEqual(report.refusals.map((refusal) => [refusal.code, refusal.element]), [
     ["process.notExecutable", (base().identity as Json).processId as string],

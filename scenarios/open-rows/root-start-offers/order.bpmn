@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_Order"
+  targetNamespace="urn:bpmn-lean:scenarios:root-start-offers:order">
+  <bpmn:process id="Process_Order" name="Take in an order watched on two variables" isExecutable="true">
+    <bpmn:startEvent id="Start_Received" />
+    <bpmn:userTask id="Register" name="Register the order" />
+    <bpmn:endEvent id="End_Registered" />
+    <bpmn:sequenceFlow id="Flow_Received_Register" sourceRef="Start_Received" targetRef="Register" />
+    <bpmn:sequenceFlow id="Flow_Register_Registered" sourceRef="Register" targetRef="End_Registered" />
+    <bpmn:subProcess id="WatchB" name="Watch b" triggeredByEvent="true">
+      <bpmn:startEvent id="Start_B" isInterrupting="false">
+        <bpmn:conditionalEventDefinition id="CED_Start_B" camunda:variableName="b">
+          <bpmn:condition xsi:type="bpmn:tFormalExpression">${1 == 1}</bpmn:condition>
+        </bpmn:conditionalEventDefinition>
+      </bpmn:startEvent>
+      <bpmn:userTask id="ReviewB" name="Review b" />
+      <bpmn:endEvent id="End_ReviewB" />
+      <bpmn:sequenceFlow id="Flow_Start_B_ReviewB" sourceRef="Start_B" targetRef="ReviewB" />
+      <bpmn:sequenceFlow id="Flow_ReviewB_End" sourceRef="ReviewB" targetRef="End_ReviewB" />
+    </bpmn:subProcess>
+    <bpmn:subProcess id="WatchA" name="Watch a" triggeredByEvent="true">
+      <bpmn:startEvent id="Start_A" isInterrupting="false">
+        <bpmn:conditionalEventDefinition id="CED_Start_A" camunda:variableName="a">
+          <bpmn:condition xsi:type="bpmn:tFormalExpression">${1 == 1}</bpmn:condition>
+        </bpmn:conditionalEventDefinition>
+      </bpmn:startEvent>
+      <bpmn:userTask id="ReviewA" name="Review a" />
+      <bpmn:endEvent id="End_ReviewA" />
+      <bpmn:sequenceFlow id="Flow_Start_A_ReviewA" sourceRef="Start_A" targetRef="ReviewA" />
+      <bpmn:sequenceFlow id="Flow_ReviewA_End" sourceRef="ReviewA" targetRef="End_ReviewA" />
+    </bpmn:subProcess>
+  </bpmn:process>
+</bpmn:definitions>

@@ -20,7 +20,7 @@ const header = (id: string, sourceType: string): Json => ({ id, origin: { defini
 
 /** The CIB options this level reads; each test overrides what it separates. */
 const cib: Json = {
-  evaluator: "juel", multiInstanceBinding: "loopReferences", effectResultValues: "activityLocals",
+  evaluator: "juel", multiInstanceBinding: "loopReferences", localValues: "activityLocals",
   multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt",
 };
 
@@ -37,20 +37,20 @@ function program(shape: Shape = {}): Json {
   };
   const work = shape.user === true
     ? { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null },
-      dueDate: null, followUpDate: null, priority: null, description: null } } }
-    : { service: { payload: { protocol: "urn:p", operation: "urn:o", keyed: false, declared: null, delegateRoot: null, resultVariable: null, fields: [], taskDefinition: false, properties: [] } } };
+      dueDate: null, followUpDate: null, priority: null, description: null, taskListeners: [], properties: [] } } }
+    : { service: { payload: { protocol: "urn:p", operation: "urn:o", keyed: false, declared: null, delegateRoot: null, resultVariable: null, fields: [], taskDefinition: false, properties: [], connector: null } } };
   return {
     ...slice,
     options: { ...(slice["options"] as Json), ...cib, ...shape.options },
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
       { activity: { header: header("T", shape.user === true ? "userTask" : "serviceTask"), payload: { work, envelope: {
         incoming: ["To_T"], outgoing: ["To_End"], inputs: [], outputs: [], boundaries: [], multiInstance: loop,
-        compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null } } } } },
+        compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null }, listeners: [] } } } },
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
-        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
+        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
     ],
-    flows: [{ id: "To_T", source: "Start", target: "T", condition: null, immediate: true }, { id: "To_End", source: "T", target: "End", condition: null, immediate: true }],
+    flows: [{ id: "To_T", source: "Start", target: "T", condition: null, immediate: true, listeners: [] }, { id: "To_End", source: "T", target: "End", condition: null, immediate: true, listeners: [] }],
   };
 }
 
@@ -157,7 +157,7 @@ test("under rollback a collection that is absent or no list fails the operation;
 test("the completion condition is evaluated in the completing instance's scope occurrence, so the item is present", () => {
   // BPMN 2.0.2 §13.3.7: the condition "can refer to the MI Activity instance attributes and … inputDataItem".
   const standards = { evaluator: "simpleBoolean", multiInstanceCounters: "none", multiInstanceInputFailure: "hold",
-    multiInstanceCount: "integer", multiInstanceBinding: "dataAssociations", effectResultValues: "outputSet" };
+    multiInstanceCount: "integer", multiInstanceBinding: "dataAssociations", localValues: "outputSet" };
   const loop = { completionCondition: { simpleBoolean: { body: { isPresent: { name: "DataInput_Item" } } } } };
   assert.deepEqual(journey(program({ options: standards, loop }), [start(["items", list("a", "b")]), result(1)]),
     [["start", "committed", null, [1, 2]], ["result-1", "committed", null, []]]);

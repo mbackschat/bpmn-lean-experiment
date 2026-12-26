@@ -23,9 +23,8 @@ const locator = engineProcessLocatorForCanonicalProcess(testPopulation, "inciden
 const workflowId = decodeURIComponent(locator.slice("bpmn-process:".length));
 
 /**
- * The `service-task-effect` probe's process without its `camunda:asyncBefore`, which the incident operations do not read:
- * under this profile's default `orderInvariant` schedule admission refuses an effect host's mark no job stands for
- * (`job.asynchronous.effectHost`), and under a job the start would leave the job, not the effect.
+ * The `service-task-effect` probe's process without its `camunda:asyncBefore`, which the incident operations do not read
+ * and whose job the start would leave standing before the effect.
  */
 const effectProcess = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn"

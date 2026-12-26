@@ -1,0 +1,56 @@
+{
+  "kind": "scenario",
+  "id": "timer-data-derived-catch-own-input-duration",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "timer-data-derived-event-input",
+    "relativePath": "scenarios/open-rows/timer-data-derived/derived-event-input.bpmn",
+    "sha256": "bcd54f24f5671fd4ce03199d366166f6c86361a26745209d612002b9687bd918",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "s02-fire-Catch_ReviewPeriod",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Catch_ReviewPeriod",
+        "activation": 1
+      },
+      "logicalTimeMs": 30000
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-Review",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Review",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.4",
+      "BPMN 2.0.2 §10.5.5",
+      "BPMN 2.0.2 Table 10.101"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/TimerDeclarationImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/ExecutionEntity.java"
+    ]
+  }
+}

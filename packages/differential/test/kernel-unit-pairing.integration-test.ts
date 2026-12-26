@@ -1,18 +1,25 @@
 /**
  * Guard 16 over the TypeScript kernel's unit cases (#108): every kernel unit test reaches the kernel through
  * `packages/kernel/test/lean-paired.ts`, which records each case it runs as a `kernelRun --batch` case with the TypeScript
- * answer. This test runs the unit suite with recording on, replays every recorded case through the Lean kernel and
- * requires Lean's answer to equal the TypeScript one, so kernel behavior that only a unit test reaches is still held to
- * Lean. A disagreement is listed with the unit test that recorded it and the first differing path, never adjusted away.
+ * answer. The kernel's unit tests are those of `packages/kernel/test` and the unit tests of this package that reach the
+ * helper, through their own imports or their support modules'; guard 16 lets no other unit test reach the kernel but
+ * under a `guard-exception(16)` mark. This test runs them with recording on, replays every recorded case through the Lean
+ * kernel and requires Lean's answer to equal the TypeScript one, so kernel behavior that only a unit test reaches is still
+ * held to Lean. A disagreement is listed with the unit test that recorded it and the first differing path, never
+ * adjusted away.
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { test } from "node:test";
 
 import { firstValueDisagreement } from "@bpmn-lean/differential";
 
+import { reachesPairedHelper } from "../../../scripts/kernel-guards-pairing.ts";
 import { pipelineTestTimeoutMs } from "../../../scripts/pipeline-budget.ts";
 import { runCommand } from "../../../scripts/run-command.ts";
 import { runLeanKernelBatch } from "./kernel-targets.ts";
@@ -24,32 +31,58 @@ type Recorded = Readonly<{ file: string; test: string; case: Readonly<{ entry: s
 const batchSize = 500;
 
 const unitTests = path.join(projectRoot, "packages/kernel/test");
+const differentialTests = path.join(projectRoot, "packages/differential/test");
 
-/** Every case the unit suite records, once each, in recording order. */
-async function recordedCases(directory: string): Promise<ReadonlyArray<Recorded>> {
+/**
+ * The unit test files that run kernel cases: every one of `packages/kernel/test`, and this package's that reach the helper
+ * by their relative imports, transitively, as guard 16 reads a support module's reach as its test's.
+ */
+async function unitTestFiles(): Promise<ReadonlyArray<string>> {
   // Guard 15 times the capacity witnesses apart (`kernelTestGroups`); Lean answers them as it answers the rest.
-  const files = (await readdir(unitTests)).filter((file) => file.endsWith(".test.ts") || file.endsWith(".capacity-test.ts")).sort();
+  const kernel = (await readdir(unitTests)).filter((file) => file.endsWith(".test.ts") || file.endsWith(".capacity-test.ts")).sort()
+    .map((file) => path.join(unitTests, file));
+  const differential: string[] = [];
+  for (const file of (await readdir(differentialTests)).filter((name) => name.endsWith(".test.ts")).sort()) {
+    const full = path.join(differentialTests, file);
+    if (reachesPairedHelper(projectRoot, path.relative(projectRoot, full).split(path.sep).join("/"), await readFile(full, "utf8"))) differential.push(full);
+  }
+  assert.ok(kernel.length > 0 && differential.length > 0, "no kernel unit test or no differential unit test imports the helper");
+  return [...kernel, ...differential];
+}
+
+/**
+ * Every case the unit tests record, once each, in recording order, in batches of `batchSize`. The recorded cases and
+ * Lean's answers together exceed the heap the memory brake leaves one process (2026-12-22), so a batch is read, answered
+ * and compared before the next, and a case is known again by its digest.
+ */
+async function* recordedBatches(directory: string): AsyncGenerator<ReadonlyArray<Recorded>> {
+  const files = await unitTestFiles();
   await mkdir(directory, { recursive: true });
   // The runner marks its own children with NODE_TEST_CONTEXT; a nested `node --test` that inherits it reports to this
   // runner instead of running its files.
   const { NODE_TEST_CONTEXT: _context, ...environment } = process.env;
-  await runCommand(process.execPath, ["--test", "--test-concurrency=1", ...files.map((file) => path.join(unitTests, file))], {
+  await runCommand(process.execPath, ["--test", "--test-concurrency=1", ...files], {
     cwd: projectRoot,
     env: { ...environment, KERNEL_LEAN_PAIRS: directory },
     timeoutMs: pipelineTestTimeoutMs(),
   });
   const seen = new Set<string>();
-  const cases: Recorded[] = [];
+  let batch: Recorded[] = [];
   for (const file of (await readdir(directory)).filter((name) => name.endsWith(".jsonl")).sort()) {
-    for (const line of (await readFile(path.join(directory, file), "utf8")).split("\n").filter((text) => text !== "")) {
+    for await (const line of createInterface({ input: createReadStream(path.join(directory, file), "utf8"), crlfDelay: Infinity })) {
+      if (line === "") continue;
       const entry = JSON.parse(line) as Recorded;
-      const key = JSON.stringify(entry.case);
+      const key = createHash("sha256").update(JSON.stringify(entry.case)).digest("base64");
       if (seen.has(key)) continue;
       seen.add(key);
-      cases.push(entry);
+      batch.push(entry);
+      if (batch.length === batchSize) {
+        yield batch;
+        batch = [];
+      }
     }
   }
-  return cases;
+  if (batch.length > 0) yield batch;
 }
 
 /**
@@ -91,19 +124,17 @@ test("the Lean kernel answers every case the TypeScript kernel's unit tests run 
 }, async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), "bpmn-kernel-unit-pairs-"));
   try {
-    const cases = await recordedCases(path.join(directory, "recorded"));
-    const lean: unknown[] = [];
-    for (let start = 0; start < cases.length; start += batchSize) {
-      const batch = cases.slice(start, start + batchSize);
-      const casesPath = path.join(directory, `batch-${String(start)}.json`);
-      await writeFile(casesPath, JSON.stringify(batch.map((entry) => entry.case)), "utf8");
-      lean.push(...await runLeanKernelBatch(casesPath, batch.length));
-    }
+    const casesPath = path.join(directory, "batch.json");
     const entries = new Map<string, number>();
-    for (const entry of cases) entries.set(entry.case.entry, (entries.get(entry.case.entry) ?? 0) + 1);
-    t.diagnostic(`recorded cases ${String(cases.length)}: ${[...entries].map(([entry, count]) => `${entry} ${String(count)}`).join(", ")}`);
+    const disagreements: string[] = [];
+    for await (const batch of recordedBatches(path.join(directory, "recorded"))) {
+      await writeFile(casesPath, JSON.stringify(batch.map((entry) => entry.case)), "utf8");
+      disagreements.push(...pairingDisagreements(batch, await runLeanKernelBatch(casesPath, batch.length)));
+      for (const entry of batch) entries.set(entry.case.entry, (entries.get(entry.case.entry) ?? 0) + 1);
+    }
+    t.diagnostic(`recorded cases ${String([...entries.values()].reduce((sum, count) => sum + count, 0))}: ${[...entries].map(([entry, count]) => `${entry} ${String(count)}`).join(", ")}`);
     assert.ok((entries.get("hostView") ?? 0) > 0 && (entries.get("decode") ?? 0) > 0, "the unit suite recorded no run or no decode");
-    assert.deepEqual(pairingDisagreements(cases, lean), []);
+    assert.deepEqual(disagreements, []);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

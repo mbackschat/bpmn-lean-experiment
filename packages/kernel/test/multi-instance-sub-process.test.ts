@@ -19,10 +19,10 @@ const header = (id: string, sourceType: string, parent: string | null = null): J
   ({ id, origin: { definition: null, sourceId: id }, sourceType, parent });
 const envelope = (incoming: string[], outgoing: string[], over: Json = {}): Json => ({
   incoming, outgoing, inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false,
-  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null }, ...over,
+  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, priorities: { job: null, task: null }, listeners: [], ...over,
 });
 const user = { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null },
-  dueDate: null, followUpDate: null, priority: null, description: null } } };
+  dueDate: null, followUpDate: null, priority: null, description: null, taskListeners: [], properties: [] } } };
 
 /** `Start → S → End`; `S` loops over `items` and runs `Inner → Review → InnerEnd`. */
 function program(mode: string, kind: Json | string = "embedded", loop: Json = {}, options: Json = {}): Json {
@@ -32,7 +32,7 @@ function program(mode: string, kind: Json | string = "embedded", loop: Json = {}
       multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt",
       ...options },
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_S"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_S"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
       { scope: { header: header("S", "subProcess"), payload: { kind, children: ["Inner", "Review", "InnerEnd"],
         localVariables: [], items: [], envelope: envelope(["To_S"], ["To_End"], { multiInstance: {
           mode, count: { collection: { items: { variable: { name: "items" } } } }, elementVariable: "item",
@@ -41,18 +41,18 @@ function program(mode: string, kind: Json | string = "embedded", loop: Json = {}
           inputDataItemName: null, associations: [],
           behavior: "all", oneBehaviorEventRef: null, noneBehaviorEventRef: null, complexBehaviors: [], ...loop,
         } }) } } },
-      { start: { header: header("Inner", "startEvent", "S"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
+      { start: { header: header("Inner", "startEvent", "S"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
       { activity: { header: header("Review", "userTask", "S"), payload: { work: user, envelope: envelope(["To_Review"], ["To_InnerEnd"]) } } },
       { event: { header: header("InnerEnd", "endEvent", "S"), payload: { role: { throw: { record: "none" } }, placement: "finish",
-        incoming: ["To_InnerEnd"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
+        incoming: ["To_InnerEnd"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
-        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } } } },
+        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },
     ],
     flows: [
-      { id: "To_S", source: "Start", target: "S", condition: null, immediate: true },
-      { id: "To_Review", source: "Inner", target: "Review", condition: null, immediate: true },
-      { id: "To_InnerEnd", source: "Review", target: "InnerEnd", condition: null, immediate: true },
-      { id: "To_End", source: "S", target: "End", condition: null, immediate: true },
+      { id: "To_S", source: "Start", target: "S", condition: null, immediate: true, listeners: [] },
+      { id: "To_Review", source: "Inner", target: "Review", condition: null, immediate: true, listeners: [] },
+      { id: "To_InnerEnd", source: "Review", target: "InnerEnd", condition: null, immediate: true, listeners: [] },
+      { id: "To_End", source: "S", target: "End", condition: null, immediate: true, listeners: [] },
     ],
   };
 }

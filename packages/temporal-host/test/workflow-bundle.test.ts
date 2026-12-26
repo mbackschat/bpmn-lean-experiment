@@ -9,12 +9,14 @@ import { test } from "node:test";
 
 import { bindBuiltIns, boundBuiltIns, loadWorkflowBundle } from "@bpmn-lean/temporal-host/worker";
 
-/** The globals `@temporalio/workflow` 1.21.0 replaces in each Workflow's context (`lib/global-overrides.js`). */
+/** The globals `@temporalio/workflow` 1.27.0 replaces in each Workflow's context (`lib/global-overrides.js`). */
 const replacedBySdk = ["Date", "FinalizationRegistry", "WeakRef", "clearTimeout", "setTimeout"];
 
 test("the Workflow bundle binds the built-ins it reads once, around the whole bundle", async () => {
   const { code } = await loadWorkflowBundle();
-  assert.ok(code.startsWith(`var __TEMPORAL__;\n(function (${boundBuiltIns}) {`));
+  const [annotation, ...lines] = code.split("\n", 3);
+  assert.match(annotation!, /^\/\* @temporalio\/workflow-bundle \{"sdkVersion":"[^"]+"\} \*\/$/);
+  assert.ok(lines.join("\n").startsWith(`var __TEMPORAL__;\n(function (${boundBuiltIns}) {`));
   assert.ok(/\n\}\)\([^)]*\);\n\/\/# sourceMappingURL=[^\n]*\n?$/.test(code));
   assert.doesNotThrow(() => new Script(code));
 });

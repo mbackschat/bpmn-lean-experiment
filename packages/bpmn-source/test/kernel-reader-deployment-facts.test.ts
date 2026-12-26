@@ -114,7 +114,8 @@ const rows: readonly Row[] = [
   },
   {
     kind: "inputOutputRepeated", element: "T", description: "a second camunda:inputOutput of one element",
-    recorded: model(userTask(io() + io())), control: model(userTask(io())),
+    recorded: model(userTask(io() + io())),
+    control: model(userTask(io(`<camunda:inputParameter name="a">b</camunda:inputParameter>`))),
   },
   {
     kind: "eventSubProcessInputOutput", element: "K", description: "an empty camunda:inputOutput on an Event Sub-Process",

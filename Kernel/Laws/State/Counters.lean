@@ -24,9 +24,9 @@ theorem signal_grows (state : State) (signal : Signal) : ScopeGrows state (state
   exact .of_same rfl rfl (.refl _)
 
 theorem openSubscription_grows (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
-    (host : Option OccurrenceId) (passive : Bool) (fresh : IssuerFresh state) :
-    ScopeGrows state (state.openSubscription kind element scope host passive).1 := by
-  have reserves := reserve_reserves state element scope
+    (site : ItemSite) (fresh : IssuerFresh state) :
+    ScopeGrows state (state.openSubscription kind element scope site).1 := by
+  have reserves := reserve_reserves state element scope site.role
   rw [openSubscription_eq, putItem_eq]
   exact .of_same (congrArg (List.map (·.id)) reserves.scopes) reserves.scopeOrdinals
     ((reserves.table fresh).trans (TableGrows.insert_insert (reserves.issuer fresh) rfl))

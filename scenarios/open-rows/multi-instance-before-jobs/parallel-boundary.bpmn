@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_MiBeforeParallelBoundary"
+  targetNamespace="urn:bpmn-lean:scenarios:multi-instance-before-jobs:parallel-boundary">
+  <bpmn:message id="Message_Quit" name="quit" />
+  <bpmn:process id="Process_MiBeforeParallelBoundary" name="A parallel Multi-Instance User Task whose loop is marked asyncBefore, with an interrupting Message boundary" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Start" />
+    <bpmn:sequenceFlow id="Flow_Start_Review" sourceRef="StartEvent_Start" targetRef="UserTask_Review" />
+    <bpmn:userTask id="UserTask_Review" name="Review item">
+      <bpmn:multiInstanceLoopCharacteristics camunda:asyncBefore="true" isSequential="false">
+        <bpmn:loopCardinality>${count}</bpmn:loopCardinality>
+      </bpmn:multiInstanceLoopCharacteristics>
+    </bpmn:userTask>
+    <bpmn:boundaryEvent id="BoundaryEvent_Quit" attachedToRef="UserTask_Review">
+      <bpmn:messageEventDefinition id="MessageEventDefinition_Quit" messageRef="Message_Quit" />
+    </bpmn:boundaryEvent>
+    <bpmn:sequenceFlow id="Flow_Review_Publish" sourceRef="UserTask_Review" targetRef="UserTask_Publish" />
+    <bpmn:userTask id="UserTask_Publish" name="Publish outcome" />
+    <bpmn:sequenceFlow id="Flow_Publish_End" sourceRef="UserTask_Publish" targetRef="EndEvent_Done" />
+    <bpmn:endEvent id="EndEvent_Done" />
+    <bpmn:sequenceFlow id="Flow_Quit_Handle" sourceRef="BoundaryEvent_Quit" targetRef="UserTask_Handle" />
+    <bpmn:userTask id="UserTask_Handle" name="Handle the quit" />
+    <bpmn:sequenceFlow id="Flow_Handle_End" sourceRef="UserTask_Handle" targetRef="EndEvent_Quit" />
+    <bpmn:endEvent id="EndEvent_Quit" />
+  </bpmn:process>
+</bpmn:definitions>

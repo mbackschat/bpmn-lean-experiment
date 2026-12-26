@@ -20,7 +20,7 @@ import {
   recorded,
   type CorrelationMatch,
   FailureTag,
-  HaltTag,
+  haltCode,
   type Failure,
   type Input,
   type MessageChannel,
@@ -59,6 +59,9 @@ import {
   type Refusable,
   type Resolution,
 } from "./deploy.js";
+
+// `Kernel/Population/Messages.lean` imports `State.Criteria` publicly: a publication's refusals are the population's.
+export { criteriaRefusal, startCriteriaRefusal } from "../state/criteria.js";
 
 // `Kernel/Population/Messages.lean` imports `Deploy` publicly, so `Signals` and `Timers` read it through Messages.
 export {
@@ -101,7 +104,7 @@ export function occurrence(program: Program, state: State, item: OpenItem): Occu
 
 /** The code a refusal carries (Lean's `refusalCode`); a request is no refusal and carries none. */
 export function refusalCode(failure: Failure): string | null {
-  return failure.tag === HaltTag.Request ? null : failure.code;
+  return haltCode(failure);
 }
 
 /**
@@ -265,10 +268,11 @@ function startFor(
 
 /**
  * A publication's form that CIB's correlation builder offers and no stage admits yet: correlating every receiver it
- * reaches (`correlateAll`), or variables set locally or on the triggered scope. Refused before anything else, since the
+ * reaches (`correlateAll`), or variables set locally, on the triggered scope or for the transaction alone. Refused before anything else, since the
  * form decides what the rest of the publication means.
  */
 export function publicationFormRefusal(publication: Publication): Failure | null {
+  if ((publication.transients ?? []).length > 0) return { tag: FailureTag.Rejected, code: "transient-variables-not-admitted" };
   // dynamic-only(mechanism PLAN:H3): a command, which no admission sees; correlating every receiver needs a reviewed contract
   if (publication.cardinality === PublicationCardinality.All) return { tag: FailureTag.Unsupported, code: "publication-correlate-all" };
   if (publication.localVariables.length > 0) {
@@ -279,28 +283,36 @@ export function publicationFormRefusal(publication: Publication): Failure | null
     // dynamic-only(mechanism PLAN:H3): a command, which no admission sees; a triggered scope's variables are H3's
     return { tag: FailureTag.Unsupported, code: "publication-variables-triggered-scope" };
   }
+  // dynamic-only(extension CIB-LIM-0033): a command, which no admission sees; the population has one tenant
+  if (publication.tenant !== undefined) return { tag: FailureTag.Unsupported, code: "command-tenant-selector" };
   return null;
 }
 
 /**
- * A publication's command-level refusal as its resolution: its criteria's (`criteriaRefusal`, `startCriteriaRefusal`) or
- * a reached subscription's (`messageReceivers`). Each only rejects or refuses as unsupported, so another failure is a
- * harness defect.
+ * Lean's `refusalOf`: a command-level refusal as its resolution, a publication's criteria's (`criteriaRefusal`,
+ * `startCriteriaRefusal`), a reached subscription's (`messageReceivers`) or a command's form's. Each only rejects or
+ * refuses as unsupported, so another failure is a harness defect.
  */
-function refused(instances: readonly Instance[], failure: Failure): Refusable<readonly [readonly Instance[], Resolution, string | null]> {
-  const tag = failure.tag;
-  switch (tag) {
+export function refusalOf(failure: Failure): Refusable<Resolution> {
+  const record = recorded(failure);
+  if (!record.ok) return { ok: false, error: "publication-request-unanswered" };
+  const refusal = record.value;
+  switch (refusal.tag) {
     case FailureTag.Rejected:
-      return { ok: true, value: [instances, { tag: ResolutionTag.Rejected, code: failure.code }, null] };
+      return { ok: true, value: { tag: ResolutionTag.Rejected, code: refusal.code } };
     case FailureTag.Unsupported:
-      return { ok: true, value: [instances, { tag: ResolutionTag.Unsupported, code: failure.code }, null] };
+      return { ok: true, value: { tag: ResolutionTag.Unsupported, code: refusal.code } };
     case FailureTag.RolledBack:
     case FailureTag.SemanticFailure:
       return { ok: false, error: "publication-refusal-not-command-level" };
-    case HaltTag.Request:
-      return { ok: false, error: "publication-request-unanswered" };
   }
-  return assertNever(tag);
+  return assertNever(refusal.tag);
+}
+
+/** A publication's refusal (`refusalOf`) with its instances unchanged and no delivered instance. */
+function refused(instances: readonly Instance[], failure: Failure): Refusable<readonly [readonly Instance[], Resolution, string | null]> {
+  const resolution = refusalOf(failure);
+  return resolution.ok ? { ok: true, value: [instances, resolution.value, null] } : resolution;
 }
 
 /**

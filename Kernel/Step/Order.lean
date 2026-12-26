@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Hooks
+public import Kernel.Step.Offer
 
 /-! # Step: the closure's order
 
@@ -194,13 +194,14 @@ def scheduledRuns (schedule : BranchSchedule) (runs : ParkedIndex) : ParkedIndex
   | .declarationDepthFirst => runs
 
 /-- `ctx` for a unit of the closure that ran the units `log` records, the settle record `runs` beside it: its unit order
-(`issuerOrder`), its issues' places in it (`issueRanks`) and, under `declarationDepthFirst`, the record
-(`scheduledRuns`). -/
+(`issuerOrder`), its issues' places in it (`issueRanks`), under `declarationDepthFirst` the record (`scheduledRuns`), and
+whether a pending activation's number is already the commit's (`oneAtATime`). -/
 abbrev unitCtx (ctx : Ctx) (log : RunLog) (runs : ParkedIndex) : Ctx :=
   { ctx with
     issuerOrder := issuerOrder ctx.program.options.branchSchedule log
     issueRank := issueRanks ctx.program.options.branchSchedule log
-    parkedRuns := scheduledRuns ctx.program.options.branchSchedule runs }
+    parkedRuns := scheduledRuns ctx.program.options.branchSchedule runs
+    numbersExact := oneAtATime ctx.program.options.branchSchedule }
 
 /-- `unitCtx` with the record built from `state` (`runsOf`): what `Step.settle` gives each unit's body. -/
 abbrev settleCtx (ctx : Ctx) (log : RunLog) (state : State) : Ctx :=
@@ -224,27 +225,21 @@ def firstBreadth (queued : TreeMap UnitKey Signal compare) : Option (UnitKey × 
   -- Linear in the queued signals, once per micro-step: priced debt in docs/PLAN.md#k0-landing-ledger.
   least (fun a b => UnitKey.breadth.val a b == .lt) queued.toList
 
-/-- An Activity's local-variable scope occurrence: owned by an Activity that is no Multi-Instance body and calls no
-instance. -/
-def activityLocal (ctx : Ctx) (state : State) (scope : ScopeOccurrence) : Bool :=
-  scope.calledInstance.isNone && (scope.occurrence.bind state.occurrence?).any fun occurrence =>
-    (ctx.program.element? occurrence.element).any (·.activity?.isSome) && occurrence.role == .element
-
 /-- The scope occurrences an idle check may complete through their owners: idle by the busy index (`State.idle`), other
-than the root and no Activity's local scope occurrence. Each check is enabled only once no signal is queued
+than the root and no frame (`ScopeOccurrence.frame`). Each check is enabled only once no signal is queued
 (`enabledUnits`; `settle` reads idle checks only then), so no queued signal names the scope occurrence or one inside
 it (DC5); an idle check beside a queued signal completes a scope the signal still needs (K3's sweep). It passes over every
 scope occurrence, which only a `choose` schedule and the law's `idleScope?` read; the kernel's closure reads the idle
 index (`settleIndexed`). -/
-def idleChecks (ctx : Ctx) (state : State) : List ScopeOccurrence :=
-  state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id && !activityLocal ctx state scope
+def idleChecks (state : State) : List ScopeOccurrence :=
+  state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id && !scope.frame
 
 /-- Which enabled unit a closure runs next (KD3, K3). `default` is the kernel's order, the only schedule a host runs;
-`choose pick` picks, under `BranchSchedule.orderInvariant` only, among the units `enabledUnits` lists the one at
-`pick options round` modulo `options`, where `round` is the closure's remaining fuel, which no two of its units share.
-Tests sweep `choose`; the committed state is claimed the same under every choice (K5b's settle-agreement), and
-`declarationDepthFirst` ignores it.
-`Step.settleUnder` runs it; `Step.settle` is its default (`Laws.Step.settleUnder_default`). -/
+`choose pick` picks, under `BranchSchedule.orderInvariant` only, among the units `enabledUnits` lists, and among the joins
+a round still has to fire (`drawnRound`), the one at `pick options round` modulo `options`, where `round` is the closure's
+remaining fuel, which no two of its units share. Tests sweep `choose`; the committed state is claimed the same under
+every choice (K5b's settle-agreement), and `declarationDepthFirst` ignores it. `Step.settleUnder` runs it; `Step.settle`
+is its default (`Laws.Step.settleUnder_default`). -/
 inductive Schedule where
   | default
   | choose (pick : Nat → Nat → Nat)
@@ -296,10 +291,24 @@ under the default schedule, under `declarationDepthFirst`, and once nothing befo
 the closure's remaining fuel, which no two of its units share; `idleScopes` the idle checks (`Step.idleChecks`). -/
 def chosenUnit (branches : BranchSchedule) (schedule : Schedule) (round : Nat) (batch : Option UnitKey) (state : State)
     (idleScopes : List ScopeOccurrence) : Option Enabled :=
-  match schedule, branches with
-  | .choose pick, .orderInvariant =>
-    let options := enabledUnits state batch idleScopes
+  match schedule with
+  | .default => none
+  | .choose pick =>
+    let options := if oneAtATime branches then [] else enabledUnits state batch idleScopes
     if options.isEmpty then none else options[pick options.length round % options.length]?
-  | _, _ => none
+
+/-- The joins a round still has to fire, the one a `Schedule.choose` draws first; `round` itself in the kernel's own order
+and where it is one join, as it is under `declarationDepthFirst` (`oneAtATime`). The closure relation fixes this order,
+since no unit runs between two firings (`Proofs.Concurrency.fire`), so drawing it adds no schedule P6 speaks of: a draw
+that changes a result shows two joins whose firings do not commute, a result that follows the joins' names. `fuel` is
+the closure's remaining fuel. -/
+def drawnRound (schedule : Schedule) (fuel : Nat) (round : List SlotKey) : List SlotKey :=
+  match schedule with
+  | .default => round
+  | .choose pick =>
+    if round.length ≤ 1 then round
+    else
+      let drawn := pick round.length fuel % round.length
+      round[drawn]?.toList ++ round.eraseIdx drawn
 
 end Kernel.Step

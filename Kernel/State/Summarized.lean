@@ -47,9 +47,15 @@ def tokensOf (state : State) (scope : ScopeOccurrenceId) : List Token :=
 
 /-- Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments: the item
 under its key, one lookup and one write (DC21), which is the item naming `id` wherever every item sits under its own
-identifier (`Laws.State.rekindItem_map`). -/
+identifier (`Laws.State.rekindItem_map`). The kind can move the item's reach key (`OpenItem.reachKey`), so the reach
+index moves with it and reports its scope occurrence (`State.reachReported`). -/
 def rekindItem (state : State) (id : ItemKey) (kind : OpenKind) : State :=
-  { state with openItems := state.openItems.modify id fun item => { item with kind } }
+  let old := (state.openItems[id]?).toList.flatMap OpenItem.elementReach
+  let new := (state.openItems[id]?).toList.flatMap fun item => OpenItem.elementReach { item with kind }
+  { state with
+      openItems := state.openItems.modify id fun item => { item with kind }
+      reachIn := reachUnmark (reachMark state.reachIn new) old
+      reporting := state.reachReported ((new ++ old).map (·.1)) }
 
 /-- Park `waiting` at its join, under its occurrence's key (`FeatureSlots.parkedMap`), reported under the issuer with the
 entry it replaces (`FeatureSlots.parkedBy`). A join parks an occurrence parked nowhere yet (`Feature.Flow.join`); one
@@ -94,13 +100,18 @@ def unpark (state : State) (consumed : List Parked) : State :=
 /-- Hold `occurrence` in its scope occurrence, under its key, until its InputSet is available (`FeatureSlots.held`). -/
 def putHeld (state : State) (occurrence : Occurrence) : State :=
   { state with
-      slots := { state.slots with heldMap := state.slots.heldMap.insert occurrence.id occurrence.scope }
-      busyCount := busyUnmark (busyMark state.busyCount [occurrence.scope]) (state.slots.heldMap[occurrence.id]?).toList
-      idled := idleReport state.idled state.issuing (state.slots.heldMap[occurrence.id]?).toList
+      slots := { state.slots with heldMap := state.slots.heldMap.insert occurrence.id { scope := occurrence.scope } }
+      busyCount := busyUnmark (busyMark state.busyCount [occurrence.scope]) ((state.slots.heldMap[occurrence.id]?).map (·.scope)).toList
+      idled := idleReport state.idled state.issuing ((state.slots.heldMap[occurrence.id]?).map (·.scope)).toList
       reachIn := reachUnmark (reachMark state.reachIn (Held.reach { occurrence := occurrence.id, scope := occurrence.scope }))
-        ((state.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope })
+        ((state.slots.heldMap[occurrence.id]?).toList.flatMap fun entry => Held.reach { occurrence := occurrence.id, scope := entry.scope })
       reporting := state.reachReported ((Held.reach { occurrence := occurrence.id, scope := occurrence.scope } ++
-        (state.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope }).map (·.1)) }
+        (state.slots.heldMap[occurrence.id]?).toList.flatMap fun entry => Held.reach { occurrence := occurrence.id, scope := entry.scope }).map (·.1)) }
+
+/-- Keep the start values `writes` with the held Event Sub-Process `id` (`HeldEntry.writes`), which its release writes
+(R-24, `Step.scopeEntry`); nothing where `id` is not held. -/
+def holdWrites (state : State) (id : OccurrenceId) (writes : List (String × Value)) : State :=
+  { state with slots := { state.slots with heldMap := state.slots.heldMap.modify id fun entry => { entry with writes } } }
 
 /-- The retained compensation records without the ones keyed `taken`, with `added` under their completions, the runs
 kept; the mark names the records the closure wrote, for the commit's renaming. -/

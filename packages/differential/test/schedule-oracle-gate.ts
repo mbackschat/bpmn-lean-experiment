@@ -6,8 +6,9 @@
  * the model and the refusal's site (or, for the order bounds, over the verdict), never as a list of seeds. A race only in
  * list order is the disclosed hazard of issue #216 and fails nothing.
  */
-import { admitAll, type AdmissionRefusal, type Program } from "@bpmn-lean/kernel";
+import type { AdmissionRefusal, Program } from "@bpmn-lean/kernel";
 
+import { admitAll } from "../../kernel/test/lean-paired.ts";
 import { namesRead, RaceTier, type ModelVerdict } from "./schedule-oracle.ts";
 
 type Json = Record<string, unknown>;
@@ -313,8 +314,8 @@ export const allowlist: readonly AllowlistEntry[] = [
   },
   {
     name: "value-blind Conditional",
-    citation: "FLOW-SEMANTICS-SPEC `flow.concurrentWrite` row and restriction: a Conditional counts as made true by any write of a name it reads, whatever the values, though a presence condition fires alike in every order and an equality no modeled writer's literal meets fires on no modeled write",
-    // A modeled writer of a name the condition reads, which fires a presence condition alike in every order, or writes
+    citation: "FLOW-SEMANTICS-SPEC `flow.concurrentWrite` row and restriction: a Conditional counts as made true by any write of a name it reads, whatever the values, though a presence condition whose firings begin no element twice fires alike in every order and an equality no modeled writer's literal meets fires on no modeled write",
+    // A modeled writer of a name the condition reads, which fires one presence condition alike in every order, or writes
     // only literals other than every one the condition compares that name with.
     matches: (facts) => facts.conditionals.some((entry) => entry.names.some((name) => {
       const written = facts.writtenValues.get(name);

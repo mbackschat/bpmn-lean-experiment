@@ -246,6 +246,12 @@
         "issuer": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/issuer"
         },
+        "transients": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/transients"
+        },
+        "tenant": {
+          "$ref": "#/$defs/tenantSelector"
+        },
         "at": {
           "description": "The step's logical time in milliseconds; absent, the step inherits the previous step's (0 for the first). Times never decrease in step order (harness refusal population-time-backward).",
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonnegativeSafeInteger"
@@ -312,6 +318,12 @@
         "issuer": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/issuer"
         },
+        "transients": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/transients"
+        },
+        "tenant": {
+          "$ref": "#/$defs/tenantSelector"
+        },
         "at": {
           "description": "The step's logical time in milliseconds; absent, the step inherits the previous step's (0 for the first). Times never decrease in step order (harness refusal population-time-backward).",
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonnegativeSafeInteger"
@@ -348,6 +360,12 @@
         },
         "issuer": {
           "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/issuer"
+        },
+        "transients": {
+          "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/transients"
+        },
+        "tenant": {
+          "$ref": "#/$defs/tenantSelector"
         },
         "at": {
           "description": "The step's logical time in milliseconds; absent, the step inherits the previous step's (0 for the first). Times never decrease in step order (harness refusal population-time-backward).",
@@ -484,6 +502,35 @@
           "properties": {
             "deploymentId": {
               "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/positiveSafeInteger"
+            }
+          }
+        }
+      ]
+    },
+    "tenantSelector": {
+      "description": "The tenants a command reaches: one tenant, or the definitions and instances without one; absent, every tenant. The population has one tenant, so a command carrying a selector is unsupported (command-tenant-selector).",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "tenantId"
+          ],
+          "properties": {
+            "tenantId": {
+              "$ref": "https://bpmn-lean.local/schemas/scenario.schema.json#/$defs/nonEmptyString"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "withoutTenantId"
+          ],
+          "properties": {
+            "withoutTenantId": {
+              "const": true
             }
           }
         }

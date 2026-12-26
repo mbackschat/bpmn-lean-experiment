@@ -1,9 +1,19 @@
 {
+  "activity-local-scope": [
+    "PC-CF-07",
+    "PC-DATA-04",
+    "PC-MI-04",
+    "PC-MI-05",
+    "PC-SCOPE-04"
+  ],
   "activity-split-merge": [
     "PC-CF-07"
   ],
   "addressless-receive-compositions": [
     "PC-HUM-06"
+  ],
+  "after-flow-order": [
+    "PC-AUTO-03"
   ],
   "automation-business-error-non-ancestor": [
     "PC-AUTO-02"
@@ -15,6 +25,17 @@
     "PC-AUTO-01"
   ],
   "automation-incident-composition": [
+    "PC-AUTO-03"
+  ],
+  "before-job-order": [
+    "PC-AUTO-03"
+  ],
+  "begin-entry": [
+    "PC-CONDITION-04",
+    "PC-CONDITION-05",
+    "PC-TIMER-06"
+  ],
+  "boundary-before-jobs": [
     "PC-AUTO-03"
   ],
   "branch-fan-out-order": [
@@ -69,6 +90,10 @@
   "compensation-eligibility": [
     "PC-COMPENSATION-03"
   ],
+  "compensation-event-subprocess-async-before": [
+    "PC-AUTO-03",
+    "PC-COMPENSATION-05"
+  ],
   "compensation-event-subprocess-multi-instance": [
     "PC-COMPENSATION-05"
   ],
@@ -122,6 +147,9 @@
   "compensation-targeting": [
     "PC-COMPENSATION-02"
   ],
+  "compensation-throw-interrupted": [
+    "PC-COMPENSATION-02"
+  ],
   "condition-expression-routing": [
     "PC-DATA-07",
     "PC-DATA-08",
@@ -165,6 +193,20 @@
   "delivery-invoice-journeys": [
     "PC-DELIVERY-01"
   ],
+  "delivery-targets": [
+    "PC-MESSAGE-03",
+    "PC-MESSAGE-04",
+    "PC-MESSAGE-05",
+    "PC-MESSAGE-06",
+    "PC-MESSAGE-07"
+  ],
+  "effect-host-double-marks": [
+    "PC-AUTO-03"
+  ],
+  "end-listener-order": [
+    "PC-DATA-06",
+    "PC-SCOPE-07"
+  ],
   "error-ancestor-search": [
     "PC-ERROR-01"
   ],
@@ -179,6 +221,9 @@
   ],
   "error-called-child-uncaught": [
     "PC-ERROR-03"
+  ],
+  "error-catch-conditional-order": [
+    "PC-ERROR-01"
   ],
   "error-catch-variables": [
     "PC-ERROR-01"
@@ -267,6 +312,9 @@
   "escalation-uncaught": [
     "PC-ESCALATION-01"
   ],
+  "event-gateway-jobs": [
+    "PC-AUTO-03"
+  ],
   "event-race-compositions": [
     "PC-BASIC-03",
     "PC-CF-05",
@@ -274,6 +322,12 @@
   ],
   "event-reference-forms": [
     "PC-BASIC-04"
+  ],
+  "event-subprocess-async-payload": [
+    "PC-MESSAGE-07"
+  ],
+  "event-subprocess-before-jobs": [
+    "PC-AUTO-03"
   ],
   "event-subprocess-boundary": [
     "PC-TIMER-08"
@@ -293,6 +347,9 @@
   ],
   "gateway-composition-matrix": [
     "PC-CF-08"
+  ],
+  "held-event-subprocess-release": [
+    "PC-DATA-09"
   ],
   "held-input-release": [
     "PC-DATA-09"
@@ -375,6 +432,24 @@
     "PC-BASIC-02",
     "PC-BASIC-03"
   ],
+  "listener-begin-writes": [
+    "PC-MESSAGE-01",
+    "PC-TIMER-03"
+  ],
+  "listener-conditional-interrupts": [
+    "PC-CONDITION-04"
+  ],
+  "listener-raises": [
+    "PC-ERROR-01",
+    "PC-TIMER-06"
+  ],
+  "listener-scope-raises": [
+    "PC-COMPENSATION-03",
+    "PC-CONDITION-04",
+    "PC-CONDITION-05",
+    "PC-ERROR-01",
+    "PC-ERROR-02"
+  ],
   "manual-task-split-merge": [
     "PC-HUM-05"
   ],
@@ -425,6 +500,12 @@
   "multi-instance-activity-mapping-scope": [
     "PC-MI-10"
   ],
+  "multi-instance-after-jobs": [
+    "PC-AUTO-03"
+  ],
+  "multi-instance-before-jobs": [
+    "PC-AUTO-03"
+  ],
   "multi-instance-call-activity": [
     "PC-MI-03"
   ],
@@ -474,8 +555,17 @@
   "parallel-region-compositions": [
     "PC-CF-03"
   ],
+  "plain-task-boundaries": [
+    "PC-CONDITION-04",
+    "PC-TIMER-06"
+  ],
   "population-deployments": [
     "PC-SCOPE-03"
+  ],
+  "process-listeners": [
+    "PC-MESSAGE-03",
+    "PC-MESSAGE-04",
+    "PC-SCOPE-07"
   ],
   "receive-delivery-scopes": [
     "PC-HUM-03"
@@ -492,6 +582,9 @@
   "root-outputs-rerun": [
     "PC-DATA-06"
   ],
+  "root-start-offers": [
+    "PC-CONDITION-05"
+  ],
   "same-definition-scope-lifetimes": [
     "PC-SCOPE-02"
   ],
@@ -504,6 +597,9 @@
   "scope-without-start": [
     "PC-SCOPE-01",
     "PC-TX-01"
+  ],
+  "script-execution-api": [
+    "PC-AUTO-06"
   ],
   "script-task-javascript": [
     "PC-AUTO-05",
@@ -535,6 +631,9 @@
   "split-branch-order": [
     "PC-BASIC-03"
   ],
+  "start-before-job": [
+    "PC-AUTO-03"
+  ],
   "start-forms": [
     "PC-HUM-02"
   ],
@@ -550,6 +649,14 @@
   "synchronous-effect-failure": [
     "PC-AUTO-02",
     "PC-AUTO-04"
+  ],
+  "take-listeners": [
+    "PC-AUTO-03",
+    "PC-CONDITION-04",
+    "PC-ERROR-01"
+  ],
+  "task-listener-events": [
+    "PC-HUM-01"
   ],
   "terminate-called-child": [
     "PC-TERMINATE-02"

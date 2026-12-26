@@ -1,0 +1,30 @@
+{
+  "kind": "scenario",
+  "id": "script-execution-api-set-variables-plain",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "script-execution-api-set-variables-plain",
+    "relativePath": "scenarios/open-rows/script-execution-api/set-variables-plain.bpmn",
+    "sha256": "16c37c8d0cc6d9846b3e4c340a5e4b414a752c36bbd523fa6f571423f52b69e1",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.4.1"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ScriptTaskActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/scope/AbstractVariableScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/VariableUtil.java"
+    ]
+  }
+}

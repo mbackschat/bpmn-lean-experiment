@@ -65,6 +65,7 @@ function sameKindAndValue(left: Value, right: Value): boolean {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return false;
       }
       return assertNever(right);
@@ -81,6 +82,7 @@ function sameKindAndValue(left: Value, right: Value): boolean {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return false;
       }
       return assertNever(right);
@@ -97,6 +99,7 @@ function sameKindAndValue(left: Value, right: Value): boolean {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return false;
       }
       return assertNever(right);
@@ -113,6 +116,7 @@ function sameKindAndValue(left: Value, right: Value): boolean {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return false;
       }
       return assertNever(right);
@@ -122,6 +126,7 @@ function sameKindAndValue(left: Value, right: Value): boolean {
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
+    case ValueTag.Opaque:
       return false;
   }
   return assertNever(left);
@@ -153,6 +158,7 @@ function criterionHolds(state: State, scope: ScopeOccurrenceId, criterion: Corre
       case ValueTag.StringList:
       case ValueTag.List:
       case ValueTag.Map:
+      case ValueTag.Opaque:
         return false;
     }
     return assertNever(expected);
@@ -209,6 +215,7 @@ function keyValue(ctx: Ctx, context: EvalContext, criterion: CorrelationCriterio
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return failed(FailureTag.Unsupported, "correlation-key-type"); // dynamic-only(capacity): a key's value type is the run's data
       }
       return assertNever(result);
@@ -276,6 +283,7 @@ function criterionMatches(criterion: CorrelationCriterion, delivered: Correlatio
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return committed(false);
       }
       return assertNever(value);

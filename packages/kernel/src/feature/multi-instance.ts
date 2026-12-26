@@ -16,7 +16,7 @@
  * completes at once with an empty output collection. An interrupting boundary leaves the occurrence with every instance
  * in it and writes nothing (`PMI-TIMER-01`).
  */
-import {
+import { programJobPrioritySource,
   IntClass,
   BranchSchedule,
   CollectionRead,
@@ -37,6 +37,7 @@ import {
   multiInstanceCounterNames,
   parseJavaInt,
   programElement,
+  programStagesInstances,
   withinJavaInt,
   workCall,
   type Envelope,
@@ -54,12 +55,16 @@ import {
   IterationTag,
   SignalTag,
   WriteRule,
+  occurrenceSource,
   beginRequest,
   committed,
   completeSignal,
   deferBegins,
   enterScope,
+  bindingFacts, entryFacts, keyOf, occurrenceOf, recordWrites, ScopeNameTag, variableList, variablesOfBindings, type WriteFact, WriteSourceTag,
   failed,
+  failedWith,
+  rollBack,
   leaveOutgoing,
   signal,
   type BeginRequest,
@@ -74,11 +79,16 @@ import {
   type State,
   SemanticCause,
   semanticFailure, type OccurrenceId, ownVariables, insertRun, lookupRun, iterationList, orderedSize, orderedInsert, compareOccurrenceId,
-  runActiveIndex, runFill, runBeginAt, waitingFor,
+  runActiveIndex, runAllEnded, runAwait, runAwaiting, runFill, runTerminate, runBeginAt, waitingFor,
   requested,
+  openInstanceJob,
+  openInstanceAfterJob,
+  activationRoleIsJob,
+  bindLocals,
+  outputValues,
 } from "../state.js";
 import {
-  EvaluationTag, collectionItems, ctxPositionLe, evalContext, hold, leaveScope, type Ctx,
+  EvaluationTag, InstanceCompletion, collectionItems, ctxPositionLe, evalContext, hold, jobPriority, leaveScope, type Ctx,
 } from "../hooks.js";
 import { opening, sequential } from "./multi-instance/opening.js";
 
@@ -88,6 +98,7 @@ function slotFilled(slot: Iteration): boolean {
       return true;
     case IterationTag.Waiting:
     case IterationTag.Active:
+    case IterationTag.Terminated:
       return false;
   }
   return assertNever(slot);
@@ -99,6 +110,7 @@ function output(slot: Iteration): Value | null {
       return slot.output;
     case IterationTag.Waiting:
     case IterationTag.Active:
+    case IterationTag.Terminated:
       return null;
   }
   return assertNever(slot);
@@ -188,6 +200,7 @@ function holdsCounts(ctx: Ctx, variables: readonly Binding[], counts: Counts): b
           case ValueTag.StringList:
           case ValueTag.List:
           case ValueTag.Map:
+          case ValueTag.Opaque:
             return false;
         }
         return assertNever(expected);
@@ -200,6 +213,7 @@ function holdsCounts(ctx: Ctx, variables: readonly Binding[], counts: Counts): b
       case ValueTag.StringList:
       case ValueTag.List:
       case ValueTag.Map:
+      case ValueTag.Opaque:
         return false;
     }
     return assertNever(actual);
@@ -226,24 +240,101 @@ function queueInstances(ctx: Ctx, mode: MultiInstanceMode, requests: readonly Be
   return assertNever(ctx.program.options.branchSchedule);
 }
 
+/** Lean's `instanceLocals`: the locals the instance at `index` is entered with: its input data item and, under `cibLocals`, its `loopCounter`. */
+function instanceLocals(ctx: Ctx, loop: MultiInstance, items: readonly Value[], index: number): readonly Binding[] {
+  const name = itemName(ctx, loop);
+  const value = items[index];
+  return [...counterLocals(ctx, instanceCounts(index)), ...(name !== null && value !== undefined ? [[name, value] as Binding] : [])];
+}
+
 /**
- * Begin the instances `opening` names, each in a scope occurrence holding its input data item and, under `cibLocals`,
- * its `loopCounter`.
+ * Lean's `openingFacts`: the journal facts of the locals `generate` enters the instances `opening` names with, written by
+ * their body (`MultiInstanceActivityBehavior.java:77-78`) and named by their index, as `state.ts#scopeNamed` names them
+ * once the run lists them. Each caller of `generate` records them, on the state it generates from.
  */
-function beginInstances(ctx: Ctx, loop: MultiInstance, items: readonly Value[], run: MultiInstanceRun, state: State): State {
+function openingFacts(ctx: Ctx, loop: MultiInstance, items: readonly Value[], run: MultiInstanceRun, state: State): readonly WriteFact[] {
+  const occurrence = occurrenceOf(state, run.occurrence);
+  if (occurrence === null) return [];
+  const body = keyOf(state, occurrence);
+  return opening(loop.mode, run).flatMap((index) =>
+    entryFacts({ tag: ScopeNameTag.Item, body, index }, { tag: WriteSourceTag.Occurrence, key: body }, null,
+      variableList(variablesOfBindings(instanceLocals(ctx, loop, items, index)))));
+}
+
+/**
+ * Lean's `enterInstances`: enter the instances `opening` names, each in a scope occurrence holding its `instanceLocals`:
+ * the state, the run with each entered slot active, and each instance's begin
+ * request, in item order.
+ */
+function enterInstances(
+  ctx: Ctx, loop: MultiInstance, items: readonly Value[], run: MultiInstanceRun, state: State,
+): readonly [State, MultiInstanceRun, readonly BeginRequest[]] {
   let current = state;
   let begun = run;
-  const name = itemName(ctx, loop);
   const requests: BeginRequest[] = [];
   for (const index of opening(loop.mode, run)) {
-    const value = items[index];
-    const locals: readonly Binding[] = [...counterLocals(ctx, instanceCounts(index)), ...(name !== null && value !== undefined ? [[name, value] as Binding] : [])];
-    const [entered, scope] = enterScope(current, run.element, run.scope, locals, null);
+    const [entered, scope] = enterScope(current, run.element, run.scope, instanceLocals(ctx, loop, items, index), null);
     current = entered;
     requests.push(beginRequest({ element: run.element, scope, continuation: { tag: ContinuationTag.MultiInstance, body: run.occurrence } }));
     begun = runBeginAt(begun, index, scope);
   }
-  return setRun(queueInstances(ctx, loop.mode, requests, current), begun);
+  return [current, begun, requests];
+}
+
+/** Begin the instances `opening` names, entered as `enterInstances` enters them. */
+function beginInstances(ctx: Ctx, loop: MultiInstance, items: readonly Value[], run: MultiInstanceRun, state: State): State {
+  const [entered, begun, requests] = enterInstances(ctx, loop, items, run, state);
+  return setRun(queueInstances(ctx, loop.mode, requests, entered), begun);
+}
+
+/**
+ * Lean's `stageRequests`: stage each request's instance behind its `asyncBefore` job (R-01, C2), in the order given: a
+ * reservation of the element in the request's scope occurrence, continuing into the body `body`, with its job
+ * (`openInstanceJob`) and the priority its creator evaluated for it, `priorities` in the same order
+ * (`instancePriorities`). Every request is staged whatever `priorities` holds; `generate` passes one per request.
+ */
+function stageRequests(body: OccurrenceId, requests: readonly BeginRequest[], priorities: readonly (string | null)[], state: State): State {
+  return requests.reduce(
+    (current, request, index) =>
+      openInstanceJob(current, current.logicalTimeMs, priorities[index] ?? null, request.element, request.scope, body)[0],
+    state,
+  );
+}
+
+/**
+ * Lean's `generate`: the instances' begins or, where the element stages them (`programStagesInstances`: its loop's
+ * `asyncBefore`, each instance standing it as a job of its own), their stagings (R-01): the instances `opening` names are
+ * entered as `beginInstances` enters them, and each is then staged in item order instead of begun, so nothing begins
+ * until a job runs. An effect host's instances begin, as its effect's wait stands for each instance's job (CIB-EXT-0001).
+ */
+function generate(
+  ctx: Ctx, loop: MultiInstance, items: readonly Value[], run: MultiInstanceRun, priorities: readonly (string | null)[], state: State,
+): State {
+  if (!programStagesInstances(ctx.program, run.element)) return beginInstances(ctx, loop, items, run, state);
+  const [entered, begun, requests] = enterInstances(ctx, loop, items, run, state);
+  return setRun(stageRequests(run.occurrence, requests, priorities, entered), begun);
+}
+
+/**
+ * Lean's `instancePriorities`: the priority of each staged instance's job, in the order `generate` stages the instances,
+ * evaluated as CIB creates the job, in the instance's execution once its locals are set (`jobPriority` in `hooks.ts`,
+ * `DefaultJobPriorityProvider.java:38-46`, `MultiInstanceActivityBehavior.java:76-78`): from the scope occurrence
+ * `enterInstances` enters the instance at, on the state `generate` enters it from, which this reads without keeping.
+ * Empty where the element stages none (R-43).
+ */
+function instancePriorities(
+  ctx: Ctx, loop: MultiInstance, items: readonly Value[], run: MultiInstanceRun, state: State,
+): Result<readonly (string | null)[]> {
+  if (!programStagesInstances(ctx.program, run.element)) return committed([]);
+  const [entered, , requests] = enterInstances(ctx, loop, items, run, state);
+  const source = programJobPrioritySource(ctx.program, run.element, true);
+  const priorities: (string | null)[] = [];
+  for (const request of requests) {
+    const priority = jobPriority(ctx, evalContext(entered, ctx.program, request.scope), source);
+    if (!priority.ok) return priority;
+    priorities.push(priority.value);
+  }
+  return committed(priorities);
 }
 
 /** Lean's `stringsOf`: whether an input collection is a String List (`MultiInstanceRun.strings`). */
@@ -260,6 +351,7 @@ function stringsOf(collection: Value): boolean {
     case ValueTag.String:
     case ValueTag.List:
     case ValueTag.Map:
+    case ValueTag.Opaque:
       return false;
   }
   return assertNever(collection);
@@ -284,6 +376,7 @@ function outputCollection(strings: boolean, collected: readonly Value[]): Value 
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return [];
       }
       return assertNever(value);
@@ -344,6 +437,7 @@ function countOf(rule: MultiInstanceCount, value: Value): Result<number> {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return notANumber;
       }
       return assertNever(value);
@@ -368,6 +462,7 @@ function countOf(rule: MultiInstanceCount, value: Value): Result<number> {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return notANumber;
       }
       return assertNever(value);
@@ -390,8 +485,7 @@ function entryInput<T>(ctx: Ctx, state: State, scope: ScopeOccurrenceId, express
       return rollback ? failed(FailureTag.RolledBack, evaluation.code) : committed(null);
     case EvaluationTag.Value: {
       const read = rule(evaluation.result);
-      if (read.ok || read.failure.tag !== FailureTag.SemanticFailure) return read;
-      return rollback ? failed(FailureTag.RolledBack, read.failure.code) : read;
+      return read.ok || !rollback ? read : failedWith(rollBack(read.failure));
     }
     case EvaluationTag.Request:
       return requested(evaluation.request);
@@ -432,32 +526,49 @@ function entryRead(ctx: Ctx, loop: MultiInstance, state: State, scope: ScopeOccu
 }
 
 /**
- * `Hooks.arriveMultiInstance`: read the count or collection on entry, then begin the instances. An unavailable read
- * holds the occurrence whether or not a token began it, as `Work.arriveActivity` holds an unavailable InputSet (§10.4.2).
+ * `Hooks.enterBody`: enter the body's scope occurrence, its counters unset, for `behaveBody`, which reads the count or
+ * collection once the begin opened the body's boundaries and evaluated their Conditionals (R-69: CIB resolves the count
+ * in the behaviour, `MultiInstanceActivityBehavior#execute`, which `PvmAtomicOperationActivityExecute.java:39-47` runs
+ * after the first evaluation). Where an unavailable read holds the occurrence, as `Work.enterActivity` holds an
+ * unavailable InputSet (§10.4.2), the entry decides only that availability, whether or not a token began it, so a held
+ * body, Ready and not Running, opens nothing; a read's semantic failure, and under `rollback` any failing read, is the
+ * behaviour's, which an interrupting Conditional suppresses, under every profile.
  */
-export function arriveMultiInstance(
-  ctx: Ctx,
-  header: Header,
-  envelope: Envelope,
-  loop: MultiInstance,
-  occurrence: Occurrence,
+export function enterBody(
+  ctx: Ctx, header: Header, _envelope: Envelope, loop: MultiInstance, occurrence: Occurrence, state: State,
+): Result<readonly [State, ScopeOccurrenceId | null]> {
+  const read = entryRead(ctx, loop, state, occurrence.scope);
+  if (read.ok && read.value === null) return committed([hold(state, occurrence), null]);
+  return committed(enterScope(state, header.id, occurrence.scope, [], occurrence.id));
+}
+
+/**
+ * `Hooks.behaveBody`: read the count or collection, then complete an empty body at once, which withdraws what its
+ * begin opened, or set the body's counters in the scope occurrence `scope` its entry entered and begin, or stage, its
+ * instances. A read that finds the input unavailable here is an invariant failure: the entry found it available, and the
+ * stages between them keep what the read reads (`Proofs.Step.registered_bodyReadAvailable`). A staged instance's job takes the priority evaluated here, before `generate` stages it
+ * (`instancePriorities`, R-43).
+ */
+export function behaveBody(
+  ctx: Ctx, header: Header, _envelope: Envelope, loop: MultiInstance, occurrence: Occurrence, scope: ScopeOccurrenceId,
   state: State,
 ): Outcome {
   const read = entryRead(ctx, loop, state, occurrence.scope);
   if (!read.ok) return read;
-  if (read.value === null) return committed(hold(state, occurrence));
+  if (read.value === null) return semanticFailure(SemanticCause.Invariant, "multiInstance-read-unavailable");
   const [strings, items, count] = read.value;
   if (count === 0) {
-    return committed(signal(state, completeSignal(occurrence.id, leaveOutgoing, written(ctx, loop, strings, []), WriteRule.Outward)));
+    return committed(signal(state, completeSignal(occurrence.id, leaveOutgoing, outputValues(written(ctx, loop, strings, [])), WriteRule.Outward)));
   }
-  const [entered, scope] = enterScope(state, header.id, occurrence.scope, counterLocals(ctx, bodyCounts(loop, count, 0)), occurrence.id);
-  const armed = envelope.boundaries.length === 0
-    ? entered
-    : signal(entered, { tag: SignalTag.Arm, host: occurrence.id, element: header.id, scope: occurrence.scope });
   const run: MultiInstanceRun = {
-    scope, element: header.id, occurrence: occurrence.id, members: items, strings, iterations: waitingFor(count), begun: 0, completed: 0, active: null,
+    scope, element: header.id, occurrence: occurrence.id, members: items, strings, iterations: waitingFor(count), begun: 0, completed: 0, terminated: 0, active: null,
   };
-  return committed(beginInstances(ctx, loop, items, run, armed));
+  const counters = counterLocals(ctx, bodyCounts(loop, count, 0));
+  const facts = [...bindingFacts(state, scope, counters, occurrenceSource(state, occurrence.id)), ...openingFacts(ctx, loop, items, run, state)];
+  const bound = recordWrites(bindLocals(state, scope, counters), facts);
+  const priorities = instancePriorities(ctx, loop, items, run, bound);
+  if (!priorities.ok) return failedWith(priorities.failure);
+  return committed(generate(ctx, loop, items, run, priorities.value, bound));
 }
 
 /**
@@ -484,6 +595,7 @@ function submitted(loop: MultiInstance, run: MultiInstanceRun, writes: readonly 
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
+    case ValueTag.Opaque:
       return failed(FailureTag.Rejected, "instance-output-kind");
   }
   return assertNever(value);
@@ -493,7 +605,7 @@ function submitted(loop: MultiInstance, run: MultiInstanceRun, writes: readonly 
 function finish(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, state: State): State {
   const instances = iterationList(run);
   const writes = instances.every(slotFilled) ? written(ctx, loop, run.strings, completedOutputs(instances)) : [];
-  return signal(state, completeSignal(run.occurrence, leaveOutgoing, writes, WriteRule.Outward));
+  return signal(state, completeSignal(run.occurrence, leaveOutgoing, outputValues(writes), WriteRule.Outward));
 }
 
 function loopOf(ctx: Ctx, run: MultiInstanceRun): MultiInstance | null {
@@ -578,6 +690,7 @@ function stops(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, index: numb
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return failed(FailureTag.RolledBack, "multiInstance.completionNotBoolean");
       }
       return assertNever(result);
@@ -592,10 +705,6 @@ function stops(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, index: numb
   return assertNever(evaluation);
 }
 
-/**
- * `Hooks.instanceCompleted`: fill the instance's slot, evaluate the completion condition in the instance's scope
- * occurrence, leave it, then finish, close early or continue.
- */
 /**
  * The collection a sequential loop reads again before each later instance, under `CollectionRead.sequentialReread`: CIB
  * re-reads it in `complete`, before `performInstance` binds the next item
@@ -648,6 +757,7 @@ function nextItems(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, next: n
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
         {
           const members = collectionItems(result);
           if (members === null) return failed(FailureTag.RolledBack, "multiInstance.notACollection");
@@ -662,26 +772,39 @@ function nextItems(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, next: n
   return assertNever(evaluation);
 }
 
-export function instanceCompleted(ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, writes: readonly Binding[], state: State): Outcome {
-  const found = runOf(state, body);
-  if (found === null) return semanticFailure(SemanticCause.Invariant, "instance-without-multi-instance");
-  const loop = loopOf(ctx, found);
-  if (loop === null) return semanticFailure(SemanticCause.Invariant, "instance-without-loop");
-  const index = runActiveIndex(found, occurrence.scope);
-  if (index === null) return semanticFailure(SemanticCause.Invariant, "instance-without-slot");
+/**
+ * Lean's `checkInstance`: what the completion of the instance at `index`, which ran in the scope occurrence `scope` with
+ * `writes` naming `results` (`resultNames`), must pass before it counts, its slot's output (`submitted`) and the counters' names and values
+ * (`multiInstance.resultShadowsInstance`), answering the output. An instance whose writes' offer interrupted the body
+ * passes it too (`countOrCheck`), so a completion the count rejects or refuses stays so.
+ */
+function checkInstance(ctx: Ctx, loop: MultiInstance, found: MultiInstanceRun, index: number, scope: ScopeOccurrenceId,
+  writes: readonly Binding[], results: readonly string[], state: State): Result<Value | null> {
   const value = submitted(loop, found, writes);
   if (!value.ok) return value;
-  const results = resultNames(ctx, loop, found, writes);
   const item = itemName(ctx, loop);
   const shadows = results.some((name) => multiInstanceCounterNames.includes(name) || name === item);
   const intact = holdsCounts(ctx, ownVariables(state, found.scope), bodyCounts(loop, orderedSize(found.iterations), found.completed)) &&
-    holdsCounts(ctx, ownVariables(state, occurrence.scope), instanceCounts(index));
+    holdsCounts(ctx, ownVariables(state, scope), instanceCounts(index));
   // dynamic-only(extension CIB-LIM-0020): an effect result's names, and a write that reached a counter local, are the run's data. CIB's next
   // read of a counter is typed (`MultiInstanceActivityBehavior:200-204`); the kernel decides no other value there.
   if (shadows || !intact) return failed(FailureTag.Unsupported, "multiInstance.resultShadowsInstance");
+  return value;
+}
+
+/**
+ * Lean's `countInstance`: count the instance at `index`, which ran in the scope occurrence `scope` and completed with
+ * `writes`: fill its slot, evaluate the completion condition in its scope occurrence, leave it, then finish, close early
+ * or continue, updating the body's counter locals first.
+ */
+function countInstance(ctx: Ctx, loop: MultiInstance, found: MultiInstanceRun, index: number, scope: ScopeOccurrenceId,
+  writes: readonly Binding[], state: State): Outcome {
+  const results = resultNames(ctx, loop, found, writes);
+  const value = checkInstance(ctx, loop, found, index, scope, writes, results, state);
+  if (!value.ok) return failedWith(value.failure);
   const completed = runFill(found, index, value.value);
-  const exhausted = completed.completed === orderedSize(completed.iterations);
-  const stop = exhausted && !evaluatesFinalCondition(ctx, loop) ? committed(false) : stops(ctx, loop, completed, index, occurrence.scope, results, state);
+  const exhausted = runAllEnded(completed);
+  const stop = exhausted && !evaluatesFinalCondition(ctx, loop) ? committed(false) : stops(ctx, loop, completed, index, scope, results, state);
   if (!stop.ok) return stop;
   const kept = sequential(loop.mode) ? [...new Set([...(found.results ?? []), ...results])] : [];
   const run: MultiInstanceRun = { ...completed, results: kept };
@@ -689,11 +812,107 @@ export function instanceCompleted(ctx: Ctx, body: OccurrenceId, occurrence: Occu
   // `SequentialMultiInstanceActivityBehavior:48-51`), and the body's compensation snapshot copies them as they then
   // stand (`MultiInstanceActivityBehavior.java:172-175`), so every path writes them (#106); without counter locals
   // there is no write.
-  const left = setRun(leaveScope(state, ctxPositionLe(ctx, state), occurrence.scope), run);
+  const left = setRun(leaveScope(state, ctxPositionLe(ctx, state), scope), run);
   const counts = counterLocals(ctx, bodyCounts(loop, orderedSize(run.iterations), run.completed));
-  const counted = counts.length === 0 ? left : signal(left, { tag: SignalTag.Write, scope: run.scope, writes: counts, rule: WriteRule.Own });
+  const counted = counts.length === 0 ? left : signal(left, {
+    tag: SignalTag.Write, scope: run.scope, writes: counts, writer: { rule: WriteRule.Own, source: occurrenceSource(left, run.occurrence) },
+  });
   if (stop.value || exhausted) return committed(finish(ctx, loop, run, counted));
-  const items = nextItems(ctx, loop, run, index + 1, occurrence.scope, results, state);
+  const items = nextItems(ctx, loop, run, index + 1, scope, results, state);
   if (!items.ok) return items;
-  return committed(beginInstances(ctx, loop, items.value, run, counted));
+  const recorded = recordWrites(counted, openingFacts(ctx, loop, items.value, run, counted));
+  const priorities = instancePriorities(ctx, loop, items.value, run, recorded);
+  if (!priorities.ok) return failedWith(priorities.failure);
+  return committed(generate(ctx, loop, items.value, run, priorities.value, recorded));
+}
+
+/**
+ * Lean's `stand`: stand the `asyncAfter` job of the instance at `index` (R-04), which completed in the scope occurrence
+ * `scope` with `writes`: its slot keeps the writes (`runAwait`) and the job's anchor opens in `scope`, continuing into the
+ * body (`openInstanceAfterJob`), with the priority its creator evaluated in the instance's scope occurrence (R-43). CIB
+ * counts the instance only when the job runs (`PvmAtomicOperationActivityEnd` after `asyncAfter`), so nothing of the body
+ * changes before it.
+ */
+function stand(
+  run: MultiInstanceRun, index: number, scope: ScopeOccurrenceId, writes: readonly Binding[], priority: string | null, state: State,
+): State {
+  return openInstanceAfterJob(setRun(state, runAwait(run, index, writes)), state.logicalTimeMs, priority, run.element, scope, run.occurrence)[0];
+}
+
+/**
+ * Lean's `countOrCheck`: count the instance (`countInstance`), or, for one whose writes' offer interrupted the body
+ * (`Interrupted`), only check its completion (`checkInstance`), leaving the state as it was: the loop takes none of its
+ * continuation (the multi-instance semantics' Interruption, CIB-INT-0042).
+ */
+function countOrCheck(ctx: Ctx, loop: MultiInstance, found: MultiInstanceRun, index: number, scope: ScopeOccurrenceId,
+  writes: readonly Binding[], completion: InstanceCompletion, state: State): Outcome {
+  switch (completion) {
+    case InstanceCompletion.Counted:
+      return countInstance(ctx, loop, found, index, scope, writes, state);
+    case InstanceCompletion.Interrupted: {
+      const checked = checkInstance(ctx, loop, found, index, scope, writes, resultNames(ctx, loop, found, writes), state);
+      return checked.ok ? committed(state) : failedWith(checked.failure);
+    }
+  }
+  return assertNever(completion);
+}
+
+/**
+ * `Hooks.instanceCompleted`: an instance of a loop marked `asyncAfter` stands its job (`stand`, R-04); the job's anchor,
+ * completing in the instance's scope occurrence when the job runs, counts the instance with the writes its slot kept;
+ * any other instance is counted at once (`countInstance`). Where its writes' offer interrupted the body (`Interrupted`)
+ * each is only checked where it would be counted (`countOrCheck`): an `asyncAfter` instance's check is its job's, which
+ * an interrupted body never runs.
+ */
+export function instanceCompleted(
+  ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, writes: readonly Binding[], completion: InstanceCompletion, state: State,
+): Outcome {
+  const found = runOf(state, body);
+  if (found === null) return semanticFailure(SemanticCause.Invariant, "instance-without-multi-instance");
+  const loop = loopOf(ctx, found);
+  if (loop === null) return semanticFailure(SemanticCause.Invariant, "instance-without-loop");
+  const index = runActiveIndex(found, occurrence.scope);
+  if (index === null) return semanticFailure(SemanticCause.Invariant, "instance-without-slot");
+  if (activationRoleIsJob(occurrence.role)) {
+    const kept = runAwaiting(found, index);
+    if (kept === null) return semanticFailure(SemanticCause.Invariant, "instance-anchor-not-awaiting");
+    return countOrCheck(ctx, loop, found, index, occurrence.scope, kept, completion, state);
+  }
+  if (loop.asyncAfter) {
+    switch (completion) {
+      case InstanceCompletion.Interrupted:
+        return committed(state);
+      case InstanceCompletion.Counted: {
+        const priority = jobPriority(ctx, evalContext(state, ctx.program, occurrence.scope), programJobPrioritySource(ctx.program, found.element, true));
+        if (!priority.ok) return failedWith(priority.failure);
+        return committed(stand(found, index, occurrence.scope, writes, priority.value, state));
+      }
+    }
+    return assertNever(completion);
+  }
+  return countOrCheck(ctx, loop, found, index, occurrence.scope, writes, completion, state);
+}
+
+/**
+ * `Hooks.instanceEnded`: an instance left without completing, raised away from a body that stays. It has reached a final
+ * state, so it is counted terminated (BPMN 2.0.2 Table 10.30) and the body finishes or begins its next instance as after
+ * a completed one; the completion condition is evaluated only "every time an instance completes" (§13.3.7), and a
+ * terminated instance has no output.
+ */
+export function instanceEnded(ctx: Ctx, body: OccurrenceId, occurrence: Occurrence, state: State): Outcome {
+  const found = runOf(state, body);
+  if (found === null) return semanticFailure(SemanticCause.Invariant, "instance-without-multi-instance");
+  const loop = loopOf(ctx, found);
+  if (loop === null) return semanticFailure(SemanticCause.Invariant, "instance-without-loop");
+  const index = runActiveIndex(found, occurrence.scope);
+  if (index === null) return semanticFailure(SemanticCause.Invariant, "instance-without-slot");
+  const run = runTerminate(found, index);
+  const left = setRun(leaveScope(state, ctxPositionLe(ctx, state), occurrence.scope), run);
+  if (runAllEnded(run)) return committed(finish(ctx, loop, run, left));
+  const items = nextItems(ctx, loop, run, index + 1, occurrence.scope, [], state);
+  if (!items.ok) return items;
+  const recorded = recordWrites(left, openingFacts(ctx, loop, items.value, run, left));
+  const priorities = instancePriorities(ctx, loop, items.value, run, recorded);
+  if (!priorities.ok) return failedWith(priorities.failure);
+  return committed(generate(ctx, loop, items.value, run, priorities.value, recorded));
 }

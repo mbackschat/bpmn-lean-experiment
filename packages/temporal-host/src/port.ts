@@ -4,8 +4,8 @@
  * Views arrive in the JSON the kernel's runner renders for them (`Kernel.Run.hostViewJson`, `requirementsJson`), so
  * every value here is plain JSON: it crosses Temporal payloads and queries as is, and the Lean runner's `--host-view`
  * output is a valid fixture. Program, state and input stay opaque type parameters; only `kernel-port.ts` and
- * `population-port.ts` bind them to the TypeScript kernel, so this module and everything typed by it never imports the
- * kernel.
+ * `population-port.ts` bind them to the TypeScript kernel, so this module never imports the kernel. A host module that
+ * imports it reaches only its published interface (guard 4's host clause, `scripts/kernel-guards-host.ts`).
  */
 
 export type JsonValue =
@@ -18,13 +18,14 @@ export type JsonValue =
 
 /**
  * A public occurrence identity (`Kernel.Run.referenceJson`): `role` names the counter that numbered it, absent for the
- * element's own, so a Multi-Instance body stays apart from its first instance.
+ * element's own, so a Multi-Instance body stays apart from its first instance; its roles are the published reference's
+ * (`scenario.schema.json#/$defs/publishedOccurrenceId`), which scripts/occurrence-role-schema.test.ts holds them to.
  */
 export interface OccurrenceId {
   readonly processInstanceId: string;
   readonly elementId: string;
   readonly activation: number;
-  readonly role?: "multiInstanceBody";
+  readonly role?: "multiInstanceBody" | "job" | "errorExit";
 }
 
 /** A journal key (`Kernel.Run.keyJson`): a Multi-Instance body and its instances number apart under `role`, always written. */
@@ -100,6 +101,12 @@ export interface InstanceView {
   readonly caller: OccurrenceKey | null;
 }
 
+/** One firing an interruption overtook (`Kernel.DroppedFact`): consumed, its work cancelled before it began. */
+export interface DroppedView {
+  readonly occurrence: OccurrenceKey;
+  readonly interruptedBy: OccurrenceKey;
+}
+
 export interface EndedView {
   readonly occurrence: OccurrenceKey;
   readonly terminal: string;
@@ -108,7 +115,8 @@ export interface EndedView {
 /**
  * One micro-step's occurrence facts (`Kernel.Run.transitionJson`); `ready`, absent when empty, names the occurrences the
  * micro-step leaves in BPMN's Ready state (held, PD2), `activated`, absent when empty, those it moves from Ready to
- * Active (released, BPMN 2.0.2 §10.4.2), and `instances`, absent when empty, the process instances it began.
+ * Active (released, BPMN 2.0.2 §10.4.2), `instances`, absent when empty, the process instances it began, and `dropped`,
+ * absent when empty, the firings it consumed without their work.
  */
 export interface TransitionView {
   readonly cause: CauseView;
@@ -118,6 +126,7 @@ export interface TransitionView {
   readonly ready?: readonly OccurrenceKey[];
   readonly activated?: readonly OccurrenceKey[];
   readonly instances?: readonly InstanceView[];
+  readonly dropped?: readonly DroppedView[];
 }
 
 /** One open wait's address (`Kernel.Run.addressJson`): its Message channel and literal name, or its Signal address. */
@@ -147,6 +156,8 @@ export interface Requirements {
   readonly effects: boolean;
   readonly userTasks: boolean;
   readonly calls: boolean;
+  /** Whether a step can ask the host inside its transaction (`HostRequest`), which this host has no loop for. */
+  readonly requests: boolean;
   readonly maxConcurrentWaits: number | null;
 }
 
@@ -376,6 +387,16 @@ export interface PopulationPort<P, S, M> {
    * (`Kernel.Population.Messages.publish`), else `null`: the receiver scan reads refused criteria as no match.
    */
   readonly publicationRefusal: (registry: Wire, command: Wire) => ResolutionParts | null;
+  /**
+   * A broadcast's refusal when `broadcastFormRefusal` refuses its form, decided before its receivers are scanned
+   * (`Kernel.Population.Signals.broadcast`), else `null`.
+   */
+  readonly broadcastRefusal: (command: Wire) => ResolutionParts | null;
+  /**
+   * A Conditional evaluation's refusal when `evaluationFormRefusal` refuses its form, decided before its scope is read
+   * (`Kernel.Population.Conditions.evaluateConditions`), else `null`.
+   */
+  readonly evaluationRefusal: (command: Wire) => ResolutionParts | null;
   /**
    * A publication's refusal when `startCriteriaRefusal` refuses its criteria under the reading of `summary`, the
    * deployment of its sole start candidate, decided where it falls through to that start, else `null`.

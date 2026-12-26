@@ -8,7 +8,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 
-import { runScenario } from "@bpmn-lean/kernel";
+import { runScenario } from "../../kernel/test/lean-paired.ts";
 
 import { projectRoot } from "./pipeline-target-support.ts";
 import { scenarioKernelInput } from "./scenario-discovery.ts";

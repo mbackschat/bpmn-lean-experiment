@@ -37,6 +37,10 @@ const counter = (name: string): Json => juel({ identifier: { name } }, { integer
 /** `T` loops under the CIB options with the item local `item` and the own input mappings `inputs`. */
 const ownInputs = (...inputs: Json[]) => (program: Json): Json =>
   cibLoop()(looping({ inputDataItemName: "item", associations: [] }, { inputs })(program));
+const present = (name: string): Json => ({ simpleBoolean: { body: { isPresent: { name } } } });
+/** `ownInputs` read by the Simple Boolean evaluator, which has no CIB counters. */
+const plainOwnInputs = (...inputs: Json[]) => (program: Json): Json =>
+  cibLoop({ evaluator: "simpleBoolean", multiInstanceCounters: "none" })(looping({ inputDataItemName: "item", associations: [] }, { inputs })(program));
 /** `T` becomes a looping Sub-Process under the CIB options whose User Task `C` has the output mappings `outputs`. */
 const nestedOutputs = (...outputs: Json[]) => (program: Json): Json => cibLoop()(append(
   task(scope("T", "embedded", { children: ["C"] }, { multiInstance: loop({ outputDataItem: null, inputDataItemName: "item", associations: [] }) }))(program),
@@ -68,14 +72,18 @@ const writesX: [Json[], Json[]] = [[
   scope("N", "embedded", {}, { outputs: [mapping("x", variable("item"), "dataAssociation")] }, "T"),
   start("NS", null, [], "N"), end("NE", "none", "N"),
 ], [flow("n1", "NS", "NE")]];
-/** The Call `C` writing `x` from the item through the called process `Q`, `QS → QE`, which returns in the same closure. */
+/**
+ * The Call `C` writing `x` from a literal copied through the called process `Q`, `QS → QE`, which returns in the same
+ * closure. Its input reads no name: one that reads a name, the instance's item included, may hold (B5,
+ * `held-loop-item.test.ts`), and its release would race the other instances' writes whatever wait precedes it.
+ */
 const callsQ: [Json[], Json[]] = [[
-  activity("C", callWork({ calledElement: text("Q"), inputs: [mapping("din", variable("item"), "dataAssociation")],
+  activity("C", callWork({ calledElement: text("Q"), inputs: [mapping("din", literalValue({ kind: "string", value: "a" }), "dataAssociation")],
     outputs: [mapping("x", variable("din"), "dataAssociation")] }), {}, "T"),
   start("QS"), end("QE"),
 ], [flow("q1", "QS", "QE")]];
 const withCalled = (shape: (program: Json) => Json) => (program: Json): Json =>
-  ({ ...shape(program), processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: ["din"], executable: true, declarations: [], priorities: { job: null, task: null } }] });
+  ({ ...shape(program), processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: ["din"], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] });
 /** The Parallel split `P` into the plain Tasks `A` and `B`, joined by `J`. */
 const forkJoin: [Json[], Json[]] = [[
   gateway("P", "parallel", {}, "T"), activity("A", "none", {}, "T"), activity("B", "none", {}, "T"), gateway("J", "parallel", {}, "T"),
@@ -256,6 +264,18 @@ export const rows: readonly Row[] = [
     description: "under the loop references binding, an own input mapping reading a counter",
     mutate: ownInputs(mapping("x", counter("loopCounter"))),
     control: ownInputs(mapping("x", juel({ identifier: { name: "y" } }))),
+  },
+  {
+    code: "multiInstance.ownInputReadsInstance",
+    description: "under the loop references binding and Simple Boolean, an own input mapping reading the item as a plain variable",
+    mutate: plainOwnInputs(mapping("x", variable("item"))),
+    control: plainOwnInputs(mapping("x", variable("y"))),
+  },
+  {
+    code: "multiInstance.ownInputReadsInstance",
+    description: "under the loop references binding and Simple Boolean, an own input mapping testing the item",
+    mutate: plainOwnInputs(mapping("x", present("item"))),
+    control: plainOwnInputs(mapping("x", present("y"))),
   },
   {
     code: "multiInstance.counterTarget",

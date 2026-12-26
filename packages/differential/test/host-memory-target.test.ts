@@ -14,7 +14,7 @@ import { test } from "node:test";
 
 import { firstValueDisagreement } from "@bpmn-lean/differential";
 import type { ValueDisagreement } from "@bpmn-lean/differential";
-import { runScenario as runKernelScenario } from "@bpmn-lean/kernel";
+import { runScenario as runKernelScenario } from "../../kernel/test/lean-paired.ts";
 import type { JsonValue } from "@bpmn-lean/temporal-host/host";
 import { createMemoryProcessHost } from "@bpmn-lean/temporal-host/memory-host";
 import { runScenario, withScriptResults } from "@bpmn-lean/temporal-host/testing";

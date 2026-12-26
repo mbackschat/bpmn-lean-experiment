@@ -404,6 +404,13 @@ def boundary (options : ProfileOptions) (reading : Reading) (host : Host) (seen 
       .error (unlisted
         { absent := "boundary.withoutDefinition", terminate := "boundary.terminate", link := "boundary.link" } form)
 
+/-- A Message boundary of `boundaries` whose mapped payload output writes a name its host maps an input to (`locals`):
+CIB sets the payload on the host's execution (`EventHandlerImpl.java:56-58`), where the name is that input-mapped local,
+while the kernel writes it outward from the boundary's scope occurrence (CIB-LIM-0192); `Feature.Subscriptions.hostLocalFree`
+refuses the delivered variables admission cannot see. -/
+def payloadHostLocal (locals : List String) (boundaries : List Boundary) : Option String :=
+  if boundaries.any (·.subscription.outputs.any (locals.contains ·.target)) then some "boundary.payloadHostLocal" else none
+
 /-- What a catcher's trigger is read for outside its admission: whether it catches a raised Error, Escalation or Cancel,
 whether that is Cancel, whether it starts a Compensation Event Sub-Process, and the code an Error catch takes, `some
 none` for every code. What a catch writes is `Kernel.catchWrites`'s. -/

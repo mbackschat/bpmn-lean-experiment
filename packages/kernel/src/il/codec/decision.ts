@@ -9,7 +9,7 @@ import {
   type OutputEntry, type TypeRef, type UnaryTest, type DecisionLogic,
 } from "../types/decision.js";
 import {
-  accept, bool, inductive, leanToInt, list, mapDecoded, members, nat, objVal, objValD, option, refuseDecoding, string, struct,
+  accept, bool, inductive, leaf, leanToInt, list, mapDecoded, members, nat, objVal, objValD, option, refuseDecoding, string, struct,
   type Codec,
 } from "./value.js";
 
@@ -54,6 +54,7 @@ const feelLiteral: Codec<FeelLiteral> = {
     }
     return assertNever(value);
   },
+  shape: leaf(FeelLiteralTag.Null),
 };
 
 const unaryTest = inductive<UnaryTest>("UnaryTest", {
@@ -105,5 +106,9 @@ export const decisionResource = struct<DecisionResource>("DecisionResource", {
   sourceSha256: string,
   namespace: string,
   expressionLanguage: option(string),
-  decisions: list(struct("Decision", { id: string, logic: decisionLogic, requires: list(string) })),
+  decisions: list(struct("Decision", {
+    id: string, logic: decisionLogic, requires: list(string), version: option(nat), versionTag: option(string),
+  })),
+  deployment: option(nat),
+  tenant: option(string),
 });

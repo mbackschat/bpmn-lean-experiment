@@ -4,7 +4,7 @@ public import Kernel.State
 public import Kernel.State.Crossing
 public import Kernel.State.Removal
 public import Kernel.State.Summarized
-public import Kernel.IL.Timer
+public import Kernel.State.Values
 
 /-! # Kernel hooks
 
@@ -34,13 +34,25 @@ inductive Evaluation where
   (`Halt.request`), which its host answers before it runs the input again. -/
   | request (request : HostRequest)
 
-/-- Whether a scope occurrence is a Multi-Instance instance, a compensation handler's context or ordinary. Filled by
-`Kernel.Step`, which matches `Continuation` and reads the two feature slots that say so. -/
+/-- Whether a scope occurrence is a Multi-Instance instance, a compensation handler's context or ordinary (`scopeRole`). -/
 inductive ScopeRole where
   | ordinary
   | multiInstanceInstance
   | compensationHandler
   deriving DecidableEq
+
+/-- What the scope occurrence `scope` is, for a search that must not treat it as ordinary. It speaks of the scope occurrence
+and its own element only: an instance scope of a Multi-Instance Sub-Process, or the root a Multi-Instance Call's instance
+calls, is `.multiInstanceInstance` while the elements running in it are instances of nothing, which `runsAsInstance`
+answers. It is read from the slots, since the occurrences that ended there may be gone when an event arrives, and is a
+function of the state, never a query of `Ctx`, so no law can meet a context that answers it otherwise. -/
+def scopeRole (state : State) (scope : ScopeOccurrenceId) : ScopeRole :=
+  let ownedByInstance := (((state.scopeOf? scope).bind (·.occurrence)).bind state.occurrence?).any fun owner =>
+    owner.continuation.body?.isSome
+  if state.slots.compensation.held scope then .compensationHandler
+  else if ownedByInstance || instanceRunning (fun body => (state.scopeOf? body).bind (·.occurrence))
+      state.slots.multiInstanceMap scope then .multiInstanceInstance
+  else .ordinary
 
 /-- The channel a Message trigger waits on: its Message's and Operation's identifiers, never its name (PC-MESSAGE-01). -/
 def MessageTrigger.channel (trigger : MessageTrigger) : MessageChannel :=
@@ -60,123 +72,8 @@ def collectionItems : Value → Option (List Value)
   | .int _ _ => none
   | .decimal _ _ | .double _ | .date _ => none
   | .string _ => none
+  | .opaque _ => none
   | .map _ => none
-
-/-! ## The portable value domain
-
-[DATA-SEMANTICS-SPEC "Values"](../docs/kernel/semantics/DATA-SEMANTICS-SPEC.md#values). `Step` checks every input's
-values against it and features measure submissions by it; they share it here because they never import each other. -/
-
-/-- Bytes `JSON.stringify` emits for `text` as a JSON string, quotes included: a quote, a backslash and the five
-named controls take two bytes, every other control six (`\u00XX`). Every escaped byte is ASCII, so the census runs
-over the UTF-8 bytes. -/
-def stringBytes (text : String) : Nat :=
-  text.toUTF8.foldl (fun total byte =>
-    total + match byte.toNat with
-      | 0x08 | 0x09 | 0x0a | 0x0c | 0x0d | 0x22 | 0x5c => 2
-      | code => if code < 0x20 then 6 else 1) 2
-
-/-- Bytes of a JSON array whose members take `sizes`, brackets and separators included. -/
-def arrayBytes (sizes : List Nat) : Nat :=
-  2 + sizes.foldl (· + ·) 0 + (sizes.length - 1)
-
-mutual
-/-- The canonical JSON bytes of a portable value: no whitespace, `kind` before `value` (or `coefficient` and
-`scale`), Map entries `name` before `value`; the field order changes no count. A String List is outside the portable
-value arms and has no measure. -/
-def valueBytes : Value → Option Nat
-  -- A typed null is outside the portable arms (`NullType`), as a Double and a Date are until A3.
-  | .null type =>
-    match type with
-    | .untyped => some "{\"kind\":\"null\"}".utf8ByteSize
-    | .boolean | .int _ | .double | .string | .date => none
-  | .bool value => some ("{\"kind\":\"boolean\",\"value\":}".utf8ByteSize + (toString value).utf8ByteSize)
-  | .int value carrier =>
-    some ("{\"kind\":\"integer\",\"value\":}".utf8ByteSize + (toString value).utf8ByteSize +
-      (carrier.wireName.map (",\"carrier\":\"\"".utf8ByteSize + ·.utf8ByteSize)).getD 0)
-  | .decimal coefficient scale =>
-    some ("{\"kind\":\"decimal\",\"coefficient\":,\"scale\":}".utf8ByteSize + stringBytes (toString coefficient) +
-      (toString scale).utf8ByteSize)
-  | .string value => some ("{\"kind\":\"string\",\"value\":}".utf8ByteSize + stringBytes value)
-  | .double _ | .date _ | .stringList _ => none
-  | .list items => do some ("{\"kind\":\"list\",\"value\":}".utf8ByteSize + arrayBytes (← itemsBytes items))
-  | .map entries => do some ("{\"kind\":\"map\",\"value\":}".utf8ByteSize + arrayBytes (← entriesBytes entries))
-
-def itemsBytes : List Value → Option (List Nat)
-  | [] => some []
-  | item :: items => do some ((← valueBytes item) :: (← itemsBytes items))
-
-/-- Each entry as `{"name":…,"value":…}`. -/
-def entriesBytes : List (String × Value) → Option (List Nat)
-  | [] => some []
-  | (name, value) :: entries => do
-    some (("{\"name\":,\"value\":}".utf8ByteSize + stringBytes name + (← valueBytes value)) :: (← entriesBytes entries))
-end
-
-/-- A Decimal in canonical form: zero at scale 0; else scale `0..6`, a signed 64-bit coefficient, no trailing zero at
-a positive scale. -/
-def canonicalDecimal (coefficient scale : Int) : Bool :=
-  if coefficient == 0 then scale == 0
-  else 0 ≤ scale && scale ≤ 6 && -9223372036854775808 ≤ coefficient && coefficient ≤ 9223372036854775807 &&
-    (scale == 0 || coefficient % 10 != 0)
-
-/-- The largest portable Integer, 2^53 − 1, the one owner of that bound. -/
-def integerBound : Int := 9007199254740991
-
-/-- Map keys of at most `bounds.textBytes` UTF-8 bytes, in strictly increasing Unicode-scalar order. -/
-def keysInDomain (bounds : Bounds) (entries : List (String × Value)) : Bool :=
-  entries.all (·.1.utf8ByteSize ≤ bounds.textBytes) &&
-    (entries.zip entries.tail).all fun (left, right) => decide (left.1 < right.1)
-
-mutual
-/-- The value nodes of `value`, the root included, when every node lies in the portable domain under `bounds` and no
-container is nested deeper than `bounds.containerLevels` counting from `depth` containers above it; `none` otherwise.
-Integers stay within 2^53 − 1, of any class. A String List is outside the portable arms at every depth, and so are a
-Double and a Date until A3 admits them and a typed null until Product 2's forms deliver one, so every input carrying
-one is rejected (`value-outside-domain`). -/
-def domainNodes (bounds : Bounds) (depth : Nat) : Value → Option Nat
-  | .null type =>
-    match type with
-    | .untyped => some 1
-    | .boolean | .int _ | .double | .string | .date => none
-  | .bool _ => some 1
-  | .int value _ => if 0 ≤ value && value ≤ integerBound then some 1 else none
-  | .decimal coefficient scale => if canonicalDecimal coefficient scale then some 1 else none
-  | .string value => if value.utf8ByteSize ≤ bounds.textBytes then some 1 else none
-  | .double _ | .date _ | .stringList _ => none
-  | .list items =>
-    if depth < bounds.containerLevels && items.length ≤ bounds.containerMembers then
-      (memberNodes bounds (depth + 1) items).map (· + 1)
-    else none
-  | .map entries =>
-    if depth < bounds.containerLevels && entries.length ≤ bounds.containerMembers && keysInDomain bounds entries then
-      (entryNodes bounds (depth + 1) entries).map (· + 1)
-    else none
-
-def memberNodes (bounds : Bounds) (depth : Nat) : List Value → Option Nat
-  | [] => some 0
-  | item :: items => do some ((← domainNodes bounds depth item) + (← memberNodes bounds depth items))
-
-def entryNodes (bounds : Bounds) (depth : Nat) : List (String × Value) → Option Nat
-  | [] => some 0
-  | (_, value) :: entries => do some ((← domainNodes bounds depth value) + (← entryNodes bounds depth entries))
-end
-
-/-- Whether `value` may be a variable's value under `bounds`: a portable value within every bound, or a `stringList` as
-a whole variable value with at most `containerMembers` Strings of at most `textBytes` bytes, the bounds its wire form
-has (DATA-SEMANTICS-SPEC "Values"). -/
-def inValueDomain (bounds : Bounds) (value : Value) : Bool :=
-  match value with
-  | .stringList items => items.length ≤ bounds.containerMembers && items.all (·.utf8ByteSize ≤ bounds.textBytes)
-  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ =>
-    match domainNodes bounds 0 value, valueBytes value with
-    | some nodes, some bytes => nodes ≤ bounds.valueNodes && bytes ≤ bounds.canonicalBytes
-    | _, _ => false
-
-/-- Refuse an input whose values leave the domain `bounds` sets, before its transition: rejected whole, never
-truncated. -/
-def admitValues (bounds : Bounds) (values : List Value) : Except Failure Unit :=
-  if values.all (inValueDomain bounds) then .ok () else .error (.rejected "value-outside-domain")
 
 /-- The start Event a start input starts among the starts its trigger fired (`Hooks.startsFired`): the one it names,
 else the only one; several unnamed are `start-ambiguous`, since one input starts one instance at one start. -/
@@ -196,10 +93,36 @@ def State.hold (state : State) (occurrence : Occurrence) : State :=
 def State.evalContext (state : State) (program : Program) (scope : ScopeOccurrenceId) : EvalContext :=
   { variables := state.visible program scope, nowMs := state.logicalTimeMs, bounds := program.options.bounds }
 
+/-- What the listeners of one site did (`Hooks.listen`): none ran, they ran through, or one raised, which is queued. -/
+inductive Listened where
+  | silent
+  | ran
+  | raised
+  deriving DecidableEq
+
+/-- How a Multi-Instance instance's completion ends (`Hooks.instanceCompleted`): `counted`, the loop goes on from it;
+`interrupted`, its writes' offer interrupted the body, so the completion is only checked and the loop takes none of its
+continuation (`Step.continueAfter`). -/
+inductive InstanceCompletion where
+  | counted
+  | interrupted
+  deriving DecidableEq
+
 /-- How a catch trigger catches a raised event: its precedence, lower first, and the variables it writes. -/
 structure Catch where
   rank : Nat
   writes : List (String × Value) := []
+
+/-- The order a leave takes its flows in (CIB-EXT-0027, CIB-OP-0016): `declared`, as CIB takes them while a process
+start, an element entry or a flow take of the innermost command runs beneath the take; `lastFirst`, as CIB takes them
+when none does, because command code resumed a wait and its leave runs at the command's top
+(`PvmAtomicOperationTransitionDestroyScope.java:128-134`, `CommandInvocationContext.java:93-136`); `undecided` where the
+kernel cannot tell the two apart, which `Feature.Flow` refuses for a leave of two or more takes. `Ctx.takeOrder` answers
+it; only `Feature.Flow` reads it. -/
+inductive TakeOrder where
+  | declared
+  | lastFirst
+  | undecided
 
 /-- What every hook may read: the program, the evaluator the profile selects, and the cross-owner queries. A
 feature that needs to inspect a guarded type it does not own asks that type's owner through one of these queries,
@@ -217,17 +140,21 @@ structure Ctx where
   catches : Raised → Trigger → Option Catch
   /-- Scopes: the start subscription and interrupting flag of an Event Sub-Process, `none` for another scope. -/
   eventStart : ScopePayload → Option (Subscription × Bool)
-  /-- `Step`: what a scope occurrence is, for a search that must not treat it as ordinary. It speaks of the scope
-  occurrence and its own element only: an instance scope of a Multi-Instance Sub-Process, or the root a Multi-Instance
-  Call's instance calls, is `.multiInstanceInstance` while the elements running in it are instances of nothing, which
-  `Ctx.runsAsInstance` answers. -/
-  scopeRole : State → ScopeOccurrenceId → ScopeRole := fun _ _ => .ordinary
   /-- `Step`: the running input's ranking of competing Conditional items (`ConditionChoice`), which only
   `Feature.Subscriptions` reads. -/
   conditionChoices : List ConditionChoice := []
   /-- `Step`: the running input's issuing user (`Input.issuer`), whose evaluator `evaluate` is
   (`Step.issuerContext`); an effect and a thrown Signal record it (`Ctx.recordedIssuer`). -/
   issuer : Option Issuer := none
+  /-- `Step`: whether the input is an effect result, which carries no user (`issuer-not-admitted`) while CIB runs its
+  continuation as a user: a synchronous delegate's in the command that reached the effect (CIB-OP-0002), an external
+  task's in its worker's own command (`HandleExternalTaskCmd.java:21-23`). Set from the input alone, so the closure's
+  context reads no before-state (`Laws.Step.inputCtx_orderInvariant`). Only `Feature.Work.Call` reads it, for a called
+  instance's initiator (R-61, CIB-LIM-0187). -/
+  userUnknown : Bool := false
+  /-- `Step`: the running input's answers to host requests (`Input.answers`), which `Feature.Listeners` reads for a
+  listener's (`Step.issuerContext`); the evaluator reads a script's through `EvalContext.answers`. -/
+  answers : Answers := []
   /-- `Step`: the closure's order of units, which orders the pending positions its units issued (DC13, `Issue.notAfter`):
   breadth-first by default, the run log's under `declarationDepthFirst` (`unitCtx`). Read only through
   `positionLe`. -/
@@ -237,9 +164,18 @@ structure Ctx where
   (`Compensable.rank`), so its order outlives the commit's renaming. -/
   issueRank : Issue → Nat × Nat := fun _ => (0, 0)
   /-- `Step`: under `declarationDepthFirst`, the fresh arrivals parked before the running unit, each at its place by
-  its issuing unit's run position (`Step.runsOf`, DC14), which only `Feature.Flow` and `Step.reoffer?` read; empty under
+  its issuing unit's run position (`Step.runsOf`, DC14), which only `Feature.Flow` and `Step.slotPick` read; empty under
   `orderInvariant` (`unitCtx`). A read checks each place against the parked map. -/
   parkedRuns : ParkedIndex := ∅
+  /-- `Step`: whether `Ctx.provisional`'s numbers are the commit's: where the schedule fixes the order of the closure's
+  units (`Step.oneAtATime`), no unit yet to run issues an activation before one already issued (`unitCtx`); not by
+  default. Only `Ctx.nameFits` reads it. -/
+  numbersExact : Bool := false
+  /-- `Step`: the order in which the occurrence named leaves, read in the state its leave runs from (`TakeOrder`), which
+  only `Feature.Flow` reads. Fixed for the input's closure by `Step.step` from the input and the state the input found
+  (`Step.withTakeOrder`); `declared` by default, for a start and a cancellation, which CIB runs inside a loop, and as a
+  population evaluation or a publication takes no flow. -/
+  takeOrder : State → OccurrenceId → TakeOrder := fun _ _ => .declared
 
 /-- The issuer an effect or a thrown Signal's intent records (`EffectDetail.issuer`, `BroadcastIntent.issuer`): the
 running input's, or `none` when `behind` says its own unit runs past a transaction boundary (an `asyncBefore` on the
@@ -276,7 +212,7 @@ a character outside the Basic Multilingual Plane counting two UTF-16 units as Ja
 cut splits a surrogate pair, keeping its first unit, the kernel's text, which holds only whole characters, drops the
 character (CIB-LIM-0171). -/
 def cutCause (text : String) : String :=
-  String.mk (kept text.toList incidentCauseUnits)
+  String.ofList (kept text.toList incidentCauseUnits)
 where
   /-- The leading characters of `chars` whose UTF-16 units fit in `room`. -/
   kept : List Char → Nat → List Char
@@ -289,33 +225,82 @@ where
 job, a Timer or an effect's job leaves (`DefaultJobRetryCmd#executeStandardStrategy`), whose incident opens at none. -/
 def lowered (defaultRetries : Nat) (retries : Option Nat) : Nat := retries.getD defaultRetries - 1
 
-/-- The retry cycle of the job an item on `element` stands for, the `camunda:failedJobRetryTimeCycle` CIB's
-`DefaultFailedJobParseListener` sets on its activity (`DefaultFailedJobParseListener.java:158-203`): a boundary's own, a
-Multi-Instance instance's on its loop characteristics, any other element's on itself; an absent or empty text reads the
-profile's `defaultRetryCycle`. An Activity without an asynchronous mark, or an instance whose loop characteristics carry
-none, gets no cycle at all, not even the default, as CIB sets one only on an asynchronous activity
-(`DefaultFailedJobParseListener.java:161-179`). `none` is CIB's standard strategy, also for a text outside the subset,
-which admission refuses (`job.retryCycle`). -/
-def retryCycleOf (program : Program) (element : ElementId) : Option Timer.RetryCycle :=
+/-- The retry cycle of the job `item` stands for, the `camunda:failedJobRetryTimeCycle` CIB's
+`DefaultFailedJobParseListener` sets on its activity (`DefaultFailedJobParseListener.java:158-203`): a boundary's own;
+on a Multi-Instance element, an instance's on its loop characteristics and its body's on the element itself, as CIB
+sets the element's own cycle on `<id>#multiInstanceBody`, which carries the element's marks
+(`DefaultFailedJobParseListener.java:163-169`, `BpmnParse.java:2412-2426`); any other element's on itself. An item
+stands for an instance where its anchor numbers on the element's own counter (`ItemSite.role`), an instance's effect,
+or where it is an instance's `asyncAfter` job (`JobPhaseView.countsInstance`, R-04), CIB's at the inner activity; any other
+job's anchor numbers on the job counter, and a looping element stands only its body's jobs there (`Element.jobBefore`,
+`Element.jobAfter`). An absent or empty text reads the profile's `defaultRetryCycle`. An Activity without an
+asynchronous mark, or an instance whose loop characteristics carry none, gets no cycle at all, not even the default, as
+CIB sets one only on an asynchronous activity (`DefaultFailedJobParseListener.java:161-179`). Nor does a User Task's
+timeout listener's Timer, whatever its task carries: CIB looks a cycle up for the handler types it lists only, which omit
+`timer-task-listener` (`DefaultJobRetryCmd.java:47-53,63-67,126-142`), nor a Signal delivery job (R-35), whose type
+`event` that list omits too (`SiteView.retryCycle`). `none` is CIB's standard strategy, also for a text outside the subset, which admission refuses (`job.retryCycle`).
+
+An expression is evaluated as the run fails, in the scope occurrence the item stands in, as CIB evaluates it on the job's
+execution (`DefaultJobRetryCmd.java:148-186`): a String value is read as a literal's text, and any other value or an
+evaluation that fails gives the standard strategy, since CIB logs that failure and reads `null`. CIB evaluates a value
+that is itself an expression again, which the kernel reads as a text outside the subset. Admission refuses every
+expression (`job.retryCycleExpression`), so the evaluation is the shape a later admission widens into. -/
+def retryCycleOf (ctx : Ctx) (state : State) (item : OpenItem) : Except Failure (Option Timer.RetryCycle) :=
+  let program := ctx.program
+  if !item.site.siteView.retryCycle then .ok none else
   -- `none`: CIB parses no cycle for the element.
-  let texts : Option (List String) := match program.boundary? element with
+  let texts : Option (List ValueSource) := match program.boundary? item.element with
     | some (_, boundary) => some boundary.envelope.retryCycles
-    | none => match program.element? element with
+    | none => match program.element? item.element with
       | none => some []
       | some found =>
         match found.envelope?, found.event?, found.gateway?, found.start? with
         | some envelope, _, _, _ =>
-          match envelope.multiInstance with
+          match envelope.multiInstance.filter fun _ =>
+              item.site.role.isElement || item.kind.view.job.any (·.phase.view.countsInstance) with
           | some loop => if loop.asyncBefore || loop.asyncAfter then some loop.retryCycles else none
           | none => if envelope.asyncBefore || envelope.asyncAfter then some envelope.retryCycles else none
         | none, some (_, payload), _, _ => some payload.envelope.retryCycles
         | none, none, some (_, payload), _ => some payload.envelope.retryCycles
         | none, none, none, some (_, payload) => some payload.envelope.retryCycles
         | none, none, none, none => some []
-  let text := texts.bind fun
-    | text :: _ => if text.isEmpty then program.options.defaultRetryCycle else some text
-    | [] => program.options.defaultRetryCycle
-  text.bind Timer.retryCycle
+  let text : Except Failure (Option String) := match texts with
+    | none => .ok none
+    | some (.literal text :: _) => .ok (if text.isEmpty then program.options.defaultRetryCycle else some text)
+    | some (.expression body :: _) =>
+      match ctx.evaluate (state.evalContext program item.scope) body with
+      | .value (.string text) => .ok (some text)
+      | .value (.null _) | .value (.bool _) | .value (.int _ _) | .value (.decimal _ _) | .value (.double _)
+      | .value (.date _) | .value (.stringList _) | .value (.list _) | .value (.map _) | .value (.opaque _)
+      | .failure _ => .ok none
+      | .unsupported code => .error (.unsupported code)
+      | .request request => .error (.request request)
+    | some [] => .ok program.options.defaultRetryCycle
+  text.map (·.bind Timer.retryCycle)
+
+/-- A job's or an external task's priority as CIB determines it when it creates one from `source`
+(`JobDeclaration.java:145-156`) in `context`, the creating execution's: `none` without a source, CIB's default. A literal
+is read as `Integer.parseInt` reads it (`BpmnParse.java:2446-2466`, `taskPriority?`); an expression's value must be an
+integer of a class CIB keeps as a `long` (`DefaultPriorityProvider.java:69-89`), which every `IntClass` is: any other
+value, `null` included, or an evaluation that fails throws `ProcessEngineException` and rolls the creating command back.
+Admission refuses every source (`job.priority`, `work.taskPriority`), so the evaluation is the shape a later admission
+widens into; the priority is stored and unpublished. -/
+def jobPriority (ctx : Ctx) (context : EvalContext) : Option ValueSource → Except Failure (Option Int)
+  | none => .ok none
+  | some (.literal text) =>
+    match taskPriority? text with
+    | some value => .ok (some value)
+    -- dynamic-only(mechanism PLAN:G): CIB refuses deploying such a text, and admission refuses every priority (`job.priority`)
+    | none => .error (.unsupported "job-priority-text")
+  | some (.expression body) =>
+    match ctx.evaluate context body with
+    | .value (.int value _) => .ok (some value)
+    | .value (.null _) | .value (.bool _) | .value (.decimal _ _) | .value (.double _) | .value (.string _)
+    | .value (.date _) | .value (.stringList _) | .value (.list _) | .value (.map _) | .value (.opaque _) =>
+      .error (.rolledBack "job-priority-type")
+    | .failure code => .error (.rolledBack code)
+    | .unsupported code => .error (.unsupported code)
+    | .request request => .error (.request request)
 
 /-- What a failed run leaves its job, a Timer's or an effect's: the retries left and, under a retry cycle, the due time
 of its next run, as CIB's `DefaultJobRetryCmd` (`DefaultJobRetryCmd.java:94-123`). Without a cycle the job loses one
@@ -361,20 +346,22 @@ def State.numberCeiling (state : State) : Issue → Nat :=
 /-- The identifier `name` denotes in the closure in progress, its pending activations numbered `provisional`ly. -/
 def Ctx.nameText (ctx : Ctx) (state : State) (name : InstanceName) : String := name.textWith (ctx.provisional state)
 
-/-- Whether `ctx.nameText state name` takes at most `bound` UTF-8 bytes. An identifier grows with its numbers, so the one
-`numberCeiling` gives decides it when that one fits, and the count `provisional` makes runs only near the bound
-(`Laws.Hooks.nameFits_eq`). -/
+/-- Whether a name issued in the closure may stand against `bound` UTF-8 bytes while it runs. Where its numbers are not yet
+the commit's (`Ctx.numbersExact`) any may: which activations were issued before it depends on the schedule, so the commit
+alone judges it (`Step.boundIdentities`, `Laws.Hooks.nameFits_open`). Elsewhere `Ctx.nameText` must fit: an identifier
+grows with its numbers, so the one `numberCeiling` gives decides it when that one fits, and the count `provisional` makes
+runs only near the bound (`Laws.Hooks.nameFits_eq`). -/
 def Ctx.nameFits (ctx : Ctx) (state : State) (name : InstanceName) (bound : Nat) : Bool :=
-  (name.textWith state.numberCeiling).utf8ByteSize ≤ bound || (ctx.nameText state name).utf8ByteSize ≤ bound
+  !ctx.numbersExact || (name.textWith state.numberCeiling).utf8ByteSize ≤ bound || (ctx.nameText state name).utf8ByteSize ≤ bound
 
 /-- Whether `element`, running in the scope occurrence `scope`, is an instance of its own Multi-Instance Activity:
 `scope` is a Multi-Instance instance's and belongs to `element`. An element inside an instance of an enclosing
 Multi-Instance Sub-Process, or inside a called instance of a Multi-Instance Call, runs in a scope of another element
 (#116). The scope's element is asked first: one lookup rules out the scopes of other elements, nearly every scope,
-before the role (`Step.scopeRole`) may pass over the running Multi-Instance Activities. -/
-def Ctx.runsAsInstance (ctx : Ctx) (state : State) (element : ElementId) (scope : ScopeOccurrenceId) : Bool :=
+before the role (`scopeRole`) may pass over the running Multi-Instance Activities. -/
+def runsAsInstance (state : State) (element : ElementId) (scope : ScopeOccurrenceId) : Bool :=
   (state.scopeOf? scope).bind (·.element) == some element &&
-    ctx.scopeRole state scope == .multiInstanceInstance
+    scopeRole state scope == .multiInstanceInstance
 
 /-- Whether the occurrence `id`, running directly in `scope`, is the last path there: nothing would remain once it, its
 items, what is attached to it and the scope occurrence it owns were gone (`State.idleWithout`), an `id` already gone
@@ -382,9 +369,71 @@ included. It is the kernel's reading of whether CIB runs that path on a concurre
 (`PvmAtomicOperationActivityEnd.java:75-88`): a queued token, a begun occurrence, a child scope occurrence, a non-passive
 open item and an arrival parked or held at a join are each another path, as CIB keeps a concurrent execution for each,
 an inactive one for an arrival waiting at a join. Every reader of that fact asks here: an instance end that reruns
-output parameters (`rerunsOutputs`) and a raise caught at a busy called root (`Feature.Propagation.passCallOutputs`). -/
+output parameters (`rerunsOutputs`), a raise caught at a busy called root (`Feature.Propagation.passCallOutputs`), a
+local value of an element without a frame (`Feature.Work.localPlace`) and a delivery's triggered-scope values at an
+interrupting boundary (`Feature.Subscriptions.boundaryTargets`). -/
 def Ctx.lastPath (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (id : OccurrenceId) : Bool :=
   state.idleWithout ctx.positionLe scope id
+
+/-- The frame of the receiving occurrence `owner` (`State.localScope?`) a delivery's local values land in
+(`Ctx.frameWrite`), the one owner of that choice, of its refusal and of its invariant failure. -/
+def Ctx.deliveryFrame (ctx : Ctx) (owner : OccurrenceId) (state : State) : Except Failure ScopeOccurrenceId :=
+  match ctx.program.options.localValues with
+  -- dynamic-only(mechanism CIB-EXT-0025): whether a delivery sets local values is its caller's
+  | .outputSet => .error (.unsupported "delivery-variables-without-frame")
+  | .activityLocals =>
+    match state.localScope? owner with
+    | some frame => .ok frame
+    | none => .error (.semanticFailure .invariant "delivery-frame-gone")
+
+/-- A delivery's values that CIB sets on its receiver's own execution (CIB-EXT-0025, `setVariablesLocal`), queued as a
+write into the frame of the receiving occurrence `owner` (`Ctx.deliveryFrame`): CIB parses a catch outside an
+Event-Based Gateway, a Receive Task with a Message and a boundary's host as a scope (R-49), so the values end with it, a
+Multi-Instance host's in its body's scope occurrence. Under `LocalValues.outputSet` no receiver keeps a frame, so they
+are refused, never moved outward. Under `activityLocals` every receiver given values is one of those, since a delivery
+on the unspecified channel, the one an addressless Receive Task takes, carries none (`Feature.Subscriptions.delivered`),
+so a receiver without its frame fails as an invariant: a begun receiver keeps its frame until its removal (R-49). -/
+def Ctx.frameWrite (ctx : Ctx) (owner : OccurrenceId) (values : List (String × Value)) (state : State) :
+    Except Failure State :=
+  if values.isEmpty then .ok state else do
+  let frame ← ctx.deliveryFrame owner state
+  .ok (state.signal (.write frame values { rule := .own, source := state.occurrenceSource owner }))
+
+/-- The check every site that writes from the frame of the occurrence `occurrence` of `element` runs first, where a
+missing frame would send the values outside it (R-49): a framed element (`Program.framesElement`) whose frame does not
+stand fails as an invariant, a begun occurrence of a framed element keeping its frame until its removal. An element
+without a frame passes, since its enclosing scope occurrence is its own (clause 6). -/
+def Ctx.requireFrame (ctx : Ctx) (state : State) (element : ElementId) (occurrence : OccurrenceId) : Except Failure Unit :=
+  if (ctx.program.element? element).any ctx.program.framesElement && (state.localScope? occurrence).isNone then
+    .error (.semanticFailure .invariant "own-frame-gone")
+  else .ok ()
+
+/-- Whether a Terminate End in `scope` ends the process instance abnormally (CIB-INT-0007): the instance's own root under
+`AbnormalScopeEnd.withoutOutflow`, since "the entire Process is abnormally terminated" (BPMN 2.0.2 §13.5.6). CIB completes
+the instance. -/
+def Ctx.endsInstance (ctx : Ctx) (scope : ScopeOccurrenceId) : Bool :=
+  match ctx.program.options.abnormalScopeEnd with
+  | .withoutOutflow => scope == State.root
+  | .completesNormally => false
+
+/-- Whether a Sub-Process an interrupting Event Sub-Process interrupted ends terminated or failed once the handler ends
+(`InterruptedScopeEnd.terminated`, CIB-INT-0007). -/
+def Ctx.interruptedEnds (ctx : Ctx) : Bool := ctx.program.options.interruptedScopeEnd == .terminated
+
+/-- Whether the end of an interrupting Event Sub-Process of `scope` ends the process instance abnormally: the instance's own
+root under `InterruptedScopeEnd.terminated` (BPMN 2.0.2 §13.5.4). -/
+def Ctx.interruptionEndsInstance (ctx : Ctx) (scope : ScopeOccurrenceId) : Bool := ctx.interruptedEnds && scope == State.root
+
+/-- An interrupting Event Sub-Process's clearing of the scope occurrence `scope` it interrupts, keeping `keep`: the
+boundaries of the Sub-Process it interrupts withdrawn (`State.withdrawHost`, CIB-INT-0044), the occurrence cleared, its
+other Event Sub-Process starts included (BPMN 2.0.2 §13.5.4), marked where `interruptedEnds` holds, and the `handled`
+Error recorded where the handler's end ends the instance. Its begin clears (`Scopes.enterSubProcess`), or, where it
+stands its `asyncBefore` as a job (R-06), its firing does. -/
+def Ctx.interruptInside (ctx : Ctx) (scope : ScopeOccurrenceId) (keep : List OccurrenceId)
+    (handled : Option InstanceFailure) (state : State) : State :=
+  let cleared := (state.withdrawHost scope).clearInside ctx.positionLe scope keep
+  let cleared := if ctx.interruptedEnds then cleared.interrupt scope else cleared
+  if ctx.interruptionEndsInstance scope then cleared.handling handled else cleared
 
 /-- Whether the flow node `element`, which leaves by no flow as the occurrence `id` in `scope`, ends its instance by a
 command CIB rolls back (`RootOutputsRerun.rollsBack`, CIB-LIM-0006): it carries output parameters
@@ -455,7 +504,7 @@ def Ctx.evaluateBusinessKey (ctx : Ctx) (context : EvalContext) (castFailure : S
       | .null _ => .ok none
       -- dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
+      | .bool _ | .int _ _ | .decimal _ _ | .stringList _ | .list _ | .map _ | .opaque _ =>
         .error (.rolledBack castFailure)
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
@@ -490,10 +539,70 @@ def Ctx.requireMappingsWith (ctx : Ctx) (reads : List (String × Value) → Eval
   | some bindings => .ok bindings
   | none => .error (.semanticFailure .model "mapping-source-unavailable")
 
+/-- A copy list's bindings in document order (CIB-EXT-0021, CIB-EXT-0040): each value copy evaluated against `context`
+as `evaluateMappings` evaluates it, and each `variables="all"` entry copying `all scopeLocal`, innermost frame first, a
+later target replacing an earlier (`CallableElement.java:127-135`, `VariableMap.put`, `putAll`). CIB collects an
+all-entry's name from the nearest frame that holds it (`AbstractVariableScope.java:110-125`), so its bindings are
+reversed: a shadowed name's innermost binding comes last and `lastWrites` keeps it. An unavailable source leaves the
+later entries evaluated and the list unavailable (`none`). Features share it here because they never import each
+other. -/
+def Ctx.spliceCopies (ctx : Ctx) (context : EvalContext) (all : Bool → List (String × Value)) (copies : List VariableCopy) :
+    Except Failure (Option (List (String × Value))) := do
+  let (made, available) ← copies.foldlM (init := ([], true)) fun (made, available) entry =>
+    match entry with
+    | .copy mapping => do
+      match ← ctx.evaluateMappings context [mapping] with
+      | some bindings => .ok (made ++ bindings, available)
+      | none => .ok (made, false)
+    | .allVariables scopeLocal => .ok (made ++ (all scopeLocal).reverse, available)
+  return if available then some (lastWrites made) else none
+
 /-- `requireMappingsWith` where every mapping reads `context`. -/
 def Ctx.requireMappings (ctx : Ctx) (context : EvalContext) (mappings : List Mapping) :
     Except Failure (List (String × Value)) :=
   ctx.requireMappingsWith (fun _ => context) mappings
+
+/-- The frame the outputs of the Activity occurrence `occurrence` in `scope` read besides the submitted values: nothing
+under the standards reading; under `OutputContext.activityScope` (CIB-EXT-0031) its own locals, the captured inputs,
+and the chain from `scope`, into which the outputs are written, which `Ctx.outputReads` orders. -/
+def Ctx.activityScope (ctx : Ctx) (state : State) (occurrence : OccurrenceId) (scope : ScopeOccurrenceId) :
+    List (String × Value) × List (String × Value) :=
+  match ctx.program.options.outputContext with
+  | .submission => ([], [])
+  | .activityScope => (((state.localScope? occurrence).map state.ownVariables).getD [], state.visible ctx.program scope)
+
+/-- The outputs a completion writes, from the values it submits. The submission must be exactly the Activity's
+OutputSet ([BPMN 2.0.2 §10.4.1](../../docs/reference/bpmn-2.0.2/README.md)): every output mapping evaluates against
+the submitted values alone, no name is submitted twice, and no submitted value is superfluous (dropping it leaves
+the outputs evaluable). Anything else is rejected, so a completion never commits a partial or unmediated write. Under
+`LocalValues.activityLocals` a superfluous value is an Activity local that ends with the Activity, never written
+(CIB-EXT-0015). The mappings also read `scope` behind the submitted values (`Ctx.activityScope`), and `installed`, the
+values the completion set through the Activity's frame before its outputs run, where that write left them
+(`Ctx.outputReads`); no name is installed twice either. -/
+def Ctx.completionOutputs (ctx : Ctx) (nowMs : Nat) (unconsumed : LocalValues) (mappings : List Mapping)
+    (scope : List (String × Value) × List (String × Value)) (installed values : List (String × Value)) :
+    Except Failure (List (String × Value)) :=
+  let evaluated (variables : List (String × Value)) :=
+    ctx.evaluateMappingsWith (ctx.outputReads nowMs (variables ++ scope.1) installed scope.2) mappings
+  let fills (variables : List (String × Value)) : Bool :=
+    match evaluated variables with
+    | .ok (some _) => true
+    | .ok none => false
+    | .error _ => false
+  let names := values.map (·.1)
+  let given := names ++ installed.map (·.1)
+  if given.eraseDups.length != given.length then .error (.rejected "duplicate-output")
+  else
+    match evaluated values with
+    | .error failure => .error failure
+    | .ok none => .error (.rejected "output-unavailable")
+    | .ok (some written) =>
+      match unconsumed with
+      | .activityLocals => .ok written
+      | .outputSet =>
+        if names.any (fun name => fills (values.filter (·.1 != name))) then .error (.rejected "undeclared-output")
+        else .ok written
+
 
 /-- The occurrences the reference `ref` may name, in key order: under the reference's public key, the one the
 reference index holds (`State.refs`) for each element its public identifier names (`Program.publicNamed`), one lookup
@@ -536,44 +645,76 @@ def subscription? (ctx : Ctx) (id : ElementId) : Option Subscription :=
 
 /-- The one way a boundary fires: an interrupting boundary first cancels the occurrence `host` it hangs on, if any; then
 the boundary's occurrence, the reservation `reserved` or a fresh one, begins and leaves on its flows in `scope`
-(BPMN 2.0.2 §13.5.3, §10.5.6). -/
+(BPMN 2.0.2 §13.5.3, §10.5.6). A fresh one's begin offers `offers`, a caught raise's (`Signal.occur`); a reservation is a
+subscription's, whose firing carries none. -/
 def Boundary.fire (boundary : Boundary) (host reserved : Option OccurrenceId) (scope : ScopeOccurrenceId)
-    (writes : List (String × Value)) (state : State) : State :=
+    (writes : List (String × Value)) (offers : List WriteEvent) (state : State) : State :=
   let interrupted := match boundary.interrupting, host with
     | true, some owner => state.signal (.cancel owner)
     | true, none => state
     | false, _ => state
   let leave : Leave := .flows boundary.outgoing
   interrupted.signal <| match reserved with
-    | some id => .complete id leave writes .outward
-    | none => .occur boundary.id scope leave writes .outward
+    | some id => .complete id leave (.values writes) .outward
+    | none => .occur boundary.id scope leave writes .outward offers
 
 /-- What a Scope begins with besides its evaluated inputs. `inner` is the reservation of an Event Sub-Process's start
-Event, when a subscription triggered it. -/
+Event, when a subscription triggered it, `handled` the Error that began it, when one did, `locals` the values a
+Message delivery sets on the triggered scope (`BeginRequest.locals`), and `offers` the writes a raise it caught left
+unoffered (`BeginRequest.offers`), which its outer dispatch offers (`Step.Proceeds.carried`). -/
 structure ScopeEntry where
   inner : Option OccurrenceId := none
+  handled : Option InstanceFailure := none
+  locals : List (String × Value) := []
+  offers : List WriteEvent := []
 
 /-- The default of every lifecycle hook: the mechanism is not registered, a wiring defect `Registry.hooks` excludes. -/
 def refuse {α : Type} (code : String) : α → Outcome := fun _ => .error (.semanticFailure .invariant code)
 
 structure Hooks where
-  /-- Starts: a start Event's occurrence began, fired by the trigger. -/
-  arriveStart : Ctx → Header → StartPayload → StartTrigger → Occurrence → State → Outcome :=
-    fun _ _ _ _ _ => refuse "start"
-  /-- Work: an Activity's occurrence began. -/
-  arriveActivity : Ctx → Header → ActivityPayload → Occurrence → State → Outcome :=
-    fun _ _ _ _ => refuse "activity"
-  /-- MultiInstance: the body occurrence of an element with Multi-Instance loop characteristics began. -/
-  arriveMultiInstance : Ctx → Header → Envelope → MultiInstance → Occurrence → State → Outcome :=
-    fun _ _ _ _ _ => refuse "multiInstance"
-  /-- Scopes. -/
-  arriveScope : Ctx → Header → ScopePayload → Occurrence → ScopeEntry → State → Outcome :=
+  /-- Starts: a start Event's occurrence began; what its trigger carried is written already (`Step.beginRoot`). -/
+  arriveStart : Ctx → Header → StartPayload → Occurrence → State → Outcome :=
+    fun _ _ _ _ => refuse "start"
+  /-- Starts: what a start Event's trigger writes, with the state at its logical time (`Feature.Starts.startValues`). -/
+  startValues : Ctx → StartPayload → StartTrigger → State → Except Failure (State × List (String × Value)) :=
+    fun _ _ _ _ => .error (.semanticFailure .invariant "startValues")
+  /-- Work: an Activity occurrence's entry, the first stage of its begin (R-69, `Step.activityEntry`): its inputs
+  evaluated and its local scope entered, or the occurrence held (`none`). -/
+  enterActivity : Ctx → Header → ActivityPayload → Occurrence → State →
+      Except Failure (State × Option (List (String × Value))) :=
+    fun _ _ _ _ _ => .error (.semanticFailure .invariant "activity")
+  /-- Work: an entered Activity's behaviour, its begin's last stage, given its inputs, the state its begin started from
+  and the state its earlier stages left. -/
+  behaveActivity : Ctx → Header → ActivityPayload → Occurrence → List (String × Value) → State → State → Outcome :=
+    fun _ _ _ _ _ _ => refuse "activity"
+  /-- MultiInstance: a body occurrence's entry (R-69): the body scope occurrence it enters, its counters unset, or the
+  body held (`none`). -/
+  enterBody : Ctx → Header → Envelope → MultiInstance → Occurrence → State →
+      Except Failure (State × Option ScopeOccurrenceId) :=
+    fun _ _ _ _ _ _ => .error (.semanticFailure .invariant "multiInstance")
+  /-- MultiInstance: an entered body's behaviour in the scope occurrence its entry entered: its count read, then the
+  body completed at once or its counters set and its instances begun or staged. -/
+  behaveBody : Ctx → Header → Envelope → MultiInstance → Occurrence → ScopeOccurrenceId → State → Outcome :=
+    fun _ _ _ _ _ _ => refuse "multiInstance"
+  /-- Scopes: a Scope occurrence's entry (R-69): an interrupting Event Sub-Process's clearing and the scope occurrence it
+  enters with its inputs, or the occurrence held (`none`). -/
+  enterSubProcess : Ctx → Header → ScopePayload → Occurrence → ScopeEntry → State →
+      Except Failure (State × Option ScopeOccurrenceId) :=
+    fun _ _ _ _ _ _ => .error (.semanticFailure .invariant "scope")
+  /-- Scopes: an entered Scope's behaviour, its start Event begun inside the scope occurrence it entered. -/
+  behaveSubProcess : Ctx → Header → ScopePayload → ScopeEntry → ScopeOccurrenceId → State → Outcome :=
     fun _ _ _ _ _ => refuse "scope"
-  /-- Flow. -/
-  arriveGateway : Ctx → Header → GatewayPayload → Occurrence → State → Outcome := fun _ _ _ _ => refuse "gateway"
-  /-- Subscriptions. -/
-  arriveCatch : Ctx → Header → EventPayload → Subscription → Occurrence → State → Outcome :=
-    fun _ _ _ _ _ => refuse "catchEvent"
+  /-- Flow: a Gateway occurrence's behaviour, its begin's last stage, and what a parked join's offer runs again
+  (`Step.offerParked`), which is no begin. -/
+  arriveGateway : Ctx → Header → GatewayPayload → Occurrence → State → Outcome :=
+    fun _ _ _ _ => refuse "gateway"
+  /-- Work: a catching or throwing Event's frame with its inputs (R-16), or the state unchanged where it has none. -/
+  enterEvent : Ctx → Header → EventPayload → Occurrence → State → Outcome := fun _ _ _ _ => refuse "event"
+  /-- Subscriptions: a catch Event's own opening (R-69's stage 2, D5): its subscription's item, unevaluated. -/
+  openCatch : Ctx → Subscription → Occurrence → State → Outcome := fun _ _ _ => refuse "catchEvent"
+  /-- Subscriptions: a catch Event's behaviour: its own item evaluated once where it is Conditional
+  (`IntermediateConditionalEventBehavior.execute`), and fired when it holds. -/
+  behaveCatch : Ctx → Occurrence → State → Outcome := fun _ _ => refuse "catchEvent"
   /-- Propagation. -/
   arriveThrow : Ctx → Header → EventPayload → Throw → Occurrence → State → Outcome :=
     fun _ _ _ _ _ => refuse "throwEvent"
@@ -591,6 +732,9 @@ structure Hooks where
   /-- Work: complete an open User Task with the submitted values. -/
   completeUserTask : Ctx → Header → ActivityPayload → OpenItem → List (String × Value) → State → Outcome :=
     fun _ _ _ _ _ => refuse "completeUserTask"
+  /-- Work: change the open User Task item `OpenItem`, whose detail is given, as the host's update says. -/
+  updateUserTask : Ctx → OpenItem → UserTaskDetail → UserTaskUpdate → State → Outcome :=
+    fun _ _ _ _ => refuse "updateUserTask"
   /-- Work: the outcome of an open effect. -/
   effectResult : Ctx → OpenItem → EffectOutcome → State → Outcome := fun _ _ _ => refuse "effectResult"
   /-- Work: retry the open incident item `OpenItem`, whose detail is given; `Step.command` checked the generation. -/
@@ -599,30 +743,48 @@ structure Hooks where
   cancelIncidentProcess : Ctx → State → Outcome := fun _ => refuse "cancelIncidentProcess"
   /-- Subscriptions: set the retries of the open job or Timer item, which a failed run lowers (`Step.jobFailure`) and a
   retry of its incident raises (`Step.command`), and the due time a retry cycle moves it to (`failedRun`). -/
-  setJobRetries : Ctx → OpenItem → Nat → Option Nat → State → Outcome := fun _ _ _ _ => refuse "setJobRetries"
+  setJobRetries : Ctx → OpenItem → Nat → Option FailedRun → State → Outcome := fun _ _ _ _ => refuse "setJobRetries"
   /-- Work: a message or timer subscription an Activity opened itself (a Receive Task) fired. -/
   triggerActivity : Ctx → Header → ActivityPayload → OpenItem → Fired → State → Outcome :=
     fun _ _ _ _ _ => refuse "triggerActivity"
   /-- Subscriptions: any other message or timer subscription fired (catch Events, boundaries, Event Sub-Process
   starts, Event-Based Gateway arms). -/
   trigger : Ctx → OpenItem → Fired → State → Outcome := fun _ _ _ => refuse "trigger"
-  /-- Subscriptions: `Signal.arm`. -/
-  arm : Ctx → OccurrenceId → ElementId → ScopeOccurrenceId → State → Outcome := fun _ _ _ _ => refuse "arm"
-  /-- Subscriptions: `Signal.armScope`. -/
-  armScope : Ctx → ScopeOccurrenceId → State → Outcome := fun _ _ => refuse "armScope"
-  /-- Subscriptions: `Signal.armGateway`. -/
-  armGateway : Ctx → OccurrenceId → ElementId → ScopeOccurrenceId → State → Outcome := fun _ _ _ _ => refuse "armGateway"
-  /-- Propagation: `Signal.raise`. -/
-  raise : Ctx → Raised → Origin → State → Outcome := fun _ _ _ => refuse "raise"
+  /-- Subscriptions: open, inside a begin (R-69 stage 2), the begun occurrence's boundaries or arms when asked and the
+  Event Sub-Process starts of the scope occurrence its entry opened, evaluating none. -/
+  openBegun : Ctx → Occurrence → Bool → Option ScopeOccurrenceId → State → Outcome := fun _ _ _ _ => refuse "openBegun"
+  /-- Work: open the Timers an Activity's begin opens itself, the last of R-69's stage 2: a User Task's timeouts. -/
+  openTimers : Ctx → ActivityPayload → Occurrence → State → Outcome := fun _ _ _ => refuse "openTimers"
+  /-- Subscriptions: a begin's outer dispatch of the writes given, after its start listeners, to the open items it did
+  not open, then, unless a firing of that dispatch interrupts the begun occurrence, the first evaluation (R-69 stage 4b) of
+  the Conditionals `openBegun` opened; and whether a firing either queued interrupts the begun occurrence, whose behaviour
+  then does not run. -/
+  evaluateBegun : Ctx → Occurrence → Bool → Option ScopeOccurrenceId → List WriteEvent → State →
+      Except Failure (State × Bool) :=
+    fun _ _ _ _ _ _ => .error (.semanticFailure .invariant "evaluateBegun")
+  /-- Subscriptions: the offer of a take's listener writes to the open items, and whether a firing it queued removes
+  the scope occurrence the flow lies in, whose target then does not begin. -/
+  evaluateTaken : Ctx → ScopeOccurrenceId → List WriteEvent → State → Except Failure (State × Bool) :=
+    fun _ _ _ _ => .error (.semanticFailure .invariant "evaluateTaken")
+  /-- Subscriptions: the first evaluation of the Event Sub-Process starts of the instance root given, the root's or a called
+  root's, before its start Event begins (`Step.openInstance`), offering no write: the start Event's begin offers the
+  instance's delayed writes (`Step.offerDelayed`). The answer is whether a firing withdraws the instance's work, so the
+  start Event does not begin. -/
+  evaluateRoot : Ctx → ScopeOccurrenceId → State → Except Failure (State × Bool) :=
+    fun _ _ _ => .error (.semanticFailure .invariant "evaluateRoot")
+  /-- Subscriptions: open the root's Event Sub-Process starts, evaluating none, before a root start begins or stands as
+  its job (`Step.openRootStart`); the instance-start unit evaluates them first (`evaluateRoot`, `Step.openInstance`). -/
+  openRoot : Ctx → State → Outcome := fun _ => refuse "openRoot"
+  /-- Propagation: `Signal.raise`, with whether a catcher it queued carries the raise's unoffered writes (`Origin.offers`)
+  to its begin, which then offers them in the raise's place. -/
+  raise : Ctx → Raised → Origin → State → Except Failure (State × Bool) :=
+    fun _ _ _ _ => .error (.semanticFailure .invariant "raise")
   /-- Compensation: `Signal.compensate`. -/
   compensate : Ctx → ScopeOccurrenceId → Option ElementId → OccurrenceName → Option OccurrenceId → Option Resume → State → Outcome :=
     fun _ _ _ _ _ _ => refuse "compensate"
   /-- Compensation: `Signal.compensationReady`. -/
   compensationReady : Ctx → ScopeOccurrenceId → OccurrenceName → Nat → State → Outcome :=
     fun _ _ _ _ => refuse "compensationReady"
-  /-- Compensation: `Signal.compensationFailed`. -/
-  failCompensation : Ctx → ScopeOccurrenceId → String → Option String → Origin → State → Outcome :=
-    fun _ _ _ _ _ => refuse "failCompensation"
   -- The completion pipeline, in the order `Step` runs it
   /-- Subscriptions: disarm the items attached to the completing occurrence. -/
   leave : Ctx → Occurrence → State → Outcome := fun _ _ => refuse "leave"
@@ -630,18 +792,34 @@ structure Hooks where
   (`ConditionOrder.beforeOutputs`); otherwise the leave is unchanged and `outflow` resolves it. -/
   select : Ctx → Occurrence → Leave → State → Except Failure Leave :=
     fun _ _ _ _ => .error (.semanticFailure .invariant "select") -- a registry without the hook
+  /-- Listeners: run a begun occurrence's start listeners (`leave` none) or a completing one's end listeners in order,
+  each asked of the host and its writes landing at once; a listener that throws a BPMN error queues its raise, carrying
+  the given writes an earlier raise left unoffered (a begin's `Step.Proceeds.carried`) before the micro-step's own
+  (`State.raiseCarrying`), and ends the run. A site that declares none answers `silent` and changes nothing. -/
+  listen : Ctx → Occurrence → Option Leave → List WriteEvent → State → Except Failure (State × Listened) :=
+    fun _ _ _ _ _ => .error (.semanticFailure .invariant "listen")
+  /-- Listeners: run the take listeners of a flow whose token stands in the scope occurrence, left by the occurrence
+  the token carries (`Token.flow`), as `listen` runs a site's. -/
+  take : Ctx → FlowId → ScopeOccurrenceId → Option FlowSource → State → Except Failure (State × Listened) :=
+    fun _ _ _ _ _ => .error (.semanticFailure .invariant "take")
   /-- Data: apply writes from a scope occurrence: a completion's, and `Signal.write`. -/
-  writeOutputs : Ctx → ScopeOccurrenceId → List (String × Value) → WriteRule → State → Outcome :=
+  writeOutputs : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome :=
     fun _ _ _ _ => refuse "writeOutputs"
   /-- Data: `Signal.remove`. -/
-  removeVariables : Ctx → ScopeOccurrenceId → List String → State → Outcome := fun _ _ _ => refuse "removeVariables"
+  removeVariables : Ctx → ScopeOccurrenceId → List String → WriteSource → State → Outcome := fun _ _ _ _ => refuse "removeVariables"
   /-- Compensation: retain the completed occurrence when its element has a handler. -/
   completed : Ctx → Occurrence → State → Outcome := fun _ _ => refuse "completed"
   /-- Flow: leave through flows. -/
   outflow : Ctx → Occurrence → Leave → State → Outcome := fun _ _ _ => refuse "outflow"
-  /-- MultiInstance: one instance of the body occurrence completed. -/
-  instanceCompleted : Ctx → OccurrenceId → Occurrence → List (String × Value) → State → Outcome :=
-    fun _ _ _ _ => refuse "instanceCompleted"
+  /-- Flow: `element` stands its `asyncBefore` as a job in the scope occurrence instead of beginning: a token taken on
+  `incoming` reached it (`Element.jobBefore`), or no flow did, as for a start Event (`Program.standingStart?`). -/
+  standBefore : Ctx → ElementId → Option FlowId → ScopeOccurrenceId → State → Outcome :=
+    fun _ _ _ _ => refuse "standBefore"
+  /-- MultiInstance: one instance of the body occurrence completed, ending as `InstanceCompletion` tells. -/
+  instanceCompleted : Ctx → OccurrenceId → Occurrence → List (String × Value) → InstanceCompletion → State → Outcome :=
+    fun _ _ _ _ _ => refuse "instanceCompleted"
+  /-- MultiInstance: one instance of the body occurrence left without completing, raised away from a body that stays. -/
+  instanceEnded : Ctx → OccurrenceId → Occurrence → State → Outcome := fun _ _ _ => refuse "instanceEnded"
   /-- Compensation: a compensation handler's occurrence completed. -/
   handlerCompleted : Ctx → Occurrence → State → Outcome :=
     fun _ _ => refuse "handlerCompleted"
@@ -651,6 +829,11 @@ structure Hooks where
   -- Notifications
   /-- A generic cancellation removed the occurrence; a feature that must react has this one place. -/
   cancelled : Ctx → Occurrence → State → Outcome := fun _ _ state => .ok state
+  /-- Listeners: run the start listeners (`.start`) or end listeners (`.end cancelled`) of the process whose instance
+  has the root given, the root's or a called root's, in order at that root, each asked of the host and its writes landing
+  from the root; a raise rolls the input back, as CIB handles no BPMN error from a process listener
+  (`AbstractPvmEventAtomicOperation.java:43,62`). -/
+  processListen : Ctx → ListenerEvent → ScopeOccurrenceId → State → Outcome := fun _ _ _ state => .ok state
   /-- Subscriptions: variables were written (PC-CONDITION-01). -/
   written : Ctx → List WriteEvent → State → Outcome := fun _ _ state => .ok state
   -- Queries and the evaluator
@@ -662,6 +845,8 @@ structure Hooks where
   construct : Option Issuer → EvalContext → List ParameterNode → Evaluation :=
     -- a registry that builds no structured value answers this for a source admission admitted.
     fun _ _ _ => .unsupported "mapping.structuredParameter"
+  /-- Flow: whether a Gateway's begin opens its arms (an Event-Based Gateway's, R-69's stage 2). -/
+  opensArms : Ctx → Header → GatewayPayload → Occurrence → Bool := fun _ _ _ _ => false
   /-- Subscriptions: `Ctx.catches`. -/
   catches : Raised → Trigger → Option Catch := fun _ _ => none
   /-- Scopes: `Ctx.eventStart`. -/
@@ -682,5 +867,10 @@ structure Hooks where
   fires it. -/
   delivered : Ctx → DeliveryInput → State → Except Failure (OpenItem × Fired) :=
     fun _ _ _ => .error (.semanticFailure .invariant "delivered") -- a registry without the hook
+
+/-- `hooks` whose writer is `mark`ed for each list of writes, which `Step`'s pipeline hands it as before: how the runner's
+`transientWrites` fixture sets a variable for its transaction alone, since no input's marks reach the writer (R-41). -/
+def Hooks.marking (hooks : Hooks) (mark : List (String × Value) → Writer → Writer) : Hooks :=
+  { hooks with writeOutputs := fun ctx scope writes writer => hooks.writeOutputs ctx scope writes (mark writes writer) }
 
 end Kernel

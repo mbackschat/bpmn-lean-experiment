@@ -1,0 +1,29 @@
+{
+  "kind": "scenario",
+  "id": "continuation-job-failure-finish-scope-subprocess",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "finish-scope-subprocess",
+    "relativePath": "scenarios/open-rows/continuation-job-failure/finish-scope-subprocess.bpmn",
+    "sha256": "b13d414c9392594b31d69e4ae0845ea12139906232c751b585cc0d9130e776a7",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Finish_1",
+      "variables": []
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.1",
+      "BPMN 2.0.2 §13.3.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}

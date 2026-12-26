@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_call_parallel" targetNamespace="urn:bpmn-lean:scenario:multi-instance-write-interrupts-body:call-parallel">
+  <process id="Process_call_parallel" isExecutable="true">
+    <startEvent id="S" />
+    <callActivity id="H" calledElement="Process_call_parallel_called">
+      <extensionElements><camunda:out source="cv" target="flag" /></extensionElements>
+      <multiInstanceLoopCharacteristics isSequential="false" camunda:collection="${items}" camunda:elementVariable="item" />
+    </callActivity>
+    <endEvent id="HE" />
+    <sequenceFlow id="f1" sourceRef="S" targetRef="H" />
+    <sequenceFlow id="f2" sourceRef="H" targetRef="HE" />
+    <boundaryEvent id="BC" attachedToRef="H"><conditionalEventDefinition id="BC_Ced" camunda:variableName="flag"><condition xsi:type="tFormalExpression">${flag}</condition></conditionalEventDefinition></boundaryEvent>
+    <endEvent id="BCE" />
+    <userTask id="BCW" />
+    <sequenceFlow id="b1" sourceRef="BC" targetRef="BCW" />
+    <sequenceFlow id="b2" sourceRef="BCW" targetRef="BCE" />
+  </process>
+  <process id="Process_call_parallel_called" isExecutable="true">
+    <startEvent id="CS" />
+    <userTask id="CU" />
+    <endEvent id="CE" />
+    <sequenceFlow id="c1" sourceRef="CS" targetRef="CU" />
+    <sequenceFlow id="c2" sourceRef="CU" targetRef="CE" />
+  </process>
+</definitions>

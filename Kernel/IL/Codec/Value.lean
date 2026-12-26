@@ -52,6 +52,15 @@ def nullTypeMembers (type : NullType) : List (String × Json) :=
   | none => []
   | some (name, carrier) => ("type", Json.str name) :: carrier.toList.map fun carrier => ("carrier", Json.str carrier)
 
+/-- An opaque value's `type` member. -/
+def opaqueTypeOf (json : Json) : Except String OpaqueType := do
+  match ← json.getObjValAs? String "type" with
+  | "file" => pure .file
+  | "bytes" => pure .bytes
+  | "json" => pure .json
+  | "xml" => pure .xml
+  | other => throw s!"unknown opaque type {other}"
+
 partial def valueToJson : Value → Json
   | .null type => Json.mkObj ([("kind", Json.str "null")] ++ nullTypeMembers type)
   | .bool value => Json.mkObj [("kind", "boolean"), ("value", toJson value)]
@@ -68,6 +77,9 @@ partial def valueToJson : Value → Json
   | .map entries =>
     Json.mkObj [("kind", "map"), ("value", Json.arr (entries.map fun (name, value) =>
       Json.mkObj [("name", Json.str name), ("value", valueToJson value)]).toArray)]
+  | .opaque value =>
+    Json.mkObj [("kind", "opaque"), ("type", Json.str value.type.wireName), ("digest", Json.str value.digest),
+      ("size", toJson value.size)]
 
 /-- The bound of a wire number: TypeScript reads a JSON number as a double, exact only up to `2^53 − 1`, and its
 decoders refuse a larger magnitude. These instances outrank Lean's own `FromJson Nat` and `FromJson Int`, so every
@@ -133,6 +145,9 @@ partial def valueFromJson (json : Json) : Except String Value := do
     let entries ← json.getObjValAs? (Array Json) "value"
     .map <$> (canonicalEntries (← entries.toList.mapM fun entry => do
       pure (← entry.getObjValAs? String "name", ← valueFromJson (← entry.getObjVal? "value"))))
+  | "opaque" => do
+    let type ← opaqueTypeOf json
+    pure (.opaque { type, digest := ← json.getObjValAs? String "digest", size := ← json.getObjValAs? Nat "size" })
   | other => throw s!"unknown value kind {other}"
 
 instance : ToJson Value := ⟨valueToJson⟩

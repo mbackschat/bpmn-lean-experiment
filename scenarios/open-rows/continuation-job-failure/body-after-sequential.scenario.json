@@ -1,0 +1,68 @@
+{
+  "kind": "scenario",
+  "id": "continuation-job-failure-body-after-sequential",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "body-after-sequential",
+    "relativePath": "scenarios/open-rows/continuation-job-failure/body-after-sequential.bpmn",
+    "sha256": "a991cc89b1712d11a5206d8c2507fb4a069386b8dc796da27e75225fb2cc56ab",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Finish_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-each",
+      "occurrence": {
+        "processInstanceId": "Finish_1",
+        "elementId": "Each",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-each-2",
+      "occurrence": {
+        "processInstanceId": "Finish_1",
+        "elementId": "Each",
+        "activation": 2
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-each-job",
+      "occurrence": {
+        "processInstanceId": "Finish_1",
+        "elementId": "Each",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §13.3.7"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionDestroyScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionNotifyListenerTake.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/SequentialMultiInstanceActivityBehavior.java"
+    ]
+  }
+}

@@ -59,15 +59,26 @@ export type EngineLimits = Readonly<{ maxBytes: number; parserDeadlineMs: number
  */
 export type EngineOccurrenceId = Readonly<{ processInstanceId: string; elementId: string; activation: number; role?: EngineOccurrenceRole }>;
 
-/** The roles an occurrence identity names (`Kernel.ActivationRole`) besides the element's own, which is spelled by absence. */
-export type EngineOccurrenceRole = "multiInstanceBody";
+/**
+ * The roles a published occurrence identity names besides the element's own, which is spelled by absence: the
+ * `role` enum of `scenario.schema.json#/$defs/publishedOccurrenceId` (`Kernel.ActivationRole.spelled?`), which
+ * scripts/occurrence-role-schema.test.ts holds this list to.
+ */
+export const engineOccurrenceRoles = ["multiInstanceBody", "job", "errorExit"] as const;
 
-/** An occurrence identity's `role` member, `undefined` when absent; any other value is a wire error. */
+export type EngineOccurrenceRole = (typeof engineOccurrenceRoles)[number];
+
+/**
+ * An occurrence identity's `role` member: `undefined` when absent, else one of `engineOccurrenceRoles`; any other value,
+ * the element's own `element` included, is a wire error.
+ */
 export function occurrenceRoleOf(json: unknown, name: string): EngineOccurrenceRole | undefined {
   const role = member(json, "role");
   if (role === undefined) return undefined;
-  if (role !== "multiInstanceBody") throw new TypeError(`${name}'s role must be absent or multiInstanceBody`);
-  return role;
+  if (!engineOccurrenceRoles.includes(role as EngineOccurrenceRole)) {
+    throw new TypeError(`${name}'s role must be absent or one of ${JSON.stringify(engineOccurrenceRoles)}`);
+  }
+  return role as EngineOccurrenceRole;
 }
 
 /** The Java class of an Integer, absent when unknown (`Kernel.IntClass`). */

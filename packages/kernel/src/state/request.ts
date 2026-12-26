@@ -49,6 +49,9 @@ export function valueIdentical(left: Value, right: Value): boolean {
         left.items.every((item, index) => valueIdentical(item, right.items[index]!));
     case ValueTag.Map:
       return right.tag === left.tag && bindingsIdentical(left.entries, right.entries);
+    case ValueTag.Opaque:
+      return right.tag === left.tag && right.value.type === left.value.type && right.value.digest === left.value.digest &&
+        right.value.size === left.value.size;
   }
   return assertNever(left);
 }
@@ -74,13 +77,36 @@ export function sameKey(left: ScriptRequest, right: ScriptRequest): boolean {
   return left.format === right.format && left.source === right.source && bindingsIdentical(left.bindings, right.bindings);
 }
 
-export enum HostRequestTag { Script = "script" }
+/**
+ * The point a listener runs at (Lean's `ListenerEvent`): an element's or process's start, its end, cancelled when a
+ * removal ends it (CIB's `execution.isCanceled()`), or a Sequence Flow's take.
+ */
+export enum ListenerEvent { Start = "start", End = "end", CancelledEnd = "cancelledEnd", Take = "take" }
+
+/**
+ * An execution listener with a handler that a step asks its host to run (Lean's `ListenerRequest`): the `position`th of
+ * the `event` listeners of `holder`, the element, Sequence Flow or process whose list holds it. `key` is the opaque
+ * canonical encoding of the occurrence or instance it runs for, its event and its position: the host only echoes it, and
+ * the kernel matches an answer by equality with the key it computes again, so a key is valid only with its input and
+ * never reaches an observation. `bindings` are the variables it sees, as a script request's.
+ */
+export interface ListenerRequest {
+  readonly key: string;
+  readonly holder: string;
+  readonly event: ListenerEvent;
+  readonly position: number;
+  readonly bindings: readonly Binding[];
+}
+
+export enum HostRequestTag { Script = "script", Listener = "listener" }
 
 /**
  * Guarded type: what a step asks its host to evaluate before it can commit. A request is never an outcome: a host answers
  * it and runs the input again, and one that reaches a recorder is a harness failure (`recorded`).
  */
-export type HostRequest = { readonly tag: HostRequestTag.Script; readonly payload: ScriptRequest };
+export type HostRequest =
+  | { readonly tag: HostRequestTag.Script; readonly payload: ScriptRequest }
+  | { readonly tag: HostRequestTag.Listener; readonly payload: ListenerRequest };
 
 export enum HostAnswerTag { Value = "value", Thrown = "thrown", Unsupported = "unsupported" }
 
@@ -93,10 +119,75 @@ export type HostAnswer =
   | { readonly tag: HostAnswerTag.Thrown; readonly message: string }
   | { readonly tag: HostAnswerTag.Unsupported; readonly code: string };
 
-/** The answers an input carries, each with the request it answers, at most one per key, which the stimulus decoder checks. */
-export type Answers = readonly (readonly [ScriptRequest, HostAnswer])[];
+export enum VariableOpTag {
+  Set = "set",
+  SetLocal = "setLocal",
+  Remove = "remove",
+  RemoveLocal = "removeLocal",
+  SetIn = "setIn",
+}
+
+/**
+ * Guarded type, Lean's `VariableOp`: `feature/data.ts`'s `applyOp` owns matching on it. One variable operation a host-run
+ * script or listener made through CIB's `execution` (R-48, R-67), in the order it made them; the site decides where
+ * "outward" starts and which scope occurrence is its own (`applyOps`). `setVariables` and `removeVariables` are one
+ * operation per entry, in CIB's order (`AbstractVariableScope.java:262-315`); `setIn` is `setVariable(name, value,
+ * activityId)`, refused at run time (`script-write-target-activity`).
+ */
+export type VariableOp =
+  | { readonly tag: VariableOpTag.Set; readonly name: string; readonly value: Value }
+  | { readonly tag: VariableOpTag.SetLocal; readonly name: string; readonly value: Value }
+  | { readonly tag: VariableOpTag.Remove; readonly name: string }
+  | { readonly tag: VariableOpTag.RemoveLocal; readonly name: string }
+  | { readonly tag: VariableOpTag.SetIn; readonly name: string; readonly value: Value; readonly activity: string };
+
+export enum ListenerAnswerTag { Ran = "ran", Raised = "raised", Thrown = "thrown", Unsupported = "unsupported" }
+
+/**
+ * The host's answer to a listener request (Lean's `ListenerAnswer`): it ran, with the variable operations it made in
+ * order; it threw a BPMN error with `code` and its optional `message` after its `operations`; it threw anything else,
+ * with its message; or `unsupported` with the code of what the profile cannot represent.
+ */
+export type ListenerAnswer =
+  | { readonly tag: ListenerAnswerTag.Ran; readonly operations: readonly VariableOp[] }
+  | {
+      readonly tag: ListenerAnswerTag.Raised;
+      readonly code: string;
+      readonly message: string | null;
+      readonly operations: readonly VariableOp[];
+    }
+  | { readonly tag: ListenerAnswerTag.Thrown; readonly message: string }
+  | { readonly tag: ListenerAnswerTag.Unsupported; readonly code: string };
+
+export enum AnswerTag { Script = "script", Listener = "listener" }
+
+/** One answer an input carries, with the request it answers (Lean's `Answer`). */
+export type Answer =
+  | { readonly tag: AnswerTag.Script; readonly request: ScriptRequest; readonly answer: HostAnswer }
+  | { readonly tag: AnswerTag.Listener; readonly request: ListenerRequest; readonly answer: ListenerAnswer };
+
+/**
+ * The answers an input carries, each with the request it answers, at most one per key (`sameKey`, a listener request's
+ * `key`), which the stimulus decoder checks.
+ */
+export type Answers = readonly Answer[];
+
+/** The answers to script requests, in order (Lean's `Answers.scripts`). */
+export function scriptAnswers(answers: Answers): readonly (readonly [ScriptRequest, HostAnswer])[] {
+  return answers.flatMap((entry) => entry.tag === AnswerTag.Script ? [[entry.request, entry.answer] as const] : []);
+}
 
 /** The answer `answers` holds for `request`, if any (Lean's `Answers.answerTo`). */
 export function answerTo(answers: Answers, request: ScriptRequest): HostAnswer | null {
-  return answers.find(([asked]) => sameKey(asked, request))?.[1] ?? null;
+  return scriptAnswers(answers).find(([asked]) => sameKey(asked, request))?.[1] ?? null;
+}
+
+/** The answers to listener requests, in order (Lean's `Answers.listeners`). */
+export function listenerAnswers(answers: Answers): readonly (readonly [ListenerRequest, ListenerAnswer])[] {
+  return answers.flatMap((entry) => entry.tag === AnswerTag.Listener ? [[entry.request, entry.answer] as const] : []);
+}
+
+/** The answer `answers` holds for the listener request whose key is `key`, if any (Lean's `Answers.listenerAnswer`). */
+export function listenerAnswer(answers: Answers, key: string): ListenerAnswer | null {
+  return listenerAnswers(answers).find(([asked]) => asked.key === key)?.[1] ?? null;
 }

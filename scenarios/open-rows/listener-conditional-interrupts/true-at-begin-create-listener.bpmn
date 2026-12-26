@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_TrueAtBeginCreateListener"
+  targetNamespace="urn:bpmn-lean:scenarios:listener-conditional-interrupts:true-at-begin-create-listener">
+  <bpmn:process id="Process_TrueAtBeginCreateListener" name="A create task listener on a Human Task whose Conditional boundary may already hold" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:userTask id="Host_Work" name="Work until ready">
+      <bpmn:extensionElements>
+        <camunda:taskListener event="create" expression="${task.setVariable('touched', 'yes')}" />
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:boundaryEvent id="Ready" name="Ready" attachedToRef="Host_Work">
+      <bpmn:conditionalEventDefinition id="Ready_Ced">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${ready == true}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="Handler_Ready" name="Handle the readiness" />
+    <bpmn:endEvent id="End_Work" />
+    <bpmn:endEvent id="End_Ready" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Host_Work" sourceRef="Start_Order" targetRef="Host_Work" />
+    <bpmn:sequenceFlow id="Flow_Host_Work_End_Work" sourceRef="Host_Work" targetRef="End_Work" />
+    <bpmn:sequenceFlow id="Flow_Ready_Handler_Ready" sourceRef="Ready" targetRef="Handler_Ready" />
+    <bpmn:sequenceFlow id="Flow_Handler_Ready_End_Ready" sourceRef="Handler_Ready" targetRef="End_Ready" />
+  </bpmn:process>
+</bpmn:definitions>

@@ -39,10 +39,11 @@ theorem setRun_keeps {state : State} {next other : MultiInstanceRun} (member : o
 /-- Setting a body's slot record keeps the slots settled when the record set is settled, placed and coherent. -/
 theorem settled_setRun {state : State} {next : MultiInstanceRun} (settled : Laws.State.SlotsSettled state)
     (body : Laws.State.Settled state next.occurrence) (placed : Laws.State.Placed state next)
-    (coherent : Laws.State.Coherent next) : Laws.State.SlotsSettled (Feature.MultiInstance.setRun state next) := by
+    (coherent : Laws.State.Coherent next) (apart : Laws.State.ContextsApart state next) :
+    Laws.State.SlotsSettled (Feature.MultiInstance.setRun state next) := by
   rw [Laws.MultiInstance.setRun_eq]
   refine ⟨settled.parked, fun other present => ?_, settled.resumed, settled.queued, fun other present => ?_,
-    fun other present => ?_, settled.runsPlaced, settled.grouped, settled.raised⟩ <;>
+    fun other present => ?_, settled.runsPlaced, settled.raised, fun other present => ?_⟩ <;>
     rcases mem_setRun present with ⟨old, _⟩ | rfl
   · exact settled.bodies other old
   · exact body
@@ -50,6 +51,24 @@ theorem settled_setRun {state : State} {next : MultiInstanceRun} (settled : Laws
   · exact placed
   · exact settled.coherent other old
   · exact coherent
+  · exact settled.apart other old
+  · exact apart
+
+/-- A record that opens `base` keeps every standing running context apart from its instances: an opened slot's scope
+occurrence is held by no slot (`Laws.MultiInstance.EnteredFor`), and an unopened active slot is `base`'s, whose record
+is held and settled apart. -/
+theorem opens_apart {state : State} {base next : MultiInstanceRun} {loop : MultiInstance}
+    (settled : Laws.State.SlotsSettled state) (opens : Laws.MultiInstance.Opens state base next loop)
+    (held : (∃ slot ∈ base.instances, slot ≠ .waiting) → base ∈ state.slots.multiInstances) :
+    Laws.State.ContextsApart state next := settled.apart_of fun scope active => by
+  obtain ⟨index, slot⟩ := List.mem_iff_getElem?.mp active
+  by_cases inside : index ∈ Feature.MultiInstance.opening loop.mode base
+  · obtain ⟨found, opened, entered⟩ := opens.opened index inside
+    rw [slot] at opened
+    cases opened
+    exact .inr entered.2.2.1
+  · have was : base.instances[index]? = some (.active scope) := (opens.unopened index inside).symm.trans slot
+    exact .inl ⟨base, held ⟨_, List.mem_of_getElem? was, nofun⟩, List.mem_of_getElem? was⟩
 
 /-- Setting a body's slot record keeps one record per body occurrence. -/
 theorem setRun_keyed {state : State} (_keyed : RunsKeyed state) (next : MultiInstanceRun) :

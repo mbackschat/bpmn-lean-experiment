@@ -22,6 +22,7 @@ import { downloadExecutionPublication } from "./process-execution-api.ts";
 import type { ProcessExecutionApi } from "./process-execution-api.ts";
 import { ProcessInstanceExecutionDiagram } from "./process-instance-execution-diagram.tsx";
 import { ProcessInstanceExecutionHistory } from "./process-instance-execution-history.tsx";
+import { occurrenceRoleLabel } from "./process-instance-position-identity.ts";
 import { ProcessOperatorHistory } from "./process-operator-history.tsx";
 import styles from "./process-instance-execution-detail.module.css";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
@@ -337,6 +338,7 @@ function demonstrationStatus(status: ProcessStatus): string {
     case ProcessStatus.Completed: return "Process completed — open History to explore the recorded steps.";
     case ProcessStatus.Cancelled: return "Process cancelled — open History to inspect what happened.";
     case ProcessStatus.Failed: return "Process failed — inspect the failure details and History.";
+    case ProcessStatus.Terminated: return "Process terminated — open History to see where it ended.";
   }
 }
 
@@ -420,7 +422,7 @@ function FailureOccurrence({ id, label, occurrence }: Readonly<{
         <Fact label="Process-instance ID" value={occurrence.processInstanceId} />
         <Fact label="Element ID" value={occurrence.elementId} />
         <Fact label="Activation" value={String(occurrence.activation)} />
-        {occurrence.role === undefined ? null : <Fact label="Role" value="Multi-Instance body" />}
+        {occurrence.role === undefined ? null : <Fact label="Role" value={occurrenceRoleLabel(occurrence.role)} />}
       </dl>
     </section>
   );

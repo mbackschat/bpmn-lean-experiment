@@ -73,7 +73,7 @@ Business processes may wait hours or days for people, messages, timers, or exter
 
 The kernel runs inside a Temporal Workflow. The kernel owns the BPMN decisions; Temporal owns durable coordination and recovery. A retried service call can still repeat an external action, so integrations must handle duplicate requests. The [Temporal research](docs/research/TEMPORAL-EXECUTION-RESEARCH.md#executive-model) explains the tradeoffs.
 
-Three runtime defects without a released correction are accepted as disclosed qualification exceptions: Temporal SDK Core can drop a read while it evicts a Workflow Run (TD-001) or time an input delivered during a read differently live and on replay (TD-002), and Node can abort a Worker when a Script Task's timeout stops it (TD-005). A fourth, a native V8 crash during garbage collection (TD-003), is corrected in the adopted Node 26.10.0, but that correction's separating witness has not run on Linux arm64, the evaluation image's platform. The [Temporal defects ledger](docs/TEMPORAL-DEFECTS-LEDGER.md#qualification-exceptions) records their exposure and withdraws each exception when its correction is adopted.
+Two runtime defects without a released correction are accepted as disclosed qualification exceptions: Temporal SDK Core can time an input delivered during a read differently live and on replay (TD-002), and Node can abort a Worker when a Script Task's timeout stops it (TD-005). A third, a native V8 crash during garbage collection (TD-003), is corrected in the adopted Node 26.14.0, whose prologue matches the witnessed 26.10.0 on every platform, but that correction's separating witness has not run on 26.14.0 or on Linux arm64, the evaluation image's platform. The [Temporal defects ledger](docs/TEMPORAL-DEFECTS-LEDGER.md#qualification-exceptions) records their exposure and withdraws each exception when its correction is adopted.
 
 <details>
 <summary>Optional: repository statistics</summary>
@@ -151,12 +151,12 @@ This graphic shows how the different checks build confidence together. Its sourc
 
 ## Prepare a contributor environment
 
-The full verification environment needs Node `26.10.0`, pnpm `12.18.0`, Git, `curl`, `jq`, `xmllint`, `unzip`, Lean through `elan`, and Java 21, pinned by [`.sdkmanrc`](.sdkmanrc) (`sdk env install` with [SDKMAN](https://sdkman.io)):
+The full verification environment needs Node `26.14.0`, pnpm `12.29.0`, Git, `curl`, `jq`, `xmllint`, `unzip`, Lean through `elan`, and Java 21, pinned by [`.sdkmanrc`](.sdkmanrc) (`sdk env install` with [SDKMAN](https://sdkman.io)):
 
 ```sh
 nvm install
 nvm use
-npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.18.0
+npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.29.0
 ./scripts/setup-external-sources.sh verify
 ./scripts/pnpm.sh install --frozen-lockfile
 ./scripts/doctor.sh verify

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_PlainTaskTimerBoundary" targetNamespace="urn:bpmn-lean:scenarios:event-gateway-jobs:PlainTaskTimerBoundary">
+  <process id="Process_PlainTaskTimerBoundary" name="A plain Task with an interrupting Timer boundary" isExecutable="true">
+    <startEvent id="Started" />
+    <task id="Plain" name="Plain" />
+    <boundaryEvent id="Expire" attachedToRef="Plain">
+      <timerEventDefinition id="Expire_Timer">
+        <timeDuration xsi:type="tFormalExpression">PT10S</timeDuration>
+      </timerEventDefinition>
+    </boundaryEvent>
+    <userTask id="After" name="After" />
+    <endEvent id="Done" />
+    <sequenceFlow id="F1" sourceRef="Started" targetRef="Plain" />
+    <sequenceFlow id="F2" sourceRef="Plain" targetRef="After" />
+    <sequenceFlow id="F3" sourceRef="Expire" targetRef="After" />
+    <sequenceFlow id="F4" sourceRef="After" targetRef="Done" />
+  </process>
+</definitions>

@@ -260,7 +260,7 @@ function failingForGood(error: unknown): never {
  * takes and a draining Worker no longer polls. Every population Activity therefore settles as cancelled once its
  * Worker cancels it, which a shutting-down Worker does at once (`shutdownGraceTime` defaults to 0), and abandons its
  * unanswered call: the native connection takes no abort signal
- * (`@temporalio/worker` 1.21.0 `NativeConnection.sendRequest`), so, as after a Worker crash, the abandoned call may
+ * (`@temporalio/worker` 1.27.0 `NativeConnection.sendRequest`), so, as after a Worker crash, the abandoned call may
  * still take effect and the Activity's retry repeats it.
  */
 function settlingOnCancellation(activities: PopulationActivities): PopulationActivities {

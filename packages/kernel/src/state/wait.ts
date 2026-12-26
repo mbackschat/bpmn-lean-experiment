@@ -3,7 +3,8 @@
  * one typed detail per `OpenKind`, and `WaitView`, the uniform reading of an open wait. Part of `state.ts`, which
  * re-exports it.
  */
-import { assertNever, type FlowId, type QName, type TimerRecurrence, type Value } from "../il/types.js";
+import { assertNever, type ElementId, type FlowId, JobDefinitionKind, type QName, type TimerRecurrence, type Value } from "../il/types.js";
+import { successor } from "../il/timer.js";
 
 export type Binding = readonly [string, Value];
 
@@ -11,6 +12,9 @@ export type Binding = readonly [string, Value];
  * What an open User Task publishes besides its identity. Metadata is published only when the task carries candidate
  * groups; form fields are `(key, type)` pairs. `description` is CIB's task description, which only a profile publishing
  * it fills (`TaskDescription.Published`, CIB-EXT-0050), and a task without one publishes no `description` member.
+ * `owner`, `delegation` and `locals`, the task's own variables, only a host's update sets (`feature/work.ts`
+ * `updateUserTask`), and each is published only when set; the locals end with the item, as CIB deletes a task's variables
+ * with the task (`TaskManager.java:88-90`).
  */
 export interface UserTaskDetail {
   readonly name: string | null;
@@ -24,6 +28,15 @@ export interface UserTaskDetail {
   readonly priority: number | null;
   readonly inputs: readonly Binding[];
   readonly description: string | null;
+  readonly owner: string | null;
+  readonly delegation: Delegation | null;
+  readonly locals: readonly Binding[];
+}
+
+/** Lean's `Delegation`: a task's delegation as CIB records it (`DelegationState`, CIB-EXT-0065). */
+export enum Delegation {
+  Pending = "pending",
+  Resolved = "resolved",
 }
 
 /**
@@ -97,13 +110,28 @@ export interface ConditionalWaitDetail {
 }
 
 /**
+ * Lean's `JobFailure`: what a failed run left on its job or Timer: the activity that failed, CIB's failed activity of the job
+ * (`locate` in `step/jobs.ts`), the item's own element when the firing itself failed; the failure's stable code, in place
+ * of CIB's exception message; and the logical time of the run. CIB keeps the message on the job, also while retries are left, and freezes it
+ * on the `failedJob` incident it opens at none (`JobEntity.java:381-383`); both read it here, since nothing but a failed
+ * run changes it. Stored and unpublished (CIB-LIM-0131).
+ */
+export interface JobFailure { readonly activity: ElementId; readonly code: string; readonly atMs: number; }
+
+/**
+ * Lean's `FailedRun`: a failed run as it lowers a job's or a Timer's retries (`step/jobs.ts#jobFailure`): the time its
+ * retry cycle moved the next run to, `null` without a cycle, and its failure.
+ */
+export interface FailedRun { readonly dueMs: number | null; readonly failure: JobFailure; }
+
+/**
  * A Timer, which CIB fires in a job of its own (`TimerEntity` is a `JobEntity`), so a firing that fails fails that job
  * (`step/jobs.ts#jobRun`): `retries` the executions left once one failed (`null` before the first failure, CIB's default
  * of three then counting down, `setJobRetries` in `feature/subscriptions.ts`), `failures` its incidents, `suspension`
  * whether its job is suspended, absent when active, as a job's (`suspensionOf`), and `cancellable` fixed when its incident
  * opens, as a job's (`JobDetail`). A failed Timer stays this item, at its deadline,
  * and its incident is read from it (`timerIncidentOpen`). A cycle's next occurrence is armed once per Timer
- * (`followUp` in `feature/subscriptions.ts`): by its first failure, or else by its firing.
+ * (`timerFollowUp`): by its first failure, or else by its firing.
  */
 export interface TimerDetail {
   readonly deadlineMs: number;
@@ -117,11 +145,33 @@ export interface TimerDetail {
    */
   readonly priority?: string;
   readonly cancellable: boolean;
+  /** The last failed run's failure, absent before the first. */
+  readonly lastFailure?: JobFailure;
 }
 
 /** Lean's `TimerDetail.incidentOpen`: a failed Timer's incident is open while it has no retries left, as a job's is. */
 export function timerIncidentOpen(timer: TimerDetail): boolean {
   return timer.retries === 0;
+}
+
+/**
+ * Lean's `TimerDetail.followUp`: a cycle Timer's next occurrence (`il/timer.ts#successor`: one period, or the next Cron match, after
+ * the deadline it fired at, never after the firing's own time), `null` once its count is spent or for a Timer that
+ * failed before, whose first failure armed it already, as CIB arms the next cycle's job when a cycle's job first fails
+ * (`RepeatingFailedJobListener.java:57-70`) and marks the failed one so its later run arms none
+ * (`TimerEntity.java:85-86`). The next occurrence keeps the Timer's priority and suspension, as CIB copies the job it
+ * follows (`TimerEntity.java:64-80`) and evaluates no priority again.
+ */
+export function timerFollowUp(timer: TimerDetail): TimerDetail | null {
+  const recurrence = timer.recurrence;
+  if (timer.retries !== null || recurrence === null) return null;
+  const followed = successor(timer.deadlineMs, recurrence);
+  return followed === null ? null : {
+    deadlineMs: followed[0], recurrence: { ...recurrence, remaining: followed[1].remaining }, retries: null, failures: 0,
+    ...(timer.suspension === undefined ? {} : { suspension: timer.suspension }),
+    ...(timer.priority === undefined ? {} : { priority: timer.priority }),
+    cancellable: false,
+  };
 }
 
 /** What a Send Task's or throwing Message's effect addresses (PC-AUTO-04, PC-MESSAGE-09). */
@@ -163,6 +213,11 @@ export interface EffectDetail {
    * Java `long`, absent until admission admits a priority (`job.priority`, S15).
    */
   readonly priority?: string;
+  /**
+   * The message of the external task worker's last failure report, cut as CIB cuts it (`cutCause`), which a later report
+   * replaces and an Error definition's match raises with (`ExternalTaskEntity.java:305-309`, R-N3 E3), absent for none.
+   */
+  readonly errorMessage?: string;
 }
 
 /**
@@ -189,16 +244,106 @@ export function suspensionOf(record: { readonly suspension?: StoredSuspension })
 }
 
 /** Which side of its element a job stands on (Lean's `JobPhase`). */
-export enum JobPhaseTag { Before = "before", After = "after" }
+export enum JobPhaseTag {
+  Before = "before", After = "after", Finish = "finish", Staged = "staged", Counted = "counted", Handler = "handler",
+  Delivery = "delivery",
+}
 
 /**
- * Lean's `JobPhase`: `Before` stands in place of an arrival by `incoming`, which its job input makes afresh; `After` stands
+ * Lean's `JobPhase`: `Before` stands in place of an element's begin, which its job input makes afresh, arriving by
+ * `incoming`, the flow whose arrival opened it, or by none, as a root start's does (`programStandingStart`); `After` stands
  * once the element's occurrence completed, and its job input moves a fresh token on `flow`, one job per flow the
- * completion left by (CIB-EXT-0027). Identifying data only: neither carries a request or a continuation.
+ * completion left by (CIB-EXT-0027); `Finish` stands once the occurrence of an element with no outgoing flow completed,
+ * and its job input ends the path there, as CIB's `asyncAfter` defers `ACTIVITY_END`
+ * (`PvmAtomicOperationActivityEnd.java:41-43`); `Staged` is a Multi-Instance instance's `asyncBefore` job (R-01), on the
+ * instance's own reservation on its element's counter, staged at the instance's generation in item order
+ * (`openInstanceJob`), whose run begins that reservation and resumes by no flow; `Counted` is a Multi-Instance
+ * instance's `asyncAfter` job (R-04), on an anchor reservation on its element's job counter in the instance's scope
+ * occurrence, continuing into the body, opened once the instance completed (`openInstanceAfterJob`), whose run completes
+ * the anchor by no flow, whose continuation counts the instance (`instanceCompleted` in `feature/multi-instance.ts`);
+ * `Handler` is a Compensation Event Sub-Process's `asyncBefore` job (R-07), on an anchor reservation on the handler's job
+ * counter in the handler's context, whose key is the handler's child key of the run's scope occurrence
+ * (`openHandlerJob`), whose run completes the anchor by no flow and begins the handler afresh there, continuing into the
+ * run its context's key names. CIB stands it on the compensating execution before it creates the Event Sub-Process's
+ * scope (`CompensationEventHandler.java:70-71`, `PvmAtomicOperationActivityStartCreateScope.java:30`); `Delivery` is a
+ * Signal delivery job (R-35) at the `Delivery` site of its catch or Event-Based Gateway, on an anchor reservation on the
+ * catch's job counter, whose run completes the anchor by no flow and fires the Signal item it delivers to with no
+ * variables (`fireDelivery`), as CIB's `ProcessEventJobHandler` calls `eventReceived(null, false)`
+ * (`ProcessEventJobHandler.java:36-46`).
+ * Identifying data only: none carries a request or a continuation.
  */
 export type JobPhase =
-  | { readonly tag: JobPhaseTag.Before; readonly incoming: FlowId }
-  | { readonly tag: JobPhaseTag.After; readonly flow: FlowId };
+  | { readonly tag: JobPhaseTag.Before; readonly incoming: FlowId | null }
+  | { readonly tag: JobPhaseTag.After; readonly flow: FlowId }
+  | { readonly tag: JobPhaseTag.Finish }
+  | { readonly tag: JobPhaseTag.Staged }
+  | { readonly tag: JobPhaseTag.Counted }
+  | { readonly tag: JobPhaseTag.Handler }
+  | { readonly tag: JobPhaseTag.Delivery };
+
+/** Lean's `JobPhaseView`: what a job's phase says to publication, the retry cycle and the committed flow. */
+export interface JobPhaseView {
+  /** The side of its element the job stands on, by the name publication gives it (`jobFields` in `run.ts`). */
+  readonly side: string;
+  /** The flow the job's token is committed to, which its element's completion chose. */
+  readonly flow: FlowId | null;
+  /**
+   * Whether the job stands for a Multi-Instance instance, not its body, though its anchor numbers on the job counter
+   * (`retryCycleOf` in `hooks.ts`).
+   */
+  readonly countsInstance: boolean;
+  /**
+   * The kind of the job definition the job is created under, and whether it is a looping element's instance definition,
+   * CIB's inner activity's (`BpmnParse.java:2412-2426`), not its body's or a plain element's: the phase-to-kind mapping
+   * `jobDefinitions` in `host.ts` publishes (R-31). `null` for a Signal delivery job, whose `event` job definition the
+   * kernel does not publish.
+   */
+  readonly definition: readonly [JobDefinitionKind, boolean] | null;
+  /**
+   * Whether the job's run begins its element afresh where the job stood (`fireJob`, `fireInstance` in
+   * `feature/subscriptions.ts`), not completing an anchor that left already: where an admission walk of the run's closure
+   * lands (`jobLanding` in `admission-registry.ts`).
+   */
+  readonly beginsAfresh: boolean;
+}
+
+/** Lean's `JobPhase.view`. */
+export function jobPhaseView(phase: JobPhase): JobPhaseView {
+  switch (phase.tag) {
+    case JobPhaseTag.Before:
+      return { side: "before", flow: null, countsInstance: false, definition: [JobDefinitionKind.AsyncBefore, false], beginsAfresh: true };
+    case JobPhaseTag.After:
+      return { side: "after", flow: phase.flow, countsInstance: false, definition: [JobDefinitionKind.AsyncAfter, false], beginsAfresh: false };
+    case JobPhaseTag.Finish:
+      return { side: "finish", flow: null, countsInstance: false, definition: [JobDefinitionKind.AsyncAfter, false], beginsAfresh: false };
+    case JobPhaseTag.Staged:
+      return { side: "instance", flow: null, countsInstance: false, definition: [JobDefinitionKind.AsyncBefore, true], beginsAfresh: true };
+    case JobPhaseTag.Counted:
+      return { side: "instanceAfter", flow: null, countsInstance: true, definition: [JobDefinitionKind.AsyncAfter, true], beginsAfresh: false };
+    case JobPhaseTag.Handler:
+      return { side: "before", flow: null, countsInstance: false, definition: [JobDefinitionKind.AsyncBefore, false], beginsAfresh: true };
+    case JobPhaseTag.Delivery:
+      return { side: "delivery", flow: null, countsInstance: false, definition: null, beginsAfresh: false };
+  }
+  return assertNever(phase);
+}
+
+/**
+ * Lean's `JobPhase.mapFlows`: the phase with each flow it names replaced by `f`'s, as publication names a flow as its
+ * author wrote it (`publicJob` in `host.ts`).
+ */
+export function jobPhaseMapFlows(f: (flow: FlowId) => FlowId, phase: JobPhase): JobPhase {
+  switch (phase.tag) {
+    case JobPhaseTag.Before: return { tag: JobPhaseTag.Before, incoming: phase.incoming === null ? null : f(phase.incoming) };
+    case JobPhaseTag.After: return { tag: JobPhaseTag.After, flow: f(phase.flow) };
+    case JobPhaseTag.Finish: return phase;
+    case JobPhaseTag.Staged: return phase;
+    case JobPhaseTag.Counted: return phase;
+    case JobPhaseTag.Handler: return phase;
+    case JobPhaseTag.Delivery: return phase;
+  }
+  return assertNever(phase);
+}
 
 /**
  * The job of an asynchronous continuation no effect stands for, which the kernel runs as an input of its own (AD8): an
@@ -226,6 +371,8 @@ export interface JobDetail {
   readonly priority?: string;
   readonly cancellable: boolean;
   readonly incidentHeld: boolean;
+  /** The last failed run's failure, absent before the first. */
+  readonly lastFailure?: JobFailure;
 }
 
 /**
@@ -386,6 +533,53 @@ export function openKindView(kind: OpenKind): WaitView {
 export function jobSuspension(view: WaitView): SuspensionState | null {
   const held = view.job ?? view.timer ?? view.effect ?? view.incident?.subject.detail ?? null;
   return held === null ? null : suspensionOf(held);
+}
+
+/**
+ * Lean's `JobDefinitionRef`: a job definition of the program as the state names it (R-31): the element it sits on, by
+ * its internal identifier, which is unique across the processes one program carries; its kind; and whether it is a
+ * looping element's instance definition (`JobPhaseView.definition`). A host translates a published `JobDefinitionKey` of
+ * a deployed definition into it.
+ */
+export interface JobDefinitionRef {
+  readonly element: ElementId;
+  readonly kind: JobDefinitionKind;
+  readonly inner: boolean;
+}
+
+/**
+ * Lean's `OpenKind.createdJob`: `kind`, whose job is `detail`, as a job created for `element`: suspended where `suspended`
+ * holds for the definition its phase names, kept where its phase names none, a Signal delivery job's.
+ */
+function openKindCreatedJob(suspended: (definition: JobDefinitionRef) => boolean, element: ElementId, detail: JobDetail,
+  kind: OpenKind): OpenKind {
+  const definition = jobPhaseView(detail.phase).definition;
+  if (definition === null) return kind;
+  const [named, inner] = definition;
+  return suspended({ element, kind: named, inner })
+    ? { tag: OpenKindTag.Job, detail: { ...detail, suspension: SuspensionState.Suspended } }
+    : kind;
+}
+
+/** Lean's `OpenKind.createdTimer`: `kind`, whose Timer is `armed`, as a Timer created for `element`. */
+function openKindCreatedTimer(suspended: (definition: JobDefinitionRef) => boolean, element: ElementId, armed: TimerDetail,
+  kind: OpenKind): OpenKind {
+  return suspended({ element, kind: JobDefinitionKind.Timer, inner: false })
+    ? { tag: OpenKindTag.Timer, detail: { ...armed, suspension: SuspensionState.Suspended } }
+    : kind;
+}
+
+/**
+ * Lean's `OpenKind.created`: `kind` as a job created for `element` under a suspended job definition: its job or Timer
+ * suspended, as CIB's `JobDeclaration.createJobInstance` takes the definition's suspension state
+ * (`JobDeclaration.java:90-104`), each wait kind's change left to its own function. Any other kind is kept as it is: an
+ * effect, CIB's external task, names no job definition and is created active (`ExternalTaskEntity.java:568-587`).
+ */
+export function openKindCreated(suspended: (definition: JobDefinitionRef) => boolean, element: ElementId, kind: OpenKind): OpenKind {
+  const view = openKindView(kind);
+  if (view.job !== null) return openKindCreatedJob(suspended, element, view.job, kind);
+  if (view.timer !== null) return openKindCreatedTimer(suspended, element, view.timer, kind);
+  return kind;
 }
 
 /**

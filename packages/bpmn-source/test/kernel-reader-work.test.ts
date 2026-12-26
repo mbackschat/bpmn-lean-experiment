@@ -272,6 +272,38 @@ test("a Message throw carries its Event's camunda:properties, where CIB reads th
   assert.deepEqual(program.retainedExtensions, []);
 });
 
+/** A `camunda:connector` block with a padded `connectorId` and one parameter each way. */
+const connectorBlock = `<camunda:connector><camunda:connectorId> http-connector </camunda:connectorId><camunda:inputOutput>` +
+  `<camunda:inputParameter name="url">u</camunda:inputParameter><camunda:outputParameter name="status">\${s}</camunda:outputParameter>` +
+  `</camunda:inputOutput></camunda:connector>`;
+
+test("a camunda:connector is carried with its trimmed id and own parameters on Service-Task-like work and Message throws, never retained", async () => {
+  const expected = (connector: Json): void => {
+    assert.equal(connector.id, "http-connector");
+    assert.deepEqual([connector.inputs.map((each: Json) => each.target), connector.outputs.map((each: Json) => each.target)], [["url"], ["status"]]);
+  };
+  for (const [task, kind] of [[`<bpmn:serviceTask id="U">`, "service"], [`<bpmn:businessRuleTask id="U">`, "service"],
+    [`<bpmn:sendTask id="U">`, "send"]] as const) {
+    const result = await readOf(`${task}<bpmn:extensionElements>${connectorBlock}</bpmn:extensionElements>${task.replace("<bpmn:", "</bpmn:").replace(' id="U"', "")}`);
+    assert.equal(result.kind, "read", JSON.stringify(result));
+    const program = (result as Extract<typeof result, { kind: "read" }>).program as Json;
+    const work = program.elements.find((entry: Json) => entry.activity?.header.id === "U").activity.payload.work;
+    expected(work[kind].payload.connector);
+    assert.deepEqual(program.retainedExtensions, [], task);
+  }
+  const result = await readOf(`<bpmn:intermediateThrowEvent id="U"><bpmn:messageEventDefinition><bpmn:extensionElements>${connectorBlock}` +
+    `</bpmn:extensionElements></bpmn:messageEventDefinition></bpmn:intermediateThrowEvent>`);
+  assert.equal(result.kind, "read", JSON.stringify(result));
+  const program = (result as Extract<typeof result, { kind: "read" }>).program as Json;
+  expected(program.elements.find((entry: Json) => entry.event?.header.id === "U").event.payload.role.throw.record.message.payload.connector);
+  assert.deepEqual(program.retainedExtensions, []);
+});
+
+test("a Service Task without a camunda:connector carries none", async () => {
+  const work = await workOf(`<bpmn:serviceTask id="U" camunda:class="org.example.Notify"/>`);
+  assert.equal(work.service.payload.connector, null);
+});
+
 test("content of a camunda:properties block beyond its properties' id, name and value is refused", async () => {
   for (const [block, code] of [
     [`<camunda:properties><camunda:property name="k" value="v" x:other="o"/></camunda:properties>`, "reader.unknownAttribute"],
@@ -282,4 +314,57 @@ test("content of a camunda:properties block beyond its properties' id, name and 
     const result = await readOf(propertiesTask(`camunda:class="org.example.Notify"`, block));
     assert.deepEqual([result.kind, (result as { code?: string }).code], ["refused", code], block);
   }
+});
+
+/** The task listeners of a User Task `U` whose extension elements hold `listeners`. */
+async function taskListenersOf(listeners: string): Promise<Json[]> {
+  const work = await workOf(`<bpmn:userTask id="U"><bpmn:extensionElements>${listeners}</bpmn:extensionElements></bpmn:userTask>`);
+  return work.user.payload.taskListeners;
+}
+
+test("a User Task's task listeners are read in document order, each as written, an execution listener's implementation read alike", async () => {
+  // `BpmnParse#parseTaskListeners` (`:3041-3064`) and `#parseTaskListener` (`:3066-3093`): a class's fields are read, an
+  // expression's are not; a script child stands where no attribute does; an id or Timer of a non-timeout event is ignored.
+  assert.deepEqual(await taskListenersOf(`
+    <camunda:taskListener event="create" class="org.example.Created" id="ignored"><camunda:field name="to" stringValue="ops"/>
+      <bpmn:timerEventDefinition><bpmn:timeDuration>PT1H</bpmn:timeDuration></bpmn:timerEventDefinition></camunda:taskListener>
+    <camunda:taskListener event="assignment"><camunda:script scriptFormat="javascript">task.x = 1</camunda:script></camunda:taskListener>
+    <camunda:taskListener event="complete" expression="\${audit.done(task)}"><camunda:field name="unread" stringValue="x"/></camunda:taskListener>
+    <camunda:taskListener delegateExpression="\${audit}"/>`), [
+    { event: "create", id: null, timer: null, implementation: { handler: { payload: {
+      family: "javaClass", text: "org.example.Created", delegateRoot: null, fields: [{ name: "to", stringValue: "ops", expression: null }] } } } },
+    { event: "assignment", id: null, timer: null,
+      implementation: { script: { payload: { format: "javascript", source: "task.x = 1", resource: null } } } },
+    { event: "complete", id: null, timer: null, implementation: { handler: { payload: {
+      family: "expression", text: "${audit.done(task)}", delegateRoot: "audit", fields: [] } } } },
+    { event: null, id: null, timer: null, implementation: { handler: { payload: {
+      family: "delegateExpression", text: "${audit}", delegateRoot: "audit", fields: [] } } } },
+  ]);
+});
+
+test("a timeout listener's Timer is read as CIB's parseTimer reads it: date, then cycle, then duration, trimmed", async () => {
+  // `BpmnParse.java:3580-3622`; `camunda:exclusive` as a Timer Event Definition's (`:3602`).
+  const listeners = await taskListenersOf(`
+    <camunda:taskListener event="timeout" id="A" expression="\${a}"><bpmn:timerEventDefinition camunda:exclusive="true">
+      <bpmn:timeDuration>PT1H</bpmn:timeDuration><bpmn:timeDate> 2026-12-31T00:00:00Z </bpmn:timeDate></bpmn:timerEventDefinition></camunda:taskListener>
+    <camunda:taskListener event="timeout" id="B" expression="\${b}"><bpmn:timerEventDefinition>
+      <bpmn:timeDuration>PT1H</bpmn:timeDuration><bpmn:timeCycle>R2/PT5M</bpmn:timeCycle></bpmn:timerEventDefinition></camunda:taskListener>
+    <camunda:taskListener event="timeout" id="C" expression="\${c}"/>
+    <camunda:taskListener event="timeout" expression="\${d}"><bpmn:timerEventDefinition/></camunda:taskListener>`);
+  assert.deepEqual(listeners.map((listener) => [listener.id, listener.timer]), [
+    ["A", { schedule: { date: { value: { literal: { value: "2026-12-31T00:00:00Z" } } } }, exclusive: true }],
+    ["B", { schedule: { cycle: { value: { literal: { value: "R2/PT5M" } }, dialect: "iso8601" } }, exclusive: null }],
+    ["C", null],
+    [null, null],
+  ]);
+});
+
+test("a timeout listener with two Timer definitions, which CIB refuses deploying, is refused as a repeated singleton", async () => {
+  // CIB's `Element#element` throws on a second child of the name (`util/xml/Element.java:109-111`).
+  const result = await readOf(`<bpmn:userTask id="U"><bpmn:extensionElements><camunda:taskListener event="timeout" id="A" expression="\${a}">
+    <bpmn:timerEventDefinition><bpmn:timeDuration>PT1H</bpmn:timeDuration></bpmn:timerEventDefinition>
+    <bpmn:timerEventDefinition><bpmn:timeDuration>PT2H</bpmn:timeDuration></bpmn:timerEventDefinition>
+  </camunda:taskListener></bpmn:extensionElements></bpmn:userTask>`);
+  assert.equal(result.kind, "refused");
+  assert.equal((result as Json).code, "source.containmentCardinality");
 });

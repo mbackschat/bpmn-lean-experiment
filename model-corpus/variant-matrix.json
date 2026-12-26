@@ -498,7 +498,7 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "refused": "scope.eventSubProcess.withoutTrigger"
@@ -513,7 +513,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "admitted": [
@@ -542,7 +542,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "admitted": [
@@ -571,7 +571,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "admitted": [
@@ -600,7 +600,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "admitted": [
@@ -629,7 +629,7 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "refused": "start.cancel"
@@ -659,7 +659,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "admitted": [
@@ -688,7 +688,7 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "refused": "start.link"
@@ -703,7 +703,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "admitted": [
@@ -732,7 +732,7 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "refused": "start.terminate"
@@ -747,7 +747,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "refused": "event.multipleDefinitions"
@@ -762,7 +762,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "profile.abnormalScopeEnd.withoutOutflow"
+          "refused": "profile.interruptedScopeEnd.terminated"
         },
         "cibseven-2.2.0": {
           "refused": "event.parallelMultiple"
@@ -2850,6 +2850,83 @@
       }
     },
     {
+      "id": "flow.boundaryEvent.withoutOutgoing",
+      "bpmn": "forbidden",
+      "admittedBy": "CIB-EXT-0054",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "refused": "event.withoutOutflow"
+        },
+        "cibseven-2.2.0": {
+          "admitted": [
+            "interruptingUserTaskBoundaryMessageEvent",
+            "messageBoundaryEvent",
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "admitted": [
+            "interruptingUserTaskBoundaryMessageEvent",
+            "messageBoundaryEvent",
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        }
+      }
+    },
+    {
+      "id": "flow.boundaryEvent.withIncoming",
+      "bpmn": "forbidden",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "refused": "il.reference"
+        },
+        "cibseven-2.2.0": {
+          "refused": "il.reference"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "il.reference"
+        }
+      }
+    },
+    {
+      "id": "flow.intermediateEvent.withoutOutgoing",
+      "bpmn": "forbidden",
+      "admittedBy": "CIB-EXT-0054",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "refused": "event.withoutOutflow"
+        },
+        "cibseven-2.2.0": {
+          "admitted": [
+            "intermediateCatchTimerEvent",
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "admitted": [
+            "intermediateCatchTimerEvent",
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        }
+      }
+    },
+    {
       "id": "flow.level.withoutEnd",
       "bpmn": "forbidden",
       "admittedBy": "CIB-EXT-0055",
@@ -2872,6 +2949,36 @@
             "sequenceFlow",
             "userTask"
           ]
+        }
+      }
+    },
+    {
+      "id": "flow.endEvent.withoutIncoming",
+      "bpmn": "forbidden",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "refused": "event.withoutInflow"
+        },
+        "cibseven-2.2.0": {
+          "refused": "event.withoutInflow"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "event.withoutInflow"
+        }
+      }
+    },
+    {
+      "id": "flow.intermediateEvent.withoutIncoming",
+      "bpmn": "forbidden",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "refused": "event.withoutInflow"
+        },
+        "cibseven-2.2.0": {
+          "refused": "event.withoutInflow"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "event.withoutInflow"
         }
       }
     },

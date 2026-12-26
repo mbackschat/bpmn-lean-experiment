@@ -28,7 +28,7 @@ const raiseEscalation = (code: string): Json => ({ escalation: { payload: { code
 const throwing = (id: string, record: Json, parent: string | null = null): Json => ({
   event: {
     header: { id, origin: { definition: null, sourceId: id }, sourceType: "intermediateThrowEvent", parent },
-    payload: { role: { throw: { record } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null } } },
+    payload: { role: { throw: { record } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } },
   },
 });
 
@@ -46,7 +46,7 @@ const handler = (id: string, trigger: Json, interrupting: boolean): Json[] => [
 function hosted(caught: Json, body: Json, elements: Json[], flows: Json[], multiInstance: Json | null = null, boundaryOver: Json = {}): Json {
   const host = scope("T", "embedded", {}, { boundaries: [boundary("B", caught, boundaryOver)], multiInstance });
   const json = append(task(host)(base()), start("PS", null, [], "T"), body, activity("W", userWork()), ...elements);
-  return withOptions(withFlows(json, flow("fb", "B", "W"), flow("fw", "W", "E"), ...flows), { abnormalScopeEnd: "completesNormally" });
+  return withOptions(withFlows(json, flow("fb", "B", "W"), flow("fw", "W", "E"), ...flows), { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" });
 }
 
 const stimulus = (json: Json) => {

@@ -209,7 +209,7 @@ theorem upstream_blocks : ¬ InclusiveReady diagram (fun _ _ => False) [flowA, f
 theorem nothing_upstream_ready : InclusiveReady diagram (fun _ _ => False) [flowA, flowB] doneAtC joinGateway root := by
   refine ⟨⟨flowA, by simp only [List.mem_cons, List.not_mem_nil, or_false, true_or], arrivedA, mem_parkedAtJ.mpr rfl, rfl, rfl⟩, ?_⟩
   intro flow _ _ reach
-  rcases reach with ⟨_, token, _⟩ | ⟨element, _, position⟩
+  rcases reach with ⟨_, _, token, _⟩ | ⟨element, _, position⟩
   · simp only [State.allQueuedTokens, doneAtC, waitingAtC, joinedFirst, State.Keyed.toList_empty, List.map_nil,
       List.append_nil, List.not_mem_nil] at token
   obtain ⟨⟨other, holds⟩, _, _⟩ := position

@@ -109,7 +109,7 @@ function juelCount(juel: LoopExpression, cardinality: LoopCardinality, count: In
 }
 
 /** Whether the loop runs its instances at once, not one after another (BPMN 2.0.2 §13.3.7). */
-function runsAtOnce(loop: MultiInstance): boolean {
+export function runsAtOnce(loop: MultiInstance): boolean {
   switch (loop.mode) {
     case MultiInstanceMode.Parallel:
       return true;
@@ -193,6 +193,17 @@ export function ownInputNames(options: ProfileOptions, loop: MultiInstance): rea
 }
 
 /**
+ * The names a looping Activity's instances hold and its body does not, which its outgoing conditions may not read under
+ * `loopReferences`: the counters, the item and its own input parameters' targets. The body evaluates them as it leaves
+ * (`FlowNodeActivityBehavior.java:55-56`): CIB's still holds the last instance's in sequential mode and none in parallel
+ * mode, where BPMN 2.0.2 gives them to the instances alone (CIB-LIM-0175).
+ */
+export function instanceNames(options: ProfileOptions, envelope: Envelope): readonly string[] {
+  const held = envelope.multiInstance === null ? [] : ownInputNames(options, envelope.multiInstance);
+  return held.length === 0 ? [] : [...held, ...envelope.inputs.map((entry) => entry.target)];
+}
+
+/**
  * A mapping, output or result target named like a counter inside an instance, which would overwrite CIB's counter
  * local (`MultiInstanceActivityBehavior:196-198`) before its next typed read (`:200-204`); `counters` is `countersAt`
  * of the scope the targets are written in (CIB-LIM-0020). A write no admission sees stays dynamic
@@ -261,6 +272,7 @@ export function mayRunNone(loop: MultiInstance): boolean {
         case ValueTag.StringList:
         case ValueTag.List:
         case ValueTag.Map:
+        case ValueTag.Opaque:
           return true;
       }
       return assertNever(value);

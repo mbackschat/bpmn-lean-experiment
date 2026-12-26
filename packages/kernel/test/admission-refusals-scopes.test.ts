@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, boundary, compensationTrigger, definitionRef, duration, elementId, end, endAfter, eventSubProcess, withEventSubProcessStart, flow, gateway, loop,
+  activity, append, base, beginning, boundary, compensationTrigger, definitionRef, duration, elementId, end, endAfter, eventSubProcess, withEventSubProcessStart, flow, gateway, loop,
   mapping, receiveWork, refusalOf, refusalTests, replace, scope, simpleBoolean, start, task, userWork, variable, wired, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -21,7 +21,7 @@ const embedding = (...children: Json[]) => (program: Json): Json =>
 const unconnected = { incoming: [], outgoing: [] };
 const noneStart = start("SS", null, [], "T");
 
-const transaction = (method: Json | string) => task(scope("T", { transaction: { payload: { method } } }));
+const transaction = (method: Json | string) => beginning(task(scope("T", { transaction: { payload: { method } } })));
 const compatibility: Json = { transactionMethods: "compatibilityAsCompensate" };
 
 const compensate: Json = { compensation: { payload: { activity: null, waitForCompletion: true } } };
@@ -32,7 +32,7 @@ const timerEventSubProcess = (env: Json = {}) => (program: Json): Json =>
 
 /** `T` becomes a Scope of `kind` with the envelope `env`, declaring the local `local` when `env` has inputs. */
 const parameterized = (kind: Json | string, env: Json) =>
-  task(scope("T", kind, { localVariables: env.inputs === undefined ? [] : ["local"] }, env));
+  beginning(task(scope("T", kind, { localVariables: env.inputs === undefined ? [] : ["local"] }, env)));
 const timerStart = eventSubProcess(duration("PT1S"), false);
 const inputParameter: Json = { inputs: [mapping("local", variable("y"))] };
 const outputParameter: Json = { outputs: [mapping("out", variable("y"))] };
@@ -56,13 +56,26 @@ const associating = (container: Json | null) => (program: Json): Json => {
   return {
     ...endAfter(append(replace(retained, "U", activity("U", userWork(), {
       compensationHandlers: ["H"], compensationAssociations: [{ handler: "H", declaredIn: container ?? root }],
-    }, "T")), scope("P", "embedded"), start("QS")), "QS"),
-    processes: [{ definition: definitionRef("Q"), children: ["QS", "QSEnd"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+    }, "T")), scope("P", "embedded"), activity("PTask", "manual", unconnected, "P"), start("QS")), "QS"),
+    processes: [{ definition: definitionRef("Q"), children: ["QS", "QSEnd"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
   };
 };
 
 /** `E` becomes a Compensation End beside the Sub-Process. */
 const compensatingEnd = (program: Json): Json => replace(program, "E", end("E", compensate));
+
+/** `program` beside an Event Sub-Process `V` that a Timer starts, `VS -> VE`, whose End throws `record`. */
+const eventSubProcessEnding = (record: Json | string, program: Json): Json =>
+  withFlows(append(program, scope("V", timerStart), start("VS", duration("PT1S"), [], "V"), end("VE", record, "V")), flow("vv", "VS", "VE"));
+
+/**
+ * `T` becomes an Event Sub-Process `XS -> U -> XE` that a Timer starts, whose User Task `U` is compensable by `H` inside
+ * it and whose End throws untargeted Compensation.
+ */
+const recoveringItself = (interrupting: boolean) => (program: Json): Json =>
+  withFlows(append(task(scope("T", eventSubProcess(duration("PT1S"), interrupting)))(withOptions(program, { abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })),
+    start("XS", duration("PT1S"), [], "T"), activity("U", userWork(), { compensationHandlers: ["H"] }, "T"), end("XE", compensate, "T"),
+    activity("H", "manual", { forCompensation: true }, "T")), flow("xu", "XS", "U"), flow("ux", "U", "XE"));
 
 /**
  * `T` becomes a Transaction `XS -> P -> X` whose Cancel End `X` its Cancel boundary `XB` catches, and `P` a Sub-Process
@@ -73,7 +86,7 @@ const cancellingAfterRetaining = (program: Json): Json =>
     start("XS", null, [], "T"), scope("P", "embedded", {}, {}, "T"), end("X", "cancel", "T"),
     start("PS", null, [], "P"), activity("W", userWork(), { compensationHandlers: ["HW"] }, "P"), end("PE", "none", "P"),
     activity("HW", "manual", { forCompensation: true }, "P")),
-  flow("xp", "XS", "P"), flow("px", "P", "X"), flow("pw", "PS", "W"), flow("wp", "W", "PE"));
+  flow("xp", "XS", "P"), flow("px", "P", "X"), flow("pw", "PS", "W"), flow("wp", "W", "PE"), flow("xb", "XB", "E"));
 
 /** `T` hands its records to its handler `K`, a Sub-Process `KS -> KE` whose End throws `record`. */
 const handledScope = (record: Json | string) => (program: Json): Json =>
@@ -101,7 +114,7 @@ const boundaryConnected = (alsoFromTask: boolean, merging = false) => (program: 
 const calledHandler = (beside: boolean) => (program: Json): Json => ({
   ...endAfter(append(task(activity("T", userWork(), { compensationHandlers: ["H"] }))(program), activity("H", "manual", { compensationAssociations: [], forCompensation: true }),
     start("QS")), "QS"),
-  processes: [{ definition: definitionRef("Q"), children: beside ? ["QS", "QSEnd"] : ["QS", "QSEnd", "H"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+  processes: [{ definition: definitionRef("Q"), children: beside ? ["QS", "QSEnd"] : ["QS", "QSEnd", "H"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
 });
 
 /** The program with its handler `H` moved to Process level. */
@@ -115,7 +128,8 @@ const outerHandler = (program: Json): Json => handlerOutside(retaining()(program
 /** `T` becomes a User Task compensable by `H`, which sits in the Sub-Process `P` beside `T`, or beside `T` under `beside`. */
 const nestedHandler = (beside: boolean) => (program: Json): Json =>
   append(task(activity("T", userWork(), { compensationHandlers: ["H"] }))(program),
-    scope("P", "embedded", {}, { forCompensation: true }), activity("H", "manual", { forCompensation: true }, beside ? null : "P"));
+    scope("P", "embedded", {}, { forCompensation: true }), activity("PTask", "manual", unconnected, "P"),
+    activity("H", "manual", { forCompensation: true }, beside ? null : "P"));
 
 /**
  * `T` becomes an embedded Sub-Process `XS -> XE` whose handler is the Compensation Event Sub-Process `K` inside it,
@@ -147,7 +161,20 @@ export const rows: readonly Row[] = [
     code: "scope.implicitStart",
     description: "a Scope whose implicit start would begin a Receive Task not marked for compensation",
     mutate: embedding(activity("R", receiveWork(), unconnected, "T")),
-    control: embedding(activity("R", receiveWork(), { ...unconnected, forCompensation: true }, "T")),
+    control: embedding(activity("R", receiveWork(), { ...unconnected, forCompensation: true }, "T"), activity("A", "manual", unconnected, "T")),
+  },
+  {
+    // §13.3.4: a Sub-Process has one none start Event, or Activities and Gateways without incoming flow, to give a token.
+    code: "scope.implicitStart",
+    description: "a Scope that holds nothing",
+    mutate: embedding(),
+    control: embedding(activity("A", "manual", unconnected, "T")),
+  },
+  {
+    code: "scope.implicitStart",
+    description: "a Scope that holds only an Activity its entry never begins",
+    mutate: embedding(activity("R", receiveWork(), { ...unconnected, forCompensation: true }, "T")),
+    control: embedding(activity("R", receiveWork(), { ...unconnected, forCompensation: true }, "T"), activity("A", "manual", unconnected, "T")),
   },
   {
     code: "scope.transaction.method",
@@ -178,13 +205,13 @@ export const rows: readonly Row[] = [
     code: "scope.multiInstance",
     description: "an Event Sub-Process with a loop; a Transaction may loop",
     mutate: timerEventSubProcess({ multiInstance: loop({ outputDataItem: null }) }),
-    control: task(scope("T", { transaction: { payload: { method: "compensate" } } }, {}, { multiInstance: loop({ outputDataItem: null }) })),
+    control: beginning(task(scope("T", { transaction: { payload: { method: "compensate" } } }, {}, { multiInstance: loop({ outputDataItem: null }) }))),
   },
   {
     code: "scope.localVariableWithoutInput",
     description: "a local variable no input mapping initializes",
     mutate: task(scope("T", "embedded", { localVariables: ["local"] })),
-    control: task(scope("T", "embedded", { localVariables: ["local"] }, { inputs: [mapping("local", variable("y"))] })),
+    control: beginning(task(scope("T", "embedded", { localVariables: ["local"] }, { inputs: [mapping("local", variable("y"))] }))),
   },
   {
     code: "scope.eventSubProcess.boundary",
@@ -217,6 +244,21 @@ export const rows: readonly Row[] = [
     description: "a compensable Task in a Sub-Process without a handler, beside a Compensation throw, unless implicit compensation groups it",
     mutate: (program) => compensatingEnd(retaining()(program)),
     control: (program) => compensatingEnd(retaining()(withOptions(program, { implicitCompensation: "everySubProcess" }))),
+  },
+  {
+    // An Event Sub-Process's untargeted throw takes the records of the Scope holding it (COMPENSATION-SEMANTICS-SPEC I2).
+    code: "compensation.implicit",
+    description: "a compensable Task in a Sub-Process without a handler, beside an Event Sub-Process that throws Compensation",
+    mutate: (program) => eventSubProcessEnding(compensate, retaining()(program)),
+    control: (program) => eventSubProcessEnding("none", retaining()(program)),
+  },
+  {
+    // Only a later occurrence of the Event Sub-Process finds the records an earlier one handed on, so one that
+    // interrupts, which runs once, takes its own alone.
+    code: "compensation.implicit",
+    description: "an Event Sub-Process that compensates its own Task and may run again; one that interrupts may",
+    mutate: recoveringItself(false),
+    control: recoveringItself(true),
   },
   {
     // A Cancel End begins the Transaction's handlers as a Compensation throw does (BPMN 2.0.2 §10.5.5 Cancel Event).
@@ -296,17 +338,20 @@ test("scopes: an element its parent does not list, or a child naming another par
   assert.equal(refusalOf(listing(["XS", "XSEnd"]), true), null);
   assert.equal(refusalOf(listing([]), true), "il.reference");
   assert.equal(refusalOf(listing(["XS", "XSEnd", "E"]), true), "il.reference");
+  assert.equal(refusalOf(listing(["XS", "XSEnd", "XS"]), true), "il.reference");
   // A dangling handler is malformed IL; a misplaced one that resolves is `compensation.handlerPlacement`.
   assert.equal(refusalOf(task(activity("T", userWork(), { compensationHandlers: ["Missing"] }))(base())), "il.reference");
 });
 
-test("scopes: a process-level child two called processes list is refused as il.reference", () => {
+test("scopes: a process-level child two called processes list, or one lists twice, is refused as il.reference", () => {
   // The premise `Laws.IL.ReferencesPlaced.processChildren`, which assembly alone used to give.
   const calling = (...lists: string[][]) => (program: Json): Json => ({ ...endAfter(endAfter(append(program, start("QS"), start("RS")), "QS"), "RS"),
     processes: lists.map((children, index) => ({ definition: definitionRef(index === 0 ? "Q" : "R"), children, variables: [], declarations: [],
-      executable: true, priorities: { job: null, task: null } })) });
+      executable: true, priorities: { job: null, task: null }, listeners: [] })) });
   assert.equal(refusalOf(calling(["QS", "QSEnd", "RS"], ["RS", "RSEnd"])(base())), "il.reference");
   assert.equal(refusalOf(calling(["QS", "QSEnd"], ["RS", "RSEnd"])(base())), null);
+  // One process listing a child twice would begin or open it twice (`State.childrenOf`).
+  assert.equal(refusalOf(calling(["QS", "QSEnd", "QS"], ["RS", "RSEnd"])(base())), "il.reference");
 });
 
 test("scopes: a Compensation Event Sub-Process handling the Sub-Process holding it is admitted", () => {

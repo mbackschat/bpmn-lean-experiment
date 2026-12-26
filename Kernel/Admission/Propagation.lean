@@ -1,6 +1,7 @@
 module
 
 public import Kernel.IL.Types
+public import Kernel.IL.Values
 
 /-! # Admission of throw Events. A refusal carries a stable code. -/
 
@@ -32,18 +33,21 @@ structure ThrowSite where
   eventsExpression : String → Expression → Option String := fun _ _ => none
   mappings : List Mapping → Option String := fun _ => none
   delegateRoot : Option String → Option String := fun _ => none
+  literal : Value → Option String := fun _ => none
   reference : ElementId → Reference := fun _ => { level := .elsewhere, activity := false }
   envelope : EventEnvelope := {}
 
-/-- A CIB business key expression: a String literal, else read at the Events level. -/
+/-- A CIB business key expression: a literal inside the value domain (a non-String one is CIB's failed cast, which rolls
+back), else read at the Events level. -/
 def businessKey (site : ThrowSite) : Expression → Option String
-  | .literal _ => none
+  | .literal value => site.literal value
   | other => site.eventsExpression "throw.signal.businessKey" other
 
 /-- A Signal throw (PC-SIGNAL-01). The `camunda:in` copies and business key are CIB's (CIB-EXT-0040), admitted with
-the Signal payload CIB installs (`SignalPayload.variables`), refused where a Signal carries no data (BPMN 2.0.2
-§10.5.1). Refused under every profile: `camunda:async`, whose delivery runs in separate jobs; `local="true"`, whose
-locals depend on CIB's execution tree; and Data Input Associations, which CIB never executes. -/
+the Signal payload CIB installs (`SignalPayload.variables`), refused without it, since BPMN 2.0.2 §10.5.1 fills a
+Signal from the throw's Data Input alone. Refused under every profile: `camunda:async`, whose delivery runs in
+separate jobs; `local="true"`, whose locals depend on CIB's execution tree; and Data Input Associations, which CIB
+never executes. -/
 def signalThrow (options : ProfileOptions) (site : ThrowSite) (record : SignalThrow) : Option String :=
   if record.asynchronous then some "throw.signal.asynchronous"
   else if (allVariables record.payload).any id then some "throw.signal.localVariables"
@@ -64,15 +68,16 @@ standards profile refuses it bound, by a CIB handler attribute, or unbound, wher
 refused under every profile: CIB never executes them. CIB resolves a bound throw's delegate token as a Service
 Task's, so a declared name equal to it is refused as one (CIB-LIM-0017), and a token no binding matched, which the reader
 carries as an empty operation, as an unbound Service Task is (CIB-LIM-0051). What else CIB would run for it, a declared
-implementation other than a delegate expression, a result variable, parameters, an asynchronous continuation, a
-listener or a field injection (`BpmnParse.java:1643-1653`, `3174-3184`, `4432-4523`), is refused first under every profile, as CIB's runs are
-not modeled. -/
+implementation other than a delegate expression, a result variable, parameters, an asynchronous continuation or a field
+injection (`BpmnParse.java:1643-1653`, `3174-3184`), is refused first under every profile, as CIB's runs are not modeled;
+its listeners are its Event's (`Kernel.Admission.Listeners`). A `camunda:connector` on its definition, which CIB runs as a
+Service Task's (R-39), is refused before any of them (`throw.message.connector`). -/
 def messageThrow (options : ProfileOptions) (site : ThrowSite) (record : MessageThrow) : Option String :=
-  if record.implementation.isSome then some "throw.message.implementation"
+  if record.connector.isSome then some "throw.message.connector"
+  else if record.implementation.isSome then some "throw.message.implementation"
   else if record.resultVariable.isSome then some "throw.message.resultVariable"
   else if !(site.envelope.inputs.isEmpty && site.envelope.outputs.isEmpty) then some "throw.message.ioMapping"
   else if site.envelope.asyncBefore || site.envelope.asyncAfter then some "throw.message.asynchronous"
-  else if !record.listeners.isEmpty then some "throw.message.listener"
   else if !record.fields.isEmpty then some "throw.message.field"
   else if !record.payload.isEmpty then some "throw.message.payload"
   else match options.messageThrowForms, record.binding with
@@ -106,9 +111,11 @@ inductive CancelSite where
 /-- What a throw is read for besides its refusal: whether its raise may reach a catcher (an Error, Escalation or Cancel,
 or a bound Message throw, whose effect may fail with a business Error), whether it begins compensation handlers (a
 Compensation throw, or a Cancel End, which compensates its Transaction, §10.3.5), the code of the Error it raises
-(`Kernel.Admission.Flow.Reading.errorCode`), whether it raises an Escalation, and the refusal of the throw as an
-intermediate Event, which BPMN 2.0.2 Table 10.89 gives no Error, Terminate or Cancel and pinned CIB runs as a None throw
-(`BpmnParse.java:1670-1673`, CIB-LIM-0063). What its receivers install is `Kernel.writes`'s. -/
+(`Kernel.Admission.Flow.Reading.errorCode`), whether it raises an Escalation, whether CIB starts its End Event by
+interrupting the flow scope, ending every execution there, cancelled, before the Event's own listeners run
+(`ActivityStartBehavior.INTERRUPT_FLOW_SCOPE`: a Terminate End's, `BpmnParse.java:3173`, and a Cancel End's, `:3166`),
+and the refusal of the throw as an intermediate Event, which BPMN 2.0.2 Table 10.89 gives no Error, Terminate or Cancel
+and pinned CIB runs as a None throw (`BpmnParse.java:1670-1673`, CIB-LIM-0063). What its receivers install is `Kernel.writes`'s. -/
 structure Thrown where
   refusal : Option String := none
   endOnly : Option String := none
@@ -116,6 +123,7 @@ structure Thrown where
   compensates : Bool := false
   errorCode : Option (Option String) := none
   escalates : Bool := false
+  interruptsFlowScope : Bool := false
 
 /-- The refusal of a definition the BPMN 2.0.2 tables do not list for a throw (`UnlistedThrow`), under every profile:
 pinned CIB runs a Timer or Conditional throw, and a Link End Event, as a None throw (`BpmnParse.java:1670-1673`,
@@ -129,6 +137,13 @@ def unlistedThrow : UnlistedThrow → String
 def emptyCode (options : ProfileOptions) (code : Option String) : Option String :=
   if code == some "" && options.deploymentErrors == .cibDeployment then some "deployment.throw.error.emptyCode" else none
 
+/-- The refusal of a thrown Error's code or literal message, or an Escalation's code, that as a String leaves the value
+domain under `bounds` (`throw.error.textOutsideDomain`, `throw.escalation.codeOutsideDomain`): a catcher's code and
+message variables write it (CIB-EXT-0028), and a value outside the domain is never written (`Kernel.Feature.Data.write`),
+so the static text is refused here rather than where a catch writes it (CIB-LIM-0198). -/
+def thrownText (bounds : Bounds) (code : String) (message : Option String) (refusal : String) : Option String :=
+  if (code :: message.toList).all (inValueDomain bounds <| .string ·) then none else some refusal
+
 /-- `cancelSite` says where the throw sits: a Cancel End is used only within a Transaction Sub-Process (BPMN 2.0.2
 §10.3.5, §10.5.5 Cancel Event; `BpmnParse#parseEndEvents` refuses it elsewhere), whose Cancel boundary directs the flow
 after the cancellation (§10.3.5); CIB deploys one without the boundary and rolls back the command that reaches it
@@ -141,13 +156,17 @@ def throwReading (options : ProfileOptions) (site : ThrowSite) (cancelSite : Can
   -- code `""` (`BpmnParse.java:3146-3152`, CIB-LIM-0121).
   | .error record =>
     { raises := true, errorCode := some record.code, endOnly := some "throw.intermediate.error"
-      refusal := if record.code.isNone then some "throw.error.withoutCode" else match record.message with
-        | some (.expression _) => some "throw.error.message"
-        | some (.literal _) => emptyCode options record.code
-        | none => emptyCode options record.code }
+      refusal := match record.code, record.message with
+        | none, _ => some "throw.error.withoutCode"
+        | some _, some (.expression _) => some "throw.error.message"
+        | some code, some (.literal message) =>
+          emptyCode options record.code <|> thrownText options.bounds code (some message) "throw.error.textOutsideDomain"
+        | some code, none => emptyCode options record.code <|> thrownText options.bounds code none "throw.error.textOutsideDomain" }
   | .escalation record =>
-    { raises := true, escalates := true, refusal := if record.code.isNone then some "throw.escalation.withoutCode" else none }
-  | .terminate => { endOnly := some "throw.intermediate.terminate" }
+    { raises := true, escalates := true, refusal := match record.code with
+        | none => some "throw.escalation.withoutCode"
+        | some code => thrownText options.bounds code none "throw.escalation.codeOutsideDomain" }
+  | .terminate => { endOnly := some "throw.intermediate.terminate", interruptsFlowScope := true }
   | .message record => { refusal := messageThrow options site record, raises := record.binding.isSome }
   | .signal record => { refusal := signalThrow options site record }
   | .compensation record =>
@@ -155,7 +174,7 @@ def throwReading (options : ProfileOptions) (site : ThrowSite) (cancelSite : Can
       refusal := (record.activity.bind fun target => compensationReference options (site.reference target)) <|>
         if !record.waitForCompletion then some "throw.compensation.asynchronous" else none }
   | .cancel =>
-    { raises := true, compensates := true, endOnly := some "throw.intermediate.cancel"
+    { raises := true, compensates := true, endOnly := some "throw.intermediate.cancel", interruptsFlowScope := true
       refusal := match cancelSite with
         | .outside => some "throw.cancel.outsideTransaction"
         | .uncaught => some "throw.cancel.uncaught"

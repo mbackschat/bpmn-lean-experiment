@@ -8,11 +8,14 @@ This directory serves [PC-COMPENSATION-04](../../../docs/PRACTICAL-CIB7-COVERAGE
 
 [handler-bodies-standards](handler-bodies-standards.bpmn) is the same model without `ServiceTask_UndoPlanNotify`'s `camunda:asyncBefore`, which the `bpmn-2.0.2` profile refuses on an effect host (`job.asynchronous.effectHost`, root decision OD-1 2026-12-09) and which carries no BPMN meaning; the `-standards` schedules run it.
 
+[own-compensation](own-compensation.bpmn) is a smaller model: one Human Task whose handler Sub-Process holds a compensable Human Task and an untargeted Compensation throw of its own.
+
 ## Schedules
 
 | Schedule | Journey | Question it separates |
 |---|---|---|
 | [all-forms-complete](all-forms-complete.scenario.json), [-standards](all-forms-complete-standards.scenario.json) | The three Human Tasks complete; then the review task, `UserTask_UndoQuote`, the called `UserTask_Reverse` and the notify effect complete, then `UserTask_After` and `UserTask_Wrapped`. | Do all three handler forms run and join before the trigger continues once? |
 | [abandoned-while-handlers-wait](abandoned-while-handlers-wait.scenario.json), [-standards](abandoned-while-handlers-wait-standards.scenario.json) | After the review task and `UserTask_UndoQuote`, `Boundary_Abandon` fires at 60 000 ms while the notify effect and the called task wait; their results are addressed afterwards, then `UserTask_Abandoned`. | What happens to a running Call handler and a running effect handler when the interrupting boundary abandons the run, and are their late results stale? |
+| [own-compensation](own-compensation.scenario.json) | `UserTask_Order` completes; its handler `SubProcess_UndoOrder` runs `UserTask_Claim`, whose own throw then compensates that task by `UserTask_UndoClaim`; then `UserTask_After`. | Does a throw inside a handler Sub-Process compensate work the handler itself completed, before the outer trigger continues? |
 
 The schedules carry no expected handler, run state or Process state; the retained CIB evidence is the answer. The `-standards` schedules select no CIB oracle.

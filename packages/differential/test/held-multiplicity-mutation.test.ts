@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+// guard-exception(16): harness: a seeded mutant that drops a held unit tests that the size law notices lost multiplicity.
 import { decodeProgram, heldList, hooks, step, stimulusFromJson } from "@bpmn-lean/kernel";
 import type { State } from "@bpmn-lean/kernel";
 
@@ -55,9 +56,9 @@ test("a hold that reuses a held occurrence's identity breaks the held entries' s
   // occurrence no held entry names (`begin_unheld`).
   const reused: Hooks = {
     ...hooks,
-    arriveActivity: (ctx, header, payload, occurrence, state) => {
+    enterActivity: (ctx, header, payload, occurrence, state) => {
       const standing = heldList(state.slots.held).find((entry) => entry.occurrence !== occurrence.id);
-      return hooks.arriveActivity(ctx, header, payload,
+      return hooks.enterActivity(ctx, header, payload,
         standing === undefined ? occurrence : { ...occurrence, id: standing.occurrence }, state);
     },
   };

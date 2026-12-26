@@ -12,6 +12,7 @@ import path from "node:path";
 
 import type { KernelJson, KernelRead } from "@bpmn-lean/bpmn-source";
 import type { PopulationResultDocument } from "@bpmn-lean/differential";
+// guard-exception(16): harness: the run's result document for a source the reader refused, built from the reader's code; no admission or step runs, and the kernel's own refused-deployment result is paired with Lean's
 import { unsupportedDeploymentResult } from "@bpmn-lean/kernel";
 
 import { differentialDiscoveryRoots } from "../../../scripts/pipeline-budget.ts";
@@ -62,8 +63,8 @@ export type RetainedEvidence = Readonly<{
   relativePath: string;
   engineVersion: string;
   result: CanonicalResult;
-  /** The commands after which CIB recorded a delegate execution inside that command's transaction. */
-  synchronousAfter: ReadonlySet<string>;
+  /** How many delegate executions CIB recorded after each command, inside that command's transaction. */
+  delegateRuns: ReadonlyMap<string, number>;
 }>;
 
 /** Retained CIB evidence of a population (`cibseven-population-evidence.schema.json`). */
@@ -142,6 +143,13 @@ async function boundDocument(
 const misbound = (relativePath: string, kind: string): Error =>
   new Error(`${relativePath} is no ${kind} evidence`);
 
+/** How many of the recorded executions `runs` followed each command. */
+export function delegateRunsOf(runs: ReadonlyArray<Readonly<{ afterCommandId: string }>> = []): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const { afterCommandId } of runs) counts.set(afterCommandId, (counts.get(afterCommandId) ?? 0) + 1);
+  return counts;
+}
+
 async function boundEvidence(
   scenarioPath: string,
   scenarioBytes: Uint8Array,
@@ -152,8 +160,8 @@ async function boundEvidence(
   if (bound === null) return null;
   const { relativePath, evidence } = bound;
   if (evidence.kind !== "cibSevenScenarioEvidence") throw misbound(relativePath, "scenario");
-  const synchronousAfter = new Set((evidence.producerObservations.mappingExecutions ?? []).map((run) => run.afterCommandId));
-  return { relativePath, engineVersion: evidence.producer.engineVersion, result: evidence.result, synchronousAfter };
+  const delegateRuns = delegateRunsOf(evidence.producerObservations.mappingExecutions);
+  return { relativePath, engineVersion: evidence.producer.engineVersion, result: evidence.result, delegateRuns };
 }
 
 async function boundPopulationEvidence(

@@ -190,14 +190,23 @@ export interface Decision {
   readonly id: string;
   readonly logic: DecisionLogic;
   readonly requires: readonly string[];
+  /** Lean's: the decision definition's version for its key, `null` until a population stamps it, read as 1. */
+  readonly version: number | null;
+  /** Its `camunda:versionTag`. */
+  readonly versionTag: string | null;
 }
 
-/** One DMN resource the program carries, bound by its exact bytes. */
+/**
+ * One DMN resource the program carries, bound by its exact bytes; `deployment` and `tenant` are the deployment that
+ * carries it and its tenant, `null` until a population stamps them, as a carried process's are.
+ */
 export interface DecisionResource {
   readonly sourceSha256: string;
   readonly namespace: string;
   readonly expressionLanguage: string | null;
   readonly decisions: readonly Decision[];
+  readonly deployment: number | null;
+  readonly tenant: string | null;
 }
 
 /**

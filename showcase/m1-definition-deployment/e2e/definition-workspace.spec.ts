@@ -51,6 +51,8 @@ test("deploys, versions, renders, starts, and rejects a runtime-created third-pa
   await expect(page.getByText("Not deployed")).toBeVisible();
   await expect(page.getByText(/Element UserTask_Approve/u)).toBeVisible();
   await expect(versionSelect).toHaveValue("1");
+  // A refused upload keeps its dialog open for a corrected file, and the page behind a modal dialog is inert.
+  await page.getByRole("dialog", { name: "Add BPMN definition" }).getByRole("button", { name: "Cancel" }).click();
   await versionSelect.selectOption("2");
   await expect(versionSelect).toHaveValue("2");
 });

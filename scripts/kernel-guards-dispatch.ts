@@ -39,7 +39,9 @@ export const tsSiteBudget: Readonly<Record<string, number>> = {
   ElementTag: 12,
   EventRoleTag: 6,
   InputTag: 1,
-  // owner decision 2026-12-09 (O-J-3): the role owner functions in `state/key.ts` and the role codecs.
+  // owner decision 2026-12-09 (O-J-3): the role owner functions in `state/key.ts` and the role codecs. Owner decision
+  // 2026-12-17 allows 7 for the Error exit's counter (R-22) only; the change that added it stayed at 6, since
+  // `activationRoleIsFlowNode` replaced the switch in `step/commit.ts` `instanceItem`.
   ActivationRole: 6,
   SignalTag: 1,
   ContinuationTag: 3,
@@ -61,11 +63,28 @@ export const tsSiteBudget: Readonly<Record<string, number>> = {
   // method-argument readers switch over a `JVal` where Lean matches an `Option JVal`.
   JValTag: 23,
   // SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 8 (decided 2026-12-08): `step.ts` owns the
-  // one site; none exists until the request loop lands, so Lean's budget list, which requires a site, has no entry yet.
+  // one site; one above Lean's 0, because none exists in either kernel until the request loop lands.
   HostRequestTag: 1,
   // owner decision 2026-12-09 (O-J-5): `Population.Command` guarded, its sites measured then: `population/contract.ts`
   // `commandId` and `population.ts` `route`; the run's population decoder builds commands through its `kindTable`.
   CommandTag: 2,
+  JobPhaseTag: 4, // owner decision 2026-12-11: the sites measured when it became guarded
+  TokenTag: 3, // owner decision 2026-12-11: the sites measured when it became guarded
+  DeferredActionTag: 1, // root decision 2026-12-17: the sites measured when it became guarded
+  OutputsTag: 1, // R-18 (2026-12-18): `step/outputs.ts` `resolveOutputs`, the one site when it became guarded
+  // root decision 2026-12-19 (R-48, R-67, audit F5): `feature/data.ts` `applyOp`, the one site when it became guarded
+  VariableOpTag: 1,
+  ItemSiteTag: 6, // owner decision 2026-12-11: the sites measured when it became guarded
+  InstanceStatus: 2, // root decision 2026-12-17: the sites measured when it became guarded
+  IterationTag: 6, // root decision 2026-12-17: the sites measured when it became guarded
+  ResumeTag: 4, // root decision 2026-12-17: the sites measured when it became guarded
+  WriteSourceTag: 2, // root decision 2026-12-17: the sites measured when it became guarded
+  // root decision 2026-12-17: the sites measured when it became guarded; one above Lean's 2, because `publishedScope`
+  // switches over a `ScopeName` where Lean matches an `Option ScopeName`.
+  ScopeNameTag: 3,
+  HaltTag: 1, // root decision 2026-12-17: the sites measured when it became guarded
+  TakeOrder: 1, // owner decision 2026-12-12: the sites measured when it became guarded
+  BranchSchedule: 35, // owner decision 2026-12-12: the sites measured when it became guarded
 };
 
 export type GuardedType = Readonly<{ lean: string; enumName: string | null; owners: readonly string[]; leanOwners: readonly string[] }>;
@@ -95,7 +114,8 @@ export function guardedTypes(tree: KernelTree): { types: GuardedType[]; findings
 
 /**
  * The entries of `scripts/kernel-dispatch.lean`'s owners table, each a fully qualified type (`Kernel.Resume`) and its
- * owner modules; the one reader of that table, shared with the hub census so no second list of guarded types exists.
+ * owner modules; the TypeScript reader of that table, shared with the hub census so no second list of guarded types
+ * exists (`guardedTypes` in scripts/kernel-effects.lean is the Lean reader, for guard 18's budgets).
  */
 export function ownersTableEntries(text: string): { entries: Array<Readonly<{ type: string; leanOwners: string[] }>>; findings: string[] } {
   const table = /^def owners\b[\s\S]*?\]\)\]$/mu.exec(text)?.[0] ?? "";
@@ -120,7 +140,7 @@ function allowed(source: Source, type: GuardedType, definition: TypeScriptEnum |
   return allowedByOwner(key, ["il/codec", defining, ...type.owners]);
 }
 
-type SwitchSite = Readonly<{ line: number; enums: ReadonlySet<string>; hasDefault: boolean; endsAssertNever: boolean }>;
+export type SwitchSite = Readonly<{ line: number; enums: ReadonlySet<string>; hasDefault: boolean; endsAssertNever: boolean }>;
 
 export function switchSites(source: Source, enumNames: ReadonlySet<string>): SwitchSite[] {
   const { tokens } = source;
@@ -146,6 +166,46 @@ export function switchSites(source: Source, enumNames: ReadonlySet<string>): Swi
     sites.push({ line: tokens[i]?.line ?? 0, enums, hasDefault, endsAssertNever });
   }
   return sites;
+}
+
+/** Guard 1's matches of one guarded enum in a module that does not own it: a switch with a case on it, an equality test
+ * on one of its members and a `Record` table over it. */
+export function nonOwnerMatchFindings(source: Source, enumName: string, sites: readonly SwitchSite[]): string[] {
+  const { tokens } = source;
+  const findings: string[] = [];
+  for (const site of sites) {
+    if (site.enums.has(enumName) && !isJustified(source, site.line, 1)) {
+      findings.push(finding(1, source, site.line, `switch on guarded ${enumName} outside its owner`));
+    }
+  }
+  const comparison = new Set(["===", "!==", "==", "!="]);
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token?.text === enumName && tokens[i + 1]?.text === "." && tokens[i + 2]?.kind === TokenKind.Word) {
+      if ((comparison.has(tokens[i - 1]?.text ?? "") || comparison.has(tokens[i + 3]?.text ?? "")) && !isJustified(source, token.line, 1)) {
+        findings.push(finding(1, source, token.line, `compares guarded ${enumName} member outside its owner`));
+      }
+    }
+    if (token?.text === "Record" && tokens[i + 1]?.text === "<" && tokens[i + 2]?.text === enumName && !isJustified(source, token.line, 1)) {
+      findings.push(finding(1, source, token.line, `Record table over guarded ${enumName} outside its owner`));
+    }
+  }
+  return findings;
+}
+
+/** Guard 2's owner clause over one module: an equality test on a member of a guarded enum it owns. */
+export function ownerEqualityTestFindings(source: Source, enumName: string): string[] {
+  const { tokens } = source;
+  const comparison = new Set(["===", "!==", "==", "!="]);
+  const findings: string[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token?.text !== enumName || tokens[i + 1]?.text !== "." || tokens[i + 2]?.kind !== TokenKind.Word) continue;
+    if ((comparison.has(tokens[i - 1]?.text ?? "") || comparison.has(tokens[i + 3]?.text ?? "")) && !isJustified(source, token.line, 2)) {
+      findings.push(finding(2, source, token.line, `equality test on guarded ${enumName} member inside its owner`));
+    }
+  }
+  return findings;
 }
 
 /** Guard 1 (TypeScript): only an owner switches on, compares, tables or filters a guarded type. */
@@ -175,25 +235,7 @@ export function closedDispatchFindings(tree: KernelTree): string[] {
         if (type.enumName === "ElementTag" && moduleKey(source) === "step" && sites.some((site) => site.enums.has("ElementTag"))) sawOwnerSwitch = true;
         continue;
       }
-      for (const site of sites) {
-        if (site.enums.has(type.enumName) && !isJustified(source, site.line, 1)) {
-          findings.push(finding(1, source, site.line, `switch on guarded ${type.enumName} outside its owner`));
-        }
-      }
-      for (let i = 0; i < tokens.length; i += 1) {
-        const token = tokens[i];
-        if (token?.text === type.enumName && tokens[i + 1]?.text === "." && tokens[i + 2]?.kind === TokenKind.Word) {
-          const before = tokens[i - 1]?.text ?? "";
-          const after = tokens[i + 3]?.text ?? "";
-          const comparison = new Set(["===", "!==", "==", "!="]);
-          if ((comparison.has(before) || comparison.has(after)) && !isJustified(source, token.line, 1)) {
-            findings.push(finding(1, source, token.line, `compares guarded ${type.enumName} member outside its owner`));
-          }
-        }
-        if (token?.text === "Record" && tokens[i + 1]?.text === "<" && tokens[i + 2]?.text === type.enumName && !isJustified(source, token.line, 1)) {
-          findings.push(finding(1, source, token.line, `Record table over guarded ${type.enumName} outside its owner`));
-        }
-      }
+      findings.push(...nonOwnerMatchFindings(source, type.enumName, sites));
     }
     // The reader's own kinds are BPMN source vocabulary, not guarded kernel kinds, so these two token shapes stop at the kernel.
     if (isAnyOwner || !source.file.startsWith(kernelPrefix)) continue;
@@ -286,19 +328,11 @@ function unownedEqualityFindings(tree: KernelTree): string[] {
 function ownerEqualityFindings(tree: KernelTree): string[] {
   const { types } = guardedTypes(tree);
   const enums = typeScriptEnums(tree.typeScript);
-  const comparison = new Set(["===", "!==", "==", "!="]);
   const findings: string[] = [];
   for (const source of [...tree.typeScript, ...tree.reader]) {
-    const { tokens } = source;
     for (const type of types) {
       if (type.enumName === null || !allowed(source, type, enums.get(type.enumName))) continue;
-      for (let i = 0; i < tokens.length; i += 1) {
-        const token = tokens[i];
-        if (token?.text !== type.enumName || tokens[i + 1]?.text !== "." || tokens[i + 2]?.kind !== TokenKind.Word) continue;
-        if ((comparison.has(tokens[i - 1]?.text ?? "") || comparison.has(tokens[i + 3]?.text ?? "")) && !isJustified(source, token.line, 2)) {
-          findings.push(finding(2, source, token.line, `equality test on guarded ${type.enumName} member inside its owner`));
-        }
-      }
+      findings.push(...ownerEqualityTestFindings(source, type.enumName));
     }
   }
   return findings;

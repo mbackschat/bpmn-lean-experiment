@@ -146,6 +146,8 @@ Tests are three-valued (true, false or null), and a rule matches only when every
 
 So `not("a")` matches a null input, and `not(< 5)` does not. The witnesses fix both before code.
 
+Each evaluation is a journal fact of the transition that begins the task (`Transition.decisions`, CIB's historic decision instance): the converted inputs in clause order and the rules the hit policy selected, each with its converted outputs in clause order. A task with no result variable has one too; an evaluation that fails leaves none, since its input rolls back. The kernel's run output carries the fact and the published host batch does not yet ([R-33](../CONFORMANCE-RISK-REGISTER.md)).
+
 ### 6. Result
 
 - The selected rules become a list of entry maps from output name to value, in output declaration order.
@@ -280,11 +282,18 @@ structure Decision where
   id : String
   logic : DecisionLogic
   requires : List String := []                   -- refused `decision.requirements`
+  version : Option Nat := none                   -- the definition's version for its key; a population's to stamp
+  versionTag : Option String := none             -- `camunda:versionTag`; the reader refuses the attribute
 structure DecisionResource where
   sourceSha256 : String
   namespace : String                             -- other than DMN 1.3 refused `decision.namespace`
   expressionLanguage : Option String := none     -- other than FEEL 1.3 refused `decision.expressionLanguage`
   decisions : List Decision
+  deployment : Option Nat := none                -- the carrying deployment; a population's to stamp
+  tenant : Option String := none                 -- its tenant; refused `process.definition.binding` (CIB-LIM-0033)
+-- A decision's definition identity is its id as the key with these fields (`Program.decisionDefinitions`); a Business
+-- Rule Task selects among them by its binding through the rule a Call's callee is selected by (`CallBinding.selects`,
+-- `Program.decisionFor?`), the latest binding alone admitted (`work.rule.binding`, R-38).
 -- Program gains `decisionResources : List DecisionResource := []`.
 -- RuleWork gains `tenant : Option ValueSource := none` (refused `work.rule.tenant`).
 ```
@@ -303,6 +312,7 @@ structure DecisionResource where
 | `reader.unknownExtension` (existing) | `resultVariableName` |
 | `reader.unknownAttribute` (existing) | an attribute in a foreign namespace on a DMN element; an undeclared unprefixed one is a parser warning |
 | `reader.unknownElement` (existing) | a decision table's `variable`, which CIB reads only beside a literal expression |
+| `process.definition.binding` | a DMN resource bound to a tenant, which the one-tenant population never stamps; a Business Rule Task selects within its caller's tenant (`CallerRef`, CIB-LIM-0033, R-N2) |
 | `decision.namespace`, `decision.expressionLanguage` | a DMN namespace other than 1.3; any `expressionLanguage` other than FEEL 1.3 on `definitions` |
 | `decision.duplicateId` | one decision id in two carried resources |
 | `decision.logic`, `decision.requirements` | a decision with neither a table nor a literal expression; information requirements |

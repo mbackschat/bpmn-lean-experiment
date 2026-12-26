@@ -120,11 +120,16 @@ theorem perform_ok {work : SignalWork} {state after : State} (ran : work.perform
   · simp at ran
   · split at ran
     · simp at ran
-    · exact ⟨by simpa using ‹¬stale state work = true›, ‹_›, ran⟩
+    · exact ⟨by simpa using ‹¬stale state work = true›, ‹_›, mapError_ok.mp ran⟩
 
 theorem perform_stale {work : SignalWork} {state : State} (refused : stale state work = true) :
     work.perform state = .error (.unsupported "interrupted-before-wait") := by
   simp [SignalWork.perform, refused]
+
+/-- Work that is neither stale nor names a target that is gone runs, a failure of it at the work's element. -/
+theorem perform_run {work : SignalWork} {state : State} (fresh : stale state work = false) (present : gone state work = none) :
+    work.perform state = (work.run state).mapError (locate (work.subject state)) := by
+  simp [SignalWork.perform, fresh, present]
 
 /-- Work naming a key below a removed scope occurrence that its standing parent counted fails the input as stale
 (`scopeIssued_below_removed`). -/
@@ -189,6 +194,11 @@ theorem perform_absent {work : SignalWork} {state : State} {scope : ScopeOccurre
 
 /-! ## What work that ran found standing -/
 
+/-- A scope occurrence that stands passes `requireScope`. -/
+theorem requireScope_of_stands {state : State} {scope : ScopeOccurrenceId} (standing : state.stands scope = true) :
+    requireScope state scope = .ok () := by
+  simp [requireScope, standing]
+
 theorem requireScope_stands {state : State} {scope : ScopeOccurrenceId} {done : Unit}
     (ran : requireScope state scope = .ok done) : ScopeStands state scope := by
   unfold requireScope at ran
@@ -222,6 +232,16 @@ theorem occurrence_of_fresh {state : State} {work : SignalWork} {id : Occurrence
     simp [refused] at fresh
   | some occurrence => exact ⟨occurrence, rfl⟩
 
+theorem occurrence_of_present {state : State} {work : SignalWork} {id : OccurrenceId}
+    (present : gone state work = none) (named : id ∈ work.acts) : ∃ occurrence, state.occurrence? id = some occurrence := by
+  cases found : state.occurrence? id with
+  | some occurrence => exact ⟨occurrence, rfl⟩
+  | none =>
+    have actsGone : work.acts.any (fun id => (state.occurrence? id).isNone) = true :=
+      List.any_eq_true.mpr ⟨id, named, by simp [found]⟩
+    unfold gone at present
+    split at present <;> simp_all
+
 theorem scope_of_present {state : State} {work : SignalWork} {scope : ScopeOccurrenceId}
     (present : gone state work = none) (named : scope ∈ work.requires) : ScopeStands state scope := by
   cases standing : state.stands scope with
@@ -231,5 +251,9 @@ theorem scope_of_present {state : State} {work : SignalWork} {scope : ScopeOccur
     have scopeGone : work.requires.any (fun scope => !state.stands scope) = true :=
       List.any_eq_true.mpr ⟨scope, named, by simp [standing]⟩
     simp [gone, scopeGone] at present
+
+/-- An empty batch queues no change ahead of what it ends. -/
+@[simp] theorem writeAheadOfEnd_nil (state : State) : writeAheadOfEnd state [] = false := by
+  unfold writeAheadOfEnd; rfl
 
 end Kernel.Laws.Step

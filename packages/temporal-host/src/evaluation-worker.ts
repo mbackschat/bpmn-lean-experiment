@@ -191,7 +191,7 @@ async function registerNamespace(config: EvaluationWorkerConfig, retentionSecond
   try {
     await connection.workflowService.registerNamespace({
       namespace: config.namespace,
-      // The SDK 1.21.0 typings name `Long` for this int64, which protobufjs's encoder also takes as a number (checked
+      // The SDK 1.27.0 typings name `Long` for this int64, which protobufjs's encoder also takes as a number (checked
       // by encoding and decoding the request); `long` and `@temporalio/common`'s `msToTs` are not host dependencies.
       workflowExecutionRetentionPeriod: { seconds: retentionSeconds as never },
     });

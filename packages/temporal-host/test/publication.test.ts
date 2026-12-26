@@ -21,7 +21,7 @@ test("a committed input's journal becomes consecutive revisions with role = caus
     throughRevision: 3,
     transitions: [
       { revision: 1, role: { kind: "input", input: "start" }, element: "StartEvent_1", sourceType: "startEvent" },
-      { revision: 2, role: { kind: "signal", signal: "armScope" }, element: null, sourceType: null },
+      { revision: 2, role: { kind: "signal", signal: "release" }, element: null, sourceType: null },
       { revision: 3, role: { kind: "arrive", flow: "Flow_StartToTask" }, element: "Task_Probe", sourceType: "task" },
     ],
   }]);
@@ -45,12 +45,21 @@ test("a held occurrence's Ready list is carried into its occurrence transition, 
   const earlier = { ...task, activation: 2 };
   const log = publication.appendJournal(publication.openLog(publication.initialCursor), "start", [
     { cause: { kind: "input", input: "start" }, element: "Task_Probe", started: [{ occurrence: task, parent: null, sourceType: "userTask" }], ended: [], ready: [task] },
-    { cause: { kind: "signal", signal: "armScope" }, element: null, started: [], ended: [], ready: [earlier] },
+    { cause: { kind: "signal", signal: "release" }, element: null, started: [], ended: [], ready: [earlier] },
   ]);
   assert.deepEqual(log.occurrences[0]!.transitions, [
     { revision: 1, started: [{ occurrence: task, parent: null, sourceType: "userTask" }], ended: [], ready: [task] },
     { revision: 2, started: [], ended: [], ready: [earlier] },
   ]);
+});
+
+test("a dropped firing is carried into its occurrence transition, on a step that starts nothing", () => {
+  const boundary = { processInstanceId: views.instance, elementId: "Boundary_Probe", activation: 1, role: "element" };
+  const dropped = [{ occurrence: boundary, interruptedBy: { ...boundary, elementId: "Boundary_Stop" } }];
+  const log = publication.appendJournal(publication.openLog(publication.initialCursor), "update", [
+    { cause: { kind: "signal", signal: "write" }, element: null, started: [], ended: [], dropped },
+  ]);
+  assert.deepEqual(log.occurrences[0]!.transitions, [{ revision: 1, started: [], ended: [], dropped }]);
 });
 
 test("a released occurrence's activated list is carried into its occurrence transition, even on a step that starts nothing", () => {
@@ -72,7 +81,7 @@ test("a micro-step that begins a process instance publishes its record, even whe
   };
   const log = publication.appendJournal(publication.openLog(publication.initialCursor), "enter", [
     { cause: { kind: "input", input: "command" }, element: null, started: [], ended: [] },
-    { cause: { kind: "signal", signal: "armScope" }, element: null, started: [], ended: [], instances: [record] },
+    { cause: { kind: "signal", signal: "release" }, element: null, started: [], ended: [], instances: [record] },
   ]);
   assert.deepEqual(log.occurrences[0]!.transitions, [{ revision: 2, started: [], ended: [], instances: [record] }]);
 });

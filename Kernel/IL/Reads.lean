@@ -71,13 +71,34 @@ def sourceReads : MappingSource → NameSet
 def mappingReads (mappings : List Mapping) : NameSet :=
   mappings.foldl (fun found mapping => found.union (sourceReads mapping.source)) {}
 
-/-- The variable inputs of the decision table a Business Rule Task's work names, or `none` where a name cannot be told:
-a decision key that is an expression or names no decision, a decision without a table, an input that is no variable.
-Admission refuses each (`work.rule.decisionExpression`, `work.rule.decisionMissing`, `decision.logic`,
-`decision.literalExpression`, `decision.inputExpression`), so `workReads` counts every name for them only to stay an over-approximation. -/
-def decisionInputs (program : Program) (work : RuleWork) : Option (List String) := do
-  let key ← work.decision.literal?
-  let decision ← program.decision? key
+/-- What a configuration value reads: nothing given literally, else what its expression reads. -/
+def valueReads : ValueSource → NameSet
+  | .literal _ => {}
+  | .expression body => expressionReads body
+
+/-- What a list of configuration values reads (`valueReads`). -/
+def valuesRead (values : List ValueSource) : NameSet :=
+  values.foldl (fun found value => found.union (valueReads value)) {}
+
+/-- What a failed job of `element` evaluates for its retry cycle (`Hooks.retryCycleOf`, R-44): every cycle the element,
+its loop's inner instances and its boundaries carry, over the first one the failing job's site picks. The failed job's
+run is a unit of the closure, so a branch writing a name a cycle reads races it. Admission refuses an expression cycle
+under every profile, the order-invariant one included (`job.retryCycleExpression`), so no admitted program reads one
+here; the account names the read all the same, as the evaluation is the kernel's. -/
+def retryReads (element : Element) : NameSet :=
+  let own := (element.envelope?.map fun envelope => envelope.retryCycles ++
+    ((envelope.multiInstance.map (·.retryCycles)).getD []) ++ envelope.boundaries.flatMap (·.envelope.retryCycles)).getD []
+  let event := ((element.event?.map (·.2.envelope.retryCycles)) <|> (element.gateway?.map (·.2.envelope.retryCycles)) <|>
+    (element.start?.map (·.2.envelope.retryCycles))).getD []
+  valuesRead (own ++ event)
+
+/-- What a copy list reads: its mappings' sources, and every name for a `variables="all"` entry. -/
+def copyReads (copies : List VariableCopy) : NameSet :=
+  (mappingReads (copiedMappings copies)).union { all := !(allVariables copies).isEmpty }
+
+/-- The variable inputs of `decision`'s own table, or `none` for a decision without a table or an input that is no
+variable. -/
+def tableInputs? (decision : Decision) : Option (List String) :=
   match decision.logic with
   | .table table =>
     let names := table.inputs.filterMap fun input => match input.expression with
@@ -87,21 +108,86 @@ def decisionInputs (program : Program) (work : RuleWork) : Option (List String) 
   | .literalExpression _ => none
   | .foreign _ => none
 
-/-- What `element`'s work reads beside its mappings (`Work.reader?`): every name for a Script Task, whose effect opens
-with every visible variable (`Kernel.Feature.Work.scriptSnapshot`), and a Business Rule Task's decision table's
-variable inputs (`decisionInputs`, `Kernel.Feature.Decision.readInput`). -/
-def workReads (program : Program) (element : Element) : NameSet :=
-  match element.activity?.bind fun (_, payload) => payload.work.reader? with
-  | some (.inl _) => { all := true }
-  | some (.inr work) => ((decisionInputs program work).map fun names => { names }).getD { all := true }
-  | none => {}
+/-- The variable inputs of `decision` and, transitively, of each decision it requires, which CIB evaluates first over
+the same variables (`DefaultDmnDecisionContext.java:70-90` in the pinned engine-dmn, required decisions first); a requirement
+is the `#id` reference of another decision of the same resource (`decisions`). `none` where a name cannot be told: an
+input as `tableInputs?` refuses, a reference to no decision of the resource (a required input included) or a chain longer
+than `fuel`, which a cycle reaches. -/
+def requiredInputs (decisions : List Decision) : Nat → Decision → Option (List String)
+  | 0, _ => none
+  | fuel + 1, decision => do
+    let own ← tableInputs? decision
+    let required ← decision.requires.mapM fun href => do
+      let next ← decisions.find? fun each => "#" ++ each.id == href
+      requiredInputs decisions fuel next
+    pure (own ++ required.flatten)
 
-/-- What `element` reads when it begins: its input mappings, every name for a Multi-Instance definition, whose count,
-collection and condition it evaluates then or later in the closure, and what its work reads (`workReads`), which a
-Script Task's effect and a Business Rule Task's decision read as it begins. -/
+/-- The variables a Business Rule Task's decision reads, its required decisions' included (`requiredInputs`), or `none`
+where a name cannot be told: a decision key that is an expression or names no decision, or as `requiredInputs` says.
+Admission refuses each (`work.rule.decisionExpression`, `work.rule.decisionMissing`, `decision.logic`,
+`decision.literalExpression`, `decision.inputExpression`, `decision.requirements`), so `workReads` counts every name for
+them only to stay an over-approximation (R-47: the read set holds before the requirements are admitted). -/
+def decisionInputs (program : Program) (caller : CallerRef) (work : RuleWork) : Option (List String) := do
+  let (resource, decision) ← program.decisionSelected? caller work
+  requiredInputs resource.decisions (resource.decisions.length + 1) decision
+
+/-- What a User Task reads as it opens: every field it publishes (`Kernel.Feature.Work.userTaskDetail`), its
+description only where the profile publishes one (`TaskDescription.published`), the schedule of every task listener's
+Timer and its properties' sources (R-51): its begin evaluates them all, and a timeout is no subscription for
+`armingReads`. The Timers are those of the timeouts it opens (`Kernel.Feature.Work.openTimers`) on every model CIB
+deploys, where only a `timeout` listener carries one and must name an identifier (`BpmnParse.java:3098-3104`), and
+otherwise more. -/
+def userReads (options : ProfileOptions) (task : UserWork) : NameSet :=
+  (valuesRead ([task.name, task.assignee, task.dueDate, task.followUpDate, task.priority,
+    if options.taskDescription = .published then task.description else none].filterMap id ++
+      task.candidateUsers ++ task.candidateGroups ++ task.taskListeners.filterMap (·.timer.map (·.schedule.value)))).union
+    (mappingReads task.properties)
+
+/-- What a Call reads as it starts its called instance: the copies it maps in, every name for a `variables="all"`
+entry, and the business key it gives (`Kernel.Feature.Work.Call.invoke`). -/
+def callReads (work : CallWork) : NameSet :=
+  work.businessKeys.foldl (fun found key => found.union (expressionReads key)) (copyReads work.inputs)
+
+/-- What `element`'s work reads beside its envelope's mappings: every name for a Script Task, whose effect opens
+with every visible variable (`Kernel.Feature.Work.scriptSnapshot`), a Business Rule Task's decision table's
+variable inputs (`decisionInputs`, `Kernel.Feature.Decision.readInput`), a User Task's fields (`userReads`) and a Call's
+copies and business key (`callReads`). -/
+def workReads (program : Program) (element : Element) : NameSet :=
+  let work := element.activity?.map (·.2.work)
+  let read : NameSet := match work.bind Work.reader? with
+    | some (.inl _) => { all := true }
+    | some (.inr rule) =>
+      ((decisionInputs program (program.caller element.header) rule).map fun names => { names }).getD { all := true }
+    | none => {}
+  read.union ((((work.bind Work.user?).map (userReads program.options)).getD {}).union
+    (((work.bind Work.call?).map callReads).getD {}))
+
+/-- What a throw reads as it runs: a Signal's name, payload and business key
+(`Kernel.Feature.Propagation.throwSignal`). Every other throw evaluates nothing. -/
+def throwReads (element : Element) : NameSet :=
+  (((element.event?.bind (·.2.throw?)).bind fun thrown => (throwView thrown).broadcast).map fun record =>
+    (valuesRead record.name.toList).union ((copyReads record.payload).union
+      ((record.businessKey.map expressionReads).getD {}))).getD {}
+
+/-- What opening a subscription evaluates once besides a condition: a Timer's value and a Message's or Signal's name
+(`Kernel.Feature.Subscriptions.waitKind`). A write ordered against the opening changes what the subscription waits for
+until it ends. -/
+def armingReads (trigger : Trigger) : NameSet :=
+  let view := triggerView trigger
+  valuesRead ((view.timer.map (·.schedule.value)).toList ++ (view.message.bind (·.name)).toList ++
+    (view.signal.bind (·.name)).toList)
+
+/-- What an Event's input mappings read, which its frame's entry evaluates (`Kernel.Feature.Work.enterEvent`). -/
+def eventInputReads (element : Element) : NameSet :=
+  (element.event?.map fun (_, payload) => mappingReads payload.envelope.inputs).getD {}
+
+/-- What `element` reads when it begins: its input mappings (an Event's `eventInputReads`), every name for a Multi-Instance definition, whose count,
+collection and condition it evaluates then or later in the closure, what its work reads (`workReads`) and what its throw
+reads (`throwReads`). What the subscriptions its begin opens evaluate is `armingReads`'s. -/
 def beginReads (program : Program) (element : Element) : NameSet :=
   ((element.envelope?.map fun envelope =>
-    (mappingReads envelope.inputs).union { all := envelope.multiInstance.isSome }).getD {}).union (workReads program element)
+    (mappingReads envelope.inputs).union { all := envelope.multiInstance.isSome }).getD {}).union
+      ((workReads program element).union ((throwReads element).union (eventInputReads element)))
 
 /-- The value copies a Call maps into its called instance, none for other work: the extraction admission, `releaseReads`
 and the laws share; `Feature.Work.Call.invoke` maps the same set, `copiedMappings work.inputs`. -/
@@ -150,7 +236,7 @@ def heldLoopReads (program : Program) (element : Element) : NameSet :=
 
 /-- The names a held occurrence of `element`'s InputSet availability reads when it is evaluated again at its release
 (`Kernel.Step.Release`), exactly those whose value can turn an unavailable read available: the sources of its Data
-Input Associations, its envelope's (`Feature.Work.arriveActivity`, `Feature.Scopes.enter`) and a Call's copies
+Input Associations, its envelope's (`Feature.Work.enterActivity`, `Feature.Scopes.enter`) and a Call's copies
 (`Feature.Work.Call.invoke`), and for a Multi-Instance body under `hold` its count or collection (`heldLoopReads`). No
 input parameter, whose failure rolls back rather than holds, no work's own reads (a Script Task's snapshot, a decision's
 inputs) and no completion condition is among them, though `beginReads` counts them for the walk. -/

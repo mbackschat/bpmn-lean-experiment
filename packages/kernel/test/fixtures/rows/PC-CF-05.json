@@ -6,7 +6,8 @@
     "profile": "bpmn-2.0.2",
     "deployment": null,
     "version": null,
-    "versionTag": null
+    "versionTag": null,
+    "tenant": null
   },
   "options": {
     "relations": [
@@ -58,6 +59,8 @@
       "textBytes": 1024,
       "instanceIdentityBytes": 1024,
       "scriptAnswers": 64,
+      "listenerAnswers": 64,
+      "scriptOperations": 64,
       "closureSteps": 100000,
       "closureWork": 10000000
     },
@@ -77,16 +80,18 @@
     "implicitCompensation": "refused",
     "errorExitCompensation": "drops",
     "multiInstanceCompensation": "perSubProcessInstance",
+    "cancelledInstanceCompensation": "notCompensable",
     "transactionMethods": "compensateOnly",
     "compensationReferenceScope": "visible",
     "abnormalScopeEnd": "withoutOutflow",
+    "interruptedScopeEnd": "terminated",
     "unhandledError": "failsInstance",
     "rootOutputsRerun": "none",
     "errorCatchVariables": "refused",
     "callBindingTime": "programAssembly",
     "timerZone": null,
     "multiInstanceBinding": "dataAssociations",
-    "effectResultValues": "outputSet",
+    "localValues": "outputSet",
     "outputContext": "submission",
     "multiInstanceCounters": "none",
     "multiInstanceInputFailure": "hold",
@@ -98,6 +103,7 @@
     "inclusiveJoinReach": "withBoundaries",
     "branchSchedule": "orderInvariant",
     "conditionalRetrigger": "edge",
+    "overtakenFiring": "dropped",
     "malformedTimer": "refused",
     "messageNames": "description",
     "scopeStart": "implicit",
@@ -111,7 +117,7 @@
     "handlerEscalation": "passesHandler",
     "taskDescription": "informational",
     "soleConditionalOutflow": "refused",
-    "startOutflow": "required",
+    "eventOutflow": "required",
     "levelEnd": "required",
     "linkCatchInflow": "refused",
     "gatewayFlows": "mergeOrSplit",
@@ -120,6 +126,7 @@
     "startForm": "refused",
     "initiator": "refused",
     "structuredParameters": "refused",
+    "taskOperations": "refused",
     "defaultRetryCycle": null,
     "defaultJobRetries": 1,
     "inertExtensions": [
@@ -1099,7 +1106,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1138,7 +1146,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1201,7 +1210,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1264,7 +1274,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1300,7 +1311,9 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "taskListeners": [],
+                "properties": []
               }
             }
           },
@@ -1327,7 +1340,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1363,7 +1377,9 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "description": null
+                "description": null,
+                "taskListeners": [],
+                "properties": []
               }
             }
           },
@@ -1390,7 +1406,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1429,7 +1446,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1468,7 +1486,8 @@
             "priorities": {
               "job": null,
               "task": null
-            }
+            },
+            "listeners": []
           }
         }
       }
@@ -1480,49 +1499,56 @@
       "source": "Start",
       "target": "Race",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Message_Config",
       "source": "Race",
       "target": "MessageCatch",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Timer_Config",
       "source": "Race",
       "target": "TimerCatch",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Message_Task",
       "source": "MessageCatch",
       "target": "MessageTask",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Timer_Task",
       "source": "TimerCatch",
       "target": "TimerTask",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Message_End",
       "source": "MessageTask",
       "target": "MessageEnd",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     },
     {
       "id": "Flow_Timer_End",
       "source": "TimerTask",
       "target": "TimerEnd",
       "condition": null,
-      "immediate": true
+      "immediate": true,
+      "listeners": []
     }
   ],
   "variables": [],
@@ -1537,5 +1563,6 @@
     "job": null,
     "task": null
   },
+  "listeners": [],
   "jobPriorityOverrides": []
 }

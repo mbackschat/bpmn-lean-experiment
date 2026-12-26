@@ -19,8 +19,8 @@ import {
 import type { ModdleElement } from "./presentation-model.js";
 import { hasChildlessCatalogTextContainers } from "./catalog-xml-shape.js";
 
-const structuredHumanWorkProfile =
-  "bpmn-2.0.2";
+// guard-exception(7): PLAN P1: the platform selects the human-work catalog by profile identity until the catalog property lands
+const structuredHumanWorkProfile = "bpmn-2.0.2";
 const structuredFormSourceVersion =
   "bpmn-lean-structured-human-work-source/v1";
 const maximumSourceBytes = 1_048_576;

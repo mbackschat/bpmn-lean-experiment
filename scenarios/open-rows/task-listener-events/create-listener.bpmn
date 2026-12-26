@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_CreateListener"
+  targetNamespace="urn:bpmn-lean:scenarios:task-listener-events:create-listener">
+  <bpmn:process id="Process_CreateListener" name="A create task listener writes a variable as the Human Task opens" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:userTask id="Review_Order" name="Review the order">
+      <bpmn:extensionElements>
+        <camunda:taskListener event="create" expression="${task.setVariable('reviewOpened', 'yes')}" />
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:endEvent id="End_Order" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Review_Order" sourceRef="Start_Order" targetRef="Review_Order" />
+    <bpmn:sequenceFlow id="Flow_Review_Order_End_Order" sourceRef="Review_Order" targetRef="End_Order" />
+  </bpmn:process>
+</bpmn:definitions>

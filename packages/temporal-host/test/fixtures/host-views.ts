@@ -23,7 +23,7 @@ const startJournal: readonly TransitionView[] = [
     ended: [{ occurrence: key("StartEvent_1"), terminal: "completed" }],
     instances: [{ processInstanceId: instance, definition: null, businessKey: null, caller: null }],
   },
-  { cause: { kind: "signal", signal: "armScope" }, element: null, started: [], ended: [] },
+  { cause: { kind: "signal", signal: "release" }, element: null, started: [], ended: [] },
   {
     cause: { kind: "arrive", flow: "Flow_StartToTask" },
     element: "Task_Probe",

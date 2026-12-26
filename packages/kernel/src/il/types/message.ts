@@ -1,8 +1,20 @@
 /**
- * The correlation, Message and effect records that Triggers, Throws and Work share, transcribed from
+ * The Timer, correlation, Message and effect records that Triggers, Throws and Work share, transcribed from
  * `Kernel/IL/Types/Message.lean`. Part of `il/types.ts`, which re-exports it.
  */
-import type { Expression, ValueSource } from "./expression.js";
+import type { Expression, Mapping, ValueSource } from "./expression.js";
+
+export enum CycleDialect { Iso8601 = "iso8601", Cron = "cron" }
+
+export enum TimerScheduleTag { Duration = "duration", Date = "date", Cycle = "cycle" }
+
+export type TimerSchedule =
+  | { readonly tag: TimerScheduleTag.Duration; readonly value: ValueSource }
+  | { readonly tag: TimerScheduleTag.Date; readonly value: ValueSource }
+  | { readonly tag: TimerScheduleTag.Cycle; readonly value: ValueSource; readonly dialect: CycleDialect };
+
+/** `exclusive` is the definition's `camunda:exclusive`, `null` when absent (`BpmnParse.java:3602`); admission refuses it (`job.exclusive`). */
+export interface TimerTrigger { readonly schedule: TimerSchedule; readonly exclusive: boolean | null; }
 
 /**
  * A reference to an ItemDefinition (BPMN 2.0.2 §8.4.10): its identifier and its `isCollection` (Table 8.47, absent read
@@ -95,7 +107,7 @@ export interface EffectBinding { readonly protocol: string; readonly operation: 
  * attribute or else from the child element of that name.
  */
 export interface FieldInjection {
-  // guard-exception(19): refused whole with its holder (`work.field`, `throw.message.field`), so no field is read.
+  // guard-exception(19): refused whole with its holder (`work.field`, `throw.message.field`, `listener.execution.field`).
   readonly name: string;
   readonly stringValue: string | null; // guard-exception(19): refused whole with its holder.
   readonly expression: string | null; // guard-exception(19): refused whole with its holder.
@@ -112,4 +124,18 @@ export interface ExtensionProperty {
   // other family's reading has effect, so no field is read.
   readonly name: string | null;
   readonly value: string | null; // guard-exception(19): as `name`.
+}
+
+/**
+ * Lean's `Connector`: a `camunda:connector` on a Service Task-like element or a Message throw's definition, its
+ * `connectorId`, which keys the handler that runs it, and its own `camunda:inputOutput`, a second mapping layer CIB
+ * evaluates around the call (`ConnectorParseListener.java:33-79`, `ServiceTaskConnectorActivityBehavior.java:70-90`).
+ * Admission refuses every one (`work.service.connector`, `throw.message.connector`) until the connector's effect contract
+ * is designed (R-39).
+ */
+export interface Connector {
+  // guard-exception(19): refused whole with its holder (`work.service.connector`, `throw.message.connector`).
+  readonly id: string;
+  readonly inputs: readonly Mapping[]; // guard-exception(19): as `id`.
+  readonly outputs: readonly Mapping[]; // guard-exception(19): as `id`.
 }

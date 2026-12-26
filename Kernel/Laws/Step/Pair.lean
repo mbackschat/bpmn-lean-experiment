@@ -56,7 +56,7 @@ private theorem beginBy_issued {request : BeginRequest} (fresh : request.reserve
 private theorem beginBy_begun {request : BeginRequest} (fresh : request.reserved = none) (role : ActivationRole)
     (sourceType : String) (unit : UnitKey) (s : State) :
     (beginBy unit request role sourceType s).2 = ⟨⟨request.scope, request.element, .fresh unit 0⟩, request.element,
-      request.scope, .fresh unit 1, .fresh unit 0, role, request.continuation, request.incoming, true⟩ :=
+      request.scope, .fresh unit 1, .fresh unit 0, role, request.continuation, request.incoming, true, none⟩ :=
   (beginOccurrence_issues fresh role sourceType).1
 
 /-- What a fresh begin by `unit` indexes, under a key `s` holds no record under: its occurrence under its public key. -/
@@ -101,11 +101,11 @@ theorem begins_commute {u v : UnitKey} (distinct : u ≠ v) {r r' : BeginRequest
     exact Keyed.insert_comm_ne _ _ _ keys
   · rw [beginBy_begun freshR role st u, beginBy_begun freshR role st u]
   · have afterU : (beginBy u r role st s).1.occurrenceMap[(⟨r'.scope, r'.element, .fresh v 0⟩ : OccurrenceId)]? = none := by
-      rw [mapU, beginBy_begun freshR role st u, Std.ExtTreeMap.getElem?_insert, if_neg (fun same => keys
+      rw [mapU, beginBy_begun freshR role st u, Std.ExtTreeMap.getElem?_insert, ite_eq_right (fun same => keys
         (Std.LawfulEqCmp.eq_of_compare same))]
       exact absentV
     have afterV : (beginBy v r' role' st' s).1.occurrenceMap[(⟨r.scope, r.element, .fresh u 0⟩ : OccurrenceId)]? = none := by
-      rw [mapV, beginBy_begun freshR' role' st' v, Std.ExtTreeMap.getElem?_insert, if_neg (fun same => keys
+      rw [mapV, beginBy_begun freshR' role' st' v, Std.ExtTreeMap.getElem?_insert, ite_eq_right (fun same => keys
         (Std.LawfulEqCmp.eq_of_compare same).symm)]
       exact absentU
     show (beginBy v r' role' st' (beginBy u r role st s).1).1.refs = (beginBy u r role st (beginBy v r' role' st' s).1).1.refs

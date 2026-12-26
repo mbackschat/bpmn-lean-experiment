@@ -67,8 +67,8 @@ structure SnapshotFixed (before after : MultiInstanceRun) : Prop where
   scope : after.scope = before.scope
   element : after.element = before.element
   occurrence : after.occurrence = before.occurrence
-  filledStays : ∀ (index : Nat) (output : Option Value), before.instances[index]? = some (.completed output) →
-    after.instances[index]? = some (.completed output)
+  endedStays : ∀ (index : Nat) (how : Laws.State.InstanceEnd), before.instances[index]? = some how.slot →
+    after.instances[index]? = some how.slot
 
 /-- The body occurrence is present under the body role; every running instance has a scope occurrence of its own,
 directly below the body's, and no two slots share one (§13.3.7; CIB makes each instance a scope under the body). -/
@@ -81,7 +81,7 @@ structure Owned (s : State) (run : MultiInstanceRun) : Prop where
   ownScopes : ∀ (first second : Nat) (scope : ScopeOccurrenceId), run.instances[first]? = some (.active scope) →
     run.instances[second]? = some (.active scope) → first = second
 
-/-- The body's scope occurrence belongs to the body occurrence, which entered it (`MultiInstance.arriveMultiInstance`),
+/-- The body's scope occurrence belongs to the body occurrence, which entered it (`MultiInstance.enterBody`),
 so removing the body occurrence removes the scope occurrence and every instance below it (§13.3.7). -/
 def BodyOwns (s : State) (run : MultiInstanceRun) : Prop :=
   ∀ entry ∈ s.scopes, entry.id = run.scope → entry.occurrence = some run.occurrence
@@ -91,11 +91,6 @@ instance completes (`MultiInstance.beginInstances`, `MultiInstance.instanceCompl
 leaves it while its slot is active. -/
 def InstancesUnowned (s : State) (run : MultiInstanceRun) : Prop :=
   ∀ scope, Iteration.active scope ∈ run.instances → ∀ entry ∈ s.scopes, entry.id = scope → entry.occurrence = none
-
-/-- No compensation run holds an active instance's scope occurrence as a running handler's context: a context is a scope
-occurrence entered afresh for its handler (`Compensation.beginHandler`), so releasing one never leaves an instance. -/
-def InstancesUnheld (s : State) (run : MultiInstanceRun) : Prop :=
-  ∀ scope, Iteration.active scope ∈ run.instances → ∀ other ∈ s.slots.compensation.runs, other.running.contains scope = false
 
 /-- An active instance's scope occurrence is no called instance's root: the body enters it directly below its own
 (`MultiInstance.beginInstances`), so its instances count their activations in the body's process instance
@@ -121,8 +116,9 @@ def CommittedBelow (earlier later : Issue) : Prop :=
 /-- The instances of one body are numbered in item order: of two active slots, the instance in the earlier slot's scope
 occurrence has the lower activation, once both are committed, and a later slot's instance is committed only after the
 earlier one's (`CommittedBelow`); in a committed state, which holds no pending activation, that is the order of their
-numbers. An instance is an occurrence carrying the continuation `.multiInstance` of the
-body occurrence, which its begin carries (`MultiInstance.beginInstances`); that an occurrence of the Activity in an
+numbers. An instance is an occurrence under the element role carrying the continuation `.multiInstance` of the
+body occurrence, which its begin carries (`MultiInstance.beginInstances`); an instance's `asyncAfter` job anchor carries
+it too, on the job counter, which numbers apart (R-04, `State.openInstanceAfterJob`); that an occurrence of the Activity in an
 instance's scope occurrence is its instance is `InstancesPlaced`, and the two together number every occurrence of the
 Activity in the slots' scope occurrences (`numbered_of_placed`). The activation counter runs across the whole Process
 instance, so an instance's activation is `offset + index + 1` only while no other body of the element begins instances
@@ -134,7 +130,13 @@ def NumberedInOrder (s : State) (run : MultiInstanceRun) : Prop :=
     run.instances[first]? = some (.active firstScope) → run.instances[second]? = some (.active secondScope) →
     ∀ earlier ∈ s.occurrences, ∀ later ∈ s.occurrences, earlier.scope = firstScope → later.scope = secondScope →
       earlier.continuation = .multiInstance run.occurrence → later.continuation = .multiInstance run.occurrence →
+      earlier.role = .element → later.role = .element →
       CommittedBelow earlier.activation later.activation
+
+/-- The instance at `index` of the body occurrence `body` awaits its `asyncAfter` job (R-04) in `state`: the body's
+record keeps the instance's writes. -/
+def Awaits (state : State) (body : OccurrenceId) (index : Nat) : Prop :=
+  ∃ run ∈ state.slots.multiInstances, run.occurrence = body ∧ (run.awaiting[index]?).isSome = true
 
 /-- Instance identity: an occurrence of the body's element under the element role in an active instance's scope
 occurrence is that instance, continuing into the body (§13.3.7; CIB runs each instance in an execution of its own below
@@ -157,7 +159,7 @@ theorem numbered_of_placed {s : State} {run : MultiInstanceRun} (numbered : Numb
       laterElement earlierRole laterRole =>
     numbered first second firstScope secondScope lower one two earlier earlierIn later laterIn atFirst atSecond
       (placed firstScope (List.mem_of_getElem? one) earlier earlierIn atFirst earlierElement earlierRole)
-      (placed secondScope (List.mem_of_getElem? two) later laterIn atSecond laterElement laterRole)
+      (placed secondScope (List.mem_of_getElem? two) later laterIn atSecond laterElement laterRole) earlierRole laterRole
 
 /-! ## Queued instance begins
 
@@ -165,9 +167,11 @@ An instance's begin waits in a queue from its body's entry or from its predecess
 reaches it, so whether instances number in item order depends on the order of the begins still queued. A committed
 running state queues nothing, so these are inductive strengthening (root decision, 2026-11-14). -/
 
-/-- The queued begin `request` begins the instance in slot `index` of `run`. -/
+/-- The queued begin `request` begins a fresh instance in slot `index` of `run`: a release names the instance staged
+there (R-01), numbered at generation, so its begin takes no place in the slot order. -/
 def QueuedFor (run : MultiInstanceRun) (index : Nat) (request : BeginRequest) : Prop :=
-  request.continuation = .multiInstance run.occurrence ∧ run.instances[index]? = some (.active request.scope)
+  request.continuation = .multiInstance run.occurrence ∧ run.instances[index]? = some (.active request.scope) ∧
+    request.reserved = none
 
 /-- The order of the begins of `run` still queued (DC4, root decision 2026-11-19), which reads no run log: the
 Multi-Instance feature queues a body's begins in one micro-step, as one batch (`deferBegins` is the one queuer of deferred
@@ -201,32 +205,42 @@ structure BeginsOrdered (s : State) (run : MultiInstanceRun) : Prop where
     QueuedFor run first' first → QueuedFor run second' second → first' < second'
 
 /-- What the instances' begins still queued need for the numbering: every body's element loops; an occurrence
-continuing into a body in one of its active instances' scope occurrences is an occurrence of the body's element under the element role
-(`continued`), stated only there, since an arrival or a re-entry opens its slots in scope occurrences no occurrence lies
-in yet and so needs no fact of occurrences elsewhere; a queued instance begin targets an active slot of its body,
-while that slot's scope occurrence stands, with the body's element and no reservation (`targets`); no queued begin into
-an instance's scope occurrence begins a reservation of the body's element under the element role, and every reservation
-continues by its flows (`reserved`, `reservations`), and no reservation still to be made names a looping element, as a
-boundary's or an Event's never does under `IdsUnique` (`occurs`); each body's queued begins are in slot order
-(`ordered`), and begins are deferred only under `declarationDepthFirst` (`deferred`); and every instance that has begun
-lies in a slot below every one still queued (`above`). -/
+continuing into a body under the element role in one of its active instances' scope occurrences is an occurrence of the
+body's element (`continued`), stated only there, and only of the element role, since an instance's `asyncAfter` anchor
+continues into its body there on the job counter (R-04), since an arrival or a re-entry opens its slots in scope occurrences no occurrence lies
+in yet and so needs no fact of occurrences elsewhere; a queued fresh instance begin targets an active slot of its body,
+while that slot's scope occurrence stands, with the body's element (`targets`); a queued release (R-01) names an
+instance numbered at generation, which lies in the scope occurrence it begins in and continues as it does
+(`released`); no queued begin into an instance's scope occurrence begins a
+reservation of the body's element under the element role other than a staged instance it continues as, and every reservation continues
+by its flows or into a body (`reserved`, `reservations`), and no reservation still to be made names a looping element,
+as a boundary's or an Event's never does under `IdsUnique` (`occurs`); each body's queued begins are in slot order
+(`ordered`), and begins are deferred only under `declarationDepthFirst` (`deferred`); and every instance, begun or
+staged, lies in a slot below every unreserved one still queued (`above`), an instance read again under the element
+role. -/
 structure BeginsQueued (program : Program) (s : State) : Prop where
   looped : ∀ run ∈ s.slots.multiInstances, ∃ loop, LoopOf program run.element loop
   continued : ∀ run ∈ s.slots.multiInstances, ∀ o ∈ s.occurrences, o.continuation = .multiInstance run.occurrence →
-    Iteration.active o.scope ∈ run.instances → o.element = run.element ∧ o.role = .element
-  targets : ∀ request, Laws.State.Queued s request → ∀ body, request.continuation = .multiInstance body →
-    request.scope ∈ Laws.State.scopeIds s → ∃ run ∈ s.slots.multiInstances, run.occurrence = body ∧
-      request.element = run.element ∧ request.reserved = none ∧ Iteration.active request.scope ∈ run.instances
+    o.role = .element → Iteration.active o.scope ∈ run.instances → o.element = run.element
+  targets : ∀ request, Laws.State.Queued s request → request.reserved = none → ∀ body,
+    request.continuation = .multiInstance body → request.scope ∈ Laws.State.scopeIds s →
+    ∃ run ∈ s.slots.multiInstances, run.occurrence = body ∧ request.element = run.element ∧
+      Iteration.active request.scope ∈ run.instances
+  released : ∀ request, Laws.State.Queued s request → ∀ id, request.reserved = some id → ∀ body,
+    request.continuation = .multiInstance body → ∀ o ∈ s.occurrences, o.id = id →
+      o.scope = request.scope ∧ request.continuation = o.continuation
   reserved : ∀ request, Laws.State.Queued s request → ∀ run ∈ s.slots.multiInstances,
     Iteration.active request.scope ∈ run.instances → ∀ id, request.reserved = some id → ∀ o ∈ s.occurrences,
-      o.id = id → o.element = run.element → o.role = .element → False
-  reservations : ∀ o ∈ s.occurrences, o.begun = false → o.continuation = .flow
+      o.id = id → o.element = run.element → o.role = .element → o.begun = false →
+      Laws.State.StagedInstance o ∧ request.continuation = o.continuation
+  reservations : ∀ o ∈ s.occurrences, o.begun = false → o.continuation = .flow ∨ ∃ body, o.continuation = .multiInstance body
   occurs : ∀ element, OccurPending s element → ∀ loop, ¬ LoopOf program element loop
   ordered : ∀ run ∈ s.slots.multiInstances, BeginsOrdered s run
   deferred : program.options.branchSchedule = .orderInvariant → ∀ request, Token.begin request ∉ Laws.State.allQueuedTokens s
   above : ∀ run ∈ s.slots.multiInstances, ∀ request (index queued : Nat) scope, Laws.State.Queued s request →
     QueuedFor run queued request → run.instances[index]? = some (.active scope) →
-    (∃ o ∈ s.occurrences, o.scope = scope ∧ o.continuation = .multiInstance run.occurrence) → index < queued
+    (∃ o ∈ s.occurrences, o.scope = scope ∧ o.continuation = .multiInstance run.occurrence ∧ o.role = .element) →
+      index < queued
 
 /-- No reservation names a looping element: a reservation keeps the activation it was numbered with when it begins
 (`State.startReserved`, `State.beginOccurrence`), so one of a looping element begun after a fresh instance would journal
@@ -234,7 +248,9 @@ a lower activation after a higher one (`BeginsInOrder`). It is inductive strengt
 established because every reservation names a `Laws.IL.Reservable` element or a boundary's identifier
 (`Laws.IL.BoundaryOf`), which `IdsUnique` keeps apart from looping elements (root decision, 2026-11-14). -/
 def UnbegunUnlooped (program : Program) (s : State) : Prop :=
-  ∀ o ∈ s.occurrences, o.begun = false → o.role = .element → ∀ loop, ¬ LoopOf program o.element loop
+  ∀ o ∈ s.occurrences, o.begun = false → o.role = .element →
+    (Laws.State.StagedInstance o ∧ program.stagesInstances o.element = true) ∨
+      ∀ loop, ¬ LoopOf program o.element loop
 
 /-- Under `MultiInstanceCounters.cibLocals` each instance's scope occurrence is entered holding `loopCounter`, its
 zero-based index (CIB-INT-0018, `MultiInstanceActivityBehavior:76-78`): every active slot of `after` whose scope
@@ -249,7 +265,8 @@ def filledCount (run : MultiInstanceRun) : Nat :=
   (run.instances.filter fun
     | .completed _ => true
     | .waiting => false
-    | .active _ => false).length
+    | .active _ => false
+    | .terminated => false).length
 
 /-- The number of a body's active instances as CIB counts them: never below 1 in sequential mode
 (`SequentialMultiInstanceActivityBehavior:38-45`), the unfilled slots in parallel mode
@@ -282,11 +299,11 @@ def BeginsInOrder (facts : List StartedFact) (processInstance : InstanceName) (e
 
 /-! ## Slot shapes -/
 
-/-- A sequential body runs one instance at a time: the slots before the running one are filled, those after it wait
-(§13.3.7, Table 10.29). -/
+/-- A sequential body runs one instance at a time: the slots before the running one ended, completed or terminated, and
+those after it wait (§13.3.7, Table 10.29). -/
 def SequentialSlots (run : MultiInstanceRun) : Prop :=
-  ∃ filled current waiting, run.instances = filled ++ current ++ waiting ∧
-    (∀ slot ∈ filled, ∃ output, slot = .completed output) ∧ current.length ≤ 1 ∧
+  ∃ ended current waiting, run.instances = ended ++ current ++ waiting ∧
+    (∀ slot ∈ ended, ∃ how : Laws.State.InstanceEnd, slot = how.slot) ∧ current.length ≤ 1 ∧
     (∀ slot ∈ current, ∃ scope, slot = .active scope) ∧ ∀ slot ∈ waiting, slot = .waiting
 
 /-- A parallel body generates every instance together, so no slot waits; when each begins is the branch schedule's. -/
@@ -313,12 +330,15 @@ def FormKept : Value → Value → Prop
   | .stringList _, right =>
     match right with
     | .stringList _ => True
-    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _ => False
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .list _ | .map _
+    | .opaque _ => False
   | .list _, right =>
     match right with
     | .list _ => True
-    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .map _ => False
-  | .null _, _ | .bool _, _ | .int _ _, _ | .decimal _ _, _ | .double _, _ | .date _, _ | .string _, _ | .map _, _ => False
+    | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .string _ | .stringList _ | .map _
+    | .opaque _ => False
+  | .null _, _ | .bool _, _ | .int _ _, _ | .decimal _ _, _ | .double _, _ | .date _, _ | .string _, _ | .map _, _
+  | .opaque _, _ => False
 
 /-- Under `CollectionRead.sequentialReread` a later sequential instance holds the item at its index in the collection
 `current` read as it is generated, while the slot count stays the entry count and `run.members` the entry members

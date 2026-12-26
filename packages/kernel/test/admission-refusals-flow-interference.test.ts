@@ -69,13 +69,13 @@ const rows: Row[] = [
   {
     code: "flow.concurrentInterference",
     description: "a branch whose Error an interrupting Event Sub-Process of R catches beside a sibling's User Task",
-    // The standards profile refuses every interrupting Event Sub-Process (`profile.abnormalScopeEnd.withoutOutflow`).
+    // The standards profile refuses every interrupting Event Sub-Process (`profile.interruptedScopeEnd.terminated`).
     mutate: (program) => withOptions(withFlows(append(forkIn(branch("a", end("A", raiseError, "R")), waiting("U"))(program),
       scope("H", eventSubProcess(errorTrigger({ code: "E" }), true), {}, {}, "R"),
-      start("HS", errorTrigger({ code: "E" }), [], "H"), end("HE", "none", "H")), flow("hs", "HS", "HE")), { abnormalScopeEnd: "completesNormally" }),
+      start("HS", errorTrigger({ code: "E" }), [], "H"), end("HE", "none", "H")), flow("hs", "HS", "HE")), { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" }),
     control: (program) => withOptions(withFlows(append(forkIn(branch("a", end("A", "none", "R")), waiting("U"))(program),
       scope("H", eventSubProcess(errorTrigger({ code: "E" }), true), {}, {}, "R"),
-      start("HS", errorTrigger({ code: "E" }), [], "H"), end("HE", "none", "H")), flow("hs", "HS", "HE")), { abnormalScopeEnd: "completesNormally" }),
+      start("HS", errorTrigger({ code: "E" }), [], "H"), end("HE", "none", "H")), flow("hs", "HS", "HE")), { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" }),
   },
   {
     code: "flow.concurrentInterference",
@@ -127,7 +127,7 @@ const callBeside = (called: Json[], beside: Json[], options: { joined?: boolean;
     ])(program);
     const children = ["QS", ...called.map(idOf), ...(options.inQ ?? []).filter((element) =>
       ((Object.values(element)[0] as Json).header as Json).parent === null).map(idOf)];
-    return { ...shaped, processes: [{ definition: definitionRef("Q"), children, variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }] };
+    return { ...shaped, processes: [{ definition: definitionRef("Q"), children, variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] };
   };
 
 /** `Q`'s non-interrupting Event Sub-Process `QH` started by `trigger`, `QHS -> QHE`. */
@@ -187,7 +187,7 @@ test("flow interference across a Call: a Terminate End in one called instance re
   // never the instance `B` starts, though both begin `QS` and `QT`. The standards profile refuses a called process's
   // Terminate End (`profile.abnormalScopeEnd.withoutOutflow`).
   const twoCalls = callBeside([end("QT", terminateThrow)], [activity("B", callWork({ calledElement: text("Q") })), activity("U", userWork())]);
-  assert.equal(refusalOf(withOptions(twoCalls(base()), { abnormalScopeEnd: "completesNormally" })), null);
+  assert.equal(refusalOf(withOptions(twoCalls(base()), { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" })), null);
 });
 
 /**
@@ -222,9 +222,9 @@ const errorCalls = (calls: ReadonlyArray<readonly [string, string | null]>, besi
     }
     const shaped = model(elements, flows)(program);
     return {
-      ...(handled ? withOptions(shaped, { abnormalScopeEnd: "completesNormally" }) : shaped),
+      ...(handled ? withOptions(shaped, { branchSchedule: "orderInvariant", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" }) : shaped),
       processes: [{ definition: definitionRef("Q"), children: ["QS", "QErr", ...(handled ? ["QH"] : [])], variables: [], executable: true,
-        declarations: [], priorities: { job: null, task: null } }],
+        declarations: [], priorities: { job: null, task: null }, listeners: [] }],
     };
   };
 
@@ -254,10 +254,10 @@ const calledErrorRows: Row[] = [
 
 refusalTests("flow interference across a Call's Error", calledErrorRows);
 
-/** `S -> F (Parallel fork) -> A, B` at the process level, where `A` is `first` and `B` a User Task, each to its own End. */
+/** `S -> F (Parallel fork) -> A, B` at the process level, where `A` is `first`, an End Event, and `B` a User Task before the End Event `E`. */
 const rootFork = (first: Json) => (program: Json): Json => ({
-  ...append(replace(program, "T", gateway("T", "parallel")), first, activity("B", userWork()), end("BEnd")),
-  flows: [flow("f1", "S", "T"), flow("a", "T", "A"), flow("b", "T", "B"), flow("bb", "B", "BEnd")],
+  ...append(replace(program, "T", gateway("T", "parallel")), first, activity("B", userWork())),
+  flows: [flow("f1", "S", "T"), flow("a", "T", "A"), flow("b", "T", "B"), flow("bb", "B", "E")],
 });
 
 test("flow interference: a process-level Terminate End beside a sibling's User Task is refused", () => {
@@ -319,7 +319,7 @@ const calling = (program: Json, ...path: Json[]): Json => {
   return {
     ...append(program, start("QS"), ...path, end("QE")),
     flows: [...(program.flows as Json[]), ...ids.slice(1).map((next, index) => flow(`q${String(index)}`, ids[index] as string, next))],
-    processes: [{ definition: definitionRef("Q"), children: ids, variables: [], executable: true, declarations: [], priorities: { job: null, task: null } }],
+    processes: [{ definition: definitionRef("Q"), children: ids, variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }],
   };
 };
 

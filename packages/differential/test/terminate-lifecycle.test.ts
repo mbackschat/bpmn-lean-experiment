@@ -16,7 +16,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 
-import { decodeProgram, hooks, step, stimulusFromJson } from "@bpmn-lean/kernel";
+import { decodeProgram, step, stimulusFromJson } from "../../kernel/test/lean-paired.ts";
 import type { State } from "@bpmn-lean/kernel";
 
 import { readCaseKernelProgram } from "./kernel-program.ts";
@@ -58,7 +58,7 @@ async function terminations(name: string, ends: readonly string[]): Promise<Term
   for (const json of scenario.stimuli) {
     const stimulus = stimulusFromJson(json);
     assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
-    const outcome = step(hooks, decoded.value, state, stimulus.value[1]);
+    const outcome = step(decoded.value, state, stimulus.value[1]);
     if (!outcome.ok) {
       assert.equal(outcome.failure.tag, "rejected", JSON.stringify(outcome.failure));
       continue;

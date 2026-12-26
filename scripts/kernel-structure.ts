@@ -8,8 +8,9 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { emptyInputFinding, TokenKind, tokenizeLean, tokenizeTypeScript } from "./kernel-guard-scan.ts";
+import { emptyInputFinding, normalizeSegment, pairKeyOf, TokenKind, tokenizeLean, tokenizeTypeScript } from "./kernel-guard-scan.ts";
 import { analyzeLeanSource } from "./lean-source-analysis.ts";
+import { landedStages, planStages } from "./shape-ledger.ts";
 import { sizeFindings } from "./source-measure.ts";
 import { typeScriptModuleSpecifiersFromSource } from "./platform-product-boundary.ts";
 
@@ -130,6 +131,36 @@ export function typeScriptModules(root = projectRoot): Module[] {
         : specifier);
     return { name: relative, layer, family, file: path.relative(root, file), imports };
   });
+}
+
+/**
+ * Guard 4's acyclic clause for the TypeScript kernel, whose layer table admits imports within a layer and a family: each
+ * import cycle among `modules`, type-only imports included, since a Lean module can name no type of a module importing
+ * it, as its sorted member names. Lean's compiler refuses a cycle itself.
+ */
+export function importCycleFindings(modules: readonly Module[]): string[] {
+  const edges = new Map(modules.map((module) => [module.name, module.imports]));
+  const order = new Map<string, number>();
+  const low = new Map<string, number>();
+  const open: string[] = [];
+  const findings: string[] = [];
+  const visit = (name: string): void => {
+    order.set(name, order.size);
+    low.set(name, order.get(name) ?? 0);
+    open.push(name);
+    for (const next of edges.get(name) ?? []) {
+      if (!edges.has(next)) continue;
+      if (!order.has(next)) visit(next);
+      if (open.includes(next)) low.set(name, Math.min(low.get(name) ?? 0, low.get(next) ?? 0));
+    }
+    if (low.get(name) !== order.get(name)) return;
+    const members = open.splice(open.indexOf(name));
+    if (members.length > 1 || (edges.get(name) ?? []).includes(name)) {
+      findings.push(`import cycle: ${members.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0)).join(" -> ")}`);
+    }
+  };
+  for (const name of edges.keys()) if (!order.has(name)) visit(name);
+  return findings.sort();
 }
 
 /** Guard 4: every import follows the layer table, features, admissions and dispatch modules import no other family
@@ -287,8 +318,21 @@ function exposeFindings(relative: string, source: string): string[] {
     });
 }
 
+/** Guard 5's private clause: no declaration of an executable module is `private`, so its `Laws` module, which opens the
+ * body, can state a law about every helper (no private-equation helpers). The codec (`Kernel/IL/Codec`), which has no
+ * `Laws` module, keeps its private decoders; the modifier counts on any declaration and nowhere in a comment or literal. */
+function privateFindings(relative: string, source: string): string[] {
+  const file = relative.split(path.sep).join("/");
+  if (!/^Kernel(?:\/.*)?\.lean$/u.test(file) || /^Kernel\/(?:Laws|Proofs|IL\/Codec)(?:\/|\.lean$)/u.test(file)) return [];
+  const code = analyzeLeanSource(source).code;
+  return [...code.matchAll(/\bprivate\s+(?:(?:noncomputable|partial|protected|unsafe|nonrec)\s+)*(\w+)\s*([^\s(:]*)/gu)].map((match) => {
+    const line = code.slice(0, match.index).split("\n").length;
+    return `${file}:${line}: private ${match[1] ?? ""} in an executable module (${match[2] ?? ""})`;
+  });
+}
+
 /** Guards 5, 9 and 10: a file above the source-size ceiling, `Step` above 600, `import all` outside a module's own `Laws`
- * module, `@[expose]` in an executable module, `export *`. */
+ * module, `@[expose]` or a `private` declaration in an executable module, `export *`. */
 export function shapeFindings(root = projectRoot): string[] {
   const scanned = [
     path.join(root, "Kernel.lean"),
@@ -310,7 +354,8 @@ export function shapeFindings(root = projectRoot): string[] {
     }
     findings.push(...importAllFindings(relative, source, openers));
     findings.push(...exposeFindings(relative, source));
-    if (/^export \* from/mu.test(source) && relative.startsWith(path.join("packages", "kernel"))) {
+    findings.push(...privateFindings(relative, source));
+    if (/^export \*/mu.test(source) && relative.startsWith(path.join("packages", "kernel"))) {
       findings.push(`${relative}: export *`);
     }
     return findings;
@@ -322,8 +367,17 @@ function pairKey(segments: readonly string[]): string {
   return segments.map((segment) => segment.replace(/[-_]/gu, "").toLowerCase()).join("/");
 }
 
+/**
+ * The one TypeScript module guard 8 admits without a Lean pair: the State codec, which only the host reads and Lean never
+ * serializes (owner decision 2026-12-12). Its oracle replaces the pair: `packages/differential/test/state-codec.test.ts`
+ * round-trips every committed state of the single-instance corpus scenarios and checks at the type level that the wire
+ * covers every State field. The path is the whole exemption, so a sibling module still needs its Lean pair.
+ */
+export const stateCodecModule = "state/codec";
+
 /** Guard 8: every Lean executable module has a TypeScript file of the same normalized path, and the reverse. The
- * generated Lean root and the TypeScript export index have no pair; `Laws` and `Proofs` are not executable. */
+ * generated Lean root and the TypeScript export index have no pair, nor has `stateCodecModule`; `Laws` and `Proofs` are
+ * not executable. */
 export function pairingFindings(root = projectRoot): string[] {
   const lean = new Set(files(path.join(root, "Kernel"), ".lean")
     .map((file) => path.relative(path.join(root, "Kernel"), file).slice(0, -".lean".length).split(path.sep))
@@ -332,11 +386,33 @@ export function pairingFindings(root = projectRoot): string[] {
   const typeScript = new Set(files(path.join(root, "packages", "kernel", "src"), ".ts")
     .map((file) => path.relative(path.join(root, "packages", "kernel", "src"), file).slice(0, -".ts".length).split(path.sep))
     .filter((segments) => !(segments.length === 1 && segments[0] === "index"))
-    .map(pairKey));
+    .map(pairKey)
+    .filter((key) => key !== stateCodecModule));
   return [
     ...[...lean].filter((key) => !typeScript.has(key)).map((key) => `Lean module without a TypeScript pair: ${key}`),
     ...[...typeScript].filter((key) => !lean.has(key)).map((key) => `TypeScript module without a Lean pair: ${key}`),
   ].sort();
+}
+
+/**
+ * Guard 8's same-commit half: a commit that changes one half of a paired executable module changes the other in the
+ * same commit, or its message names the half that needs no change, one line per module:
+ * `guard-exception(8): <module>: <reason>`, the module spelled as its TypeScript path under `packages/kernel/src` without
+ * the extension. Whether an edit changes behaviour is not decidable from text, so every edit of one half counts, a
+ * comment's included; the State codec has no other half.
+ */
+export function pairedChangeFindings(commits: ReadonlyArray<Readonly<{ sha: string; subject: string; message: string; files: readonly string[] }>>): string[] {
+  return commits.flatMap((commit) => {
+    const keys = (extension: string): Set<string> => new Set(commit.files.filter((file) => file.endsWith(extension))
+      .map(pairKeyOf).filter((key): key is string => key !== null && key !== stateCodecModule));
+    const [lean, typeScript] = [keys(".lean"), keys(".ts")];
+    const marked = new Set([...commit.message.matchAll(/^guard-exception\(8\): ([\w/.-]+): .{10,}$/gmu)]
+      .map((mark) => (mark[1] ?? "").split("/").map(normalizeSegment).join("/")));
+    const alone = [...[...lean].filter((key) => !typeScript.has(key)).map((key) => `${key} changes in Lean alone`),
+      ...[...typeScript].filter((key) => !lean.has(key)).map((key) => `${key} changes in TypeScript alone`)];
+    return alone.filter((line) => !marked.has(line.split(" ")[0] ?? ""))
+      .map((line) => `G8 ${commit.sha.slice(0, 8)} ${commit.subject}: ${line}, with no guard-exception(8) line naming it`);
+  });
 }
 
 /** Guard 5: every feature module `Kernel/Feature/<F>.lean` has its declarative `Kernel/Laws/<F>.lean`, written with the
@@ -419,23 +495,63 @@ function profileCatalog(root: string): Readonly<{ identifiers: ReadonlySet<strin
 }
 
 /**
- * Guard 7: no profile identifier literal in the kernel; profiles are data the catalog owns. A string literal in code
- * (the tokenizers drop comments, so prose naming a profile is not one) that equals an identifier the catalog declares fails.
- * A catalog that yields no identifier fails too (guard 23), so the guard cannot pass by matching nothing.
+ * The code guard 7 reads beyond the kernel: every other package's `src`, the differential package's tests, any `testkit`
+ * directory of a package, the CIB runner's production Java, whose strings and comments the TypeScript tokenizer reads
+ * alike, and every `src` tree of the platform.
+ */
+function profileLiteralSources(root: string): string[] {
+  const within = (directory: string, extension: string): string[] => (existsSync(directory) ? files(directory, extension) : []);
+  const packages = path.join(root, "packages");
+  const names = existsSync(packages) ? readdirSync(packages).filter((name) => name !== "kernel").sort() : [];
+  const typeScript = (directory: string): string[] =>
+    [...within(directory, ".ts"), ...within(directory, ".tsx")].filter((file) => !file.endsWith(".d.ts"));
+  const runners = path.join(root, "runners");
+  return [
+    ...names.flatMap((name) => [...typeScript(path.join(packages, name, "src")), ...typeScript(path.join(packages, name, "testkit"))]),
+    ...typeScript(path.join(packages, "differential", "test")),
+    ...(existsSync(runners) ? readdirSync(runners).sort().flatMap((name) => within(path.join(runners, name, "src", "main", "java"), ".java")) : []),
+    ...typeScript(path.join(root, "platform")).filter((file) => path.relative(root, file).split(path.sep).includes("src")),
+  ];
+}
+
+/**
+ * Guard 7: no profile identifier literal outside the catalog; profiles are data the catalog owns. A string literal in code
+ * (the tokenizers drop comments, so prose naming a profile is not one) that equals an identifier the catalog declares
+ * fails, in the kernel and in the code `profileLiteralSources` lists. A catalog that yields no identifier fails too
+ * (guard 23), so the guard cannot pass by matching nothing.
+ *
+ * Outside the two kernels a literal may stand under a `guard-exception(7): PLAN <row>: <reason>` comment on its line or
+ * the line above, `<row>` a stage of PLAN's stage table that has not landed: the stage that removes it. A mark citing no
+ * row, a row PLAN does not carry or a landed one excuses nothing.
  */
 export function profileLiteralFindings(root = projectRoot): string[] {
   const { identifiers, problems } = profileCatalog(root);
   const catalogFindings = identifiers.size === 0
     ? [emptyInputFinding(7, "profile identifier in profiles/*/profile.json"), ...problems]
     : problems;
+  const plan = existsSync(path.join(root, "docs", "PLAN.md")) ? readFileSync(path.join(root, "docs", "PLAN.md"), "utf8") : "";
+  const stages = planStages(plan);
+  const landed = landedStages(plan);
   const within = (directory: string, extension: string): string[] => (existsSync(directory) ? files(directory, extension) : []);
-  const scanned: ReadonlyArray<readonly [string, typeof tokenizeLean]> = [
-    ...within(path.join(root, "Kernel"), ".lean").map((file) => [file, tokenizeLean] as const),
-    ...within(path.join(root, "packages", "kernel", "src"), ".ts").map((file) => [file, tokenizeTypeScript] as const),
+  const scanned: ReadonlyArray<readonly [string, typeof tokenizeLean, boolean]> = [
+    ...within(path.join(root, "Kernel"), ".lean").map((file) => [file, tokenizeLean, false] as const),
+    ...within(path.join(root, "packages", "kernel", "src"), ".ts").map((file) => [file, tokenizeTypeScript, false] as const),
+    ...profileLiteralSources(root).map((file) => [file, tokenizeTypeScript, true] as const),
   ];
-  const literalFindings = scanned.flatMap(([file, tokenize]) =>
-    tokenize(readFileSync(file, "utf8")).tokens
-      .filter((token) => token.kind === TokenKind.String && identifiers.has(token.text))
-      .map((token) => `${path.relative(root, file).split(path.sep).join("/")}:${token.line}: profile identifier ${token.text}`));
+  const literalFindings = scanned.flatMap(([file, tokenize, markable]) => {
+    const { tokens, comments } = tokenize(readFileSync(file, "utf8"));
+    return tokens.filter((token) => token.kind === TokenKind.String && identifiers.has(token.text)).flatMap((token) => {
+      const at = `${path.relative(root, file).split(path.sep).join("/")}:${token.line}: profile identifier ${token.text}`;
+      const mark = [token.line, token.line - 1].map((line) => /guard-exception\(7\):\s*(.*)$/u.exec(comments.get(line) ?? "")?.[1])
+        .find((found) => found !== undefined);
+      if (mark === undefined) return [at];
+      if (!markable) return [`${at}, and the kernel takes no guard-exception(7) mark`];
+      const [, row = "", reason = ""] = /^PLAN\s+(\S+):\s*(.*?)\s*(?:\*\/)?$/u.exec(mark.trim()) ?? [];
+      if (row === "" || reason.length < 10) return [`${at}, and its guard-exception(7) mark is not "PLAN <row>: <reason>"`];
+      if (!stages.has(row)) return [`${at}, and its guard-exception(7) mark cites PLAN row ${row}, which PLAN's stage table does not carry`];
+      if (landed.has(row)) return [`${at}, and its guard-exception(7) mark cites PLAN row ${row}, which has landed`];
+      return [];
+    });
+  });
   return [...catalogFindings, ...literalFindings];
 }

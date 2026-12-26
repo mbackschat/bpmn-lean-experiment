@@ -56,7 +56,7 @@ def LeaveOffered (inv : State → Prop) (program : Program) (state : State) (id 
       ∃ waiting ∈ held.slots.parked, waiting.occurrence = id ∧ Offered program held waiting.occurrence.scope flow)
 
 /-- The gateway `header` an arrival of `occurrence` in `state` runs: its element's, or the one a join wait of it was
-parked for (`Step.reoffer?`). -/
+parked for (`Step.offerParked`). -/
 def GatewayOf (program : Program) (state : State) (occurrence : Occurrence) (header : Header)
     (payload : GatewayPayload) : Prop :=
   ∃ element, element.gateway? = some (header, payload) ∧ (program.element? occurrence.element = some element ∨
@@ -78,7 +78,7 @@ def LeavesFrom (inv : State → Prop) (program : Program) (state : State) (occur
         kept.scope = occurrence.scope) ∧
       ∀ selected, leave = .flows selected → ∀ flow ∈ selected, Lists program occurrence.element flow ∨
         ∃ named writes rule, flow ∈ named ∧ Signal.complete occurrence.id (.flows named) writes rule ∈ Laws.State.allSignals held) ∨
-      ∃ named writes rule, Signal.occur occurrence.element occurrence.scope named writes rule ∈ Laws.State.allSignals held ∧
+      ∃ named writes rule offers, Signal.occur occurrence.element occurrence.scope named writes rule offers ∈ Laws.State.allSignals held ∧
         ∀ selected, leave = .flows selected → ∀ flow ∈ selected, Lists program occurrence.element flow ∨
           ∃ flows, named = .flows flows ∧ flow ∈ flows)
 
@@ -128,16 +128,13 @@ def AnchoredBy (program : Program) (state : State) (anchor : ElementId) (scope :
 
 /-- Where work queued for `element` in the scope occurrence `scope` of `state` comes from: one reference (`Linked`) from
 an anchor that `state` places there (`AnchoredBy`), or that a state `held` that kept `inv`, issued no more than `state`
-and whose scope occurrences and instance entries include `state`'s, placed there, queued an arming for there, or queued
-a raise from there. A held state issued no more, so what it bounds `state` bounds, and a scope occurrence `state` enters
+and whose scope occurrences and instance entries include `state`'s, placed there or queued a raise from there. A held state issued no more, so what it bounds `state` bounds, and a scope occurrence `state` enters
 later is none it named (`Proofs.Former.unissued_enter_rejected`). -/
 def Anchored (inv : State → Prop) (program : Program) (state : State) (element : ElementId)
     (scope : ScopeOccurrenceId) : Prop :=
   ∃ anchor, Linked program anchor element ∧ (AnchoredBy program state anchor scope ∨
     ∃ held, inv held ∧ Laws.State.ScopeGrows held state ∧ (∀ entry ∈ state.scopes, entry ∈ held.scopes) ∧
       (Laws.State.Keyed.Sub state.slots.instances held.slots.instances) ∧ (AnchoredBy program held anchor scope ∨
-        (∃ host, Signal.arm host anchor scope ∈ Laws.State.allSignals held) ∨
-        (∃ occurrence, Signal.armGateway occurrence anchor scope ∈ Laws.State.allSignals held) ∨
         ∃ raised origin, Signal.raise raised origin ∈ Laws.State.allSignals held ∧ origin.element = anchor ∧ origin.scope = scope))
 
 /-- An anchor read under `inv` is one read under anything `inv` implies. -/
@@ -153,12 +150,11 @@ theorem Anchored.occurrence {inv : State → Prop} {program : Program} {state : 
   ⟨occurrence.element, .inl rfl, .inl (.inl ⟨occurrence, member, rfl, rfl⟩)⟩
 
 /-- Work linked to an anchor that a state `held` that kept `inv`, issued no more and with `state`'s scope occurrences
-and instance entries, places or queued an arming for, is anchored in `state`. -/
+and instance entries, places or queued a raise from, is anchored in `state`. -/
 theorem Anchored.held {inv : State → Prop} {program : Program} {held state : State} {anchor element : ElementId}
     {scope : ScopeOccurrenceId} (holds : inv held) (issued : Laws.State.ScopeGrows held state) (scopes : ∀ entry ∈ state.scopes, entry ∈ held.scopes)
     (instances : Laws.State.Keyed.Sub state.slots.instances held.slots.instances) (linked : Linked program anchor element)
-    (source : AnchoredBy program held anchor scope ∨ (∃ host, Signal.arm host anchor scope ∈ Laws.State.allSignals held) ∨
-      (∃ occurrence, Signal.armGateway occurrence anchor scope ∈ Laws.State.allSignals held) ∨
+    (source : AnchoredBy program held anchor scope ∨
       ∃ raised origin, Signal.raise raised origin ∈ Laws.State.allSignals held ∧ origin.element = anchor ∧ origin.scope = scope) :
     Anchored inv program state element scope :=
   ⟨anchor, linked, .inr ⟨held, holds, issued, scopes, instances, source⟩⟩
@@ -229,8 +225,9 @@ theorem LeavesFrom.flows {inv : State → Prop} {program : Program} {state : Sta
   · intro _ same flow member
     cases same
     exact named selected rfl flow (among flow member)
-  · obtain ⟨writes, rule, queued, named⟩ := rest
-    exact ⟨signalled, writes, rule, queued, fun _ same flow member => by
+  · obtain ⟨writes, rule, offers, rest⟩ := rest
+    obtain ⟨queued, named⟩ := rest
+    exact ⟨signalled, writes, rule, offers, queued, fun _ same flow member => by
       cases same
       exact named selected rfl flow (among flow member)⟩
 
@@ -247,8 +244,9 @@ theorem LeavesFrom.listed {inv : State → Prop} {program : Program} {state : St
     exact listed flow member
   refine ⟨held, holds, instances, scopes, source.imp (fun ⟨occurs, _⟩ => ⟨occurs, ?_⟩) fun ⟨signalled, rest⟩ => ?_⟩
   · exact fun selected same flow member => .inl (each selected same flow member)
-  · obtain ⟨writes, rule, queued, _⟩ := rest
-    exact ⟨signalled, writes, rule, queued, fun selected same flow member => .inl (each selected same flow member)⟩
+  · obtain ⟨writes, rule, offers, rest⟩ := rest
+    obtain ⟨queued, _⟩ := rest
+    exact ⟨signalled, writes, rule, offers, queued, fun selected same flow member => .inl (each selected same flow member)⟩
 
 /-- A source covers a later state whose instance entries and scope occurrences are among the state's, and an
 occurrence with the same number, element and scope occurrence. -/

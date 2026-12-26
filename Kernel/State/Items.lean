@@ -58,10 +58,74 @@ instance : Std.LawfulEqOrd ItemKey where
     refine ⟨Std.LawfulEqOrd.eq_of_compare h.1, ?_, Std.LawfulEqOrd.eq_of_compare rest.2⟩
     cases role <;> cases role' <;> simp_all [ItemRole.index]
 
+/-- Why an open item stands where it does, chosen by the one opener that makes it (hub classes H5 and H19): every
+reading of an item's attachment, passivity or reservation counter is a reading of its site, so a new reason to open an
+item is a new case each reader must decide, never a flag a reader takes for another reason. A guarded type: its owners
+match it, and every other module reads it through `host?`, `passive` and `role`. -/
+inductive ItemSite where
+  /-- What a begun occurrence waits on (`State.openItem`). -/
+  | wait
+  /-- A boundary's subscription on its host occurrence (`Feature.Subscriptions.openHost`). -/
+  | boundary (host : OccurrenceId)
+  /-- An Event-Based Gateway arm's subscription on the gateway's occurrence (`Feature.Subscriptions.gatewayArms`). -/
+  | arm (gateway : OccurrenceId)
+  /-- An Event Sub-Process start's subscription in the scope occurrence it may interrupt (`Feature.Subscriptions.openStarts`):
+  it keeps no scope occurrence alive and is removed when its scope completes. -/
+  | start
+  /-- An asynchronous continuation's job, on its element's job counter (`Feature.Flow.openJob`). -/
+  | job
+  /-- A Multi-Instance instance's job (R-01), on the instance's own reservation on its element's counter
+  (`State.openInstanceJob`): its run begins that reservation. -/
+  | staged
+  /-- The Timer of the timeout listener `listener` on the User Task occurrence `task` (R-N4), on the task's job counter
+  (`Feature.Work.openTimers`): CIB's job of the task's activity, which leaves the task waiting when it runs
+  (`TimerTaskListenerJobHandler.java:38-54`) and goes with it. -/
+  | timeout (task : OccurrenceId) (listener : String)
+  /-- A Signal delivery job (R-35) on the catch's job counter, hanging on `host`, the catch's begun occurrence or its
+  Event-Based Gateway's, and going with it (`Feature.Subscriptions.scheduleDelivery`). -/
+  | delivery (host : OccurrenceId)
+
+/-- What a site says of its item, read in one place. -/
+structure SiteView where
+  /-- The occurrence an item hangs on and goes with: a boundary's host, an arm's gateway, a timeout's task. -/
+  host : Option OccurrenceId := none
+  /-- Whether the item keeps no scope occurrence alive: an Event Sub-Process start's alone. -/
+  passive : Bool := false
+  /-- The counter a subscription's reservation numbers on (`State.openSubscription`): a job's or a timeout's on its
+  element's job counter, any other on the element's own. -/
+  role : ActivationRole := .element
+  /-- The timeout listener the item's Timer is of. -/
+  listener : Option String := none
+  /-- Whether a failed run of the item's job reads its element's retry cycle (`Hooks.retryCycleOf`): a timeout's Timer and
+  a Signal delivery job read none, CIB's job handlers of both being outside `DefaultJobRetryCmd.SUPPORTED_TYPES`. -/
+  retryCycle : Bool := true
+
+def ItemSite.siteView : ItemSite → SiteView
+  | .boundary host => { host := some host }
+  | .arm gateway => { host := some gateway }
+  | .start => { passive := true }
+  | .job => { role := .job }
+  | .timeout task listener => { host := some task, role := .job, listener := some listener, retryCycle := false }
+  | .delivery host => { host := some host, role := .job, retryCycle := false }
+  | .wait | .staged => {}
+
+def ItemSite.host? (site : ItemSite) : Option OccurrenceId := site.siteView.host
+def ItemSite.passive (site : ItemSite) : Bool := site.siteView.passive
+def ItemSite.role (site : ItemSite) : ActivationRole := site.siteView.role
+
+/-- The site with its host renamed by `f` (`State.Rename`). -/
+def ItemSite.mapHost (f : OccurrenceId → OccurrenceId) : ItemSite → ItemSite
+  | .boundary host => .boundary (f host)
+  | .arm gateway => .arm (f gateway)
+  | .wait => .wait
+  | .start => .start
+  | .job => .job
+  | .staged => .staged
+  | .timeout task listener => .timeout (f task) listener
+  | .delivery host => .delivery (f host)
+
 /-- One open interaction. `id.occurrence` is the occurrence it waits for, or a subscription's reservation; the public
-identity is the occurrence's activation of `element`. `attachedTo` is the occurrence the subscription hangs on (the
-boundary's host, the Event-Based Gateway of an arm). A `passive` item, such as an Event Sub-Process start
-subscription, keeps no scope occurrence alive and is removed when its scope completes. -/
+identity is the occurrence's activation of `element`. `site` says why it stands there (`ItemSite`). -/
 structure OpenItem where
   id : ItemKey
   /-- The order position the item took when it opened (`State.issuePosition`, DC13): pending under the unit that opened it
@@ -71,8 +135,17 @@ structure OpenItem where
   kind : OpenKind
   element : ElementId
   scope : ScopeOccurrenceId
-  attachedTo : Option OccurrenceId := none
-  passive : Bool := false
+  site : ItemSite := .wait
+
+/-- The occurrence the item hangs on (`ItemSite.host?`): the boundary's host, the Event-Based Gateway of an arm. -/
+def OpenItem.attachedTo (item : OpenItem) : Option OccurrenceId := item.site.host?
+
+/-- Whether the item keeps no scope occurrence alive (`ItemSite.passive`), an Event Sub-Process start's. -/
+def OpenItem.passive (item : OpenItem) : Bool := item.site.passive
+
+/-- The flow an open item's token is committed to, read off its kind: an `after` job's (`JobPhaseView.flow`); none
+for any other item. -/
+def OpenItem.committedFlow (item : OpenItem) : Option FlowId := item.kind.view.job.bind (·.phase.view.flow)
 
 /-- The open items, keyed by their structural key; a value's `id` is its key (`State.openItem`,
 `State.openSubscription`). -/

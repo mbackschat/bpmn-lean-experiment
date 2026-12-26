@@ -3,7 +3,7 @@
  * discovery by convention (guard 14), the kernel's option and derivation limits (guard 15) and justified rules (guard 24) of
  * docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation, plus the size reports of guard 10.
  */
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -25,6 +25,29 @@ import {
 const kernelPrefix = "packages/kernel/src/";
 
 const reductionTactics = new Set(["decide", "native_decide", "cbv"]);
+
+/** The commands that evaluate a finite example inside a module, which runs in the runner instead. */
+const exampleCommands = new Set(["eval", "guard", "reduce", "guard_msgs"]);
+
+/**
+ * One past the last argument of the `mk` application at `at`: each following word or bracketed group, up to any other
+ * token or a line that starts at column 0, where the next command begins.
+ */
+const sourceLines = new WeakMap<Source, readonly string[]>();
+
+function applicationEnd(source: Source, at: number): number {
+  const { tokens } = source;
+  const lines = sourceLines.get(source) ?? source.text.split("\n");
+  sourceLines.set(source, lines);
+  let k = at + 1;
+  for (;;) {
+    const token = tokens[k];
+    if (token === undefined || /^\S/u.test(lines[token.line - 1] ?? "") && token.line !== tokens[at]?.line) return k;
+    if (token.kind === TokenKind.Punct && (token.text === "(" || token.text === "⟨" || token.text === "[" || token.text === "{")) k = closeOf(tokens, k);
+    else if (token.kind === TokenKind.Word && token.text !== "with" && token.text !== "at") k += 1;
+    else return k;
+  }
+}
 /** Keywords that let a definition escape Lean's termination and kernel checks; only the IL codecs may use `partial`. */
 const totalityEscapes = new Set(["partial", "unsafe", "implemented_by"]);
 const engineWord = /^(?:Kernel\.)?(?:Step|Run|Registry|AdmissionRegistry)\./u;
@@ -133,6 +156,16 @@ export function proofPlacementFindings(tree: KernelTree): string[] {
         const lastLine = tokens[close - 1]?.line ?? token.line;
         if (lastLine - token.line + 1 > 50) report(token.line, `literal spans ${lastLine - token.line + 1} lines, above 50; finite examples run in the runner`);
       }
+      // An anonymous-constructor or `mk` literal is one too, unless a tactic block makes it a proof term.
+      const constructed = token.text === "⟨" ? closeOf(tokens, i) : token.kind === TokenKind.Word && (token.text === "mk" || token.text.endsWith(".mk")) ? applicationEnd(source, i) : null;
+      if (constructed !== null) {
+        const lastLine = tokens[constructed - 1]?.line ?? token.line;
+        const proof = tokens.slice(i, constructed).some((inner) => inner.kind === TokenKind.Word && inner.text === "by");
+        if (lastLine - token.line + 1 > 50 && !proof) report(token.line, `literal spans ${lastLine - token.line + 1} lines, above 50; finite examples run in the runner`);
+      }
+      if (token.text === "#" && tokens[i + 1]?.line === token.line && exampleCommands.has(tokens[i + 1]?.text ?? "")) {
+        report(token.line, `#${tokens[i + 1]?.text} in a kernel module; finite examples run in the runner`);
+      }
     }
   }
   return findings;
@@ -153,21 +186,96 @@ function binders(tokens: readonly Token[], open: number): number {
   return count;
 }
 
-/** Guard 9: no anonymous-constructor pattern above four binders; no IL constructor beyond a header and a payload. */
+/**
+ * The binders of an explicit `mk` pattern whose constructor token is at `at`: each word or bracketed group up to the
+ * `=>` of a match or `cases` arm or the `:=` of a `let` or `obtain` pattern, or up to the `)` closing a parenthesized
+ * pattern; `null` where no such end follows, as for a constructor declared `| mk (field : T)`.
+ */
+function mkBinders(tokens: readonly Token[], at: number, parenthesized: boolean): number | null {
+  let count = 0;
+  for (let k = at + 1; k < tokens.length; k += 1) {
+    const token = tokens[k];
+    if (token === undefined) return null;
+    if (token.text === "=>" || token.text === ":=") return count;
+    if (token.text === ")") return parenthesized ? count : null;
+    if (token.kind === TokenKind.Word) count += 1;
+    else if (token.text === "(" || token.text === "⟨" || token.text === "[" || token.text === "{") {
+      count += 1;
+      k = closeOf(tokens, k) - 1;
+    } else return null;
+  }
+  return null;
+}
+
+/** The members of the TypeScript object type opened at `open`, by name, split at a top-level `;` or `,`. */
+function objectMembers(tokens: readonly Token[], open: number): string[] {
+  const close = closeOf(tokens, open) - 1;
+  const members: string[] = [];
+  let expectMember = true;
+  let angles = 0;
+  for (let k = open + 1; k < close; k += 1) {
+    const token = tokens[k];
+    if (token === undefined) break;
+    if (token.kind === TokenKind.Punct && (token.text === "(" || token.text === "[" || token.text === "{")) {
+      k = closeOf(tokens, k) - 1;
+      continue;
+    }
+    if (token.text === "<") angles += 1;
+    if (token.text === ">") angles -= 1;
+    if (angles === 0 && (token.text === ";" || token.text === ",")) expectMember = true;
+    else if (expectMember && token.kind === TokenKind.Word && token.text !== "readonly") {
+      members.push(token.text);
+      expectMember = false;
+    }
+  }
+  return members;
+}
+
+/**
+ * Guard 9: no anonymous-constructor or explicit `mk` pattern above four binders; no IL constructor beyond a header and
+ * a payload, a Lean constructor by its arguments and a TypeScript variant (`{ tag; … }`) by its members beside the tag.
+ */
 export function shapeLimitFindings(tree: KernelTree): string[] {
   if (tree.lean.length === 0) return [emptyInputFinding(9, "Lean kernel modules")];
   const findings: string[] = [];
   for (const source of tree.lean) {
     const { tokens } = source;
     for (let i = 0; i < tokens.length; i += 1) {
-      if (tokens[i]?.text !== "⟨") continue;
+      const text = tokens[i]?.text ?? "";
       const previous = tokens[i - 1]?.text ?? "";
-      if (!patternPrefixes.has(previous)) continue;
-      const count = binders(tokens, i);
       const line = tokens[i]?.line ?? 0;
-      if (count > 4 && !isJustified(source, line, 9)) findings.push(finding(9, source, line, `anonymous-constructor pattern with ${count} binders, above 4`));
+      if (text === "⟨") {
+        if (!patternPrefixes.has(previous)) continue;
+        const count = binders(tokens, i);
+        if (count > 4 && !isJustified(source, line, 9)) findings.push(finding(9, source, line, `anonymous-constructor pattern with ${count} binders, above 4`));
+        continue;
+      }
+      if (!(text === "mk" || text.endsWith(".mk")) || tokens[i]?.kind !== TokenKind.Word) continue;
+      const parenthesized = previous === "(" && patternPrefixes.has(tokens[i - 2]?.text ?? "");
+      if (!patternPrefixes.has(previous) && !parenthesized) continue;
+      const count = mkBinders(tokens, i, parenthesized);
+      if (count !== null && count > 4 && !isJustified(source, line, 9)) findings.push(finding(9, source, line, `explicit ${text} pattern with ${count} binders, above 4`));
     }
   }
+  const typeScriptIl = tree.typeScript.filter((source) => source.file === "packages/kernel/src/il/types.ts" || source.file.startsWith("packages/kernel/src/il/types/"));
+  let variants = 0;
+  for (const source of typeScriptIl) {
+    const { tokens } = source;
+    for (let i = 0; i < tokens.length; i += 1) {
+      if (tokens[i]?.text !== "{") continue;
+      const first = tokens[i + 1]?.text === "readonly" ? i + 2 : i + 1;
+      if (tokens[first]?.text !== "tag" || tokens[first + 1]?.text !== ":") continue;
+      variants += 1;
+      const others = objectMembers(tokens, i).filter((member) => member !== "tag");
+      const line = tokens[i]?.line ?? 0;
+      if (others.length > 2 && !isJustified(source, line, 9)) {
+        let tag = "";
+        for (let k = first + 2; tokens[k] !== undefined && tokens[k]?.text !== ";" && tokens[k]?.text !== ","; k += 1) tag += tokens[k]?.text ?? "";
+        findings.push(finding(9, source, line, `variant ${tag} has ${others.length} fields beside its tag (${others.join(", ")}), more than a header and a payload`));
+      }
+    }
+  }
+  if (variants === 0) findings.push(emptyInputFinding(9, "tagged variants in packages/kernel/src/il/types.ts"));
   const ilFiles = tree.lean.filter((source) => source.file === "Kernel/IL/Types.lean" || source.file.startsWith("Kernel/IL/Types/"));
   if (!ilFiles.some((source) => source.file === "Kernel/IL/Types.lean")) return [...findings, emptyInputFinding(9, "Kernel/IL/Types.lean")];
   const shapes = ilFiles.map((il) => [il, leanInductives(il)] as const);
@@ -440,7 +548,62 @@ function declarationDerives(tokens: readonly Token[], declaration: LeanDeclarati
   return tokens.slice(declaration.tokenStart, declaration.tokenEnd).find((token) => token.text === "deriving") ?? null;
 }
 
-/** Guard 15: no elaboration budget option in the kernel, and no derived instance on `State` or `Program` without a consumer. */
+/** The heartbeat option, also in its guillemet spelling, which no `guard-exception(15)` mark excuses. */
+const heartbeatOption = /^«?maxHeartbeats»?$/u;
+
+/**
+ * Guard 15's cap on one declaration's elaboration, in thousands of heartbeats, which `lakefile.toml` sets for every
+ * Lake-built module. Heartbeats count small allocations, so the cap fails the same declaration on any runner and load.
+ * Lowering it edits this value and the lakefile in one commit; raising it is an owner decision. Census 2026-12-12 at
+ * `77fd62c63`, two runs agreeing within 0.3: the largest single-window declaration was `instanceCompleted_spec` at
+ * 29,697, and the two `Laws.Admission.Work` proofs that `e94396258` repaired read 93,062 and 101,582 before it.
+ */
+export const kernelHeartbeatCap = 50_000;
+
+/** `text` without its TOML comments; a `#` inside a quoted string stays. */
+function tomlWithoutComments(text: string): string {
+  return text.split("\n").map((line) => {
+    let quote: string | null = null;
+    for (let i = 0; i < line.length; i += 1) {
+      const c = line[i];
+      if (quote !== null) { if (c === "\\" && quote === '"') i += 1; else if (c === quote) quote = null; }
+      else if (c === '"' || c === "'") quote = c;
+      else if (c === "#") return line.slice(0, i);
+    }
+    return line;
+  }).join("\n");
+}
+
+/**
+ * Guard 15: `lakefile.toml` caps every declaration at `kernelHeartbeatCap` through the package's `leanOptions`, and no
+ * other setting in it (a target's options, a `-D` argument) can replace that cap.
+ */
+export function heartbeatCapFindings(tree: KernelTree): string[] {
+  const file = "lakefile.toml";
+  const lakefile = path.join(tree.root, file);
+  if (!existsSync(lakefile)) return [emptyInputFinding(15, file)];
+  const text = tomlWithoutComments(readFileSync(lakefile, "utf8"));
+  const packageTable = text.split(/^\[/mu)[0] ?? "";
+  const options = /^leanOptions\s*=\s*\{(.*)\}\s*$/mu.exec(packageTable)?.[1] ?? "";
+  const cap = /(?:^|[\s,])maxHeartbeats\s*=\s*(\d[\d_]*)\s*(?:,|$)/u.exec(options);
+  const findings: string[] = [];
+  if (cap === null) {
+    findings.push(`G15 ${file}: sets no maxHeartbeats in its package leanOptions; the cap is ${kernelHeartbeatCap}`);
+  } else {
+    const value = Number(cap[1]?.replaceAll("_", ""));
+    if (value !== kernelHeartbeatCap) {
+      findings.push(`G15 ${file}: sets maxHeartbeats to ${value}, not the cap of ${kernelHeartbeatCap} (0 lifts it; a lower cap edits kernelHeartbeatCap too)`);
+    }
+  }
+  const settings = text.match(/maxHeartbeats/gu)?.length ?? 0;
+  if (settings > (cap === null ? 0 : 1)) findings.push(`G15 ${file}: sets maxHeartbeats outside the package leanOptions`);
+  return findings;
+}
+
+/**
+ * Guard 15: no elaboration budget option in the kernel, and no derived instance on `State` or `Program` without a consumer.
+ * A `maxHeartbeats` option is never excused, since it would lift `kernelHeartbeatCap` for its declaration.
+ */
 export function kernelOptionFindings(tree: KernelTree): string[] {
   if (tree.lean.length === 0) return [emptyInputFinding(15, "Lean kernel modules")];
   const findings: string[] = [];
@@ -448,7 +611,8 @@ export function kernelOptionFindings(tree: KernelTree): string[] {
   for (const source of tree.lean) {
     const { tokens } = source;
     for (const token of tokens) {
-      if (token.kind === TokenKind.Word && forbiddenOptions.test(token.text) && !isJustified(source, token.line, 15)) {
+      if (token.kind !== TokenKind.Word) continue;
+      if (heartbeatOption.test(token.text) || (forbiddenOptions.test(token.text) && !isJustified(source, token.line, 15))) {
         findings.push(finding(15, source, token.line, `elaboration option ${token.text} in the kernel`));
       }
     }
@@ -467,8 +631,15 @@ export function kernelOptionFindings(tree: KernelTree): string[] {
   return findings;
 }
 
-const pastAuthority = /\bbaselines?\b|frozen evaluator|old (?:evaluator|implementation)|previous implementation|legacy\b/iu;
-const citedAuthority = /§\s?\d|BPMN 2\.0\.2|\bCIB-[A-Z]+-\d+\b/u;
+// A past implementation or a past answer as the reason: the nouns exclude "version" and "run", which name deployments
+// and job runs in the kernel's own domain.
+const pastAuthority = new RegExp([
+  String.raw`\bbaselines?\b|frozen evaluator|\blegacy\b|\bused to\b`,
+  String.raw`\b(?:earlier|former|previous|old|prior|original)\s+(?:kernel|evaluator|implementation|engine|core|code|behaviou?r|interpreter|runtime|answer|result)s?\b`,
+  String.raw`\bas (?:the )?(?:earlier|former|previous|old|prior) \w+ (?:did|does)\b`,
+  String.raw`\bmatch(?:es|ed|ing)? (?:CIB(?:'s|’s)? |the oracle(?:'s|’s)? |the retained |the recorded |a past |the past )(?:answer|result|output|observation|run)s?\b`,
+].join("|"), "iu");
+const citedAuthority = /§\s?\d|BPMN 2\.0\.2|\bCIB-[A-Z]+-\d+\b|\b(?:R-\d+|PD\d+|DC\d+|KD\d+)\b/u;
 
 /** The contiguous comment block holding `line`, so a citation on a neighbouring comment line still counts. */
 function commentBlock(source: Source, line: number): string {

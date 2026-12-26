@@ -1,5 +1,5 @@
 /**
- * The client's verdict when Temporal answers an Update with `WorkflowNotFoundError`, which SDK 1.21.0 raises both for
+ * The client's verdict when Temporal answers an Update with `WorkflowNotFoundError`, which SDK 1.27.0 raises both for
  * an address it never held or no longer retains and for a Workflow that has closed. The client tells them apart by
  * describing the address. The Temporal client here is a stub of exactly those two calls, so this runs without a server;
  * the hosted witness in `host.temporal-test.ts` holds the same verdicts against a real server.

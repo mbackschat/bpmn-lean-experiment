@@ -505,14 +505,14 @@ theorem visible_spec (formed : WellFormed program s) {scope root : ScopeOccurren
           exact ih parent (down.trans (within_parent link)) (onward current up called parent link) further
 
 /-- Entering a scope occurrence changes nothing a present scope occurrence sees: the new one lies below it. -/
-theorem visible_enterScope (formed : WellFormed program s) {scope : ScopeOccurrenceId} (present : scope ∈ scopeIds s)
+theorem visible_enterScope {frame : Bool} (formed : WellFormed program s) {scope : ScopeOccurrenceId} (present : scope ∈ scopeIds s)
     (element : ElementId) (parent : ScopeOccurrenceId) (locals : List (String × Value)) (occurrence : Option OccurrenceId)
-    (reading : Program) : (s.enterScope element parent locals occurrence).1.visible reading scope = s.visible reading scope := by
-  obtain ⟨t, entered⟩ : ∃ t : State, (s.enterScope element parent locals occurrence).1 = t := ⟨_, rfl⟩
+    (reading : Program) : (s.enterScope element parent locals occurrence frame).1.visible reading scope = s.visible reading scope := by
+  obtain ⟨t, entered⟩ : ∃ t : State, (s.enterScope element parent locals occurrence frame).1 = t := ⟨_, rfl⟩
   rw [entered]
   have scopes : t.scopeMap = s.scopeMap.insert (parent.child element (.fresh s.issuing s.issueNext))
       { id := parent.child element (.fresh s.issuing s.issueNext), element := some element,
-        position := .fresh s.issuing (s.issueNext + 1), occurrence } := by
+        position := .fresh s.issuing (s.issueNext + 1), occurrence, frame } := by
     rw [← entered, enterScope_eq]
   have variables : t.variables = s.variables.insert (parent.child element (.fresh s.issuing s.issueNext)) (Variables.ofBindings locals) := by
     rw [← entered, enterScope_eq]

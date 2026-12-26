@@ -1,6 +1,7 @@
 module
 
-public import Kernel.Laws.State.Frames
+public import Kernel.Laws.State.Triggers
+import Kernel.Laws.State
 
 /-! # Laws of the step function: the queued triggers
 
@@ -27,8 +28,20 @@ def triggersOf (signals : List Signal) : List (OccurrenceName ⊕ Origin) :=
   signals.filterMap fun
     | .compensate _ _ trigger _ _ => some (.inl trigger)
     | .raise event origin => if event.isCancel then some (.inr origin) else none
-    | .arm _ _ _ | .armScope _ | .armGateway _ _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _
-    | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationFailed _ _ _ _ | .compensationReady _ _ _ | .release _ => none
+    | .begin _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _ _
+    | .occur _ _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationReady _ _ _ | .release _ => none
+
+/-- An origin a queue carries is a queued Cancel raise's. -/
+theorem origin_triggersOf {signals : List Signal} {origin : Origin} (inside : .inr origin ∈ triggersOf signals) :
+    ∃ event, Signal.raise event origin ∈ signals ∧ event.isCancel = true := by
+  obtain ⟨signal, member, carries⟩ := List.mem_filterMap.mp inside
+  cases signal with
+  | raise event found =>
+    dsimp only at carries
+    split at carries
+    · cases carries; exact ⟨event, member, ‹_›⟩
+    · cases carries
+  | _ => cases carries
 
 /-- An empty queue carries no trigger. -/
 theorem triggersOf_nil : triggersOf [] = [] := rfl
@@ -52,13 +65,13 @@ signal: the view an invariant over the queued readiness work reads (#196 L1b), k
 proofs that read it match no `Signal` (guard 1). -/
 def readiness? : Signal → Option (RunKey × Nat)
   | .compensationReady scope trigger ordinal => some ({ scope, trigger }, ordinal)
-  | .arm _ _ _ | .armScope _ | .armGateway _ _ _ | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _
-  | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .compensationFailed _ _ _ _ | .release _ => none
+  | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _ _
+  | .occur _ _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .release _ => none
 
 @[simp] theorem readiness?_compensationReady (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (ordinal : Nat) :
     readiness? (.compensationReady scope trigger ordinal) = some ({ scope, trigger }, ordinal) := rfl
 
-@[simp] theorem readiness?_complete (occurrence : OccurrenceId) (leave : Leave) (writes : List (String × Value))
+@[simp] theorem readiness?_complete (occurrence : OccurrenceId) (leave : Leave) (writes : Outputs)
     (rule : WriteRule) : readiness? (.complete occurrence leave writes rule) = none := rfl
 
 @[simp] theorem readiness?_compensate (scope : ScopeOccurrenceId) (activity : Option ElementId) (trigger : OccurrenceName)
@@ -78,11 +91,11 @@ invariant over the bodies a batch finishes reads (#196 L2), kept here so the pro
 (guard 1). -/
 def completed? : Signal → Option OccurrenceId
   | .complete occurrence _ _ _ => some occurrence
-  | .arm _ _ _ | .armScope _ | .armGateway _ _ _ | .raise _ _ | .begin _ | .write _ _ _ | .remove _ _
-  | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .compensationFailed _ _ _ _
+  | .raise _ _ | .begin _ | .write _ _ _ | .remove _ _ _
+  | .occur _ _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _
   | .compensationReady _ _ _ | .release _ => none
 
-@[simp] theorem completed?_complete (occurrence : OccurrenceId) (leave : Leave) (writes : List (String × Value))
+@[simp] theorem completed?_complete (occurrence : OccurrenceId) (leave : Leave) (writes : Outputs)
     (rule : WriteRule) : completed? (.complete occurrence leave writes rule) = some occurrence := rfl
 
 /-- A queued Cancel raise carries its origin, and any other raise nothing. -/
@@ -95,8 +108,8 @@ compensation ends reads, which `triggersOf` drops. -/
 def resumesOf (signals : List Signal) : List (Option Resume) :=
   signals.filterMap fun
     | .compensate _ _ _ _ resume => some resume
-    | .raise _ _ | .arm _ _ _ | .armScope _ | .armGateway _ _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _
-    | .remove _ _ | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationFailed _ _ _ _ | .compensationReady _ _ _ | .release _ => none
+    | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _
+    | .remove _ _ _ | .occur _ _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationReady _ _ _ | .release _ => none
 
 /-- Queuing signals adds the resumes they carry to the queued ones. -/
 theorem resumesOf_append (signals more : List Signal) :
@@ -144,7 +157,7 @@ theorem mem_resumesOf {signals : List Signal} {resume : Option Resume} :
     | compensate scope activity trigger leave carriedResume =>
       cases carried
       exact ⟨scope, activity, trigger, leave, inside⟩
-    | raise | arm | armScope | armGateway | begin | complete | write | remove | occur | cancel | fire | endInstance | compensationFailed
+    | raise | begin | complete | write | remove | occur | cancel | fire | endInstance
     | compensationReady | release => cases carried
   · intro queued
     obtain ⟨scope, activity, trigger, rest⟩ := queued
@@ -157,8 +170,8 @@ theorem resumesOf_untriggered {signals : List Signal} (quiet : ∀ signal ∈ si
   refine List.filterMap_eq_nil_iff.mpr fun signal inside => ?_
   cases signal with
   | compensate scope activity trigger leave resume => exact absurd rfl ((quiet _ inside).1 scope activity trigger leave resume)
-  | raise | arm | armScope | armGateway | begin | complete | write | remove | occur | cancel | fire | endInstance
-  | compensationFailed | compensationReady | release => rfl
+  | raise | begin | complete | write | remove | occur | cancel | fire | endInstance
+  | compensationReady | release => rfl
 
 /-- Signals that carry no trigger (`Laws.State.Untriggered`) queue none. -/
 theorem triggersOf_untriggered {signals : List Signal} (quiet : ∀ signal ∈ signals, Laws.State.Untriggered signal) :
@@ -168,8 +181,20 @@ theorem triggersOf_untriggered {signals : List Signal} (quiet : ∀ signal ∈ s
   cases signal with
   | compensate scope activity trigger leave resume => exact absurd rfl (uncompensated scope activity trigger leave resume)
   | raise event origin => simp [uncancelled event origin rfl]
-  | arm | armScope | armGateway | begin | complete | write | remove | occur | cancel | fire | endInstance
-  | compensationFailed | compensationReady | release => rfl
+  | begin | complete | write | remove | occur | cancel | fire | endInstance
+  | compensationReady | release => rfl
+
+/-- A queue that adds to another only signals that carry no trigger carries no trigger the other does not. -/
+theorem triggersOf_kept {signals before : List Signal}
+    (kept : ∀ signal ∈ signals, signal ∈ before ∨ Laws.State.Untriggered signal) :
+    ∀ trigger ∈ triggersOf signals, trigger ∈ triggersOf before := fun trigger inside => by
+  have ⟨signal, member, carries⟩ := List.mem_filterMap.mp inside
+  rcases kept signal member with old | quiet
+  · exact List.mem_filterMap.mpr ⟨signal, old, carries⟩
+  · have silent := triggersOf_untriggered (signals := [signal]) fun _ one => List.mem_singleton.mp one ▸ quiet
+    have present : trigger ∈ triggersOf [signal] := List.mem_filterMap.mpr ⟨signal, List.mem_cons_self, carries⟩
+    rw [silent] at present
+    cases present
 
 /-- The signals a compensation run's begin and end queue, and an instance's end, carry no trigger: a handler's begin,
 a cancellation, a completion and an occurrence. -/
@@ -179,12 +204,27 @@ theorem untriggered_begin (request : BeginRequest) : Laws.State.Untriggered (.be
 theorem untriggered_cancel (occurrence : OccurrenceId) : Laws.State.Untriggered (.cancel occurrence) :=
   ⟨fun _ _ _ _ _ => nofun, fun _ _ => nofun⟩
 
-theorem untriggered_complete (occurrence : OccurrenceId) (leave : Leave) (writes : List (String × Value)) (rule : WriteRule) :
+theorem untriggered_complete (occurrence : OccurrenceId) (leave : Leave) (writes : Outputs) (rule : WriteRule) :
     Laws.State.Untriggered (.complete occurrence leave writes rule) := ⟨fun _ _ _ _ _ => nofun, fun _ _ => nofun⟩
 
+/-- Queuing a completion moves nothing a raise's search reads. -/
+theorem steady_complete (state : State) (occurrence : OccurrenceId) (leave : Leave) (writes : Outputs)
+    (rule : WriteRule) : Laws.State.Steady state (state.signal (.complete occurrence leave writes rule)) ∧
+      (state.signal (.complete occurrence leave writes rule)).slots.instances = state.slots.instances := by
+  rw [Laws.State.signal_eq]
+  exact ⟨⟨rfl, rfl, .refl _, rfl, fun request named => named.elim (fun named =>
+    .inl ((List.mem_append.mp (Laws.State.allSignals_append _ _ ▸ named)).resolve_right (by simp))) .inr,
+    Laws.State.instanceOf_congr rfl rfl, rfl, fun _ => id, ⟨[_], Laws.State.allSignals_append _ _,
+    fun signal inside => List.mem_singleton.mp inside ▸ untriggered_complete _ _ _ _⟩, .of_eq rfl⟩, rfl⟩
+
 theorem untriggered_occur (element : ElementId) (scope : ScopeOccurrenceId) (leave : Leave)
-    (writes : List (String × Value)) (rule : WriteRule) : Laws.State.Untriggered (.occur element scope leave writes rule) :=
+    (writes : List (String × Value)) (rule : WriteRule) (offers : List WriteEvent) :
+    Laws.State.Untriggered (.occur element scope leave writes rule offers) :=
   ⟨fun _ _ _ _ _ => nofun, fun _ _ => nofun⟩
+
+theorem untriggered_raiseError (code : String) (message : Option String) (origin : Origin) :
+    Laws.State.Untriggered (.raise (.error code message) origin) :=
+  ⟨fun _ _ _ _ _ => nofun, fun _ _ same => by cases same; exact Laws.State.isCancel_error _ _⟩
 
 theorem untriggered_endInstance (status : InstanceStatus) (failure : Option InstanceFailure) :
     Laws.State.Untriggered (.endInstance status failure) := ⟨fun _ _ _ _ _ => nofun, fun _ _ => nofun⟩

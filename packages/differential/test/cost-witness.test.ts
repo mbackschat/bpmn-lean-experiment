@@ -46,6 +46,11 @@
  * process root, and the probe completes a Sub-Process; answering any one of the three by a pass over every record, as the
  * kernel did before the index, measured 1.65, and the kernel before the index 1.92, against 1.00 (2026-12-10).
  *
+ * A frame, a waiting occurrence's local variables, is idle as long as the occurrence waits, so the idle reports a commit
+ * leaves the next closure leave the frames out (`idleSeedOf`). The witness (`frames`) holds N waiting User Tasks with an
+ * input parameter, and the probe completes another task; starting the closure's idle index from every idle scope
+ * occurrence, as the kernel did before, measured 2.22 per doubling, 149,407 operations against 812 at 1,024 (2026-12-17).
+ *
  * Not witnessed: the Multi-Instance run lookup (`lookupRun`). A scan in its place adds one pass over the runs to each
  * lookup, and a probe that looks a run up completes a Multi-Instance instance, whose micro-steps carry about 5,000
  * operations of their own, so the mutant grows 1.25, 1.34 and 1.48 from 1,024, 2,048 and 4,096 runs to twice as many,
@@ -156,6 +161,7 @@ test("a witness process counts the same operations on every run", { timeout: pip
 });
 
 test("the counting map module covers every export of the kernel's map module and wraps each", async () => {
+  // guard-exception(16): harness: the counting map must wrap every export of the kernel's map module, not answer for it.
   const real = await import(new URL("./state/map.js", import.meta.resolve("@bpmn-lean/kernel")).href) as typeof RealMap;
   const names = Object.keys(real).sort();
   assert.deepEqual(Object.keys(countingMap).filter((name) => name !== "exportCoverage").sort(), names, "the counting module exports other names than the kernel's");
@@ -185,6 +191,7 @@ test("the counting map module counts a comparator call, a traversal callback and
 
 test("an edit of a built module whose text is not there once fails the load", () => {
   const edit = Object.values(mutants).flatMap((mutant) => mutant.edits)[0]!;
+  // guard-exception(16): harness: a made-up URL of a built module for the mutant loader's text edit; nothing loads it.
   const url = "file:///x/packages/kernel/dist/state/range.js";
   const edits = [{ ...edit, module: /range\.js$/u, from: "needle", to: "(replaced)" }];
   assert.throws(() => editedText(url, edits, "no such stretch"), /matches 0 places, not one/u);

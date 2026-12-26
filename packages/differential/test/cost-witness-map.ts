@@ -14,6 +14,7 @@ import type * as RealMap from "../../kernel/src/state/map.ts";
 import { addCallbacks, addComparisons, addMaterialized, isCounting } from "./cost-witness-count.ts";
 
 // The loader resolves this import to the real module: a substitute's own import of the module it replaces is exempt.
+// guard-exception(16): harness: counts operations on the built TypeScript kernel and asserts no semantic answer
 const real = await import(new URL("./state/map.js", import.meta.resolve("@bpmn-lean/kernel")).href) as typeof RealMap;
 
 /** How a wrapped export is counted: which argument is the comparator, which the traversal's callback, and what it materializes. */
