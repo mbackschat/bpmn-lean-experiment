@@ -232,6 +232,24 @@ structure Moved (Loose : ElementId → Prop) (Cls : State → Thing → Prop) (s
   marks : ∀ z : ScopeOccurrenceId, t.interrupted[z]? = none ∨ t.interrupted[z]? = s.interrupted[z]? ∧ ∀ entry, ¬ spent (.room z entry)
   tidies : ∀ z, Tidy s z → Tidy t z ∨ ∃ r sub, s.scopeMap[z]? = some r ∧ r.element = some sub ∧ Loose sub
 
+/-- The firing that waits ends the occurrence its item hangs on. -/
+def Hosting (s : State) (th : Thing) (id : OccurrenceId) : Prop := ∃ (key : UnitKey) (item : ItemKey) (fired : Kernel.Fired) (one : OpenItem), th = .signal key (.fire item fired) ∧ s.openItems[item]? = some one ∧ one.attachedTo = some id
+
+/-- What a thing rests on, a firing's host included. -/
+def Onto (s : State) (th : Thing) (id : OccurrenceId) : Prop := on s th = some id ∨ Hosting s th id
+
+/-- What lets a step account for an occurrence: a thing it takes rests on it, or on what it hangs on, or it takes the scope occurrence it is in. -/
+def Owed (s : State) (spent : Thing → Prop) (id : OccurrenceId) : Prop := ∃ th, There s th ∧ spent th ∧
+  (Onto s th id ∨ (∃ (key : ItemKey) (item : OpenItem) (h : OccurrenceId), s.openItems[key]? = some item ∧ Onto s th h ∧ item.attachedTo = some h ∧ key.occurrence = id) ∨ ∃ y entry, th = .room y entry ∧ Above id.scope y)
+
+/-- **A step, and where it is.** What it takes says where it works, for what it accounts, and what is beside it: so a claim on what lies elsewhere is kept with no
+word on the kind of step. -/
+structure Stepped (Loose : ElementId → Prop) (Cls : State → Thing → Prop) (spent : Thing → Prop) (mine : OccurrenceId → Prop) (v : UnitKey) (σ : ScopeOccurrenceId) (s t : State) : Prop extends Moved Loose Cls spent mine v σ s t where
+  seat : ∃ th, There s th ∧ spent th ∧ (sits th = some σ ∨ ∃ y entry, th = .room y entry ∧ y.parent? = some σ)
+  owed : ∀ id, mine id → Owed s spent id
+  rooms : ∀ y entry, spent (.room y entry) → There s (.room y entry) → ∀ o, entry.occurrence = some o → mine o
+  outside : ∀ th, There s th → ¬ spent th → ∀ z, sits th = some z → z ∈ s.scopeMap → ∀ y entry, spent (.room y entry) → There s (.room y entry) → ¬ Above z y
+
 /-! ## A Sub-Process that will complete -/
 
 /-- **The claim on a Sub-Process entered by a flow**, from the unit that enters it to its completion: who owns it, that nothing hangs on its owner, that nothing
@@ -362,7 +380,7 @@ theorem Always.next {v : UnitKey} {σ : ScopeOccurrenceId} (always : Always ctx 
 
 /-- A claim that every step keeps of what it does not take, whatever the rest of the class is. -/
 def Keeps (ctx : Ctx) (Loose : ElementId → Prop) (C : State → Thing → Prop) : Prop :=
-  ∀ {s t : State} {Cls : State → Thing → Prop} {spent : Thing → Prop} {mine : OccurrenceId → Prop} {v : UnitKey} {σ : ScopeOccurrenceId} {th : Thing}, Always ctx s → Always ctx t → Moved Loose Cls spent mine v σ s t → There s th → ¬ spent th → C s th → C t th
+  ∀ {s t : State} {Cls : State → Thing → Prop} {spent : Thing → Prop} {mine : OccurrenceId → Prop} {v : UnitKey} {σ : ScopeOccurrenceId} {th : Thing}, Always ctx s → Always ctx t → Stepped Loose Cls spent mine v σ s t → There s th → ¬ spent th → C s th → C t th
 
 theorem Keeps.or {C D : State → Thing → Prop} (one : Keeps ctx Loose C) (two : Keeps ctx Loose D) : Keeps ctx Loose fun s th => C s th ∨ D s th :=
   fun a b moved there other => Or.imp (one a b moved there other) (two a b moved there other)
@@ -373,8 +391,8 @@ structure Good (ctx : Ctx) (Cls : State → Thing → Prop) (s : State) : Prop w
   claims : ∀ th, There s th → Cls s th
 
 /-- **A step leaves the class** by what it says of itself. -/
-theorem Good.moved (keeps : Keeps ctx Loose Cls) (good : Good ctx Cls s) (whole : Whole ctx t) (rest : Rested ctx.program t) (moved : Moved Loose Cls spent mine v σ s t) : Good ctx Cls t :=
-  have always := good.always.next whole rest moved
+theorem Good.moved (keeps : Keeps ctx Loose Cls) (good : Good ctx Cls s) (whole : Whole ctx t) (rest : Rested ctx.program t) (moved : Stepped Loose Cls spent mine v σ s t) : Good ctx Cls t :=
+  have always := good.always.next whole rest moved.toMoved
   ⟨always, fun th there => (moved.back th there).elim (fun old => keeps good.always always moved old.1 old.2 (good.claims th old.1)) id⟩
 
 /-- The claim on a room, `R` being what is known of its owner's element. -/
@@ -387,7 +405,7 @@ theorem roomed_keeps {R : ElementId → Prop} : Keeps ctx Loose (Roomed ctx Loos
   | room y entry =>
     obtain ⟨w, o, room, inside⟩ := claim
     obtain ⟨keyless, ends⟩ := moved.others _ there other
-    exact ⟨w, o, room.moved there.1 moved (fun same => keyless (by subst same; exact room.unit)) (ends _ room.owner), inside⟩
+    exact ⟨w, o, room.moved there.1 moved.toMoved (fun same => keyless (by subst same; exact room.unit)) (ends _ room.owner), inside⟩
   | _ => exact claim.elim
 
 /-- What the claim and the record give of an idle Sub-Process: nothing at it or below. -/

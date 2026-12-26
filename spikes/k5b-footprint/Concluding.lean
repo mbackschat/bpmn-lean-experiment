@@ -508,7 +508,7 @@ theorem keeps : Keeps at_ Loose Cls := fun {s t _ _ _ _ _ th} always always' mov
   | room y entry =>
     obtain ⟨w, o, room, inside⟩ := claim
     obtain ⟨keyless, ends⟩ := moved.others _ there other
-    exact ⟨w, o, room.moved there.1 moved (fun same => keyless (by subst same; exact room.unit)) (ends _ room.owner), inside⟩
+    exact ⟨w, o, room.moved there.1 moved.toMoved (fun same => keyless (by subst same; exact room.unit)) (ends _ room.owner), inside⟩
   | arrival id flow => exact arrived_keeps always always' moved there other claim
 
 theorem names_issued : Named Cls := fun s key signal claim id names_ => by

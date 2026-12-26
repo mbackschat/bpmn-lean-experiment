@@ -242,7 +242,7 @@ theorem arrived_keeps {at_ : ElementId → Prop} : Keeps ctx Loose (Arrived_ at_
   | arrival id flow =>
     obtain ⟨o, rfl, inside, lone, unnamed⟩ := claim
     have ends := (moved.others _ there other).2 o.id rfl
-    refine ⟨o, rfl, inside, lone.moved moved ends, fun key signal at_ same => ?_⟩
+    refine ⟨o, rfl, inside, lone.moved moved.toMoved ends, fun key signal at_ same => ?_⟩
     rcases moved.signals key signal at_ with was | ⟨_, new, _⟩
     · exact unnamed key signal was same
     · exact (new _ same).elim ends fun gone => nomatch gone.symm.trans lone.record
@@ -652,6 +652,14 @@ theorem fired_moved (formed : WellFormed ctx.program t) (invariant : ctx.program
   subst made
   exact ⟨(batch_signal (w := w) (i := i)).imp fun _ is_ => same.trans is_, fun id is_ => .inl ⟨p, among, (Option.some.inj is_).symm⟩, fun y is_ => .inl ((Option.some.inj is_).symm.trans (fired.taken p among).2.1)⟩
 
+/-- Where a firing is: at the arrivals it takes, and it takes no scope occurrence. -/
+theorem Fired.stepped (fired : Fired ctx goes e σ outgoing consumed others firing w s t) (moved : Moved Loose Cls (Spent consumed) (Mine consumed) w σ s u) : Stepped Loose Cls (Spent consumed) (Mine consumed) w σ s u where
+  toMoved := moved
+  seat := have ⟨one, first⟩ := List.exists_mem_of_ne_nil _ fired.some_; ⟨.arrival one.occurrence one.flow, (fired.taken one first).1, ⟨one, first, rfl⟩, .inl (congrArg some (fired.taken one first).2.1)⟩
+  owed _ := fun ⟨p, among, same⟩ => ⟨.arrival p.occurrence p.flow, (fired.taken p among).1, ⟨p, among, rfl⟩, .inl (.inl (congrArg some same.symm))⟩
+  rooms _ _ := fun ⟨_, _, same⟩ => nomatch same
+  outside _ _ _ _ _ _ _ _ := fun ⟨_, _, same⟩ => nomatch same
+
 /-- **A round's join is a step the class keeps**: what a class needs to hold a join is this. -/
 theorem fires_good (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (keeps : Keeps ctx Loose Cls) (good : Good ctx Cls s) (arrived : ∀ s id flow, Cls s (.arrival id flow) → Arrived_ (Meets ctx goes) s (.arrival id flow))
     (births : ∀ s key signal, Departing ctx goes s (.signal key signal) → Cls s (.signal key signal)) {slot : SlotKey} {p : UnitKey × State}
@@ -670,7 +678,7 @@ theorem fires_good (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (keeps
   have moved := fired_moved (Loose := Loose) (Cls := Cls) whole.mixed.placed.1 invariant always fired arrivals (fun key signal there same => by
     have := always.unoffered _ _ there { s with issuing := key } rfl
     rw [offer_offers invariant keyed (show ({ s with issuing := key } : State).issuing = p.1 from same)] at this; cases this) (births _)
-  exact good.moved keeps whole ⟨whole.mixed.placed.1, fired.joined.compact, fired.joined.quiet, fired.joined.running⟩ moved
+  exact good.moved keeps whole ⟨whole.mixed.placed.1, fired.joined.compact, fired.joined.quiet, fired.joined.running⟩ (fired.stepped moved)
 
 /-! ## An arrival, as a unit of the class -/
 

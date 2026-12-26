@@ -200,7 +200,7 @@ theorem departing_keeps {goes : ElementId → List FlowId → Prop} : Keeps ctx 
     have ends := (moved.others _ there other).2 o.id rfl
     have stood : ∀ {id : OccurrenceId}, _ ∨ s.occurrenceMap[id]? = none → id ≠ o.id := fun gone same => by
       subst same; exact gone.elim ends fun gone => nomatch gone.symm.trans lone.record
-    refine ⟨unoffered, o, flows, rfl, inside, always'.rest.formed.issued.occurrences o (mem_occurrenceList.mpr ⟨_, (lone.moved moved ends).record⟩), lone.moved moved ends, ?_, fun key' signal' at_ same => ?_⟩
+    refine ⟨unoffered, o, flows, rfl, inside, always'.rest.formed.issued.occurrences o (mem_occurrenceList.mpr ⟨_, (lone.moved moved.toMoved ends).record⟩), lone.moved moved.toMoved ends, ?_, fun key' signal' at_ same => ?_⟩
     · cases at_ : t.slots.parkedMap[o.id]? with
       | none => rfl
       | some r => exact (moved.parked _ _ at_).elim (fun was => nomatch unparked.symm.trans was) fun new => (stood new.2 rfl).elim
