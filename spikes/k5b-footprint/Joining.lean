@@ -672,8 +672,55 @@ theorem fires_good (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (keeps
     rw [offer_offers invariant keyed (show ({ s with issuing := key } : State).issuing = p.1 from same)] at this; cases this) (births _)
   exact good.moved keeps whole ⟨whole.mixed.placed.1, fired.joined.compact, fired.joined.quiet, fired.joined.running⟩ moved
 
+/-! ## An arrival, as a unit of the class -/
+
+variable {flow : FlowId} {source : Option FlowSource}
+
+theorem parked_lone (always : Always ctx s) (unrun : s.transitions.contains v = false) (unseeded : v ≠ .ofRoot .seed) (parks : Parks v σ o flow s t) (own : Of v o.id.ordinal) (host : o.begun = true ∧ o.role = .element ∧ o.continuation = .flow) : Lone o t := by
+  have formed := always.rest.formed
+  have run := always.rest.running
+  simp only [runningOf, Prod.mk.injEq] at run
+  have untabled : Untabled v s := untabled_of formed run.1 unrun unseeded
+  have new := fun (old : OccurrenceIssued s o.id) => unissued untabled own old
+  have hostless : ∀ {r : Occurrence}, r ∈ occurrenceList s.occurrenceMap → r.id ≠ o.id := fun {r} inside same => by
+    obtain ⟨k, found⟩ := mem_occurrenceList.mp inside
+    have := formed.distinct.occurrencesKeyed _ _ found
+    rw [← this, same] at found
+    exact nomatch parks.absent.symm.trans found
+  refine ⟨by rw [parks.records]; simp, host.1, host.2.1, host.2.2, fun key item found => ?_, ?_, ?_, fun z r found owns => ?_⟩
+  · rw [parks.items] at found
+    have inside : item ∈ itemList s.openItems := mem_itemList.mpr ⟨_, found⟩
+    refine ⟨fun same => ?_, fun hangs => ?_⟩
+    · obtain ⟨one, among, is_, _⟩ := formed.owned.itemOccurrences item inside
+      exact hostless among (is_.trans ((congrArg (·.occurrence) (formed.distinct.items _ _ found)).trans same))
+    · obtain ⟨one, among, is_, _⟩ := formed.owned.attachments item inside _ hangs; exact hostless among is_
+  · rw [parks.heldMap]
+    cases found : s.slots.heldMap[o.id]? with
+    | none => rfl
+    | some r => exact (new (formed.covered.held _ _ found).2.2).elim
+  · rw [parks.bodies]
+    cases found : s.slots.multiInstanceMap[o.id]? with
+    | none => rfl
+    | some r => exact (new (formed.settled.bodies (r.asRun o.id) (by rw [Laws.State.multiInstances_eq, mem_multiInstanceList]; simpa using found)).1).elim
+  · rw [parks.scopes] at found
+    obtain ⟨one, among, is_, _⟩ := formed.owned.scopeOwners r (mem_scopeList.mpr ⟨_, found⟩) _ owns; exact hostless among is_
+
+/-- **An arrival at a join** is a unit the class may hold. -/
+theorem parks_acts (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (good : Good ctx Cls s) (named : Named Cls) (waits : s.queuedTokens[v]? = some (.flow flow σ source)) (unrun : s.transitions.contains v = false) (unseeded : v ≠ .ofRoot .seed) {header : Header} {payload : GatewayPayload} {type_ : String}
+    (target : ctx.program.target? flow = some e) (joins : Joins ctx e header payload type_) {at_ : ElementId → Prop} (inside : at_ e) (births : ∀ t id flow, Arrived_ at_ t (.arrival id flow) → Cls t (.arrival id flow)) : Acts ctx Loose Cls v (.token v (.flow flow σ source)) s := by
+  have always := good.always
+  have start := arrives always asked waits unrun
+  refine .quiet (park_neighbour wired asked always.whole joins target unseeded ⟨start, unsignalled always waits⟩) (fun _ _ => token_run) rfl (token_stands always waits) plain_own (fun _ no => nomatch no) (fun _ _ => closer_quiet) fun t ran => ?_
+  have parks := token_parked wired joins target unseeded start (token_run.mp ran)
+  have untabled : Untabled v s := start.untabled unseeded
+  have lone := parked_lone always unrun unseeded parks ⟨_, rfl⟩ ⟨rfl, rfl, rfl⟩
+  refine moved_plain (parked_moved always waits rfl parks rfl (births t _ _ ⟨begunTask v flow e σ, rfl, inside, lone, fun key signal at_ same => ?_⟩))
+  rw [parks.signals] at at_
+  exact unissued (id := (begunTask v flow e σ).id) untabled ⟨_, rfl⟩ (named s key signal (good.claims (.signal key signal) at_) _ same)
+
 end K5bAlways
 
 #print axioms K5bAlways.fire_told
 #print axioms K5bAlways.fired_moved
 #print axioms K5bAlways.fires_good
+#print axioms K5bAlways.parks_acts
