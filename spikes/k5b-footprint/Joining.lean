@@ -721,7 +721,7 @@ theorem parked_lone (always : Always ctx s) (unrun : s.transitions.contains v = 
     obtain ⟨one, among, is_, _⟩ := formed.owned.scopeOwners r (mem_scopeList.mpr ⟨_, found⟩) _ owns; exact hostless among is_
 
 /-- **An arrival at a join** is a unit the class may hold. -/
-theorem parks_acts (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (good : Good ctx Cls s) (named : Named Cls) (waits : s.queuedTokens[v]? = some (.flow flow σ source)) (unrun : s.transitions.contains v = false) (unseeded : v ≠ .ofRoot .seed) {header : Header} {payload : GatewayPayload} {type_ : String}
+theorem parks_acts (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (good : Good ctx Cls s) (named : Named ctx Cls) (waits : s.queuedTokens[v]? = some (.flow flow σ source)) (unrun : s.transitions.contains v = false) (unseeded : v ≠ .ofRoot .seed) {header : Header} {payload : GatewayPayload} {type_ : String}
     (target : ctx.program.target? flow = some e) (joins : Joins ctx e header payload type_) {at_ : ElementId → Prop} (inside : at_ e) (births : ∀ t id flow, Arrived_ at_ t (.arrival id flow) → Cls t (.arrival id flow)) : Acts ctx Loose Cls v (.token v (.flow flow σ source)) s := by
   have always := good.always
   have start := arrives always asked waits unrun
@@ -731,7 +731,7 @@ theorem parks_acts (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (good 
   have lone := parked_lone always unrun unseeded parks ⟨_, rfl⟩ ⟨rfl, rfl, rfl⟩
   refine moved_plain (parked_moved always waits rfl parks rfl (births t _ _ ⟨begunTask v flow e σ, rfl, inside, lone, fun key signal at_ same => ?_⟩))
   rw [parks.signals] at at_
-  exact unissued (id := (begunTask v flow e σ).id) untabled ⟨_, rfl⟩ (named s key signal (good.claims (.signal key signal) at_) _ same)
+  exact unissued (id := (begunTask v flow e σ).id) untabled ⟨_, rfl⟩ (named s always key signal (good.claims (.signal key signal) at_) _ same)
 
 end K5bAlways
 

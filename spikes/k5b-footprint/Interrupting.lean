@@ -668,6 +668,15 @@ theorem interrupted_acts {goes : UnitKey → List FlowId → Prop} (wired : Wire
   | cancel walled => exact walled.cancel_acts wired asked good unrun unseeded
   | pass at_ goes_ => exact at_.acts wired asked good unrun unseeded (lands _ _ goes_)
 
+/-- What its signals name was issued. -/
+theorem interrupted_issued {goes : UnitKey → List FlowId → Prop} (always : Always ctx s) (claim : Interrupted ctx goes s (.signal v signal)) {id : OccurrenceId} (named : names signal = some id) : OccurrenceIssued s id := by
+  have formed := always.rest.formed
+  have issued : ∀ {o : Occurrence}, s.occurrenceMap[o.id]? = some o → OccurrenceIssued s o.id := fun {o} record => formed.issued.occurrences o (mem_occurrenceList.mpr ⟨_, record⟩)
+  cases claim with
+  | fire at_ => cases named; exact at_.named ▸ issued at_.held.record
+  | cancel walled => cases named; exact issued walled.host.record
+  | pass at_ => cases named; exact issued at_.held.record
+
 /-- The scope occurrence of a host that waits to end is never idle. -/
 theorem interrupted_busy {goes : UnitKey → List FlowId → Prop} (always : Always ctx s) {entry : ScopeOccurrence} (idle : Idling s entry) (claim : Interrupted ctx goes s (.room entry.id entry)) : False := by
   cases claim with

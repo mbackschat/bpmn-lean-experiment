@@ -511,7 +511,7 @@ theorem keeps : Keeps at_ Loose Cls := fun {s t _ _ _ _ _ th} always always' mov
     exact ⟨w, o, room.moved there.1 moved.toMoved (fun same => keyless (by subst same; exact room.unit)) (ends _ room.owner), inside⟩
   | arrival id flow => exact arrived_keeps always always' moved there other claim
 
-theorem names_issued : Named Cls := fun s key signal claim id names_ => by
+theorem names_issued : Named at_ Cls := fun s _ key signal claim id names_ => by
   rcases claim with ⟨_, e, scope, rfl, _⟩ | ⟨_, o, flows, rfl, _, issued, _⟩
   · cases names_
   · exact Option.some.inj names_ ▸ issued
