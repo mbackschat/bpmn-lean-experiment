@@ -253,7 +253,7 @@ def Named (Cls : State → Thing → Prop) : Prop := ∀ (s : State) (key : Unit
 
 theorem nests_acts (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (good : Good ctx Cls s) (named : Named Cls) (waits : s.queuedTokens[v]? = some (.flow flow σ source)) (unrun : s.transitions.contains v = false) (unseeded : v ≠ .ofRoot .seed)
     {sub start : ElementId} {header : Header} {payload : ScopePayload} {type_ : String} (target : ctx.program.target? flow = some sub) (enters : Enterable ctx Loose sub header payload start type_)
-    (begins : ∀ t scope r, scope ≠ State.root → t.scopeMap[scope]? = some r → r.calledInstance = none → Cls t (.signal (v.signalUnit 0) (.begin (K5bBegun.asks start scope)))) (rooms : ∀ t y entry w o, Room ctx Loose y entry w o t → o = begunTask v flow sub σ → Cls t (.room y entry)) :
+    (begins : ∀ t scope r, scope ≠ State.root → t.scopeMap[scope]? = some r → r.calledInstance = none → Cls t (.signal (v.signalUnit 0) (.begin (K5bBegun.asks start scope)))) (rooms : ∀ t y entry o, Room ctx Loose y entry (v.push (.idle 2)) o t → o.element = sub → Cls t (.room y entry)) :
     Acts ctx Loose Cls v (.token v (.flow flow σ source)) s := by
   have always := good.always
   have start_ := arrives always asked waits unrun
@@ -276,7 +276,7 @@ theorem nests_acts (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (good 
   -- the record is kept whatever the class is
   have always' : Always ctx t := always.next (Loose := Loose) whole rest (nested_moved (Cls := fun _ _ => True) always waits rfl nested status rfl parent trivial trivial unrun unseeded)
   have room := nested_room always always' nested enters.strict unrun unseeded ⟨0, rfl⟩ rfl fun key signal at_ => named s key signal (good.claims (.signal key signal) at_)
-  exact moved_plain (nested_moved always waits rfl nested status rfl parent (begins t _ _ (fun same => by have := congrArg (·.segments.length) same; simp [State.root] at this) stands nested.uncalled) (rooms t _ _ _ _ room rfl) unrun unseeded)
+  exact moved_plain (nested_moved always waits rfl nested status rfl parent (begins t _ _ (fun same => by have := congrArg (·.segments.length) same; simp [State.root] at this) stands nested.uncalled) (rooms t _ _ _ room rfl) unrun unseeded)
 
 /-! ## A Sub-Process completed -/
 
