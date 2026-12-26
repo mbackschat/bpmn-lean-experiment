@@ -29,6 +29,19 @@ The eleventh pilot's modules (the whole chain on one program, over every state t
 | Enduring | the class lasts from the start through every completion (`Served.standing`), so `ClosuresAgree`'s conclusion holds at every reachable state (`served_agrees`) |
 | Tasker, Reached | one admitted program with two User Tasks: `tasker_agrees`; `Reached` runs the kernel to show that its two resting states are reached |
 
+The twelfth pilot's modules (the chain over a general record, widened by a parallel join) compile after the eleventh pilot's, in this order: Always, Shifting, Acting, Freely, Family, Parking, Leaving, Joining, Rejoining, Joiner, Concluding. They change no earlier module; Rejoining needs the library alone.
+
+| Module | What it holds |
+|---|---|
+| Always | the general record, five facts of every admitted stage-one state; the claims on what waits; what a unit says of its own step (`Moved`); that both last |
+| Shifting | what passing a token, entering a Sub-Process and completing one say of their steps |
+| Acting | what a unit kind owes (`Acts`, `Class`) and the exchange of any two units of a class |
+| Freely | the agreement of all orders for any class (`agrees_class`), with several signals caused by one unit |
+| Family | the kinds of the eleventh pilot, each by itself |
+| Parking, Leaving, Joining | the parallel join: an arrival parks, a named occurrence completes, a round of joins fires (`fires_good`) |
+| Rejoining | the lineage across a join's firing (`crosses`), and why cutting it back outside the closed split does not work (`cut_breaks`) |
+| Joiner, Concluding | one admitted program whose join closes its split: `joiner_agrees` |
+
 ## Which hooks have their footprint proved (2026-12-24)
 
 Each has one theorem named `<hook>_held` or alike: what the hook reads and writes and that it fails alike (`Runs`), that an effect tells all of it (`Told`), and that Flow's account covers the effect (`Bridge.Sound`).
