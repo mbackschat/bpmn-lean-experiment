@@ -174,7 +174,7 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
           const comparison = compareTargetResults(
             { target: DifferentialTarget.RetainedCibEvidence, result: scenario.evidence.result },
             [{ target: DifferentialTarget.KernelTs, result: foldSynchronousEffects(typeScript, scenario.evidence.result, {
-              synchronousAfter: scenario.evidence.synchronousAfter,
+              delegateRuns: scenario.evidence.delegateRuns,
               effectInputs: effectInputsOf(document),
             }) }],
           );

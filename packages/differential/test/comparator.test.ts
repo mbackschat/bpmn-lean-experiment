@@ -293,7 +293,7 @@ const effectInputKernel: CanonicalResult = {
 
 test("folds an effect input CIB ran inside the command before it, dropping the open-effect state it never exposed", () => {
   const folded = foldSynchronousEffects(effectInputKernel, synchronousEvidence, {
-    synchronousAfter: new Set(["start"]),
+    delegateRuns: new Map([["start", 1]]),
     effectInputs: new Set(["complete-effect"]),
   });
   assert.deepEqual(folded.trace, synchronousEvidence.trace);
@@ -301,10 +301,10 @@ test("folds an effect input CIB ran inside the command before it, dropping the o
 });
 
 test("keeps an effect input the reference observed, one after a command without a delegate run, and any other input", () => {
-  const keeps = (synchronousAfter: ReadonlyArray<string>, effectInputs: ReadonlyArray<string>, reference = synchronousEvidence) =>
+  const keeps = (ran: ReadonlyArray<string>, effectInputs: ReadonlyArray<string>, reference = synchronousEvidence) =>
     assert.deepEqual(
       foldSynchronousEffects(effectInputKernel, reference, {
-        synchronousAfter: new Set(synchronousAfter),
+        delegateRuns: new Map(ran.map((command) => [command, 1])),
         effectInputs: new Set(effectInputs),
       }).trace,
       effectInputKernel.trace,
@@ -316,7 +316,7 @@ test("keeps an effect input the reference observed, one after a command without 
 
 test("keeps an effect input the kernel did not commit, or one that no open effect awaited", () => {
   const fold = (candidate: CanonicalResult) =>
-    foldSynchronousEffects(candidate, synchronousEvidence, { synchronousAfter: new Set(["start"]), effectInputs: new Set(["complete-effect"]) }).trace;
+    foldSynchronousEffects(candidate, synchronousEvidence, { delegateRuns: new Map([["start", 1]]), effectInputs: new Set(["complete-effect"]) }).trace;
   const between = (openWaits: ReadonlyArray<unknown>, outcome: string): CanonicalResult => ({
     ...effectInputKernel,
     trace: [deployed, committed("start"), state("running", [], openWaits), { kind: "command", commandId: "complete-effect", outcome }, done],
@@ -327,6 +327,17 @@ test("keeps an effect input the kernel did not commit, or one that no open effec
   }
   const unawaited = between([wait("Task_A", "userTask")], "committed");
   assert.deepEqual(fold(unawaited), unawaited.trace);
+});
+
+test("folds no more effect inputs after one command than CIB recorded delegate runs", () => {
+  const open = state("running", [], [wait("Task_Effect", "effect")]);
+  const trace = [deployed, committed("start"), open, committed("effect-1"), open, committed("effect-2"), done];
+  const fold = (runs: number) => foldSynchronousEffects({ ...effectInputKernel, trace }, synchronousEvidence, {
+    delegateRuns: new Map([["start", runs]]),
+    effectInputs: new Set(["effect-1", "effect-2"]),
+  }).trace;
+  assert.deepEqual(fold(2), synchronousEvidence.trace);
+  assert.deepEqual(fold(1), [deployed, committed("start"), open, committed("effect-2"), done]);
 });
 
 test("a result whose outcome is not semantic is refused, never compared, even against an identical one", () => {

@@ -21,7 +21,7 @@ import { FailureTag, recorded, decodeProgram, failureCode, failureName, hooks, o
 import type { Failure, Program, State } from "@bpmn-lean/kernel";
 
 import { projectRoot } from "./pipeline-target-support.ts";
-import { readSourceFor } from "./scenario-discovery.ts";
+import { delegateRunsOf, readSourceFor } from "./scenario-discovery.ts";
 import type { CanonicalResult, ScenarioDocument } from "./scenario-discovery.ts";
 
 export type Hooks = typeof hooks;
@@ -36,7 +36,7 @@ export type Witness = Readonly<{
   program: Program;
   stimuli: ReadonlyArray<readonly [string, unknown]>;
   evidence: CanonicalResult;
-  synchronousAfter: ReadonlySet<string>;
+  delegateRuns: ReadonlyMap<string, number>;
   effectInputs: ReadonlySet<string>;
 }>;
 
@@ -58,8 +58,7 @@ export async function witness(directory: string, name: string): Promise<Witness>
       return parsed.value;
     }),
     evidence: evidence["result"] as CanonicalResult,
-    synchronousAfter: new Set(((evidence["producerObservations"]?.["mappingExecutions"] ?? []) as Json[])
-      .map((run) => run["afterCommandId"] as string)),
+    delegateRuns: delegateRunsOf(evidence["producerObservations"]?.["mappingExecutions"]),
     effectInputs: new Set(stimuli.filter((stimulus) => stimulus["kind"] === "effectResult")
       .map((stimulus) => stimulus["commandId"] as string)),
   };
@@ -101,7 +100,7 @@ export function run(subject: Witness, mutant: Mutant): CanonicalResult {
 
 function compare(subject: Witness, mutant: Mutant) {
   const folded = foldSynchronousEffects(run(subject, mutant), subject.evidence, {
-    synchronousAfter: subject.synchronousAfter,
+    delegateRuns: subject.delegateRuns,
     effectInputs: subject.effectInputs,
   });
   return compareTargetResults(

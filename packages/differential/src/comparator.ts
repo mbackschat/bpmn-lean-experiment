@@ -337,8 +337,8 @@ export function compareTargetResults(
 
 /** The inputs a CIB Seven evidence document records about delegates it ran inside another command. */
 export type SynchronousEffects = Readonly<{
-  /** Commands after which CIB recorded a delegate or Script Task execution (`producerObservations.mappingExecutions`). */
-  synchronousAfter: ReadonlySet<string>;
+  /** How many delegate or Script Task executions CIB recorded after each command (`producerObservations.mappingExecutions`). */
+  delegateRuns: ReadonlyMap<string, number>;
   /** The scenario's effect-result inputs. */
   effectInputs: ReadonlySet<string>;
 }>;
@@ -362,29 +362,29 @@ function awaitsEffect(observation: Readonly<{ kind: string }> | undefined): bool
  * The candidate trace at the observation boundary of a synchronous CIB delegate (`CIB-OP-0002`, `CIB-OP-0003`,
  * `CIB-OP-0007`): CIB runs the delegate inside the command that reached it and exposes no state in between, while the
  * kernel opens an effect wait and takes the outcome as an input of its own. A committed effect input the reference never
- * observed, following a command after which the reference recorded a delegate run, is dropped with the open-effect state
- * before it, so the final observations of that command are compared; every other observation is kept, so any other gap
- * still fails as a trace disagreement. An input the kernel did not commit, or that no open effect awaited, is such a gap:
- * the kernel never ran what CIB ran there.
+ * observed is dropped with the open-effect state before it, once per delegate run the reference recorded after the
+ * preceding command, so the final observations of that command are compared; every other observation is kept, so any
+ * other gap still fails as a trace disagreement. An input the kernel did not commit, or that no open effect awaited, is
+ * such a gap: the kernel never ran what CIB ran there.
  */
 export function foldSynchronousEffects(
   candidate: CanonicalResult,
   reference: CanonicalResult,
-  { synchronousAfter, effectInputs }: SynchronousEffects,
+  { delegateRuns, effectInputs }: SynchronousEffects,
 ): CanonicalResult {
   const observed = new Set(reference.trace.map(commandIdOf));
   const trace: Array<Readonly<{ kind: string }>> = [];
-  let lastCommand: string | null = null;
+  let unmatchedRuns = 0;
   for (const observation of candidate.trace) {
     const commandId = commandIdOf(observation);
-    const folds = commandId !== null && effectInputs.has(commandId) && !observed.has(commandId) &&
-      lastCommand !== null && synchronousAfter.has(lastCommand) &&
+    const folds = commandId !== null && effectInputs.has(commandId) && !observed.has(commandId) && unmatchedRuns > 0 &&
       (observation as Readonly<Record<string, unknown>>)["outcome"] === "committed" && awaitsEffect(trace.at(-1));
     if (folds) {
+      unmatchedRuns -= 1;
       trace.pop();
       continue;
     }
-    if (commandId !== null) lastCommand = commandId;
+    if (commandId !== null) unmatchedRuns = delegateRuns.get(commandId) ?? 0;
     trace.push(observation);
   }
   return { ...candidate, trace };
