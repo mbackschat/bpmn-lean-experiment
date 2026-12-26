@@ -157,24 +157,61 @@ abbrev offers (w : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (source 
 /-- A stretch is going on: some signal is queued. -/
 def Busy (c : Config) : Prop := c.over = false ∧ c.round = [] ∧ c.state.status = .running ∧ ∃ (k : UnitKey) (sig : Signal), c.state.queuedSignals[k]? = some sig
 
+/-- **The unit beside a stretch**, as a stretch sees it: any unit that writes nothing, whatever kind it is. -/
+structure Rival where
+  key : UnitKey
+  own : Own
+  effect : State → Effect
+  foot : State → Foot
+  wide : State → Foot
+  run : State → Outcome
+  Known : State → Prop
+  Holds : State → State → Prop
+
+/-- It is a neighbour wherever it is known, and stays known beside whatever leaves what it reads. -/
+structure Rival.Lasting (ctx : Ctx) (y : Rival) : Prop where
+  near : ∀ {s}, Whole ctx s → y.Known s → K5bClosers.Neighbour ctx y.key y.own (y.effect s) (y.foot s) (y.wide s) y.run (y.Holds s) s
+  lasts : ∀ {s t} {p : Own}, Whole ctx s → y.Known s → Sep s p y.own → (∀ item : OpenItem, s.openItems[item.id]? = some item → p.acts = some item.id.occurrence → item.attachedTo = none) → Adds p s t → Whole ctx t →
+    (∀ c, (y.wide s).reads c → c ≠ .running → c.Agree s t) → y.Known t
+
+/-- A token waits for it, and it queues no signal. -/
+structure Rival.Waits_ (ctx : Ctx) (y : Rival) (w : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) : Prop where
+  lasting : y.Lasting ctx
+  key : y.key = w
+  run : y.run = tokenUnit Registry.hooks ctx w (.flow flow scope source)
+  queued : ∀ {s}, y.Known s → s.queuedTokens[w]? = some (.flow flow scope source)
+  rest : ∀ {s}, y.Known s → Rested ctx.program s
+  quiet : ∀ {s t}, y.Known s → y.run s = .ok t → t.queuedSignals = s.queuedSignals
+
+/-- A kind is such a unit. -/
+abbrev rival (ctx : Ctx) (y : Job) : Rival where
+  key := y.1
+  own := y.2.own
+  effect s := y.2.effect ctx s
+  foot s := y.2.foot ctx y.1 s
+  wide s := y.2.wide ctx y.1 s
+  run := y.2.next.run ctx y.1
+  Known := y.2.Known ctx y.1
+  Holds s := y.2.Holds ctx y.1 s
+
 /-- **What a forced unit says beside a token that waits**: its own footprint, as any unit states it, and that it works elsewhere. -/
-structure Aside (ctx : Ctx) (y : Job) (s : State) (key : UnitKey) (sig : Signal) : Prop where
-  unit : ∃ own effect F W Holds, K5bClosers.Neighbour ctx key own effect F W (act ctx key sig) Holds s ∧ Sep s own y.2.own
-  unrelated : Unrelated key y.1
+structure Aside (ctx : Ctx) (y : Rival) (s : State) (key : UnitKey) (sig : Signal) : Prop where
+  unit : ∃ own effect F W Holds, K5bClosers.Neighbour ctx key own effect F W (act ctx key sig) Holds s ∧ Sep s own y.own
+  unrelated : Unrelated key y.key
 
 /-- **What must hold in between, and only there**: `J` says of whatever signal is due that it is such a unit, and is kept by it. Which kinds of unit
 these are is nobody's concern here. -/
-structure Forces (ctx : Ctx) (y : Job) (J : State → Prop) : Prop where
-  aside : ∀ {s key sig}, J s → y.2.Known ctx y.1 s → Whole ctx s → Heads s key sig → Clear s key → Aside ctx y s key sig
-  next : ∀ {s t key sig}, J s → y.2.Known ctx y.1 s → Whole ctx s → Heads s key sig → Clear s key → act ctx key sig s = .ok t → J t
+structure Forces (ctx : Ctx) (y : Rival) (J : State → Prop) : Prop where
+  aside : ∀ {s key sig}, J s → y.Known s → Whole ctx s → Heads s key sig → Clear s key → Aside ctx y s key sig
+  next : ∀ {s t key sig}, J s → y.Known s → Whole ctx s → Heads s key sig → Clear s key → act ctx key sig s = .ok t → J t
 
 /-- What is known at each state of a stretch. **Local to the exchange.** -/
-structure Mid (ctx : Ctx) (y : Job) (J : State → Prop) (c : Config) : Prop where
+structure Mid (ctx : Ctx) (y : Rival) (J : State → Prop) (c : Config) : Prop where
   over : c.over = false
   round : c.round = []
   running : c.state.status = .running
   whole : Whole ctx c.state
-  known : y.2.Known ctx y.1 c.state
+  known : y.Known c.state
   inside : J c.state
 
 theorem silent_of {c : Config} (over : c.over = false) (round : c.round = []) (running : c.state.status = .running) (free : ¬ Busy c) : ∀ k : UnitKey, c.state.queuedSignals[k]? = none := fun k => by
@@ -248,6 +285,23 @@ theorem begins_run {y : Job} (begins : Begins ctx w flow scope source y) {c c' :
   obtain ⟨one, two⟩ := begins_token begins
   rw [token_run, one, two]; rfl
 
+theorem Rival.Waits_.runs {y : Rival} (waits : y.Waits_ ctx w flow scope source) {c c' : Config} : (closure Registry.hooks ctx).run (offers w flow scope source) c = some c' ↔ ∃ t, y.run c.state = .ok t ∧ c' = ⟨[], false, t⟩ := by
+  rw [token_run, waits.run]
+
+/-- **A kind lasts beside any stretch.** -/
+theorem kind_lasting (wired : Wired ctx) (asked : Asked ctx.program) (y : Job) : (rival ctx y).Lasting ctx where
+  near whole known := K5bClosers.known_neighbour wired asked whole known
+  lasts whole known sep waits adds whole' same := (K5bClosers.kind_lasts wired whole.bound known sep waits adds whole'.mixed.placed.1 fun {c} reads own => same c reads own).1
+
+/-- A token about to begin a plain User Task. -/
+theorem begins_waits (wired : Wired ctx) (asked : Asked ctx.program) {y : Job} (begins : Begins ctx w flow scope source y) : (rival ctx y).Waits_ ctx w flow scope source where
+  lasting := kind_lasting wired asked y
+  key := (begins_token begins).1
+  run := by obtain ⟨one, two⟩ := begins_token begins; funext s; show y.2.next.run ctx y.1 s = _; rw [one, two]; rfl
+  queued known := by have queued := known.site.queued; obtain ⟨one, two⟩ := begins_token begins; rw [one, two] at queued; exact queued
+  rest known := known.site.rest
+  quiet known ran := begins_quiet wired begins known ran
+
 theorem signal_run {key : UnitKey} {sig : Signal} {b : UnitKey} {c c' : Config} : (closure Registry.hooks ctx).run (.unit (.signal key sig b)) c = some c' ↔ ∃ t, act ctx key sig c.state = .ok t ∧ c' = ⟨[], false, t⟩ := by
   rw [unit_run]
   have same : ranUnit Registry.hooks ctx (.signal key sig b) c.state = (act ctx key sig c.state).toOption := by
@@ -259,8 +313,8 @@ theorem signal_run {key : UnitKey} {sig : Signal} {b : UnitKey} {c c' : Config} 
   cases act ctx key sig c.state <;> simp [Except.toOption]
 
 section stretch
-variable (wired : Wired ctx) (asked : Asked ctx.program) {y : Job} {J : State → Prop} (begins : Begins ctx w flow scope source y) (forces : Forces ctx y J)
-include wired asked begins forces
+variable (wired : Wired ctx) (asked : Asked ctx.program) {y : Rival} {J : State → Prop} (waits : y.Waits_ ctx w flow scope source) (forces : Forces ctx y J)
+include wired asked waits forces
 
 /-- **One cell**: what the stretch offers next and the token that waits run in either order, and the stretch goes on. -/
 theorem Mid.cell {c : Config} (mid : Mid ctx y J c) (busy : Busy c) {a : Action} (offered : (closure Registry.hooks ctx).offered c a) :
@@ -273,34 +327,32 @@ theorem Mid.cell {c : Config} (mid : Mid ctx y J c) (busy : Busy c) {a : Action}
   obtain ⟨key, sig, rfl, head, clear⟩ := (due_signal queued).mp due
   obtain ⟨own, effect, F, W, Holds, near, sep⟩ := (forces.aside mid.inside mid.known mid.whole head clear).unit
   have unrelated := (forces.aside mid.inside mid.known mid.whole head clear).unrelated
-  have rest := mid.known.site.rest
-  have token := K5bClosers.known_neighbour wired asked mid.whole mid.known
+  have rest := (waits.rest mid.known)
+  have token := waits.lasting.near mid.whole mid.known
   constructor
   · intro c' ran
     obtain ⟨t, made, rfl⟩ := signal_run.mp ran
     have cells := (tells_apart rest.formed (Kind.idle_of rest) mid.whole.called near.tells token.tells sep unrelated near.seat token.seat).1
-    have stays := (K5bClosers.kind_lasts wired mid.whole.bound mid.known sep near.tells.waits (near.adds t made) (near.rested made).formed fun {c} reads own => near.still made fun written => (cells c (near.writes c written) own).1 reads).1
+    have stays := waits.lasting.lasts mid.whole mid.known sep near.tells.waits (near.adds t made) (near.whole t made) fun c reads own => near.still made fun written => (cells c (near.writes c written) own).1 reads
     refine ⟨⟨rfl, rfl, (neighbour_status rest near made).trans mid.running, near.whole t made, stays, forces.next mid.inside mid.known mid.whole head clear made⟩, fun {u} ran' => ?_⟩
-    obtain ⟨z, made', rfl⟩ := (begins_run begins).mp ran'
+    obtain ⟨z, made', rfl⟩ := waits.runs.mp ran'
     obtain ⟨b, one, two⟩ := K5bClosers.neighbours_meet mid.whole rest near token sep unrelated made made'
-    exact ⟨⟨[], false, b⟩, (begins_run begins).mpr ⟨b, one, rfl⟩, ⟨rfl, (neighbour_status rest token one).trans mid.running, rfl, still_due (begins_quiet wired begins mid.known one) head clear⟩, signal_run.mpr ⟨z, two, rfl⟩⟩
+    exact ⟨⟨[], false, b⟩, waits.runs.mpr ⟨b, one, rfl⟩, ⟨rfl, (neighbour_status rest token one).trans mid.running, rfl, still_due (waits.quiet mid.known one) head clear⟩, signal_run.mpr ⟨z, two, rfl⟩⟩
   · intro b u ran ran'
-    obtain ⟨b, made, rfl⟩ := (begins_run begins).mp ran
+    obtain ⟨b, made, rfl⟩ := waits.runs.mp ran
     obtain ⟨z, made', rfl⟩ := signal_run.mp ran'
     obtain ⟨t, one, two⟩ := K5bClosers.neighbours_meet mid.whole rest token near sep.symm (K5bGeneral.Unrelated.symm unrelated) made made'
-    exact ⟨⟨[], false, t⟩, signal_run.mpr ⟨t, one, rfl⟩, (begins_run begins).mpr ⟨z, two, rfl⟩⟩
+    exact ⟨⟨[], false, t⟩, signal_run.mpr ⟨t, one, rfl⟩, waits.runs.mpr ⟨z, two, rfl⟩⟩
 
 omit forces in
 theorem Mid.token_rests {c b : Config} (mid : Mid ctx y J c) (ran : (closure Registry.hooks ctx).run (offers w flow scope source) c = some b) :
     b.over = false ∧ b.round = [] ∧ b.state.status = .running ∧ b.state.queuedSignals = c.state.queuedSignals := by
-  obtain ⟨t, made, rfl⟩ := (begins_run begins).mp ran
-  exact ⟨rfl, rfl, (neighbour_status mid.known.site.rest (K5bClosers.known_neighbour wired asked mid.whole mid.known) made).trans mid.running, begins_quiet wired begins mid.known made⟩
+  obtain ⟨t, made, rfl⟩ := waits.runs.mp ran
+  exact ⟨rfl, rfl, (neighbour_status (waits.rest mid.known) (waits.lasting.near mid.whole mid.known) made).trans mid.running, waits.quiet mid.known made⟩
 
 omit wired asked forces in
-theorem Mid.waits {c : Config} (mid : Mid ctx y J c) : c.state.queuedTokens[w]? = some (.flow flow scope source) := by
-  have queued := mid.known.site.queued
-  obtain ⟨one, two⟩ := begins_token begins
-  rw [one, two] at queued; exact queued
+theorem Mid.token_waits {c : Config} (mid : Mid ctx y J c) : c.state.queuedTokens[w]? = some (.flow flow scope source) := by
+  exact waits.queued mid.known
 
 /-- **The token moves in front of the whole stretch.** -/
 theorem Mid.before {c m : Config} {as : List Action} (mid : Mid ctx y J c) (part : Part (closure Registry.hooks ctx) Busy c as m) :
@@ -309,7 +361,7 @@ theorem Mid.before {c m : Config} {as : List Action} (mid : Mid ctx y J c) (part
   | nil => exact ⟨mid, fun ran => ⟨_, ran, .nil⟩⟩
   | snoc part busy offered ran ih =>
     obtain ⟨there, back⟩ := ih
-    obtain ⟨next, swap⟩ := (there.cell wired asked begins forces busy offered).1 ran
+    obtain ⟨next, swap⟩ := (there.cell wired asked waits forces busy offered).1 ran
     refine ⟨next, fun ran' => ?_⟩
     obtain ⟨b, one, stands, two⟩ := swap ran'
     obtain ⟨a', first, run⟩ := back one
@@ -322,69 +374,69 @@ theorem Mid.behind {c b m : Config} {as : List Action} (mid : Mid ctx y J c) (ra
   | nil => exact ⟨c, .nil, mid, ran⟩
   | @snoc as m next t part busy offered made ih =>
     obtain ⟨l, run, there, last⟩ := ih
-    obtain ⟨_, _, _, same⟩ := there.token_rests wired asked begins last
+    obtain ⟨_, _, _, same⟩ := there.token_rests wired asked waits last
     have busy' : Busy l := ⟨there.over, there.round, there.running, same ▸ busy.2.2.2⟩
     have offered' : (closure Registry.hooks ctx).offered l next := by
       obtain ⟨e, rfl, due⟩ := K5bLanes.only_units busy.2.1 (loud_due busy.2.2.2.choose_spec.choose_spec).choose_spec offered
       obtain ⟨_, _, _, k, sig, queued⟩ := busy
       obtain ⟨key, sig', rfl, head, clear⟩ := (due_signal queued).mp due
       exact ⟨there.over, there.running, there.round, still_due same.symm head clear⟩
-    have cell := there.cell wired asked begins forces busy' offered'
+    have cell := there.cell wired asked waits forces busy' offered'
     obtain ⟨c', one, two⟩ := cell.2 last made
     exact ⟨c', run.snoc offered' one, (cell.1 one).1, two⟩
 
 /-- What waits where a token is about to reach a heard throw, beside another token. -/
-structure Fork_ (ctx : Ctx) (v : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) (e : ElementId) (header : Header) (payload : EventPayload) (record : SignalThrow) (type_ : String) (w : UnitKey) (flow' : FlowId) (scope' : ScopeOccurrenceId) (source' : Option FlowSource) (y : Job) (J : State → Prop) (c : Config) : Prop where
+structure Fork_ (ctx : Ctx) (v : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) (e : ElementId) (header : Header) (payload : EventPayload) (record : SignalThrow) (type_ : String) (w : UnitKey) (flow' : FlowId) (scope' : ScopeOccurrenceId) (source' : Option FlowSource) (y : Rival) (J : State → Prop) (c : Config) : Prop where
   over : c.over = false
   round : c.round = []
   running : c.state.status = .running
   silent : ∀ k : UnitKey, c.state.queuedSignals[k]? = none
   whole : Whole ctx c.state
   cast : CastKnown ctx v flow scope source e header payload record type_ c.state
-  begins : Begins ctx w flow' scope' source' y
-  known : y.2.Known ctx y.1 c.state
-  beside : Beside_ ctx v flow e scope type_ header payload record w y.2.own (y.2.effect ctx c.state) c.state
+  waits : y.Waits_ ctx w flow' scope' source'
+  known : y.Known c.state
+  beside : Beside_ ctx v flow e scope type_ header payload record w y.own (y.effect c.state) c.state
   forces : Forces ctx y J
   hears : ∀ t, castRun ctx v flow scope source c.state = .ok t → J t
 
-omit begins forces in
+omit waits forces in
 /-- The stretch starts in what holds in between. -/
 theorem Fork_.mid {c a : Config} (fork : Fork_ ctx v flow scope source e header payload record type_ w flow' scope' source' y J c) (ran : (closure Registry.hooks ctx).run (offers v flow scope source) c = some a) : Mid ctx y J a := by
-  obtain ⟨over, round, running, silent, whole, cast, begins, known, beside, forces, hears⟩ := fork
-  have near := K5bClosers.known_neighbour wired asked whole known
+  obtain ⟨over, round, running, silent, whole, cast, waits, known, beside, forces, hears⟩ := fork
+  have near := waits.lasting.near whole known
   obtain ⟨t, made, rfl⟩ := token_run.mp ran
-  have cells := cast_apart wired cast near.tells beside.idle beside.rests ((begins_token begins).1 ▸ beside.unrelated) beside.apart
+  have cells := cast_apart wired cast near.tells beside.idle beside.rests (waits.key ▸ beside.unrelated) beside.apart
   obtain ⟨_, _, kept⟩ := (cast.runs wired).located c.state cast.start (fun c _ => .refl c _) t () (lift_ok.mpr made)
-  have stays := (K5bClosers.kind_lasts (p := castOwn scope) wired whole.bound known (idle_sep rfl beside.idle) (fun _ _ no => nomatch no) (cast.adds wired made) (cast.rested wired asked whole made).formed fun {c} read own => ((kept c).2 fun written => (cells.1 c written own).1 read).1).1
+  have stays := waits.lasting.lasts (p := castOwn scope) whole known (idle_sep rfl beside.idle) (fun _ _ no => nomatch no) (cast.adds wired made) (cast.whole wired asked whole made) fun c read own => ((kept c).2 fun written => (cells.1 c written own).1 read).1
   exact ⟨rfl, rfl, (cast.status wired made).trans running, cast.whole wired asked whole made, stays, hears t made⟩
 
-omit begins forces in
+omit waits forces in
 /-- The other token leaves the throw where it is. -/
 theorem Fork_.left {c b : Config} (fork : Fork_ ctx v flow scope source e header payload record type_ w flow' scope' source' y J c) (ran : (closure Registry.hooks ctx).run (offers w flow' scope' source') c = some b) :
     b.over = false ∧ b.round = [] ∧ b.state.status = .running ∧ (∀ k : UnitKey, b.state.queuedSignals[k]? = none) ∧ b.state.queuedTokens[v]? = some (.flow flow scope source) := by
-  obtain ⟨over, round, running, silent, whole, cast, begins, known, beside, forces, hears⟩ := fork
-  have near := K5bClosers.known_neighbour wired asked whole known
-  obtain ⟨t, made, rfl⟩ := (begins_run begins).mp ran
-  have ⟨_, before⟩ := cast_between wired asked whole cast near ((begins_token begins).1 ▸ beside)
-  exact ⟨rfl, rfl, (neighbour_status cast.start.site.rest near made).trans running, fun k => by rw [begins_quiet wired begins known made]; exact silent k, (before t made).start.site.queued⟩
+  obtain ⟨over, round, running, silent, whole, cast, waits, known, beside, forces, hears⟩ := fork
+  have near := waits.lasting.near whole known
+  obtain ⟨t, made, rfl⟩ := waits.runs.mp ran
+  have ⟨_, before⟩ := cast_between wired asked whole cast near (waits.key ▸ beside)
+  exact ⟨rfl, rfl, (neighbour_status cast.start.site.rest near made).trans running, fun k => by rw [waits.quiet known made]; exact silent k, (before t made).start.site.queued⟩
 
-omit begins forces in
+omit waits forces in
 /-- **A token that reaches a heard Signal throw exchanges with another token, together with all it forces**, in both orders. The two orders take equally
 many units, and either fails where the other does. -/
 theorem cast_square {c : Config} (fork : Fork_ ctx v flow scope source e header payload record type_ w flow' scope' source' y J c) :
     SquareAt (closure Registry.hooks ctx) Eq c (offers v flow scope source) (offers w flow' scope' source') ∧ SquareAt (closure Registry.hooks ctx) Eq c (offers w flow' scope' source') (offers v flow scope source) := by
   have mid := fun {a} ran => fork.mid wired asked (a := a) ran
   have left := fun {b} ran => fork.left wired asked (b := b) ran
-  obtain ⟨over, round, running, silent, whole, cast, begins, known, beside, forces, hears⟩ := fork
-  have near := K5bClosers.known_neighbour wired asked whole known
-  have beside := (begins_token begins).1 ▸ beside
+  obtain ⟨over, round, running, silent, whole, cast, waits, known, beside, forces, hears⟩ := fork
+  have near := waits.lasting.near whole known
+  have beside := waits.key ▸ beside
   constructor
   · refine SquareAt.ofStretches Busy Busy.offers (fun ran part free => ?_) fun {a xs t u ys m} ran part free ran' part' free' => ?_
-    · have there := ((mid ran).before wired asked begins forces part).1
-      exact token_offered there.over there.round there.running (silent_of there.over there.round there.running free) (there.waits begins)
-    · obtain ⟨there, back⟩ := (mid ran).before wired asked begins forces part
+    · have there := ((mid ran).before wired asked waits forces part).1
+      exact token_offered there.over there.round there.running (silent_of there.over there.round there.running free) (there.token_waits waits)
+    · obtain ⟨there, back⟩ := (mid ran).before wired asked waits forces part
       obtain ⟨a', one, run⟩ := back ran'
-      obtain ⟨over', round', running', same⟩ := there.token_rests wired asked begins ran'
+      obtain ⟨over', round', running', same⟩ := there.token_rests wired asked waits ran'
       have quiet : ¬ Busy u := fun busy => free ⟨there.over, there.round, there.running, same ▸ busy.2.2.2⟩
       have ended : ys = [] ∧ m = u := by
         clear free'
@@ -393,9 +445,9 @@ theorem cast_square {c : Config} (fork : Fork_ ctx v flow scope source e header 
         | snoc _ busy _ _ ih => obtain ⟨_, rfl⟩ := ih; exact (quiet busy).elim
       obtain ⟨rfl, rfl⟩ := ended
       obtain ⟨t', made, rfl⟩ := token_run.mp ran
-      obtain ⟨y, made', rfl⟩ := (begins_run begins).mp one
+      obtain ⟨y, made', rfl⟩ := waits.runs.mp one
       obtain ⟨b, first, second⟩ := cast_then wired asked whole cast near beside made made'
-      have ranY := (begins_run begins).mpr ⟨b, first, rfl⟩
+      have ranY := waits.runs.mpr ⟨b, first, rfl⟩
       obtain ⟨o, r, g, q, k⟩ := left ranY
       exact ⟨_, ranY, _, .cons (token_offered o r g q k) (token_run.mpr ⟨y, second, rfl⟩) run, rfl⟩
   · refine SquareAt.ofStretches Busy Busy.offers (fun {b xs t} ran part free => ?_) fun {b xs t u ys m} ran part free ran' part' free' => ?_
@@ -413,14 +465,14 @@ theorem cast_square {c : Config} (fork : Fork_ ctx v flow scope source e header 
           rw [q] at found; cases found
       obtain ⟨rfl, rfl⟩ := still
     · exact token_offered o r g q k
-    · obtain ⟨b', made, rfl⟩ := (begins_run begins).mp ran
+    · obtain ⟨b', made, rfl⟩ := waits.runs.mp ran
       obtain ⟨y, made', rfl⟩ := token_run.mp ran'
       obtain ⟨a, first, second⟩ := then_cast wired asked whole cast near beside made made'
       have ranX := token_run.mpr ⟨a, first, rfl⟩
-      obtain ⟨l, run, there, last⟩ := (mid ranX).behind wired asked begins forces ((begins_run begins).mpr ⟨y, second, rfl⟩) part'
-      obtain ⟨_, _, _, same⟩ := there.token_rests wired asked begins last
-      have quiet : ¬ Busy l := fun busy => free' (by obtain ⟨o', r', g', s'⟩ := there.token_rests wired asked begins last; exact ⟨o', r', g', s'.symm ▸ busy.2.2.2⟩)
-      exact ⟨_, ranX, _, run.append (.cons (token_offered there.over there.round there.running (silent_of there.over there.round there.running quiet) (there.waits begins)) last .nil), rfl⟩
+      obtain ⟨l, run, there, last⟩ := (mid ranX).behind wired asked waits forces (waits.runs.mpr ⟨y, second, rfl⟩) part'
+      obtain ⟨_, _, _, same⟩ := there.token_rests wired asked waits last
+      have quiet : ¬ Busy l := fun busy => free' (by obtain ⟨o', r', g', s'⟩ := there.token_rests wired asked waits last; exact ⟨o', r', g', s'.symm ▸ busy.2.2.2⟩)
+      exact ⟨_, ranX, _, run.append (.cons (token_offered there.over there.round there.running (silent_of there.over there.round there.running quiet) (there.token_waits waits)) last .nil), rfl⟩
 end stretch
 
 end K5bCasting

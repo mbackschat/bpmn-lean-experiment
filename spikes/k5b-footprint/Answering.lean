@@ -255,13 +255,13 @@ theorem sep {a b : Answer} (one : a.Stands ctx s) (two : b.Stands ctx s) (other 
 end Answer
 
 /-- **All the signals that wait**, each on an occurrence of its own, and none related to the token beside them. -/
-structure Answers (ctx : Ctx) (y : Job) (rest : List Answer) (s : State) : Prop where
+structure Answers (ctx : Ctx) (y : Rival) (rest : List Answer) (s : State) : Prop where
   stand : ∀ a ∈ rest, a.Stands ctx s
   apart : rest.Pairwise fun a b => Unrelated a.key b.key ∧ a.o.id ≠ b.o.id
-  beside : ∀ a ∈ rest, Unrelated a.key y.1
+  beside : ∀ a ∈ rest, Unrelated a.key y.key
   signals : ∀ (k : UnitKey) sig, s.queuedSignals[k]? = some sig → ∃ a ∈ rest, a.key = k ∧ a.signal = sig
 
-theorem Answers.next (wired : Wired ctx) (asked : Asked ctx.program) (whole : Whole ctx s) {y : Job} {rest : List Answer} (answers : Answers ctx y rest s) {a : Answer} (inside : a ∈ rest) (ran : act ctx a.key a.signal s = .ok t) : ∃ rest', Answers ctx y rest' t := by
+theorem Answers.next (wired : Wired ctx) (asked : Asked ctx.program) (whole : Whole ctx s) {y : Rival} {rest : List Answer} (answers : Answers ctx y rest s) {a : Answer} (inside : a ∈ rest) (ran : act ctx a.key a.signal s = .ok t) : ∃ rest', Answers ctx y rest' t := by
   obtain ⟨before, after, rfl⟩ := List.append_of_mem inside
   obtain ⟨stand, apart, beside, signals⟩ := answers
   have mine := stand a inside
@@ -288,7 +288,7 @@ theorem Answers.next (wired : Wired ctx) (asked : Asked ctx.program) (whole : Wh
         · exact List.mem_append_right _ two
 
 /-- **It is an invariant of a stretch** beside a token that goes on with no occurrence. -/
-theorem answers_force (wired : Wired ctx) (asked : Asked ctx.program) {y : Job} (idle : y.2.own.acts = none) : Forces ctx y fun s => ∃ rest, Answers ctx y rest s where
+theorem answers_force (wired : Wired ctx) (asked : Asked ctx.program) {y : Rival} (idle : y.own.acts = none) : Forces ctx y fun s => ∃ rest, Answers ctx y rest s where
   aside := by
     intro s key sig ⟨rest, answers⟩ _ whole head _
     obtain ⟨a, inside, rfl, rfl⟩ := answers.signals _ _ head.queued
@@ -424,15 +424,15 @@ theorem answers_listed (listeners : Listeners ctx receivers firing s) : ∃ answ
   exact bred_unrelated mixed qa qb ra rb ua ub other (.inl rfl) (.inl rfl)
 
 /-- **What the throw leaves is such a stretch.** -/
-theorem cast_answers (silent : ∀ k : UnitKey, s.queuedSignals[k]? = none) (goes : Goes ctx (thrower v flow e scope) type_ []) (listeners : Listeners ctx receivers firing s) {y : Job} (idles : Idles w flow' scope' source' y) (knownY : y.2.Known ctx y.1 t)
+theorem cast_answers (silent : ∀ k : UnitKey, s.queuedSignals[k]? = none) (goes : Goes ctx (thrower v flow e scope) type_ []) (listeners : Listeners ctx receivers firing s) {y : Rival} (waits_ : y.Waits_ ctx w flow' scope' source') (knownY : y.Known t)
     (unrelated : Unrelated v w) : ∃ rest, Answers ctx y rest t := by
   have fresh : s.occurrenceMap[(thrower v flow e scope).id]? = none := known.start.toArriveStart.absent known.unseeded
   have wholeT := known.whole wired asked whole ran
   have waits := child_waits asked whole known cast ran
   have leaves := leaver_stands wired asked whole known cast ran goes
-  obtain ⟨nameY, workY⟩ := idles.token
-  have queuedY : t.queuedTokens[w]? = some (.flow flow' scope' source') := by have := knownY.site.queued; rw [nameY, workY] at this; exact this
-  have bred : ∀ i, Unrelated (v.signalUnit i) y.1 := fun i => by rw [nameY]; exact bred_token wholeT.mixed (waits i).1 (waits i).2 queuedY (nameY ▸ knownY.unseeded) unrelated (.inl rfl)
+  have queuedY := waits_.queued knownY
+  have unseededY := waits_.key ▸ (waits_.lasting.near wholeT knownY).tells.unseeded
+  have bred : ∀ i, Unrelated (v.signalUnit i) y.key := fun i => by rw [waits_.key]; exact bred_token wholeT.mixed (waits i).1 (waits i).2 queuedY unseededY unrelated (.inl rfl)
   obtain ⟨answers, all, apart, found_⟩ := answers_listed wired asked whole known cast ran listeners
   generalize sole : leaver v flow e scope type_ receivers.length = l at leaves
   have key : l.key = v.signalUnit receivers.length := by rw [← sole]
@@ -464,20 +464,41 @@ theorem cast_answers (silent : ∀ k : UnitKey, s.queuedSignals[k]? = none) (goe
       · exact ⟨_, List.mem_append_right _ (.head _), by rw [at_]; exact key, signal.trans same.symm⟩
 end
 
+/-- A token whose element is run through, as the unit beside a stretch: an End Event without a trigger, inside a Sub-Process or not. -/
+abbrev through_rival (ctx : Ctx) (w : UnitKey) (flow : FlowId) (scope : ScopeOccurrenceId) (source : Option FlowSource) (e : ElementId) : Rival where
+  key := w
+  own := ⟨scope, none, false⟩
+  effect _ := K5bLeaves.choosingEffect ⟨scope, e⟩ {}
+  foot s := K5bClosers.passFoot w scope s
+  wide s := K5bClosers.passWide w scope s
+  run := tokenUnit Registry.hooks ctx w (.flow flow scope source)
+  Known := K5bClosers.TokenAt ctx w flow scope source
+  Holds _ := K5bClosers.TokenAt ctx w flow scope source
+
+theorem through_waits (wired : Wired ctx) (asked : Asked ctx.program) {leave : Leave} {flows : List FlowId} (through : Through ctx e type_ leave flows) (target : ctx.program.target? flow = some e) (unmarked : (ctx.program.element? e).any (·.jobBefore) = false)
+    (quiet : ¬ K5bAccuracy.Terminates ctx e) (sends : ∀ u, K5bThroughs.Sends ctx leave (begunTask w flow e scope) u) (unseeded : w ≠ .ofRoot .seed) (unoffered : ∀ s' : State, s'.issuing = w → offerFiring ctx s' = false) : (through_rival ctx w flow scope source e).Waits_ ctx w flow scope source := by
+  have near := fun {s} (whole : Whole ctx s) (start : K5bClosers.TokenAt ctx w flow scope source s) => K5bClosers.token_neighbour wired asked whole through target unmarked quiet sends unseeded unoffered start
+  exact { lasting := ⟨near, fun whole known sep waits adds whole' same => ((near whole known).lasts _ _ sep waits adds whole' same).1⟩, key := rfl, run := rfl, queued := fun known => known.1.site.queued, rest := fun known => known.1.site.rest
+          quiet := fun known ran => (K5bClosers.token_passes_ wired through target unmarked unseeded unoffered known.1 known.2 sends ran).signals.trans (Std.ExtTreeMap.ext_getElem? fun k => by
+            rw [Std.ExtTreeMap.getElem?_erase]
+            split
+            · rename_i same; rw [← Std.LawfulEqCmp.eq_of_compare same]; exact known.2.symm
+            · rfl) }
+
 /-- **The square of a throw that waiting catch Events hear**, asked where the two tokens wait. -/
 theorem caught_square (wired : Wired ctx) (asked : Asked ctx.program) {c : K5bTies.Config} (over : c.over = false) (round : c.round = []) (running : c.state.status = .running) (silent : ∀ k : UnitKey, c.state.queuedSignals[k]? = none) (whole : Whole ctx c.state)
     (known : CastKnown ctx v flow scope source e header payload record type_ c.state) (finish : payload.placement = .finish) (goes : Goes ctx (thrower v flow e scope) type_ [])
-    {y : Job} (begins : Begins ctx w flow' scope' source' y) (knownY : y.2.Known ctx y.1 c.state) (beside : Beside_ ctx v flow e scope type_ header payload record w y.2.own (y.2.effect ctx c.state) c.state)
+    {y : Rival} (waits : y.Waits_ ctx w flow' scope' source') (knownY : y.Known c.state) (beside : Beside_ ctx v flow e scope type_ header payload record w y.own (y.effect c.state) c.state)
     (listeners : ∀ receivers firing, Receives ctx header payload record (thrower v flow e scope) (arrived v flow e scope type_ c.state) receivers firing → Listeners ctx receivers firing c.state) :
     SquareAt (K5bTies.closure Registry.hooks ctx) Eq c (offers v flow scope source) (offers w flow' scope' source') ∧ SquareAt (K5bTies.closure Registry.hooks ctx) Eq c (offers w flow' scope' source') (offers v flow scope source) := by
-  have force := answers_force wired asked (y := y) (by rw [(begins_idles begins).own])
-  refine cast_square wired asked (y := y) (J := fun s => y.2.Known ctx y.1 s ∧ Whole ctx s → ∃ rest, Answers ctx y rest s) ⟨over, round, running, silent, whole, known, begins, knownY, beside, ?_, fun t ran both => ?_⟩
+  have force := answers_force wired asked (y := y) beside.idle
+  refine cast_square wired asked (y := y) (J := fun s => y.Known s ∧ Whole ctx s → ∃ rest, Answers ctx y rest s) ⟨over, round, running, silent, whole, known, waits, knownY, beside, ?_, fun t ran both => ?_⟩
   · exact ⟨fun inside knownY whole => force.aside (inside ⟨knownY, whole⟩) knownY whole, fun inside knownY whole head clear ran _ => force.next (inside ⟨knownY, whole⟩) knownY whole head clear ran⟩
   · obtain ⟨item, rest, firing, u, picked, threw, rfl⟩ := cast_leaves wired known.plain known.typed known.target known.unmarked known.unseeded known.start ran
     have leave : K5bThrown.leaving payload (thrower v flow e scope) = passes (thrower v flow e scope) [] := by unfold K5bThrown.leaving Kernel.Feature.Propagation.throwLeave; rw [finish]
     have cast := cast_of (flow := flow) (scope := scope) (e := e) threw
     rw [leave] at cast
-    exact cast_answers wired asked whole known cast ran silent goes (listeners _ firing picked) (begins_idles begins) both.1 beside.unrelated
+    exact cast_answers wired asked whole known cast ran silent goes (listeners _ firing picked) waits both.1 beside.unrelated
 
 end K5bCatching
 

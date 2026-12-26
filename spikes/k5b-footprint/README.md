@@ -62,7 +62,7 @@ The sixteenth pilot's modules (a heard Signal throw as one stretch over `Due`, a
 | Clusters | with no signal queued no fact is held by two waiting things (`exclusive_at_rest`), from existing laws |
 | Bystanders, Beside | the same for a Sub-Process beside the throw, and with everything asked of the state the throw finds (`claim_beside`) |
 
-The seventeenth pilot shows that the sixteenth's theorems speak of a real program: `K5bRally.program` is admitted, its start commits and its command opens, all evaluated by Lean's kernel with the standard axioms. Order: Computed, Copying, Checked, Normal, Forward, Unrolled, Rally, RallyRun, RallyRan, RallyMet, RallySquare, RallyClaim, ThrownEntry, EntryClaim, RallyEntry, LoopStep, UnmetLoop, Catching, Answering, Rethrow, RethrowRun, RethrowRan, RethrowMet, RethrowSquare. It changes Casting, Casts, Hears, Beside, Framing, Told, Threw, Spans, Spanned, Bystanders and the sixth pilot's Looping, so what imports them compiles again.
+The seventeenth pilot shows that the sixteenth's theorems speak of a real program: `K5bRally.program` is admitted, its start commits and its command opens, all evaluated by Lean's kernel with the standard axioms. Order: Computed, Copying, Checked, Normal, Forward, Unrolled, Rally, RallyRun, RallyRan, RallyMet, RallySquare, RallyClaim, ThrownEntry, EntryClaim, RallyEntry, LoopStep, UnmetLoop, Catching, Answering, Rethrow, RethrowRun, RethrowRan, RethrowMet, RethrowSquare. It changes Casting, Casts, Forced, Drained, Hears, Beside, Framing, Told, Threw, Spans, Spanned, Bystanders and the sixth pilot's Looping, so what imports them compiles again.
 
 Step 16 first stated `thrown_square` and `claim_beside` with an `audience` that ranged over every list of items whose broadcast is what the throw picks. No heard throw meets that (`audience_unmet`, kept in Unmet.lean as the reason for the change and no result of its own): a broadcast keeps the items' keys alone. `audience` now speaks of `Receives`, the items the throw really picks.
 
@@ -77,9 +77,9 @@ Step 16 first stated `thrown_square` and `claim_beside` with an `audience` that 
 | RallyEntry | all three at the reached state of the Rally program, with both runs shown to exist (`entry_runs`) |
 | LoopStep | a loop's finish as one step of the contract (`finish_step`) and what may stand beside it (`finish_aside`). **Conditional, no instance**: a state with an entered Sub-Process does not evaluate in Lean's kernel, because its key hashes the element's name |
 | Catching | an intermediate catch Event that hears a Signal: its firing and its completion are one unit, because a micro-step runs the sole completion it queued (`absorb`) |
-| Answering | the throw against another branch's arrival at a User Task when every receiver is a waiting catch Event, any number of them (`caught_square`); a broadcast that boundaries and catches both hear is not covered |
-| Rethrow, RethrowRun, RethrowRan, RethrowMet | the external review's rethrow program with a User Task `Y` added as the other branch, its commit and the state its command opens |
-| RethrowSquare | `caught_square` at that state with no hypothesis left; both first units run there (`square_runs`) |
+| Answering | the throw against another branch's arrival when every receiver is a waiting catch Event, any number of them (`caught_square`); the arrival is any `Rival`, a unit that writes nothing and lasts beside the stretch: one that begins a User Task (`begins_waits`) or one whose element is run through, such as an End Event (`through_waits`); a broadcast that boundaries and catches both hear is not covered |
+| Rethrow, RethrowRun, RethrowRan, RethrowMet | the external review's rethrow program with a User Task `Y` and an End Event `N` added as other branches, its commit and the state its command opens |
+| RethrowSquare | `caught_square` at that state with no hypothesis left, against `Y` (`square`) and against `N` (`square_end`); all three first units run there (`square_runs`, `end_runs`) |
 
 Step 6 first asked of a loop's finish that no occurrence is owned by the one that ends (`Ends'.unowned`). Every body that is a Sub-Process owns its children, so no such loop met it (`unowned_unmet`, kept in UnmetLoop.lean as the reason and no result of its own); the field is gone, and well-formedness carries its one use.
 

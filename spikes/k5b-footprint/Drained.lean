@@ -385,7 +385,7 @@ theorem Drain.leaves (wired : Wired ctx) (asked : Asked ctx.program) (whole : Wh
       cases same; rw [at_]; exact Std.ReflCmp.compare_self
 
 /-- **It is such an invariant**: no kind was asked what the throw does. -/
-theorem drains (wired : Wired ctx) (asked : Asked ctx.program) (y : Job) : Forces ctx y fun s => ∃ jobs l, Drain ctx y jobs l s where
+theorem drains (wired : Wired ctx) (asked : Asked ctx.program) (y : Job) : Forces ctx (rival ctx y) fun s => ∃ jobs l, Drain ctx y jobs l s where
   aside := by
     intro s key sig ⟨jobs, l, drain⟩ knownY whole head _
     rcases drain.signals _ _ head.queued with ⟨kind, inside, work⟩ | ⟨r, rfl, rfl, rfl⟩

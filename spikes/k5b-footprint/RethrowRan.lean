@@ -316,6 +316,8 @@ forward! throws_ writing_down Kernel.State := runs_.computed 0 "q1"
 forward! throws' writing_down Kernel.State := throws_
 forward! enters_ writing_down Kernel.State := runs_.computed 1 "q2"
 forward! enters' writing_down Kernel.State := enters_
+forward! ends_ writing_down Kernel.State := runs_.computed 2 "q3"
+forward! ends' writing_down Kernel.State := ends_
 
 end K5bRethrow
 

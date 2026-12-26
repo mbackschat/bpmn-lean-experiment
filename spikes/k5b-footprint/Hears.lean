@@ -595,7 +595,7 @@ theorem thrown_square (wired : Wired ctx) (asked : Asked ctx.program) {c : K5bTi
     (audience : ∀ receivers firing, Receives ctx header payload record (thrower v flow e scope) (arrived v flow e scope type_ c.state) receivers firing → Audience ctx scope scope' receivers firing c.state) :
     SquareAt (K5bTies.closure Registry.hooks ctx) Eq c (offers v flow scope source) (offers w flow' scope' source') ∧ SquareAt (K5bTies.closure Registry.hooks ctx) Eq c (offers w flow' scope' source') (offers v flow scope source) := by
   let J : State → Prop := fun s => y.2.Known ctx y.1 s ∧ Whole ctx s → ∃ jobs l, Drain ctx y jobs l s
-  refine cast_square wired asked (y := y) (J := J) ⟨over, round, running, silent, whole, known, begins, knownY, beside, ?_, fun t ran both => ?_⟩
+  refine cast_square wired asked (y := rival ctx y) (J := J) ⟨over, round, running, silent, whole, known, begins_waits wired asked begins, knownY, beside, ?_, fun t ran both => ?_⟩
   · have drains := drains wired asked y
     exact ⟨fun inside knownY whole => drains.aside (inside ⟨knownY, whole⟩) knownY whole, fun inside knownY whole head clear ran _ => drains.next (inside ⟨knownY, whole⟩) knownY whole head clear ran⟩
   · obtain ⟨item, rest, firing, u, picked, threw, rfl⟩ := cast_leaves wired known.plain known.typed known.target known.unmarked known.unseeded known.start ran

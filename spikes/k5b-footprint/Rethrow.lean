@@ -318,8 +318,8 @@ def program : Program where
   variables := []
   elements := [begins "S" "f0" none, .gateway (header "F" "parallelGateway") { kind := .parallel, incoming := [⟨"f0"⟩], outgoing := [⟨"f1"⟩, ⟨"f2"⟩, ⟨"f3"⟩] },
     hears "A" "f1" "a1", hears "B" "f2" "b1", throws "EA" "a1", ends "EB" "b1" none,
-    .activity (header "U" "userTask") { work := .user {}, envelope := { incoming := [⟨"f3"⟩], outgoing := [⟨"q1"⟩, ⟨"q2"⟩] } }, throws "X" "q1", task "Y" "q2" "y1" none, ends "OY" "y1" none]
-  flows := [edge "f0" "S" "F", edge "f1" "F" "A", edge "f2" "F" "B", edge "f3" "F" "U", edge "a1" "A" "EA", edge "b1" "B" "EB", edge "q1" "U" "X", edge "q2" "U" "Y", edge "y1" "Y" "OY"]
+    .activity (header "U" "userTask") { work := .user {}, envelope := { incoming := [⟨"f3"⟩], outgoing := [⟨"q1"⟩, ⟨"q2"⟩, ⟨"q3"⟩] } }, throws "X" "q1", task "Y" "q2" "y1" none, ends "OY" "y1" none, ends "N" "q3" none]
+  flows := [edge "f0" "S" "F", edge "f1" "F" "A", edge "f2" "F" "B", edge "f3" "F" "U", edge "a1" "A" "EA", edge "b1" "B" "EB", edge "q1" "U" "X", edge "q2" "U" "Y", edge "q3" "U" "N", edge "y1" "Y" "OY"]
 
 theorem admitted : AdmissionRegistry.admit program = none := by decide +kernel
 
