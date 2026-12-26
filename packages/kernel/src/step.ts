@@ -50,7 +50,7 @@ import {
 import { runDeferred } from "./step/deferred.js";
 import { deferred, effectContinuation, jobFailure, jobRun, locate } from "./step/jobs.js";
 import { advanceClock, admitHeadThen, cancelInstance, command, deliverEffectResult, startForm, startVariables } from "./step/inputs.js";
-import { loopInstance, perform, requireScope, writeAheadOfEnd, type SignalRun } from "./step/stale.js";
+import { interruptBehind, loopInstance, perform, requireScope, writeAheadOfEnd, type SignalRun } from "./step/stale.js";
 import { offerQueueMarkReported, offerQueuePending, readyIndexed } from "./step/offer-queue.js";
 import { offerSlot, type SlotKey } from "./step/offer.js";
 import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded } from "./step/idle.js";
@@ -226,6 +226,8 @@ function signalRun(hooks: Hooks, ctx: Ctx, next: Signal): SignalRun {
     case SignalTag.CompensationReady:
       return { ...other((state) => hooks.compensationReady(ctx, next.scope, next.trigger, next.ordinal, state), [], [],
         [next.scope]), ready: [next.scope, next.trigger, next.ordinal] };
+    case SignalTag.Interrupt:
+      return { ...other((state) => committed(interruptBehind(ctx, next.scope, next.element, state)), [], [], [next.scope]), subject: () => next.element };
     case SignalTag.Release:
       return { ...other((state) => releaseHeld(hooks, ctx, next.occurrence, state)), subject: (state) => occurrenceOf(state, next.occurrence)?.element ?? null };
   }
@@ -240,9 +242,8 @@ function dispatchSignal(hooks: Hooks, ctx: Ctx, next: Signal): (state: State) =>
 
 /** Run a completion when it is the only signal the micro-step enqueued, inside the micro-step, as `dispatchSignal` runs it. */
 function absorb(hooks: Hooks, ctx: Ctx, before: number, state: State): Outcome {
-  const queued = state.batchSignals.slice(before);
-  const only = queued.length === 1 ? queued[0] ?? null : null;
-  const sole = only === null ? null : signalRun(hooks, ctx, only);
+  const [only, second] = state.batchSignals.slice(before);
+  const sole = only === undefined || second !== undefined ? null : signalRun(hooks, ctx, only);
   return sole?.completion === true && finishOf(ctx, state, sole) === null && !offerFiring(ctx, state)
     ? perform(sole, { ...state, batchSignals: state.batchSignals.slice(0, before) }) : committed(state);
 }
@@ -580,9 +581,8 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
       const fired = admittedStartsFired(hooks, ctx, payload);
       const start = fired.ok ? chooseStart(payload.startEvent, fired.value) : failedWith<ElementId>(fired.failure);
       if (!start.ok) return start;
-      const seeded = queueBatch(initial(payload.instanceId, startVariables(program, payload), payload.businessKey),
-        unitRoot({ tag: UnitRootTag.Seed }));
-      const fresh = advanceClock(payload.atMs, seeded);
+      const fresh = advanceClock(payload.atMs,
+        queueBatch(initial(payload.instanceId, startVariables(program, payload), payload.businessKey), unitRoot({ tag: UnitRootTag.Seed })));
       if (!fresh.ok) return fresh;
       const unit = unitRoot({ tag: UnitRootTag.Input });
       const started = admitHeadThen(hooks, ctx, true, payload.transients ?? [], () => microStep(hooks, ctx, unit, { tag: CauseTag.Input, input: InputTag.Start }, start.value, root,

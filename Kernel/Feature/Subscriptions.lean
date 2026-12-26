@@ -402,40 +402,48 @@ def fireCatch (hooks : SubscriptionsHooks) (ctx : Ctx) (subscription : Subscript
   let outward := values.filter fun (name, _) => !held.any (·.1 == name)
   .ok (state.signal (.complete item.id.occurrence .outgoing (.values outward) .outward))
 
+/-- What an interrupting Event Sub-Process start's firing takes away at once, so that a later receiver of the same stimulus
+finds it gone: the fired item, the boundaries of the Sub-Process it interrupts (`State.withdrawHost`, CIB-INT-0044), and
+every open item and held occurrence's entry inside its scope occurrence. The occurrences go later, behind the work queued
+before the firing (#151). -/
+def withdrawFired (state : State) (item : OpenItem) : State :=
+  (((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).withdrawHeld item.scope
+
 /-- An Event Sub-Process marked `asyncBefore` fired (R-06, `Program.standsParent`): CIB writes the trigger's payload and
 interrupts the scope occurrence an interrupting one fires in at the firing (`EventHandlerImpl.java:56-62`,
 `PvmAtomicOperationInterruptScope.java:42`), then makes the Event Sub-Process's start a job
-(`AsyncContinuationJobHandler.java:132-135`). An interrupting one's firing clears that occurrence as its begin would
-(`Ctx.interruptInside`, `Proofs.Step.registered_firingInterrupts`), the fired item and its reservation with it, as
-they lie there, so its begin clears nothing (`Scopes.enterSubProcess`); a non-interrupting one's item stays open, and a
-closed Timer's reservation, which no begin takes, is cancelled (a cycle Timer reopened first), as a marked start's and
-boundary's are (R-37). The
-values are written outward from the item's scope occurrence and the job stands there on the Event Sub-Process's job counter (`SubscriptionsHooks.standBefore`), whose run begins it afresh
-(`fireJob`), unreserved. Its runtime checks never fail from a well-formed state
-(`Proofs.Step.registered_firingPlaced`). -/
+(`AsyncContinuationJobHandler.java:132-135`). An interrupting one's firing withdraws as an unmarked one's does
+(`withdrawFired`) and queues the write and then the clearing its begin would do (`Signal.interrupt`,
+`Proofs.Step.registered_firingInterrupts`), which keeps the job alone, the start's reservation cleared with the rest.
+The clearing runs in the same closure, behind the work queued before the firing, which may act on what it ends: a Signal
+queues its receivers' firings ahead of its thrower's own completion (#151, CIB-OP-0019). The begin then clears nothing
+(`Scopes.enterSubProcess`); a non-interrupting one's item stays open, and a closed Timer's reservation, which no begin
+takes, is cancelled (a cycle Timer reopened first), as a marked start's and boundary's are (R-37). The values are
+written outward from the item's scope occurrence and the job stands there on the Event Sub-Process's job counter
+(`SubscriptionsHooks.standBefore`), whose run begins it afresh (`fireJob`), unreserved. Its runtime checks never fail
+from a well-formed state (`Proofs.Step.registered_firingPlaced`). -/
 def standFired (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : ElementId) (interrupting : Bool)
     (item : OpenItem) (values : List (String × Value)) (state : State) : Outcome :=
-  let stood (fired : State) : Outcome :=
-    hooks.standBefore ctx eventSubProcess none item.scope
-      (fired.signal (.write item.scope values { rule := .outward, source := fired.scopeSource item.scope }))
+  let written (fired : State) : State :=
+    fired.signal (.write item.scope values { rule := .outward, source := fired.scopeSource item.scope })
+  let stood (fired : State) : Outcome := hooks.standBefore ctx eventSubProcess none item.scope fired
   if !state.stands item.scope then .error (.semanticFailure .invariant "event-subprocess-scope-gone")
-  else if interrupting then stood (ctx.interruptInside item.scope [] none state)
+  else if interrupting then stood ((written (withdrawFired state item)).signal (.interrupt item.scope eventSubProcess))
   else
     match afterFiring state item with
-    | (state, none) => stood state
-    | (state, some reserved) => stood (state.signal (.cancel reserved))
+    | (state, none) => stood (written state)
+    | (state, some reserved) => stood (written (state.signal (.cancel reserved)))
 
-/-- An Event Sub-Process start fired: an interrupting start closes and at once withdraws the boundaries of the
-Sub-Process it interrupts (`State.withdrawHost`, CIB-INT-0044) and every item inside its scope occurrence, so a later
-receiver of the same stimulus finds them gone; a non-interrupting one continues as `afterFiring` says. The scopes
-feature starts the occurrence, which begins the start Event with the reservation, if any; the values the firing admitted
-are written outward from the new occurrence once it is entered (`Step.writeStart`), never installed as its locals; a
-Message delivery's triggered-scope values ride the begin (`BeginRequest.locals`) and are installed as the new
-occurrence's own (`Step.installLocals`), its local ones written first (`eventStartTargets`). A start that stands its
-`asyncBefore` as a job (`Program.standingScopeStart?`, R-37) hands the Event Sub-Process no reservation, since the job's
-run begins the start afresh: an interrupting one's reservation goes with the scope occurrence it clears, as it lies
-there; a closed Timer's, which nothing would clear, is cancelled. An Event Sub-Process that stands its own `asyncBefore`
-(`Program.standsParent`, R-06) fires through `standFired`. -/
+/-- An Event Sub-Process start fired: an interrupting start withdraws at once what it interrupts (`withdrawFired`); a
+non-interrupting one continues as `afterFiring` says. The scopes feature starts the occurrence, which begins the start
+Event with the reservation, if any; the values the firing admitted are written outward from the new occurrence once it
+is entered (`Step.writeStart`), never installed as its locals; a Message delivery's triggered-scope values ride the
+begin (`BeginRequest.locals`) and are installed as the new occurrence's own (`Step.installLocals`), its local ones
+written first (`eventStartTargets`). A start that stands its `asyncBefore` as a job (`Program.standingScopeStart?`,
+R-37) hands the Event Sub-Process no reservation, since the job's run begins the start afresh: an interrupting one's
+reservation goes with the scope occurrence it clears, as it lies there; a closed Timer's, which nothing would clear, is
+cancelled. An Event Sub-Process that stands its own `asyncBefore` (`Program.standsParent`, R-06) fires through
+`standFired`. -/
 def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : ElementId) (item : OpenItem) (fired : Fired) (state : State) :
     Outcome := do
   let start := (ctx.program.element? eventSubProcess).bind (·.scope?) |>.bind fun (_, payload) => ctx.eventStart payload
@@ -448,9 +456,9 @@ def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : E
     let locals := (firedTargets fired).2
     if ctx.program.standsParent eventSubProcess then standFired hooks ctx eventSubProcess interrupting item values state
     else if interrupting then
-      let cleared := (((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).withdrawHeld item.scope
-      .ok (cleared.signal (.begin { element := eventSubProcess, scope := item.scope, writes := values, locals
-                                    inner := if standing then none else some item.id.occurrence }))
+      let inner := if standing then none else some item.id.occurrence
+      .ok ((withdrawFired state item).signal
+        (.begin { element := eventSubProcess, scope := item.scope, writes := values, inner, locals }))
     else
       let (state, inner) := afterFiring state item
       if standing then

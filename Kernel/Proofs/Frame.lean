@@ -4,6 +4,7 @@ public import Kernel.Proofs.Frame.Derived
 public import Kernel.Proofs.Frame.Both
 public import Kernel.Laws.State.RemovalIssuer
 public import Kernel.Laws.Step.Covers
+public import Kernel.Laws.Step.Interrupt
 
 /-! # Proofs: `Step`'s phases beside `WellFormed`
 
@@ -80,6 +81,10 @@ theorem bodyPhases_alongside {rel : Program → State → Prop} (phases : Laws.S
       (popped.imp fun _ => Exists.imp fun _ => Exists.imp fun _ => Exists.imp fun _ queued => queued.imp fun _ held => held.1)
     ⟨⟨reserved.1, (side _).reserve s element scope holds.1 stands (pending.imp fun _ => And.imp_left And.right) popped
       holds.2⟩, reserved.2⟩
+  interrupt ctx s _ _ holds stands := Laws.Step.interruptInside_jobs holds.1 holds.2 stands
+    (fun host => (side _).disarm s host holds.1 holds.2)
+    (fun t formed present kept held => (side _).clearInside ctx.positionLe t _ _ formed present kept held)
+    (fun _ _ held => (side _).frame _ _ .same held) fun _ _ held => (side _).frame _ _ .same held
   cancel _ le s id holds popped :=
     ⟨phases.cancel _ le _ id holds.1 (popped.imp fun _ held => held.1), (side _).cancel le s id holds.1 holds.2⟩
 

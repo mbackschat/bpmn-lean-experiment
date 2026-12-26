@@ -75,7 +75,7 @@ targets. A scope occurrence key reads as issued by the counter of its deepest st
 ancestor (`scopeIssued`), and an occurrence key by its scope occurrence's (`occurrenceIssued`), so a key below a removed
 subtree is only known to lie below an issued one, and reads as removed (KD1); only a key its standing counter has not
 reached fails as never issued (`gone`, `requireScope`). A completion and a cancellation name the occurrence they act on, a
-write, a removal, a compensation and a compensation's failure the scope occurrence they act from (`gone`); a firing finds
+write, a removal, a compensation, a compensation's failure and a queued interruption the scope occurrence they act from (`gone`); a firing finds
 no item (`Signal.fire`); a `raise` names its origin only as provenance and runs at the head of a queue a token emptied;
 `endInstance` names nothing. -/
 def stale (state : State) (work : SignalWork) : Bool :=
@@ -103,6 +103,14 @@ def gone (state : State) (work : SignalWork) : Option String :=
   if work.requires.any (fun scope => !state.stands scope) then some "queued-work-scope-gone"
   else if work.acts.any (fun id => (state.occurrence? id).isNone) then some "queued-work-occurrence-gone"
   else none
+
+/-- Clear the scope occurrence `scope` its Event Sub-Process `element` interrupted, keeping the jobs that Event Sub-Process
+stands there (`Ctx.interruptInside`; R-06). The firing queued this behind the work queued before it, whose occurrences
+the clearing may end (#151). The jobs are read from the state: a later receiver of the same Signal that interrupts an
+enclosing scope occurrence, a caller's say, has by then withdrawn the job this firing stood, and its own queued
+interruption ends the rest. -/
+def interruptBehind (ctx : Ctx) (scope : ScopeOccurrenceId) (element : ElementId) (state : State) : State :=
+  ctx.interruptInside scope ((state.standingJobs element scope).map (·.id.occurrence)) none state
 
 /-- Whether the batch `works` of one micro-step queues a variable change ahead of work that ends what the change's
 Conditional firing may still need standing (`SignalWork.ends`): a raise, whose catch removes the scopes it leaves, or a

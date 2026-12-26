@@ -60,6 +60,7 @@ def signalName : Signal → String
   | .endInstance _ _ => "endInstance"
   | .compensate _ _ _ _ _ => "compensate"
   | .compensationReady _ _ _ => "compensationReady"
+  | .interrupt _ _ => "interrupt"
   | .release _ => "release"
 
 /-- What follows an occurrence that left: its continuation, or, for one raised away, only a Multi-Instance body or a
@@ -184,6 +185,8 @@ def signalWork (hooks : Hooks) (ctx : Ctx) : Signal → SignalWork
   | .compensationReady scope trigger ordinal =>
     { requires := [scope], ready := some (scope, trigger, ordinal)
       run := hooks.compensationReady ctx scope trigger ordinal }
+  | .interrupt scope element =>
+    { requires := [scope], subject := fun _ => some element, run := fun state => .ok (interruptBehind ctx scope element state) }
   | .release occurrence =>
     { subject := fun state => (state.occurrence? occurrence).map (·.element), run := releaseHeld hooks ctx occurrence }
 
@@ -350,8 +353,7 @@ def settle (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → List SlotKey
       | [] =>
       match firstBreadth state.queuedSignals with
       | some (unit, next) => spend more work state fun more work => do
-        let cause := Cause.signal (signalName next)
-        let after ← microStep hooks body unit cause none State.root (dispatchSignal hooks body next)
+        let after ← microStep hooks body unit (Cause.signal (signalName next)) none State.root (dispatchSignal hooks body next)
           { state with queuedSignals := state.queuedSignals.erase unit }
         more work (log.record unit) [] after
       | none =>
@@ -421,8 +423,7 @@ def settleUnder (hooks : Hooks) (ctx : Ctx) (schedule : Schedule) :
       | none =>
         match firstBreadth state.queuedSignals with
         | some (unit, next) => spend more work state fun more work => do
-          let cause := Cause.signal (signalName next)
-          let after ← microStep hooks body unit cause none State.root (dispatchSignal hooks body next)
+          let after ← microStep hooks body unit (Cause.signal (signalName next)) none State.root (dispatchSignal hooks body next)
             { state with queuedSignals := state.queuedSignals.erase unit }
           more none work (log.record unit) [] after
         | none =>
@@ -500,8 +501,7 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) :
       | [] =>
       match firstBreadth state.queuedSignals with
       | some (unit, next) => spend more work state fun more work => do
-        let cause := Cause.signal (signalName next)
-        let after ← microStep hooks body unit cause none State.root (dispatchSignal hooks body next)
+        let after ← microStep hooks body unit (Cause.signal (signalName next)) none State.root (dispatchSignal hooks body next)
           { state with queuedSignals := state.queuedSignals.erase unit }
         let runs := rereadRuns schedule runs (log.record unit) unit after
         more work (log.record unit) [] (queue.ran (log.record unit) unit after.queuedTokens)

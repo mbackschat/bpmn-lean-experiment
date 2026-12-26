@@ -66,7 +66,7 @@ def beginsOf (signals : List Signal) : List BeginRequest :=
     | .begin request => some request
     | .raise _ _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _ _
     | .occur _ _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _
-    | .compensationReady _ _ _ | .release _ => none
+    | .compensationReady _ _ _ | .interrupt _ _ | .release _ => none
 
 /-- The requests of the deferred begins of `tokens`, in stack order. -/
 def deferredOf (tokens : List Token) : List BeginRequest :=
@@ -223,7 +223,7 @@ def occursOf (signals : List Signal) : List ElementId :=
     | .occur element _ _ _ _ _ => some element
     | .compensate _ _ _ _ resume => resume.bind Resume.occurs?
     | .raise _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _
-    | .remove _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationReady _ _ _ | .release _ => none
+    | .remove _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationReady _ _ _ | .interrupt _ _ | .release _ => none
 
 /-- A release reserves no element, so a proof outside the Signal owners reads this instead of unfolding `occursOf`. -/
 theorem occursOf_release (occurrence : OccurrenceId) : occursOf [Signal.release occurrence] = [] := rfl
@@ -309,8 +309,8 @@ a completion by named flows, whose tokens it queues there. An invariant over whe
 def placing : Signal → Bool
   | .occur _ _ _ _ _ _ | .raise _ _ => true
   | .complete _ (.flows selected) _ _ => !selected.isEmpty
-  | .complete _ .outgoing _ _ | .complete _ .raised _ _ | .begin _ | .write _ _ _
-  | .remove _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensate _ _ _ _ _ | .compensationReady _ _ _ | .release _ => false
+  | .complete _ .outgoing _ _ | .complete _ .raised _ _ | .begin _ | .write _ _ _ | .remove _ _ _ | .cancel _ | .fire _ _
+  | .endInstance _ _ | .compensate _ _ _ _ _ | .compensationReady _ _ _ | .interrupt _ _ | .release _ => false
 
 /-- A completion by no named flow places nothing. -/
 theorem placing_complete {occurrence : OccurrenceId} {leave : Leave} {writes : Outputs} {rule : WriteRule}
@@ -1119,6 +1119,9 @@ structure BodyPhases (inv : Program → State → Prop) (pick : Pick := .free) :
   cancellation may name reads (`Laws.Step.cancel_parkedSound`). -/
   cancel : ∀ program le state id, inv program state → Laws.State.Popped (inv program) (.cancel id) state →
     inv program (state.cancelOccurrence le id)
+  /-- A queued interruption's clearing of a standing scope occurrence, but for the handler's jobs (`Step.interruptBehind`). -/
+  interrupt : ∀ (ctx : Ctx) (state : State) scope element, inv ctx.program state → ScopeStands state scope →
+    inv ctx.program (ctx.interruptInside scope ((state.standingJobs element scope).map (·.id.occurrence)) none state)
 
 /-- An origin under `settle` is one under any pick: `Step.settle`'s order takes queued work every pick may take. -/
 theorem BeginOrigin.ofSettle {pick : Pick} {inv : Program → State → Prop} {program : Program} {state : State}

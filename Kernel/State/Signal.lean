@@ -108,6 +108,10 @@ inductive Signal where
   the handler that waits for two or more others at `ordinal` in the run's joins (`CompensationRun.joins`), or at the
   joins' length the run's end, each a unit of its own. -/
   | compensationReady (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (ordinal : Nat)
+  /-- The scope occurrence `scope` is interrupted by its Event Sub-Process `element`, whose firing withdrew it and stood its
+  `asyncBefore` as a job (R-06): clear all but the jobs `element` still stands there, behind the work queued before the
+  firing (#151, `Kernel.Step.interruptBehind`). -/
+  | interrupt (scope : ScopeOccurrenceId) (element : ElementId)
   /-- Re-evaluate the InputSet of the held occurrence `occurrence`, which a write may have made available
   (`Kernel.Step.Release`). -/
   | release (occurrence : OccurrenceId)

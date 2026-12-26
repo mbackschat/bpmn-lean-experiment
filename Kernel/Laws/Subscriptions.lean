@@ -198,6 +198,11 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
     item.site = .start → Laws.Flow.Linked program item.element element →
     inv (((((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).withdrawHeld item.scope).signal
       (.begin { element, scope := item.scope, writes, locals }))
+  /-- An interrupting marked Event Sub-Process's firing (R-06, `Feature.Subscriptions.standFired`): withdrawn as
+  `insideBegin`, then its values' write and the clearing its begin would do queued (`Signal.interrupt`). -/
+  insideInterrupt : ∀ state item element values writer, inv state → item ∈ itemList state.openItems →
+    inv (((((((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).withdrawHeld item.scope).signal
+      (.write item.scope values writer))).signal (.interrupt item.scope element))
   closeBegin : ∀ state item element writes locals, inv state → item ∈ itemList state.openItems →
     item.site = .start → ((program.element? item.element).bind (·.start?)).isSome = true → Laws.Flow.Linked program item.element element →
     inv ((state.closeItem item.id).signal (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence, locals }))
@@ -1472,64 +1477,74 @@ theorem standBoundary_stands {hooks : Feature.Subscriptions.SubscriptionsHooks} 
       · exact stood _ (closeCancel_stores state item none).1 gone
       · exact stood _ (closeCancel_stores state item (some detail)).1 gone
 
+/-- What an interrupting start's firing withdraws at once touches no scope occurrence and no instance entry. -/
+theorem withdrawFired_stores (state : State) (item : OpenItem) :
+    (Feature.Subscriptions.withdrawFired state item).scopeMap = state.scopeMap ∧
+      (Feature.Subscriptions.withdrawFired state item).slots.instances = state.slots.instances := by
+  have closed : (state.closeItem item.id).scopeMap = state.scopeMap ∧
+      (state.closeItem item.id).slots.instances = state.slots.instances := by
+    rw [Laws.State.closeItem_eq]; exact ⟨rfl, rfl⟩
+  have hosted : ∀ s : State, (s.withdrawHost item.scope).scopeMap = s.scopeMap ∧
+      (s.withdrawHost item.scope).slots.instances = s.slots.instances := fun s => by
+    rcases Laws.State.withdrawHost_cases s item.scope with same | ⟨host, same⟩ <;> rw [same]
+    · exact ⟨rfl, rfl⟩
+    · rw [Laws.State.disarm_def]; exact ⟨rfl, rfl⟩
+  have inside : ∀ s : State, (s.withdrawInside item.scope).scopeMap = s.scopeMap ∧
+      (s.withdrawInside item.scope).slots.instances = s.slots.instances := fun s => by
+    rw [Laws.State.withdrawInside_eq]; exact ⟨rfl, rfl⟩
+  have held : ∀ s : State, (s.withdrawHeld item.scope).scopeMap = s.scopeMap ∧
+      (s.withdrawHeld item.scope).slots.instances = s.slots.instances := fun s => by
+    rw [Laws.State.withdrawHeld_eq]; exact ⟨rfl, rfl⟩
+  unfold Feature.Subscriptions.withdrawFired
+  exact ⟨(held _).1.trans ((inside _).1.trans ((hosted _).1.trans closed.1)),
+    (held _).2.trans ((inside _).2.trans ((hosted _).2.trans closed.2))⟩
+
 /-- A marked Event Sub-Process's firing (R-06, `Feature.Subscriptions.standFired`) keeps `inv`: an interrupting one's
-clearing of the scope occurrence it fires in (`clear`), which the firing checks stands, or a Message item left open, or
-a Timer's item closed or reopened and its reservation cancelled, the values' write, then the job `hooks.standBefore`
-stands there. -/
+withdrawal with the write and the clearing it queues, or a Message item left open, or a Timer's item closed or reopened
+and its reservation cancelled, and the values' write, then the job `hooks.standBefore` stands there. -/
 theorem standFired_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps ctx.program inv)
     {hooks : Feature.Subscriptions.SubscriptionsHooks} {eventSubProcess : ElementId} {interrupting : Bool}
     {item : OpenItem} {values : List (String × Value)} {state after : State} (holds : inv state)
     (member : item ∈ itemList state.openItems) (site : item.site = .start)
     (reservable : Laws.IL.Reservable ctx.program item.element) (repeatable : Laws.State.Repeatable ctx.program item.element)
-    (clear : ∀ s, inv s → item.scope ∈ Laws.State.scopeIds s →
-      inv (ctx.interruptInside item.scope [] none s) ∧
-        item.scope ∈ Laws.State.scopeIds (ctx.interruptInside item.scope [] none s))
     (stand : ∀ element scope (s t : State), inv s → (∃ entry ∈ s.scopes, entry.id = scope) →
       hooks.standBefore ctx element none scope s = .ok t → inv t)
     (ran : Feature.Subscriptions.standFired hooks ctx eventSubProcess interrupting item values state = .ok after) :
     inv after := by
-  have stood : ∀ fired, inv fired → item.scope ∈ Laws.State.scopeIds fired →
-      hooks.standBefore ctx eventSubProcess none item.scope (fired.signal (.write item.scope values
-        { rule := .outward, source := fired.scopeSource item.scope })) = .ok after → inv after := by
-    intro fired firedHolds present ran
-    obtain ⟨entry, inside, same⟩ := List.mem_map.mp present
-    exact stand _ _ _ _ (ops.write _ _ _ _ firedHolds) ⟨entry, by rw [Laws.State.signal_eq]; exact inside, same⟩ ran
   unfold Feature.Subscriptions.standFired at ran
   dsimp only at ran
   split at ran
   · cases ran
   · rename_i standing
-    have present : item.scope ∈ Laws.State.scopeIds state := by
+    have present : ∃ entry ∈ state.scopes, entry.id = item.scope := by
       rw [Bool.not_eq_true', Bool.not_eq_false, Laws.State.stands_eq] at standing
       obtain ⟨entry, found⟩ := Option.isSome_iff_exists.mp standing
-      exact List.mem_map.mpr ⟨entry, (Laws.State.scopeOf?_some found).1, (Laws.State.scopeOf?_some found).2⟩
+      exact ⟨entry, Laws.State.scopeOf?_some found⟩
+    have still : ∀ fired : State, fired.scopeMap = state.scopeMap → ∃ entry ∈ fired.scopes, entry.id = item.scope :=
+      fun fired same => by rw [Laws.State.scopes_congr same]; exact present
     split at ran
-    · obtain ⟨cleared, stays⟩ := clear _ holds present
-      exact stood _ cleared stays ran
-    · have kept : ∀ reopen, item.scope ∈ Laws.State.scopeIds
-          ((closedTimer state item reopen).signal (.cancel item.id.occurrence)) := fun reopen => by
-        unfold Laws.State.scopeIds at present ⊢
-        rw [Laws.State.scopes_eq, (closeCancel_stores state item reopen).1, ← Laws.State.scopes_eq]
-        exact present
-      split at ran
+    · refine stand _ _ _ _ (ops.insideInterrupt _ _ _ _ _ holds member) (still _ ?_) ran
+      rw [Laws.State.signal_eq, Laws.State.signal_eq]
+      exact (withdrawFired_stores state item).1
+    · split at ran
       · rename_i left found
         rcases afterFiring_cases state item with same | same | ⟨_, _, same⟩ <;> rw [same] at found <;> cases found
-        exact stood _ holds present ran
+        exact stand _ _ _ _ (ops.write _ _ _ _ holds) (still _ (by rw [Laws.State.signal_eq])) ran
       · rename_i left reserved found
         rcases afterFiring_cases state item with same | same | ⟨detail, timed, same⟩ <;> rw [same] at found <;> cases found
-        · exact stood _ (ops.closeCancel _ _ holds member) (kept none) ran
-        · exact stood _ (ops.reopenCancel _ _ _ holds member timed (by rw [site, Laws.State.role_start]) reservable
-            repeatable) (kept (some detail)) ran
+        · exact stand _ _ _ _ (ops.write _ _ _ _ (ops.closeCancel _ _ holds member))
+            (still _ (by rw [Laws.State.signal_eq]; exact (closeCancel_stores state item none).1)) ran
+        · exact stand _ _ _ _ (ops.write _ _ _ _ (ops.reopenCancel _ _ _ holds member timed
+            (by rw [site, Laws.State.role_start]) reservable repeatable))
+            (still _ (by rw [Laws.State.signal_eq]; exact (closeCancel_stores state item (some detail)).1)) ran
 
 /-- A marked Event Sub-Process's firing (R-06, `Feature.Subscriptions.standFired`) never fails semantically where its
-item's scope occurrence stands (`event-subprocess-scope-gone`), its interrupting clear keeps what that scope occurrence
-declares (`cleared`), and `hooks.standBefore` places the job wherever it declares what it declared (`stand`): the write
-before it keeps the declaration, as does a closed Timer's reservation's cancellation (`closeCancel_stores`). -/
+item's scope occurrence stands (`event-subprocess-scope-gone`), and `hooks.standBefore` places the job wherever that
+scope occurrence declares what it declared (`stand`): an interrupting one's withdrawal, a closed Timer's reservation's
+cancellation and what the firing queues all keep the declaration. -/
 theorem standFired_placed {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ctx} {eventSubProcess : ElementId}
     {interrupting : Bool} {item : OpenItem} {values : List (String × Value)} {state : State} {cause : SemanticCause}
     {code : String} (stands : state.stands item.scope = true)
-    (cleared : Laws.State.declaredAt ctx.program (ctx.interruptInside item.scope [] none state) item.scope =
-      Laws.State.declaredAt ctx.program state item.scope)
     (stand : ∀ s, Laws.State.declaredAt ctx.program s item.scope = Laws.State.declaredAt ctx.program state item.scope →
       hooks.standBefore ctx eventSubProcess none item.scope s ≠ .error (.semanticFailure cause code)) :
     Feature.Subscriptions.standFired hooks ctx eventSubProcess interrupting item values state ≠
@@ -1539,7 +1554,8 @@ theorem standFired_placed {hooks : Feature.Subscriptions.SubscriptionsHooks} {ct
   unfold Feature.Subscriptions.standFired
   simp only [stands, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
   split
-  · exact stand _ ((written _ _).trans cleared)
+  · exact stand _ ((written _ _).trans ((written _ _).trans (Laws.State.declaredAt_congr
+      (withdrawFired_stores state item).1 (withdrawFired_stores state item).2 _)))
   · split
     · rename_i left found
       rcases afterFiring_cases state item with same | same | ⟨_, _, same⟩ <;> rw [same] at found <;> cases found
@@ -1551,16 +1567,16 @@ theorem standFired_placed {hooks : Feature.Subscriptions.SubscriptionsHooks} {ct
       · exact stand _ ((written _ _).trans (Laws.State.declaredAt_congr (closeCancel_stores state item (some detail)).1
           (closeCancel_stores state item (some detail)).2 _))
 
-/-- An interrupting marked Event Sub-Process's firing (R-06) that commits stands its job after the clear of the scope
-occurrence it fires in (`Ctx.interruptInside`, nothing kept) and the values' write there: the interruption happens at
-the firing, as `Proofs.Step.registered_firingInterrupts` states it. -/
+/-- An interrupting marked Event Sub-Process's firing (R-06) that commits stands its job after it withdrew what it ends
+and queued, behind everything queued before it, the values' write and then the clearing of the scope occurrence it fires
+in: the interruption belongs to the firing's closure, as `Proofs.Step.registered_firingInterrupts` states it. -/
 theorem standFired_interrupts {hooks : Feature.Subscriptions.SubscriptionsHooks} {ctx : Ctx} {eventSubProcess : ElementId}
     {item : OpenItem} {values : List (String × Value)} {state after : State}
     (ran : Feature.Subscriptions.standFired hooks ctx eventSubProcess true item values state = .ok after) :
     state.stands item.scope = true ∧ hooks.standBefore ctx eventSubProcess none item.scope
-      ((ctx.interruptInside item.scope [] none state).signal (.write item.scope values
-        { rule := .outward, source := (ctx.interruptInside item.scope [] none state).scopeSource item.scope })) =
-      .ok after := by
+      (((Feature.Subscriptions.withdrawFired state item).signal (.write item.scope values
+        { rule := .outward, source := (Feature.Subscriptions.withdrawFired state item).scopeSource item.scope })).signal
+          (.interrupt item.scope eventSubProcess)) = .ok after := by
   unfold Feature.Subscriptions.standFired at ran
   dsimp only at ran
   split at ran
@@ -1576,8 +1592,6 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
     (first : ∀ at_, fired = .timer at_ → Laws.State.InputStart state)
     (stand : ∀ element scope (s t : State), inv s → (∃ entry ∈ s.scopes, entry.id = scope) →
       hooks.standBefore ctx element none scope s = .ok t → inv t)
-    (clear : ∀ scope s, inv s → scope ∈ Laws.State.scopeIds s →
-      inv (ctx.interruptInside scope [] none s) ∧ scope ∈ Laws.State.scopeIds (ctx.interruptInside scope [] none s))
     (ran : Feature.Subscriptions.trigger hooks ctx item fired state = .ok after) : inv after := by
   unfold Feature.Subscriptions.trigger at ran
   split at ran
@@ -1727,7 +1741,7 @@ theorem trigger_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOps
         replace member : item ∈ itemList written.openItems := items ▸ member
         dsimp only at ran
         split at ran
-        · exact standFired_keeps ops holds member ‹item.site = _› reservable repeatable (clear _) stand ran
+        · exact standFired_keeps ops holds member ‹item.site = _› reservable repeatable stand ran
         split at ran
         · cases ran
           split

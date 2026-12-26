@@ -89,6 +89,11 @@ theorem bodyPhases_bodied (phases : BodyPhases WellFormed) : BodyPhases BodiedIn
       (let ⟨leave, writes, rule, rest⟩ := popped; ⟨leave, writes, rule, rest.imp fun _ queued => queued.imp fun _ held => held.1⟩)
     ⟨⟨reserved.1, reserve_runsBodied holds.1 holds.2 element stands.mem⟩, reserved.2⟩
   cancel _ _ _ id holds _ := ⟨cancel_wellFormed holds.1 id, cancelOccurrence_runsBodied holds.1 holds.2 id⟩
+  interrupt _ s _ _ holds stands := interruptInside_jobs holds.1 holds.2 stands
+    (fun host => holds.2.sub (fun _ member => by rw [disarm_def] at member; exact member)
+      fun _ member => (disarm_occurrences s host).subset member)
+    (fun _ formed present _ bodied => clearInside_runsBodied formed present _ bodied)
+    (fun _ _ bodied => bodied.same rfl rfl) fun _ _ bodied => bodied.same rfl rfl
 
 /-- **The commit's renaming** (`Step.compact`): a renamed record and a renamed occurrence that share a key were one
 key before, since the renaming sends no two issued occurrences to one key (`renamed_apart`), and the renaming keeps

@@ -27,6 +27,12 @@ theorem stale_eq {state : State} {work : SignalWork} : stale state work =
       work.occurrences.any fun id => occurrenceIssued state id && (state.occurrence? id).isNone) := by
   unfold stale; rfl
 
+/-- `Step.interruptBehind` restated. -/
+theorem interruptBehind_eq {ctx : Ctx} {scope : ScopeOccurrenceId} {element : ElementId} {state : State} :
+    interruptBehind ctx scope element state =
+      ctx.interruptInside scope ((state.standingJobs element scope).map (·.id.occurrence)) none state := by
+  unfold interruptBehind; rfl
+
 /-- What the counters that remain read of a key some history holds: issued (`scopeIssued`), as `stale` reads it of a
 key below a removed subtree. -/
 theorem scopeIssued_of_issued {state : State} {scope : ScopeOccurrenceId} (issued : Laws.State.ScopeIssued state scope) :

@@ -6,10 +6,11 @@
 import {
   FailureTag, SemanticCause, failed, semanticFailure, stands, type OccurrenceName, type Outcome, type ScopeOccurrenceId, type State,
   committedOrdinal, compareIssue, compareScopeSlot, occurrenceIdParts, type OccurrenceId, scopeHead, orderedHas, orderedGetD,
-  occurrenceOf, continuationBody,
+  occurrenceOf, continuationBody, committed,
 } from "../state.js";
 import { type ElementId } from "../il/types.js";
 import { locate } from "./jobs.js";
+import { ctxInterruptInside, standingJobs, type Ctx } from "../hooks.js";
 
 /**
  * An occurrence begins only in a scope occurrence that stands: a begin into one that is gone is an invariant failure,
@@ -66,6 +67,15 @@ export type SignalRun = Readonly<{
   /** Whether the signal ends work a firing of a change queued ahead of it may still need: a raise, or a loop instance's completion. */
   ends: (state: State) => boolean;
 }>;
+
+/**
+ * `Kernel.Step.interruptBehind`: clear the scope occurrence `scope` its Event Sub-Process `element` interrupted, keeping
+ * the jobs that Event Sub-Process stands there (`ctxInterruptInside`; R-06). They are read from the state: a later
+ * receiver of the same Signal that interrupts an enclosing scope occurrence has by then withdrawn the firing's job.
+ */
+export function interruptBehind(ctx: Ctx, scope: ScopeOccurrenceId, element: ElementId, state: State): State {
+  return ctxInterruptInside(ctx, scope, standingJobs(state, element, scope).map((job) => job.id.occurrence), null, state);
+}
 
 /** Lean's `loopInstance`: whether the occurrence `id` stands as an instance of a Multi-Instance body, which outlives it. */
 export function loopInstance(state: State, id: OccurrenceId): boolean {

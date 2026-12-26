@@ -354,6 +354,10 @@ theorem bodyPhases_queued (phases : Laws.Step.BodyPhases WellFormed) : Laws.Step
       (let ⟨leave, writes, rule, rest⟩ := popped; ⟨leave, writes, rule, rest.imp fun _ queued => queued.imp fun _ held => held.1⟩)
     ⟨⟨reserved.1, holds.2.reserve element scope⟩, reserved.2⟩
   cancel _ le _ id holds _ := ⟨Laws.State.cancel_wellFormed holds.1 id, holds.2.cancelOccurrence le holds.1⟩
+  interrupt ctx _ _ _ holds stands := Laws.Step.interruptInside_jobs holds.1 holds.2 stands
+    (fun _ => by rw [Laws.State.disarm_def]; exact holds.2.same)
+    (fun _ formed present _ queued => queued.clearInside ctx.positionLe formed present _)
+    (fun _ _ queued => queued.same) fun _ _ queued => queued.same
 
 /-- `Step`'s closure phases keep the pair beside `WellFormed`: the body's by `bodyPhases_queued`, journalling keeping
 what ran, moving the batches by `ReadiedQueued.queueBatch`, and the issuer entering from the seed's, which is no

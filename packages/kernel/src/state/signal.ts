@@ -140,6 +140,12 @@ export enum SignalTag {
   Compensate = "compensate",
   /** The left handler context `context` released readiness work of the run in `scope`, run as a unit of its own (DC30). */
   CompensationReady = "compensationReady",
+  /**
+   * The scope occurrence `scope` is interrupted by its Event Sub-Process `element`, whose firing withdrew it and stood its
+   * `asyncBefore` as a job (R-06): clear all but the jobs `element` still stands there, behind the work queued before the
+   * firing (#151, `step/stale.ts`).
+   */
+  Interrupt = "interrupt",
   /** Re-evaluate the InputSet of the held occurrence `occurrence`, which a write may have made available (`step/release.ts`). */
   Release = "release",
 }
@@ -181,6 +187,7 @@ export type Signal =
       readonly resume: Resume | null;
     }
   | { readonly tag: SignalTag.CompensationReady; readonly scope: ScopeOccurrenceId; readonly trigger: OccurrenceName; readonly ordinal: number }
+  | { readonly tag: SignalTag.Interrupt; readonly scope: ScopeOccurrenceId; readonly element: ElementId }
   | { readonly tag: SignalTag.Release; readonly occurrence: OccurrenceId };
 
 /** `Signal.complete`. */

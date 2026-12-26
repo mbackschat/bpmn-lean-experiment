@@ -821,6 +821,13 @@ theorem sided_bodyPhases (T : TreeMap UnitKey Transition compare) (log : RunLog)
       (pending.imp fun _ => And.imp_left fun held => held.2.2)
       (popped.imp fun _ => Exists.imp fun _ => Exists.imp fun _ => Exists.imp fun _ queued => queued.imp fun _ held => ⟨held.1, held.2.2⟩)
       holds.2.2⟩, reserved.2⟩
+  interrupt ctx s _ _ holds stands :=
+    have left := (beginsKept_phases T log unit).interrupt ctx s _ _ ⟨holds.1, holds.2.1⟩ stands
+    ⟨left.1, left.2, (Laws.Step.interruptInside_jobs holds.1 holds.2.2 stands
+      (fun host => (framedNumbered_frameAlongside _).disarm s host holds.1 holds.2.2)
+      (fun t formed present kept numbered =>
+        (framedNumbered_frameAlongside _).clearInside ctx.positionLe t _ _ formed present kept numbered)
+      (fun _ _ numbered => framedNumbered_unmoved numbered) fun _ _ numbered => framedNumbered_unmoved numbered).2⟩
   cancel _ le s id holds popped :=
     have left := (beginsKept_phases T log unit).cancel _ le _ id ⟨holds.1, holds.2.1⟩
       (popped.imp fun _ held => ⟨held.1, held.2.1⟩)

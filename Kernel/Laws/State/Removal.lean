@@ -33,6 +33,11 @@ theorem attachedItems_def (state : State) (host : OccurrenceId) :
     state.attachedItems host = itemsIn state.attached state.openItems (·.attachedTo) host := by
   unfold State.attachedItems; rfl
 
+theorem standingJobs_def (state : State) (element : ElementId) (scope : ScopeOccurrenceId) :
+    state.standingJobs element scope = (itemsIn state.elements state.openItems (·.byElement) element.value).filter
+      fun item => item.scope == scope && item.kind.view.job.isSome && item.attachedTo.isNone := by
+  unfold State.standingJobs; rfl
+
 theorem clearedReach_def (state : State) (scope : ScopeOccurrenceId) (items : List OpenItem) (taken : List UnitKey) :
     state.clearedReach scope items taken =
       taken.flatMap (fun unit => (state.queuedTokens[unit]?).toList.flatMap Token.flowReach) ++

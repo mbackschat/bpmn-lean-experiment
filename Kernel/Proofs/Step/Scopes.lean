@@ -27,11 +27,6 @@ theorem scopesOps : Laws.Scopes.ScopesOps program (Laws.State.WellFormed program
   complete _ _ leave writes rule formed member begun _ := complete_wellFormed formed member begun leave writes rule
   disarm _ host formed := Laws.State.disarm_wellFormed formed host
   clear le _ _ _ formed member begun ready := Laws.State.clearInside_inner formed member begun ready
-  clearFired le s scope formed present := by
-    refine ⟨Laws.State.clearAll_wellFormed formed present, ?_⟩
-    obtain ⟨entry, member, same⟩ := List.mem_map.mp present
-    exact List.mem_map.mpr ⟨entry, (Laws.State.clearInside_mem_scopes formed.distinct.scopesKeyed scope [] entry).mpr
-      ⟨member, by simp [same]⟩, same⟩
   enter _ element locals _ _ formed member begun _ claimable :=
     Laws.State.enterScope_inner formed element locals member begun claimable
   begin _ request formed stands inner flow _ nodup admitted _ :=

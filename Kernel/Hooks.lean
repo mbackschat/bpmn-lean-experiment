@@ -428,7 +428,7 @@ def Ctx.interruptionEndsInstance (ctx : Ctx) (scope : ScopeOccurrenceId) : Bool 
 boundaries of the Sub-Process it interrupts withdrawn (`State.withdrawHost`, CIB-INT-0044), the occurrence cleared, its
 other Event Sub-Process starts included (BPMN 2.0.2 §13.5.4), marked where `interruptedEnds` holds, and the `handled`
 Error recorded where the handler's end ends the instance. Its begin clears (`Scopes.enterSubProcess`), or, where it
-stands its `asyncBefore` as a job (R-06), its firing does. -/
+stands its `asyncBefore` as a job (R-06), the step its firing queues does (`Signal.interrupt`). -/
 def Ctx.interruptInside (ctx : Ctx) (scope : ScopeOccurrenceId) (keep : List OccurrenceId)
     (handled : Option InstanceFailure) (state : State) : State :=
   let cleared := (state.withdrawHost scope).clearInside ctx.positionLe scope keep

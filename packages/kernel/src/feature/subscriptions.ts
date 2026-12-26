@@ -744,8 +744,17 @@ function fireCatch(
 }
 
 /**
+ * Lean's `withdrawFired`: what an interrupting Event Sub-Process start's firing takes away at once: the fired item, the
+ * boundaries of the Sub-Process it interrupts, and every open item and held occurrence's entry inside its scope occurrence.
+ */
+function withdrawFired(state: State, item: OpenItem): State {
+  return withdrawHeld(withdrawInside(withdrawHost(closeItem(state, item.id), item.scope), item.scope), item.scope);
+}
+
+/**
  * Lean's `standFired`: an Event Sub-Process marked `asyncBefore` fired (R-06, `programStandsParent`). An interrupting one's
- * firing clears the scope occurrence it fires in as its begin would (`ctxInterruptInside`); a non-interrupting one's item
+ * firing withdraws as an unmarked one's does (`withdrawFired`) and queues the clearing behind the work queued before it
+ * (`SignalTag.Interrupt`), which may end what it clears, a Signal's thrower first (#151); a non-interrupting one's item
  * stays open where it does not close, and a closed Timer's reservation, which no begin takes, is cancelled (a cycle Timer
  * reopened first), as a marked start's and boundary's are (R-37). The values are written outward from the item's scope
  * occurrence and the job stands there on the Event Sub-Process's job counter, whose run begins it afresh (`fireJob`).
@@ -754,13 +763,14 @@ function standFired(
   hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: ElementId, interrupting: boolean, item: OpenItem,
   values: readonly Binding[], state: State,
 ): Outcome {
-  const stood = (fired: State): Outcome => hooks.standBefore(ctx, eventSubProcess, null, item.scope, signal(fired, {
+  const written = (fired: State): State => signal(fired, {
     tag: SignalTag.Write, scope: item.scope, writes: values, writer: { rule: WriteRule.Outward, source: scopeSource(fired, item.scope) },
-  }));
+  });
+  const stood = (fired: State): Outcome => hooks.standBefore(ctx, eventSubProcess, null, item.scope, fired);
   if (!stands(state, item.scope)) return semanticFailure(SemanticCause.Invariant, "event-subprocess-scope-gone");
-  if (interrupting) return stood(ctxInterruptInside(ctx, item.scope, [], null, state));
+  if (interrupting) return stood(signal(written(withdrawFired(state, item)), { tag: SignalTag.Interrupt, scope: item.scope, element: eventSubProcess }));
   const [after, reserved] = afterFiring(state, item);
-  return stood(reserved === null ? after : signal(after, { tag: SignalTag.Cancel, occurrence: reserved }));
+  return stood(written(reserved === null ? after : signal(after, { tag: SignalTag.Cancel, occurrence: reserved })));
 }
 
 /**
@@ -791,8 +801,7 @@ function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: El
   const locals = firedTargets(fired)[1];
   if (programStandsParent(ctx.program, eventSubProcess)) return standFired(hooks, ctx, eventSubProcess, interrupting, item, values, current);
   if (interrupting) {
-    const cleared = withdrawHeld(withdrawInside(withdrawHost(closeItem(current, item.id), item.scope), item.scope), item.scope);
-    return committed(signal(cleared, {
+    return committed(signal(withdrawFired(current, item), {
       tag: SignalTag.Begin,
       request: beginRequest({ element: eventSubProcess, scope: item.scope, writes: values, locals, inner: standing ? null : item.id.occurrence }),
     }));

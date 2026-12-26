@@ -95,8 +95,8 @@ def enterSubProcess (ctx : Ctx) (header : Header) (payload : ScopePayload) (occu
       match ctx.eventStart payload with
       | none => .error (.semanticFailure .invariant "event-subprocess-without-start-reading")
       | some (_, interrupting) =>
-        -- An Event Sub-Process that stands its `asyncBefore` begins only in its job's run, whose firing cleared
-        -- (R-06, `Subscriptions.fireEventStart`).
+        -- An Event Sub-Process that stands its `asyncBefore` begins only in its job's run, which follows the
+        -- clearing its firing queued (R-06, `Subscriptions.standFired`).
         let cleared :=
           if interrupting && !ctx.program.standsParent header.id then
             ctx.interruptInside occurrence.scope (occurrence.id :: entry.inner.toList) entry.handled state

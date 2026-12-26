@@ -136,7 +136,7 @@ import {
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
 // keeps the removal module's direct importers to this hub (guard 15).
 export {
-  attachedItems, cancelOccurrence, clearInside, closeOwnItems, disarm, failExit, idleWithout, interruptedIn, leaveScope, removeOccurrence, rewriteFrames, takeHeld, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence,
+  attachedItems, cancelOccurrence, clearInside, closeOwnItems, disarm, failExit, idleWithout, interruptedIn, leaveScope, removeOccurrence, rewriteFrames, standingJobs, takeHeld, withdrawHeld, withdrawHeldOf, withdrawHost, withdrawInside, withdrawOccurrence,
 } from "./state/removal.js";
 import { clearInside, idleWithout, withdrawHost } from "./state/removal.js";
 import { putHeld } from "./state/summarized.js";
@@ -765,7 +765,8 @@ export function ctxInterruptionEndsInstance(ctx: Ctx, scope: ScopeOccurrenceId):
 
 /**
  * Lean's `Ctx.interruptInside`: an interrupting Event Sub-Process's clearing of the scope occurrence `scope` it interrupts,
- * keeping `keep`; its begin clears (`enterSubProcess`), or, where it stands its `asyncBefore` as a job (R-06), its firing.
+ * keeping `keep`; its begin clears (`enterSubProcess`), or, where it stands its `asyncBefore` as a job (R-06), the step its
+ * firing queues (`SignalTag.Interrupt`).
  */
 export function ctxInterruptInside(
   ctx: Ctx, scope: ScopeOccurrenceId, keep: readonly OccurrenceId[], handled: InstanceFailure | null, state: State,

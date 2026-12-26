@@ -157,10 +157,6 @@ structure ScopesOps (program : Program) (inv : State → Prop) : Prop where
       ∀ id ∈ inner.toList,
         Laws.State.Beginnable (state.clearInside le occurrence.scope (occurrence.id :: inner.toList)) occurrence.scope id ∧
         Laws.State.Unclaimed (state.clearInside le occurrence.scope (occurrence.id :: inner.toList)) id
-  /-- An interrupting Event Sub-Process's firing clearing the scope occurrence it fires in, where it stands its
-  `asyncBefore` as a job (R-06, `Ctx.interruptInside`): nothing kept, and the scope occurrence stands. -/
-  clearFired : ∀ le state scope, inv state → scope ∈ Laws.State.scopeIds state →
-    inv (state.clearInside le scope) ∧ scope ∈ Laws.State.scopeIds (state.clearInside le scope)
   /-- The journal facts of the locals a Scope is entered with. -/
   recordWrites : ∀ state facts, inv state → inv (state.recordWrites facts)
   /-- A Scope's occurrence entered below the scope occurrence its begun occurrence runs in, which owns it and runs its
@@ -422,26 +418,6 @@ theorem interrupt_keeps {inv : State → Prop} {program : Program} (ops : Scopes
     exact ⟨ops.interrupt _ _ holds, rfl, fun _ _ ready =>
       ⟨ready.1.congr (fun _ issued => issued) rfl rfl rfl fun _ => by apply Laws.State.instanceOf_congr <;> rfl, ready.2⟩⟩
 
-/-- An interrupting Event Sub-Process's clearing at its firing (R-06, `Ctx.interruptInside`) of a scope occurrence that
-stands keeps `inv`, and the scope occurrence stands. -/
-theorem interruptInside_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ctx.program inv) {state : State}
-    {scope : ScopeOccurrenceId} {handled : Option InstanceFailure} (holds : inv state)
-    (present : scope ∈ Laws.State.scopeIds state) :
-    inv (ctx.interruptInside scope [] handled state) ∧
-      scope ∈ Laws.State.scopeIds (ctx.interruptInside scope [] handled state) := by
-  have hosted : inv (state.withdrawHost scope) ∧ scope ∈ Laws.State.scopeIds (state.withdrawHost scope) := by
-    rcases Laws.State.withdrawHost_cases state scope with same | ⟨host, same⟩ <;> rw [same]
-    · exact ⟨holds, present⟩
-    · have kept : (state.disarm host).scopeMap = state.scopeMap := by rw [Laws.State.disarm_def]
-      exact ⟨ops.disarm _ _ holds, by simpa only [Laws.State.scopeIds, Laws.State.scopes_congr kept] using present⟩
-  obtain ⟨cleared, stays⟩ := ops.clearFired ctx.positionLe _ scope hosted.1 hosted.2
-  obtain ⟨marked, -, -⟩ := interrupt_keeps ops cleared ctx.interruptedEnds scope
-  obtain ⟨recorded, -, -⟩ := handling_keeps ops marked (ctx.interruptionEndsInstance scope) handled
-  refine ⟨by rw [Laws.Hooks.interruptInside_eq]; exact recorded, ?_⟩
-  rw [Laws.Hooks.interruptInside_eq]
-  dsimp only
-  split <;> split <;> simpa only [Laws.State.handling_eq, Laws.State.interrupt_eq, Laws.State.scopeIds] using stays
-
 /-- `Hooks.enterSubProcess` keeps `inv`: an interrupting Event Sub-Process first withdraws the boundaries of the Sub-Process
 it interrupts and clears its parent occurrence, keeping its own occurrence and its start Event's reservation, which lies
 there; then the Scope is entered, and one that proceeds is left `Entered`. -/
@@ -662,8 +638,8 @@ theorem withdrawHost_withdraws {program : Program} {s : State} (formed : Laws.St
 
 /-- An interrupting Event Sub-Process's clearing (`Ctx.interruptInside`) of a scope occurrence that stands in a
 well-formed state, keeping `keep`, is its interruption (§13.5.4, IMESP), whether its begin clears
-(`enterSubProcess_interrupts`) or, where it stands its `asyncBefore` as a job, its firing does (R-06,
-`Proofs.Step.registered_firingInterrupts`). Disarming keeps the state well-formed (`disarmed`). -/
+(`enterSubProcess_interrupts`) or, where it stands its `asyncBefore` as a job, the step its firing queues does
+(R-06, `Proofs.Step.registered_firingInterrupts`). Disarming keeps the state well-formed (`disarmed`). -/
 theorem interruptInside_interrupts {ctx : Ctx} {state : State} {scope : ScopeOccurrenceId} {keep : List OccurrenceId}
     {handled : Option InstanceFailure} (formed : Laws.State.WellFormed ctx.program state)
     (disarmed : ∀ host, Laws.State.WellFormed ctx.program (state.disarm host))

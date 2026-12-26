@@ -237,6 +237,9 @@ inductive Performed (hooks : Hooks) (ctx : Ctx) : Signal → State → State →
   | onCompensationReady {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat} {state after : State} :
       ScopeStands state scope → hooks.compensationReady ctx scope trigger ordinal state = .ok after →
       Performed hooks ctx (.compensationReady scope trigger ordinal) state after
+  | onInterrupt {scope : ScopeOccurrenceId} {element : ElementId} {state : State} :
+      ScopeStands state scope → Performed hooks ctx (.interrupt scope element) state
+        (ctx.interruptInside scope ((state.standingJobs element scope).map (·.id.occurrence)) none state)
   | onRelease {id : OccurrenceId} {state after : State} :
       releaseHeld hooks ctx id state = .ok after → Performed hooks ctx (.release id) state after
 

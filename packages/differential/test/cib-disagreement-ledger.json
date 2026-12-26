@@ -1394,6 +1394,34 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/event-subprocess-before-jobs/thrown-before-work.cibseven-evidence.json",
+    "firstDifference": "trace[4].openWaits.length",
+    "owners": [
+      "CIB-DEV-0020"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/event-subprocess-before-jobs/thrown-beside-handler-in-stage.cibseven-evidence.json",
+    "firstDifference": "trace[4].openWaits[0].detail.assignee",
+    "owners": [
+      "CIB-DEV-0020"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/event-subprocess-before-jobs/thrown-by-end-unmarked.cibseven-evidence.json",
+    "firstDifference": "trace[4].openWaits.length",
+    "owners": [
+      "CIB-DEV-0020"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/event-subprocess-before-jobs/thrown-by-end.cibseven-evidence.json",
+    "firstDifference": "trace[4].openWaits.length",
+    "owners": [
+      "CIB-DEV-0020"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/event-subprocess-boundary/deployment-and-ordinary-work.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [

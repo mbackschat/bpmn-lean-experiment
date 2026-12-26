@@ -48,6 +48,12 @@ over the open items: the filter of the open items by host wherever the index ind
 def attachedItems (state : State) (host : OccurrenceId) : List OpenItem :=
   itemsIn state.attached state.openItems (·.attachedTo) host
 
+/-- The jobs of `element` standing in the scope occurrence `scope`, in key order, read off the element index (DC21): those
+that hang on no occurrence, as a boundary's or a delivery's job does. -/
+def standingJobs (state : State) (element : ElementId) (scope : ScopeOccurrenceId) : List OpenItem :=
+  (itemsIn state.elements state.openItems (·.byElement) element.value).filter fun item =>
+    item.scope == scope && item.kind.view.job.isSome && item.attachedTo.isNone
+
 /-- Remove the items waiting for the occurrence `id`: one key range, since an item key leads with its occurrence's
 (`Ord ItemKey`), anchored at the occurrence alone, as the order inside it is oriented (`orientCmp`), and cut by key
 (DC21). -/

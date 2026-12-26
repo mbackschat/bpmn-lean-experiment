@@ -1382,6 +1382,9 @@ theorem dispatchSignal_ok {hooks : Hooks} {ctx : Ctx} {signal : Signal} {state a
     · exact .onRaise raisedRan (.inl (Except.ok.inj wrote).symm)
     · exact .onRaise raisedRan (.inr wrote)
   | begin request => exact .onBegin ran
+  | interrupt scope element =>
+    simp only [signalWork, interruptBehind_eq, Except.ok.injEq] at ran
+    exact ran ▸ .onInterrupt (scope_of_present present (by simp [signalWork]))
   | release id => exact .onRelease ran
   | complete occurrence leave writes rule => exact .onComplete ran
   | write scope writes writer => exact .onWrite (scope_of_present present (by simp [signalWork])) ran

@@ -179,7 +179,7 @@ export function enterSubProcess(
       const read = ctx.eventStart(payload);
       if (read === null) return semanticFailure(SemanticCause.Invariant, "event-subprocess-without-start-reading");
       const keep = entry.inner === null ? [occurrence.id] : [occurrence.id, entry.inner];
-      // An Event Sub-Process that stands its `asyncBefore` begins only in its job's run, whose firing cleared (R-06).
+      // An Event Sub-Process that stands its `asyncBefore` begins only in its job's run, behind the clearing its firing queued (R-06).
       const cleared = read[1] && !programStandsParent(ctx.program, header.id)
         ? ctxInterruptInside(ctx, occurrence.scope, keep, entry.handled, state) : state;
       return enter(ctx, header, payload, occurrence, () => committed([heldStart(occurrence, entry.inner, cleared), null]), cleared);

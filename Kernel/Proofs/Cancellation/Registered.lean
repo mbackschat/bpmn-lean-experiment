@@ -348,9 +348,6 @@ theorem scopesOps_alongside {program : Program} (side : FrameAlongside program r
       · exact strictly.2 ((ready o.id reserved).2.2 o inside rfl)
     ⟨⟨cleared.1, side.clearInside le s _ _ holds.1 (holds.1.owned.occurrenceScopes occurrence member) kept holds.2⟩,
       cleared.2⟩
-  clearFired le s scope holds present :=
-    have cleared := ops.clearFired le s scope holds.1 present
-    ⟨⟨cleared.1, side.clearInside le s scope [] holds.1 present (fun _ _ none => by simp at none) holds.2⟩, cleared.2⟩
   enter s element locals occurrence inner holds member begun named ready :=
     have entered := ops.enter s element locals occurrence inner holds.1 member begun named ready
     ⟨⟨entered.1, side.enterScope s _ _ _ _ holds.1 (holds.1.owned.occurrenceScopes _ member)
@@ -738,6 +735,14 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
           rw [(Laws.State.withdrawHeld_steady _ item.scope).occurrences, Laws.State.withdrawInside_eq]
           exact hosted.2.2.2 o (by rw [Laws.State.closeItem_eq]; exact inside) placed) linked)
         (side.withdrawHeld (side.withdrawInside hosted.2.2.1 item.scope) item.scope)⟩
+  insideInterrupt s item element values writer holds member :=
+    have closed := (Laws.State.closeItem_fired holds.1 member).1
+    have hosted : rel ((s.closeItem item.id).withdrawHost item.scope) := by
+      rcases Laws.State.withdrawHost_cases (s.closeItem item.id) item.scope with same | ⟨host, same⟩ <;> rw [same]
+      · exact side.closeItem holds.2 item.id
+      · exact side.disarm _ host closed (side.closeItem holds.2 item.id)
+    ⟨ops.insideInterrupt s item element values writer holds.1 member,
+      side.signal (side.signal (side.withdrawHeld (side.withdrawInside hosted item.scope) item.scope) _) _⟩
   closeBegin s item element writes locals holds member site start linked :=
     ⟨ops.closeBegin s item element writes locals holds.1 member site start linked,
       side.signalBegin _ _ (Laws.State.closeItem_fired holds.1 member).1 (.fresh rfl rfl)

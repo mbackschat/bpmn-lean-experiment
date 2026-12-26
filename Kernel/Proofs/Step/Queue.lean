@@ -44,6 +44,7 @@ def Queueable (program : Program) (s : State) : Signal → Prop
   | .cancel _ => True
   | .fire id fired => Laws.State.FireSound s id fired ∧ ∀ at_, fired ≠ .timer at_
   | .compensationReady _ _ _ => True
+  | .interrupt _ _ => True
   | .release _ => True
 
 /-- A compensation that may end as it asks resumes where an issued scope occurrence holds it. -/

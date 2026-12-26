@@ -9,9 +9,10 @@ import {
   occurrenceOf, type Occurrence, type OpenItem, openItemAttachedTo, openItemBusy, ownedBy, refsErase, scopeOf, scopeOccurrenceParent, type State, orderedErase, orderedGet, orderedHas, localScope,
   idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot, reachUnmark, openItemReach, scopeReach, tokenReach,
   parkedReach, heldReach, type ReachEntry, type UnitKey, compareInstanceName, reachReported, occurrenceIdScope, calledRoot,
-  activate, ActivationRole, type DecidedCatch, instanceOf, ResumeTag, signal, SignalTag, type Draft, type RemovedFrame,
+  activate, ActivationRole, type DecidedCatch, instanceOf, openKindView, ResumeTag, signal, SignalTag, type Draft, type RemovedFrame,
 } from "../state.js";
-import { calledNames, countUnmark, itemIndexesCut, itemsIn, leftRecord, ownersDrop } from "./busy.js";
+import { compareStrings, type ElementId } from "../il/types.js";
+import { calledNames, countUnmark, itemByElement, itemIndexesCut, itemsIn, leftRecord, ownersDrop } from "./busy.js";
 import { below, clearedItems, clearedOccurrences, heldWithin, insideHas, itemsInside, occurrencesWithin, parkedWithin, scopesBelow, subtree } from "./tree.js";
 import { eraseRange, rangeValues } from "./range.js";
 import { Terminal } from "./journal.js";
@@ -23,6 +24,15 @@ type PositionLe = (left: Issue, right: Issue) => boolean;
 /** Lean's `State.attachedItems`: the open items attached to `host`, in key order, read off the attachment index (DC21). */
 export function attachedItems(state: State, host: OccurrenceId): OpenItem[] {
   return itemsIn(state.attached, state.openItems, openItemAttachedTo, host, compareOccurrenceId);
+}
+
+/**
+ * Lean's `State.standingJobs`: the jobs of `element` standing in the scope occurrence `scope`, in key order, read off the
+ * element index (DC21): those that hang on no occurrence, as a boundary's or a delivery's job does.
+ */
+export function standingJobs(state: State, element: ElementId, scope: ScopeOccurrenceId): OpenItem[] {
+  return itemsIn(state.elements, state.openItems, itemByElement, element, compareStrings)
+    .filter((item) => item.scope === scope && openKindView(item.kind).job !== null && openItemAttachedTo(item) === null);
 }
 
 /**

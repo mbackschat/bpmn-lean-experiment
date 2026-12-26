@@ -135,6 +135,16 @@ theorem bodyPhases_nested (phases : BodyPhases WellFormed) : BodyPhases NestedIn
     have placed := let ⟨_, _, _, rest⟩ := popped; let ⟨_, queued⟩ := rest; popped_placed queued
     ⟨⟨reserved.1, reserve_nests holds.1 holds.2 stands.mem placed⟩, reserved.2⟩
   cancel _ _ _ id holds _ := ⟨cancel_wellFormed holds.1 id, cancelOccurrence_nests holds.1 holds.2 id⟩
+  interrupt ctx s _ _ holds stands := interruptInside_jobs holds.1 holds.2 stands
+    (fun host => holds.2.shrink (.of_lists (fun _ inside => by rw [disarm_def] at inside; exact inside)
+      (fun _ inside => (disarm_occurrences s host).subset inside)
+      (fun _ inside => by rw [disarm_def] at inside; exact inside) fun _ inside => by rw [disarm_def] at inside; exact inside))
+    (fun _ formed present _ nests =>
+      have cleared := clearInside_cleared (le := ctx.positionLe) formed present _
+      nests.shrink (.of_lists (fun entry inside => ((cleared.scopes entry).mp inside).1)
+        (fun o inside => ((cleared.occurrences o).mp inside).1) (fun token inside => ((cleared.tokens token).mp inside).1)
+        fun _ inside => cleared.signals ▸ inside))
+    (fun _ _ nests => nests.same rfl rfl rfl rfl) fun _ _ nests => nests.same rfl rfl rfl rfl
 
 /-- A closure's phases keep the pair beside `WellFormed`: the body's by `bodyPhases_nested`, the rest touching neither
 the scope occurrences nor the occurrences, and moving a micro-step's batches into the queues adds no queued work. -/
