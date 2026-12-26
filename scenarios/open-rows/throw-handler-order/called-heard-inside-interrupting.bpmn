@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_CalledHeardInsideInterrupting"
+  targetNamespace="urn:bpmn-lean:scenarios:throw-handler-order:called-heard-inside-interrupting">
+  <bpmn:signal id="Signal_Notice" name="notice" />
+  <bpmn:process id="Process_CalledHeardInsideInterrupting" name="Delegate a check whose report stops it" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:subProcess id="Region" name="Delegate the check">
+      <bpmn:startEvent id="RegionStarted" />
+      <bpmn:callActivity id="Check" name="Check the order" calledElement="Process_CalledInterrupting" />
+      <bpmn:endEvent id="RegionEnded" />
+      <bpmn:sequenceFlow id="Flow_Region_Check" sourceRef="RegionStarted" targetRef="Check" />
+      <bpmn:sequenceFlow id="Flow_Check_End" sourceRef="Check" targetRef="RegionEnded" />
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Stopped" attachedToRef="Region" cancelActivity="true"><bpmn:signalEventDefinition id="Definition_Stopped" signalRef="Signal_Notice" /></bpmn:boundaryEvent>
+    <bpmn:userTask id="Recover" name="Recover the order" />
+    <bpmn:endEvent id="End_Recovered" />
+    <bpmn:endEvent id="End_Checked" />
+    <bpmn:sequenceFlow id="Flow_Start_Region" sourceRef="Start" targetRef="Region" />
+    <bpmn:sequenceFlow id="Flow_Region_Checked" sourceRef="Region" targetRef="End_Checked" />
+    <bpmn:sequenceFlow id="Flow_Stopped_Recover" sourceRef="Stopped" targetRef="Recover" />
+    <bpmn:sequenceFlow id="Flow_Recover_End" sourceRef="Recover" targetRef="End_Recovered" />
+  </bpmn:process>
+  <bpmn:process id="Process_CalledInterrupting" name="Check an order and report what is wrong" isExecutable="true">
+    <bpmn:startEvent id="CheckStarted" />
+    <bpmn:endEvent id="Report" name="Report the problem"><bpmn:signalEventDefinition id="Definition_Report" signalRef="Signal_Notice" /></bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_Check_Report" sourceRef="CheckStarted" targetRef="Report" />
+    <bpmn:subProcess id="Note" name="Note the problem" triggeredByEvent="true">
+      <bpmn:startEvent id="Start_Note" isInterrupting="true"><bpmn:signalEventDefinition id="Definition_Note" signalRef="Signal_Notice" /></bpmn:startEvent>
+      <bpmn:userTask id="Annotate" name="Annotate the order" />
+      <bpmn:endEvent id="End_Note" />
+      <bpmn:sequenceFlow id="Flow_Note_Annotate" sourceRef="Start_Note" targetRef="Annotate" />
+      <bpmn:sequenceFlow id="Flow_Annotate_End" sourceRef="Annotate" targetRef="End_Note" />
+    </bpmn:subProcess>
+  </bpmn:process>
+</bpmn:definitions>

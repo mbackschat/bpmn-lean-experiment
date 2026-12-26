@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_SignalEndBoundary"
+  targetNamespace="urn:bpmn-lean:scenarios:throw-handler-order:signal-end-boundary">
+  <bpmn:signal id="Signal_Notice" name="notice" />
+  <bpmn:process id="Process_SignalEndBoundary" name="End a Sub-Process with a notice its boundary handles" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:subProcess id="Region" name="Work under notice">
+      <bpmn:startEvent id="RegionStarted" />
+      <bpmn:endEvent id="Notify" name="Send the notice"><bpmn:signalEventDefinition id="Definition_Notify" signalRef="Signal_Notice" /></bpmn:endEvent>
+      <bpmn:sequenceFlow id="Flow_Region_Notify" sourceRef="RegionStarted" targetRef="Notify" />
+    </bpmn:subProcess>
+    <bpmn:subProcess id="Write_Thrower" name="Record the thrower">
+      <bpmn:extensionElements><camunda:inputOutput><camunda:outputParameter name="outcome">thrower</camunda:outputParameter></camunda:inputOutput></bpmn:extensionElements>
+      <bpmn:startEvent id="WriteStarted_Thrower" />
+      <bpmn:endEvent id="WriteEnded_Thrower" />
+      <bpmn:sequenceFlow id="Flow_Write_Thrower" sourceRef="WriteStarted_Thrower" targetRef="WriteEnded_Thrower" />
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="Flow_Start_Region" sourceRef="Start" targetRef="Region" />
+    <bpmn:sequenceFlow id="Flow_Region_Write" sourceRef="Region" targetRef="Write_Thrower" />
+    <bpmn:sequenceFlow id="Flow_Write_Inspect" sourceRef="Write_Thrower" targetRef="Inspect" />
+    <bpmn:userTask id="Inspect" name="Inspect the outcome" />
+    <bpmn:endEvent id="End_Inspected" />
+    <bpmn:sequenceFlow id="Flow_Inspect_End" sourceRef="Inspect" targetRef="End_Inspected" />
+    <bpmn:boundaryEvent id="Noticed" attachedToRef="Region" cancelActivity="false"><bpmn:signalEventDefinition id="Definition_Noticed" signalRef="Signal_Notice" /></bpmn:boundaryEvent>
+    <bpmn:subProcess id="Write_Boundary" name="Record the handler">
+      <bpmn:extensionElements><camunda:inputOutput><camunda:outputParameter name="outcome">handler</camunda:outputParameter></camunda:inputOutput></bpmn:extensionElements>
+      <bpmn:startEvent id="WriteStarted_Boundary" />
+      <bpmn:endEvent id="WriteEnded_Boundary" />
+      <bpmn:sequenceFlow id="Flow_Write_Boundary" sourceRef="WriteStarted_Boundary" targetRef="WriteEnded_Boundary" />
+    </bpmn:subProcess>
+    <bpmn:endEvent id="End_Noticed" />
+    <bpmn:sequenceFlow id="Flow_Noticed_Write" sourceRef="Noticed" targetRef="Write_Boundary" />
+    <bpmn:sequenceFlow id="Flow_Noticed_End" sourceRef="Write_Boundary" targetRef="End_Noticed" />
+  </bpmn:process>
+</bpmn:definitions>
