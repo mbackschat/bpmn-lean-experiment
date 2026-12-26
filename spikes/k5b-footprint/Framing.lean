@@ -176,9 +176,9 @@ def Fact.In (s : State) : Fact → Prop
 def Fact.place : Fact → Option ScopeOccurrenceId
   | .token _ one => some one.busyScope
   | .signal _ one => home one
-  | .ran _ => none
+  | .ran _ | .mark _ => none
   | .record id _ | .parked id _ | .held id _ | .loop id => some id.scope
-  | .room z _ | .mark z => some z
+  | .room z _ => some z
   | .item k _ => some k.occurrence.scope
 
 def Fact.Names (id : OccurrenceId) : Fact → Prop
@@ -212,10 +212,15 @@ def Hold.Guards (H : Hold) (f : Fact) : Prop :=
 def Hold.Reaches (H : Hold) (s : State) (σ z : ScopeOccurrenceId) : Prop :=
   (∀ y ∈ s.scopeMap, Above z y → Above σ y) ∨ (∃ id, H.occ id ∧ ∀ y ∈ s.scopeMap, Above z y → Above id.scope y) ∨ ∃ x, H.under x ∧ Above z x
 
+/-- What a step says of a fact it changes: it names only what the step holds or what is new, it lies where the step works, and it is under the step's own key unless it went with all
+that lies in a scope occurrence the step holds. -/
+def Says (H : Hold) (v : UnitKey) (σ : ScopeOccurrenceId) (s : State) (f : Fact) : Prop :=
+  (∀ id, f.Names id → H.occ id ∨ s.occurrenceMap[id]? = none ∧ H.Reaches s σ id.scope) ∧ (∀ z, f.self = some z → z ∉ s.scopeMap ∨ ∃ x, H.under x ∧ Above z x) ∧
+    (∀ z, f.place = some z → H.Reaches s σ z) ∧ ∀ k, f.key = some k → (k = v ∨ ∃ i, k = v.tokenUnit i ∨ k = v.signalUnit i) ∨ ∃ (g : Fact) (z x : ScopeOccurrenceId), g.In s ∧ g.key = some k ∧ g.place = some z ∧ H.under x ∧ Above z x
+
 /-- **What a step says**: one sentence on every fact it changes. -/
 structure Step_ (H : Hold) (v : UnitKey) (σ : ScopeOccurrenceId) (s t : State) : Prop where
-  changes : ∀ f : Fact, ¬ (f.In s ↔ f.In t) → (∀ id, f.Names id → H.occ id ∨ s.occurrenceMap[id]? = none ∧ H.Reaches s σ id.scope) ∧ (∀ z, f.self = some z → z ∉ s.scopeMap ∨ ∃ x, H.under x ∧ Above z x) ∧
-    (∀ z, f.place = some z → H.Reaches s σ z) ∧ ∀ k, f.key = some k → k = v ∨ ∃ i, k = v.tokenUnit i ∨ k = v.signalUnit i
+  changes : ∀ f : Fact, ¬ (f.In s ↔ f.In t) → Says H v σ s f
 
 /-- **Two holdings are separate**, the second one's step at `σ` under `v`. -/
 structure Separate (s : State) (C H : Hold) (v : UnitKey) (σ : ScopeOccurrenceId) : Prop where
@@ -223,6 +228,8 @@ structure Separate (s : State) (C H : Hold) (v : UnitKey) (σ : ScopeOccurrenceI
   rooms : ∀ z, C.rooms z → z ∈ s.scopeMap ∧ ∀ x, H.under x → ¬ Above z x
   under : ∀ x, C.under x → x ∈ s.scopeMap ∧ ¬ Above σ x ∧ (∀ id, H.occ id → ¬ Above id.scope x) ∧ ∀ y, H.under y → ¬ Above x y ∧ ¬ Above y x
   key : ∀ k, C.key k → k ≠ v ∧ ∀ i, k ≠ v.tokenUnit i ∧ k ≠ v.signalUnit i
+  /-- What waits under the first one's key is not in what the second one may end. -/
+  seat : ∀ k, C.key k → ∀ f : Fact, f.In s → f.key = some k → ∀ z x, f.place = some z → H.under x → ¬ Above z x
 
 /-- **The frame lemma.** What a holding guards is as it was after any step separate from it. No clause per part of the state, per claim or per kind. -/
 theorem untouched {C H : Hold} (step : Step_ H v σ s t) (apart : Separate s C H v σ) {f : Fact} (guarded : C.Guards f) : f.In s ↔ f.In t := by
@@ -239,10 +246,11 @@ theorem untouched {C H : Hold} (step : Step_ H v σ s t) (apart : Separate s C H
   · exact (self_ z about).elim (fun new => new (apart.rooms z has).1) fun ⟨x, holds, above⟩ => (apart.rooms z has).2 x holds above
   · exact out has (place_ z at_) above
   · exact (names_ id named).elim (fun holds => (apart.under x has).2.2.1 id holds above) fun new => out has new.2 above
-  · rcases key_ k keyed with same | ⟨i, same | same⟩
+  · rcases key_ k keyed with (same | ⟨i, same | same⟩) | ⟨g, z, x, there, keyed, at_, holds, above⟩
     · exact (apart.key k has).1 same
     · exact ((apart.key k has).2 i).1 same
     · exact ((apart.key k has).2 i).2 same
+    · exact apart.seat k has g there keyed z x at_ holds above
 
 /-- **What a claim owes, once**: it reads only what its holding guards. -/
 def Local_ (Base : State → Prop) (H : Hold) (P : State → Prop) : Prop := ∀ s t, Base s → Base t → (∀ f, H.Guards f → (f.In s ↔ f.In t)) → P s → P t
