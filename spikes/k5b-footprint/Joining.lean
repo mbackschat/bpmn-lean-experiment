@@ -650,14 +650,19 @@ theorem fired_moved (formed : WellFormed ctx.program t) (invariant : ctx.program
            bodies := fun id run found => .inl ⟨run, joined.bodies ▸ found⟩, marks := fun z => .inr ⟨by rw [joined.marks], fun entry same => (by obtain ⟨_, _, same⟩ := same; cases same)⟩
            tidies := fun z tidy => .inl (tidy.fewer (fun id r found => .inl (joined.records ▸ found)) (fun k item found => .inl (joined.items ▸ found)) fun issue r found => joined.dormant ▸ found) }
   subst made
-  exact ⟨(batch_signal (w := w) (i := i)).imp fun _ is_ => same.trans is_, fun id is_ => .inl ⟨p, among, (Option.some.inj is_).symm⟩, fun y is_ => .inl ((Option.some.inj is_).symm.trans (fired.taken p among).2.1)⟩
+  exact ⟨(batch_signal (w := w) (i := i)).imp fun _ is_ => same.trans is_, fun id is_ => .inl ⟨p, among, (Option.some.inj is_).symm⟩, fun y is_ => .at ((Option.some.inj is_).symm.trans (fired.taken p among).2.1)⟩
+
+theorem Fired.floor (fired : Fired ctx goes e σ outgoing consumed others firing w s t) (formed : WellFormed ctx.program s) : σ ∈ s.scopeMap :=
+  have ⟨one, first⟩ := List.exists_mem_of_ne_nil _ fired.some_
+  (fired.taken one first).2.1 ▸ scopeMap_of_ids formed.distinct (formed.owned.parkedScopes ⟨one.occurrence, one.flow⟩ (Laws.State.mem_parkedList.mpr (fired.taken one first).1))
 
 /-- Where a firing is: at the arrivals it takes, and it takes no scope occurrence. -/
-theorem Fired.stepped (fired : Fired ctx goes e σ outgoing consumed others firing w s t) (moved : Moved Loose Cls (Spent consumed) (Mine consumed) w σ s u) (items : u.openItems = s.openItems) : Stepped Loose Cls (Spent consumed) (Mine consumed) w σ s u where
+theorem Fired.stepped (fired : Fired ctx goes e σ outgoing consumed others firing w s t) (moved : Moved Loose Cls (Spent consumed) (Mine consumed) w σ s u) (items : u.openItems = s.openItems) (floor : σ ∈ s.scopeMap) : Stepped Loose Cls (Spent consumed) (Mine consumed) w σ s u where
   toMoved := moved
   seat := have ⟨one, first⟩ := List.exists_mem_of_ne_nil _ fired.some_; ⟨.arrival one.occurrence one.flow, (fired.taken one first).1, ⟨one, first, rfl⟩, .inl (congrArg some (fired.taken one first).2.1)⟩
-  stands := .inr fun _ _ ⟨_, _, same⟩ => nomatch same
-  owed _ := fun ⟨p, among, same⟩ => ⟨.arrival p.occurrence p.flow, (fired.taken p among).1, ⟨p, among, rfl⟩, .inl (.inl (congrArg some same.symm))⟩
+  stands := floor
+  wholly _ _ _ _ _ := fun ⟨_, _, same⟩ => nomatch same
+  owed _ := fun ⟨p, among, same⟩ => .inl ⟨.arrival p.occurrence p.flow, (fired.taken p among).1, ⟨p, among, rfl⟩, .inl (.inl (congrArg some same.symm))⟩
   rooms _ _ := fun ⟨_, _, same⟩ => nomatch same
   outside _ _ _ _ _ _ _ _ := fun ⟨_, _, same⟩ => nomatch same
   kept _ _ found _ _ := items ▸ found
@@ -680,7 +685,7 @@ theorem fires_good (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (keeps
   have moved := fired_moved (Loose := Loose) (Cls := Cls) whole.mixed.placed.1 invariant always fired arrivals (fun key signal there same => by
     have := always.unoffered _ _ there { s with issuing := key } rfl
     rw [offer_offers invariant keyed (show ({ s with issuing := key } : State).issuing = p.1 from same)] at this; cases this) (births _)
-  exact good.moved keeps whole ⟨whole.mixed.placed.1, fired.joined.compact, fired.joined.quiet, fired.joined.running⟩ (fired.stepped moved fired.joined.items)
+  exact good.moved keeps whole ⟨whole.mixed.placed.1, fired.joined.compact, fired.joined.quiet, fired.joined.running⟩ (fired.stepped moved fired.joined.items (fired.floor always.rest.formed))
 
 /-! ## An arrival, as a unit of the class -/
 

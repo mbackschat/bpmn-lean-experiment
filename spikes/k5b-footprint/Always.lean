@@ -208,6 +208,22 @@ structure Tidy (s : State) (y : ScopeOccurrenceId) : Prop where
   items : ∀ (key : ItemKey) item, s.openItems[key]? = some item → item.scope = y → item.passive = false
   retained : ∀ (issue : Issue) record, s.slots.compensation.retained[issue]? = some record → record.scope ≠ y ∧ ¬ below y.segments record.scope.segments = true
 
+/-- The firing that waits ends the occurrence its item hangs on. -/
+def Hosting (s : State) (th : Thing) (id : OccurrenceId) : Prop := ∃ (key : UnitKey) (item : ItemKey) (fired : Kernel.Fired) (one : OpenItem), th = .signal key (.fire item fired) ∧ s.openItems[item]? = some one ∧ one.attachedTo = some id
+
+/-- What a thing rests on, a firing's host included. -/
+def Onto (s : State) (th : Thing) (id : OccurrenceId) : Prop := on s th = some id ∨ Hosting s th id
+
+/-- What waits in `x`, or ends it, was told that nothing comes in: it is idle, or its owner goes on by a queued signal. -/
+def Shut (s : State) (x : ScopeOccurrenceId) : Prop := (∃ entry, Idling s entry ∧ entry.id = x) ∨
+  ∃ (key : UnitKey) (signal : Signal) (r : ScopeOccurrence) (h : OccurrenceId), s.queuedSignals[key]? = some signal ∧ Onto s (.signal key signal) h ∧ s.scopeMap[x]? = some r ∧ r.occurrence = some h
+
+/-- **Where a step that works at `σ` may leave work**: where every scope occurrence around it that stood is around `σ` (at `σ`, in what the step opened there, or further
+out), or else where nothing is shut. -/
+def Works (s : State) (σ z : ScopeOccurrenceId) : Prop := (∀ y ∈ s.scopeMap, Above z y → Above σ y) ∨ ∀ x, Shut s x → ¬ Above z x
+
+theorem Works.at {σ z : ScopeOccurrenceId} (same : z = σ) : Works s σ z := .inl fun _ _ above => same ▸ above
+
 /-- **What a step does to what waits.** It runs under `v`, works at `σ`, takes the things `spent` and accounts for the occurrences that are `mine`. What it leaves
 new is told of itself alone: each has its claim, and none names anything that stood but is not the step's. `Loose` are the Sub-Processes on whose level something
 stands that does not count. -/
@@ -219,28 +235,26 @@ structure Moved (Loose : ElementId → Prop) (Cls : State → Thing → Prop) (s
   away : ∀ entry, Idling s entry → ¬ spent (.room entry.id entry) → entry.id ≠ σ
   others : ∀ th, There s th → ¬ spent th → ¬ KeyOf v th ∧ ∀ id, on s th = some id → ¬ mine id
   housed : ∀ th y entry, There s th → ¬ spent th → sits th = some y → There s (.room y entry) → ¬ spent (.room y entry)
-  tokens : ∀ (key : UnitKey) token, t.queuedTokens[key]? = some token → s.queuedTokens[key]? = some token ∨ token.busyScope = σ ∧ ∃ i, key = v.tokenUnit i
-  signals : ∀ (key : UnitKey) signal, t.queuedSignals[key]? = some signal → s.queuedSignals[key]? = some signal ∨ (∃ i, key = v.signalUnit i) ∧ (∀ id, names signal = some id → mine id ∨ s.occurrenceMap[id]? = none) ∧ ∀ y, home signal = some y → y = σ ∨ s.scopeMap[y]? = none
+  tokens : ∀ (key : UnitKey) token, t.queuedTokens[key]? = some token → s.queuedTokens[key]? = some token ∨ Works s σ token.busyScope ∧ ∃ i, key = v.tokenUnit i
+  signals : ∀ (key : UnitKey) signal, t.queuedSignals[key]? = some signal → s.queuedSignals[key]? = some signal ∨ (∃ i, key = v.signalUnit i) ∧ (∀ id, names signal = some id → mine id ∨ s.occurrenceMap[id]? = none) ∧ ∀ y, home signal = some y → Works s σ y
   held : ∀ (id : OccurrenceId) o, s.occurrenceMap[id]? = some o → ¬ mine id → t.occurrenceMap[id]? = some o
-  records : ∀ (id : OccurrenceId) o, t.occurrenceMap[id]? = some o → s.occurrenceMap[id]? = some o ∨ o.scope = σ
-  scopes : ∀ (z : ScopeOccurrenceId) r, t.scopeMap[z]? = some r → s.scopeMap[z]? = some r ∨ r.parent = some σ ∧ ∀ o, r.occurrence = some o → mine o ∨ s.occurrenceMap[o]? = none
+  records : ∀ (id : OccurrenceId) o, t.occurrenceMap[id]? = some o → s.occurrenceMap[id]? = some o ∨ Works s σ o.scope
+  scopes : ∀ (z : ScopeOccurrenceId) r, t.scopeMap[z]? = some r → s.scopeMap[z]? = some r ∨ Works s σ z ∧ ∀ o, r.occurrence = some o → mine o ∨ s.occurrenceMap[o]? = none
   items : ∀ (key : ItemKey) item, t.openItems[key]? = some item → s.openItems[key]? = some item ∨
-    (mine key.occurrence ∨ s.occurrenceMap[key.occurrence]? = none) ∧ item.scope = σ ∧ ∀ o, item.attachedTo = some o → mine o ∨ s.occurrenceMap[o]? = none
-  parked : ∀ (id : OccurrenceId) flow, t.slots.parkedMap[id]? = some flow → s.slots.parkedMap[id]? = some flow ∨ id.scope = σ ∧ (mine id ∨ s.occurrenceMap[id]? = none)
-  waiting : ∀ (id : OccurrenceId) r, t.slots.heldMap[id]? = some r → s.slots.heldMap[id]? = some r ∨ r.scope = σ ∧ (mine id ∨ s.occurrenceMap[id]? = none)
+    (mine key.occurrence ∨ s.occurrenceMap[key.occurrence]? = none) ∧ Works s σ item.scope ∧ ∀ o, item.attachedTo = some o → (mine o ∨ s.occurrenceMap[o]? = none) ∨ ∃ before, s.openItems[key]? = some before ∧ before.attachedTo = some o
+  parked : ∀ (id : OccurrenceId) flow, t.slots.parkedMap[id]? = some flow → s.slots.parkedMap[id]? = some flow ∨ Works s σ id.scope ∧ (mine id ∨ s.occurrenceMap[id]? = none)
+  waiting : ∀ (id : OccurrenceId) r, t.slots.heldMap[id]? = some r → s.slots.heldMap[id]? = some r ∨ Works s σ r.scope ∧ (mine id ∨ s.occurrenceMap[id]? = none)
   bodies : ∀ (id : OccurrenceId) run, t.slots.multiInstanceMap[id]? = some run → (∃ was, s.slots.multiInstanceMap[id]? = some was) ∨ mine id ∨ s.occurrenceMap[id]? = none
   marks : ∀ z : ScopeOccurrenceId, t.interrupted[z]? = none ∨ t.interrupted[z]? = s.interrupted[z]? ∧ ∀ entry, ¬ spent (.room z entry)
   tidies : ∀ z, Tidy s z → Tidy t z ∨ ∃ r sub, s.scopeMap[z]? = some r ∧ r.element = some sub ∧ Loose sub
 
-/-- The firing that waits ends the occurrence its item hangs on. -/
-def Hosting (s : State) (th : Thing) (id : OccurrenceId) : Prop := ∃ (key : UnitKey) (item : ItemKey) (fired : Kernel.Fired) (one : OpenItem), th = .signal key (.fire item fired) ∧ s.openItems[item]? = some one ∧ one.attachedTo = some id
-
-/-- What a thing rests on, a firing's host included. -/
-def Onto (s : State) (th : Thing) (id : OccurrenceId) : Prop := on s th = some id ∨ Hosting s th id
-
 /-- What lets a step account for an occurrence: a thing it takes rests on it, or on what it hangs on, or it takes the scope occurrence it is in. -/
 def Owed (s : State) (spent : Thing → Prop) (id : OccurrenceId) : Prop := ∃ th, There s th ∧ spent th ∧
   (Onto s th id ∨ (∃ (key : ItemKey) (item : OpenItem) (h : OccurrenceId), s.openItems[key]? = some item ∧ Onto s th h ∧ item.attachedTo = some h ∧ key.occurrence = id) ∨ ∃ y entry, th = .room y entry ∧ Above id.scope y)
+
+/-- Or nothing that waits holds it: it is in nothing shut, nothing else rests on it, nor on what it hangs on. -/
+def Free (s : State) (spent : Thing → Prop) (id : OccurrenceId) : Prop := (∀ x, Shut s x → ¬ Above id.scope x) ∧ (∀ th, There s th → ¬ spent th → ¬ Onto s th id) ∧
+  ∀ (key : ItemKey) (item : OpenItem) h, s.openItems[key]? = some item → item.attachedTo = some h → key.occurrence = id → ∀ th, There s th → ¬ spent th → ¬ Onto s th h
 
 /-- Where a thing is, a scope occurrence where it stands. -/
 def lies : Thing → Option ScopeOccurrenceId
@@ -251,12 +265,14 @@ def lies : Thing → Option ScopeOccurrenceId
 word on the kind of step. -/
 structure Stepped (Loose : ElementId → Prop) (Cls : State → Thing → Prop) (spent : Thing → Prop) (mine : OccurrenceId → Prop) (v : UnitKey) (σ : ScopeOccurrenceId) (s t : State) : Prop extends Moved Loose Cls spent mine v σ s t where
   seat : ∃ th, There s th ∧ spent th ∧ (sits th = some σ ∨ ∃ y entry, th = .room y entry ∧ y.parent? = some σ)
-  stands : σ ∈ s.scopeMap ∨ ∀ key signal, ¬ spent (.signal key signal)
-  owed : ∀ id, mine id → Owed s spent id
+  stands : σ ∈ s.scopeMap
+  owed : ∀ id, mine id → Owed s spent id ∨ Free s spent id
+  /-- Of a queued signal it takes what the occurrence it goes on with owns. -/
+  wholly : ∀ key signal h x r, spent (.signal key signal) → There s (.signal key signal) → Onto s (.signal key signal) h → There s (.room x r) → r.occurrence = some h → spent (.room x r)
   kept : ∀ (key : ItemKey) item, s.openItems[key]? = some item → ¬ mine key.occurrence → (∀ (key' : ItemKey) item' h, s.openItems[key']? = some item' → item'.attachedTo = some h → mine h → key'.occurrence ≠ key.occurrence) → t.openItems[key]? = some item
-  /-- It takes a scope occurrence as an idle one's completion, or because what it goes on with owns that or one around it. -/
+  /-- It takes a scope occurrence as an idle one's completion, or with nothing shut in it, or because what it goes on with owns that or one around it. -/
   rooms : ∀ y entry, spent (.room y entry) → There s (.room y entry) → (∀ o, entry.occurrence = some o → mine o) ∧
-    (Idling s entry ∨ ∃ th z r h, There s th ∧ spent th ∧ (∀ y' entry', th ≠ .room y' entry') ∧ Onto s th h ∧ There s (.room z r) ∧ spent (.room z r) ∧ r.occurrence = some h ∧ Above y z)
+    ((Idling s entry ∨ ∀ x, Shut s x → ¬ Above x y) ∨ ∃ th z r h, There s th ∧ spent th ∧ (∀ y' entry', th ≠ .room y' entry') ∧ Onto s th h ∧ There s (.room z r) ∧ spent (.room z r) ∧ r.occurrence = some h ∧ Above y z)
   /-- What it takes of the tree it takes whole. -/
   outside : ∀ th, There s th → ¬ spent th → ∀ z, lies th = some z → z ∈ s.scopeMap → ∀ y entry, spent (.room y entry) → There s (.room y entry) → ¬ Above z y
 
@@ -293,7 +309,7 @@ theorem Room.moved (room : Room ctx Loose y entry w o s) (found : s.scopeMap[y]?
   refine ⟨room.unit, (moved.ran w other).trans room.unrun, room.uncalled, room.owner, room.element, moved.held _ _ room.record ends, room.begun, room.role, room.continues, room.strict, fun key item at_ => ?_, ?_, ?_, ?_, ?_, fun key signal at_ same => ?_, fun z r at_ owns => ?_, ?_⟩
   · rcases moved.items key item at_ with there | ⟨new, _, hung⟩
     · exact room.unhosted key item there
-    · exact ⟨stood new, fun same => stood (hung _ same) rfl⟩
+    · exact ⟨stood new, fun same => (hung _ same).elim (fun gone => stood gone rfl) fun ⟨before, was, on_⟩ => (room.unhosted key before was).2 on_⟩
   · cases at_ : t.slots.heldMap[o.id]? with
     | none => rfl
     | some r => exact (moved.waiting _ _ at_).elim (fun was => nomatch room.unheld.symm.trans was) fun new => (stood new.2 rfl).elim
@@ -314,6 +330,26 @@ theorem Room.moved (room : Room ctx Loose y entry w o s) (found : s.scopeMap[y]?
     · exact tidy
     · cases found.symm.trans at_; rw [room.element] at named; cases named; exact (room.strict loose).elim
 
+theorem parent_ne {y p : ScopeOccurrenceId} (parent : y.parent? = some p) : y ≠ p := fun same => by
+  obtain ⟨_, longer⟩ := ScopeOccurrenceId.parent?_eq_some.mp parent
+  have := congrArg List.length longer
+  rw [same] at this; simp at this
+
+theorem above_parent_no {y p : ScopeOccurrenceId} (parent : y.parent? = some p) (above : Above p y) : False := by
+  obtain ⟨_, longer⟩ := ScopeOccurrenceId.parent?_eq_some.mp parent
+  have := above.length_le
+  rw [longer] at this; simp at this; omega
+
+/-- The scope occurrence around one that stands, stands. -/
+theorem parent_there {program : Program} (formed : WellFormed program s) {z p : ScopeOccurrenceId} {e : ScopeOccurrence} (found : s.scopeMap[z]? = some e) (parent : e.parent = some p) : ∃ e', s.scopeMap[p]? = some e' := by
+  have member : e ∈ s.scopes := by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, found⟩
+  obtain ⟨e', inside, same⟩ := List.mem_map.mp (Laws.State.parent_mem formed.rooted member parent)
+  obtain ⟨k, stands⟩ := mem_scopeList.mp (by rwa [scopes_eq] at inside)
+  exact ⟨e', by rw [← same, formed.distinct.scopesKeyed _ _ stands]; exact stands⟩
+
+theorem parent_of {program : Program} (formed : WellFormed program s) {z p : ScopeOccurrenceId} {e : ScopeOccurrence} (found : s.scopeMap[z]? = some e) (parent : e.parent = some p) : z.parent? = some p := by
+  rw [← formed.distinct.scopesKeyed _ _ found]; exact parent
+
 /-! ## Idle -/
 
 theorem entry_at (always : Always ctx s) {entry : ScopeOccurrence} (inside : entry ∈ idleChecks s) : s.scopeMap[entry.id]? = some entry := by
@@ -326,40 +362,52 @@ theorem drained (always : Always ctx s) : s.batchTokens = [] := by
   have run := always.rest.running; simp only [runningOf, Prod.mk.injEq] at run; exact run.2.2.1
 
 /-- **An idle scope occurrence stays idle** beside every unit that does not end it. -/
-theorem Idling.moved (always : Always ctx s) (always' : Always ctx t) (idle : Idling s entry) (moved : Moved Loose Cls spent mine v σ s t) (other : ¬ spent (.room entry.id entry)) : Idling t entry := by
+theorem Idling.beyond (always : Always ctx s) (idle : Idling s entry) (floor : σ ∈ s.scopeMap) (away : entry.id ≠ σ) : ¬ Above σ entry.id := fun above => by
+  have inside := atOrBelow_suffix.mpr above
+  simp only [atOrBelow, Bool.or_eq_true, beq_iff_eq] at inside
+  rcases inside with same | under
+  · exact away same.symm
+  · obtain ⟨_, _, free⟩ := K5bLanes.idle_free always.rest.formed ⟨entry, idle.1, rfl⟩
+    exact K5bLanes.idle_leaf always.rest.formed free (Option.some_get (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp floor)).symm under
+
+/-- **Nothing new is in what is shut**, where the step itself is outside. -/
+theorem Works.clear {x z : ScopeOccurrenceId} (works : Works s σ z) (shut : Shut s x) (stands : x ∈ s.scopeMap) (out : ¬ Above σ x) : ¬ Above z x := fun above =>
+  works.elim (fun near => out (near x stands above)) fun free => free x shut above
+
+theorem Idling.moved (always : Always ctx s) (always' : Always ctx t) (idle : Idling s entry) (floor : σ ∈ s.scopeMap) (moved : Moved Loose Cls spent mine v σ s t) (other : ¬ spent (.room entry.id entry)) : Idling t entry := by
   have found := entry_at always idle.1
   obtain ⟨_, there, plain, free⟩ := (K5bTwins.idle_iff always.rest.formed (drained always)).mp ⟨entry, idle.1, rfl⟩
   cases there.symm.trans found
-  have apart := moved.away entry idle other
+  have clear : ∀ {z}, Works s σ z → ¬ Above z entry.id := fun works =>
+    works.clear (.inl ⟨entry, idle, rfl⟩) (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)) (idle.beyond always floor (moved.away entry idle other))
+  have apart : ∀ {z}, z = entry.id → Works s σ z → False := fun same works => clear works (same ▸ List.suffix_rfl)
   have rootless : entry.id ≠ State.root := by simp only [Bool.and_eq_true, bne_iff_ne] at plain; exact plain.1
   have stands := (moved.keeps (.room entry.id entry) ⟨found, rootless⟩ other).1
   have still : ∀ c, ¬ Busies t entry.id c := fun c busy => by
     cases busy with
-    | token at_ same => rcases moved.tokens _ _ at_ with was | ⟨new, _⟩; exact free _ (.token was same); exact apart (same.symm.trans new)
+    | token at_ same => rcases moved.tokens _ _ at_ with was | ⟨new, _⟩; exact free _ (.token was same); exact apart same new
     | item at_ waits same =>
       rcases moved.items _ _ at_ with there | ⟨_, new, _⟩
       · exact free _ (.item there waits same)
-      · exact apart (same.symm.trans new)
-    | record at_ begun same => rcases moved.records _ _ at_ with was | new; exact free _ (.record was begun same); exact apart (same.symm.trans new)
-    | scope at_ up => rcases moved.scopes _ _ at_ with was | ⟨new, _⟩; exact free _ (.scope was up); exact apart (Option.some.inj (up.symm.trans new))
-    | parked at_ same => rcases moved.parked _ _ at_ with was | ⟨new, _⟩; exact free _ (.parked was same); exact apart (same.symm.trans new)
-    | held at_ same => rcases moved.waiting _ _ at_ with was | ⟨new, _⟩; exact free _ (.held was same); exact apart (same.symm.trans new)
+      · exact apart same new
+    | record at_ begun same => rcases moved.records _ _ at_ with was | new; exact free _ (.record was begun same); exact apart same new
+    | scope at_ up => rcases moved.scopes _ _ at_ with was | ⟨new, _⟩; exact free _ (.scope was up); exact clear new (K5bCounts.above_of_parent (by rw [← always'.rest.formed.distinct.scopesKeyed _ _ at_]; exact up))
+    | parked at_ same => rcases moved.parked _ _ at_ with was | ⟨new, _⟩; exact free _ (.parked was same); exact apart same new
+    | held at_ same => rcases moved.waiting _ _ at_ with was | ⟨new, _⟩; exact free _ (.held was same); exact apart same new
   obtain ⟨last, inside, named⟩ := (K5bTwins.idle_iff always'.rest.formed (drained always')).mpr ⟨entry, stands, plain, still⟩
   have at_ := entry_at always' inside
   rw [named, stands] at at_; cases at_
   refine ⟨inside, fun key signal queued same => ?_⟩
   rcases moved.signals key signal queued with was | ⟨_, _, new⟩
   · exact idle.2 key signal was same
-  · rcases new _ same with here | new
-    · exact apart here
-    · rw [new] at found; cases found
+  · exact apart rfl (new _ same)
 
 /-- **Every other waiting unit still waits.** -/
-theorem Moved.waits (always : Always ctx s) (always' : Always ctx t) (moved : Moved Loose Cls spent mine v σ s t) {e : Enabled} (waits : Waits s e) (other : ¬ spent (thing e)) : Waits t e := by
+theorem Moved.waits (always : Always ctx s) (always' : Always ctx t) (floor : σ ∈ s.scopeMap) (moved : Moved Loose Cls spent mine v σ s t) {e : Enabled} (waits : Waits s e) (other : ¬ spent (thing e)) : Waits t e := by
   cases e with
   | token k token => exact moved.keeps (.token k token) waits other
   | signal k signal batch => exact ⟨moved.keeps (.signal k signal) waits.1 other, waits.2⟩
-  | idle entry => exact Idling.moved always always' waits moved other
+  | idle entry => exact Idling.moved always always' waits floor moved other
 
 /-- **The record is kept**, whatever kind of step it was. -/
 theorem Always.next {v : UnitKey} {σ : ScopeOccurrenceId} (always : Always ctx s) (whole : Whole ctx t) (rest : Rested ctx.program t) (moved : Moved Loose Cls spent mine v σ s t) : Always ctx t where

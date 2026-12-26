@@ -148,8 +148,8 @@ def Mine_ (q : K5bGeneral.Own) (s : State) (id : OccurrenceId) : Prop := q.acts 
 /-- What a step that opens nothing leaves was there, but what it queued. -/
 structure Shrinks (v : UnitKey) (q : K5bGeneral.Own) (s t : State) : Prop where
   drained : t.queuedSignals[v]? = none
-  tokens : ∀ (key : UnitKey) token, t.queuedTokens[key]? = some token → s.queuedTokens[key]? = some token ∨ token.busyScope = q.home ∧ ∃ i, key = v.tokenUnit i
-  signals : ∀ (key : UnitKey) signal, t.queuedSignals[key]? = some signal → s.queuedSignals[key]? = some signal ∨ (∃ i, key = v.signalUnit i) ∧ (∀ id, names signal = some id → Mine_ q s id) ∧ home signal = some q.home
+  tokens : ∀ (key : UnitKey) token, t.queuedTokens[key]? = some token → s.queuedTokens[key]? = some token ∨ Works s q.home token.busyScope ∧ ∃ i, key = v.tokenUnit i
+  signals : ∀ (key : UnitKey) signal, t.queuedSignals[key]? = some signal → s.queuedSignals[key]? = some signal ∨ (∃ i, key = v.signalUnit i) ∧ (∀ id, names signal = some id → Mine_ q s id) ∧ ∀ y, home signal = some y → Works s q.home y
   records : ∀ (id : OccurrenceId) o, t.occurrenceMap[id]? = some o → s.occurrenceMap[id]? = some o
   scopes : ∀ (z : ScopeOccurrenceId) r, t.scopeMap[z]? = some r → s.scopeMap[z]? = some r
   items : ∀ (key : ItemKey) item, t.openItems[key]? = some item → s.openItems[key]? = some item
@@ -232,7 +232,7 @@ theorem spoiled_moved (always : Always ctx s) (b : Neighbour ctx v q effect F W 
     · cases same
     · cases same; exact spares.sits th there (fun same => other (.inl same)) y at_ (.inl (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [there'.1]; rfl))) within
   tokens := shrinks.tokens
-  signals key one found := (shrinks.signals key one found).imp (fun h => h) fun ⟨new, named, at_⟩ => ⟨new, fun id is_ => .inl (named id is_), fun y is_ => .inl (Option.some.inj (is_.symm.trans at_))⟩
+  signals key one found := (shrinks.signals key one found).imp (fun h => h) fun ⟨new, named, at_⟩ => ⟨new, fun id is_ => .inl (named id is_), at_⟩
   held id o found other := Eq.trans (Neighbour.beside b ran (c := .record id) fun written => other (.inr ⟨b.tells.record always.rest.formed (Neighbour.untabled always b) written found, o, found⟩)) found
   records id o found := .inl (shrinks.records id o found)
   scopes z r found := .inl (shrinks.scopes z r found)

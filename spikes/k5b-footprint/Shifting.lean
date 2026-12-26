@@ -229,7 +229,7 @@ theorem passed_moved (always : Always ctx s) (waits : There s (thing e)) (key : 
     | signal k signal => have := erased_back (m := s.queuedSignals) (passed.signals ▸ (show t.queuedSignals[k]? = some signal from there)); exact .inl (old (th := .signal k signal) this.2 this.1)
     | room y entry => exact .inl ⟨⟨passed.scopes ▸ there.1, there.2⟩, fun same => busy y entry same.symm⟩
     | arrival id flow => exact .inl ⟨(show s.slots.parkedMap[id]? = some flow from passed.slots ▸ there), fun same => by cases e <;> cases same⟩
-  · exact (back k token found).imp And.right fun ⟨_, i, _, same, there⟩ => ⟨by rw [same]; rfl, i, there⟩
+  · exact (back k token found).imp And.right fun ⟨_, i, _, same, there⟩ => ⟨.at (by rw [same]; rfl), i, there⟩
 
 /-! ## A User Task's begin, where a token waits -/
 
@@ -249,8 +249,8 @@ theorem halted_moved (always : Always ctx s) {token : Token} (waits : s.queuedTo
     · rename_i same; cases found; exact .inr ⟨(Std.LawfulEqCmp.eq_of_compare same).symm, rfl⟩
     · exact .inl found
   refine { ran := halted.ran, status := halted.status, keeps := fun th there other => ?_, back := fun th there => ?_, away := fun entry idle _ => idle.away always ⟨_, .token waits at_⟩, others := others, housed := fun _ y entry _ _ _ _ same => (nomatch same),
-           tokens := fun k token found => .inl (erased_back (halted.tokens ▸ found)).2, signals := fun k signal found => .inl (halted.signals ▸ found), held := fun id r found _ => ?_, records := fun id r found => (record found).imp (fun h => h) fun same => by rw [same]; exact halted.own.2.1,
-           scopes := fun z r found => .inl (halted.scopes ▸ found), items := fun k one found => (opened found).imp (fun h => h) fun ⟨same, is_⟩ => ⟨.inr (by rw [same, halted.named]; exact halted.absent), is_ ▸ halted.within, fun h hangs => by rw [is_, free] at hangs; cases hangs⟩,
+           tokens := fun k token found => .inl (erased_back (halted.tokens ▸ found)).2, signals := fun k signal found => .inl (halted.signals ▸ found), held := fun id r found _ => ?_, records := fun id r found => (record found).imp (fun h => h) fun same => .at (by rw [same]; exact halted.own.2.1),
+           scopes := fun z r found => .inl (halted.scopes ▸ found), items := fun k one found => (opened found).imp (fun h => h) fun ⟨same, is_⟩ => ⟨.inr (by rw [same, halted.named]; exact halted.absent), is_ ▸ .at halted.within, fun h hangs => by rw [is_, free] at hangs; cases hangs⟩,
            parked := fun id r found => .inl (halted.slots ▸ found), waiting := fun id r found => .inl (halted.slots ▸ found), bodies := fun id run found => .inl ⟨run, halted.slots ▸ found⟩, marks := fun z => .inr ⟨by rw [halted.marks], fun entry same => nomatch same⟩,
            tidies := fun z tidy => .inl (tidy.fewer (fun id r found => (record found).imp (fun h => h) fun same => by rw [same]; exact halted.own.1) (fun k one found => (opened found).imp (fun h => h) fun same => by rw [same.2]; exact counts) fun issue r found => halted.slots ▸ found) }
   · have no := (others th there other).1
@@ -282,6 +282,8 @@ theorem nested_moved (always : Always ctx s) {token : Token} (waits : s.queuedTo
     split at found
     · cases found; exact .inr rfl
     · exact .inl found
+  have below : Works s σ (σ.child sub (.fresh v 2)) := .inl fun y stands above => (above_or_eq above (ScopeOccurrenceId.parent?_child ..)).resolve_right fun same => by
+    subst same; rw [Std.ExtTreeMap.mem_iff_isSome_getElem?, nested.unentered] at stands; cases stands
   have lies : ∀ {z : ScopeOccurrenceId} {r}, t.scopeMap[z]? = some r → s.scopeMap[z]? = some r ∨ z = σ.child sub (.fresh v 2) ∧ r = entry := fun {z r} found => by
     rw [nested.scopes, Std.ExtTreeMap.getElem?_insert] at found
     split at found
@@ -292,9 +294,9 @@ theorem nested_moved (always : Always ctx s) {token : Token} (waits : s.queuedTo
     exact (K5bLines.inserted.mp found).symm.imp And.right fun h => h
   refine { ran := nested.ran, status := status, keeps := fun th there other => ?_, back := fun th there => ?_, away := fun entry idle _ => idle.away always ⟨_, .token waits at_⟩, others := others, housed := fun _ y entry _ _ _ _ same => (nomatch same),
            tokens := fun k token found => .inl (erased_back (nested.tokens ▸ found)).2,
-           signals := fun k signal found => (queued found).imp (fun h => h) fun ⟨at_, same⟩ => ⟨⟨0, at_⟩, (fun id named => by rw [same] at named; cases named), (fun y inside => .inr (by rw [same] at inside; cases inside; exact nested.unentered))⟩,
-           held := fun id r found _ => ?_, records := fun id r found => (record found).imp (fun h => h) fun same => by rw [same]; exact host,
-           scopes := fun z r found => (lies found).imp (fun h => h) fun ⟨_, same⟩ => by subst same; exact ⟨parent, fun h owns => .inr (by cases nested.owns.symm.trans owns; exact nested.unhosted)⟩,
+           signals := fun k signal found => (queued found).imp (fun h => h) fun ⟨at_, same⟩ => ⟨⟨0, at_⟩, (fun id named => by rw [same] at named; cases named), (fun y inside => by rw [same] at inside; cases inside; exact below)⟩,
+           held := fun id r found _ => ?_, records := fun id r found => (record found).imp (fun h => h) fun same => .at (by rw [same]; exact host),
+           scopes := fun z r found => (lies found).imp (fun h => h) fun ⟨here, same⟩ => by subst same; exact ⟨here ▸ below, fun h owns => .inr (by cases nested.owns.symm.trans owns; exact nested.unhosted)⟩,
            items := fun k one found => .inl (nested.items ▸ found), parked := fun id r found => .inl (nested.slots ▸ found), waiting := fun id r found => .inl (nested.slots ▸ found), bodies := fun id run found => .inl ⟨run, nested.slots ▸ found⟩, marks := fun z => .inr ⟨by rw [nested.marks], fun entry same => nomatch same⟩,
            tidies := fun z tidy => .inl (tidy.fewer (fun id r found => (record found).imp (fun h => h) fun same => by rw [same]; exact nested.host_.2.1) (fun k one found => .inl (nested.items ▸ found)) fun issue r found => nested.slots ▸ found) }
   · have no := (others th there other).1
@@ -444,7 +446,7 @@ theorem homed_moved (always : Always ctx s) (room : Room ctx Loose entry.id entr
     · exact .inl ((homed.queue key fun i same => new ⟨i, same⟩).symm.trans found)
   have unowned : ∀ {id : OccurrenceId} {flow}, s.slots.parkedMap[id]? = some flow → id ≠ o.id := fun at_ same => by rw [same, room.unparked] at at_; cases at_
   refine { ran := homed.ran, status := homed.status, keeps := fun th there other => ?_, back := fun th there => ?_, away := fun entry' idle' _ => idle'.away always ⟨_, .record room.record room.begun rfl⟩, others := fun th there other => ⟨fun one => other (always.alone there here one room.unit), fun id rests mine => ?_⟩,
-           housed := fun th y entry' there _ inside _ same => ?_, tokens := fun k token found => (back k token found).imp (fun h => h) fun ⟨_, i, _, same, key⟩ => ⟨by rw [same]; rfl, i, key⟩, signals := fun k signal found => .inl (homed.signals ▸ found),
+           housed := fun th y entry' there _ inside _ same => ?_, tokens := fun k token found => (back k token found).imp (fun h => h) fun ⟨_, i, _, same, key⟩ => ⟨.at (by rw [same]; rfl), i, key⟩, signals := fun k signal found => .inl (homed.signals ▸ found),
            held := fun id r found other => (homed.records id other).trans found, records := fun id r found => .inl (homed.recorded found).2, scopes := fun z r found => .inl (homed.stood found).2, items := fun k one found => .inl (by rw [← homed.items]; exact found),
            parked := fun id r found => .inl ((parks id).symm.trans found), waiting := fun id r found => .inl (less.held id r (slots ▸ found)), bodies := fun id run found => .inl ((less.bodies id run (slots ▸ found)).imp fun _ both => both.1), marks := fun z => (homed.marks z).elim .inl fun same => if at_ : z = entry.id then .inl (by subst at_; exact same.trans room.unmarked) else .inr ⟨same, fun r is_ => at_ (by cases is_; rfl)⟩,
            tidies := fun z tidy => .inl (tidy.fewer (fun id r found => .inl (homed.recorded found).2) (fun k one found => .inl (by rw [← homed.items]; exact found)) fun issue r found => less.retained issue r (slots ▸ found)) }

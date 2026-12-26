@@ -399,8 +399,8 @@ theorem parked_moved (always : Always ctx s) {token : Token} (waits : s.queuedTo
     · exact .inl found
   have free := parks.unparked
   refine { ran := parks.ran, status := parks.status, keeps := fun th there other => ?_, back := fun th there => ?_, away := fun entry idle _ => idle.away always ⟨_, .token waits at_⟩, others := others, housed := fun _ y entry _ _ _ _ same => (nomatch same),
-           tokens := fun k token found => .inl (erased_back (parks.tokens ▸ found)).2, signals := fun k signal found => .inl (parks.signals ▸ found), held := fun id r found _ => ?_, records := fun id r found => (record found).imp (fun h => h) fun same => by rw [same]; exact parks.own.2.1,
-           scopes := fun z r found => .inl (parks.scopes ▸ found), items := fun k one found => .inl (parks.items ▸ found), parked := fun id r found => (arrived found).imp (fun h => h) fun ⟨same, _⟩ => ⟨same ▸ seat, .inr (same ▸ parks.absent)⟩,
+           tokens := fun k token found => .inl (erased_back (parks.tokens ▸ found)).2, signals := fun k signal found => .inl (parks.signals ▸ found), held := fun id r found _ => ?_, records := fun id r found => (record found).imp (fun h => h) fun same => .at (by rw [same]; exact parks.own.2.1),
+           scopes := fun z r found => .inl (parks.scopes ▸ found), items := fun k one found => .inl (parks.items ▸ found), parked := fun id r found => (arrived found).imp (fun h => h) fun ⟨same, _⟩ => ⟨.at (same ▸ seat), .inr (same ▸ parks.absent)⟩,
            waiting := fun id r found => .inl (parks.heldMap ▸ found), bodies := fun id run found => .inl ⟨run, parks.bodies ▸ found⟩, marks := fun z => .inr ⟨by rw [parks.marks], fun entry same => nomatch same⟩,
            tidies := fun z tidy => .inl (tidy.fewer (fun id r found => (record found).imp (fun h => h) fun same => by rw [same]; exact parks.own.1) (fun k one found => .inl (parks.items ▸ found)) fun issue r found => parks.dormant ▸ found) }
   · have no := (others th there other).1

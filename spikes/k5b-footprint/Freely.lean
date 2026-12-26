@@ -247,7 +247,7 @@ include wired asked cls
 
 /-- **One unit of the class ran**: its key, that it was fresh, and what it left. -/
 theorem unit_ran (good : Good ctx Cls s) (waits : Waits s e) (ran : ranUnit Registry.hooks ctx e s = some t) :
-    ∃ v, Keyed v e ∧ s.transitions.contains v = false ∧ v ≠ .ofRoot .seed ∧ Acts ctx Loose Cls v e s ∧ Good ctx Cls t ∧ ∃ spent mine σ, (∀ e', Waits s e' → thing e' ≠ thing e → ¬ spent (thing e')) ∧ Moved Loose Cls spent mine v σ s t := by
+    ∃ v, Keyed v e ∧ s.transitions.contains v = false ∧ v ≠ .ofRoot .seed ∧ Acts ctx Loose Cls v e s ∧ Good ctx Cls t ∧ ∃ spent mine σ, (∀ e', Waits s e' → thing e' ≠ thing e → ¬ spent (thing e')) ∧ σ ∈ s.scopeMap ∧ Moved Loose Cls spent mine v σ s t := by
   obtain ⟨v, key⟩ := waits.keyed good fun entry idle => have ⟨v, o, room⟩ := cls.rooms good idle; ⟨v, room.unit⟩
   obtain ⟨unrun, unseeded⟩ := ran_fresh key waits (fun entry is_ => by
     subst is_
@@ -263,11 +263,11 @@ theorem units_square (good : Good ctx Cls c.state) (over : c.over = false) (runn
   refine fun {_} => SquareAt.ofUnits (fun {a} ran => ?_) fun {a m} ran ran' => ?_
   all_goals
     obtain ⟨t, made, rfl⟩ := K5bTwins.unit_run.mp ran
-    obtain ⟨v, key, unrun, unseeded, acts, goodT, spent, mine, σ, leaves, moved⟩ := unit_ran wired asked cls good waits made
+    obtain ⟨v, key, unrun, unseeded, acts, goodT, spent, mine, σ, leaves, floor, moved⟩ := unit_ran wired asked cls good waits made
     have there := waits.there good.always
     have there' := waits'.there good.always
     have apart := leaves _ waits' (waits.other waits' other)
-    have after : Waits t e' := moved.waits good.always goodT.always waits' apart
+    have after : Waits t e' := moved.waits good.always goodT.always floor waits' apart
   · exact ⟨rfl, moved.status.trans running, rfl, after, Leads.moved good.always moved unrun unseeded waits' (moved.others _ there' apart).1 after leads'⟩
   · obtain ⟨y, made', rfl⟩ := K5bTwins.unit_run.mp ran'
     obtain ⟨w, key', unrun', unseeded', _⟩ := unit_ran wired asked cls goodT after made'
@@ -276,9 +276,9 @@ theorem units_square (good : Good ctx Cls c.state) (over : c.over = false) (runn
     have acts' := cls.acts good waits' key' before unseeded'
     have unrelated : Unrelated v w := ⟨different, fun i => ⟨(unparented good.always waits key before unseeded' i).1, (unparented good.always waits key before unseeded' i).2, (unparented good.always waits' key' unrun unseeded i).1, (unparented good.always waits' key' unrun unseeded i).2⟩⟩
     obtain ⟨u, one, two⟩ := exchange wired asked cls.toClass good waits waits' other key key' acts acts' unrelated made made'
-    obtain ⟨goodU, spent', mine', σ', leaves', moved'⟩ := acts'.leaves wired asked cls.keeps good waits' one
+    obtain ⟨goodU, spent', mine', σ', leaves', floor', moved'⟩ := acts'.leaves wired asked cls.keeps good waits' one
     have back := leaves' _ waits (waits'.other waits other.symm)
-    have after' : Waits u e := moved'.waits good.always goodU.always waits back
+    have after' : Waits u e := moved'.waits good.always goodU.always floor' waits back
     exact ⟨_, K5bTwins.unit_run.mpr ⟨u, one, rfl⟩, ⟨rfl, moved'.status.trans running, rfl, after', Leads.moved good.always moved' before unseeded' waits (moved'.others _ there back).1 after' leads⟩, _, K5bTwins.unit_run.mpr ⟨y, two, rfl⟩, rfl⟩
 
 /-- **The squares of the freer closure.** A join is offered beside nothing else. -/

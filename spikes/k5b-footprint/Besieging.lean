@@ -156,37 +156,22 @@ theorem Fort.idles (fort : Fort s x r) (always : Always ctx s) {entry : ScopeOcc
   obtain ⟨p, o, record, _, scope, begun⟩ := fort.busy
   exact idle.away always ⟨_, .record record begun scope⟩
 
-theorem parent_ne {y p : ScopeOccurrenceId} (parent : y.parent? = some p) : y ≠ p := fun same => by
-  obtain ⟨_, longer⟩ := ScopeOccurrenceId.parent?_eq_some.mp parent
-  have := congrArg List.length longer
-  rw [same] at this; simp at this
+/-- What an item that stands after a step hangs on is the step's, or it hung there before. -/
+theorem hanging (moved : Moved Loose Cls spent mine v σ s t) {key : ItemKey} {item : OpenItem} (found : t.openItems[key]? = some item) {h : OccurrenceId} (hangs : item.attachedTo = some h) :
+    (mine h ∨ s.occurrenceMap[h]? = none) ∨ ∃ before, s.openItems[key]? = some before ∧ before.attachedTo = some h :=
+  (moved.items key item found).elim (fun was => .inr ⟨item, was, hangs⟩) fun ⟨_, _, hung⟩ => hung h hangs
 
-theorem above_parent_no {y p : ScopeOccurrenceId} (parent : y.parent? = some p) (above : Above p y) : False := by
-  obtain ⟨_, longer⟩ := ScopeOccurrenceId.parent?_eq_some.mp parent
-  have := above.length_le
-  rw [longer] at this; simp at this; omega
-
-/-- The scope occurrence around one that stands, stands. -/
-theorem parent_there {program : Program} (formed : WellFormed program s) {z p : ScopeOccurrenceId} {e : ScopeOccurrence} (found : s.scopeMap[z]? = some e) (parent : e.parent = some p) : ∃ e', s.scopeMap[p]? = some e' := by
-  have member : e ∈ s.scopes := by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, found⟩
-  obtain ⟨e', inside, same⟩ := List.mem_map.mp (Laws.State.parent_mem formed.rooted member parent)
-  obtain ⟨k, stands⟩ := mem_scopeList.mp (by rwa [scopes_eq] at inside)
-  exact ⟨e', by rw [← same, formed.distinct.scopesKeyed _ _ stands]; exact stands⟩
-
-theorem parent_of {program : Program} (formed : WellFormed program s) {z p : ScopeOccurrenceId} {e : ScopeOccurrence} (found : s.scopeMap[z]? = some e) (parent : e.parent = some p) : z.parent? = some p := by
-  rw [← formed.distinct.scopesKeyed _ _ found]; exact parent
-
-/-- A step elsewhere accounts for nothing in it, and works elsewhere. -/
-theorem Fort.apart (fort : Fort s x r) (always : Always ctx s) (always' : Always ctx t) (moved : Stepped Loose Cls spent mine v σ s t) (unspent : ¬ spent (.room x r)) :
+/-- A step elsewhere accounts for nothing in it, and works outside. -/
+theorem Fort.apart (fort : Fort s x r) (always : Always ctx s) (shut : Shut s x) (moved : Stepped Loose Cls spent mine v σ s t) (unspent : ¬ spent (.room x r)) :
     ¬ Above σ x ∧ ∀ id o, s.occurrenceMap[id]? = some o → id.scope = x → ¬ mine id := by
   have formed := always.rest.formed
   have stood := Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (show (s.scopeMap[x]?).isSome = true by rw [fort.stands.1]; rfl)
   refine ⟨fun above => ?_, fun id o record at_ taken => ?_⟩
   · obtain ⟨th, there, takes, sat | ⟨y, entry, rfl, parent⟩⟩ := moved.seat
-    · exact fort.empty _ there _ sat (moved.stands.imp (fun h => h) fun none_ key signal is_ => none_ key signal (is_ ▸ takes)) above
+    · exact fort.empty _ there _ sat (.inl moved.stands) above
     · obtain rfl := fort.leaf _ _ there.1 (above.trans (K5bCounts.above_of_parent parent))
       exact above_parent_no parent above
-  · obtain ⟨th, there, takes, onto | ⟨key, item, h, found, onto, hangs, same⟩ | ⟨y, entry, rfl, inside⟩⟩ := moved.owed id taken
+  · rcases moved.owed id taken with ⟨th, there, takes, onto | ⟨key, item, h, found, onto, hangs, same⟩ | ⟨y, entry, rfl, inside⟩⟩ | free
     · exact fort.inner th there id o onto record at_
     · have named := formed.distinct.items _ _ found
       have hung : K5bDisarms.Hung h s item := ⟨by rw [named]; exact found, hangs⟩
@@ -198,44 +183,37 @@ theorem Fort.apart (fort : Fort s x r) (always : Always ctx s) (always' : Always
       rw [← K5bDisarms.hung_scope formed hung here, ← formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, record⟩), formed.distinct.occurrencesKeyed _ _ record]
       exact at_
     · exact moved.outside (.room x r) fort.stands unspent x rfl stood y entry takes there (at_ ▸ inside)
+    · exact free.1 x shut (at_ ▸ List.suffix_rfl)
 
-theorem new_below {program : Program} (formed : WellFormed program t) (moved : Moved Loose Cls spent mine v σ s t) (away : ¬ Above σ x) (leaf : ∀ (z : ScopeOccurrenceId) (e : ScopeOccurrence), s.scopeMap[z]? = some e → Above z x → z = x)
-    {z : ScopeOccurrenceId} {e : ScopeOccurrence} (found : t.scopeMap[z]? = some e) (parent : e.parent = some σ) (above : Above z x) : z = x := by
-  obtain ⟨e', stands⟩ := parent_there formed found parent
-  rcases above_or_eq above (parent_of formed found parent) with above | one
-  · rcases moved.scopes σ e' stands with was | ⟨loop, _⟩
-    · exact (away above).elim
-    · exact (parent_ne (parent_of formed stands loop) rfl).elim
-  · exact one.symm
-
-theorem Fort.unsignalled {program : Program} (fort : Fort s x r) (formed : WellFormed program t) (moved : Moved Loose Cls spent mine v σ s t) (away : ¬ Above σ x) {k : UnitKey} {signal : Signal} (there : t.queuedSignals[k]? = some signal)
-    {z : ScopeOccurrenceId} (sat : home signal = some z) (seen : z ∈ t.scopeMap) (above : Above z x) : False := by
-  have stands : s.scopeMap[z]? ≠ none := by
-    obtain ⟨e, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp seen)
-    rcases moved.scopes z e found with was | ⟨parent, _⟩
-    · rw [was]; exact nofun
-    · rw [new_below formed moved away fort.leaf found parent above, fort.stands.1]; exact nofun
-  rcases moved.signals k signal there with was | ⟨_, _, at_⟩
-  · exact fort.empty (.signal k signal) was z sat (.inl (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (Option.isSome_iff_ne_none.mpr stands))) above
-  · exact (at_ _ sat).elim (fun same => away (same ▸ above)) stands
+/-- What is left waiting is not in it. -/
+theorem Fort.empties (fort : Fort s x r) (moved : Moved Loose Cls spent mine v σ s t) (clear : ∀ {z}, Works s σ z → ¬ Above z x) (th : Thing) (there : There t th) (z : ScopeOccurrenceId) (sat : sits th = some z)
+    (seen : z ∈ t.scopeMap ∨ ∀ key signal, th ≠ .signal key signal) (above : Above z x) : False := by
+  cases th with
+    | token k token => exact (moved.tokens k token there).elim (fun was => fort.empty (.token k token) was z sat (.inr fun _ _ => Thing.noConfusion) above) fun ⟨new, _⟩ => clear new (Option.some.inj sat ▸ above)
+    | signal k signal =>
+      have was : z ∈ s.scopeMap := by
+        obtain ⟨e, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp (seen.resolve_right fun none_ => none_ k signal rfl))
+        exact (moved.scopes z e found).elim (fun was => Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [was]; rfl)) fun new => (clear new.1 above).elim
+      rcases moved.signals k signal there with old | ⟨_, _, new⟩
+      · exact fort.empty (.signal k signal) old z sat (.inl was) above
+      · exact clear (new _ sat) above
+    | room => cases sat
+    | arrival k flow => exact (moved.parked k flow there).elim (fun was => fort.empty (.arrival k flow) was z sat (.inr fun _ _ => Thing.noConfusion) above) fun ⟨new, _⟩ => clear new (Option.some.inj sat ▸ above)
 
 /-- **It lasts beside any step that does not take it.** -/
-theorem Fort.keeps (fort : Fort s x r) (always : Always ctx s) (always' : Always ctx t) (moved : Stepped Loose Cls spent mine v σ s t) (unspent : ¬ spent (.room x r)) : Fort t x r := by
-  obtain ⟨away, free⟩ := fort.apart always always' moved unspent
+theorem Fort.keeps (fort : Fort s x r) (always : Always ctx s) (always' : Always ctx t) (shut : Shut s x) (moved : Stepped Loose Cls spent mine v σ s t) (unspent : ¬ spent (.room x r)) : Fort t x r := by
+  obtain ⟨away, free⟩ := fort.apart always shut moved unspent
   have formed := always.rest.formed
-  have stood : ∃ entry, s.scopeMap[x]? = some entry := ⟨_, fort.stands.1⟩
+  have stood := Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (show (s.scopeMap[x]?).isSome = true by rw [fort.stands.1]; rfl)
+  have clear : ∀ {z}, Works s σ z → ¬ Above z x := fun works => works.clear shut stood away
   obtain ⟨p, o, record, scope, at_, begun⟩ := fort.busy
-  have old : ∀ {id : OccurrenceId} {o}, t.occurrenceMap[id]? = some o → id.scope = x → s.occurrenceMap[id]? = some o := fun {id o} found at_ => (moved.records id o found).elim (fun was => was) fun same =>
-    (away ((show σ = x by rw [← same, ← always'.rest.formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, found⟩), always'.rest.formed.distinct.occurrencesKeyed _ _ found]; exact at_) ▸ List.suffix_rfl)).elim
+  have old : ∀ {id : OccurrenceId} {o}, t.occurrenceMap[id]? = some o → id.scope = x → s.occurrenceMap[id]? = some o := fun {id o} found at_ => (moved.records id o found).elim (fun was => was) fun new =>
+    (clear new ((show o.scope = x by rw [← always'.rest.formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, found⟩), always'.rest.formed.distinct.occurrencesKeyed _ _ found]; exact at_) ▸ List.suffix_rfl)).elim
   have never : ∀ {id : OccurrenceId} {o}, t.occurrenceMap[id]? = some o → id.scope = x → ¬ (mine id ∨ s.occurrenceMap[id]? = none) := fun found at_ gone =>
     gone.elim (free _ _ (old found at_) at_) fun none_ => nomatch none_.symm.trans (old found at_)
-  refine ⟨moved.keeps _ fort.stands unspent, ⟨p, o, moved.held _ _ record (free _ _ record scope), scope, at_, begun⟩, fun th there z sat seen above => ?_, fun th there id o onto found at_ => ?_, fun z e found above => ?_⟩
-  · cases th with
-    | token k token => exact (moved.tokens k token there).elim (fun was => fort.empty (.token k token) was z sat (.inr fun _ _ => Thing.noConfusion) above) fun ⟨at_, _⟩ => away (at_.symm.trans (Option.some.inj sat) ▸ above)
-    | signal k signal =>
-      exact fort.unsignalled always'.rest.formed moved.toMoved away there sat (seen.resolve_right fun none_ => none_ k signal rfl) above
-    | room => cases sat
-    | arrival k flow => exact (moved.parked k flow there).elim (fun was => fort.empty (.arrival k flow) was z sat (.inr fun _ _ => Thing.noConfusion) above) fun ⟨at_, _⟩ => away (at_.symm.trans (Option.some.inj sat) ▸ above)
+  refine ⟨moved.keeps _ fort.stands unspent, ⟨p, o, moved.held _ _ record (free _ _ record scope), scope, at_, begun⟩, fun th there z sat seen above => ?_, fun th there id o onto found at_ => ?_, fun z e found above =>
+    (moved.scopes z e found).elim (fun was => fort.leaf z e was above) fun ⟨new, _⟩ => (clear new above).elim⟩
+  · exact fort.empties moved.toMoved clear th there z sat seen above
   · have no := never found at_
     have here := old found at_
     rcases onto with rests | ⟨k, item, fired, one, rfl, stands, hangs⟩
@@ -244,7 +222,8 @@ theorem Fort.keeps (fort : Fort s x r) (always : Always ctx s) (always' : Always
       | signal k signal => exact (moved.signals k signal there).elim (fun was => fort.inner (.signal k signal) was id o (.inl rests) here at_) fun ⟨_, named, _⟩ => no (named _ rests)
       | room y e => exact (moved.scopes y e there.1).elim (fun was => fort.inner (.room y e) ⟨was, there.2⟩ id o (.inl rests) here at_) fun ⟨_, owns⟩ => no (owns _ rests)
       | arrival k flow => exact (moved.parked k flow there).elim (fun was => fort.inner (.arrival k flow) was id o (.inl rests) here at_) fun ⟨_, gone⟩ => no (Option.some.inj rests ▸ gone)
-    · rcases moved.items item one stands with was | ⟨_, _, hung⟩
+    · rcases hanging moved.toMoved stands hangs with gone | ⟨one, was, hangs⟩
+      rotate_left
       · rcases moved.signals k _ there with waited | ⟨_, named, _⟩
         · exact fort.inner (.signal k (.fire item fired)) waited id o (.inr ⟨k, item, fired, one, rfl, was, hangs⟩) here at_
         · have key := formed.distinct.items _ _ was
@@ -254,10 +233,7 @@ theorem Fort.keeps (fort : Fort s x r) (always : Always ctx s) (always' : Always
             rw [← formed.distinct.occurrencesKeyed _ _ record', formed.owned.occurrenceKeys _ (mem_occurrenceList.mpr ⟨_, record'⟩), K5bDisarms.hung_scope formed ⟨by rw [key]; exact was, hangs⟩ (by rw [key]; exact record')]
             exact at_
           exact (named _ rfl).elim (free _ _ record' lies) fun none_ => nomatch none_.symm.trans record'
-      · exact no (hung _ hangs)
-  · rcases moved.scopes z e found with was | ⟨parent, _⟩
-    · exact fort.leaf z e was above
-    · exact new_below always'.rest.formed moved.toMoved away fort.leaf found parent above
+      · exact no gone
 
 /-- **What is known of an occurrence that rests on what waits**: `one` waits for it, and `owns` tells the scope occurrences it owns, `waits` its own items, `hung` those that hang on it. -/
 structure Held_ (s : State) (o : Occurrence) (one : Thing) (owns : Thing → Prop) (waits hung : ItemKey → Prop) : Prop where
@@ -284,16 +260,17 @@ theorem Held_.keeps (held : Held_ s o one owns waits hung) (always : Always ctx 
       | signal k signal => exact (moved.signals k signal there).elim (fun was => held.sole (.signal k signal) was (.inl rests)) fun ⟨_, named, _⟩ => (no (named _ rests)).elim
       | room y e => exact (moved.scopes y e there.1).elim (fun was => held.sole (.room y e) ⟨was, there.2⟩ (.inl rests)) fun ⟨_, owned⟩ => (no (owned _ rests)).elim
       | arrival k flow => exact (moved.parked k flow there).elim (fun was => held.sole (.arrival k flow) was (.inl rests)) fun ⟨_, gone⟩ => (no (Option.some.inj rests ▸ gone)).elim
-    · rcases moved.items item other stands with was | ⟨_, _, hung⟩
+    · rcases hanging moved.toMoved stands hangs with gone | ⟨other, was, hangs⟩
+      rotate_left
       · rcases moved.signals k _ there with waited | ⟨_, named, _⟩
         · exact held.sole (.signal k (.fire item fired)) waited (.inr ⟨k, item, fired, other, rfl, was, hangs⟩)
         · have key := formed.distinct.items _ _ was
           obtain ⟨_, record⟩ := waits_at formed (by rw [key]; exact was)
           rw [key] at record
           exact ((named _ rfl).elim (freed _ (held.hung _ _ was hangs)) fun none_ => nomatch none_.symm.trans record).elim
-      · exact (no (hung _ hangs)).elim
+      · exact (no gone).elim
   · exact (moved.items key item found).elim (fun was => held.waits key item was at_) fun ⟨gone, _⟩ => (no (at_ ▸ gone)).elim
-  · exact (moved.items key item found).elim (fun was => held.hung key item was at_) fun ⟨_, _, hung⟩ => (no (hung _ at_)).elim
+  · exact (hanging moved.toMoved found at_).elim (fun gone => (no gone).elim) fun ⟨before, was, on_⟩ => held.hung key before was on_
   · cases found : t.slots.heldMap[o.id]? with
     | none => rfl
     | some r => exact (moved.waiting _ r found).elim (fun was => nomatch held.unheld.symm.trans was) fun ⟨_, gone⟩ => (no gone).elim
@@ -302,7 +279,7 @@ theorem Held_.keeps (held : Held_ s o one owns waits hung) (always : Always ctx 
     | some r => exact (moved.bodies _ r found).elim (fun ⟨_, was⟩ => nomatch held.unlooped.symm.trans was) fun gone => (no gone).elim
 
 /-- **A host that waits to end is no step's but its own**, nor is the scope occurrence it owns. -/
-theorem Fort.guarded (fort : Fort s x r) (held : Held_ s o one (· = .room x r) (fun _ => False) hung) (rooms : ∀ y e, one ≠ .room y e) (always : Always ctx s) (moved : Stepped Loose Cls spent mine v σ s t) (unspent : ¬ spent one) (owned : r.occurrence = some o.id) :
+theorem Fort.guarded (fort : Fort s x r) (held : Held_ s o one (· = .room x r) (fun _ => False) hung) (rooms : ∀ y e, one ≠ .room y e) (always : Always ctx s) (moved : Stepped Loose Cls spent mine v σ s t) (unspent : ¬ spent one) (owned : r.occurrence = some o.id) (shut : Shut s x) (rests : Onto s one o.id) :
     ¬ spent (.room x r) ∧ ¬ mine o.id := by
   have formed := always.rest.formed
   obtain ⟨home, homes⟩ : ∃ e, s.scopeMap[o.id.scope]? = some e := by
@@ -315,8 +292,9 @@ theorem Fort.guarded (fort : Fort s x r) (held : Held_ s o one (· = .room x r) 
     | _ => exact held.seat
   have beside : ∀ y e, spent (.room y e) → There s (.room y e) → ¬ Above o.id.scope y := fun y e takes there => moved.outside one held.there unspent _ lies_ stood y e takes there
   have safe : ¬ spent (.room x r) := fun takes => by
-    rcases (moved.rooms x r takes fort.stands).2 with idle | ⟨th, z, e, h, there, takes', free, onto, stands, taken, owns, above⟩
+    rcases (moved.rooms x r takes fort.stands).2 with (idle | clear) | ⟨th, z, e, h, there, takes', free, onto, stands, taken, owns, above⟩
     · exact fort.idles always idle (formed.distinct.scopesKeyed _ _ fort.stands.1)
+    · exact clear x shut List.suffix_rfl
     · by_cases same : z = x
       · subst same
         obtain rfl := Option.some.inj (stands.1.symm.trans fort.stands.1)
@@ -324,19 +302,23 @@ theorem Fort.guarded (fort : Fort s x r) (held : Held_ s o one (· = .room x r) 
         exact (held.sole th there onto).elim (fun is_ => unspent (is_ ▸ takes')) fun is_ => free _ _ is_
       · exact (above_or_eq above (owned_parent formed fort.stands.1 owned)).elim (beside z e taken stands) fun is_ => same is_
   refine ⟨safe, fun taken => ?_⟩
-  obtain ⟨th, there, takes, onto | ⟨key, item, h, found, onto, hangs, same⟩ | ⟨y, entry, rfl, inside⟩⟩ := moved.owed _ taken
+  rcases moved.owed _ taken with ⟨th, there, takes, onto | ⟨key, item, h, found, onto, hangs, same⟩ | ⟨y, entry, rfl, inside⟩⟩ | free
+  rotate_left 3
+  · exact free.2.1 one held.there unspent rests
   · exact (held.sole th there onto).elim (fun is_ => unspent (is_ ▸ takes)) fun is_ => safe (is_ ▸ takes)
   · exact held.waits key item found same
   · exact beside y entry takes there inside
 
 /-- An occurrence that goes on by itself is no step's but its own. -/
-theorem Held_.guarded (held : Held_ s o one (fun _ => False) waits (fun _ => False)) (rooms : ∀ y e, one ≠ .room y e) (moved : Stepped Loose Cls spent mine v σ s t) (unspent : ¬ spent one) (stood : o.id.scope ∈ s.scopeMap)
+theorem Held_.guarded (held : Held_ s o one (fun _ => False) waits (fun _ => False)) (rooms : ∀ y e, one ≠ .room y e) (moved : Stepped Loose Cls spent mine v σ s t) (unspent : ¬ spent one) (stood : o.id.scope ∈ s.scopeMap) (rests : Onto s one o.id)
     (waited : ∀ (key : ItemKey) item h, s.openItems[key]? = some item → waits key → item.attachedTo = some h → ∀ th, There s th → Onto s th h → ¬ spent th) : ¬ mine o.id := fun taken => by
   have lies_ : lies one = some o.id.scope := by
     cases one with
     | room y e => exact (rooms y e rfl).elim
     | _ => exact held.seat
-  obtain ⟨th, there, takes, onto | ⟨key, item, h, found, onto, hangs, same⟩ | ⟨y, entry, rfl, inside⟩⟩ := moved.owed _ taken
+  rcases moved.owed _ taken with ⟨th, there, takes, onto | ⟨key, item, h, found, onto, hangs, same⟩ | ⟨y, entry, rfl, inside⟩⟩ | free
+  rotate_left 3
+  · exact free.2.1 one held.there unspent rests
   · exact (held.sole th there onto).elim (fun is_ => unspent (is_ ▸ takes)) id
   · exact waited key item h found (held.waits key item found same) hangs th there onto takes
   · exact moved.outside one held.there unspent _ lies_ stood y entry takes there inside

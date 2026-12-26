@@ -230,7 +230,7 @@ theorem PassedOn.back {o : Occurrence} {flows : List FlowId} (on_ : PassedOn ctx
 theorem pass_shrinks (wired : Wired ctx) {o : Occurrence} {flows : List FlowId} {type_ : String} (known : Kind.PassKnown ctx v o flows type_ s) (ran : act ctx v (passes o flows) s = .ok t) : Shrinks v ⟨o.scope, some o.id, true⟩ s t := by
   have on_ := passed_on wired known ran
   obtain ⟨items, slots, scopes, _, _⟩ := pass_leaves wired known.unseeded known.passer known.start ran
-  refine ⟨by rw [on_.signals]; simp, fun key token found => (on_.back key token found).imp (fun h => h) fun ⟨i, _, _, is_, same⟩ => ⟨by rw [is_]; rfl, i, same⟩, fun key signal found => .inl (K5bLanes.erased_back (on_.signals ▸ found)).2, fun i r found => ?_, fun z r found => scopes ▸ found,
+  refine ⟨by rw [on_.signals]; simp, fun key token found => (on_.back key token found).imp (fun h => h) fun ⟨i, _, _, is_, same⟩ => ⟨.at (by rw [is_]; rfl), i, same⟩, fun key signal found => .inl (K5bLanes.erased_back (on_.signals ▸ found)).2, fun i r found => ?_, fun z r found => scopes ▸ found,
     fun key item found => items ▸ found, fun i r found => slots ▸ found, fun i r found => slots ▸ found, fun i r found => slots ▸ found, fun i r found => slots ▸ found, fun z => .inr (by rw [on_.marks])⟩
   rw [on_.records, Std.ExtTreeMap.getElem?_erase] at found
   split at found
@@ -252,7 +252,7 @@ theorem erased_begun {l : List OccurrenceId} {m : TreeMap OccurrenceId Occurrenc
   induction l generalizing m with
   | nil => rfl
   | cons a rest ih =>
-    rw [List.foldl_cons, ih fun inside => free (.tail _ inside), Std.ExtTreeMap.getElem?_erase, ite_eq_right fun same => free (Std.LawfulEqCmp.eq_of_compare same ▸ .head _)]
+    rw [List.foldl_cons, ih fun inside => free (.tail _ inside), Std.ExtTreeMap.getElem?_erase, ite_eq_right fun same => free (by have at_ : a = id := Std.LawfulEqCmp.eq_of_compare same; rw [at_]; exact .head _)]
 
 /-- A withdrawal keeps what has begun. -/
 theorem withdrawn_begun (u : State) (host : OccurrenceId) {id : OccurrenceId} {o : Occurrence} (found : u.occurrenceMap[id]? = some o) (begun : o.begun = true) : (u.withdrawOccurrence host).occurrenceMap[id]? = some o := by

@@ -577,7 +577,7 @@ theorem left_moved (always : Always ctx s) {signal : Signal} (waits : s.queuedSi
   have childless := always.childless unrun unseeded
   have others := lone.others always waits unparked alone
   refine { ran := left_.ran, status := left_.status, keeps := fun th there other => left_.stays childless.1 there (others th there other).1, back := left_.earlier onward, away := fun entry idle _ => idle.away always ⟨_, .record lone.record lone.begun rfl⟩, others := others, housed := fun _ y entry _ _ _ _ same => (nomatch same),
-           tokens := fun k token found => (left_.back found).imp (fun h => h) fun ⟨_, i, _, same, there⟩ => ⟨by rw [same]; rfl, i, there⟩, signals := fun k one found => .inl (erased_back (left_.signals ▸ found)).2,
+           tokens := fun k token found => (left_.back found).imp (fun h => h) fun ⟨_, i, _, same, there⟩ => ⟨.at (by rw [same]; rfl), i, there⟩, signals := fun k one found => .inl (erased_back (left_.signals ▸ found)).2,
            held := fun id r found other => ?_, records := fun id r found => .inl (left_.kept found), scopes := fun z r found => .inl (left_.scopes ▸ found), items := fun k item found => .inl (left_.items ▸ found), parked := fun id r found => .inl (left_.slots ▸ found),
            waiting := fun id r found => .inl (left_.slots ▸ found), bodies := fun id run found => .inl ⟨run, left_.slots ▸ found⟩, marks := fun z => .inr ⟨by rw [left_.marks], fun entry same => nomatch same⟩,
            tidies := fun z tidy => .inl (tidy.fewer (fun id r found => .inl (left_.kept found)) (fun k item found => .inl (left_.items ▸ found)) fun issue r found => left_.slots ▸ found) }
