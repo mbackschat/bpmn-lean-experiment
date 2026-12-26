@@ -31,6 +31,8 @@ The eleventh pilot's modules (the whole chain on one program, over every state t
 
 The twelfth pilot's modules (the chain over a general record, widened by a parallel join) compile after the eleventh pilot's, in this order: Always, Shifting, Acting, Freely, Family, Parking, Leaving, Joining, Rejoining, Joiner, Concluding. They change no earlier module; Rejoining needs the library alone.
 
+The fifteenth pilot's modules (an interrupting boundary added to that chain) change Always, Shifting, Acting, Freely, Family, Parking, Leaving, Joining and Concluding, so that chain compiles again first, with Stilled between Shifting and Acting. Then follow, in this order: Removing, Withdrawing, Besieging, Interrupting, Placing, Hostage, Rescuing.
+
 | Module | What it holds |
 |---|---|
 | Always | the general record, six facts of every admitted stage-one state; the claims on what waits; what a unit says of its own step (`Moved`); that both last |
@@ -41,6 +43,11 @@ The twelfth pilot's modules (the chain over a general record, widened by a paral
 | Parking, Leaving, Joining | the parallel join: an arrival parks, a named occurrence completes, a round of joins fires (`fires_good`) |
 | Rejoining | the lineage across a join's firing (`crosses`), and why cutting it back outside the closed split does not work (`cut_breaks`) |
 | Joiner, Concluding | one admitted program whose join closes its split: `joiner_agrees` |
+| Stilled | what a unit leaves alone, read off its footprint |
+| Removing, Withdrawing | `spoiled_moved`: what a unit that opens nothing says of its step, from its footprint; what a firing, a cancellation and a boundary's completion take away |
+| Besieging, Interrupting | the claims on a host that waits to end and on its boundary, that every step keeps them, and the three units of an interruption as a kind of a class |
+| Placing | how much of `Moved` a footprint gives (`neighbour_places`); where a loop's start and end leave work |
+| Hostage, Rescuing | one admitted program whose boundary interrupts beside a second writer: its class (`class_`), and the agreement from the throw on (`hostage_agrees`), which still assumes that the state the throw leaves is in the class |
 
 ## Which hooks have their footprint proved (2026-12-24)
 
