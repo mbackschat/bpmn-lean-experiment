@@ -418,6 +418,8 @@ structure Told_ (ctx : Ctx) (own : Own) (v : UnitKey) (e : Effect) (W : Foot) (s
   rest : Rested ctx.program s
   whole' : Whole ctx t
   tells : Tells (conditionReads ctx) ctx.program v own e W s
+  /-- The occurrence it goes on with lies where it works (`Known.seat`). -/
+  seat : ∀ id, own.acts = some id → id.scope = own.home
   adds : Adds own s t
   asks : Asks own v s t
   still : ∀ c : Cell, ¬ W.writes c → c.Agree s t
@@ -457,13 +459,13 @@ theorem token {k : UnitKey} {one : Token} (changed : ¬ ((Fact.token k one).In s
       · exact .inl fun _ _ above => a.tells.seat one here ▸ above
       · exact (a.dead (a.whole.mixed.rooted.tokens _ (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [here]; rfl))) _ rfl).elim
     · rw [here] at found; cases found
-      exact ⟨fun _ no => no.elim, fun _ no => (nomatch no), fun z at_ => by cases at_; exact .inr (.inr ⟨x, region, above⟩), fun k' same => by cases same; exact .inr ⟨.token k one, _, x, here, rfl, rfl, region, above⟩⟩
+      exact ⟨fun _ no => no.elim, fun _ no => (nomatch no), fun z at_ => by cases at_; exact .inr (.inr ⟨x, region, above⟩), fun k' same => by cases same; exact .inr (.inl ⟨.token k one, _, x, here, rfl, rfl, region, above⟩)⟩
   · have there : t.queuedTokens[k]? = some one := Classical.byContradiction fun no => changed ⟨fun yes => (here yes).elim, fun yes => (no yes).elim⟩
     refine ⟨fun _ no => no.elim, fun _ no => (nomatch no), fun z at_ => by cases at_; exact reach_mine ((a.adds.tokens k one there).resolve_left here), fun k' same => ?_⟩
     cases same
     rcases token_goes a.tells written with key | ⟨token, x, found, region, above⟩
     · exact .inl (below_child (key.imp id fun ⟨i, same⟩ => ⟨i, .inl same⟩))
-    · exact .inr ⟨.token k token, _, x, found, rfl, rfl, region, above⟩
+    · exact .inr (.inl ⟨.token k token, _, x, found, rfl, rfl, region, above⟩)
 
 theorem signal {k : UnitKey} {one : Signal} (changed : ¬ ((Fact.signal k one).In s ↔ (Fact.signal k one).In t)) : Says (holding own s v) v own.home s (.signal k one) := by
   have written := a.wrote (c := .signal k) fun same => changed (by simp only [Fact.In]; rw [show t.queuedSignals[k]? = s.queuedSignals[k]? from same])
@@ -518,6 +520,20 @@ theorem unplaced {z : ScopeOccurrenceId} (new : ∃ (parent : ScopeOccurrenceId)
   obtain ⟨_, _, _, rfl, of⟩ := new
   exact above_untabled a.formed a.untabled stands List.suffix_rfl of
 
+/-- A scope occurrence that is new was made by the unit: it does not work inside what it ends. -/
+theorem made {z : ScopeOccurrenceId} (stands : z ∈ t.scopeMap) : z ∈ s.scopeMap ∨ Made v z := by
+  by_cases stood : z ∈ s.scopeMap
+  · exact .inl stood
+  obtain ⟨r, there⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp stands)
+  have none_ : s.scopeMap[z]? ≠ some r := fun found => stood (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl))
+  rcases scope_goes a.tells a.formed (a.wrote (c := .scope z) fun same => none_ ((show t.scopeMap[z]? = s.scopeMap[z]? from same).symm.trans there)) with ⟨parent, e, _, same, i, is⟩ | ⟨x, inside, above⟩
+  · exact .inr ⟨parent, e, v, i, is ▸ same, .refl _⟩
+  · obtain ⟨stands', id, e, acts, found, owns⟩ := region_stands a.formed inside
+    have near := (((a.adds.scopes z r there).resolve_left none_).1 x stands' above).length_le
+    obtain ⟨_, longer⟩ := ScopeOccurrenceId.parent?_eq_some.mp (a.seat id acts ▸ owned_parent a.formed found owns)
+    rw [longer, List.length_cons] at near
+    omega
+
 theorem room {z : ScopeOccurrenceId} {r : ScopeOccurrence} (changed : ¬ ((Fact.room z r).In s ↔ (Fact.room z r).In t)) : Says (holding own s v) v own.home s (.room z r) := by
   have written := a.wrote (c := .scope z) fun same => changed (by simp only [Fact.In]; rw [show t.scopeMap[z]? = s.scopeMap[z]? from same])
   have which := scope_goes a.tells a.formed written
@@ -571,7 +587,7 @@ theorem step : Step_ (holding own s v) v own.home s t := ⟨fun f changed => by
   | parked => exact a.parked changed
   | held => exact a.held changed
   | loop => exact a.loop changed
-  | mark => exact a.mark changed⟩
+  | mark => exact a.mark changed, fun _ => a.made⟩
 
 end Told_
 

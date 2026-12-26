@@ -220,9 +220,9 @@ theorem entry_step (wired : Wired ctx) (asked : Asked ctx.program) (whole : Whol
   have near := known_neighbour wired asked whole known
   have first : Step_ (holding ⟨scope, none, false⟩ s w) w scope s t := by
     obtain ⟨_, _, _, rfl⟩ := entry.nests
-    exact near_step near whole known.site.rest ran (nest_asks wired (silent _) known ran)
+    exact near_step near known.seat whole known.site.rest ran (nest_asks wired (silent _) known ran)
   obtain ⟨_, _, _, through, sends⟩ := entry.passes
-  have second := near_step begins inside.whole inside.at_.1.site.rest ran' (begin_asks wired through (fun u inner => sends _ u rfl rfl inner) (child_unseeded 0) K5bLanes.signalUnit_unoffered inside.at_ ran')
+  have second := near_step begins (fun _ no => nomatch no) inside.whole inside.at_.1.site.rest ran' (begin_asks wired through (fun u inner => sends _ u rfl rfl inner) (child_unseeded 0) K5bLanes.signalUnit_unoffered inside.at_ ran')
   refine ⟨Step_.then formed idle_entire first (of_known (own := ⟨level w sub scope, none, false⟩) formed inside.whole.mixed.placed.1 idle_entire first (fun _ no => (nomatch no)) (.inl fun x stands above => ?_) (below_signal w 0)) second (seated_rest formed silent), begins.whole u ran'⟩
   unfold Above at above ⊢
   rw [ScopeOccurrenceId.child_segments, List.suffix_cons_iff] at above

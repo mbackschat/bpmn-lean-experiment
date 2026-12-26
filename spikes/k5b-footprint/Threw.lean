@@ -221,7 +221,7 @@ theorem cast_says {o : Occurrence} {receivers : List OpenItem} {firing : SignalF
   | parked id flow => exact (changed (by simp only [Fact.In, cast.slots])).elim
   | held id r => exact (changed (by simp only [Fact.In, cast.slots])).elim
   | loop id => exact (changed (by simp only [Fact.In, cast.slots])).elim
-  | mark z => exact (changed (by simp only [Fact.In, marks])).elim⟩
+  | mark z => exact (changed (by simp only [Fact.In, marks])).elim, fun _ stands => .inl (cast.scopes ▸ stands)⟩
 
 end K5bFrame
 

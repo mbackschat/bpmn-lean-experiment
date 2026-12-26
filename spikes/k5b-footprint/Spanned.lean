@@ -275,9 +275,9 @@ theorem leaver_asks (wired : Wired ctx) {r : Leaver} (stands : r.Stands ctx t) (
     · exact .inl found
 
 /-- **Any unit with a known footprint and a known queue says the one sentence.** -/
-theorem near_step {q : Own} {e : Effect} {F W : Foot} {run : State → Outcome} {Holds : State → Prop} (near : Neighbour ctx w q e F W run Holds t) (whole : Whole ctx t) (rest : Rested ctx.program t) (ran : run t = .ok u) (asks : Asks q w t u) :
+theorem near_step {q : Own} {e : Effect} {F W : Foot} {run : State → Outcome} {Holds : State → Prop} (near : Neighbour ctx w q e F W run Holds t) (seat : ∀ id, q.acts = some id → id.scope = q.home) (whole : Whole ctx t) (rest : Rested ctx.program t) (ran : run t = .ok u) (asks : Asks q w t u) :
     Step_ (holding q t w) w q.home t u :=
-  Told_.step (e := e) (W := W) ⟨whole, rest, near.whole u ran, near.tells, near.adds u ran, asks, fun _ unwritten => near.still ran fun written => unwritten (near.writes _ written)⟩
+  Told_.step (e := e) (W := W) ⟨whole, rest, near.whole u ran, near.tells, seat, near.adds u ran, asks, fun _ unwritten => near.still ran fun written => unwritten (near.writes _ written)⟩
 
 /-! ## The whole stretch -/
 
@@ -301,11 +301,11 @@ theorem Over.next (wired : Wired ctx) (asked : Asked ctx.program) (formed : Well
     obtain ⟨jobs', next, fewer⟩ := drain.next wired asked whole knownY inside work known ran
     have fit := (fits _ inside).resolve_left fun same => drain.other knownY inside work known (congrArg Prod.fst same)
     exact ⟨⟨jobs', l, next, fun b there => fits b (fewer b there), leaves⟩,
-      Step_.then formed entire over.says (of_known formed whole.mixed.placed.1 entire over.says fit.acts fit.works fit.key) (near_step (known_neighbour wired asked whole known) whole rest ran (job_asks wired whole drain inside work queued ran)) seated⟩
+      Step_.then formed entire over.says (of_known formed whole.mixed.placed.1 entire over.says fit.acts fit.works fit.key) (near_step (known_neighbour wired asked whole known) known.seat whole rest ran (job_asks wired whole drain inside work queued ran)) seated⟩
   · have fit := leaves r rfl
     have stands := (drain.leaver r rfl).1
     exact ⟨⟨jobs, none, drain.leaves wired asked whole ran, fits, fun _ no => nomatch no⟩,
-      Step_.then formed entire over.says (of_known formed whole.mixed.placed.1 entire over.says fit.acts fit.works fit.key) (near_step (stands.near wired asked whole) whole rest ran (leaver_asks wired stands ran)) seated⟩
+      Step_.then formed entire over.says (of_known formed whole.mixed.placed.1 entire over.says fit.acts fit.works fit.key) (near_step (stands.near wired asked whole) (fun _ is => by cases is; exact stands.at_.1.seat) whole rest ran (leaver_asks wired stands ran)) seated⟩
 
 /-- At rest every queued thing lies in a scope occurrence that stands. -/
 theorem seated_rest (formed : WellFormed program s) (silent : ∀ k : UnitKey, s.queuedSignals[k]? = none) : ∀ (f : Fact) k z, f.In s → f.key = some k → f.place = some z → z ∈ s.scopeMap := fun f k z there keyed at_ => by
@@ -358,7 +358,7 @@ theorem heard_whole {receivers : List OpenItem} (hosted : ∀ item ∈ receivers
   have near : ∀ {z}, (heard v (thrower v flow e scope) receivers).Reaches s scope z → (all_of (struck v flow e scope receivers) v s).Reaches s scope z := fun reaches =>
     reaches.imp_right (Or.imp (fun ⟨id, has, up⟩ => ⟨id, more has, up⟩) fun ⟨_, no, _⟩ => no.elim)
   exact ⟨fun id named => (says.1 id named).imp more fun ⟨a, b⟩ => ⟨a, near b⟩, fun z about => (says.2.1 z about).imp_right fun ⟨_, no, _⟩ => no.elim, fun z at_ => near (says.2.2.1 z at_),
-    fun k keyed => (says.2.2.2 k keyed).imp_right fun ⟨_, _, _, _, _, _, no, _⟩ => no.elim⟩
+    fun k keyed => (says.2.2.2 k keyed).imp_right (Or.imp (fun ⟨_, _, _, _, _, _, no, _⟩ => no.elim) fun ⟨z, e, n, belongs, root⟩ => ⟨z, e, n, belongs.imp fun r => .imp_right (Or.imp (.imp fun _ => .imp_right more) fun ⟨_, no, _⟩ => no.elim), root⟩)⟩
 
 /-- **After the throw the stretch has begun**, held by the throw's occurrence and the hosts of all that hear it, with all that lies in them. -/
 theorem thrown_over (wired : Wired ctx) (asked : Asked ctx.program) (whole : Whole ctx s) (silent : ∀ k : UnitKey, s.queuedSignals[k]? = none) (known : CastKnown ctx v flow scope source e header payload record type_ s)
@@ -372,7 +372,7 @@ theorem thrown_over (wired : Wired ctx) (asked : Asked ctx.program) (whole : Who
     exact ⟨hear.stands, host, hear.hangs⟩
   have says := cast_says (scope := scope) cast ⟨rfl, rfl⟩ silent token marks journal
   obtain ⟨jobs, l, drain, units, last⟩ := cast_drains wired asked whole known cast ran silent goes audience idles knownY unrelated
-  refine ⟨⟨jobs, l, drain, fun b inside => ?_, fun r is => ?_⟩, ⟨fun f changed => heard_whole hosted (says.changes f changed)⟩⟩
+  refine ⟨⟨jobs, l, drain, fun b inside => ?_, fun r is => ?_⟩, ⟨fun f changed => heard_whole hosted (says.changes f changed), says.made⟩⟩
   · refine (units b inside).imp_right fun ⟨below, item, hears, host, bear, hangs, named, seat, post⟩ => ?_
     have one : (all_of (struck v flow e scope receivers) v s).occ host := .inl (.inr ⟨item, hears, hangs⟩)
     have two : (all_of (struck v flow e scope receivers) v s).occ bear.id := .inr (.inl ⟨host, _, item, .inr ⟨item, hears, hangs⟩, (hosted item hears).1, hangs, named.symm⟩)

@@ -186,7 +186,7 @@ structure Bystander (T : OccurrenceId → Prop) (s : State) (h : OccurrenceId) :
 
 /-- **Whatever a bystander's claim is, it is separate from the whole stretch**, by one lemma for all claims and all steps. -/
 theorem Bystander.separate (formed : WellFormed program s) (by_ : Bystander T s h) (owned : ∀ z, rooms z → ∃ r, s.scopeMap[z]? = some r ∧ r.occurrence = some h)
-    (aside : ∀ k, key k → ¬ Below v k ∧ ∀ f : Fact, f.In s → f.key = some k → f.place = none) : Separate s (one h rooms key) (all_of T v s) v σ where
+    (aside : ∀ k, key k → (¬ Below v k ∧ ¬ Grouped s (all_of T v s) k) ∧ ∀ f : Fact, f.In s → f.key = some k → f.place = none) : Separate s (one h rooms key) (all_of T v s) v σ where
   occ id same := by
     cases same
     obtain ⟨o, record, begun⟩ := by_.begun
@@ -207,10 +207,10 @@ theorem Bystander.separate (formed : WellFormed program s) (by_ : Bystander T s 
   seat k has f there keyed z x at_ _ := by rw [(aside k has).2 f there keyed] at at_; cases at_
 
 /-- An idle scope occurrence's unit is under no key that waits, and nothing waits under it. -/
-theorem idle_aside {vy : UnitKey} (unit : UnitKey.idleUnit? z = some vy) (root : ∀ k : UnitKey, UnitKey.idleUnit? z = some k → ¬ Below v k) (untokened : s.queuedTokens[vy]? = none) (silent : ∀ k : UnitKey, s.queuedSignals[k]? = none) :
-    ∀ k, k = vy → ¬ Below v k ∧ ∀ f : Fact, f.In s → f.key = some k → f.place = none := fun k same => by
+theorem idle_aside {H : Hold} {vy : UnitKey} (unit : UnitKey.idleUnit? z = some vy) (root : ∀ k : UnitKey, UnitKey.idleUnit? z = some k → ¬ Below v k) (untokened : s.queuedTokens[vy]? = none) (silent : ∀ k : UnitKey, s.queuedSignals[k]? = none) :
+    ∀ k, k = vy → (¬ Below v k ∧ ¬ Grouped s H k) ∧ ∀ f : Fact, f.In s → f.key = some k → f.place = none := fun k same => by
   subst same
-  refine ⟨root k unit, fun f there keyed => ?_⟩
+  refine ⟨⟨root k unit, idle_ungrouped unit⟩, fun f there keyed => ?_⟩
   cases f with
   | token => cases keyed; exact nomatch untokened.symm.trans there
   | signal => cases keyed; exact nomatch (silent k).symm.trans there

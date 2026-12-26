@@ -232,6 +232,23 @@ theorem reaches_then (one : Of_ s H v σ H' w σ') (two : H'.Reaches t σ' z) : 
     · exact .inr (.inr ⟨y, has, List.IsSuffix.trans above inside⟩)
     · exact entire.reaches near fun _ y in_ up => (above_linear up inside).elim (fun higher => (new (around_stands formed in_ higher)).elim) id
 
+/-- What belongs to the second step belongs to both, or was made since. -/
+theorem owned_then (one : Of_ s H v σ H' w σ') (belongs : Owned_ t H' z) : Owned_ s H z ∨ Made v z := by
+  obtain ⟨r', found', holds⟩ := belongs
+  by_cases same : (Fact.room z r').In s ↔ (Fact.room z r').In t
+  · have found := same.mpr found'
+    refine .inl ⟨r', found, holds.imp (fun ⟨id, owns, has⟩ => ⟨id, owns, (one.occ id has).resolve_right fun new => ?_⟩) fun ⟨x, has, inside⟩ => ?_⟩
+    · obtain ⟨o, inside, rfl, _⟩ := formed.owned.scopeOwners r' (by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, found⟩) _ owns
+      rw [occurrences_eq] at inside
+      obtain ⟨_, stands⟩ := mem_occurrenceList.mp inside
+      exact nomatch (formed.distinct.occurrencesKeyed _ _ stands ▸ new.1).symm.trans stands
+    · rcases one.under x has with ⟨y, has, above⟩ | ⟨new, _⟩
+      · exact ⟨y, has, List.IsSuffix.trans above inside⟩
+      · exact (new (around_stands formed (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (Option.isSome_iff_exists.mpr ⟨_, found⟩)) inside)).elim
+  · refine (first.made z (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (Option.isSome_iff_exists.mpr ⟨r', found'⟩))).imp_left fun stood => ?_
+    obtain ⟨r, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp stood)
+    exact ⟨r, found, .inr (((first.changes _ same).2.1 z rfl).resolve_left fun new => new stood)⟩
+
 /-- **Two steps, one after the other, are one step**: the second is said from where the first started. -/
 theorem Step_.then (one : Of_ s H v σ H' w σ') (second : Step_ H' w σ' t u) (seated : ∀ (f : Fact) k z, f.In s → f.key = some k → f.place = some z → z ∈ s.scopeMap) : Step_ H v σ s u := ⟨fun f changed => by
   by_cases already : f.In s ↔ f.In t
@@ -251,14 +268,15 @@ theorem Step_.then (one : Of_ s H v σ H' w σ') (second : Step_ H' w σ' t u) (
       · rcases one.under x holds with ⟨y, has, above⟩ | ⟨new, _⟩
         · exact .inr ⟨y, has, List.IsSuffix.trans above inside⟩
         · exact .inl fun stood => new (around_stands formed stood inside)
-    · rcases key_ k keyed with below | ⟨g, z, x, there, keyed', at_, holds, inside⟩
+    · rcases key_ k keyed with below | ⟨g, z, x, there, keyed', at_, holds, inside⟩ | ⟨z, e, n, belongs, root⟩
       · exact .inl (one.key.trans below)
       · by_cases old : g.In s
         · rcases one.under x holds with ⟨y, has, above⟩ | ⟨new, _⟩
-          · exact .inr ⟨g, z, y, old, keyed', at_, has, List.IsSuffix.trans above inside⟩
+          · exact .inr (.inl ⟨g, z, y, old, keyed', at_, has, List.IsSuffix.trans above inside⟩)
           · exact (new (around_stands formed (seated g k z old keyed' at_) inside)).elim
         · exact (first.changes g fun same => old (same.mpr there)).2.2.2 k keyed'
-  · exact first.changes f already⟩
+      · exact (owned_then formed entire first one belongs).elim (fun old => .inr (.inr ⟨z, e, n, old, root⟩)) fun made => .inl (made.finish root)
+  · exact first.changes f already, fun z stands => (second.made z stands).elim (first.made z) fun ⟨p, e, u, i, same, below⟩ => .inr ⟨p, e, u, i, same, one.key.trans below⟩⟩
 
 end reach
 
@@ -327,7 +345,7 @@ structure Hold.Stood (H : Hold) (s : State) : Prop where
   under : ∀ x, H.under x → x ∈ s.scopeMap
 
 /-- **Two that hold no fact in common are separate**: the premise of the frame lemma, for every pair at once. -/
-theorem separate_of (none_ : ∀ f : Fact, f.In s → C.Guards f → ¬ H.Guards f) (stood : C.Stood s) (stood' : H.Stood s) (aside : ∀ k, C.key k → ¬ Below v k)
+theorem separate_of (none_ : ∀ f : Fact, f.In s → C.Guards f → ¬ H.Guards f) (stood : C.Stood s) (stood' : H.Stood s) (aside : ∀ k, C.key k → ¬ Below v k ∧ ¬ Grouped s H k)
     (seat : ∃ (f : Fact) (z : ScopeOccurrenceId), f.In s ∧ H.Guards f ∧ f.place = some z ∧ Above z σ) : Separate s C H v σ := by
   have room : ∀ {z}, z ∈ s.scopeMap → ∃ r, (Fact.room z r).In s := fun stands => Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp stands)
   refine ⟨fun id has => ⟨fun holds => ?_, stood.occ id has⟩, fun z has => ⟨stood.rooms z has, fun x holds above => ?_⟩, fun x has => ⟨stood.under x has, fun above => ?_, fun id holds above => ?_, fun y holds => ⟨fun above => ?_, fun above => ?_⟩⟩, aside, fun k has f there keyed z x at_ holds above => ?_⟩

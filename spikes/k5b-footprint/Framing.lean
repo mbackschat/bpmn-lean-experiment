@@ -223,22 +223,51 @@ theorem below_child {v k : UnitKey} (one : k = v ∨ ∃ i, k = v.tokenUnit i �
   · exact below_token v i
   · exact below_signal v i
 
-/-- What a step says of a fact it changes: it names only what the step holds or what is new, it lies where the step works, and its key is the step's own or below it unless it went with all
-that lies in a scope occurrence the step holds. -/
+/-- A scope occurrence that belongs to a step or a stretch: an occurrence it holds owns it, or it may end with one. -/
+def Owned_ (s : State) (H : Hold) (z : ScopeOccurrenceId) : Prop :=
+  ∃ r, s.scopeMap[z]? = some r ∧ ((∃ id, r.occurrence = some id ∧ H.occ id) ∨ ∃ x, H.under x ∧ Above z x)
+
+/-- A scope occurrence that a step under `v`, or one it set off, has made. What waits under its finish root waits below `v`. -/
+def Made (v : UnitKey) (z : ScopeOccurrenceId) : Prop := ∃ (parent : ScopeOccurrenceId) (e : ElementId) (u : UnitKey) (i : Nat), z = parent.child e (.fresh u i) ∧ Below v u
+
+theorem Made.finish {z : ScopeOccurrenceId} {e : ElementId} {n : Nat} {k : UnitKey} (made : Made v z) (keyed : UnitKey.finishUnit? z e n = some k) : Below v k := by
+  obtain ⟨_, _, u, i, rfl, below⟩ := made
+  simp only [UnitKey.finishUnit?, ScopeOccurrenceId.child_segments, Option.some.injEq] at keyed
+  exact keyed ▸ below.trans ⟨rfl, List.suffix_cons _ _⟩
+
+/-- **A key by a group root**: what a loop queues to finish waits under a root that names the loop's own scope occurrence, not the unit that queued it. -/
+def Grouped (s : State) (H : Hold) (k : UnitKey) : Prop := ∃ z e n, Owned_ s H z ∧ UnitKey.finishUnit? z e n = some k
+
+/-- No finish root is a key of another sort. -/
+theorem token_ungrouped {H : Hold} {p : UnitKey} {i : Nat} : ¬ Grouped s H (p.tokenUnit i) := fun ⟨_, _, _, _, keyed⟩ => by
+  rcases Laws.State.finishUnit_shape keyed with ⟨_, _, same⟩ | ⟨_, same⟩
+  · exact UnitStep.noConfusion (UnitKey.push_inj.mp same).2
+  · exact absurd (congrArg (·.path) same) (by simp [UnitKey.tokenUnit, UnitKey.push, UnitKey.ofRoot])
+
+theorem idle_ungrouped {H : Hold} {z : ScopeOccurrenceId} {k : UnitKey} (unit : UnitKey.idleUnit? z = some k) : ¬ Grouped s H k := fun ⟨_, _, _, _, keyed⟩ => by
+  rcases Laws.State.finishUnit_shape keyed with ⟨_, _, same⟩ | ⟨_, same⟩ <;> rcases K5bLanes.idleUnit_shape unit with ⟨_, _, same'⟩ | ⟨_, same'⟩ <;> rw [← same] at same'
+  · exact UnitStep.noConfusion (UnitKey.push_inj.mp same').2
+  · exact absurd (congrArg (·.path) same') (by simp [UnitKey.push, UnitKey.ofRoot])
+  · exact absurd (congrArg (·.path) same') (by simp [UnitKey.push, UnitKey.ofRoot])
+  · exact absurd (congrArg (·.root) same') (by simp [UnitKey.ofRoot])
+
+/-- What a step says of a fact it changes: it names only what the step holds or what is new, it lies where the step works, and its key is the step's own or below it, or a group root of a
+scope occurrence that belongs to the step, unless it went with all that lies in a scope occurrence the step holds. -/
 def Says (H : Hold) (v : UnitKey) (σ : ScopeOccurrenceId) (s : State) (f : Fact) : Prop :=
   (∀ id, f.Names id → H.occ id ∨ s.occurrenceMap[id]? = none ∧ H.Reaches s σ id.scope) ∧ (∀ z, f.self = some z → z ∉ s.scopeMap ∨ ∃ x, H.under x ∧ Above z x) ∧
-    (∀ z, f.place = some z → H.Reaches s σ z) ∧ ∀ k, f.key = some k → Below v k ∨ ∃ (g : Fact) (z x : ScopeOccurrenceId), g.In s ∧ g.key = some k ∧ g.place = some z ∧ H.under x ∧ Above z x
+    (∀ z, f.place = some z → H.Reaches s σ z) ∧ ∀ k, f.key = some k → Below v k ∨ (∃ (g : Fact) (z x : ScopeOccurrenceId), g.In s ∧ g.key = some k ∧ g.place = some z ∧ H.under x ∧ Above z x) ∨ Grouped s H k
 
-/-- **What a step says**: one sentence on every fact it changes. -/
+/-- **What a step says**: one sentence on every fact it changes, and that it made the scope occurrences that are new. -/
 structure Step_ (H : Hold) (v : UnitKey) (σ : ScopeOccurrenceId) (s t : State) : Prop where
   changes : ∀ f : Fact, ¬ (f.In s ↔ f.In t) → Says H v σ s f
+  made : ∀ z, z ∈ t.scopeMap → z ∈ s.scopeMap ∨ Made v z
 
 /-- **Two holdings are separate**, the second one's step at `σ` under `v`. -/
 structure Separate (s : State) (C H : Hold) (v : UnitKey) (σ : ScopeOccurrenceId) : Prop where
   occ : ∀ id, C.occ id → ¬ H.occ id ∧ s.occurrenceMap[id]? ≠ none
   rooms : ∀ z, C.rooms z → z ∈ s.scopeMap ∧ ∀ x, H.under x → ¬ Above z x
   under : ∀ x, C.under x → x ∈ s.scopeMap ∧ ¬ Above σ x ∧ (∀ id, H.occ id → ¬ Above id.scope x) ∧ ∀ y, H.under y → ¬ Above x y ∧ ¬ Above y x
-  key : ∀ k, C.key k → ¬ Below v k
+  key : ∀ k, C.key k → ¬ Below v k ∧ ¬ Grouped s H k
   /-- What waits under the first one's key is not in what the second one may end. -/
   seat : ∀ k, C.key k → ∀ f : Fact, f.In s → f.key = some k → ∀ z x, f.place = some z → H.under x → ¬ Above z x
 
@@ -257,9 +286,10 @@ theorem untouched {C H : Hold} (step : Step_ H v σ s t) (apart : Separate s C H
   · exact (self_ z about).elim (fun new => new (apart.rooms z has).1) fun ⟨x, holds, above⟩ => (apart.rooms z has).2 x holds above
   · exact out has (place_ z at_) above
   · exact (names_ id named).elim (fun holds => (apart.under x has).2.2.1 id holds above) fun new => out has new.2 above
-  · rcases key_ k keyed with below | ⟨g, z, x, there, keyed, at_, holds, above⟩
-    · exact apart.key k has below
+  · rcases key_ k keyed with below | ⟨g, z, x, there, keyed, at_, holds, above⟩ | grouped
+    · exact (apart.key k has).1 below
     · exact apart.seat k has g there keyed z x at_ holds above
+    · exact (apart.key k has).2 grouped
 
 /-- **What a claim owes, once**: it reads only what its holding guards. -/
 def Local_ (Base : State → Prop) (H : Hold) (P : State → Prop) : Prop := ∀ s t, Base s → Base t → (∀ f, H.Guards f → (f.In s ↔ f.In t)) → P s → P t

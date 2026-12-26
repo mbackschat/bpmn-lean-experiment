@@ -486,7 +486,7 @@ theorem separateZ (T : OccurrenceId → Prop) : Separate first ownZ (all_of T ke
   occ _ no := no.elim
   rooms _ no := no.elim
   under _ no := no.elim
-  key k same := by cases same; exact keys_apart
+  key k same := by cases same; exact ⟨keys_apart, token_ungrouped⟩
   seat _ _ _ _ _ _ _ _ under := by
     obtain ⟨y, r, _, h, _, _, found, owns, _⟩ := under
     exact absurd owns (unhosting y r found h)

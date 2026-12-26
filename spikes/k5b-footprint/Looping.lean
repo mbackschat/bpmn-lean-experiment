@@ -132,9 +132,8 @@ structure Ends' (ctx : Ctx) (v : UnitKey) (y : ScopeOccurrenceId) (entry : Scope
   unheld : s.slots.heldMap[o.id]? = none
   around : Above y o.scope
   other : o.id ≠ body
-  /-- The instance runs directly in the loop's scope occurrence, and the body owns no scope occurrence as an owner does. -/
+  /-- The instance runs directly in the loop's scope occurrence, which the body owns. -/
   parent : o.scope.parent? = some record.scope
-  unowned : ∀ x, x ∉ s.owners.getD body ∅
 
 /-- **What a unit outside the loop owes it**: it goes on with neither the instance's Sub-Process nor the loop, works not in the instance's scope occurrence, and touches no place in the loop's order. -/
 structure Outside (s : State) (o : Occurrence) (body : OccurrenceId) (q : Own) (W : Foot) : Prop where
@@ -231,9 +230,17 @@ theorem count_apart (rest : Rested ctx.program s) (a : Ends' ctx v y entry o bod
     (∀ c, (countFoot o body).writes c → c ≠ .running → ¬ W.reads c ∧ (¬ c.Scan → ¬ W.writes c)) ∧ ∀ c, W.writes c → c ≠ .running → ¬ (countFoot o body).reads c := by
   have formed := rest.formed
   have unended : ∀ {id x}, ¬ Ending s (countEffect o body) id x := fun {id x} ending => by
-    obtain ⟨e, found, owns⟩ := ending.owned
+    -- the count works in the instance's scope occurrence, two levels below the body's own
     obtain rfl : id = body := ending.acts
-    exact a.unowned x ((formed.owners.members _ _).mpr (by unfold ownerIn; rw [found]; exact owns))
+    obtain ⟨place, rfl, at_⟩ := ending.placed
+    obtain ⟨stands, owned⟩ := formed.covered.bodies _ _ a.stands
+    obtain ⟨e, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp (scopeMap_of_ids formed.distinct stands))
+    have outer := owned_parent formed found (owned e (by rw [scopes_eq]; exact mem_scopeList.mpr ⟨_, found⟩) (formed.distinct.scopesKeyed _ _ found)).2
+    obtain ⟨_, longer⟩ := ScopeOccurrenceId.parent?_eq_some.mp a.parent
+    obtain ⟨_, longer'⟩ := ScopeOccurrenceId.parent?_eq_some.mp outer
+    have same := congrArg (·.segments.length) at_
+    simp only [longer, longer', List.length_cons] at same
+    omega
   have clear : ∀ {removed place}, e'.removes removed → (countEffect o body).places place → ¬ removed place := fun {removed place} removes places reached => by
     obtain ⟨x, inside, lies⟩ := b.calm.removes _ removes
     cases places; exact (outside.sep.clear' x inside).1 (lies _ reached)
