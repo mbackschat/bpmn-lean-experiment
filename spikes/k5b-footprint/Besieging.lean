@@ -294,7 +294,7 @@ theorem Fort.guarded (fort : Fort s x r) (held : Held_ s o one (· = .room x r) 
   have safe : ¬ spent (.room x r) := fun takes => by
     rcases (moved.rooms x r takes fort.stands).2 with (idle | clear) | ⟨th, z, e, h, there, takes', free, onto, stands, taken, owns, above⟩
     · exact fort.idles always idle (formed.distinct.scopesKeyed _ _ fort.stands.1)
-    · exact clear x shut List.suffix_rfl
+    · obtain ⟨_, idle, same, _⟩ := clear x shut List.suffix_rfl; exact fort.idles always idle same
     · by_cases same : z = x
       · subst same
         obtain rfl := Option.some.inj (stands.1.symm.trans fort.stands.1)

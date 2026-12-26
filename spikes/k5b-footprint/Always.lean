@@ -270,9 +270,9 @@ structure Stepped (Loose : ElementId → Prop) (Cls : State → Thing → Prop) 
   /-- Of a queued signal it takes what the occurrence it goes on with owns. -/
   wholly : ∀ key signal h x r, spent (.signal key signal) → There s (.signal key signal) → Onto s (.signal key signal) h → There s (.room x r) → r.occurrence = some h → spent (.room x r)
   kept : ∀ (key : ItemKey) item, s.openItems[key]? = some item → ¬ mine key.occurrence → (∀ (key' : ItemKey) item' h, s.openItems[key']? = some item' → item'.attachedTo = some h → mine h → key'.occurrence ≠ key.occurrence) → t.openItems[key]? = some item
-  /-- It takes a scope occurrence as an idle one's completion, or with nothing shut in it, or because what it goes on with owns that or one around it. -/
+  /-- It takes a scope occurrence as an idle one's completion, or with nothing shut in it but idle ones it takes too, or because what it goes on with owns that or one around it. -/
   rooms : ∀ y entry, spent (.room y entry) → There s (.room y entry) → (∀ o, entry.occurrence = some o → mine o) ∧
-    ((Idling s entry ∨ ∀ x, Shut s x → ¬ Above x y) ∨ ∃ th z r h, There s th ∧ spent th ∧ (∀ y' entry', th ≠ .room y' entry') ∧ Onto s th h ∧ There s (.room z r) ∧ spent (.room z r) ∧ r.occurrence = some h ∧ Above y z)
+    ((Idling s entry ∨ ∀ x, Shut s x → Above x y → ∃ idle, Idling s idle ∧ idle.id = x ∧ spent (.room x idle)) ∨ ∃ th z r h, There s th ∧ spent th ∧ (∀ y' entry', th ≠ .room y' entry') ∧ Onto s th h ∧ There s (.room z r) ∧ spent (.room z r) ∧ r.occurrence = some h ∧ Above y z)
   /-- What it takes of the tree it takes whole. -/
   outside : ∀ th, There s th → ¬ spent th → ∀ z, lies th = some z → z ∈ s.scopeMap → ∀ y entry, spent (.room y entry) → There s (.room y entry) → ¬ Above z y
 

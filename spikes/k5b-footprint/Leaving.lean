@@ -176,7 +176,7 @@ theorem Lone.moved (lone : Lone o s) (moved : Moved Loose Cls spent mine v σ s 
   refine ⟨moved.held _ _ lone.record ends, lone.begun, lone.role, lone.continues, fun key item at_ => ?_, ?_, ?_, fun z r at_ owns => ?_⟩
   · rcases moved.items key item at_ with there | ⟨new, _, hung⟩
     · exact lone.unhosted key item there
-    · exact ⟨stood new, fun same => stood (hung _ same) rfl⟩
+    · exact ⟨stood new, fun same => (hung _ same).elim (fun new => stood new rfl) fun ⟨_, was, onto⟩ => (lone.unhosted key _ was).2 onto⟩
   · cases at_ : t.slots.heldMap[o.id]? with
     | none => rfl
     | some r => exact (moved.waiting _ _ at_).elim (fun was => nomatch lone.unheld.symm.trans was) fun new => (stood new.2 rfl).elim
