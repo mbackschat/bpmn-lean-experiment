@@ -200,14 +200,10 @@ test("validates every selected kind and canonicalizes multiple-choice permutatio
 
 test("incompatible current values reject even when the request supplies a replacement", () => {
   const task = definition([integerField("amount", null)]);
-  const current: readonly PublicStructuredFormFieldValueV1[] = [{
-    key: "amount",
-    currentValue: { kind: "integer", value: 101 },
-    compatibility: "incompatible",
-  }];
-  assert.deepEqual(computeStructuredFormCompletion(
+  // A form field's declared minimum is 0 or more, so an engine Integer below zero is one its field does not take.
+  for (const value of [101, -1]) assert.deepEqual(computeStructuredFormCompletion(
     task,
-    current,
+    [{ key: "amount", currentValue: { kind: "integer", value }, compatibility: "incompatible" }],
     request("approve", { amount: 5 }),
   ), {
     kind: "formValidationFailed",

@@ -158,7 +158,7 @@ Every other name, `getClass`, `toString`, `hashCode` and every mutating method (
 
 ### Results at a site
 
-Every result, at every site, passes one check that it is a portable value ([data semantics](DATA-SEMANTICS-SPEC.md#values)) before the site sees it: an Integer in `0..9007199254740991`; a Decimal in canonical form, with scale `0..6`, a signed 64-bit coefficient, no trailing zero at a positive scale and zero at scale 0; a String of at most 1,024 UTF-8 bytes. A result outside that domain, such as `${b - a}` below zero or `${d * 2}` giving `3.0`, is `unsupported` (`juel.resultOutsideDomain`); CIB stores the Java value at a mapping. A condition's out-of-domain result is therefore `unsupported`, never a non-Boolean failure. A condition then takes a Boolean; any other result, null included, fails the site (`el/UelExpressionCondition.java:51-52`); a mapping stores the result. Lists and Maps reach a result only as context values or their elements, which are already portable; a structured parameter that builds one from its leaves checks its built root against the same bounds, and is `unsupported` past them (`mapping.valueOutsideDomain`, CIB-LIM-0084).
+Every result, at every site, passes one check that it is a portable value ([data semantics](DATA-SEMANTICS-SPEC.md#values)) before the site sees it: an Integer in `-9007199254740991..9007199254740991`; a Decimal in canonical form, with scale `0..6`, a signed 64-bit coefficient, no trailing zero at a positive scale and zero at scale 0; a String of at most 1,024 UTF-8 bytes. A result outside that domain, such as `${a * b}` above `9007199254740991` or `${d * 2}` giving `3.0`, is `unsupported` (`juel.resultOutsideDomain`); CIB stores the Java value at a mapping. A condition's out-of-domain result is therefore `unsupported`, never a non-Boolean failure. A condition then takes a Boolean; any other result, null included, fails the site (`el/UelExpressionCondition.java:51-52`); a mapping stores the result. Lists and Maps reach a result only as context values or their elements, which are already portable; a structured parameter that builds one from its leaves checks its built root against the same bounds, and is `unsupported` past them (`mapping.valueOutsideDomain`, CIB-LIM-0084).
 
 ## Failure semantics
 
@@ -289,7 +289,7 @@ Under counters `none` a counter name stays `expression.juel.multiInstanceCounter
 
 ### Results
 
-The count and collection sites read the evaluator's value before the domain predicate of [Results at a site](#results-at-a-site) (`EvalContext.domainChecked` false), so a negative or long Integer, a non-canonical Decimal and a long String reach the rules below; an Integer beyond ±(2^53−1) is still `juel.resultOutsideDomain`, a bound both kernels share. `ProfileOptions.multiInstanceCount` selects the count rules: `integer`, the standards reading, or `javaInt` (draft CIB-EXT-0033, selected by the CIB profiles).
+The count and collection sites read the evaluator's value before the domain predicate of [Results at a site](#results-at-a-site) (`EvalContext.domainChecked` false), so a non-canonical Decimal and a long String reach the rules below; an Integer beyond ±(2^53−1) is still `juel.resultOutsideDomain`, a bound both kernels share. `ProfileOptions.multiInstanceCount` selects the count rules: `integer`, the standards reading, or `javaInt` (draft CIB-EXT-0033, selected by the CIB profiles).
 
 Under `integer`, BPMN 2.0.2 Table 10.29 says the `loopCardinality` expression "MUST evaluate to an integer": an Integer is the count, a negative one fails as `multiInstance.negativeCount`, and any other value fails as `multiInstance.notANumber`. Under `javaInt` the rules are CIB's `resolveLoopCardinality` (`:145-155`), in order:
 
@@ -424,7 +424,7 @@ The CIB runner's value projection carries Decimal as `BigDecimal` at the value's
 | methods | every listed method per receiver kind, argument kinds, wrong receiver; a multi-character `replace` | value, failure or `unsupported` | string-methods, list-methods, map-methods; table `replace-multi-character` |
 | condition sites | a plain-text condition `true`; the Activity outflow condition | `rolledBack`; value | table `plain-text-condition` |
 | site rules | one probe per failure class × condition, input, output, Sub-Process output, Call `sourceExpression` in and out | `rolledBack` | condition-expression-routing, mapping-failure-sites; table `call-source-expression-in`, `call-source-expression-out` |
-| result domain | negative, above 2^53−1, scale above 6, 1,025-byte String at a mapping | `unsupported` (kernel only) | negative-result, integer-overflow; table `string-over-limit` |
+| result domain | above 2^53−1 in magnitude, scale above 6, 1,025-byte String at a mapping; a negative Integer | `unsupported` (kernel only); value | integer-overflow; table `string-over-limit`; negative-result |
 | admission | each refusal code | refused | juel-unsupported-syntax, condition-language-declarations, functions, the capability probes of juel-evaluation-failures; juel-form-separations `unknown-method`, `list-mutating-method`, `reflection-through-method` and juel-evaluation-failures `division-by-zero`, one model per code |
 
 ## Witnesses and ledger the Core level settles

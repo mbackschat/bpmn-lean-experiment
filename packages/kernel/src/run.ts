@@ -149,7 +149,7 @@ function userTaskFields(task: UserTaskDetail): Record<string, JsonValue> {
     formFields: task.formFields.map(([key, type]) => ({ key, type })),
     dueDate: nullable(task.dueDate, jsonString),
     followUpDate: nullable(task.followUpDate, jsonString),
-    // A Java `int` may be negative, which no wire number is (`contracts/README.md`, exact scalar boundary).
+    // A Java `int` may be negative, which a wire number is only as an Integer value (`contracts/README.md`, exact scalar boundary).
     priority: nullable(task.priority, (priority) => jsonString(String(priority))),
     inputs: bindingsToJson(task.inputs),
     // Published only when an update set them, so a task no host changed keeps its published shape.

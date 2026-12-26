@@ -52,7 +52,7 @@ test("a negative priority is published as parsed", () => {
   assert.equal((published({ priority: text("-5") }) as { priority: number }).priority, -5);
 });
 
-test("a negative priority crosses the wire as its decimal text, since no wire number is negative", () => {
+test("a negative priority crosses the wire as its decimal text, since the wire keeps a negative number to Integer values", () => {
   const stimuli = [{ kind: "start", commandId: "start", instanceId: "I", variables: [] }];
   const result = runScenario(wired(task(activity("T", userWork({ priority: text("-5") })))(base())),
     { kind: "scenario", id: "negative-priority", profile: "p", stimuli });

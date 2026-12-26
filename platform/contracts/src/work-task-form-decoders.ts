@@ -1,7 +1,6 @@
 import {
   readOwn,
   requireExactKeys,
-  requireNonnegativeSafeInteger,
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
@@ -95,8 +94,10 @@ export function decodePublicFormValue(
       return { kind, value: requireBoolean(readOwn(value, "value"), `${label}.value`) };
     case "integer": {
       requireExactKeys(value, label, ["kind", "value"]);
-      const decoded = requireNonnegativeSafeInteger(readOwn(value, "value"), `${label}.value`);
-      if (Object.is(decoded, -0)) throw new TypeError(`${label}.value must not be negative zero`);
+      const decoded = readOwn(value, "value");
+      if (typeof decoded !== "number" || !Number.isSafeInteger(decoded) || Object.is(decoded, -0)) {
+        throw new TypeError(`${label}.value must be a safe integer other than negative zero`);
+      }
       return { kind, value: decoded };
     }
     case "stringList": {

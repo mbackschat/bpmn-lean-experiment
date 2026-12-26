@@ -122,14 +122,14 @@ public class ScenarioJsonTest {
   }
 
   /**
-   * The scenario schema refuses a negative Integer, a Decimal scale above 6 and a number spelled as text, and so does
+   * The scenario schema refuses an Integer beyond ±(2^53 − 1), a Decimal scale above 6 and a number spelled as text, and so does
    * this decoder. A Decimal coefficient past the signed 64-bit range is schema-valid but refused here, so only the
    * kernel answers its witness; a root String over 1,024 UTF-8 bytes is decoded and reaches CIB (CIB-LIM-0014).
    */
   @Test
   public void refusesOutOfDomainScalarsAndKeepsALongRootString() throws Exception {
     for (var value : List.of(
-        "{\"kind\":\"integer\",\"value\":-1}",
+        "{\"kind\":\"integer\",\"value\":-9007199254740992}",
         "{\"kind\":\"decimal\",\"coefficient\":\"1\",\"scale\":7}",
         "{\"kind\":\"decimal\",\"coefficient\":\"9223372036854775808\",\"scale\":0}",
         "{\"kind\":\"integer\",\"value\":\"1\"}",
@@ -166,6 +166,21 @@ public class ScenarioJsonTest {
     assertEquals(Integer.valueOf(Integer.MAX_VALUE),
         engineValueOf("{\"kind\":\"integer\",\"value\":2147483647,\"carrier\":\"integer\"}"));
     assertEquals(Short.valueOf(Short.MAX_VALUE), engineValueOf("{\"kind\":\"integer\",\"value\":32767,\"carrier\":\"short\"}"));
+    assertEquals(Long.valueOf(-9_007_199_254_740_991L), engineValueOf("{\"kind\":\"integer\",\"value\":-9007199254740991}"));
+    assertEquals(Integer.valueOf(Integer.MIN_VALUE),
+        engineValueOf("{\"kind\":\"integer\",\"value\":-2147483648,\"carrier\":\"integer\"}"));
+    assertEquals(Short.valueOf(Short.MIN_VALUE), engineValueOf("{\"kind\":\"integer\",\"value\":-32768,\"carrier\":\"short\"}"));
+  }
+
+  /** A number below zero is an Integer value or no wire document's, as `scripts/strict-json.ts` decides it too. */
+  @Test
+  public void refusesANegativeIntegerOutsideAnIntegerValue() throws Exception {
+    var json = ScenarioJson.write(new ScenarioProtocol.ScenarioResult(ScenarioProtocol.SCENARIO_RESULT_KIND, "raw-wire",
+        new ScenarioProtocol.SemanticOutcome(ScenarioProtocol.CommandOutcome.COMMITTED), List.of(state(List.of())), null));
+    var refused = assertThrows(JsonProcessingException.class, () -> ScenarioJson.readResult(
+        json.replace("\"logicalTimeMs\":0", "\"logicalTimeMs\":-1")));
+    assertEquals(true, refused.getMessage().contains("negative integer outside an Integer value"));
+    assertEquals(Long.valueOf(-1), engineValueOf("{\"value\":-1,\"kind\":\"integer\"}"));
   }
 
   /**
@@ -177,6 +192,8 @@ public class ScenarioJsonTest {
     for (var value : List.of(
         "{\"kind\":\"integer\",\"value\":2147483648,\"carrier\":\"integer\"}",
         "{\"kind\":\"integer\",\"value\":32768,\"carrier\":\"short\"}",
+        "{\"kind\":\"integer\",\"value\":-2147483649,\"carrier\":\"integer\"}",
+        "{\"kind\":\"integer\",\"value\":-32769,\"carrier\":\"short\"}",
         "{\"kind\":\"list\",\"value\":[{\"kind\":\"integer\",\"value\":32768,\"carrier\":\"short\"}]}",
         "{\"kind\":\"integer\",\"value\":3,\"carrier\":\"byte\"}",
         "{\"kind\":\"integer\",\"value\":3,\"carrier\":null}",

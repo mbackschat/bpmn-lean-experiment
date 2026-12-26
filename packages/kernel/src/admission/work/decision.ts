@@ -8,7 +8,7 @@
  * entries in the FEEL unary-test subset whose kinds agree with their `typeRef`s. A refusal carries a stable code.
  */
 import {
-  BusinessRuleTask, CallBindingTag, MappingDialect, ValueSourceTag, assertNever, firstOf, parseJavaInt, programCaller, programDecisionFor, utf8ByteSize,
+  BusinessRuleTask, CallBindingTag, MappingDialect, ValueSourceTag, assertNever, firstOf, programCaller, programDecisionFor, utf8ByteSize,
   withinJavaInt, type Bounds, type Envelope, type Header, type Program, type RuleWork,
 } from "../../il/types.js";
 import {
@@ -130,15 +130,11 @@ function inputEntry(ref: TypeRef, entry: InputEntry): string | null {
   return assertNever(entry);
 }
 
-/**
- * A number output is an `int`, and only under `integer` or `string` (item 3); under `integer` it is not negative, since
- * a negative Integer lies outside the value domain until A3 (CIB-LIM-0140), a forward-compatible restriction.
- */
+/** A number output is an `int`, and only under `integer` or `string` (item 3). */
 function numberOutput(ref: TypeRef | null, coefficient: bigint, scale: number): string | null {
   if (scale !== 0 || !withinJavaInt(coefficient) || ref === null) return "decision.number";
   switch (ref.tag) {
     case TypeRefTag.Integer:
-      return coefficient < 0n ? "decision.negativeInteger" : null;
     case TypeRefTag.String:
       return null;
     case TypeRefTag.Boolean:
@@ -181,19 +177,13 @@ function literalOutput(bounds: Bounds, ref: TypeRef | null, literal: FeelLiteral
   return assertNever(literal);
 }
 
-/**
- * A literal whose written value its text decides lies in the value domain (CIB-LIM-0140): a String written as text is at
- * most `textBytes` long, and a text `integer` converts is not negative.
- */
+/** A literal written as text is at most `textBytes` long, so the written String lies in the value domain (CIB-LIM-0140). */
 function textOutput(bounds: Bounds, ref: TypeRef | null, text: string): string | null {
   if (ref === null) return utf8ByteSize(text) > bounds.textBytes ? "decision.textTooLong" : null;
   switch (ref.tag) {
     case TypeRefTag.String:
       return utf8ByteSize(text) > bounds.textBytes ? "decision.textTooLong" : null;
-    case TypeRefTag.Integer: {
-      const parsed = parseJavaInt(text);
-      return parsed !== null && parsed < 0n ? "decision.negativeInteger" : null;
-    }
+    case TypeRefTag.Integer:
     case TypeRefTag.Boolean:
     case TypeRefTag.Double:
     case TypeRefTag.Long:

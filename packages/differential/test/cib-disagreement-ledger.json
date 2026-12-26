@@ -2010,13 +2010,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/juel-evaluation-failures/negative-result.cibseven-evidence.json",
-    "firstDifference": "trace[1].outcome",
-    "owners": [
-      "CIB-LIM-0010"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/juel-evaluation-failures/reflection-through-method.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [

@@ -57,10 +57,22 @@ test("preserves __proto__ as an inert own JSON member", () => {
 });
 
 test("selected wire numbers retain canonical safe integers and reject aliases before conversion", () => {
-  for (const token of ["1.0000000000000001", "9007199254740991.1", "1e-400", "1e400", "1.0", "1e1", "-0", "9007199254740992", "9007199254740993"]) {
-    assert.throws(() => parseWireJson(encode(`{"value":${token}}`)), SyntaxError, token);
+  for (const token of ["1.0000000000000001", "9007199254740991.1", "1e-400", "1e400", "1.0", "1e1", "-0", "9007199254740992", "9007199254740993",
+    "-1.0", "-1e1", "-9007199254740992"]) {
+    assert.throws(() => parseWireJson(encode(`{"kind":"integer","value":${token}}`)), SyntaxError, token);
   }
   assert.deepEqual(parseWireJson(encode('[0,1,10,9007199254740991]')), [0, 1, 10, Number.MAX_SAFE_INTEGER]);
+});
+
+test("a wire integer below zero stands only as the value of a tagged Integer", () => {
+  assert.deepEqual(
+    parseWireJson(encode('{"initialVariables":[{"name":"n","value":{"value":-9007199254740991,"kind":"integer"}}]}')),
+    { initialVariables: [{ name: "n", value: { value: -Number.MAX_SAFE_INTEGER, kind: "integer" } }] },
+  );
+  for (const source of ["-1", "[-1]", '{"value":-1}', '{"kind":"integer","value":[-1]}', '{"kind":"integer","value":1,"minimum":-1}',
+    '{"activation":-1}', '{"fields":{"amount":-1}}']) {
+    assert.throws(() => parseWireJson(encode(source)), /negative integer outside an Integer value/u, source);
+  }
 });
 
 test("wire admission applies to every numeral of a closed document while generic payloads retain their numbers", () => {

@@ -670,21 +670,23 @@ public final class ScenarioProtocol {
 
   /** The scenario schema's `integerCarrier`: the Java class of an Integer, each bounding its value to its range. */
   public enum IntegerCarrier implements ScenarioWireValue {
-    INTEGER("integer", Integer.MAX_VALUE),
-    LONG("long", Long.MAX_VALUE),
-    SHORT("short", Short.MAX_VALUE);
+    INTEGER("integer", Integer.MIN_VALUE, Integer.MAX_VALUE),
+    LONG("long", Long.MIN_VALUE, Long.MAX_VALUE),
+    SHORT("short", Short.MIN_VALUE, Short.MAX_VALUE);
 
     private final String wireValue;
+    private final long minimum;
     private final long maximum;
 
-    IntegerCarrier(String wireValue, long maximum) {
+    IntegerCarrier(String wireValue, long minimum, long maximum) {
       this.wireValue = wireValue;
+      this.minimum = minimum;
       this.maximum = maximum;
     }
 
-    /** The largest value of the class; the wire's Integers are nonnegative, so the minimum is never reached. */
-    long maximum() {
-      return maximum;
+    /** Whether the class holds `value`. */
+    boolean holds(long value) {
+      return minimum <= value && value <= maximum;
     }
 
     @Override

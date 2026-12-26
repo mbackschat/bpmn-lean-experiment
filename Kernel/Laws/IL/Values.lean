@@ -264,9 +264,9 @@ private theorem domainNodes_some {bounds : Bounds} : ∀ {depth : Nat} {value : 
     simp only [domainNodes] at made
     split at made
     · rename_i bounded
-      simp [integerBound] at bounded
+      simp only [portableInteger, integerBound, Bool.and_eq_true] at bounded
       simp only [Option.some.injEq] at made
-      exact ⟨.int depth value carrier bounded.1 (of_decide_eq_true bounded.2), by rw [← made]; rfl⟩
+      exact ⟨.int depth value carrier (of_decide_eq_true bounded.1) (of_decide_eq_true bounded.2), by rw [← made]; rfl⟩
     · cases made
   | depth, .decimal coefficient scale, _, made => by
     simp only [domainNodes] at made

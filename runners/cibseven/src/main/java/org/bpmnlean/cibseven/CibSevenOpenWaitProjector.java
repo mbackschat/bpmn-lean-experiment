@@ -259,7 +259,7 @@ final class CibSevenOpenWaitProjector {
         instant(task.getDueDate()),
         instant(task.getFollowUpDate()),
         // CIB gives every task a priority; the kernel publishes one only where the model declares it.
-        // Published as its decimal text: a Java int may be negative, which no wire number is.
+        // Published as its decimal text: a Java int may be negative, which a wire number is only as an Integer value.
         declared.getCamundaPriority() == null ? null : Integer.toString(task.getPriority()),
         inputs(declared, task.getExecutionId()));
   }

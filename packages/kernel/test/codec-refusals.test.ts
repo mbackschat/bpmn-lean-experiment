@@ -5,7 +5,9 @@
  * Lean kernel answers the same documents through lean-paired.ts.
  */
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { decodeProgram, parseStrict, stimulusFromJson } from "./lean-paired.ts";
 
@@ -117,4 +119,38 @@ test("program codec: a text that is no JSON is codec.malformed", () => {
   const parsed = parseStrict("{");
   assert.ok(!parsed.ok);
   assert.equal(code(parsed.refusal), "codec.malformed");
+});
+
+/** Every integer `json` holds, by its place with array indices dropped, each with a copy of the whole document that negates it there. */
+function negated(json: unknown, whole: (edited: unknown) => Json, place: string): ReadonlyArray<readonly [string, Json]> {
+  if (json === null || typeof json !== "object") return [];
+  return Object.entries(json).flatMap(([key, item]) => {
+    const edit = (replaced: unknown): Json => whole(Array.isArray(json)
+      ? json.map((member: unknown, index) => String(index) === key ? replaced : member) : { ...json, [key]: replaced });
+    const at = Array.isArray(json) ? `${place}[]` : `${place}.${key}`;
+    if (typeof item !== "number") return negated(item, edit, at);
+    const valued = key === "value" && (json as Json)["kind"] === "integer";
+    return [[valued ? "Integer value" : at, edit(item === 0 ? -1 : -item)] as const];
+  });
+}
+
+test("every integer a retained stimulus holds refuses a minus sign, except an Integer value's", () => {
+  const scenarios = fileURLToPath(new URL("../../../scenarios/", import.meta.url));
+  const places = new Map<string, Json>();
+  for (const name of readdirSync(scenarios, { recursive: true, encoding: "utf8" })) {
+    if (!name.endsWith("scenario.json")) continue;
+    const { stimuli } = JSON.parse(readFileSync(`${scenarios}/${name}`, "utf8")) as { stimuli?: Json[] };
+    for (const stimulus of stimuli ?? []) {
+      for (const [place, edited] of negated(stimulus, (json) => json as Json, String(stimulus["kind"]))) places.set(place, edited);
+    }
+  }
+  assert.deepEqual([...places].filter(([, edited]) => stimulusCode(edited) === "accepted").map(([place]) => place), ["Integer value"]);
+  // Anti-vacuity: the activation, a due time, an incident's generation and a Decimal's scale are among the places.
+  assert.ok(places.size >= 10, [...places.keys()].join("\n"));
+});
+
+test("every number a program holds refuses a minus sign", () => {
+  const program = replace(base(), "T", activity("T", userWork()));
+  const accepted = negated(program, (json) => json as Json, "program").filter(([, edited]) => programCode(edited) === "accepted");
+  assert.deepEqual(accepted.map(([place]) => place), []);
 });

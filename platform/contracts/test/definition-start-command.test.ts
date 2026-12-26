@@ -11,6 +11,7 @@ const exactCommand = {
   initialVariables: [
     { name: "approved", value: { kind: "boolean", value: true } },
     { name: "attempt", value: { kind: "integer", value: 3 } },
+    { name: "balance", value: { kind: "integer", value: -3 } },
     { name: "items", value: { kind: "stringList", value: ["contract", "invoice", "receipt"] } },
     { name: "note", value: { kind: "string", value: "ready" } },
     { name: "optional", value: { kind: "null" } },
@@ -23,7 +24,7 @@ test("decodes and canonically serializes the complete Product 1 start-value doma
   const bytes = serializeDefinitionVersionStartCommand(exactCommand);
   assert.equal(
     new TextDecoder().decode(bytes),
-    '{"initialVariables":[{"name":"approved","value":{"kind":"boolean","value":true}},{"name":"attempt","value":{"kind":"integer","value":3}},{"name":"items","value":{"kind":"stringList","value":["contract","invoice","receipt"]}},{"name":"note","value":{"kind":"string","value":"ready"}},{"name":"optional","value":{"kind":"null"}}]}',
+    '{"initialVariables":[{"name":"approved","value":{"kind":"boolean","value":true}},{"name":"attempt","value":{"kind":"integer","value":3}},{"name":"balance","value":{"kind":"integer","value":-3}},{"name":"items","value":{"kind":"stringList","value":["contract","invoice","receipt"]}},{"name":"note","value":{"kind":"string","value":"ready"}},{"name":"optional","value":{"kind":"null"}}]}',
   );
   assert.deepEqual(decodeCanonicalDefinitionVersionStartCommand(bytes), exactCommand);
 });
@@ -60,9 +61,9 @@ test("rejects open, missing, noncanonical, duplicate, and malformed start comman
   );
   assert.throws(
     () => decodeDefinitionVersionStartCommand({
-      initialVariables: [{ name: "input", value: { kind: "integer", value: -1 } }],
+      initialVariables: [{ name: "input", value: { kind: "integer", value: -Number.MAX_SAFE_INTEGER - 1 } }],
     }),
-    /nonnegative safe integer/u,
+    /safe integer other than negative zero/u,
   );
   assert.throws(
     () => decodeDefinitionVersionStartCommand({

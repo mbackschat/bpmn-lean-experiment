@@ -114,6 +114,11 @@ function keysInDomain(bounds: Bounds, entries: readonly Binding[]): boolean {
 /** The largest portable Integer, 2^53 − 1, the one owner of that bound. */
 export const integerBound = 9007199254740991;
 
+/** Whether an Integer lies in the portable range ±(2^53 − 1), the one owner of the range for a stored and a computed one. */
+export function portableInteger(value: number | bigint): boolean {
+  return -integerBound <= value && value <= integerBound;
+}
+
 /**
  * The value nodes of `value`, the root included, when every node lies in the portable domain under `bounds` and no
  * container is nested deeper than `bounds.containerLevels` counting from `depth` containers above it; `null` otherwise.
@@ -128,7 +133,7 @@ function domainNodes(bounds: Bounds, value: Value, depth: number): number | null
     case ValueTag.Bool:
       return 1;
     case ValueTag.Int:
-      return Number.isSafeInteger(value.value) && value.value >= 0 && value.value <= integerBound ? 1 : null;
+      return Number.isSafeInteger(value.value) && portableInteger(value.value) ? 1 : null;
     case ValueTag.Decimal:
       return canonicalDecimal(value.coefficient, BigInt(value.scale)) ? 1 : null;
     case ValueTag.String:

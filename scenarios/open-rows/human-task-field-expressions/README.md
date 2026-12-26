@@ -11,6 +11,7 @@ Each model holds one User Task, *Review request*, between a None Start and a Non
 | [candidate-list](candidate-list.scenario.json) | [candidate-list.bpmn](candidate-list.bpmn) | `camunda:candidateGroups="audit,${groups}"` with `groups` a List of two Strings: a literal entry beside one evaluated to a List. |
 | [assignee-integer](assignee-integer.scenario.json) | [assignee-integer.bpmn](assignee-integer.bpmn) | `camunda:assignee="${rank}"` with `rank` the Integer 7, which is no String. |
 | [priority-long](priority-long.scenario.json) | [priority-long.bpmn](priority-long.bpmn) | `camunda:priority="${weight}"` with `weight` the Integer 3000000000, outside Java's `int`. |
+| [priority-negative](priority-negative.scenario.json) | [priority-long.bpmn](priority-long.bpmn) | the same expression with `weight` the Integer -5. |
 | [due-date-duration](due-date-duration.scenario.json) | [due-date-duration.bpmn](due-date-duration.bpmn) | `camunda:dueDate="${term}"` with `term` the String `P1D`, a duration rather than a UTC instant. |
 | [fields-composite](fields-composite.scenario.json) | [fields-composite.bpmn](fields-composite.bpmn) | `name="Review ${caseId}"`, `camunda:candidateUsers="${team}"` with `team` = `amy , bo,cy`, `camunda:followUpDate="${followUp}"` with a UTC instant and `camunda:priority="${rank}"` with the String `042`: a composite name, a String split at commas with spaces, an instant and a priority parsed from text. |
 

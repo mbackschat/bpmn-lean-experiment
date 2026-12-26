@@ -125,7 +125,8 @@ test("rejects a semantic answer smuggled into target input", async () => {
   );
 });
 
-test("pins every JSON integer to the wire integer domain 0..2^53 - 1 (contracts README, Exact scalar and JSON boundary)", async () => {
+test("pins every JSON integer to the wire integer domain 0..2^53 - 1, an Integer value's to its class's signed range (contracts README, Exact scalar and JSON boundary)", async () => {
+  const signed: Array<readonly [string, unknown, unknown]> = [];
   for (const schemaName of [
     "scenario.schema.json",
     "canonical-result.schema.json",
@@ -144,8 +145,12 @@ test("pins every JSON integer to the wire integer domain 0..2^53 - 1 (contracts 
       ),
     );
     for (const integer of collectIntegerSchemas(schema)) {
-      // The wire lexers admit only unsigned numerals, so a field whose domain reaches below 0 cannot cross the wire.
-      assert.ok(typeof integer.schema.minimum === "number" && integer.schema.minimum >= 0, `${schemaName} ${integer.path}`);
+      // The wire lexers admit a numeral below 0 as an Integer value only, so no other field's domain may reach there.
+      if (integer.path.startsWith("$.$defs.integerValue.")) {
+        signed.push([integer.path, integer.schema.minimum, integer.schema.maximum]);
+      } else {
+        assert.ok(typeof integer.schema.minimum === "number" && integer.schema.minimum >= 0, `${schemaName} ${integer.path}`);
+      }
       assert.equal(typeof integer.schema.maximum, "number", `${schemaName} ${integer.path}`);
       assert.ok(
         Number(integer.schema.maximum) <= Number.MAX_SAFE_INTEGER,
@@ -153,6 +158,9 @@ test("pins every JSON integer to the wire integer domain 0..2^53 - 1 (contracts 
       );
     }
   }
+  assert.deepEqual(signed.map(([, ...range]) => range), [
+    [-Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER], [-2147483648, 2147483647], [-32768, 32767],
+  ]);
 
   const artifactSet = artifactSetAt(await readAndVerifyArtifactSets(projectRoot), userTaskDiscoveryScenario);
   const unsafe = cloneArtifactSet(artifactSet);

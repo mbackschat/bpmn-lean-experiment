@@ -75,6 +75,10 @@ def canonicalDecimal (coefficient scale : Int) : Bool :=
 /-- The largest portable Integer, 2^53 − 1, the one owner of that bound. -/
 def integerBound : Int := 9007199254740991
 
+/-- Whether an Integer lies in the portable range ±(2^53 − 1), the one owner of the range for a stored and a computed
+one. -/
+def portableInteger (value : Int) : Bool := -integerBound ≤ value && value ≤ integerBound
+
 /-- Map keys of at most `bounds.textBytes` UTF-8 bytes, in strictly increasing Unicode-scalar order. -/
 def keysInDomain (bounds : Bounds) (entries : List (String × Value)) : Bool :=
   entries.all (·.1.utf8ByteSize ≤ bounds.textBytes) &&
@@ -83,7 +87,7 @@ def keysInDomain (bounds : Bounds) (entries : List (String × Value)) : Bool :=
 mutual
 /-- The value nodes of `value`, the root included, when every node lies in the portable domain under `bounds` and no
 container is nested deeper than `bounds.containerLevels` counting from `depth` containers above it; `none` otherwise.
-Integers stay within 2^53 − 1, of any class, and an opaque value's digest within `bounds.textBytes`. A String List is
+Integers stay within ±(2^53 − 1), of any class, and an opaque value's digest within `bounds.textBytes`. A String List is
 outside the portable arms at every depth, and so are a Double and a Date until A3 admits them and a typed null until
 Product 2's forms deliver one, so every input carrying one is rejected (`value-outside-domain`). -/
 def domainNodes (bounds : Bounds) (depth : Nat) : Value → Option Nat
@@ -92,7 +96,7 @@ def domainNodes (bounds : Bounds) (depth : Nat) : Value → Option Nat
     | .untyped => some 1
     | .boolean | .int _ | .double | .string | .date => none
   | .bool _ => some 1
-  | .int value _ => if 0 ≤ value && value ≤ integerBound then some 1 else none
+  | .int value _ => if portableInteger value then some 1 else none
   | .decimal coefficient scale => if canonicalDecimal coefficient scale then some 1 else none
   | .string value => if value.utf8ByteSize ≤ bounds.textBytes then some 1 else none
   | .double _ | .date _ | .stringList _ => none

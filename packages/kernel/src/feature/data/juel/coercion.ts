@@ -3,7 +3,7 @@
  * the Core JUEL evaluator; transcribed from `Kernel/Feature/Data/Juel/Coercion.lean`.
  */
 import { IntClass, ValueTag, assertNever, carrierOf, intValue, isAscii, parseJavaLong, untypedNull, utf8ByteSize, type Bounds, type Value } from "../../../il/types.js";
-import { canonicalDecimal, integerBound } from "../../../hooks.js";
+import { canonicalDecimal, portableInteger } from "../../../hooks.js";
 
 export enum JValTag {
   Null = "null",
@@ -47,7 +47,6 @@ export const integer = (value: number): JVal => ({ tag: JValTag.Int, value: BigI
 export const text = (value: string): JVal => ({ tag: JValTag.String, value });
 /** Decimal scales beyond this bound are a kernel limit: exact arithmetic on them is unbounded work. */
 const scaleBound = 4096n;
-const maxSafe = BigInt(integerBound);
 
 /**
  * The portable value of a result, or `null` outside the domain (DATA-SEMANTICS-SPEC "Values"). An Integer keeps the
@@ -63,7 +62,7 @@ export function portable(bounds: Bounds, value: JVal): Value | null {
     case JValTag.Bool:
       return { tag: ValueTag.Bool, value: value.value };
     case JValTag.Int:
-      return value.value >= 0n && value.value <= maxSafe ? intValue(Number(value.value), value.carrier) : null;
+      return portableInteger(value.value) ? intValue(Number(value.value), value.carrier) : null;
     case JValTag.Decimal:
       return canonicalDecimal(value.coefficient, value.scale)
         ? { tag: ValueTag.Decimal, coefficient: value.coefficient, scale: Number(value.scale) }
@@ -148,7 +147,7 @@ export function siteValue(value: JVal): Value | null {
     case JValTag.Bool:
       return { tag: ValueTag.Bool, value: value.value };
     case JValTag.Int:
-      return value.value >= -maxSafe && value.value <= maxSafe ? intValue(Number(value.value), value.carrier) : null;
+      return portableInteger(value.value) ? intValue(Number(value.value), value.carrier) : null;
     case JValTag.Decimal:
       return value.scale < 0n
         ? { tag: ValueTag.Decimal, coefficient: value.coefficient * 10n ** -value.scale, scale: 0 }

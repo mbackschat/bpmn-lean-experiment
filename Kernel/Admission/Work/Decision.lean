@@ -71,21 +71,15 @@ def inputEntry (typeRef : TypeRef) : InputEntry → Option String
   | .tests list => (list.first :: list.rest).findSome? (unaryTest typeRef)
   | .foreign _ => some "decision.feel"
 
-/-- A literal whose written value its text decides lies in the value domain (CIB-LIM-0140): a String written as text is
-at most `textBytes` long, and a text `integer` converts is not negative. -/
+/-- A literal written as text is at most `textBytes` long, so the written String lies in the value domain
+(CIB-LIM-0140). -/
 def textOutput (bounds : Bounds) (typeRef : Option TypeRef) (text : String) : Option String :=
   match typeRef with
   | none | some .string => if text.utf8ByteSize > bounds.textBytes then some "decision.textTooLong" else none
-  | some .integer =>
-    match parseJavaInt? text with
-    | some value => if value < 0 then some "decision.negativeInteger" else none
-    | none => none
-  | some .boolean | some .double | some .long | some .date | some (.foreign _) => none
+  | some .integer | some .boolean | some .double | some .long | some .date | some (.foreign _) => none
 
 /-- An output entry is a non-blank literal; a number is an `int` and only under `integer` or `string`, since CIB holds
-an untyped number as a `Long` or `Double` and `boolean` refuses every number (item 3); under `integer` it is not
-negative, since a negative Integer lies outside the value domain until A3 (CIB-LIM-0140), a forward-compatible
-restriction. -/
+an untyped number as a `Long` or `Double` and `boolean` refuses every number (item 3). -/
 def outputEntry (bounds : Bounds) (typeRef : Option TypeRef) : OutputEntry → Option String
   | .blank => some "decision.blankOutput"
   | .foreign _ => some "decision.feel"
@@ -93,8 +87,7 @@ def outputEntry (bounds : Bounds) (typeRef : Option TypeRef) : OutputEntry → O
     if scale != 0 || !withinJavaInt coefficient then some "decision.number"
     else
       match typeRef with
-      | some .integer => if coefficient < 0 then some "decision.negativeInteger" else none
-      | some .string => none
+      | some .integer | some .string => none
       | some .boolean => some "decision.number"
       | some .double | some .long | some .date | some (.foreign _) => some "decision.typeRef"
       | none => some "decision.number"

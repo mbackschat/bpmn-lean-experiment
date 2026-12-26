@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
 import { verifyCanonicalBindingOrder } from "./scenario-binding-order.ts";
-import { parseWireJsonBytes } from "./strict-json.ts";
+import { parseSchemaBytes, parseWireJsonBytes } from "./strict-json.ts";
 
 const profileId = "bpmn-2.0.2" as const;
 const initialCatchId = "MessageCatch_InitialSettlement" as const;
@@ -190,7 +190,7 @@ async function readJson(absolutePath: string): Promise<unknown> {
 }
 
 async function readSchema(absolutePath: string): Promise<Record<string, unknown>> {
-  const document = await readJson(absolutePath);
+  const document = parseSchemaBytes(await readFile(absolutePath), absolutePath);
   if (!isRecord(document)) {
     throw new Error(`JSON Schema is not an object: ${absolutePath}`);
   }

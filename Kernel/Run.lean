@@ -116,7 +116,8 @@ def userTaskFields (task : UserTaskDetail) : List (String × Json) :=
     ("formFields", Json.arr (task.formFields.map fun (key, type) =>
       Json.mkObj [("key", Json.str key), ("type", Json.str type)]).toArray),
     ("dueDate", nullable task.dueDate Json.str), ("followUpDate", nullable task.followUpDate Json.str),
-    -- A Java `int` may be negative, which no wire number is (`contracts/README.md`, exact scalar boundary).
+    -- A Java `int` may be negative, which a wire number is only as an Integer value (`contracts/README.md`, exact
+    -- scalar boundary).
     ("priority", nullable task.priority fun priority => Json.str (toString priority)),
     ("inputs", Codec.bindingsToJson task.inputs)] ++
   -- Published only when an update set them, so a task no host changed keeps its published shape.

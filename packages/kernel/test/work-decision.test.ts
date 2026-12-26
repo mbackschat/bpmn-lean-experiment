@@ -169,9 +169,13 @@ test("an integer output is a Java Integer, from a number literal and from text",
   const forms = oneOutput([input("score")], [
     rule("number", [tests(eq(lit.num(1)))], [lit.num(3)]),
     rule("text", [tests(eq(lit.num(2)))], [lit.str("3")]),
+    rule("negative number", [tests(eq(lit.num(3)))], [lit.num(-3)]),
+    rule("negative text", [tests(eq(lit.num(-4)))], [lit.str("-3")]),
   ], "unique", "integer");
   assert.deepEqual(rootValue(run(forms, { score: s("1") }), "grade"), int(3));
   assert.deepEqual(rootValue(run(forms, { score: s("2") }), "grade"), int(3));
+  assert.deepEqual(rootValue(run(forms, { score: s("3") }), "grade"), int(-3));
+  assert.deepEqual(rootValue(run(forms, { score: n(-4) }), "grade"), int(-3));
   assert.deepEqual(rootValue(run(forms, { score: s("1") }, { resultMapping: "collectEntries" }), "grade"),
     { tag: "list", items: [int(3)] });
 });

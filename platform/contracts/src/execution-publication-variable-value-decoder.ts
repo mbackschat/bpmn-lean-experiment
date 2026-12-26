@@ -47,10 +47,9 @@ function requireInteger(value: unknown, label: string): void {
   if (
     typeof value !== "number" ||
     !Number.isSafeInteger(value) ||
-    value < 0 ||
     Object.is(value, -0)
   ) {
-    throw new TypeError(`${label} must be a nonnegative safe integer other than negative zero`);
+    throw new TypeError(`${label} must be a safe integer other than negative zero`);
   }
 }
 

@@ -53,7 +53,7 @@ function started(program: Program, over: Json = {}): State {
   const outcome = step(program, null, stimulus({
     kind: "start", instanceId: "I",
     variables: [
-      { name: "note", value: nothing }, { name: "orderId", value: string("A-1") }, { name: "ticket", value: integer(41) },
+      { name: "debt", value: integer(-41) }, { name: "note", value: nothing }, { name: "orderId", value: string("A-1") }, { name: "ticket", value: integer(41) },
     ],
     ...over,
   }));
@@ -87,6 +87,7 @@ const cases: ReadonlyArray<readonly [string, Json, Json]> = [
   ["a null matches a present null, never an absent name", criterion(processVariable("remark"), nothing), criterion(processVariable("note"), nothing)],
   ["a criterion names the instance's business key", criterion({ kind: "businessKey" }, string("ORD-9")), criterion({ kind: "businessKey" }, string("ORD-7"))],
   ["a criterion names the public Process instance", criterion({ kind: "processInstance" }, string("I2")), criterion({ kind: "processInstance" }, string("I"))],
+  ["a negative Integer compares with its sign", criterion(processVariable("debt"), integer(41)), criterion(processVariable("debt"), integer(-41))],
   ["at the process level the local scope is the root",
     criterion({ kind: "localVariable", name: "orderId" }, string("A-2")), criterion({ kind: "localVariable", name: "orderId" }, string("A-1"))],
 ];

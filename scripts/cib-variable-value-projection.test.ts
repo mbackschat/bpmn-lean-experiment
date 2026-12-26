@@ -10,7 +10,7 @@ const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 /**
  * A state query's root variables are retained as wire-typed bindings, never as raw JSON of the Java value: the runner's
  * host carriers include BigDecimal, List and Map, which raw JSON spells as numbers the strict wire parser rejects
- * (`scripts/strict-json.ts`: only nonnegative safe integers).
+ * (`scripts/strict-json.ts`: only safe integers).
  */
 test("a state query snapshot retains its variables as wire-typed bindings", async () => {
   const schema = async (name: string) =>
@@ -30,6 +30,7 @@ test("a state query snapshot retains its variables as wire-typed bindings", asyn
   for (const value of [
     { kind: "decimal", coefficient: "-15", scale: 1 },
     { kind: "list", value: [{ kind: "integer", value: 1 }] },
+    { kind: "integer", value: -4 },
     { kind: "map", value: [{ name: "a", value: { kind: "null" } }] },
     { kind: "stringList", value: ["a", "a"] },
     { kind: "boolean", value: true },

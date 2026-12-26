@@ -85,6 +85,8 @@ test("accepts the order, its revision and every Decimal bound as a variable bind
   const validateBinding = await compileDefinition("variableBinding");
   for (const value of [
     order, revision, decimal("0", 0), decimal("9223372036854775807", 0), decimal("-9223372036854775808", 6),
+    { kind: "integer", value: -9007199254740991 }, { kind: "integer", value: -2147483648, carrier: "integer" },
+    { kind: "integer", value: -32768, carrier: "short" }, list({ kind: "integer", value: -1, carrier: "long" }),
     decimal("5", 1), list(), map(), list(list(list(list()))), { kind: "stringList", value: ["a", "a"] },
     { kind: "opaque", type: "file", digest: "sha256:00", size: 0 }, list({ kind: "opaque", type: "xml", digest: "", size: 1 }),
   ]) {
@@ -119,10 +121,12 @@ test("rejects every shape the schema can express", async () => {
     ["a nested legacy StringList", list({ kind: "stringList", value: [] })],
     ["a nested legacy StringList in a Map", map(["a", { kind: "stringList", value: [] }])],
     ["a nested unknown kind", list({ kind: "object" })],
-    ["a negative Integer", { kind: "integer", value: -1 }],
+    ["an Integer below −(2^53 − 1)", { kind: "integer", value: -9007199254740992 }],
+    ["an Integer below its class's int", { kind: "integer", value: -2147483649, carrier: "integer" }],
+    ["an Integer below its class's short", { kind: "integer", value: -32769, carrier: "short" }],
     ["an Integer above 2^53 − 1", { kind: "integer", value: 9007199254740992 }],
     ["an Integer spelled as text", { kind: "integer", value: "1" }],
-    ["a nested negative Integer", list({ kind: "integer", value: -1 })],
+    ["a nested Integer below −(2^53 − 1)", list({ kind: "integer", value: -9007199254740992 })],
     ["a nested over-long String", list(text("a".repeat(1025)))],
     ["an over-long Map name", map(["a".repeat(1025), nothing])],
     ["a Map entry without a value", { kind: "map", value: [{ name: "a" }] }],

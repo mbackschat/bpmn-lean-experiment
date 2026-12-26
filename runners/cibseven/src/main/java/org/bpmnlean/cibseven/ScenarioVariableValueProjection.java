@@ -37,11 +37,11 @@ final class ScenarioVariableValueProjection {
   private ScenarioVariableValueProjection() {}
 
   static void requireInteger(long value, IntegerCarrier carrier) {
-    if (value < 0 || value > MAX_SAFE_INTEGER) {
-      throw new IllegalArgumentException("integer must be a non-negative safe wire integer");
+    if (value < -MAX_SAFE_INTEGER || value > MAX_SAFE_INTEGER) {
+      throw new IllegalArgumentException("integer must be a safe wire integer");
     }
     // The kernel's `intClassInRange` and the scenario schema bound a classed Integer alike.
-    if (carrier != null && value > carrier.maximum()) {
+    if (carrier != null && !carrier.holds(value)) {
       throw new IllegalArgumentException("integer is outside the range of its carrier " + carrier.wireValue());
     }
   }

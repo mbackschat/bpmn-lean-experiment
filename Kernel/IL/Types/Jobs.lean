@@ -39,8 +39,8 @@ structure JobDefinitionKey where
 /-- A job definition's overriding priority (`ManagementService#setOverridingJobPriorityForJobDefinition`), which CIB
 reads before the element's or the process's when it creates a job (`DefaultJobPriorityProvider.java:38-46`), so whether
 the `jobPriority` expression is evaluated at all is decided inside the step. `priority` is the decimal text of a Java
-`long`, since a wire number cannot carry a negative or an integer past 2^53 (`contracts/README.md`, exact scalar
-boundary). -/
+`long`, since a wire number carries a negative only as an Integer value and no integer past 2^53
+(`contracts/README.md`, exact scalar boundary). -/
 structure JobPriorityOverride where
   definition : JobDefinitionKey
   -- guard-exception(19): refused whole with its override (`job.priorityOverride`), so the value is never read.

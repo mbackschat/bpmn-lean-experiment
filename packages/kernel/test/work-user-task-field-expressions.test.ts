@@ -68,6 +68,13 @@ test("an assignee expression yielding an Integer rolls back (assignee-integer)",
 test("a priority outside a Java int is unsupported, where CIB wraps it to -1294967296 (priority-long)", () => {
   assert.deepEqual(opened({ priority: computed(variable("weight")) }, [["weight", { kind: "integer", value: 3000000000 }]]),
     failure("unsupported", "task-priority-range"));
+  assert.deepEqual(opened({ priority: computed(variable("weight")) }, [["weight", { kind: "integer", value: -2147483649 }]]),
+    failure("unsupported", "task-priority-range"));
+});
+
+test("a negative Integer is a priority, as CIB sets any int (TaskDecorator.java:134)", () => {
+  const detail = opened({ priority: computed(variable("weight")) }, [["weight", { kind: "integer", value: -5 }]]) as { priority: number };
+  assert.equal(detail.priority, -5);
 });
 
 test("a due date expression yielding a duration is unsupported, where CIB counts it from its clock (due-date-duration)", () => {

@@ -177,7 +177,7 @@ test("rejects malformed chunked JSON and recursively invalid commands before ser
 });
 
 test("refuses raw noncanonical start integers before typed command decoding", async () => {
-  for (const token of ["-1", "1.0000000000000001", "9007199254740991.1", "1e-400", "1e400", "1.0", "1e1", "-0", "9007199254740992", "9007199254740993"]) {
+  for (const token of ["-9007199254740992", "1.0000000000000001", "9007199254740991.1", "1e-400", "1e400", "1.0", "1e1", "-0", "9007199254740992", "9007199254740993"]) {
     const fixture = createFixture();
     const response = await fixture.routes.handle(new Request(startUrl(), {
       method: "POST", headers: { "content-type": "application/json" },
@@ -195,7 +195,7 @@ test("refuses raw noncanonical start integers before typed command decoding", as
     body: '{"initialVariables":[{"name":"input","value":{"kind":"string","value":1.5}}]}',
   }));
   assert.equal(refused?.status, 400);
-  assert.match(JSON.stringify(await refused?.json()), /canonical unsigned safe integers/u);
+  assert.match(JSON.stringify(await refused?.json()), /canonical safe integers, below zero only as an Integer value/u);
   assert.equal(positioned.startCalls, 0);
   const control = createFixture();
   const response = await control.routes.handle(startRequest({
@@ -203,6 +203,12 @@ test("refuses raw noncanonical start integers before typed command decoding", as
   }));
   assert.equal(response?.status, 201);
   assert.equal(control.startCalls, 1);
+  const negative = createFixture();
+  const started = await negative.routes.handle(startRequest({
+    initialVariables: [{ name: "input", value: { kind: "integer", value: -1 } }],
+  }));
+  assert.equal(started?.status, 201);
+  assert.equal(negative.startCalls, 1);
 });
 
 test("requires a nonempty start-command body", async () => {

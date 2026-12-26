@@ -107,6 +107,8 @@ test("under javaInt the count rules are CIB's resolveLoopCardinality", () => {
     [str(" 2"), ["rolledBack", "multiInstance.notANumber", []]],
     [str("2147483648"), ["rolledBack", "multiInstance.notANumber", []]],
     [str("-1"), ["rolledBack", "multiInstance.negativeCount", []]],
+    [int(-1), ["rolledBack", "multiInstance.negativeCount", []]],
+    [int(-2147483649), ["unsupported", "multiInstance.countRange", []]],
     [decimal(2, 0), ["committed", null, [1, 2]]],
     [decimal(25, 1), ["unsupported", "multiInstance.fractionalCount", []]],
     [decimal(-2, 0), ["rolledBack", "multiInstance.negativeCount", []]],

@@ -344,7 +344,7 @@ function decodeEngineValue(value: unknown): PublicFormValue {
     case "integer":
       if (!hasExactKeys(value, ["kind", "value"]) ||
           typeof value.value !== "number" || !Number.isSafeInteger(value.value) ||
-          value.value < 0 || Object.is(value.value, -0)) {
+          Object.is(value.value, -0)) {
         throw new TypeError("invalid integer value");
       }
       return { kind: "integer", value: value.value };

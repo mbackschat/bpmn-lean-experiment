@@ -640,7 +640,6 @@
         "decision.literalExpression",
         "decision.logic",
         "decision.namespace",
-        "decision.negativeInteger",
         "decision.number",
         "decision.outputName",
         "decision.requirements",

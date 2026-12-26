@@ -202,7 +202,7 @@ Decimal at any scale, a negative one rescaled to 0. -/
 def siteValue : JVal → Option Value
   | .null => some (.null .untyped)
   | .bool value => some (.bool value)
-  | .int value carrier => if value.natAbs ≤ 9007199254740991 then some (.int value carrier) else none
+  | .int value carrier => if portableInteger value then some (.int value carrier) else none
   | .decimal coefficient scale =>
     some (if scale < 0 then .decimal (coefficient * 10 ^ scale.natAbs) 0 else .decimal coefficient scale.toNat)
   | .string value => some (.string value)
@@ -217,7 +217,7 @@ serializer is chosen by its class (`PrimitiveValueSerializer.java:52-56`). -/
 def portable (bounds : Bounds) : JVal → Option Value
   | .null => some (.null .untyped)
   | .bool value => some (.bool value)
-  | .int value carrier => if 0 ≤ value && value ≤ integerBound then some (.int value carrier) else none
+  | .int value carrier => if portableInteger value then some (.int value carrier) else none
   | .decimal coefficient scale =>
     if canonicalDecimal coefficient scale then some (.decimal coefficient scale.toNat) else none
   | .string value => if value.utf8ByteSize ≤ bounds.textBytes then some (.string value) else none

@@ -242,7 +242,7 @@ Workflow and Worker implementations agree through explicit Activity type, task q
 The project is far from a production compatibility boundary and expects substantial change. Its evolution policy therefore optimizes for one clean architecture:
 
 - each wire artifact has a stable structural `kind`;
-- wire integers stay within the non-negative JavaScript-safe integer domain, and canonical identifiers are exact Unicode-scalar strings ordered lexicographically by scalar value without normalization;
+- wire integers stay within the non-negative JavaScript-safe integer domain, an Integer value within the signed one, and canonical identifiers are exact Unicode-scalar strings ordered lexicographically by scalar value without normalization;
 - byte-level JSON admission rejects duplicate decoded object keys and unpaired surrogate encodings before typed decoding;
 - JSON Schema `$id` owns schema-document identity;
 - a semantic profile `id` owns reviewed semantic and compatibility meaning;

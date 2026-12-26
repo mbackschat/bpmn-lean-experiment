@@ -39,9 +39,10 @@ export function parseStrictJson(bytes: Uint8Array): unknown {
 /**
  * Parses a closed wire document whose every numeral is a wire integer (AA-13).
  *
- * Each number token must be a canonical unsigned safe integer before Number conversion, so a
- * fractional, exponent, negative or rounding spelling refuses here even where the typed decoder
- * would later reject the value for another reason. Generic payloads use `parseStrictJson`.
+ * Each number token must be a canonical safe integer before Number conversion, so a fractional,
+ * exponent or rounding spelling refuses here even where the typed decoder would later reject the
+ * value for another reason. One below zero stands only as a tagged Integer value
+ * (`requireUnsignedOutsideValues`). Generic payloads use `parseStrictJson`.
  */
 export function parseWireJson(bytes: Uint8Array): unknown {
   return parseJson(bytes, true);
@@ -57,7 +58,27 @@ function parseJson(bytes: Uint8Array, wireIntegers = false): unknown {
   } catch {
     throw invalidJson();
   }
-  return new StrictJsonParser(source, wireIntegers).parse();
+  const value = new StrictJsonParser(source, wireIntegers).parse();
+  if (wireIntegers) requireUnsignedOutsideValues(value);
+  return value;
+}
+
+/**
+ * Refuses a wire integer below zero anywhere but as the `value` of a tagged Integer
+ * (`{"kind":"integer","value":-1}`), so every other integer field keeps the tokenizer's lower bound.
+ */
+function requireUnsignedOutsideValues(value: unknown): void {
+  if (typeof value === "number") {
+    if (value < 0) throw new SyntaxError("Wire document holds a negative integer outside an Integer value");
+    return;
+  }
+  if (value === null || typeof value !== "object") return;
+  const integer = !Array.isArray(value) && Object.hasOwn(value, "kind") &&
+    (value as Readonly<{ kind: unknown }>).kind === "integer";
+  for (const [key, item] of Object.entries(value)) {
+    if (integer && key === "value" && typeof item === "number") continue;
+    requireUnsignedOutsideValues(item);
+  }
 }
 
 class StrictJsonParser {
@@ -230,10 +251,11 @@ class StrictJsonParser {
     const token = this.source.slice(start, this.#index);
     if (this.wireIntegers) {
       const maximum = "9007199254740991";
-      if (!/^(?:0|[1-9][0-9]*)$/u.test(token) ||
-        token.length > maximum.length ||
-        (token.length === maximum.length && token > maximum)) {
-        throw new SyntaxError("Wire integers require canonical nonnegative safe integer tokens");
+      const magnitude = token.replace("-", "");
+      if (!/^(?:0|-?[1-9][0-9]*)$/u.test(token) ||
+        magnitude.length > maximum.length ||
+        (magnitude.length === maximum.length && magnitude > maximum)) {
+        throw new SyntaxError("Wire integers require canonical safe integer tokens");
       }
     }
     return Number(token);

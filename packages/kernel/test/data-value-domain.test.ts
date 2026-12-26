@@ -109,7 +109,6 @@ test("a Start value outside a scalar domain is rejected at any depth", () => {
   for (const [name, accepted, rejected] of [
     ["String bytes", str("é".repeat(512)), str(`${"é".repeat(512)}x`)],
     ["Map key bytes", map(["k".repeat(1024), int(1)]), map(["k".repeat(1025), int(1)])],
-    ["Integer range", int(9007199254740991), int(-1)],
     ["Decimal trailing zero", decimal("125", 1), decimal("1250", 2)],
     ["Decimal zero scale", decimal("0", 0), decimal("0", 1)],
     ["Decimal scale", decimal("1", 6), decimal("1", 7)],
@@ -118,6 +117,25 @@ test("a Start value outside a scalar domain is rejected at any depth", () => {
     assert.ok(committed(run(userTask(), startWith(list(accepted)))), `${name} accepted`);
     assert.deepEqual(run(userTask(), startWith(list(rejected))), outside, `${name} rejected`);
   }
+});
+
+test("an Integer is in the domain from −(2^53 − 1) to 2^53 − 1 at any depth, in each class's Java range, and no wire reads one beyond", () => {
+  const classed = (value: number, carrier: string): Json => ({ kind: "integer", value, carrier });
+  for (const accepted of [
+    int(-1), int(-9007199254740991), int(9007199254740991), classed(-9007199254740991, "long"), classed(-2147483648, "integer"),
+    classed(-32768, "short"),
+  ]) {
+    assert.ok(committed(run(userTask(), startWith(accepted))), JSON.stringify(accepted));
+    assert.ok(committed(run(userTask(), startWith(list(accepted)))), JSON.stringify(accepted));
+  }
+  for (const refused of [int(-9007199254740992), classed(-2147483649, "integer"), classed(-32769, "short")]) {
+    assert.ok(!stimulusFromJson({ commandId: "c", ...startWith(refused) }).ok, JSON.stringify(refused));
+  }
+});
+
+test("a negative Integer takes its minus sign's byte in the canonical size", () => {
+  assert.ok(committed(run(userTask(), startWith(withIntegerAndBytes(int(-1), 16384)))));
+  assert.deepEqual(run(userTask(), startWith(withIntegerAndBytes(int(-1), 16385))), outside);
 });
 
 test("a Start value carrying a Double or a Date is rejected at any depth until A3 admits them", () => {

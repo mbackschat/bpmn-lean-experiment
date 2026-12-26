@@ -267,7 +267,7 @@ async function readCompletionJson(request: Request): Promise<WorkCompletionReque
   if (bytes.byteLength === 0) throw invalidTransport();
   let decoded: WorkCompletionRequest;
   try {
-    // Structured fields are wire values too: SHW-DATA-01 admits only canonical unsigned safe integers.
+    // Structured fields are wire values too, and an integer field's declared range starts at 0 (SHW-DATA-01).
     decoded = decodeWorkCompletionRequest(parseWireJson(bytes));
   } catch {
     throw invalidTransport();

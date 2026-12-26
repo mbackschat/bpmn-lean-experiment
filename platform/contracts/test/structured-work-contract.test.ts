@@ -127,6 +127,11 @@ test("decodes detached integer and string-list values with generic wire bounds",
     kind: "integer",
     value: 0,
   });
+  assert.deepEqual(decodePublicFormValue({ kind: "integer", value: -Number.MAX_SAFE_INTEGER }), {
+    kind: "integer",
+    value: -Number.MAX_SAFE_INTEGER,
+  });
+  assert.throws(() => decodePublicFormValue({ kind: "integer", value: -Number.MAX_SAFE_INTEGER - 1 }), /safe integer/u);
   assert.throws(() => decodePublicFormValue({ kind: "integer", value: -0 }), /negative zero/u);
   assert.throws(
     () => decodePublicFormValue({ kind: "stringList", value: Array(33).fill("x") }),
