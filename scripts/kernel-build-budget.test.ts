@@ -4,12 +4,13 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
 import {
-  budgetSeconds, buildFindings, buildHost, failingOverrun, overrun, calibration, childCpuTicks, cleanBoundFindings, cleanBuildBound, copyFindings, moduleTimes, referenceCpuVariable, runnerScale, typeScriptFindings,
+  budgetSeconds, buildFindings, buildHost, failingOverrun, overrun, calibration, childCpuTicks, cleanBoundFindings, cleanBuildBound, copiedLines, copyFindings, moduleTimes, referenceCpuVariable, runnerScale, typeScriptFindings,
   kernelTestGroupFindings, stageBudgetFindings, stageBudgets, stealTicks,
 } from "./kernel-build-budget.ts";
 import { repositoryRoot } from "./kernel-guard-scan.ts";
@@ -61,18 +62,38 @@ test("guard 15 times every kernel test file in exactly one group, and every grou
   assert.deepEqual(kernelTestGroupFindings(["a.test.ts"]), ["G23: no kernel test file is in the kernel capacity tests group (*.capacity-test.ts)"]);
 });
 
-test("the growth probe holds the copies' build to its bound per copy and its modules to guard 15's", () => {
-  // 86afaddc5's copies cost (211.7 - 181.3) / 3 = 10.1 s each on the reference runner (hosted run 46871279475).
+test("the growth probe holds the copies' build to its bound per 1,000 copied lines and its modules to guard 15's", () => {
+  // 86afaddc5's copies cost (211.7 - 181.3) / 3 = 10.1 s each on the reference runner (hosted run 46871279475), over about 8,150 lines.
   const timings = [{ module: "Kernel.FeatureCopy2.Flow", seconds: 4 }];
-  assert.deepEqual(copyFindings(30.4, 3, timings), []);
-  assert.deepEqual(copyFindings(30.4, 3, timings, 1.5), [
-    { warning: "G22 fourfold kernel: each of the 3 copies built in 15.2 s on the reference runner (10.1 s here), above the 15 s bound" },
+  assert.deepEqual(copyFindings(30.4, 3, 8150, timings), []);
+  assert.deepEqual(copyFindings(30.4, 3, 8150, timings, 1.5), [
+    { warning: "G22 fourfold kernel: each of the 3 copies built in 15.2 s on the reference runner (10.1 s here), 1.87 s per 1,000 of its 8150 lines, above the 1.3 s bound" },
   ]);
-  assert.deepEqual(copyFindings(30.4, 3, timings, 2.5), [
-    "G22 fourfold kernel: each of the 3 copies built in 25.3 s on the reference runner (10.1 s here), above the 15 s bound",
+  assert.deepEqual(copyFindings(30.4, 3, 8150, timings, 2.5), [
+    "G22 fourfold kernel: each of the 3 copies built in 25.3 s on the reference runner (10.1 s here), 3.11 s per 1,000 of its 8150 lines, above the 1.3 s bound",
   ]);
-  assert.match(copyFindings(30.4, 3, [{ module: "Kernel.FeatureCopy2.Flow", seconds: 46 }]).join("\n"), /FeatureCopy2\.Flow took 46\.0 s, above 30 s/u);
-  assert.match(copyFindings(30.4, 3, []).join("\n"), /read no module timings/u);
+  assert.match(copyFindings(30.4, 3, 8150, [{ module: "Kernel.FeatureCopy2.Flow", seconds: 46 }]).join("\n"), /FeatureCopy2\.Flow took 46\.0 s, above 30 s/u);
+  assert.match(copyFindings(30.4, 3, 8150, []).join("\n"), /read no module timings/u);
+});
+
+test("the growth probe's bound follows the features' size, not their number", () => {
+  const timings = [{ module: "Kernel.FeatureCopy2.Flow", seconds: 4 }];
+  assert.deepEqual(copyFindings(60.8, 3, 16300, timings), copyFindings(30.4, 3, 8150, timings));
+  assert.equal(copyFindings(60.8, 3, 8150, timings).length, 1);
+  assert.deepEqual(copyFindings(30.4, 3, 0, timings), ["G23: the growth probe counted no feature or admission line"]);
+});
+
+test("the growth probe counts every line of the feature and admission modules and nothing else", () => {
+  const kernel = mkdtempSync(path.join(tmpdir(), "growth-lines-"));
+  try {
+    for (const [file, text] of [["Feature/A.lean", "a\n\nb\n"], ["Admission/Flow/B.lean", "c\n"], ["Laws/C.lean", "d\n"], ["Feature/notes.md", "e\n"]] as const) {
+      mkdirSync(path.dirname(path.join(kernel, file)), { recursive: true });
+      writeFileSync(path.join(kernel, file), text);
+    }
+    assert.equal(copiedLines(kernel), 4);
+  } finally {
+    rmSync(kernel, { recursive: true, force: true });
+  }
 });
 
 test("guard 15's clean-build bound is the open stage's baseline plus its approved budget, from a well-formed table", () => {

@@ -6,8 +6,8 @@
  * (`cleanBoundFindings`), or, with no record target, holds it to the open stage's bound (`cleanBuildBound`).
  * `increments` measures what builds on a built kernel, in a clone of HEAD given this checkout's built `.lake`: a body or
  * interface edit of the largest feature or admission module to 30 seconds; then it copies every feature and admission
- * module three times under renamed namespaces and holds the copies' build to a bound per copy
- * (`budgetSeconds.featureCopy`) and the fourfold kernel to the same edit bounds: build cost that grows with the features
+ * module three times under renamed namespaces and holds the copies' build to a bound per 1,000 copied lines
+ * (`budgetSeconds.featureThousandLines`) and the fourfold kernel to the same edit bounds: build cost that grows with the features
  * fails here, while the code is still small.
  * Every Lean build holds any single module to 30 seconds, and every time bound warns within `failingOverrun` times its
  * value and blocks past it.
@@ -30,13 +30,14 @@ import { loadTree, repositoryRoot } from "./kernel-guard-scan.ts";
 import { branchCommits, reportLines } from "./kernel-guard-report.ts";
 
 /**
- * Guard 15's fixed bounds, and guard 22's bound on the build of one feature copy (`featureCopy`), which the owner set on
- * 2026-12-02 after DC21's laws took the fourfold kernel to 211.7 s on the reference runner (hosted run 46871279475, AMD
- * EPYC 7763) against an absolute 210 s, while one copy of every feature and admission module still cost 10.1 s: the
- * growth was shared law volume, which an absolute fourfold bound charged twice, and the probe now bounds what grows with
- * the features. The clean build's bound is the open stage's (`cleanBuildBound`).
+ * Guard 15's fixed bounds, and guard 22's bound on the build of 1,000 lines of a feature copy (`featureThousandLines`),
+ * which the owner set on 2026-12-26 in place of 15 s for a whole copy (2026-12-02). A whole copy's cost rises with every
+ * feature however well it is built: the copied lines grew by 62% from 2 to 26 December and the copy from 10.1 s to 14.9 s,
+ * while 1,000 lines fell from 1.24 s to 1.03-1.20 s (45 hosted readings, 22 to 26 December). The bound sits above those
+ * readings and still catches a cost per line that rises with the features. The clean build's bound is the open stage's
+ * (`cleanBuildBound`).
  */
-export const budgetSeconds = { featureCopy: 15, edit: 30, singleModule: 30, typeCheck: 10, tests: 60, capacityTests: 30 } as const;
+export const budgetSeconds = { featureThousandLines: 1.3, edit: 30, singleModule: 30, typeCheck: 10, tests: 60, capacityTests: 30 } as const;
 
 /** One stage's clean-build budget: its baseline, a hosted calibrated clean build, and the seconds the owner approved on top. */
 export type StageBudget = Readonly<{
@@ -275,9 +276,19 @@ function leanFiles(directory: string): string[] {
     .map((entry) => path.join(entry.parentPath, entry.name));
 }
 
+/** The layers guard 22's probe copies: the ones every feature adds to. */
+const copiedLayers = ["Feature", "Admission"] as const;
+
+/** The lines, blank ones included, of the modules one copy of `kernelDirectory`'s feature and admission layers holds. */
+export function copiedLines(kernelDirectory: string): number {
+  return copiedLayers
+    .flatMap((layer) => leanFiles(path.join(kernelDirectory, layer)))
+    .reduce((lines, file) => lines + (readFileSync(file, "utf8").match(/\n/gu)?.length ?? 0), 0);
+}
+
 /** The largest feature or admission source, the module whose edits are the slowest to re-elaborate. */
 export function worstModule(directory: string): string {
-  const candidates = ["Feature", "Admission"].flatMap((layer) => leanFiles(path.join(directory, "Kernel", layer)));
+  const candidates = copiedLayers.flatMap((layer) => leanFiles(path.join(directory, "Kernel", layer)));
   if (candidates.length === 0) throw new Error("G23: no feature or admission module to edit");
   const size = (file: string): number => readFileSync(file, "utf8").split("\n").filter((line) => line.trim() !== "").length;
   return candidates.reduce((best, file) => (size(file) > size(best) ? file : best));
@@ -313,14 +324,16 @@ function measureEdits(lean: Lean, directory: string, label: string, factor: numb
 }
 
 /**
- * Guard 22: the findings of the copies' build on top of the built single kernel, its seconds per copy scaled by
- * `factor` to the reference runner, and each copied module held to guard 15's module bound. A build that printed no
- * timing fails (guard 23).
+ * Guard 22: the findings of the copies' build on top of the built single kernel, its seconds per 1,000 of the `lines` one
+ * copy holds scaled by `factor` to the reference runner, and each copied module held to guard 15's module bound. A build
+ * that printed no timing, or copies without a line, fail (guard 23).
  */
-export function copyFindings(seconds: number, copies: number, modules: readonly ModuleTime[], factor = 1): Finding[] {
+export function copyFindings(seconds: number, copies: number, lines: number, modules: readonly ModuleTime[], factor = 1): Finding[] {
+  if (lines === 0) return ["G23: the growth probe counted no feature or admission line"];
   const perCopy = seconds / copies;
-  const findings = overrun(`G22 fourfold kernel: each of the ${copies} copies built in ${timing(perCopy, factor)}, above the ${budgetSeconds.featureCopy} s bound`,
-    perCopy * factor, budgetSeconds.featureCopy);
+  const perThousandLines = perCopy * factor * 1000 / lines;
+  const findings = overrun(`G22 fourfold kernel: each of the ${copies} copies built in ${timing(perCopy, factor)}, ${perThousandLines.toFixed(2)} s per 1,000 of its ${lines} lines, above the ${budgetSeconds.featureThousandLines} s bound`,
+    perThousandLines, budgetSeconds.featureThousandLines);
   return [...findings, ...buildFindings("fourfold kernel copies build", seconds, Number.POSITIVE_INFINITY, modules, factor)];
 }
 
@@ -450,15 +463,16 @@ export function inflateLayer(kernelDirectory: string, layer: string, copies: rea
 function growthProbe(lean: Lean, directory: string, factor: number): Finding[] {
   const copies = [2, 3, 4];
   const kernel = path.join(directory, "Kernel");
-  const created = ["Feature", "Admission"].flatMap((layer) => inflateLayer(kernel, layer, copies));
+  const lines = copiedLines(kernel);
+  const created = copiedLayers.flatMap((layer) => inflateLayer(kernel, layer, copies));
   if (created.length === 0) return ["G23: the growth probe copied no feature or admission module"];
   const rootFile = path.join(directory, "Kernel.lean");
   const root = readFileSync(rootFile, "utf8");
   writeFileSync(rootFile, root.replace("module\n", `module\n\n${created.map((module) => `public import ${module}`).join("\n")}`));
   const build = lean(kernelTargets);
-  console.log(`fourfold kernel copies build: ${timing(build.seconds, factor)}, ${timing(build.seconds / copies.length, factor)} per copy, ${moduleTimes(build.output).length} modules`);
+  console.log(`fourfold kernel copies build: ${timing(build.seconds, factor)}, ${timing(build.seconds / copies.length, factor)} per copy of ${lines} lines, ${moduleTimes(build.output).length} modules`);
   if (build.status !== 0) return [`G22 fourfold kernel: the copies' build failed\n${build.output}`];
-  return [...copyFindings(build.seconds, copies.length, moduleTimes(build.output), factor), ...measureEdits(lean, directory, "fourfold kernel", factor)];
+  return [...copyFindings(build.seconds, copies.length, lines, moduleTimes(build.output), factor), ...measureEdits(lean, directory, "fourfold kernel", factor)];
 }
 
 /**
