@@ -4,7 +4,7 @@ K5b proves settle agreement (P6): every schedule of a closure's units that settl
 
 ## Status (2026-12-26)
 
-The pilot the owner approved is finished with 20.4 of its 24 agent hours. On 2026-12-26 the owner approved a bounded test of at most 9 agent hours, counted within the ceiling, now 182 hours ([owner intents](../../OWNER-INTENTS-REGISTER.md)). It stopped after 1.1 hours at a hub, as agreed: `Fact` is one no longer, but `Adds` is (PF50, PF51). The owner then allowed at most 2.5 of the remaining 7.9 hours to cure `Adds` and to check the whole contract for others like it. The test goes on only if the external reviewer finds no further hub; if one turns up, the root stops and recommends postponing K5b. The [findings ledger](PILOT-FINDINGS-LEDGER.md) holds every finding with its evidence and the forecast.
+The pilot the owner approved is finished with 20.4 of its 24 agent hours. On 2026-12-26 the owner approved a bounded test of at most 9 agent hours, counted within the ceiling, now 182 hours ([owner intents](../../OWNER-INTENTS-REGISTER.md)). It stopped after 1.1 hours at a hub, as agreed: `Fact` is one no longer, but `Adds` is (PF50, PF51). The owner then allowed at most 2.5 of the remaining 7.9 hours to cure `Adds` and to check the whole contract for others like it. `Adds` was not cured in the 0.3 hours used, and the check found a further hub (PF55, PF56), which the external reviewer confirmed for the present route; the reviewer and the root recommended postponing K5b and building A3 first. The owner chose one more experiment within the about 2.1 hours left: one exchange theorem for two units and the work they force, with premises each side supplies about itself, that covers two idle writers whose writes wake boundaries of one shared host and then, with no line of it changed, a Signal End in one writer's place. Unfinished counts as not passed. After it the owner decides between K5b and A3. The [findings ledger](PILOT-FINDINGS-LEDGER.md) holds every finding with its evidence and the forecast.
 
 | Question | State |
 |---|---|
@@ -77,6 +77,21 @@ The spike branches up to 2026-12-24 are calibrations; each one's report is `spik
 | `spike/pilot-17` | `72f9ff85953a57eaf6753b9e07c2a5d56f226571` | step 17: the repaired square with two concrete programs, a throw against an entry, a loop's finish | pilot, not for landing |
 | `spike/k5b-final` | `6248bceee` | the K5b proof draft, about 334 commits behind | pushed for resume; port or restate per the repricing |
 | `spike/k5b-test-1` | archive only, `e1c89d41293dd87b23565c7db1e4c192afb622e4` | the bounded test's phase 1: facts by cell, three further observations, the root interrupt as a step | test, not for landing; the newest line |
+
+## Potential hubs
+
+The owner's requirement (2026-12-26): K5b's proof goes on only when every entry here is cured or excluded. An entry closes by a test in Lean, a new map, unit kind or program shape added with no finished proof changed, or by a refusal a guard enforces; reading closes none, since two verdicts of "no hub" by reading were wrong. A new suspicion is entered before it is judged.
+
+| Potential hub | What recurs | State (2026-12-26) | What closes it |
+|---|---|---|---|
+| Observed facts (`Fact`) | a new observation reopened every finished kind (PF42) | cured, tested by five observations (PF50) | closed for today's cells; a new cell without a telling place reopens the question |
+| What a unit adds (`Adds`) | one clause per located map, from every finished producer (PF51) | **open** | a new map with one writer, no finished producer changed, and a writer outside its footprint refused |
+| What a step does to what waits (`Moved`) | the same, under the route to agreement (PF56) | **open** | the same test, or a route to agreement that does without the record |
+| Exchange of two units | a proof per pair of writing, looping or forcing forms (PF55) | **open**, under experiment | one general theorem, two forms exchanged by it with no line changed between them |
+| From admission to "any two due units are apart" | today shown for laid-out example programs, by tables per program | **open**, unpriced | a theorem from admission's own check, for every admitted program |
+| Ways of writing against ways of reading (`Wrote`, `Read`) | a new way of writing reopens a table of about 530 cases | open for part two; unchanged while more than ten kinds were added | compensation's writes fit existing ways, or one region per way of writing |
+| Features that join the common begin and end | every unit proof opens the pipeline | listeners: excluded if `orderInvariant` keeps refusing them (to be recorded with stage G); compensation: **open** | the refusal with its guard; for compensation the proofs over a hooks parameter |
+| A root interrupted by its Event Sub-Process | nothing else may be due beside it (PF52) | open; no shipped profile that runs in any order admits it | the refusal stays, or a proof from admission |
 
 ## External review findings
 
