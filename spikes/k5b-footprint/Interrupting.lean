@@ -638,6 +638,42 @@ theorem acts (at_ : FiringAt ctx s v item fired o x r b flows type_) (wired : Wi
 
 end FiringAt
 
+/-! ## The claims, for a class to take in -/
+
+/-- **What an interruption adds to a class**: a claim on each of its three signals and on the scope occurrence its host owns. `goes` tells the flows a boundary leaves by, by the key its completion waits under. -/
+inductive Interrupted (ctx : Ctx) (goes : UnitKey → List FlowId → Prop) (s : State) : Thing → Prop
+  | fire {v : UnitKey} {item : OpenItem} {fired : Fired} {o : Occurrence} {x : ScopeOccurrenceId} {r : ScopeOccurrence} {b : Occurrence} {flows : List FlowId} {type_ : String} (at_ : FiringAt ctx s v item fired o x r b flows type_) (goes_ : goes (v.signalUnit 1) flows) : Interrupted ctx goes s (.signal v (.fire item.id fired))
+  | cancel {v : UnitKey} {o : Occurrence} {x : ScopeOccurrenceId} {r : ScopeOccurrence} (walled : Walled ctx s x r o (.signal v (.cancel o.id)) fun _ => False) : Interrupted ctx goes s (.signal v (.cancel o.id))
+  | pass {v : UnitKey} {b : Occurrence} {flows : List FlowId} {type_ : String} (at_ : Passing_ ctx s v b flows type_) (goes_ : goes v flows) : Interrupted ctx goes s (.signal v (passes b flows))
+  | hosted {v : UnitKey} {item : OpenItem} {fired : Fired} {o : Occurrence} {x : ScopeOccurrenceId} {r : ScopeOccurrence} {b : Occurrence} {flows : List FlowId} {type_ : String} (at_ : FiringAt ctx s v item fired o x r b flows type_) (goes_ : goes (v.signalUnit 1) flows) : Interrupted ctx goes s (.room x r)
+  | ending {v : UnitKey} {o : Occurrence} {x : ScopeOccurrenceId} {r : ScopeOccurrence} (walled : Walled ctx s x r o (.signal v (.cancel o.id)) fun _ => False) : Interrupted ctx goes s (.room x r)
+
+/-- **Every step keeps them**, whatever else is in the class. -/
+theorem interrupted_keeps {goes : UnitKey → List FlowId → Prop} : Keeps ctx Loose (Interrupted ctx goes) := fun {s t _ spent _ _ _ th} always always' moved there unspent claim => by
+  cases claim with
+  | fire at_ goes_ => exact .fire (at_.keeps always always' moved unspent) goes_
+  | cancel walled => exact .cancel (walled.keeps (.inl rfl) always always' moved unspent fun _ no => no.elim)
+  | pass at_ goes_ => exact .pass (at_.keeps always moved unspent) goes_
+  | hosted at_ goes_ =>
+    exact .hosted (at_.keeps always always' moved fun taken => unspent (moved.wholly _ _ _ _ _ taken at_.held.there at_.rests at_.walled.fort.stands at_.walled.owned)) goes_
+  | ending walled =>
+    exact .ending (walled.keeps (.inl rfl) always always' moved (fun taken => unspent (moved.wholly _ _ _ _ _ taken walled.host.there (.inl rfl) walled.fort.stands walled.owned)) fun _ no => no.elim)
+
+/-- **Its signals are kinds of any class** that takes the claims in and answers the boundary's flows. -/
+theorem interrupted_acts {goes : UnitKey → List FlowId → Prop} (wired : Wired ctx) (asked : K5bDue.Asked ctx.program) (good : Good ctx Cls s) (into : ∀ t th, Interrupted ctx goes t th → Cls t th)
+    (lands : ∀ v flows, goes v flows → Lands Cls v (Feature.Flow.queued ctx false flows)) (unrun : s.transitions.contains v = false) (unseeded : v ≠ .ofRoot .seed) (claim : Interrupted ctx goes s (.signal v signal)) :
+    Acts ctx Loose Cls v (.signal v signal (batchOf v)) s := by
+  cases claim with
+  | fire at_ goes_ => exact at_.acts wired asked good unrun unseeded (fun t walled => ⟨into t _ (.cancel walled), into t _ (.ending walled)⟩) fun t passing => into t _ (.pass passing goes_)
+  | cancel walled => exact walled.cancel_acts wired asked good unrun unseeded
+  | pass at_ goes_ => exact at_.acts wired asked good unrun unseeded (lands _ _ goes_)
+
+/-- The scope occurrence of a host that waits to end is never idle. -/
+theorem interrupted_busy {goes : UnitKey → List FlowId → Prop} (always : Always ctx s) {entry : ScopeOccurrence} (idle : Idling s entry) (claim : Interrupted ctx goes s (.room entry.id entry)) : False := by
+  cases claim with
+  | hosted at_ => exact at_.walled.fort.idles always idle rfl
+  | ending walled => exact walled.fort.idles always idle rfl
+
 end K5bAlways
 
 #print axioms K5bAlways.Walled.keeps
@@ -650,3 +686,6 @@ end K5bAlways
 #print axioms K5bAlways.FiringAt.known
 #print axioms K5bAlways.FiringAt.heir
 #print axioms K5bAlways.FiringAt.acts
+#print axioms K5bAlways.interrupted_keeps
+#print axioms K5bAlways.interrupted_acts
+#print axioms K5bAlways.interrupted_busy
