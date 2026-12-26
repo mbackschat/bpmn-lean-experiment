@@ -114,7 +114,7 @@ abbrev castOwn (scope : ScopeOccurrenceId) : Own := ⟨scope, none, false⟩
 
 theorem CastKnown.adds (wired : Wired ctx) (known : CastKnown ctx v flow scope source e header payload record type_ s) (ran : castRun ctx v flow scope source s = .ok t) : Adds (castOwn scope) s t := by
   obtain ⟨unseeded, target, unmarked, plain, typed, start, -⟩ := known
-  obtain ⟨_, _, _, _, w, -, threw, rfl⟩ := cast_leaves wired plain typed target unmarked unseeded start ran
+  obtain ⟨_, _, _, w, -, threw, rfl⟩ := cast_leaves wired plain typed target unmarked unseeded start ran
   obtain ⟨scopes, items, records, slots, variables, tokens, quiet, running⟩ := K5bHosts.fires_ended (v := v) (flow := flow) (scope := scope) (task := e) threw.bare
   have scopes := scopes.trans threw.scopes
   have items := items.trans threw.items

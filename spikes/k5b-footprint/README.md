@@ -62,6 +62,17 @@ The sixteenth pilot's modules (a heard Signal throw as one stretch over `Due`, a
 | Clusters | with no signal queued no fact is held by two waiting things (`exclusive_at_rest`), from existing laws |
 | Bystanders, Beside | the same for a Sub-Process beside the throw, and with everything asked of the state the throw finds (`claim_beside`) |
 
+The seventeenth pilot shows that the sixteenth's theorems speak of a real program: `K5bRally.program` is admitted, its start commits and its command opens, all evaluated by Lean's kernel with the standard axioms. Order: Computed, Copying, Checked, Normal, Forward, Unrolled, Rally, RallyRun, RallyRan, RallyMet, RallySquare, RallyClaim.
+
+Step 16 first stated `thrown_square` and `claim_beside` with an `audience` that ranged over every list of items whose broadcast is what the throw picks. No heard throw meets that (`audience_unmet`, kept in Unmet.lean as the reason for the change and no result of its own): a broadcast keeps the items' keys alone. `audience` now speaks of `Receives`, the items the throw really picks.
+
+| Module | What it holds |
+|---|---|
+| Computed, Copying, Checked, Normal, Forward, Unrolled | commands that evaluate closed terms in Lean's kernel and write the value down as a theorem: `computable!`, `evaluate!`, `forward!` (one state at a time), `unroll!` (the closure, one unit at a time); a scope occurrence's key hashes a name and cannot be evaluated |
+| Rally, RallyRun, RallyRan | the program, its start's five units, its commit, the opening of the command that completes `U`, and the first unit of each side of the square |
+| RallyMet | the reached state is `Committed` before the command, and `Whole` and `Rested` where its closure begins |
+| RallySquare, RallyClaim | `thrown_square` and `claim_beside` at that state with no hypothesis left; both first units run there (`square_runs`) |
+
 ## Which hooks have their footprint proved (2026-12-24)
 
 Each has one theorem named `<hook>_held` or alike: what the hook reads and writes and that it fails alike (`Runs`), that an effect tells all of it (`Told`), and that Flow's account covers the effect (`Bridge.Sound`).

@@ -585,17 +585,17 @@ on one side, the one token on the other. -/
 theorem thrown_square (wired : Wired ctx) (asked : Asked ctx.program) {c : K5bTies.Config} (over : c.over = false) (round : c.round = []) (running : c.state.status = .running) (silent : ∀ k : UnitKey, c.state.queuedSignals[k]? = none) (whole : Whole ctx c.state)
     (known : CastKnown ctx v flow scope source e header payload record type_ c.state) (finish : payload.placement = .finish) (goes : Goes ctx (thrower v flow e scope) type_ [])
     {y : Job} (begins : Begins ctx w flow' scope' source' y) (knownY : y.2.Known ctx y.1 c.state) (beside : Beside_ ctx v flow e scope type_ header payload record w y.2.own (y.2.effect ctx c.state) c.state)
-    (audience : ∀ item rest firing intent, picks ctx header payload record (thrower v flow e scope) (arrived v flow e scope type_ c.state) = .ok (broadcast (item :: rest) firing intent (leaving payload (thrower v flow e scope))) → Audience ctx scope scope' (item :: rest) firing c.state) :
+    (audience : ∀ receivers firing, Receives ctx header payload record (thrower v flow e scope) (arrived v flow e scope type_ c.state) receivers firing → Audience ctx scope scope' receivers firing c.state) :
     SquareAt (K5bTies.closure Registry.hooks ctx) Eq c (offers v flow scope source) (offers w flow' scope' source') ∧ SquareAt (K5bTies.closure Registry.hooks ctx) Eq c (offers w flow' scope' source') (offers v flow scope source) := by
   let J : State → Prop := fun s => y.2.Known ctx y.1 s ∧ Whole ctx s → ∃ jobs l, Drain ctx y jobs l s
   refine cast_square wired asked (y := y) (J := J) ⟨over, round, running, silent, whole, known, begins, knownY, beside, ?_, fun t ran both => ?_⟩
   · have drains := drains wired asked y
     exact ⟨fun inside knownY whole => drains.aside (inside ⟨knownY, whole⟩) knownY whole, fun inside knownY whole head clear ran _ => drains.next (inside ⟨knownY, whole⟩) knownY whole head clear ran⟩
-  · obtain ⟨item, rest, firing, intent, u, picked, threw, rfl⟩ := cast_leaves wired known.plain known.typed known.target known.unmarked known.unseeded known.start ran
+  · obtain ⟨item, rest, firing, u, picked, threw, rfl⟩ := cast_leaves wired known.plain known.typed known.target known.unmarked known.unseeded known.start ran
     have leave : leaving payload (thrower v flow e scope) = passes (thrower v flow e scope) [] := by unfold leaving Kernel.Feature.Propagation.throwLeave; rw [finish]
     have cast := cast_of (flow := flow) (scope := scope) (e := e) threw
     rw [leave] at cast
-    obtain ⟨jobs, l, drain, _⟩ := cast_drains wired asked whole known cast ran silent goes (audience item rest firing intent picked) begins both.1 beside.unrelated
+    obtain ⟨jobs, l, drain, _⟩ := cast_drains wired asked whole known cast ran silent goes (audience _ firing picked) begins both.1 beside.unrelated
     exact ⟨jobs, l, drain⟩
 
 end K5bCasting

@@ -109,6 +109,10 @@ abbrev arrived (v : UnitKey) (flow : FlowId) (e : ElementId) (scope : ScopeOccur
 abbrev picks (ctx : Ctx) (header : Header) (payload : EventPayload) (record : SignalThrow) (o : Occurrence) (u : State) : Except Failure (State → State) :=
   broadcasting ctx payload record (K5bThrown.source header o) o u
 
+/-- **Who hears a throw, and what they are fired with**: the items that wait for its address where it runs. -/
+def Receives (ctx : Ctx) (header : Header) (payload : EventPayload) (record : SignalThrow) (o : Occurrence) (u : State) (receivers : List OpenItem) (firing : SignalFiring) : Prop :=
+  ∃ address variables, Feature.Propagation.thrownAddress ctx (u.evalContext ctx.program (u.ownScope o.id o.scope)) record = Except.ok address ∧ receivers = Feature.Propagation.ownReceivers ctx u address ∧ firing = Feature.Propagation.thrownFiring address variables record.asynchronous
+
 /-- Somebody hears it: the throw queues more than its own completion. -/
 def Heard_ (ctx : Ctx) (header : Header) (payload : EventPayload) (record : SignalThrow) (o : Occurrence) (u : State) : Prop :=
   ∀ g, picks ctx header payload record o u = .ok g → ∃ item rest firing intent, g = broadcast (item :: rest) firing intent (leaving payload o)
@@ -204,6 +208,28 @@ theorem broadcast_shape (receivers : List OpenItem) (firing : SignalFiring) (int
   rw [queue_made, signal_eq]
   simp only [List.append_assoc]
 
+theorem picks_receives {o : Occurrence} {u : State} {g : State → State} (picked : picks ctx header payload record o u = .ok g) : ∃ receivers firing intent, Receives ctx header payload record o u receivers firing ∧ g = broadcast receivers firing intent (leaving payload o) := by
+  unfold picks broadcasting at picked
+  simp only [bind, Except.bind] at picked
+  split at picked
+  · cases picked
+  split at picked
+  · cases picked
+  split at picked
+  · cases picked
+  rename_i address addressed
+  cases picked
+  exact ⟨_, _, _, ⟨address, _, addressed, rfl, rfl⟩, rfl⟩
+
+/-- A list that queues as much as one with a receiver has one. -/
+theorem broadcast_filled {receivers : List OpenItem} {item : OpenItem} {rest : List OpenItem} {firing firing' : SignalFiring} {intent intent' : BroadcastIntent} {leave : Signal}
+    (same : broadcast receivers firing intent leave = broadcast (item :: rest) firing' intent' leave) : ∃ one more, receivers = one :: more := by
+  cases receivers with
+  | cons one more => exact ⟨one, more, rfl⟩
+  | nil =>
+    have := congrArg (fun g : State → State => (g (State.initial "" [] none)).batchSignals.length) same
+    simp [broadcast_shape, shots] at this
+
 /-- Its signals each run under a key of the throw's own. -/
 theorem shots_ungrouped (wired : Wired ctx) {o : Occurrence} {receivers : List OpenItem} {firing : SignalFiring} :
     K5bSignalled.Ungrouped ctx (fun u => u.slots.multiInstanceMap[o.id]? = none) (shots receivers firing (leaving payload o)) where
@@ -268,7 +294,7 @@ theorem threw_of {w : State} {o : Occurrence} {leave : Signal} {receivers : List
 /-- **What a heard throw does**: it queues its shots and hands the population its broadcast. -/
 theorem heard_throws (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) (start : CastStart ctx v flow scope source e header payload record type_ s)
     (ran : Registry.hooks.arriveThrow ctx header payload (.signal record) (begunTask v flow e scope) (arrived v flow e scope type_ s) = .ok t) :
-    ∃ item rest firing intent, picks ctx header payload record (begunTask v flow e scope) (arrived v flow e scope type_ s) = .ok (broadcast (item :: rest) firing intent (leaving payload (begunTask v flow e scope))) ∧
+    ∃ item rest firing, Receives ctx header payload record (begunTask v flow e scope) (arrived v flow e scope type_ s) (item :: rest) firing ∧
       Threw v (begunTask v flow e scope) (leaving payload (begunTask v flow e scope)) (item :: rest) firing s t := by
   rw [Laws.Registry.hooks_arriveThrow] at ran
   have ran : throwSignal ctx payload record (K5bThrown.source header (begunTask v flow e scope)) (begunTask v flow e scope) (arrived v flow e scope type_ s) = .ok t := ran
@@ -277,9 +303,11 @@ theorem heard_throws (wired : Wired ctx) (unseeded : v ≠ .ofRoot .seed) (start
   | error => rw [picked] at ran; cases ran
   | ok g =>
     rw [picked] at ran
-    obtain ⟨item, rest, firing, intent, rfl⟩ := start.heard g picked
+    obtain ⟨_, _, _, _, filled⟩ := start.heard g picked
+    obtain ⟨receivers, firing, intent, receives, rfl⟩ := picks_receives picked
+    obtain ⟨item, rest, rfl⟩ := broadcast_filled filled
     cases ran
-    exact ⟨item, rest, firing, intent, picked, threw_of (arrived_shape unseeded start.toArriveStart)⟩
+    exact ⟨item, rest, firing, receives, threw_of (arrived_shape unseeded start.toArriveStart)⟩
 
 theorem absorb_many {a b : Signal} {l : List Signal} (batch : t.batchSignals = a :: b :: l) : absorb Registry.hooks ctx 0 t = .ok t := by
   unfold absorb; rw [batch]; rfl
@@ -323,7 +351,7 @@ theorem cast_stages (wired : Wired ctx) (plain : PlainThrow ctx e header payload
   cases ran : Registry.hooks.arriveThrow ctx header payload (.signal record) (begunTask v flow e scope) (arrived v flow e scope type_ s) with
   | error e => simp [andThen, ran, Except.bind, Except.map, Except.mapError]
   | ok t =>
-    obtain ⟨item, rest, firing, intent, -, threw⟩ := heard_throws wired unseeded start ran
+    obtain ⟨item, rest, firing, -, threw⟩ := heard_throws wired unseeded start ran
     obtain ⟨absorbed, concluded⟩ := threw.concludes (flow := flow) (e := e) (scope := scope) wired (start_unlooped unseeded start.toArriveStart)
     cases ends : conclude Registry.hooks ctx v (.arrive flow) (some e) scope t with
     | error _ => rw [ends] at concluded; cases concluded
@@ -394,17 +422,17 @@ theorem cast_held (wired : Wired ctx) (plain : PlainThrow ctx e header payload r
   refine Runs.next (Then := Arrives ctx v flow scope source e header payload record type_) whole_covers first start (fun t _ ran => ?_) fun u t _ held _ ran => by cases ran; exact ⟨u, held, rfl⟩
   cases ran
   refine Runs.next (Then := fun u => u.issuing = v) whole_covers second arrives (fun t _ ran => ?_) fun u t _ held _ ran => ?_
-  · obtain ⟨_, _, _, _, _, threw⟩ := heard_throws wired unseeded start (lift_ok.mp ran)
+  · obtain ⟨_, _, _, _, threw⟩ := heard_throws wired unseeded start (lift_ok.mp ran)
     exact (queued_end threw.issuing).widen (fun _ own => .inl (.own own)) (fun _ own => .own own) whole_covers
   · obtain ⟨s', start', rfl⟩ := held
-    obtain ⟨_, _, _, _, _, threw⟩ := heard_throws wired unseeded start' (lift_ok.mp ran)
+    obtain ⟨_, _, _, _, threw⟩ := heard_throws wired unseeded start' (lift_ok.mp ran)
     exact threw.issuing
 
 /-- **What the unit leaves**: its record new, its token gone, its shots queued under its own key in their order. -/
 theorem cast_leaves (wired : Wired ctx) (plain : PlainThrow ctx e header payload record) (typed : ctx.program.sourceType? e = some type_) (target : ctx.program.target? flow = some e)
     (unmarked : (ctx.program.element? e).any (·.jobBefore) = false) (unseeded : v ≠ .ofRoot .seed) (start : CastStart ctx v flow scope source e header payload record type_ s)
     (ran : tokenUnit Registry.hooks ctx v (.flow flow scope source) s = .ok t) :
-    ∃ item rest firing intent w, picks ctx header payload record (begunTask v flow e scope) (arrived v flow e scope type_ s) = .ok (broadcast (item :: rest) firing intent (leaving payload (begunTask v flow e scope))) ∧
+    ∃ item rest firing w, Receives ctx header payload record (begunTask v flow e scope) (arrived v flow e scope type_ s) (item :: rest) firing ∧
       Threw v (begunTask v flow e scope) (leaving payload (begunTask v flow e scope)) (item :: rest) firing s w ∧ t = firesEnded v flow scope e w := by
   obtain ⟨_, same⟩ := cast_stages wired plain typed target unmarked unseeded s start
   have whole_ : lift (tokenUnit Registry.hooks ctx v (.flow flow scope source)) s = .ok (t, ()) := lift_ok.mpr ran
@@ -413,7 +441,7 @@ theorem cast_leaves (wired : Wired ctx) (plain : PlainThrow ctx e header payload
   | error => simp [andThen, lift, threw, Except.map, Except.mapError] at whole_
   | ok w =>
     simp only [andThen, lift, threw, Except.map, Except.mapError, Except.ok.injEq, Prod.mk.injEq, and_true] at whole_
-    obtain ⟨item, rest, firing, intent, picked, left⟩ := heard_throws wired unseeded start threw
-    exact ⟨item, rest, firing, intent, w, picked, left, whole_.symm⟩
+    obtain ⟨item, rest, firing, picked, left⟩ := heard_throws wired unseeded start threw
+    exact ⟨item, rest, firing, w, picked, left, whole_.symm⟩
 
 end K5bCasting

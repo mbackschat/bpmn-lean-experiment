@@ -193,7 +193,7 @@ theorem fired_rest {t : State} : (firesEnded v flow scope e t).interrupted = t.i
 theorem claim_beside {P : State → Prop} {C : Hold} (wired : Wired ctx) (asked : Asked ctx.program) (whole : Whole ctx s) (silent : ∀ k : UnitKey, s.queuedSignals[k]? = none)
     (known : CastKnown ctx v flow scope source e header payload record type_ s) (finish : payload.placement = .finish) (goes : Goes ctx (thrower v flow e scope) type_ [])
     (begins : Begins ctx w flow' scope' source' y) (knownY : y.2.Known ctx y.1 s) (beside : Beside_ ctx v flow e scope type_ header payload record w y.2.own (y.2.effect ctx s) s)
-    (audience : ∀ item rest firing intent, picks ctx header payload record (thrower v flow e scope) (arrived v flow e scope type_ s) = .ok (broadcast (item :: rest) firing intent (leaving payload (thrower v flow e scope))) → Audience ctx scope scope' (item :: rest) firing s)
+    (audience : ∀ receivers firing, Receives ctx header payload record (thrower v flow e scope) (arrived v flow e scope type_ s) receivers firing → Audience ctx scope scope' receivers firing s)
     (ran : castRun ctx v flow scope source s = .ok t) (stretch : Stretch ctx t u) (claim : Local_ (fun s => WellFormed ctx.program s) C P)
     (apart : ∀ receivers firing, Audience ctx scope scope' receivers firing s → Separate s C (all_of (struck v flow e scope receivers) v s) v scope) (here : P s) : P u := by
   have stays : y.2.Known ctx y.1 t := by
@@ -201,11 +201,11 @@ theorem claim_beside {P : State → Prop} {C : Hold} (wired : Wired ctx) (asked 
     have cells := cast_apart wired known near.tells beside.idle beside.rests ((begins_token begins).1 ▸ beside.unrelated) beside.apart
     obtain ⟨_, _, kept⟩ := (known.runs wired).located s known.start (fun c _ => .refl c _) t () (lift_ok.mpr ran)
     exact (kind_lasts (p := castOwn scope) wired whole.bound knownY (idle_sep rfl beside.idle) (fun _ _ no => nomatch no) (known.adds wired ran) (known.rested wired asked whole ran).formed fun {c} read own => ((kept c).2 fun written => (cells.1 c written own).1 read).1).1
-  obtain ⟨item, rest, firing, intent, m, picked, threw, rfl⟩ := cast_leaves wired known.plain known.typed known.target known.unmarked known.unseeded known.start ran
+  obtain ⟨item, rest, firing, m, picked, threw, rfl⟩ := cast_leaves wired known.plain known.typed known.target known.unmarked known.unseeded known.start ran
   have leave : leaving payload (thrower v flow e scope) = passes (thrower v flow e scope) [] := by unfold leaving Kernel.Feature.Propagation.throwLeave; rw [finish]
   have cast := cast_of (flow := flow) (scope := scope) (e := e) threw
   rw [leave] at cast
-  have hears := audience item rest firing intent picked
+  have hears := audience _ firing picked
   have over := thrown_over wired asked whole silent known cast (fired_rest.1.trans threw.marks) (fun k other => (fired_rest.2 k other).trans (threw.ran k)) ran goes hears begins stays beside.unrelated
   exact claim_over wired asked whole.mixed.placed.1 silent over (known.whole wired asked whole ran) stays stretch claim (apart _ _ hears) here
 
