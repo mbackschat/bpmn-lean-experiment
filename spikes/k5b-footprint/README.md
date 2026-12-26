@@ -62,7 +62,7 @@ The sixteenth pilot's modules (a heard Signal throw as one stretch over `Due`, a
 | Clusters | with no signal queued no fact is held by two waiting things (`exclusive_at_rest`), from existing laws |
 | Bystanders, Beside | the same for a Sub-Process beside the throw, and with everything asked of the state the throw finds (`claim_beside`) |
 
-The seventeenth pilot shows that the sixteenth's theorems speak of a real program: `K5bRally.program` is admitted, its start commits and its command opens, all evaluated by Lean's kernel with the standard axioms. Order: Computed, Copying, Checked, Normal, Forward, Unrolled, Rally, RallyRun, RallyRan, RallyMet, RallySquare, RallyClaim, ThrownEntry, EntryClaim, RallyEntry.
+The seventeenth pilot shows that the sixteenth's theorems speak of a real program: `K5bRally.program` is admitted, its start commits and its command opens, all evaluated by Lean's kernel with the standard axioms. Order: Computed, Copying, Checked, Normal, Forward, Unrolled, Rally, RallyRun, RallyRan, RallyMet, RallySquare, RallyClaim, ThrownEntry, EntryClaim, RallyEntry, LoopStep, UnmetLoop, Catching, Answering, Rethrow, RethrowRun, RethrowRan, RethrowMet, RethrowSquare. It changes Casting, Casts, Hears, Beside, Framing, Told, Threw, Spans, Spanned, Bystanders and the sixth pilot's Looping, so what imports them compiles again.
 
 Step 16 first stated `thrown_square` and `claim_beside` with an `audience` that ranged over every list of items whose broadcast is what the throw picks. No heard throw meets that (`audience_unmet`, kept in Unmet.lean as the reason for the change and no result of its own): a broadcast keeps the items' keys alone. `audience` now speaks of `Receives`, the items the throw really picks.
 
@@ -75,6 +75,15 @@ Step 16 first stated `thrown_square` and `claim_beside` with an `audience` that 
 | ThrownEntry | the throw against a token that enters a plain Sub-Process (`thrown_entry`): the entry queues the begin of the None Start, so both sides are stretches; each cell of the throw's stretch passes the entry and the begin together, and the begin is told as any unit is (`begin_neighbour`), with no clause for an existing kind |
 | EntryClaim | the begin's `Asks`, the entry and its begin as one step (`entry_step`), and claims beside them (`claim_entry`) |
 | RallyEntry | all three at the reached state of the Rally program, with both runs shown to exist (`entry_runs`) |
+| LoopStep | a loop's finish as one step of the contract (`finish_step`) and what may stand beside it (`finish_aside`). **Conditional, no instance**: a state with an entered Sub-Process does not evaluate in Lean's kernel, because its key hashes the element's name |
+| Catching | an intermediate catch Event that hears a Signal: its firing and its completion are one unit, because a micro-step runs the sole completion it queued (`absorb`) |
+| Answering | the throw against another branch's arrival at a User Task when every receiver is a waiting catch Event, any number of them (`caught_square`); a broadcast that boundaries and catches both hear is not covered |
+| Rethrow, RethrowRun, RethrowRan, RethrowMet | the external review's rethrow program with a User Task `Y` added as the other branch, its commit and the state its command opens |
+| RethrowSquare | `caught_square` at that state with no hypothesis left; both first units run there (`square_runs`) |
+
+Step 6 first asked of a loop's finish that no occurrence is owned by the one that ends (`Ends'.unowned`). Every body that is a Sub-Process owns its children, so no such loop met it (`unowned_unmet`, kept in UnmetLoop.lean as the reason and no result of its own); the field is gone, and well-formedness carries its one use.
+
+A claim's key clause (`Says`) has a third alternative since then: a key that the unit made under the root of its group. The existing kinds needed no change.
 
 ## Which hooks have their footprint proved (2026-12-24)
 
