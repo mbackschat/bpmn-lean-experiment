@@ -114,7 +114,8 @@ function stale(state: State, work: SignalRun): boolean {
  * provided no producer's write is left queued ahead of work that ends the occurrence its firing cancels: a raise carries
  * its producer's writes to its catcher's begin (`raiseFrom` in `feature/work.ts`), a loop instance's producers write in
  * place and its completion offers them before the loop goes on (`continueAfter` in `step.ts`), and `conclude` refuses a
- * batch that still queues a change ahead of a raise or a loop instance's completion (`writeAheadOfEnd`). That check covers
+ * batch that still queues a change ahead of a raise or a loop instance's completion (`writeAheadOfEnd`); and a held
+ * interrupting Event Sub-Process drops its start's reservation itself (`heldStart` in `feature/scopes.ts`). That check covers
  * the queued shape only; the rest is argued, not proved (INVARIANT-CHECK-REGISTER), so one that runs after its target's
  * removal, or names one never issued, is a kernel defect: never a write at the
  * instance root or in a removed scope occurrence's variable set, never dropped, and never `unsupported`, which would

@@ -88,7 +88,8 @@ compensation and a compensation's failure are queued in the micro-step that queu
 in one before it, so the closure order runs each before that removal (#121), as CIB writes an output before it destroys
 the execution (`ExecutionEntity.java:518-528`). A completion is queued by its occurrence's own micro-step, and an
 interrupting firing withdraws what it ends at once and queues the removal behind what is queued (#151). That alone does
-not keep a cancellation's occurrence standing: work queued ahead of the cancellation may remove it first. A write queued
+not keep a cancellation's occurrence standing: work queued ahead of the cancellation may remove it first. A held
+interrupting Event Sub-Process therefore drops its start's reservation itself (`Feature.Scopes.heldStart`). A write queued
 ahead of its producer's raise or of a loop instance's continuation did, under `declarationDepthFirst`: its offer fired an
 interrupting boundary whose cancellation the raise's catch or the body's finish then overtook. A raise therefore carries
 its producer's writes to its catcher's begin (`Feature.Work.raiseFrom`, `State.raiseCarrying`), a loop instance's

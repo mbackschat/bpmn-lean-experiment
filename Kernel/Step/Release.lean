@@ -50,7 +50,7 @@ def recordActivation (state : State) (occurrence : Occurrence) : State :=
 /-- The begin pipeline a released occurrence runs again (`Step.runStages`): an Activity's or a
 Scope's, the only elements whose entry holds (`Feature.Work.enterActivity`, `Feature.Scopes.enterSubProcess`), so the
 subscriptions its entry creates are opened only once it is released. A held Event Sub-Process enters with the start
-values `writes` its hold kept and no reservation, which its hold cancelled (`Feature.Scopes.heldStart`), so its start
+values `writes` its hold kept and no reservation, which its hold dropped (`Feature.Scopes.heldStart`), so its start
 begins afresh; its Error stays the one the state records, and an interrupting one's clearing again finds its scope
 occurrence cleared already (R-24). -/
 def rearrive (hooks : Hooks) (ctx : Ctx) (occurrence : Occurrence) (writes : List (String × Value)) (state : State) :

@@ -57,7 +57,7 @@ function recordActivation(state: State, occurrence: Occurrence): State {
  * Lean's `Step.rearrive`: the begin pipeline a released occurrence runs again (`runStages`), an
  * Activity's or a Scope's, the only elements whose entry holds, so the subscriptions its entry creates are opened only
  * once it is released. A held Event Sub-Process enters with the start values `writes` its hold kept and no reservation,
- * which its hold cancelled (`feature/scopes.ts#heldStart`), so its start begins afresh; its Error stays the one the
+ * which its hold dropped (`feature/scopes.ts#heldStart`), so its start begins afresh; its Error stays the one the
  * state records, and an interrupting one's clearing again finds its scope occurrence cleared already (R-24).
  */
 function rearrive(hooks: Hooks, ctx: Ctx, occurrence: Occurrence, writes: readonly Binding[], state: State): Outcome {
