@@ -26,7 +26,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 |---|---:|---:|---|
 | Normative agreement records | 41 | 0 | A bounded BPMN requirement and pinned CIB observation agree; candidates remain unapproved |
 | Permitted operational details | 19 | 0 | CIB or the oracle adapter chooses host mechanics without changing required BPMN observations |
-| Confirmed normative deviations | 1 | 16 | Clear BPMN requirement and pinned CIB evidence establish incompatible behavior |
+| Confirmed normative deviations | 2 | 15 | Clear BPMN requirement and pinned CIB evidence establish incompatible behavior |
 | CIB interpretations of BPMN gaps or inconsistencies | 51 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 63 | 4 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
@@ -70,6 +70,25 @@ The sequential User Task account has no recorded CIB deviation within its clause
 
 **Last reviewed:** 2026-12-09.
 
+### CIB-DEV-0020 — CIB drops the interrupting Event Sub-Process a Signal starts from the interrupted scope's own execution
+
+**Status:** Confirmed deviation (owner, 2026-12-26) from the pinned source and the retained evidence of Verify run 51976537801; selected by no profile, since the kernel runs the handler under every profile that admits the model
+
+BPMN 2.0.2 §10.3.5 has an Event Sub-Process start "each time the Start Event is triggered while the parent Process is active", and §13.5.4 has its parent interrupted once an interrupting one is started. So a handler whose start is triggered while its parent is active runs, and what lies behind the thrower does not. No clause excepts a Signal thrown inside the scope. The standard does not say that a throw reaches its receivers at once: §13.5.6 only has a Signal End Event send before its Process or Sub-Process completes. That the start is triggered while the parent is active is therefore taken from CIB's own path, which delivers inside the throw and starts the interruption there, and the kernel delivers at the same point ([CIB-OP-0019](#cib-op-0019--a-signal-throws-own-state-receivers-fire-inside-the-throwing-step-the-others-through-its-broadcast-intent)).
+
+CIB Seven `2.2.0` triggers the handler and then loses it. The throw starts every receiver and then calls `leave` on the execution it was called with (`bpmn/behavior/ThrowSignalEventActivityBehavior.java:45-62`). The interruption reuses the scope's execution: it sets the handler as that execution's activity and only queues the handler's start (`pvm/runtime/operation/PvmAtomicOperationInterruptScope.java:29-48`). Where the thrower ran on the same execution, its `leave` therefore leaves the handler, which has not started (`PvmAtomicOperationActivityLeave.java:40-60`): with no flow to take, the Process ends, or the Sub-Process completes and leaves by its own flow (`PvmAtomicOperationActivityEnd.java:75-106`), and the queued start is skipped (`interceptor/AtomicOperationInvocation.java:78-82`). `camunda:asyncBefore` on the handler changes nothing, since its job is only created when that start runs.
+
+**Evidence:** The pinned source above; the retained answers (profile `cibseven-2.2.0`) of [event-subprocess-before-jobs](../scenarios/open-rows/event-subprocess-before-jobs/README.md). In `thrown-by-end`, in its unmarked control `thrown-by-end-unmarked` and in `thrown-before-work` the instance is completed after the command that throws: the handler's `Revise` never opens, nor does `Ship` behind the throw. In `thrown-beside-handler-in-stage` the Sub-Process leaves to `Ship` with neither a job nor `Revise`. `thrown-in-stage`, whose thrower lies in a Sub-Process below the handler's scope, is the other side of the boundary: there CIB stands the handler's job and runs it, as the kernel does. The kernel tests `packages/kernel/test/async-event-subprocess-self-thrown.test.ts`.
+
+**Classification rationale:** CIB runs the same handler when the thrower lies one Sub-Process deeper, so whether it runs depends on which execution carries the thrower, which neither §10.3.5 nor §13.5.4 asks.
+
+**Boundary:** A Signal thrown by an Intermediate or End Event that runs on the execution of the very scope an interrupting Signal Event Sub-Process interrupts, marked `asyncBefore` or not: a Process or an embedded Sub-Process whose thrower lies at the handler's level with no concurrent path beside it. Outside it are a thrower in an embedded Sub-Process below the handler's scope (`thrown-in-stage`) and one on a concurrent path, which has an execution of its own (read from the source, not retained). An Error or Escalation raise is no Signal and is not examined here. This entry owns the disagreement of the four answers above.
+
+**For a migrated model:** a Process or Sub-Process whose own interrupting Event Sub-Process catches a Signal thrown on that scope's own execution (the boundary above) ended in CIB at the throw, or was left, without the handler. A thrower in a Sub-Process below the handler's scope behaves as before. Here it goes on to the handler, so work such as `Revise` opens that CIB never showed, and the instance ends only when the handler does.
+
+**Environment and impact:** CIB Seven `2.2.0` at revision `834a9874760de8a0107f7c1b32806e37f17fb017` on the pristine oracle lane under CIB-CFG-0001; `thrown-in-stage` and the unmarked control exclude the mark, the parser and the harness as the cause. BPMN conformance follows §10.3.5 and §13.5.4 under every profile that admits the model, and the CIB profiles claim no compatibility for this shape. No profile option, and no checked-source or IL change; replay and persisted shape are unchanged.
+
+**Owner decision:** Asked whether to confirm it, to keep it a candidate or to copy CIB, the owner confirmed it on 2026-12-26: BPMN's reading stands, and the migration notes say it.
 
 ### Candidate deviations requiring classification
 
@@ -328,22 +347,6 @@ BPMN 2.0.2 Table 10.3 says an Activity whose `isForCompensation` is true "is onl
 **Evidence:** The pinned source above; the retained answers (profile `cibseven-2.2.0`) of [association-to-marked-timer-event-subprocess and association-to-timer-event-subprocess](../scenarios/open-rows/compensation-handler-form-refusals/README.md). With the mark, CIB deploys the model and its start leaves the Event Sub-Process's Timer start open (`StartEvent_EspUndo`, deadline `PT1H`) beside the compensable User Task, an activation path other than compensation; without the mark, CIB refuses the deployment as the kernel does (CIB-LIM-0044's boundary).
 
 **Boundary:** A Compensation boundary's Association to an Event Sub-Process marked `isForCompensation` whose start is not a Compensation start, observed at deployment and start only: what CIB does when the Timer fires or when compensation reaches the handler is not retained. This entry owns the disagreement of `association-to-marked-timer-event-subprocess`.
-
-### CIB-DEV-0020 — CIB drops the interrupting Event Sub-Process a Signal starts from the interrupted scope's own execution
-
-**Status:** Deviation candidate from the pinned source and the retained evidence of Verify run 51976537801, awaiting the owner review the evidence threshold requires; selected by no profile, since the kernel runs the handler under every profile that admits the model (root decision, 2026-12-26)
-
-BPMN 2.0.2 §10.3.5 has an Event Sub-Process start "each time the Start Event is triggered while the parent Process is active", and §13.5.4 has its parent interrupted once an interrupting one is started. So a handler whose start is triggered while its parent is active runs, and what lies behind the thrower does not. No clause excepts a Signal thrown inside the scope. The standard does not say that a throw reaches its receivers at once: §13.5.6 only has a Signal End Event send before its Process or Sub-Process completes. That the start is triggered while the parent is active is therefore taken from CIB's own path, which delivers inside the throw and starts the interruption there, and the kernel delivers at the same point ([CIB-OP-0019](#cib-op-0019--a-signal-throws-own-state-receivers-fire-inside-the-throwing-step-the-others-through-its-broadcast-intent)).
-
-CIB Seven `2.2.0` triggers the handler and then loses it. The throw starts every receiver and then calls `leave` on the execution it was called with (`bpmn/behavior/ThrowSignalEventActivityBehavior.java:45-62`). The interruption reuses the scope's execution: it sets the handler as that execution's activity and only queues the handler's start (`pvm/runtime/operation/PvmAtomicOperationInterruptScope.java:29-48`). Where the thrower ran on the same execution, its `leave` therefore leaves the handler, which has not started (`PvmAtomicOperationActivityLeave.java:40-60`): with no flow to take, the Process ends, or the Sub-Process completes and leaves by its own flow (`PvmAtomicOperationActivityEnd.java:75-106`), and the queued start is skipped (`interceptor/AtomicOperationInvocation.java:78-82`). `camunda:asyncBefore` on the handler changes nothing, since its job is only created when that start runs.
-
-**Evidence:** The pinned source above; the retained answers (profile `cibseven-2.2.0`) of [event-subprocess-before-jobs](../scenarios/open-rows/event-subprocess-before-jobs/README.md). In `thrown-by-end`, in its unmarked control `thrown-by-end-unmarked` and in `thrown-before-work` the instance is completed after the command that throws: the handler's `Revise` never opens, nor does `Ship` behind the throw. In `thrown-beside-handler-in-stage` the Sub-Process leaves to `Ship` with neither a job nor `Revise`. `thrown-in-stage`, whose thrower lies in a Sub-Process below the handler's scope, is the other side of the boundary: there CIB stands the handler's job and runs it, as the kernel does. The kernel tests `packages/kernel/test/async-event-subprocess-self-thrown.test.ts`.
-
-**Classification rationale:** CIB runs the same handler when the thrower lies one Sub-Process deeper, so whether it runs depends on which execution carries the thrower, which neither §10.3.5 nor §13.5.4 asks. The entry stays a candidate until the owner reviews it.
-
-**Boundary:** A Signal thrown by an Intermediate or End Event that runs on the execution of the very scope an interrupting Signal Event Sub-Process interrupts, marked `asyncBefore` or not: a Process or an embedded Sub-Process whose thrower lies at the handler's level with no concurrent path beside it. Outside it are a thrower in an embedded Sub-Process below the handler's scope (`thrown-in-stage`) and one on a concurrent path, which has an execution of its own (read from the source, not retained). An Error or Escalation raise is no Signal and is not examined here. This entry owns the disagreement of the four answers above.
-
-**For a migrated model:** a Process or Sub-Process whose own interrupting Event Sub-Process catches a Signal thrown on that scope's own execution (the boundary above) ended in CIB at the throw, or was left, without the handler. A thrower in a Sub-Process below the handler's scope behaves as before. Here it goes on to the handler, so work such as `Revise` opens that CIB never showed, and the instance ends only when the handler does.
 
 ## Normative agreement register
 
