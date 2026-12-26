@@ -62,7 +62,7 @@ The sixteenth pilot's modules (a heard Signal throw as one stretch over `Due`, a
 | Clusters | with no signal queued no fact is held by two waiting things (`exclusive_at_rest`), from existing laws |
 | Bystanders, Beside | the same for a Sub-Process beside the throw, and with everything asked of the state the throw finds (`claim_beside`) |
 
-The seventeenth pilot shows that the sixteenth's theorems speak of a real program: `K5bRally.program` is admitted, its start commits and its command opens, all evaluated by Lean's kernel with the standard axioms. Order: Computed, Copying, Checked, Normal, Forward, Unrolled, Rally, RallyRun, RallyRan, RallyMet, RallySquare, RallyClaim.
+The seventeenth pilot shows that the sixteenth's theorems speak of a real program: `K5bRally.program` is admitted, its start commits and its command opens, all evaluated by Lean's kernel with the standard axioms. Order: Computed, Copying, Checked, Normal, Forward, Unrolled, Rally, RallyRun, RallyRan, RallyMet, RallySquare, RallyClaim, ThrownEntry, EntryClaim, RallyEntry.
 
 Step 16 first stated `thrown_square` and `claim_beside` with an `audience` that ranged over every list of items whose broadcast is what the throw picks. No heard throw meets that (`audience_unmet`, kept in Unmet.lean as the reason for the change and no result of its own): a broadcast keeps the items' keys alone. `audience` now speaks of `Receives`, the items the throw really picks.
 
@@ -72,6 +72,9 @@ Step 16 first stated `thrown_square` and `claim_beside` with an `audience` that 
 | Rally, RallyRun, RallyRan | the program, its start's five units, its commit, the opening of the command that completes `U`, and the first unit of each side of the square |
 | RallyMet | the reached state is `Committed` before the command, and `Whole` and `Rested` where its closure begins |
 | RallySquare, RallyClaim | `thrown_square` and `claim_beside` at that state with no hypothesis left; both first units run there (`square_runs`) |
+| ThrownEntry | the throw against a token that enters a plain Sub-Process (`thrown_entry`): the entry queues the begin of the None Start, so both sides are stretches; each cell of the throw's stretch passes the entry and the begin together, and the begin is told as any unit is (`begin_neighbour`), with no clause for an existing kind |
+| EntryClaim | the begin's `Asks`, the entry and its begin as one step (`entry_step`), and claims beside them (`claim_entry`) |
+| RallyEntry | all three at the reached state of the Rally program, with both runs shown to exist (`entry_runs`) |
 
 ## Which hooks have their footprint proved (2026-12-24)
 

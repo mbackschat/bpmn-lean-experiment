@@ -495,7 +495,7 @@ theorem hereZ : waitsZ first := carried (by decide +kernel)
 
 /-- **The claim, with nothing left to ask** but the throw's run and the stretch after it. -/
 theorem claim {t u : State} (ran : castRun at_ keyX ⟨"q1"⟩ State.root left_ first = .ok t) (stretch : Stretch at_ t u) : waitsZ u :=
-  claim_beside wired asked whole no_signals knownX rfl goes beginsY knownY beside audience ran stretch waits_local (fun _ _ _ => separateZ _) hereZ
+  claim_beside wired asked whole no_signals knownX rfl goes (begins_idles beginsY) knownY beside audience ran stretch waits_local (fun _ _ _ => separateZ _) hereZ
 
 end K5bRally
 

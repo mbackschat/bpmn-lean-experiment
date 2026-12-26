@@ -363,7 +363,7 @@ theorem heard_whole {receivers : List OpenItem} (hosted : ∀ item ∈ receivers
 /-- **After the throw the stretch has begun**, held by the throw's occurrence and the hosts of all that hear it, with all that lies in them. -/
 theorem thrown_over (wired : Wired ctx) (asked : Asked ctx.program) (whole : Whole ctx s) (silent : ∀ k : UnitKey, s.queuedSignals[k]? = none) (known : CastKnown ctx v flow scope source e header payload record type_ s)
     {receivers : List OpenItem} {firing : SignalFiring} (cast : Cast_ v (thrower v flow e scope) receivers firing (passes (thrower v flow e scope) []) s t) (marks : t.interrupted = s.interrupted) (journal : ∀ k : UnitKey, k ≠ v → t.transitions[k]? = s.transitions[k]?)
-    (ran : castRun ctx v flow scope source s = .ok t) (goes : Goes ctx (thrower v flow e scope) type_ []) (audience : Audience ctx scope scope' receivers firing s) (begins : Begins ctx w flow' scope' source' y) (knownY : y.2.Known ctx y.1 t) (unrelated : Unrelated v w) :
+    (ran : castRun ctx v flow scope source s = .ok t) (goes : Goes ctx (thrower v flow e scope) type_ []) (audience : Audience ctx scope scope' receivers firing s) (idles : Idles w flow' scope' source' y) (knownY : y.2.Known ctx y.1 t) (unrelated : Unrelated v w) :
     Over ctx s (all_of (struck v flow e scope receivers) v s) v scope y t := by
   have formed := known.start.toArriveStart.site.rest.formed
   have token : ∀ one, s.queuedTokens[v]? = some one → one.busyScope = scope := fun one found => by have := known.start.toArriveStart.site.queued; rw [this] at found; cases found; rfl
@@ -371,7 +371,7 @@ theorem thrown_over (wired : Wired ctx) (asked : Asked ctx.program) (whole : Who
     obtain ⟨host, _, _, _, _, _, hear⟩ := audience.hears item inside
     exact ⟨hear.stands, host, hear.hangs⟩
   have says := cast_says (scope := scope) cast ⟨rfl, rfl⟩ silent token marks journal
-  obtain ⟨jobs, l, drain, units, last⟩ := cast_drains wired asked whole known cast ran silent goes audience begins knownY unrelated
+  obtain ⟨jobs, l, drain, units, last⟩ := cast_drains wired asked whole known cast ran silent goes audience idles knownY unrelated
   refine ⟨⟨jobs, l, drain, fun b inside => ?_, fun r is => ?_⟩, ⟨fun f changed => heard_whole hosted (says.changes f changed)⟩⟩
   · refine (units b inside).imp_right fun ⟨below, item, hears, host, bear, hangs, named, seat, post⟩ => ?_
     have one : (all_of (struck v flow e scope receivers) v s).occ host := .inl (.inr ⟨item, hears, hangs⟩)
