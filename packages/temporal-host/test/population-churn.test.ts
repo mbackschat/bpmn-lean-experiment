@@ -47,7 +47,7 @@ function activities(answer: (id: string, query: string, args: readonly never[]) 
     hook()("after", name, id);
     return answered;
   });
-  const { scanPopulation, scanSnapshot, firstReceiver } = createPopulationActivities();
+  const { scanPopulation, scanSnapshot, firstReceiver } = createPopulationActivities(() => 0);
   return {
     page: (action, from) => new MockActivityEnvironment(undefined, { client }).run(scanPopulation, { population: "P", action, from }) as Promise<ScanPage>,
     snapshot: (action, from, want) =>

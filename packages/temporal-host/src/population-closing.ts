@@ -13,9 +13,10 @@
  */
 import { canonicalBytes } from "./capacity.js";
 import type { Action } from "./population.js";
+import { isCount, isRecord, type Attempt } from "./population-attempt.js";
 import { bothLost, mostLost, type AskedDeployments, type LostDeployments } from "./population-lost.js";
 import { scanPageBytes, scanReceivers, unpackScanAnswer } from "./population-scan.js";
-import type { SnapshotCursor, SnapshotPage } from "./population-snapshot.js";
+import { isSnapshotPlace, type SnapshotCursor, type SnapshotPage, type SnapshotPlace } from "./population-snapshot.js";
 
 type SnapshotAction = Extract<Action, { readonly kind: "scanSnapshot" }>;
 
@@ -38,29 +39,37 @@ export interface ClosingAnswer {
   readonly lost: LostDeployments | null;
 }
 
-/** How far a closing read came: the next page of the Signal `passed`, and the lost deployments of its pages so far. */
-export interface ClosingPosition {
+/** How far a closing read came: the next page of the Signal `passed`, how far that came, and the lost deployments of its pages so far. */
+export interface ClosingPlace {
   readonly passed: number;
   readonly from: SnapshotCursor | null;
   readonly asked: AskedDeployments;
   readonly lost: LostDeployments | null;
+  readonly page: SnapshotPlace | null;
 }
 
+/** Whether `left` is such a place of `request`; one that is damaged, or that another version left, is none. */
+export const isClosingPlace = ({ signals }: ClosingRequest) => (left: unknown): left is ClosingPlace =>
+  isRecord(left) && isCount(left["passed"]) && left["passed"] <= signals.length && isRecord(left["asked"]) &&
+  (left["from"] === null || isRecord(left["from"])) && (left["lost"] === null || isRecord(left["lost"])) && (left["page"] === null || isSnapshotPlace(left["page"]));
+
 /**
- * The first receiver of `request`'s Signals, read page by page with `page`, a snapshot that wants one receiver, from
- * `begin` on, the first Signal when `null`. `reached` is told the position after each page, so an attempt that was cut off
- * is taken up there by the next.
+ * The first receiver of `request`'s Signals, read page by page with `page`, a snapshot that wants one receiver. The place
+ * is left within a page and after it.
  */
-export async function firstReceiver(request: ClosingRequest, page: (action: SnapshotAction, from: SnapshotCursor | null) => Promise<SnapshotPage>,
-  begin: ClosingPosition | null, reached: (position: ClosingPosition) => void): Promise<ClosingAnswer> {
-  let { passed, from, asked, lost }: ClosingPosition = begin ?? { passed: 0, from: null, asked: {}, lost: null };
+export async function firstReceiver(request: ClosingRequest,
+  page: (action: SnapshotAction, from: SnapshotCursor | null, attempt: Attempt<SnapshotPlace>) => Promise<SnapshotPage>,
+  { left, leave }: Attempt<ClosingPlace>): Promise<ClosingAnswer> {
+  let { passed, from, asked, lost, page: begun }: ClosingPlace = left ?? { passed: 0, from: null, asked: {}, lost: null, page: null };
   while (passed < request.signals.length) {
-    const { answer, next } = await page({ kind: "scanSnapshot", ...request.signals[passed]!, deployments: request.deployments, reach: 0 }, from);
+    const { answer, next } = await page({ kind: "scanSnapshot", ...request.signals[passed]!, deployments: request.deployments, reach: 0 }, from,
+      { left: begun, leave: (place) => { leave({ passed, from, asked, lost, page: place }); } });
+    begun = null;
     asked = bothLost(asked, answer);
     if (scanReceivers(unpackScanAnswer(answer)) > 0) return { passed, first: answer, lost: mostLost(lost, asked) };
     if (next === null) [passed, from, asked, lost] = [passed + 1, null, {}, mostLost(lost, asked)];
     else from = next;
-    reached({ passed, from, asked, lost });
+    leave({ passed, from, asked, lost, page: null });
   }
   return { passed, first: null, lost };
 }

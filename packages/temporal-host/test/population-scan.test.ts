@@ -12,8 +12,9 @@ import { MockActivityEnvironment } from "@temporalio/testing";
 
 import { defaultBounds } from "@bpmn-lean/kernel";
 
-import type { ClosingAnswer, ClosingPosition, ClosingRequest, ThrownSignal } from "../src/population-closing.ts";
+import type { ClosingAnswer, ClosingPlace, ClosingRequest, ThrownSignal } from "../src/population-closing.ts";
 import { queryClient } from "./fixtures/query-service.ts";
+import { chainId, identity, population, populationClient, receiver, signal } from "./fixtures/scanned-population.ts";
 
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
   typeof import("../src/population-activities.ts");
@@ -32,72 +33,15 @@ const { registrationCapacityCode } = await import(new URL("../dist/population-re
 
 /** Temporal's limit on one payload, an Activity's result among them (`limit.blobSize.error`, 2 MB). */
 const payloadLimit = 2 * 1024 * 1024;
-const population = "P";
-const signal = { name: "S" };
-
-/** A chain's Workflow ID, its instance identity at the kernel's bound, and its one Signal receiver naming that identity. */
-const chainId = (index: number) => address.processInstanceWorkflowId(population, `chain-${String(index)}`);
-const identity = (index: number) => `${String(index)}-`.padEnd(defaultBounds.instanceIdentityBytes, "i");
-const receiver = (index: number) => ({ processInstanceId: identity(index), elementId: "e".repeat(255), activation: 1 });
-
-/**
- * A client over registry shards holding every chain, each chain answering one Signal receiver, and `deployments`
- * deployment Workflows that start nothing on the Signal, but those `starting` names, which start one instance each.
- * The chains `silent` names reach no receiver, Temporal holds the deployments `lost` names no more, and `asked` lists the
- * chains and deployments a scan's question reached.
- */
-function populationClient(chains: number, deployments: number, starting: ReadonlySet<number> = new Set(),
-  { silent = () => false, lost = () => false, asked = [] }: { readonly silent?: (index: number) => boolean;
-    readonly lost?: (deploymentId: number) => boolean; readonly asked?: string[] } = {}): Client {
-  const shards = Array.from({ length: registry.registryCapacity.shards }, () => registry.emptyShard);
-  for (let index = 0; index < chains; index += 1) {
-    const workflowId = chainId(index);
-    const shard = address.registryShardOf(workflowId, registry.registryCapacity.shards);
-    const [state, registered] = registry.shardRegister({ population, shard }, shards[shard]!, address.keyedRegistration({
-      workflowId, processInstanceId: identity(index), deploymentId: 1, revision: 1,
-      addresses: [{ signal }],
-    }), true, registrationCapacityCode, populationCapacity.addressKeys);
-    assert.equal(registered.verdict.kind, "current");
-    shards[shard] = state;
-  }
-  const byShard = new Map(shards.map((state, shard) => [address.registryShardWorkflowId(population, shard), state] as const));
-  const byDeployment = new Map(Array.from({ length: deployments }, (_, index) => [address.deploymentWorkflowId(population, index + 1), index + 1] as const));
-  const chainIndex = new Map(Array.from({ length: chains }, (_, index) => [chainId(index), index] as const));
-  return queryClient(async (workflowId, name, args) => {
-    const shard = byShard.get(workflowId);
-    if (shard !== undefined && name === "registryLookup") {
-      return registry.shardLookup(shard, args[0] as import("../src/population-registry.ts").KeyedLookup, args[1] as string | null);
-    }
-    if (shard !== undefined && name === "registryIdentityLookup") {
-      return registry.shardIdentityLookup(shard, args[0] as import("../src/population-registry.ts").KeyedLookup,
-        args[1] as import("../src/population-registry.ts").IdentityAfter | null, args[2] as number);
-    }
-    const index = chainIndex.get(workflowId);
-    if (index !== undefined && name === "signalReceivers") {
-      asked.push(workflowId);
-      return { instanceId: identity(index), receivers: scan.packReceivers(silent(index) ? [] : [receiver(index)]), refusesVariables: false };
-    }
-    const deploymentId = byDeployment.get(workflowId) ?? 0;
-    if (byDeployment.has(workflowId) && lost(deploymentId)) {
-      if (name !== "summary") asked.push(workflowId);
-      throw new WorkflowNotFoundError("workflow not found", workflowId, undefined);
-    }
-    if (byDeployment.has(workflowId) && name === "startReceivers") {
-      asked.push(workflowId);
-      return { receivers: starting.has(deploymentId) ? [{ deploymentId, startEvent: "S" }] : [], refusesVariables: false };
-    }
-    if (byDeployment.has(workflowId) && name === "summary") return { deploymentId };
-    throw new Error(`unexpected Query ${name} of ${workflowId}`);
-  });
-}
-
+/** No attempt here ends for its time (`population-attempt.test.ts`), however slow the computer is. */
+const stopped = () => 0;
 test("a Signal scan of every registered chain at the widest identities answers pages within the page bound, which join to every chain once", async () => {
   const chains = populationCapacity.registrations;
   const deployments = populationCapacity.deployments;
   const client = populationClient(chains, deployments);
   const action = { kind: "scanSignal", lookup: { kind: "signal", address: signal }, deployments: Array.from({ length: deployments }, (_, index) => index + 1),
     address: signal, variables: [], emitter: null } as const;
-  const run = createPopulationActivities().scanPopulation;
+  const run = createPopulationActivities(stopped).scanPopulation;
   const pages: import("../src/population-scan.ts").ScanPage[] = [];
   for (let from: import("../src/population-scan.ts").ScanCursor | null = null, first = true; first || from !== null; first = false) {
     const page: import("../src/population-scan.ts").ScanPage = await new MockActivityEnvironment(undefined, { client }).run(run, { population, action, from });
@@ -126,7 +70,7 @@ for (const kind of ["scanSignal", "scanSnapshot"] as const) {
     const client = populationClient(chains, deployments, new Set([deployments]), { silent: (index) => index !== last, asked });
     const action = { lookup: { kind: "signal", address: signal }, deployments: Array.from({ length: deployments }, (_, index) => index + 1),
       address: signal, variables: [], emitter: null } as const;
-    const activities = createPopulationActivities();
+    const activities = createPopulationActivities(stopped);
     const counts: number[] = [];
     const entries: number[] = [];
     const joined = await scan.scanPages<unknown>(async (from) => {
@@ -159,7 +103,7 @@ for (const kind of ["scanSignal", "scanSnapshot", "scanMessageStarts", "scanCond
     const client = populationClient(0, deployments, new Set(), { lost: () => true, asked });
     const action = { kind, lookup: { kind: "signal", address: signal }, deployments: Array.from({ length: deployments }, (_, index) => index + 1),
       address: signal, variables: [], emitter: null, message: {}, reach: 0 };
-    const activities = createPopulationActivities();
+    const activities = createPopulationActivities(stopped);
     const counts: number[] = [];
     const joined = await scan.scanPages<never>(async (from) => {
       const before = asked.length;
@@ -175,11 +119,12 @@ for (const kind of ["scanSignal", "scanSnapshot", "scanMessageStarts", "scanCond
   });
 }
 
-/** The mocked Activity that closes a cascade; `begun` holds the details of the attempt before it, `beats` those it reports. */
-async function closeCascade(client: Client, request: ClosingRequest, begun?: ClosingPosition, beats: ClosingPosition[] = []): Promise<ClosingAnswer> {
-  const environment = new MockActivityEnvironment(begun === undefined ? undefined : { heartbeatDetails: begun }, { client });
-  environment.on("heartbeat", (position: ClosingPosition) => { beats.push(position); });
-  return environment.run(createPopulationActivities().firstReceiver, request) as Promise<ClosingAnswer>;
+/** The mocked Activity that closes a cascade; `begun` holds the details of the attempt before it, `beat` hears those it reports, at every step. */
+async function closeCascade(client: Client, request: ClosingRequest, begun?: ClosingPlace, beat: (place: ClosingPlace) => void = () => undefined): Promise<ClosingAnswer> {
+  const environment = new MockActivityEnvironment({ startToCloseTimeoutMs: Infinity, ...(begun === undefined ? {} : { heartbeatDetails: begun }) }, { client });
+  environment.on("heartbeat", beat);
+  let now = 0;
+  return environment.run(createPopulationActivities(() => now += 60_000).firstReceiver, request) as Promise<ClosingAnswer>;
 }
 
 // However many pages of silent Workflows come before the first receiver, the read that closes a cascade records its
@@ -192,26 +137,26 @@ test("the read that closes a cascade records one request and one answer, and an 
   const asked: string[] = [];
   const client = populationClient(chains, deployments, new Set([deployments]),
     { silent: () => true, lost: (deploymentId) => deploymentId < deployments, asked });
-  const beats: ClosingPosition[] = [];
+  const beats: (readonly [ClosingPlace, number])[] = [];
   let [read, bytes] = [0, 0];
   const answer = await history.budgetedScan(population, action, { room: () => false, mayRoll: () => false, ahead: () => [action] }, {
     page: () => assert.fail("a snapshot reads no scan page"),
     snapshot: () => assert.fail("no page fits the budget"),
     closing: async (request) => {
       read += 1;
-      const answered = await closeCascade(client, request, undefined, beats);
+      const answered = await closeCascade(client, request, undefined, (place) => { beats.push([place, asked.length]); });
       bytes += canonicalBytes(request) + canonicalBytes(answered);
+      const [place, before] = beats[Math.floor(beats.length / 2)]!;
       asked.length = 0;
-      const [half, again] = [Math.floor(beats.length / 2), await closeCascade(client, request, beats[Math.floor(beats.length / 2)])];
-      assert.deepEqual(again, answered, "the attempt that goes on answers the same");
-      assert.equal(asked.length, chains + deployments - (half + 1) * scan.scanPageWorkflows, "and asks nobody again");
+      assert.deepEqual(await closeCascade(client, request, place), answered, "the attempt that goes on answers the same");
+      assert.ok(before > 1_000);
+      assert.equal(asked.length, chains + deployments - before, "and asks nobody again");
       return answered;
     },
   });
   assert.ok(answer?.kind === "closed");
   if (answer?.kind !== "closed") return;
   assert.deepEqual([read, answer.passed, answer.first?.starts.map((start) => start.deploymentId), answer.lost], [1, 0, [deployments], { count: deployments - 1, first: 1 }]);
-  assert.equal(beats.length, (chains + deployments) / scan.scanPageWorkflows - 1, "each page but the last is reported");
   assert.ok(bytes < chainCapacity.continuationBytes + scan.scanPageBytes, `${String(bytes)} B`);
 });
 
@@ -223,15 +168,15 @@ test("the read that closes a cascade passes over the Signals that reach nobody, 
   assert.deepEqual(await closeCascade(client, silent), { passed: 3, first: null, lost: null });
   const answer = await closeCascade(client, one);
   assert.deepEqual([answer.passed, answer.first?.chains.map((chain) => chain.instanceId)], [2, [identity(1)]]);
-  const beats: ClosingPosition[] = [];
+  let beats = 0;
   const environment = new MockActivityEnvironment(undefined, { client });
-  environment.on("heartbeat", (position: ClosingPosition) => {
-    beats.push(position);
+  environment.on("heartbeat", () => {
+    beats += 1;
     environment.cancel();
   });
-  await assert.rejects(environment.run(createPopulationActivities().firstReceiver, silent), CancelledFailure);
+  await assert.rejects(environment.run(createPopulationActivities(stopped).firstReceiver, silent), CancelledFailure);
   await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(beats.length, 1, "it asks for no Signal more");
+  assert.equal(beats, 1, "it asks for no Signal more");
 });
 
 // The next attempt asks the same Workflows from the page's beginning, so what a cut-off one still asks only delays it.
@@ -252,7 +197,7 @@ for (const [name, chains, deployments] of [["chains", 200, 0], ["deployments", 0
       try {
         const action = { lookup: { kind: "signal", address: signal }, deployments: Array.from({ length: deployments }, (_, index) => index + 1),
           address: signal, variables: [], emitter: null } as const;
-        const activities = createPopulationActivities();
+        const activities = createPopulationActivities(stopped);
         await assert.rejects(async () => kind === "scanSignal"
           ? environment.run(activities.scanPopulation, { population, action: { ...action, kind }, from: null })
           : environment.run(activities.scanSnapshot, { population, action: { ...action, kind, reach: 1_000 }, from: null, want: 1_001 }), CancelledFailure);
@@ -289,7 +234,7 @@ test("a capped Signal scan stops once its receivers pass the cap, recording at m
   const client = populationClient(chains, 0);
   const action = { kind: "scanSignal", lookup: { kind: "signal", address: signal }, deployments: [], address: signal,
     variables: [], emitter: null } as const;
-  const run = createPopulationActivities().scanPopulation;
+  const run = createPopulationActivities(stopped).scanPopulation;
   const read = (from: import("../src/population-scan.ts").ScanCursor | null): Promise<import("../src/population-scan.ts").ScanPage> =>
     new MockActivityEnvironment(undefined, { client }).run(run, { population, action, from });
   const capped = await scan.scanPages(read, populationCapacity.receivers, () => true);
@@ -311,7 +256,7 @@ test("a scan reads a page only while the Run's history leaves room for it, and a
   const client = populationClient(3_000, 0);
   const action = { kind: "scanSignal", lookup: { kind: "signal", address: signal }, deployments: [], address: signal,
     variables: [], emitter: null } as const;
-  const run = createPopulationActivities().scanPopulation;
+  const run = createPopulationActivities(stopped).scanPopulation;
   const budgeted = async (budget: number) => {
     const usage = { bytes: 0, events: 0 };
     const read = async (from: import("../src/population-scan.ts").ScanCursor | null): Promise<import("../src/population-scan.ts").ScanPage> => {
@@ -437,7 +382,7 @@ test("the history budget admits exactly what fits its bytes and its events", () 
 // receivers of its reach, in the kernel's order, however many chains its Signal matches.
 test("a snapshot page answers the chains of least identity up to the receivers it wants, and starts only past every chain", async () => {
   const chains = populationCapacity.registrations;
-  const run = createPopulationActivities().scanSnapshot;
+  const run = createPopulationActivities(stopped).scanSnapshot;
   const action = { kind: "scanSnapshot", lookup: { kind: "signal", address: signal }, deployments: [3, 2, 1], address: signal,
     variables: [], emitter: null, reach: 0 } as const;
   // Each page asks for the receivers the pages before it left, as the ingress does (`budgetedScan`).

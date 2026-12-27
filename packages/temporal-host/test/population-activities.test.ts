@@ -460,7 +460,7 @@ function oneChain(serve: (query: ServedQuery) => Promise<QueryAnswer>, read: (qu
   const client = { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow } as unknown as Client;
   const run = (name: keyof PopulationActivities, request: unknown) => {
     found = false;
-    return new MockActivityEnvironment(undefined, { client }).run(createPopulationActivities()[name] as (request: unknown) => Promise<unknown>, request);
+    return new MockActivityEnvironment(undefined, { client }).run(createPopulationActivities(() => 0)[name] as (request: unknown) => Promise<unknown>, request);
   };
   return { run, made: () => made };
 }

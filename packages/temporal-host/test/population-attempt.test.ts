@@ -1,0 +1,260 @@
+/**
+ * A scan's page over several attempts of its Activity ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)):
+ * one Worker that caches none of the Workflows answers one Query after another, and the page needs more time than an
+ * attempt has. The time here is the test's, so nothing waits.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { compareStrings } from "@bpmn-lean/kernel";
+import { ApplicationFailure } from "@temporalio/activity";
+import { ServiceError, type Client } from "@temporalio/client";
+import { MockActivityEnvironment } from "@temporalio/testing";
+
+import { queryClient } from "./fixtures/query-service.ts";
+import { chainId, population, populationClient, signal } from "./fixtures/scanned-population.ts";
+
+const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
+const { createPopulationActivities } = await load("population-activities") as typeof import("../src/population-activities.ts");
+const { snapshotPage } = await load("population-snapshot") as typeof import("../src/population-snapshot.ts");
+const { scanPageBytes, scanPageEnvelopeBytes, scanPageWorkflows } = await load("population-scan") as typeof import("../src/population-scan.ts");
+const registry = await load("population-registry") as typeof import("../src/population-registry.ts");
+const { canonicalJson } = await load("canonical-json") as typeof import("../src/canonical-json.ts");
+const { canonicalBytes } = await load("capacity") as typeof import("../src/capacity.ts");
+
+/** An ingress Activity's own minute, the native client's limit of a call (`OTHER_CALL_TIMEOUT`, Core of SDK 1.27.0), and how often it sends a heartbeat (`defaultHeartbeatThrottleInterval`). */
+const [attemptMs, callMs, heartbeatMs] = [60_000, 30_000, 30_000];
+
+type Name = "scanPopulation" | "scanSnapshot" | "firstReceiver";
+
+interface Slow {
+  readonly client: Client;
+  /** What the Query of the Workflow takes the Worker. */
+  readonly takes: (workflowId: string, query: string) => number;
+  /** The attempts whose Worker is lost after so many milliseconds, by their number from 1. */
+  readonly lost?: Readonly<Record<number, number>>;
+  /** The details the first attempt finds. */
+  readonly left?: unknown;
+  readonly most?: number;
+}
+
+const encoded = (details: unknown): unknown => details === undefined ? undefined : JSON.parse(JSON.stringify(details));
+
+/** The answer of the Activity `name` to `request` once an attempt has it, and what the attempts did. */
+async function answered(name: Name, request: unknown, { client, takes, lost = {}, left, most = 40 }: Slow) {
+  let now = 0;
+  const asked: string[] = [];
+  const ends: string[] = [];
+  let widest = 0;
+  // The details the server holds.
+  let held = left;
+  for (let attempt = 1; attempt <= most; attempt += 1) {
+    const begun = now;
+    const limit = begun + Math.min(attemptMs, lost[attempt] ?? Infinity);
+    let worker = Promise.resolve();
+    let [sent, last]: [number, unknown] = [-Infinity, held];
+    const slow = queryClient(async (workflowId, query, args) => {
+      const from = now;
+      const turn = worker.then(() => { now += takes(workflowId, query); });
+      worker = turn;
+      await turn;
+      if (now - from > callMs) throw new ServiceError("Failed to query Workflow", { cause: Object.assign(new Error("deadline"), { code: 4, details: "Timeout expired", metadata: {} }) });
+      asked.push(workflowId);
+      return client.workflow.getHandle(workflowId).query({ name: query } as never, ...args as []);
+    });
+    const environment = new MockActivityEnvironment({ attempt, startToCloseTimeoutMs: attemptMs, ...(held === undefined ? {} : { heartbeatDetails: held }) }, { client: slow });
+    environment.on("heartbeat", (details: unknown) => {
+      // Encoded only once the attempt ended: the SDK encodes a heartbeat after the one before it, while the Activity goes on.
+      last = details;
+      widest = Math.max(widest, canonicalBytes(details));
+      if (now <= limit && now - sent >= heartbeatMs) [sent, held] = [now, last];
+    });
+    const result = await environment.run(createPopulationActivities(() => now)[name] as (given: unknown) => Promise<unknown>, request).then(
+      (value) => ({ value }), (error: unknown) => ({ error }));
+    [held, last] = [encoded(held), encoded(last)];
+    if (now > limit) {
+      // The server ended the attempt, or its Worker is gone: nobody hears its answer, and the server knows what was sent.
+      ends.push(lost[attempt] === undefined ? "timed out" : "lost");
+      now = limit;
+      continue;
+    }
+    if ("value" in result) return { answer: JSON.parse(JSON.stringify(result.value)) as unknown, asked, ends, widest, attempts: attempt, took: now };
+    const { error } = result;
+    assert.ok(!(error instanceof ApplicationFailure) || error.nonRetryable !== true, String(error));
+    ends.push(error instanceof ApplicationFailure ? error.type ?? "" : String((error as Error).message));
+    // A failure carries the last details whatever was sent of them (Core of SDK 1.27.0, `fail_activity_task`).
+    held = last;
+  }
+  return assert.fail(`no answer in ${String(most)} attempts: ${[...new Set(ends)].join(", ")}`);
+}
+
+const [chains, deployments] = [200, 40];
+const starting = new Set([39]);
+const waiting = (index: number): boolean => index % 7 !== 0;
+const everyDeployment = Array.from({ length: deployments }, (_, index) => index + 1);
+const nobody = { lookup: { kind: "signal", address: { name: "nobody" } }, address: { name: "nobody" }, variables: [], emitter: null } as const;
+const sent = { ...nobody, lookup: { kind: "signal", address: signal }, address: signal } as const;
+const requests: readonly (readonly [Name, unknown])[] = [
+  ["scanPopulation", { population, action: { kind: "scanSignal", ...sent, deployments: everyDeployment }, from: null }],
+  ["scanSnapshot", { population, action: { kind: "scanSnapshot", ...sent, deployments: everyDeployment, reach: 99 }, from: null, want: 100 }],
+  ["firstReceiver", { population, deployments: everyDeployment.slice(0, 5), signals: [nobody, nobody, sent] }],
+];
+/** Compared as text: the deep-equality budget refuses values this large (ENGINEERING-POLICY.md). */
+const same = (answer: unknown, expected: unknown, message = "the same page"): void => {
+  const [found, wanted] = [canonicalJson(answer), canonicalJson(expected)];
+  assert.equal(found === wanted, true, `${message}: ${String(found.length)} characters instead of ${String(wanted.length)}`);
+};
+const world = () => populationClient(chains, deployments, starting, { silent: (index) => !waiting(index), lost: (deploymentId) => deploymentId === 3 });
+const quick = () => 0;
+
+for (const [name, request] of requests) {
+  const whole = answered(name, request, { client: world(), takes: quick });
+
+  test(`${name}: shards that take 908 ms each are asked over several attempts, none of them ended by its time, and answer as in one`, async () => {
+    const { answer, asked, ends, attempts, took } = await answered(name, request, { client: world(), takes: () => 908 });
+    const { answer: expected, asked: needed } = await whole;
+    same(answer, expected);
+    assert.ok(attempts > 1);
+    assert.deepEqual([...new Set(ends)], ["PageContinues"]);
+    // A shard is looked up again where the next attempt goes on in it.
+    assert.ok(asked.length <= needed.length + attempts, `${String(asked.length)} Queries of ${String(needed.length)} in ${String(attempts)} attempts`);
+    assert.ok(took < 2 * needed.length * 908, String(took));
+  });
+
+  test(`${name}: attempts whose Worker is lost give back the work of half a minute at most, and the answer stays the same`, async () => {
+    const { answer, ends } = await answered(name, request, { client: world(), takes: () => 908, lost: { 1: 20_000, 2: 29_000, 4: 10_000, 5: 25_000 } });
+    same(answer, (await whole).answer);
+    assert.ok(ends.filter((end) => end === "lost").length >= 3, ends.join());
+  });
+
+  test(`${name}: an attempt that finds a place it cannot read begins its page again`, async () => {
+    for (const left of [null, "place", 7, [], {}, { at: null }, { passed: 0 }, { runId: "run", page: "AAAA" },
+      { at: { shard: "x", after: null, deployment: 0 }, chains: [], starts: [], asked: 0 },
+      { at: { shard: 256, after: null, deployment: 0 }, chains: [null], starts: [7], asked: 3 },
+      { at: { kind: "starts", index: 0 }, answer: { kind: "signalScan", chains: [], starts: [] }, asked: null, merge: null },
+      { at: null, answer: { kind: "signalScan", chains: [{}], starts: [] }, asked: 0, merge: { shards: 0, least: [], open: [], cut: false } },
+      { at: null, answer: { kind: "signalScan", chains: [], starts: [] }, asked: 0, merge: { shards: 256, least: [{}], open: [], cut: false } },
+      { at: null, answer: { kind: "signalScan", chains: [], starts: [] }, asked: 0, merge: { shards: 256, least: [null], open: [], cut: false } },
+      { passed: 9, from: null, asked: {}, lost: null, page: null }]) {
+      const { answer } = await answered(name, request, { client: world(), takes: quick, left, most: 3 });
+      same(answer, (await whole).answer, JSON.stringify(left));
+    }
+  });
+}
+
+// More of them side by side would pass the time a call has.
+for (const [name, chainCount, deploymentCount] of [["chains", 200, 0], ["deployments", 0, 200]] as const) {
+  test(`${name} that take 1.5 s each, many from one lookup, are asked over several attempts too`, async () => {
+    const shards = registry.registryCapacity.shards;
+    Object.assign(registry.registryCapacity, { shards: 2 });
+    try {
+      const starts = Array.from({ length: deploymentCount }, (_, index) => index + 1);
+      const client = populationClient(chainCount, deploymentCount, new Set(starts));
+      for (const [activity, request] of requests.slice(0, 2)) {
+        const { action, ...rest } = request as { readonly action: object };
+        const { answer, ends } = await answered(activity, { ...rest, action: { ...action, deployments: starts, reach: 300 }, want: 301 },
+          { client, takes: (_workflowId, query) => query === "signalReceivers" || query === "startReceivers" ? 1_500 : 5 });
+        const { answer: found } = answer as { readonly answer: { readonly chains: readonly { readonly workflowId: string }[]; readonly starts: readonly { readonly deploymentId: number }[] } };
+        assert.deepEqual(found.chains.map(({ workflowId }) => workflowId).sort(), Array.from({ length: chainCount }, (_, index) => chainId(index)).sort());
+        assert.deepEqual(found.starts.map(({ deploymentId }) => deploymentId), starts);
+        assert.ok(ends.length > 4 && ends.every((end) => end === "PageContinues"), ends.join());
+      }
+    } finally {
+      Object.assign(registry.registryCapacity, { shards });
+    }
+  });
+}
+
+type Entry = readonly [workflowId: string, instanceId: string];
+type Place = import("../src/population-snapshot.ts").SnapshotPlace;
+type Cursor = import("../src/population-snapshot.ts").SnapshotCursor;
+
+/** A snapshot of `shards`, each a list of chains, read to its end by pages, each attempt taking `steps` steps, or all without a number. */
+async function inPages(shards: readonly (readonly Entry[])[], answers: (workflowId: string) => number, steps: number | null) {
+  const count = { lookups: 0, attempts: 0, widest: 0 };
+  const sorted = shards.map((chains) => [...chains].sort((left, right) => compareStrings(left[1], right[1]) || compareStrings(left[0], right[0])));
+  const read: import("../src/population-snapshot.ts").SnapshotReaders = {
+    shards: shards.length,
+    lookup: async (shard, after, limit) => {
+      count.lookups += 1;
+      const past = sorted[shard]!.filter(([workflowId, instanceId]) => {
+        if (after === null) return true;
+        const order = compareStrings(instanceId, after.instanceId);
+        return order > 0 || (order === 0 && (after.ties.kind === "none" || (after.ties.kind === "through" && compareStrings(workflowId, after.ties.workflowId) > 0)));
+      });
+      return { chains: past.slice(0, limit), more: past.length > limit };
+    },
+    chain: async (workflowId) => {
+      const width = answers(workflowId);
+      return width === 0 ? null : { workflowId, instanceId: "i", refusesVariables: false, receivers: { count: 1, wide: "x".repeat(width) } } as never;
+    },
+    deployment: async () => null,
+  };
+  const pages: (readonly [string, unknown])[] = [];
+  for (let from: Cursor | null = null, first = true; first || from !== null; first = false) {
+    let left: Place | null = null;
+    for (;;) {
+      count.attempts += 1;
+      const stopped = new Error("the attempt ends");
+      let taken = 0;
+      try {
+        const page: import("../src/population-snapshot.ts").SnapshotPage = await snapshotPage(read, [1, 2, 3], from, 9_999, { left, leave: (place) => {
+          count.widest = Math.max(count.widest, canonicalBytes(place));
+          left = place;
+          taken += 1;
+          if (taken === steps) throw stopped;
+        } });
+        pages.push([page.answer.chains.map((chain) => chain.workflowId).join(), [page.next, page.answer.lost]]);
+        from = page.next;
+        break;
+      } catch (error) {
+        if (error !== stopped) throw error;
+        left = JSON.parse(JSON.stringify(left)) as Place;
+      }
+    }
+    assert.ok(pages.length < 100 && count.attempts < 5_000, "the pages end");
+  }
+  return { pages, ...count };
+}
+
+const inShards = (count: number, shardOf: (index: number) => number, entry: (index: number) => Entry): Entry[][] => {
+  const shards = Array.from({ length: count }, (): Entry[] => []);
+  return shards.map((_, shard) => Array.from({ length: 700 }, (__, index) => index).filter((index) => shardOf(index) === shard).map(entry));
+};
+const scattered = (index: number): string => String((index * 7_919) % 700).padStart(4, "0");
+/** An identity and a Workflow ID at the kernel's and Temporal's bounds, whose every character JSON writes in six bytes. */
+const widest = (index: number, bytes: number): string => scattered(index).padEnd(bytes, "\u0001");
+
+for (const [name, shards, answers] of [
+  ["spread over the shards", inShards(40, (index) => index % 40, (index) => [`w${String(index)}`, scattered(index)]), () => 1],
+  ["all in one shard", inShards(40, () => 17, (index) => [`w${String(index)}`, scattered(index)]), (id: string) => id.endsWith("3") ? 1 : 0],
+  ["of equal identities in several shards", inShards(40, (index) => index % 3, (index) => [`w${String(index)}`, String(index % 5)]), () => 1],
+  ["whose identities are as wide as any", inShards(40, (index) => index % 40, (index) => [widest(index, 1_000), widest(index, 1_024)]), () => 1],
+  ["whose answers fill the page", inShards(40, (index) => index % 40, (index) => [`w${String(index)}`, scattered(index)]), () => 9_000],
+  ["whose identities and answers are as wide as any", inShards(40, (index) => index % 40, (index) => [widest(index, 1_000), widest(index, 1_024)]), () => 30_000],
+] as const) {
+  test(`chains ${name}: a snapshot's pages hold the same and end at the same places, however often the attempts end`, async () => {
+    const whole = await inPages(shards, answers, null);
+    const order = shards.flatMap((chains, shard) => chains.map(([workflowId, instanceId]) => ({ workflowId, instanceId, shard })))
+      .sort((left, right) => compareStrings(left.instanceId, right.instanceId) || left.shard - right.shard || compareStrings(left.workflowId, right.workflowId))
+      .filter(({ workflowId }) => answers(workflowId) > 0).map(({ workflowId }) => workflowId).join();
+    assert.equal(whole.pages.map(([held]) => held).filter((held) => held !== "").join() === order, true, "in the kernel's order");
+    for (const steps of [1, 2, 7]) {
+      const cut = await inPages(shards, answers, steps);
+      assert.equal(JSON.stringify(cut.pages) === JSON.stringify(whole.pages), true, `every ${String(steps)} steps`);
+      assert.ok(cut.attempts > cut.pages.length);
+      // Temporal takes 2 MB in one payload.
+      assert.ok(cut.widest <= scanPageBytes + scanPageEnvelopeBytes + 524_288 + 32_768 && cut.widest < 0.9 * 2_000_000, `${String(cut.widest)} B`);
+    }
+  });
+}
+
+test("a snapshot's page asks each shard once and few of them for more, wherever its chains stand", async () => {
+  const spread = await inPages(Array.from({ length: 256 }, (_, shard) => Array.from({ length: 32 }, (__, index): Entry =>
+    [`w${String(shard)}-${String(index)}`, String((shard * 7_919 + index * 104_729) % 100_003).padStart(6, "0")])), () => 1, null);
+  // The deployments end the last page of the 8,192 chains, or have one of their own.
+  assert.ok(spread.pages.length <= 8_192 / scanPageWorkflows + 1);
+  assert.ok(spread.lookups <= 1.15 * 256 * spread.pages.length, `${String(spread.lookups)} lookups in ${String(spread.pages.length)} pages`);
+  const together = await inPages(inShards(256, () => 200, (index) => [`w${String(index)}`, scattered(index)]), () => 1, null);
+  assert.ok(together.lookups <= (256 + 17) * together.pages.length, `${String(together.lookups)} lookups in ${String(together.pages.length)} pages`);
+});

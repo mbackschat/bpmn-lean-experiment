@@ -17,6 +17,7 @@ const load = async (name: string): Promise<unknown> => await import(new URL(`../
 const { canonicalBytes, chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
 const history = await load("population-history") as typeof import("../src/population-history.ts");
 const { closed, closingBytes, closingParts, firstReceiver } = await load("population-closing") as typeof import("../src/population-closing.ts");
+const { unhurried } = await load("population-attempt") as typeof import("../src/population-attempt.ts");
 const { snapshotPage } = await load("population-snapshot") as typeof import("../src/population-snapshot.ts");
 const { packReceivers, scanPageBytes, scanPageEnvelopeBytes, scanPageWorkflows } = await load("population-scan") as typeof import("../src/population-scan.ts");
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
@@ -97,7 +98,7 @@ async function run({ population: name, receivers, throws, wide = 0, used, waits 
     closing: async (request: import("../src/population-closing.ts").ClosingRequest) => {
       assert.ok(!fence.fits(state), "the ingress cannot carry the cascade");
       closings += 1;
-      const answered = await firstReceiver(request, (action, from) => page(action, from, 1), null, () => undefined);
+      const answered = await firstReceiver(request, (action, from) => page(action, from, 1), unhurried());
       record(request, answered);
       return answered;
     },
@@ -238,6 +239,6 @@ test("the lost deployments of a cascade's closing read are those of the Signal t
     if (from !== null) signals += 1;
     return { next: from === null ? { kind: "starts", index: 1 } : null,
       answer: { kind: "signalScan", chains: [], starts: [], ...(count === 0 ? {} : { lost: { count, first: from === null ? 1 : 9 } }) } };
-  }, null, () => undefined);
+  }, unhurried());
   assert.deepEqual(answer, { passed: 3, first: null, lost: { count: 5, first: 1 } });
 });

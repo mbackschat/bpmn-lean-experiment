@@ -248,7 +248,7 @@ test("past the history budget the snapshot's fallback holds the receiver the who
     const answer = await history.budgetedScan("P", action, { room: () => false, mayRoll: () => false, ahead: () => [action] }, {
       page: async () => { throw new Error("a snapshot reads no scan page"); },
       snapshot: async () => { throw new Error("no page fits the budget"); },
-      closing: async (request) => closing.firstReceiver(request, (asks, from) => snapshot.snapshotPage(read, asks.deployments, from, 1), null, () => undefined),
+      closing: async (request) => closing.firstReceiver(request, (asks, from) => snapshot.snapshotPage(read, asks.deployments, from, 1), { left: null, leave: () => undefined }),
     });
     assert.ok(answer?.kind === "closed" && answer.first !== null);
     const held = scan.unpackScanAnswer(answer.first);

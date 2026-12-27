@@ -20,12 +20,11 @@ import { expandStrings, internStrings } from "./wire-codec.js";
 export const scanPageBytes = 1_048_576;
 
 /**
- * The Workflows one page asks at most, chains and deployments together, whether they answer an entry or nothing: a page
- * is one attempt of an Activity, whose time ends after a minute and whose next attempt begins the page again, so a page
- * that needs longer never ends and holds every command behind it. A Worker that no longer caches an instance took 43 ms
- * to answer for it (measured 2026-12-27, instances of ten inputs), so 256 of them take 11 s and, beside the 256 registry
- * shards a page may look up, were those as slow, 22 s; the rest is for longer histories and slower Workers. A smaller
- * count would only add pages, each recorded in the ingress's history (`population-history.ts`).
+ * The Workflows one page asks at most, chains and deployments together, whether they answer an entry or nothing, so that
+ * a page's work is bounded where nothing answers. A Worker that no longer caches an instance took 43 ms to answer for it
+ * (measured 2026-12-27, instances of ten inputs), so 256 of them take 11 s; a page that takes longer than an attempt goes
+ * on in the next (`population-attempt.ts`). A smaller count would only add pages, each recorded in the ingress's history
+ * (`population-history.ts`).
  */
 export const scanPageWorkflows = 256;
 
@@ -109,11 +108,31 @@ export interface ScanPage {
   readonly next: ScanCursor | null;
 }
 
+/** The answers a page gathered so far, an attempt's place among them. */
+export interface Gathered {
+  /** The Workflows asked for them. */
+  readonly asked: number;
+  readonly chains: readonly unknown[];
+  readonly starts: readonly unknown[];
+}
+
 /** What one page holds and asked so far; it may end without an entry, once it asked `scanPageWorkflows` that answer none. */
 export class PageFill {
   private entries = 0;
   private bytes = 0;
-  private asked = 0;
+  asked = 0;
+
+  /** The fill of a page that goes on from what an earlier attempt gathered. */
+  constructor(gathered: Gathered | null = null) {
+    if (gathered === null) return;
+    for (const entry of [...gathered.chains, ...gathered.starts]) this.take(entry);
+    this.asked = gathered.asked;
+  }
+
+  /** The Workflows the page may still ask. */
+  get left(): number {
+    return scanPageWorkflows - this.asked;
+  }
 
   /** Whether the page asks no further Workflow. */
   get spent(): boolean {
@@ -122,7 +141,7 @@ export class PageFill {
 
   /** The first of `workflows` that the page may still ask, counted as asked. */
   ask<W>(workflows: readonly W[]): readonly W[] {
-    const taken = workflows.slice(0, scanPageWorkflows - this.asked);
+    const taken = workflows.slice(0, this.left);
     this.asked += taken.length;
     return taken;
   }
