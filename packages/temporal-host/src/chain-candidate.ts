@@ -197,8 +197,8 @@ export function successorCarry<P, S, I>(frame: ChainFrame<P, S, I>, stateBytes: 
  * The committed `state` of input `commandId` of `origin`, whose host view is `view`, judged against every chain bound by
  * what the chain, which holds `held`, would then carry beside the state. The input ledger is left out: it counts at a
  * constant width, so no input is refused for what the chain remembers (`input-ledger.ts`), and so does the halt that may
- * follow (`haltReserveBytes`). The frame of the holds
- * counts at its widest (`holdReserveBytes`). Activities and Timers count only under durable scheduling, the only one that starts them.
+ * follow (`haltReserveBytes`). Each work the host does for the state counts as held, since a hold comes unjudged as well
+ * (`holdReserveBytes`). Activities and Timers count only under durable scheduling, the only one that starts them.
  * The caller passes the view it took when the step committed (`applyInput`): a view renders the whole input's journal, and
  * taking it again here was a long closure's second largest host cost (`automatic-loop-tail-at-closure-bound`, 2026-11-29).
  */
@@ -213,14 +213,16 @@ export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: Publica
     // Every effect counts as the Activity it needs, one whose run is due later included.
     ? planHost(view, { timers: new Set(), effects: new Set() }, (wait) => frame.port.scriptOf(frame.program, wait), true, Infinity)
     : null;
+  const activityRequestBytes = plan === null ? [] : [...plan.startEffects, ...plan.evaluateScripts].map(canonicalBytes);
+  const timers = plan?.armTimers.length ?? 0;
   const refused = chainRefusal({
     stateBytes,
     batchBytes: lastBatchBytes(log, next),
-    activityRequestBytes: plan === null ? [] : [...plan.startEffects, ...plan.evaluateScripts].map(canonicalBytes),
+    activityRequestBytes,
     unservableHandlers: (plan?.startEffects ?? []).filter((request) => handlerKeyRefusal(request) !== null).length,
-    timers: plan?.armTimers.length ?? 0,
+    timers,
     continuationBytes: continuationBytes(frame, stateBytes, next.cursor, judgedPart({ ...carry, registeredAddresses }),
-      holdReserveBytes(0)) +
+      holdReserveBytes(activityRequestBytes.length + timers)) +
       inputLedgerReserveBytes + haltReserveBytes,
   });
   return refused === null ? { committed: true, state, view, log: next, carry } : capacityRefusal(refused);

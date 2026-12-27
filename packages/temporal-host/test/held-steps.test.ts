@@ -14,6 +14,8 @@ const load = (module: string): Promise<unknown> => import(new URL(`../dist/${mod
 const held = await load("held-steps") as typeof import("../src/held-steps.ts");
 const { HoldReason, HoldReceived } = await load("host-contract") as typeof import("../src/host-contract.ts");
 const { hostWork, mayRoll } = await load("host-machine") as typeof import("../src/host-machine.ts");
+const { InputOrigin, judgeCommitted, noCarry } = await load("chain-candidate") as typeof import("../src/chain-candidate.ts");
+const { initialCursor, openLog } = await load("publication") as typeof import("../src/publication.ts");
 const { canonicalBytes, chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
 
 const cause = { reason: HoldReason.AnswerUnreadable, received: HoldReceived.Answer };
@@ -55,6 +57,30 @@ test("the widest hold takes 68 bytes and the frame around all of them 64 of the 
       assert.ok(name + held.holdReserveBytes(works) >= member(Array.from({ length: works }, () => [...row.slice(0, 3), reason, received] as unknown as typeof row)));
     }
   }
+});
+
+test("an admission keeps 68 bytes for each step the host itself ends, none for another wait, and none where the caller does the work", () => {
+  type Frame = Parameters<typeof judgeCommitted<null, null, null>>[0];
+  /** The largest program beside which a state whose view is `view` is admitted. */
+  const room = (view: HostView, scheduling: string): number => {
+    const admits = (programBytes: number): boolean => judgeCommitted({ port: { encodeState: () => null, scriptOf: () => null },
+      populationPort: {}, program: null, programBytes, config: { scheduling, effectStartToCloseMs: 1, historyEventBudget: null }, population: null } as unknown as Frame,
+    openLog(initialCursor), noCarry, { kind: InputOrigin.Chain }, "c", null, view).committed;
+    let [low, high] = [0, chainCapacity.continuationBytes as number];
+    while (high - low > 1) {
+      const middle = Math.floor((low + high) / 2);
+      if (admits(middle)) low = middle;
+      else high = middle;
+    }
+    return low;
+  };
+  const quiet = { status: "running", journal: [] } as const;
+  const [effect, timer] = effectUnderDeadline.openWaits;
+  const caller = incidentOpen.openWaits[0]!;
+  const views: readonly HostView[] = [[], [caller], [effect!], [effect!, timer!, caller]].map((openWaits) => ({ ...quiet, openWaits }));
+  const kept = (scheduling: string) => views.map((view) => room(views[0]!, scheduling) - room(view, scheduling));
+  assert.deepEqual(kept("durable"), [0, 0, 68, 136]);
+  assert.deepEqual(kept("external"), [0, 0, 0, 0]);
 });
 
 test("an instance that was given every number halts instead of using one twice", () => {
