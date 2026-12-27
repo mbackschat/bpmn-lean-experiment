@@ -3,6 +3,7 @@ export {
   DefinitionDeploymentStatus,
   DefinitionDeploymentIntegrityError,
   DefinitionEngineRegistrationError,
+  DefinitionRegistrationNotTakenError,
   DefinitionStartIntegrityError,
   DefinitionVersionStartStatus,
 } from "./contracts.js";

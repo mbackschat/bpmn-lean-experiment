@@ -322,6 +322,20 @@ test("a population running under another chain configuration refuses a registrat
     EnginePopulationResolutionKind.Committed, "the refused requests left the population unchanged");
 });
 
+// The registration is no refusal of the program, so a caller that records refusals must be able to tell the two apart.
+test("a registration the population could not take at that moment is typed as not taken and registers when repeated", async () => {
+  const host = await waitingOrders();
+  const code = "host.population.queueFull";
+  const full = { ...host, population: { ...host.population, registerDeployment: () => Promise.reject(new NotTakenError(code)) } };
+  const bytes = await scenarioBytes(intake.path);
+  const registration = {
+    bytes, sourceId: intake.sourceId, expectedSha256: await sha256(bytes), profile: intake.profile,
+    expectedProcessId: intake.processId, version: 1, limits,
+  };
+  assert.deepEqual(await registerEngineDeployment({ ...registration, host: full }), { status: EngineDeploymentStatus.NotTaken, code });
+  assert.equal((await registerEngineDeployment({ ...registration, host })).status, EngineDeploymentStatus.Registered);
+});
+
 // The population takes the publication once its queue drained, so the caller is told so and nothing is recorded.
 test("a publication the population could not take at that moment is refused with its code and takes effect when repeated", async () => {
   const host = await waitingOrders();

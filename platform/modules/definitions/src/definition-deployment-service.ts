@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { DefinitionCompilationStatus } from "@bpmn-lean/platform-engine-gateway";
 import type {
   DefinitionCompiler,
@@ -14,6 +16,7 @@ import {
   DefinitionArtifactIntegrityError,
   DefinitionDeploymentStatus,
   DefinitionEngineRegistrationError,
+  DefinitionRegistrationNotTakenError,
   DefinitionDeploymentIntegrityError,
 } from "./contracts.js";
 import type {
@@ -41,6 +44,12 @@ import { registerRetainedDefinitionVersion } from "./definition-engine-registrat
 // guard-exception(7): PLAN P1: the platform selects the human-work catalog by profile identity until the catalog property lands
 const structuredHumanWorkProfile = "bpmn-2.0.2";
 
+/**
+ * How long reconciliation waits before each further round over the versions the engine had no room for, so that a full
+ * population queue can drain meanwhile; 7.75 s in all, since the local server's start waits for it.
+ */
+const registrationRetryDelaysMs = [250, 500, 1_000, 2_000, 4_000] as const;
+
 type HumanTaskCatalogProjector = Readonly<{
   project(
     sourceXml: string,
@@ -55,24 +64,28 @@ type HumanTaskCatalogProjector = Readonly<{
  * The engine orders a process's deployments by registration, not by the version a deployment's identity names: a later
  * registration supersedes the earlier ones and numbers the key's next version (`Kernel.Population.deploy`). So the
  * versions of one process register in version order: a deploy first registers every earlier pending version, and a
- * transport failure stops the process's registrations, leaving that version and every later one pending.
+ * transport failure or an engine with no room for the registration stops the process's registrations, leaving that
+ * version and every later one pending.
  */
 export class DefinitionDeploymentService {
   readonly #compiler: DefinitionCompiler & DefinitionVersionRegistrar;
   readonly #artifacts: ExactArtifactStore;
   readonly #repository: DefinitionRepository & DefinitionEngineRegistrationRepository;
   readonly #catalogProjector: HumanTaskCatalogProjector | null;
+  readonly #wait: (delayMs: number) => Promise<void>;
 
   constructor(
     compiler: DefinitionCompiler & DefinitionVersionRegistrar,
     artifacts: ExactArtifactStore,
     repository: DefinitionRepository & DefinitionEngineRegistrationRepository,
     catalogProjector: HumanTaskCatalogProjector | null = null,
+    wait: (delayMs: number) => Promise<void> = async (delayMs) => { await sleep(delayMs); },
   ) {
     this.#compiler = compiler;
     this.#artifacts = artifacts;
     this.#repository = repository;
     this.#catalogProjector = catalogProjector;
+    this.#wait = wait;
   }
 
   async deploy(
@@ -164,12 +177,32 @@ export class DefinitionDeploymentService {
 
   /**
    * Registers every pending version with the engine, each process's in version order, as recovery does before any
-   * start, Schedule or publication of a version is reconciled.
+   * start, Schedule or publication of a version is reconciled. A version the engine has no room for holds up only its
+   * own process: it is asked for again after each of `registrationRetryDelaysMs`, and one still not taken stays pending
+   * without failing the caller. A transport failure ends the reconciliation.
    */
   async reconcileAll(): Promise<void> {
-    for (const pending of await this.#repository.listPendingEngineRegistrations()) {
-      await this.#register(pending);
+    let complete = await this.#registerPending();
+    for (const delayMs of registrationRetryDelaysMs) {
+      if (complete) return;
+      await this.#wait(delayMs);
+      complete = await this.#registerPending();
     }
+  }
+
+  /** One round over the pending versions; whether the engine had room for each. */
+  async #registerPending(): Promise<boolean> {
+    const notTaken = new Set<string>();
+    for (const pending of await this.#repository.listPendingEngineRegistrations()) {
+      if (notTaken.has(pending.processId)) continue;
+      try {
+        await this.#register(pending);
+      } catch (error: unknown) {
+        if (!(error instanceof DefinitionRegistrationNotTakenError)) throw error;
+        notTaken.add(pending.processId);
+      }
+    }
+    return notTaken.size === 0;
   }
 
   async listLatestDefinitions(): Promise<ReadonlyArray<DefinitionMetadata>> {

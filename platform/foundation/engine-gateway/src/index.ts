@@ -133,13 +133,17 @@ export type DefinitionVersionRegistrationRequest = Omit<DefinitionVersionStartRe
 
 export const DefinitionRegistrationStatus = EngineDeploymentStatus;
 
-/** `registered`, or the engine's refusal: the population's code, or an integrity failure of the stored version. */
+/**
+ * `registered`, the engine's refusal (the population's code, or an integrity failure of the stored version), or `notTaken`:
+ * the population had no room for the registration at that moment, which decides nothing about the version.
+ */
 export type DefinitionVersionRegistrationResult =
   | Readonly<{ status: EngineDeploymentStatus.Registered }>
   | Readonly<{
       status: EngineDeploymentStatus.Refused | EngineDeploymentStatus.IntegrityFailure;
       failure: Readonly<{ code: string; evidence: string }>;
-    }>;
+    }>
+  | Readonly<{ status: EngineDeploymentStatus.NotTaken; code: string }>;
 
 /**
  * Registers a deployed definition version with the engine, which every start of the version and every publication to

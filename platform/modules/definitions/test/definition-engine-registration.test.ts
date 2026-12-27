@@ -29,7 +29,7 @@ import type { ExactArtifactStore } from "@bpmn-lean/platform-definitions";
 const encoder = new TextEncoder();
 
 /** What the scripted engine does with the next registration of `processId/version`. */
-type Answer = "register" | "refuse" | "unavailable";
+type Answer = "register" | "refuse" | "busy" | "unavailable";
 
 /** A compiler that admits every source as the process its text names before `:`, and a scripted engine registrar. */
 class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
@@ -68,6 +68,8 @@ class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
         return { status: DefinitionRegistrationStatus.Registered };
       case "refuse":
         return { status: DefinitionRegistrationStatus.Refused, failure: { code: "deployment.messageStartName", evidence: "refused" } };
+      case "busy":
+        return { status: DefinitionRegistrationStatus.NotTaken, code: "host.population.queueFull" };
       case "unavailable":
         throw new Error("engine unavailable");
     }
@@ -87,12 +89,17 @@ class MemoryArtifacts implements ExactArtifactStore {
   }
 }
 
-async function withService(run: (service: DefinitionDeploymentService, engine: ScriptedEngine) => Promise<void>): Promise<void> {
+/** Runs `run` over a service whose reconciliation waits no time; `waits` holds the waits it asked for, in milliseconds. */
+async function withService(
+  run: (service: DefinitionDeploymentService, engine: ScriptedEngine, waits: number[]) => Promise<void>,
+): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-registration-"));
   const repository = new SqliteDefinitionRepository(join(root, "definitions.sqlite"));
   const engine = new ScriptedEngine();
+  const waits: number[] = [];
+  const wait = async (delayMs: number): Promise<void> => { waits.push(delayMs); };
   try {
-    await run(new DefinitionDeploymentService(engine, new MemoryArtifacts(), repository), engine);
+    await run(new DefinitionDeploymentService(engine, new MemoryArtifacts(), repository, null, wait), engine, waits);
   } finally {
     repository.close();
     await rm(root, { recursive: true, force: true });
@@ -173,5 +180,34 @@ test("recovery stops at a version the engine cannot reach, so no later version r
     assert.deepEqual(engine.requests, ["P/1"]);
     await service.reconcileAll();
     assert.deepEqual(engine.requests, ["P/1", "P/1", "P/2"]);
+  });
+});
+
+test("recovery asks again, after a wait, for a version the engine had no room for, and holds up no other process", async () => {
+  await withService(async (service, engine, waits) => {
+    engine.answer("P/1", "unavailable", "unavailable", "busy", "busy");
+    await assert.rejects(deploy(service, "P", "1"), /engine unavailable/u);
+    await assert.rejects(deploy(service, "P", "2"), /engine unavailable/u);
+    engine.answer("Q/1", "unavailable");
+    await assert.rejects(deploy(service, "Q", "1"), /engine unavailable/u);
+    engine.requests.length = 0;
+    await service.reconcileAll();
+    assert.deepEqual(engine.requests, ["P/1", "Q/1", "P/1", "P/1", "P/2"], "no later version of P registers before P/1");
+    assert.equal(waits.length, 2);
+  });
+});
+
+test("recovery ends with the versions pending when the engine stays full, and the next one registers them", async () => {
+  await withService(async (service, engine, waits) => {
+    engine.answer("P/1", ...Array.from({ length: 7 }, () => "busy" as const));
+    await assert.rejects(deploy(service, "P", "1"), /host\.population\.queueFull/u);
+    engine.requests.length = 0;
+    await service.reconcileAll();
+    assert.deepEqual(engine.requests, Array.from({ length: 6 }, () => "P/1"));
+    assert.ok(waits.reduce((sum, delayMs) => sum + delayMs, 0) <= 10_000, "a server's start waits a bounded time");
+    assert.deepEqual(await listedVersions(service, "P"), [1]);
+    engine.requests.length = 0;
+    await service.reconcileAll();
+    assert.deepEqual(engine.requests, ["P/1"]);
   });
 });
