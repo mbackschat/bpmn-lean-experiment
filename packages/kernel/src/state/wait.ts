@@ -514,7 +514,8 @@ export function openKindView(kind: OpenKind): WaitView {
       return { ...emptyView, input: InputTag.EffectResult, published: ["effect", 3], effect: kind.detail };
     case OpenKindTag.Incident:
       return { ...emptyView, input: InputTag.Command, published: ["incident", 4], incident: kind.detail };
-    // No `deadlineMs`: a job is due on arrival. A job whose incident is open publishes as an incident, closed by an
+    // No `deadlineMs`, which publishes as a Timer's: the host reads a job's due time apart (`JobDetail.dueMs`), its
+    // arrival's or a later one a retry cycle set. A job whose incident is open publishes as an incident, closed by an
     // incident command, at an incident's place (R4), and no firing, as CIB acquires no job without retries (R3).
     case OpenKindTag.Job:
       return jobIncidentOpen(kind.detail)
