@@ -14,7 +14,9 @@
  * drives no timers or Activities; a test that needs them uses the hosted witnesses. It has no Runs and answers every call
  * before the next, so it never refuses one for the Updates or the Event History of a Run (`host.capacity.updates`,
  * `host.capacity.updatesInFlight`, `host.capacity.history`), and `arrive` does not refuse a stimulus over 64 KiB, which
- * the Workflow does where its caller submits arrivals (`Scheduling.External`).
+ * the Workflow does where its caller submits arrivals (`Scheduling.External`). A continuation drops the answers of refused
+ * deliveries it has no room for; this host never continues, so once a chain answered more than the ledger's 1,024
+ * deliveries, most of them refusals, it can hold fewer committed ones than the Workflow and take a larger input.
  */
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
