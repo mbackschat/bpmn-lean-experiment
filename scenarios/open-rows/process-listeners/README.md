@@ -49,8 +49,8 @@ Every listener is a JavaScript `camunda:script` that copies or appends what it r
 | [called-end-listener-raises](called-end-listener-raises.scenario.json) | called-end-listener-raises | `Hold` completes in the called instance: whether `Handled` waits, `After` waits, or the completion fails and `Hold` still waits. |
 | [process-end-after-uncaught-raise](process-end-after-uncaught-raise.scenario.json) | process-end-after-raise-uncaught | `runs` is empty and `raise` true; `Work` is completed: the letters in `runs` and the instance's status. |
 | [process-end-without-raise](process-end-without-raise.scenario.json) | process-end-after-raise-uncaught | The same with `raise` false, the comparison for the one above. |
-| [process-end-after-caught-raise](process-end-after-caught-raise.scenario.json) | process-end-after-raise-caught | `raise` is true; `Work` is completed: the letters in `runs` when the boundary path ends the instance in the raising command. |
+| [process-end-after-caught-raise](process-end-after-caught-raise.scenario.json) | process-end-after-raise-caught | `raise` is true; `Work` is completed: the letters in `runs` and the instance's status, with a boundary path that holds no wait. |
 | [process-end-beside-boundary-without-raise](process-end-beside-boundary-without-raise.scenario.json) | process-end-after-raise-caught | The same with `raise` false, the comparison for the one above. |
-| [process-end-after-caught-raise-and-wait](process-end-after-caught-raise-and-wait.scenario.json) | process-end-after-raise-caught-wait | `raise` is true; `Work`, then `Handled` are completed: the letters in `runs` when the instance ends in a later command. |
+| [process-end-after-caught-raise-and-wait](process-end-after-caught-raise-and-wait.scenario.json) | process-end-after-raise-caught-wait | `raise` is true; `Work`, then `Handled` are completed: the letters in `runs` and the instance's status, with a handler that waits. |
 
 The schedules carry no expected waits or variables; the retained CIB evidence is the answer. No schedule here carries a kernel answer: the kernel and the source reader refuse listeners.
