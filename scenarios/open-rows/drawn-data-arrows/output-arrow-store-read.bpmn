@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_OutputArrowStoreRead"
+  targetNamespace="urn:bpmn-lean:scenarios:drawn-data-arrows">
+  <bpmn:dataStore id="DataStore_Result" name="result" />
+  <bpmn:process id="Process_OutputStoreRead" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:userTask id="Review" name="Review">
+      <bpmn:dataOutputAssociation id="DataOutputAssociation_1">
+        <bpmn:targetRef>Reference_Result</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:userTask>
+    <bpmn:userTask id="Conclude" name="Conclude">
+      <bpmn:ioSpecification id="IoSpecification_1">
+        <bpmn:dataInput id="DataInput_1" name="result" />
+        <bpmn:inputSet id="InputSet_1">
+          <bpmn:dataInputRefs>DataInput_1</bpmn:dataInputRefs>
+        </bpmn:inputSet>
+        <bpmn:outputSet id="OutputSet_1" />
+      </bpmn:ioSpecification>
+      <bpmn:dataInputAssociation id="DataInputAssociation_1">
+        <bpmn:sourceRef>Reference_Result</bpmn:sourceRef>
+        <bpmn:targetRef>DataInput_1</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:userTask>
+    <bpmn:endEvent id="End" />
+    <bpmn:dataStoreReference id="Reference_Result" name="result" dataStoreRef="DataStore_Result" />
+    <bpmn:sequenceFlow id="Flow_Start_Review" sourceRef="Start" targetRef="Review" />
+    <bpmn:sequenceFlow id="Flow_Review_Conclude" sourceRef="Review" targetRef="Conclude" />
+    <bpmn:sequenceFlow id="Flow_Conclude_End" sourceRef="Conclude" targetRef="End" />
+  </bpmn:process>
+</bpmn:definitions>

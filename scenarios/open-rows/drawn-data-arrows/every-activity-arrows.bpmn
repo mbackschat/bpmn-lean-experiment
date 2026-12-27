@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_EveryActivityArrows"
+  targetNamespace="urn:bpmn-lean:scenarios:drawn-data-arrows">
+  <bpmn:message id="Message_Arrived" name="arrived" />
+  <bpmn:process id="Process_EveryActivity" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:task id="Plain" name="Plain Task">
+      <bpmn:property id="Property_Plain" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DataInputAssociation_Plain">
+        <bpmn:sourceRef>DataObjectReference_Request</bpmn:sourceRef>
+        <bpmn:targetRef>Property_Plain</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+      <bpmn:dataOutputAssociation id="DataOutputAssociation_Plain">
+        <bpmn:targetRef>DataObjectReference_Result</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:task>
+    <bpmn:manualTask id="Manual" name="Manual Task">
+      <bpmn:property id="Property_Manual" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DataInputAssociation_Manual">
+        <bpmn:sourceRef>DataObjectReference_Request</bpmn:sourceRef>
+        <bpmn:targetRef>Property_Manual</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+      <bpmn:dataOutputAssociation id="DataOutputAssociation_Manual">
+        <bpmn:targetRef>DataObjectReference_Result</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:manualTask>
+    <bpmn:serviceTask id="Service" name="Service Task" camunda:type="external" camunda:topic="service">
+      <bpmn:property id="Property_Service" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DataInputAssociation_Service">
+        <bpmn:sourceRef>DataObjectReference_Request</bpmn:sourceRef>
+        <bpmn:targetRef>Property_Service</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+      <bpmn:dataOutputAssociation id="DataOutputAssociation_Service">
+        <bpmn:targetRef>DataObjectReference_Result</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:serviceTask>
+    <bpmn:businessRuleTask id="Rule" name="Business Rule Task" camunda:type="external" camunda:topic="rule">
+      <bpmn:property id="Property_Rule" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DataInputAssociation_Rule">
+        <bpmn:sourceRef>DataObjectReference_Request</bpmn:sourceRef>
+        <bpmn:targetRef>Property_Rule</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+      <bpmn:dataOutputAssociation id="DataOutputAssociation_Rule">
+        <bpmn:targetRef>DataObjectReference_Result</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:businessRuleTask>
+    <bpmn:receiveTask id="Receive" name="Receive Task" messageRef="Message_Arrived">
+      <bpmn:property id="Property_Receive" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DataInputAssociation_Receive">
+        <bpmn:sourceRef>DataObjectReference_Request</bpmn:sourceRef>
+        <bpmn:targetRef>Property_Receive</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:receiveTask>
+    <bpmn:userTask id="Conclude" name="Conclude" />
+    <bpmn:endEvent id="End" />
+    <bpmn:dataObject id="DataObject_Request" name="request" />
+    <bpmn:dataObjectReference id="DataObjectReference_Request" name="request" dataObjectRef="DataObject_Request" />
+    <bpmn:dataObject id="DataObject_Result" name="result" />
+    <bpmn:dataObjectReference id="DataObjectReference_Result" name="result" dataObjectRef="DataObject_Result" />
+    <bpmn:sequenceFlow id="Flow_Start_Plain" sourceRef="Start" targetRef="Plain" />
+    <bpmn:sequenceFlow id="Flow_Plain_Manual" sourceRef="Plain" targetRef="Manual" />
+    <bpmn:sequenceFlow id="Flow_Manual_Service" sourceRef="Manual" targetRef="Service" />
+    <bpmn:sequenceFlow id="Flow_Service_Rule" sourceRef="Service" targetRef="Rule" />
+    <bpmn:sequenceFlow id="Flow_Rule_Receive" sourceRef="Rule" targetRef="Receive" />
+    <bpmn:sequenceFlow id="Flow_Receive_Conclude" sourceRef="Receive" targetRef="Conclude" />
+    <bpmn:sequenceFlow id="Flow_Conclude_End" sourceRef="Conclude" targetRef="End" />
+  </bpmn:process>
+</bpmn:definitions>
