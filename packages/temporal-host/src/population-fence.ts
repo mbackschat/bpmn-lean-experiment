@@ -8,7 +8,7 @@
  * identity: it may fit at the scan, not fit for some receivers and fit again (`Stretches`).
  *
  * The invariant: the Run has left what every receiver may use that must still be reached before the carry fits, or fits
- * again (`needed`), and a fresh Run holds as much for each such stretch further on. The scan establishes it or the
+ * again (`lacks`), and a fresh Run holds as much for each such stretch further on. The scan establishes it or the
  * command is refused before its first receiver. Then three things change either side of it. A receiver that commits and
  * throws nothing uses at most its own share and lowers the need by one, since `fanOutWalk` counted what it frees; one
  * that fails may free less, so the need may stay. A receiver that leads into a stretch begins its need: where this Run
@@ -16,8 +16,9 @@
  * lengthen the carry, so the need: a command, an emit, a deployment, and not a registration, whose shard's count is held
  * at its widest. Each is judged here with the state it would leave, and turned away when the invariant would not hold
  * there. So a broadcast whose receivers all commit and throw nothing reaches them all or is refused first. What may break
- * it: receivers that throw, since the need grows by what they threw, or that fail, and a chain that commits about
- * `margin` further inputs during one delivery.
+ * it: receivers that throw, since the need grows by what they threw, or that fail; an evaluation whose starts pass, since
+ * a stretch is judged as if all of them committed and ends with the answer's room for that, so it may be longer; and a
+ * chain that commits about `margin` further inputs during one delivery.
  */
 import { canonicalBytes } from "./capacity.js";
 import { besideFanOutBytes, carriedItem, fanOutWalk, widestCounts, type FanOutWalk, type IngressFrame } from "./population-carry.js";
@@ -113,28 +114,39 @@ interface Stretches {
   readonly later: number;
 }
 
-/** The stretches after `reached` receivers of a walk, where the ingress can carry a state that freed `excess` bytes. */
-function stretches(freed: readonly number[], reached: number, excess: number): Stretches {
-  const carried = (index: number): boolean => excess <= (freed[index - 1] ?? 0);
-  let [now, later, from] = [0, 0, reached];
-  for (let index = reached; index <= freed.length; index += 1) {
+/** The stretches of a fan-out that has freed `freed` bytes, and `ahead` after each further receiver, where the ingress can carry it once `excess` are. */
+function stretches(freed: number, ahead: readonly number[], excess: number): Stretches {
+  let carried = excess <= freed;
+  if (ahead.length === 0) return { now: carried ? 0 : 1, later: 0 };
+  let [now, later, receivers] = [0, 0, 0];
+  for (const [index, sum] of ahead.entries()) {
+    const carries = excess <= sum;
+    receivers += 1;
     // After its last receiver the item settles, whatever it weighs.
-    if (!carried(index) && index < freed.length) continue;
-    if (index > from + 1 || !carried(from) || !carried(index)) {
-      const receivers = Math.max(1, index - from);
-      if (from === reached) now = receivers;
-      else later = Math.max(later, receivers);
-    }
-    from = index;
+    if (carries || index === ahead.length - 1) {
+      if (!carried || !carries) {
+        if (receivers === index + 1) now = receivers;
+        else later = Math.max(later, receivers);
+      }
+      [carried, receivers] = [true, 0];
+    } else carried = false;
   }
   return { now, later };
 }
 
-/** The walk of an item in flight made earlier, the receivers reached since, and what the item weighs beyond it, `null` until measured. */
+/**
+ * Where the fan-out in flight stands on the walk made of it. The walk takes every receiver for one that commits, so it
+ * may end where the answer has no more room for such entries, while the fan-out goes on because some passed or failed:
+ * past its last receiver the walk tells nothing and is made anew.
+ */
 interface Walked<M> {
   readonly current: InFlight<M>;
-  readonly walk: FanOutWalk;
-  readonly reached: number;
+  /** The bytes of the item the walk was made of. */
+  readonly bytes: number;
+  /** The bytes gone since, as the walk told, and those gone after each receiver it still tells of. */
+  readonly freed: number;
+  readonly ahead: readonly number[];
+  /** What the item weighs beyond that, `null` until measured. */
   readonly beyond: number | null;
 }
 
@@ -170,60 +182,56 @@ export class RunFence<P, S, M> {
   }
 
   private walkOf(current: InFlight<M>): Walked<M> {
-    if (this.walked?.current !== current) this.walked = { current, walk: fanOutWalk(this.port, this.frame, current), reached: 0, beyond: 0 };
+    if (this.walked?.current !== current) {
+      const { bytes, freed } = fanOutWalk(this.port, this.frame, current);
+      this.walked = { current, bytes, freed: 0, ahead: freed, beyond: 0 };
+    }
     return this.walked;
   }
 
-  /** The bytes the item in flight, whose walk is `walked`, must free of those it began with before the ingress could carry `state`. */
+  /** The bytes the item in flight must have freed on its walk before the ingress could carry `state`. */
   private excess(state: IngressState<M>, walked: Walked<M>, frame: IngressFrame): number {
-    const { current, walk, reached } = walked;
-    const beyond = walked.beyond ?? canonicalBytes(carriedItem(this.port, current)) - walk.bytes + (walk.freed[reached - 1] ?? 0);
+    const { current, bytes, freed } = walked;
+    const beyond = walked.beyond ?? canonicalBytes(carriedItem(this.port, current)) - (bytes - freed);
     this.walked = { ...walked, beyond };
-    return besideFanOutBytes(frame, state, this.registered) + walk.bytes + beyond + countedDigits - frame.continuationBytes;
+    return besideFanOutBytes(frame, state, this.registered) + bytes + beyond + countedDigits - frame.continuationBytes;
   }
 
   private stretches(state: IngressState<M>, frame: IngressFrame): Stretches {
     if (state.current === null) return { now: 0, later: 0 };
     const walked = this.walkOf(state.current);
-    return stretches(walked.walk.freed, walked.reached, this.excess(state, walked, frame));
+    return stretches(walked.freed, walked.ahead, this.excess(state, walked, frame));
   }
 
-  /**
-   * The receivers the item in flight must still reach before the ingress could carry `state` within `frame`: 0 when it
-   * can now and after the next receiver. An item that is no fan-out yet, or that reaches no further receiver, counts one
-   * until it moves on.
-   */
-  needed(state: IngressState<M>, frame = this.frame): number {
-    return this.stretches(state, frame).now;
-  }
-
-  /** Whether the ingress can carry `state` now. */
-  fits(state: IngressState<M>): boolean {
+  /** Whether the ingress can carry `state` within `frame` now. */
+  fits(state: IngressState<M>, frame = this.frame): boolean {
     if (state.current === null) return true;
     const walked = this.walkOf(state.current);
-    return this.excess(state, walked, this.frame) <= (walked.walk.freed[walked.reached - 1] ?? 0);
+    return this.excess(state, walked, frame) <= walked.freed;
   }
 
   /**
-   * Whether the next Run should begin before the next receiver: the ingress can carry `state` now and not once that
-   * receiver was reached, and a fresh Run holds the receivers until it can again, which this one does not.
+   * Whether the next Run should begin before the next receiver: the ingress can carry `state` within `frame` now and not
+   * once that receiver was reached, and a fresh Run holds the receivers until it can again, which this one does not.
    */
-  rollsBefore(state: IngressState<M>): boolean {
+  rollsBefore(state: IngressState<M>, frame = this.frame): boolean {
     if (state.current === null) return false;
-    const { walk: { freed }, reached } = this.walkOf(state.current);
+    const { freed, ahead: [next] } = this.walkOf(state.current);
     // Only a receiver that lengthens the carry does, which spares every other the measure.
-    if ((freed[reached] ?? 0) >= (freed[reached - 1] ?? 0) || !this.fits(state)) return false;
-    const { now } = this.stretches(state, this.frame);
+    if (next === undefined || next >= freed || !this.fits(state, frame)) return false;
+    const { now } = this.stretches(state, frame);
     return now > 0 && this.lacksFor(state, now, 0, noLoad, "receiver") !== null && this.freshLacks(state, now) === null;
   }
 
   /** Goes on with the walk in `state`, in which the next receiver threw nothing; `committed` as the walk told, or else measured when it is asked. */
   reachedNext(before: IngressState<M>, state: IngressState<M>, committed: boolean): void {
+    const { walked } = this;
     const current = state.current;
-    if (this.walked === null || this.walked.current !== before.current || current?.phase.kind !== "fanOut") return;
-    // A fan-out that stopped here reaches none of those the walk goes on to.
-    if (current.phase.stop !== null) return;
-    this.walked = { ...this.walked, current, reached: this.walked.reached + 1, beyond: committed ? this.walked.beyond : null };
+    if (walked === null || walked.current !== before.current || current?.phase.kind !== "fanOut") return;
+    const [[freed], ahead] = [walked.ahead, walked.ahead.slice(1)];
+    // Nor does the walk tell of a fan-out that stopped here, which reaches none of those ahead.
+    this.walked = freed === undefined || ahead.length === 0 || current.phase.stop !== null ? null
+      : { ...walked, current, freed, ahead, beyond: committed ? walked.beyond : null };
   }
 
   /**

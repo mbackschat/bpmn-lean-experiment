@@ -19,7 +19,7 @@
  * An emit the ingress cannot hold is deferred, not refused: its reference waits in this Run's memory, in arrival order,
  * and the Run accepts it as soon as a settled item or a shrunk registration leaves room; its chain, which already has its
  * answer, learns of it when the emit settles. The waiting references are never carried, since nothing bounds how many
- * chains defer: a Run that continues as new first hands them back, one `emitWake` per chain through `wakePopulationEmit`
+ * chains defer: a Run certain to continue as new first hands them back, one `emitWake` per chain through `wakePopulationEmit`
  * naming its emits. The capacity wait itself is never a retry and holds no Update: a
  * deferred emit waits at the ingress, or in its chain until the hand-back's wake.
  *
@@ -485,7 +485,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
    */
   const scanned = (action: Action, next: IngressState<M>): IngressState<M> => {
     if (next.current?.phase.kind !== "fanOut") return next;
-    const lacking = fence.lacks(next, 0, noLoad, "receiver");
+    const lacking = fence.lacks(next, 0, noLoad, "receiver", admission);
     if (lacking !== null) {
       rollsFirst = worthRolling() && carriable();
       if (rollsFirst) return state;
@@ -504,10 +504,12 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     // could shrink the state, which admission should have made impossible, so the ingress fails closed.
     if ((rollsFirst || rolloverDue()) && carriable()) {
       rolling = true;
-      // Hands the waiting emits back before the Run ends; no emit is deferred again while it rolls (the validator).
-      await handBack();
       await registering;
       await condition(allHandlersFinished);
+      // If the state fits now the Run ends, since nothing changes it any more. Only then does it hand its emits back: a
+      // chain takes no further deferral from the Run that did, and would offer the emit to one that goes on without a
+      // pause. No handler waited for above waits on a chain, so none waits for this.
+      if (carriable()) await handBack();
       while (carriable()) {
         const fitted = fittedIngress(port, frame, withUnread(state, settledAt, Date.now() - populationCapacity.answerUnreadMs));
         if (fitted === null) throw ApplicationFailure.create({ message: ingressContinuationCode, nonRetryable: true });
@@ -536,7 +538,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     }
     const reaches = action.kind === "deliver" || action.kind === "start";
     if (reaches && state.current?.phase.kind === "fanOut") {
-      rollsFirst = worthRolling() && fence.rollsBefore(state);
+      rollsFirst = worthRolling() && fence.rollsBefore(state, admission);
       if (rollsFirst) continue;
       const lacking = fence.lacksNext(action);
       if (lacking !== null) {
