@@ -95,7 +95,8 @@ type PublicEffectOccurrenceId = DeepReadonly<{
 
 type PublicEffectIncidentId = DeepReadonly<{
   effectId: PublicEffectOccurrenceId;
-  generation: 1;
+  /** A positive safe integer; 1 is the first failure. */
+  generation: number;
 }>;
 
 type PublicEffectIncident = DeepReadonly<{
@@ -135,7 +136,7 @@ type PublicIncidentSnapshot = DeepReadonly<{
 
 The incident ID, nested effect ID, effect ID, hosting public Process identity, and Cancel Process identity must all agree exactly for these root-hosted profiles. The complete interaction is copied from the engine publication. The client chooses one published interaction but never constructs an occurrence or broad cancellation request.
 
-The aggregate is ordered by hosting Process-instance ID, effect Process-instance ID, BPMN element ID, numeric activation, and literal generation. Exact Unicode scalar ordering is used and no database, host, or locale order is public.
+The aggregate is ordered by hosting Process-instance ID, effect Process-instance ID, BPMN element ID, numeric activation, and numeric generation. Exact Unicode scalar ordering is used and no database, host, or locale order is public.
 
 ## Confirmed registration and current aggregation
 
@@ -226,7 +227,7 @@ Equivalent retries return or reconcile the retained action. Another actor receiv
 
 A step that fails again after a Retry opens the next generation of its incident. Retry and Cancel are offered on every generation, without a limit on their number, and each action is reserved, recovered and recorded with the generation it was taken on (owner, 2026-12-27). Migration 0020 brings a shared database there with its records kept; a local data directory of an earlier release is refused with the message that asks for a new, empty one.
 
-An action never moves to another generation. One action ID names one generation, so a repeat of an earlier repair returns that repair's retained result, and the same ID with another generation receives 409. An action whose generation is over when it arrives receives 409 before anything is stored. If the generation ends only after that check, through another operator or a repair in between, Product 1 refuses the command in the step that would have applied it, and Product 2 records it as rejected. The newer failure stays open in both cases.
+An action never moves to another generation. One action ID names one generation, so a repeat of an earlier repair returns that repair's retained result, and the same ID with another generation receives 409. An action is checked, before anything is stored, against the incidents Product 2 reads at that moment, and receives 409 when they no longer hold its generation. Local mode asks the engine for them. Shared mode reads its projection, which may be as old as the configured maximum age, so the check shows only what the projection held: a generation that is over can still pass it. Then, as when another operator or a repair ends the generation after the check, Product 1 refuses the command in the step that would have applied it, and Product 2 records it as rejected. The newer failure stays open in both cases.
 
 An answer lost after the engine committed is found again by sending the same content-bound command, also when later generations have opened since, for as long as the engine remembers the command ([repeated inputs](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#repeated-inputs)). A command that never reached the engine is judged against the state it then meets, and is rejected when its generation is over.
 
@@ -281,7 +282,7 @@ Wall-clock insertion order is platform audit order, never semantic execution ord
 The public routes are:
 
 - `GET /api/v1/incidents` for one complete current authorized snapshot;
-- `GET /api/v1/incidents/{processInstanceId}/{elementId}/{activation}/generations/1` for one exact current incident;
+- `GET /api/v1/incidents/{processInstanceId}/{elementId}/{activation}/generations/{generation}` for one exact current incident;
 - `PUT /api/v1/incident-actions/{actionId}` with one strict `IncidentActionRequest`;
 - `GET /api/v1/incident-audit` with exact optional filters and cursor.
 
