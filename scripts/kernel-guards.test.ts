@@ -46,6 +46,7 @@ import {
   singleEntryFindings,
   codecTableFindings,
   dynamicCodeFindings,
+  keptDoubleCastFindings,
 } from "./kernel-guards-placement.ts";
 import {
   coverageRows,
@@ -958,6 +959,19 @@ test("guard 11's codec-table scan admits enum switches, character scans and stri
   })), []);
 });
 
+holdsItsGround("guard 11 (kept Double casts)", keptDoubleCastFindings, {
+  "packages/kernel/src/feature/data.ts": "export const negated = (bits) => ({ tag, bits: (bits ^ sign) as KeptDouble });\n",
+  "packages/temporal-host/src/population-port.ts": "const decode = (wire) => fromWire(wire) as State;\nconst raw = (bits) => bits as unknown as KeptDouble;\n",
+  "packages/temporal-host/src/population-carry.ts": "export const carried = (wire) => fromWire(wire) as Carried;\n",
+}, /feature\/data\.ts:1: casts to KeptDouble[\s\S]*population-carry\.ts:1: rebuilds a stored object[\s\S]*population-port\.ts:2: casts to KeptDouble/u);
+
+test("guard 11's kept-Double clause admits the maker's cast and the listed decoders", () => {
+  assert.deepEqual(keptDoubleCastFindings(fixture({
+    "packages/kernel/src/il/types/expression.ts": "export function keptDouble(bits) { return kept ? bits as KeptDouble : null; }\n",
+    "packages/temporal-host/src/kernel-port.ts": "export const decode = (json) => decodeState(fromWire(json) as WireState);\n",
+  })), []);
+});
+
 test("guard 11 honours the bounded decoder's justified read", () => {
   assert.deepEqual(boundedNumberFindings(fixture({
     "Kernel/Run.lean": "module\n-- guard-exception(11): the bounded decoder itself reads the number\ndef bounded (json : Json) := json.getInt?\n",
@@ -1191,6 +1205,7 @@ for (const [name, guard] of [
   ["guard 23 (structural inputs)", structureInputFindings],
   ["guard 11 (bounded wire numbers)", boundedNumberFindings],
   ["guard 11 (codec tables)", codecTableFindings],
+  ["guard 11 (kept Double casts)", keptDoubleCastFindings],
   ["guard 24", justifiedRuleFindings],
   ["the bound-agreement guard (HD7)", boundAgreementFindings],
   ["the stray-bound-literal guard (HD7)", strayBoundLiteralFindings],
