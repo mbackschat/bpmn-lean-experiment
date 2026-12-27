@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
+import { decodeDeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 
 import {
@@ -240,11 +241,7 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
 function snapshotDefinition(
   definition: DeployedDefinitionVersion,
 ): DeployedDefinitionVersion {
-  const instance = decodeStoredProcessInstanceIdentity(JSON.stringify({
-    processInstanceId: "population-snapshot",
-    definition,
-  }));
-  return instance.definition;
+  return decodeDeployedDefinitionVersion(definition, "population definition");
 }
 
 function decodeRegistrationRow(

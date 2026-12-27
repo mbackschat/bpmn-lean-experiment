@@ -87,6 +87,13 @@ export function registerProcessInstanceRepositoryContract(
           .map(({ instance }) => instance.processInstanceId),
         ["instance-\u00001"],
       );
+      const { version, ...others } = first.instance.definition;
+      assert.deepEqual(
+        (await fixture.repository.listExactDefinitionVersion({ version, ...others }))
+          .map(({ instance }) => instance.processInstanceId),
+        ["instance-\u00001"],
+        "a definition is the same value whatever order its keys come in",
+      );
     } finally {
       await fixture.dispose();
     }

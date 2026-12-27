@@ -1,3 +1,4 @@
+import { decodeDeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -374,10 +375,7 @@ function decodeIdentityRow(row: PostgresqlRow): StoredProcessInstance {
 function snapshotDefinition(
   definition: DeployedDefinitionVersion,
 ): DeployedDefinitionVersion {
-  return decodeStoredProcessInstanceIdentity(JSON.stringify({
-    processInstanceId: "population-snapshot",
-    definition,
-  })).definition;
+  return decodeDeployedDefinitionVersion(definition, "population definition");
 }
 
 function snapshotRepositoryQuery(
