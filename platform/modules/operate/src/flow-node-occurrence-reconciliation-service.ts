@@ -45,6 +45,8 @@ export type FlowNodeOccurrenceReconciliationServiceOptions = Readonly<{
  * Reconciles only strict public suffixes from the exact retained occurrence cursor; paging is complete when a page
  * reaches the producer head. An engine `integrityFailure` is classified `gap`, like a local integrity failure. While the
  * execution cannot admit the page yet the answer is `unavailable`, and nothing is marked, so that a later call goes on.
+ * A retained `unavailable` is a passing failure or a history longer than one call takes, so the next call goes on from the
+ * retained head. A retained `gap` may be a contradiction, which only a rebuild settles, so it is answered without asking.
  */
 export class FlowNodeOccurrenceReconciliationService {
   readonly #options: Required<FlowNodeOccurrenceReconciliationServiceOptions>;
@@ -84,9 +86,6 @@ export class FlowNodeOccurrenceReconciliationService {
       );
       if (retained?.status === FlowNodeOccurrenceProjectionStatus.Gap) {
         return { kind: FlowNodeOccurrenceReconciliationKind.Gap };
-      }
-      if (retained?.status === FlowNodeOccurrenceProjectionStatus.Unavailable) {
-        return { kind: FlowNodeOccurrenceReconciliationKind.Unavailable };
       }
       afterRevision = retained?.headRevision ?? 0;
     }

@@ -6,13 +6,18 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import {
+  ExecutionPublicationReconciliationKind,
+  FlowNodeMetricsAggregationService,
   FlowNodeOccurrenceReconciliationKind,
   FlowNodeOccurrenceReconciliationService,
   SqliteExecutionPublicationRepository,
   SqliteFlowNodeOccurrenceRepository,
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
-import type { FlowNodeOccurrenceReconciliationResult } from "@bpmn-lean/platform-operate";
+import type {
+  FlowNodeOccurrenceReconciliationResult,
+  OperateProcessRegistration,
+} from "@bpmn-lean/platform-operate";
 
 import { firstPage, headOnlyPage, headPageWithoutCurrent, secondPage } from "./execution-publication-fixture.ts";
 import {
@@ -219,6 +224,98 @@ test("waits, without marking anything, for an execution that is not whole or not
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("asks the engine again after it was away, from the head it had stored, and the metrics recover with it", async () => {
+  await withProjections(async ({ databaseFile, executions, occurrences, registration }) => {
+    await executions.applyPage(registration, firstPage());
+    await occurrences.applyPage(registration, occurrenceFirstPage());
+    await executions.applyPage(registration, secondPage());
+    const gateway = new QueueGateway([{ kind: "unavailable" }]);
+    const definition = occurrenceRegistration.instance.definition;
+    const metrics = new FlowNodeMetricsAggregationService({
+      definitions: { get: async () => definition },
+      population: { listExactDefinitionVersion: async () => [registration] },
+      executions: {
+        reconcile: async () => ({ kind: ExecutionPublicationReconciliationKind.Available, projection: {} as never }),
+      },
+      occurrences: new FlowNodeOccurrenceReconciliationService({ publications: occurrences, gateway }),
+    });
+    const version = { processId: definition.processId, version: definition.version };
+    const before = semanticRows(databaseFile);
+
+    assert.equal((await metrics.get(version))?.kind, "unavailable");
+    const stored = await occurrences.get("Instance_1");
+    assert.deepEqual([stored?.status, stored?.headRevision, stored?.producerHeadRevision], ["unavailable", 2, 2]);
+    assert.deepEqual(semanticRows(databaseFile), before);
+
+    gateway.reset([{ kind: "available", page: occurrenceSecondPage() }]);
+    assert.equal((await metrics.get(version))?.kind, "available");
+    assert.deepEqual(gateway.cursors, [2]);
+    assert.equal((await occurrences.get("Instance_1"))?.status, "healthy");
+  });
+});
+
+test("asks again after an engine that was away brings nothing new", async () => {
+  await withProjections(async ({ executions, occurrences, registration }) => {
+    await executions.applyPage(registration, firstPage());
+    await occurrences.applyPage(registration, occurrenceFirstPage());
+    const gateway = new QueueGateway([
+      { kind: "unavailable" },
+      { kind: "available", page: { ...occurrenceFirstPage(), requestedAfterRevision: 2, batches: [] } },
+    ]);
+    const service = new FlowNodeOccurrenceReconciliationService({ publications: occurrences, gateway });
+    assert.equal((await service.reconcile(registration)).kind, FlowNodeOccurrenceReconciliationKind.Unavailable);
+    assert.equal((await service.reconcile(registration)).kind, FlowNodeOccurrenceReconciliationKind.Available);
+    assert.equal((await occurrences.get("Instance_1"))?.status, "healthy");
+  });
+});
+
+test("reads a history longer than one reconciliation takes over several of them", async () => {
+  await withProjections(async ({ executions, occurrences, registration }) => {
+    await executions.applyPage(registration, firstPage(3));
+    await executions.applyPage(registration, secondPage());
+    const gateway = new QueueGateway([
+      { kind: "available", page: occurrenceFirstPage(3) },
+      { kind: "available", page: occurrenceSecondPage() },
+    ]);
+    const service = new FlowNodeOccurrenceReconciliationService({
+      publications: occurrences,
+      gateway,
+      maxPagesPerReconciliation: 1,
+    });
+    assert.equal((await service.reconcile(registration)).kind, FlowNodeOccurrenceReconciliationKind.Unavailable);
+    assert.equal((await service.reconcile(registration)).kind, FlowNodeOccurrenceReconciliationKind.Available);
+    assert.deepEqual(gateway.cursors, [0, 2]);
+  });
+});
+
+/** Runs `body` over one registered instance and its two empty SQLite projections. */
+async function withProjections(body: (context: Readonly<{
+  databaseFile: string;
+  executions: SqliteExecutionPublicationRepository;
+  occurrences: SqliteFlowNodeOccurrenceRepository;
+  registration: OperateProcessRegistration;
+}>) => Promise<void>): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-occurrence-retry-"));
+  const databaseFile = join(root, "operate.sqlite");
+  const instances = new SqliteProcessInstanceRepository(databaseFile);
+  const executions = new SqliteExecutionPublicationRepository(databaseFile);
+  const occurrences = new SqliteFlowNodeOccurrenceRepository(databaseFile, executions);
+  try {
+    await instances.recordConfirmed({
+      instance: occurrenceRegistration.instance,
+      locator: occurrenceRegistration.locator,
+    });
+    const registration = await instances.getRegistration("Instance_1");
+    assert.ok(registration);
+    await body({ databaseFile, executions, occurrences, registration });
+  } finally {
+    occurrences.close();
+    executions.close();
+    instances.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
 
 class QueueGateway {
   readonly cursors: number[] = [];
