@@ -115,7 +115,8 @@ type FiredWait = Readonly<{ id: Readonly<{ elementId: string; role?: string }>; 
  * The waits of `run` its program did not declare to its host (`hostRequirements`), each by its element and role: a deployment
  * that serves no timers starts a program that asks for none, and its instance would then wait for a firing that never comes.
  * It holds of a wait only a `timerFire` input ends, of an effect whose next run is due at a time, and of any wait at all in a
- * program that declares it can hold none.
+ * program that declares it can hold none. It cannot see the other error, a service asked for that no wait ever needs, for
+ * which a deployment refuses a program it could run: no journal tells a wait that never opens from one a case left out.
  */
 export function undeclaredWaits({ hostRequirements: { timers, maxConcurrentWaits }, hostViews }: Readonly<{
   hostRequirements: Readonly<{ timers: boolean; maxConcurrentWaits: number | null }>;
