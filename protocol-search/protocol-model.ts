@@ -1,0 +1,1094 @@
+// The schedules between a few process instances, their population's ingress and one registry shard, searched completely
+// within small numbers. No Temporal, no kernel, no product code. What it leaves out stands in protocol-model.md.
+// Run: node protocol-model.ts <variants> <situations> [seconds] [brief].
+//
+// A state is plain data; `edges` gives every next one. A step of a Workflow that needs nothing from outside is taken at
+// once (`rest`), as one Workflow Task takes it. An Activity is `act`, or the ingress's action: under way (`ans` null), or
+// answered at the other side and not yet heard. A Run has no number: what belongs to one Run is emptied when it ends, so
+// Runs without progress show as a cycle. Of a visited state only its digest is kept.
+import { createHash } from "node:crypto";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { deflateRawSync, inflateRawSync } from "node:zlib";
+
+interface Step {
+  id: string; by: "caller" | "effect" | "timer" | "start"; a?: number; throws?: boolean; ends?: boolean; fails?: boolean;
+  /** The instance it belongs to. */
+  k?: number;
+  /** A caller told that its Signals are owed asks again until it hears "committed". */
+  insists?: boolean;
+}
+/** Who receives a Signal, and what the delivery does there; `start`: the delivery starts the instance. */
+interface Receiver { to: number; a?: number; throws?: boolean; start?: boolean }
+interface Rules {
+  /** A full ingress remembers an offer for its Run and says so, or refuses it; `fence`: refuses, but takes no command before. */
+  offer: "defer" | "refuse" | "fence";
+  /** What W's Run waits for before it ends, beside its effects. */
+  end: "all" | "registration" | "nothing";
+  /** A caller still waiting then: holds the Run; is told "not confirmed" and repeats; is kept in the carry; is told its Signals are owed. */
+  caller: "hold" | "unconfirmed" | "carry" | "owed";
+  /** A caller waits for the Signals up to its own commit only, not for later ones. */
+  own: boolean;
+  /** W's registration passes the ingress's fence, up to the server's own limit. */
+  regPasses: boolean;
+  /** The settlement: an Update of W, or a Temporal Signal, which no Update limit refuses. */
+  settle: "update" | "signal";
+  /** Change 1. A Run of the ingress that takes no more leaves its action to the next one, which repeats it. */
+  leaves: boolean;
+  /** Change 2. A performed hand-off of a closed W leaves a record of its own. */
+  closedRecord: boolean;
+  /** Change 3. An address set the shard does not hold is written only if W, asked, still waits so. The shard takes nothing else of W, and does not end its Run, between asking and writing. */
+  verify: boolean;
+  /** Change 4. A W halted by a refused registration withdraws all the same. */
+  withdraws: boolean;
+  /** What lets a Run end: anything it took, or news only (and a full Run in which nobody waits). */
+  progress: "any" | "news";
+  /** Change 5. The hand-overs of a closed or later Run tell whether its Signals were accepted. */
+  honest: boolean;
+  /** A proposal, no part of version 7: an action left to the next Run keeps its reach, so its answer still hands the registration over. */
+  keepsReach: boolean;
+  // Known faults, put back to see that the model finds them.
+  /** The ingress makes a registration whatever reach its answer was for (before fdc5965b2). */
+  anyReach: boolean;
+  /** W keeps the registry's last acknowledgement beside a hand-over (before fdc5965b2). */
+  keepsAck: boolean;
+  /** W's delivery ledger does not cross into the next Run. */
+  forgetsDeliveries: boolean;
+  /** The ingress refuses the registration of the instance its own action waits for, whose answer waits for it (before 8ba90c733). */
+  answerWaits: boolean;
+  /** The ingress's next Run goes on after the receivers of the last one as if all were reached. */
+  losesPlace: boolean;
+  /** A population start nobody asked about leaves no evidence (before c9d9c789c). */
+  startUnkept: boolean;
+  /** A start counts as confirmed in every Run but the first, as today's code has it. */
+  startByKind: boolean;
+}
+interface Case {
+  name: string; rules: Rules; steps: Step[];
+  /** W: callers' limit and the server's; ingress: others' limit and the server's; queue room; ledgers. */
+  wCallers: number; wServer: number; iOthers: number; iServer: number; room: number; wLedger: number;
+  /** Other traffic at the ingress; deliveries to W, each leaving W at waits `dA`. */
+  plain: number; deliveries: number; dA: number;
+  terms: number; late: number; losses: number; evicts: number; iRolls: number; sRolls: number;
+  /** Answers to Activities that are lost, whereupon the attempt is repeated. */
+  drops: number;
+  /** The shard has no room for a new entry until it is freed. */
+  noKeys: boolean; always: boolean; commands: boolean;
+  /** A delivery is an attempt of its own with W's ledger behind it, `dLedger` entries long; otherwise it is taken and answered at once. */
+  exact: boolean; dLedger: number;
+  /** How many instances there are, those that a start has yet to make, those that may be terminated, and who receives the Signals of each. */
+  chains: number; unborn: number[]; mortal: number[]; receivers: Receiver[][];
+}
+
+type Verdict = "committed" | "failed" | "owed" | "rejected";
+interface Act { t: "reg" | "off"; r: number; a: number; ans: null | "current" | "refused" | "accepted" | "deferred" | "noted"; dirty: boolean }
+interface Emit { r: number; st: 0 | 1 | 2 }
+interface Handler { x: string; v: Verdict; r: number }
+/** What a delivery did: the revision it reached and whether it threw. */
+type Taken = [id: string, r: number, thr: boolean];
+interface W {
+  /** 0: nobody started it, 1: started and without a Workflow Task, 2: it runs or ran. */
+  born: 0 | 1 | 2; killed: boolean;
+  open: boolean; ended: boolean; halt: boolean; r: number; a: number; since: number;
+  /** What the registry holds as W knows it: acknowledged addresses, -1 for not known. */
+  reg: number; act: Act | null; emits: Emit[]; n: number; took: boolean; eff: string[];
+  hs: Handler[]; inputs: [string, number][]; owed: Handler[];
+  /** This Run only: Updates by caller answered or open, revisions told and settled, and what it was handed. */
+  here: [string, Verdict | null, number][]; told: number[]; settled: number[];
+  /** The deliveries it remembers, and the first answers of this Run's: what each handed over, and whether an earlier reach asked for it. */
+  dl: Taken[]; hereD: { id: string; r: number; thr: boolean; reg: [number, number] | null; stale: boolean }[];
+  /** Whether nothing was owed once since the start committed; the start's outcome when a population started it. */
+  sure: boolean; start: Taken | null;
+  /** An earlier reach asked for its start. */
+  startStale: boolean;
+  base: { r: number; emits: Emit[]; inputs: [string, number][]; owed: Handler[]; dl: Taken[] };
+  // Beside W: the registry's entry, what the ingress's Run and the shard's Run remember of its registrations.
+  shard: null | { r: number; a: number }; seen: string[]; last: null | { r: number; a: number; v: "current" | "refused" };
+  /** A registration refused at the shard whose verdict W has not heard. */
+  unheard: number;
+  /** Under `verify`: the registration the shard asks W about, who made it, and W's answer. */
+  ask: null | { r: number; a: number; by: "W" | "delivery" | "late"; yes: boolean | null };
+  /** The newest revision whose delivery the ingress has done with, so that a later command counts on its waits. */
+  knows: number;
+}
+interface Delivery { id: string; to: number; a: number | null; throws: boolean; start: boolean }
+type Item = { t: "e"; r: number } | { t: "c"; x: string } | { t: "p" } | { t: "d"; id?: string };
+/** What the ingress's action was answered: a delivery's outcome, `null` where nobody took it, and the registration to make. */
+interface Answer { did: { r: number; thr: boolean } | null; reg: [number, number] | null }
+interface I {
+  n: number; q: Item[]; cur: null | { it: Item; ph: "read" | "do" | "settle"; todo?: Delivery[]; ans?: Answer | null; went?: string[]; all?: string[] };
+  wait: number[]; led: number[]; ids: number[]; rolling: boolean;
+  /** Due to end for another reason than its Updates; an action under way, which its Run waits for; begun with an item and no action done yet. */
+  due: boolean; doing: boolean; fresh: boolean;
+  /** The oldest revision it refused under `fence`, 0 for none; carried. */
+  noted: number;
+}
+interface Caller { x: string; s: "idle" | "open" | "again" | "confirm" | "end"; v: Verdict | "uncertain" | null; r: number; cmd: 0 | 1 | 2 }
+type Late = { at: "ingress" | "shard"; t: "reg" | "off"; k: number; r: number; a: number } | { at: "W"; t: "del"; k: number; r: 0; a: 0; d: Delivery; stale: boolean };
+interface State {
+  ws: W[]; i: I; keys: boolean; callers: Caller[]; left: string[];
+  /** Hand-offs performed, those recorded for closed instances, deliveries applied. A hand-off is its instance times 100 and its revision. */
+  perf: number[]; rec: number[]; applied: string[];
+  late: Late[];
+  plain: number; deliveries: number; terms: number; lates: number; losses: number; evicts: number; iRolls: number; sRolls: number; drops: number;
+}
+interface Edge { to: State; label: string; inner: boolean; roll?: boolean; iroll?: boolean; bad?: string }
+
+const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+const nameOf = (k: number): string => ["W", "V", "U"][k]!;
+/** How a hand-off is named: W's by its revision alone. */
+const named = (h: number): string => h < 100 ? String(h) : `${nameOf(Math.floor(h / 100))}'s ${String(h % 100)}`;
+
+function begin(c: Case): State {
+  const chain = (k: number): W => ({
+    born: c.unborn.includes(k) ? 0 : 2, killed: false, open: !c.unborn.includes(k), ended: false, halt: false, r: 0, a: 0, since: 0, reg: 0, act: null, emits: [], n: 0, took: false,
+    eff: c.steps.filter((s) => s.by === "effect" && (s.k ?? 0) === k).map((s) => s.id), hs: [], inputs: [], owed: [], here: [], told: [], settled: [],
+    dl: [], hereD: [], sure: false, start: null, startStale: false,
+    base: { r: 0, emits: [], inputs: [], owed: [], dl: [] },
+    shard: null, seen: [], last: null, unheard: 0, ask: null, knows: 0,
+  });
+  return {
+    ws: Array.from({ length: c.chains }, (_, k) => chain(k)),
+    i: { n: 0, q: [], cur: null, wait: [], led: [], ids: [], rolling: false, due: false, doing: false, fresh: false, noted: 0 },
+    keys: !c.noKeys,
+    callers: c.steps.filter((s) => s.by === "caller" || s.by === "start").map((s) => ({ x: s.id, s: "idle", v: null, r: 0, cmd: 0 })),
+    left: c.steps.filter((s) => s.by === "timer").map((s) => s.id), perf: [], rec: [], applied: [], late: [],
+    plain: c.plain, deliveries: c.deliveries, terms: c.terms, lates: c.late, losses: c.losses, evicts: c.evicts, drops: c.drops, iRolls: c.iRolls, sRolls: c.sRolls,
+  };
+}
+
+const over = (w: W): boolean => w.ended || w.halt;
+const due = (w: W): number => over(w) ? 0 : w.a;
+const regOwed = (w: W): boolean => w.born === 2 && w.reg !== due(w);
+/** Whether the registry has yet to acknowledge what is due, a registration under way included: `populationOwed`. */
+const unsettled = (w: W): boolean => regOwed(w) || w.act?.t === "reg";
+const full = (c: Case, s: State): boolean => s.i.q.length + (s.i.cur === null ? 0 : 1) >= c.room;
+
+function edges(c: Case, from: State): Edge[] {
+  const { rules } = c;
+  const out: Edge[] = [];
+  const stepOf = (id: string): Step => c.steps.find((s) => s.id === id)!;
+  const chainOf = (id: string): number => stepOf(id).k ?? 0;
+
+  // W's own Workflow Task.
+  const offersDue = (w: W): Emit[] => rules.offer === "defer" ? w.emits.filter((e) => e.st === 0) : w.emits.filter((e) => e.st !== 1);
+  /** What a caller waits for: nothing owed to the registry, and every offer answered. */
+  const clear = (w: W, r: number): boolean => !unsettled(w) && !w.emits.some((e) => e.st === 0 && (!rules.own || e.r <= r));
+  const commit = (w: W, step: { a?: number | null; throws?: boolean; ends?: boolean }): number => {
+    w.r += 1;
+    if (step.a !== undefined && step.a !== null && step.a !== w.a) { w.a = step.a; w.since = w.r; }
+    if (step.throws) w.emits.push({ r: w.r, st: 0 });
+    if (step.ends) { w.ended = true; w.eff = []; }
+    return w.r;
+  };
+  const tell = (s: State, x: string, v: Verdict): string | undefined => {
+    const caller = s.callers.find((k) => k.x === x)!;
+    const step = stepOf(x);
+    Object.assign(caller, v === "owed" && step.insists && s.ws[chainOf(x)]!.open ? { s: "again", v: null } : { s: "end", v });
+    if (v === "rejected" && caller.r > 0) return `4: ${x} is told "rejected" and committed at ${caller.r}`;
+    if ((v === "committed" || v === "owed") && step.fails) return `4: ${x} is told "${v}" and committed nothing`;
+    return undefined;
+  };
+  const rest = (s: State): Pick<Edge, "bad" | "roll"> => {
+    const { i } = s;
+    let bad: string | undefined, roll = false;
+    for (const w of s.ws) {
+      for (let round = 0; w.open && w.born === 2; round += 1) {
+        if (round > 20) throw new Error("W's Workflow Task does not end");
+        if (w.act?.t === "off" && !w.emits.some((e) => e.r === w.act!.r)) { w.act = null; continue; }
+        if (!w.sure && !unsettled(w) && !w.emits.some((e) => e.st === 0)) w.sure = true;
+        const answered = w.hs.filter((h) => clear(w, h.r));
+        if (answered.length > 0) {
+          for (const h of answered) {
+            w.here.find(([x]) => x === h.x)![1] = h.v;
+            w.owed = w.owed.filter((o) => o.x !== h.x);
+            bad ??= tell(s, h.x, h.v);
+          }
+          w.hs = w.hs.filter((h) => !answered.includes(h));
+          continue;
+        }
+        const isDue = (rules.progress === "any" ? w.took : w.took || (w.hs.length === 0 && !regOwed(w) && w.act === null)) && (c.always ? w.n > 0 || w.took : w.n >= c.wCallers);
+        const busy = w.eff.length > 0;
+        const offers = offersDue(w);
+        if (over(w) && !regOwed(w) && w.act === null && w.emits.length === 0 && w.hs.length === 0) {
+          w.open = false;
+          continue;
+        }
+        const holds = rules.end === "all" ? regOwed(w) || w.act !== null || offers.length > 0
+          : rules.end === "registration" ? unsettled(w) : false;
+        if (isDue && !busy && !holds && !(rules.caller === "hold" && w.hs.length > 0)) {
+          if (w.act?.t === "reg") w.reg = -1;
+          w.act = null;
+          for (const h of w.hs) {
+            const caller = s.callers.find((q) => q.x === h.x)!;
+            if (rules.caller === "unconfirmed") {
+              if (h.v !== "committed") bad ??= `4: ${h.x} is told "committed, not confirmed" and committed nothing`;
+              caller.s = "again";
+            }
+            if (rules.caller === "carry") { if (!w.owed.some((o) => o.x === h.x)) w.owed.push(h); caller.s = "confirm"; }
+            if (rules.caller === "owed") bad ??= tell(s, h.x, h.v === "committed" ? "owed" : h.v);
+          }
+          w.hs = []; w.here = []; w.told = []; w.settled = []; w.hereD = []; w.n = 0; w.took = false;
+          if (rules.forgetsDeliveries) w.dl = [];
+          for (const e of w.emits) if (e.st === 2) e.st = 0;
+          // Whether the start is confirmed: as today, any later Run says so; or by what is still owed.
+          w.sure ||= rules.startByKind || !w.emits.some((e) => e.r <= 1 && e.st !== 1);
+          w.base = copy({ r: w.r, emits: w.emits, inputs: w.inputs, owed: w.owed, dl: w.dl });
+          roll = true;
+          continue;
+        }
+        if (w.act === null && regOwed(w)) { w.act = { t: "reg", r: w.r, a: due(w), ans: null, dirty: false }; continue; }
+        if (w.act === null && offers.length > 0) {
+          const { r } = offers[0]!;
+          w.act = { t: "off", r, a: 0, ans: null, dirty: false };
+          if (!w.told.includes(r)) w.told.push(r);
+          continue;
+        }
+        break;
+      }
+    }
+    // The ingress ends its Run between two actions only, and one that began with an item acts first.
+    if (!i.rolling && !i.doing && (i.fresh || !i.due && i.n < c.iOthers)) {
+      if (i.cur === null && i.q.length > 0) {
+        const it = i.q.shift()!;
+        i.cur = { it, ph: "read" };
+        if (it.t === "d" && c.exact) i.cur = { it, ph: "do", todo: [{ id: it.id!, to: 0, a: c.dA, throws: false, start: false }], ans: null, went: [], all: [it.id!] };
+      }
+      i.doing = i.cur !== null;
+    }
+    return { ...bad === undefined ? {} : { bad }, ...roll ? { roll } : {} };
+  };
+  const go = (label: string, inner: boolean, change: (s: State) => string | undefined | void, iroll = false): void => {
+    const s = copy(from);
+    let bad = change(s) as string | undefined;
+    const rested = rest(s);
+    bad ??= rested.bad ?? broken(s);
+    out.push({ to: s, label, inner, ...rested.roll ? { roll: true } : {}, ...iroll ? { iroll } : {}, ...bad === undefined ? {} : { bad } });
+  };
+  /** Rule 6: the addresses somebody was told of stand in the registry until W changes them. */
+  const broken = (s: State): string | undefined => {
+    for (const [k, w] of s.ws.entries()) {
+      if (!w.open || over(w) || w.a === 0 || w.shard?.a === w.a) continue;
+      if (s.callers.some((q) => chainOf(q.x) === k && (q.v === "committed" || q.v === "owed") && q.r >= w.since)) {
+        return `6: a caller was told of the waits of ${w.since}, the registry holds ${JSON.stringify(w.shard)}`;
+      }
+      if (w.knows >= w.since) return `6: the ingress goes on after a delivery that opened the waits of ${nameOf(k)}'s ${w.since}, the registry holds ${JSON.stringify(w.shard)}`;
+    }
+    return undefined;
+  };
+
+  // The registry.
+  const atShard = (s: State, k: number, r: number, a: number): "current" | "refused" => {
+    const w = s.ws[k]!;
+    if (w.shard !== null && w.shard.r > r) return "current";
+    if (a === 0) { w.shard = null; return "current"; }
+    if (w.shard === null && !s.keys) return "refused";
+    w.shard = { r, a };
+    return "current";
+  };
+  /** Whether the shard has to ask W before it writes. */
+  const asksFirst = (s: State, k: number, r: number, a: number): boolean => {
+    const { last, shard } = s.ws[k]!;
+    return rules.verify && a !== 0 && shard === null && !(last !== null && (last.r > r || last.r === r && (last.a === 0 || last.a === a)));
+  };
+  const register = (s: State, k: number, r: number, a: number): "current" | "refused" => {
+    const w = s.ws[k]!;
+    if (w.last !== null && w.last.r === r && w.last.a === a) return w.last.v;
+    if (w.last !== null && (w.last.r > r || w.last.r === r && w.last.a === 0)) return "current";
+    const v = atShard(s, k, r, a);
+    w.last = { r, a, v };
+    w.seen.push(`${r}/${a}`);
+    return v;
+  };
+  // The ingress.
+  const takes = (s: State): boolean => !s.i.rolling && s.i.n < (s.i.fresh ? 1 : c.iOthers);
+  const reached = (s: State, k: number): boolean => c.exact ? s.i.cur?.ph === "do" && s.i.cur.todo![0]!.to === k : k === 0 && s.i.cur?.it.t === "d";
+  const known = (s: State, h: number): boolean => s.i.q.some((q) => q.t === "e" && q.r === h) || (s.i.cur?.it.t === "e" && s.i.cur.it.r === h) || s.i.led.includes(h);
+  /** The offer of `h` arrives: its answer, `null` when it is refused, which writes nothing. */
+  const offered = (s: State, h: number): Act["ans"] => {
+    const { i } = s;
+    if (i.n >= c.iServer || !(takes(s) || (rules.offer === "defer" && reached(s, Math.floor(h / 100))))) return null;
+    if (known(s, h)) { if (!i.ids.includes(h)) { i.ids.push(h); i.n += 1; } return "accepted"; }
+    if (rules.offer === "defer" && i.ids.includes(h) && i.wait.includes(h)) return "deferred";
+    const noRoom = full(c, s) || i.wait.length > 0;
+    if (noRoom && rules.offer === "refuse") return null;
+    if (!i.ids.includes(h)) { i.ids.push(h); i.n += 1; }
+    if (!noRoom) { i.q.push({ t: "e", r: h }); if (i.noted === h) i.noted = 0; return "accepted"; }
+    if (rules.offer === "fence") { if (i.noted === 0) i.noted = h; return "noted"; }
+    if (!i.wait.includes(h)) i.wait.push(h);
+    return "deferred";
+  };
+  const admit = (s: State): void => {
+    while (s.i.wait.length > 0 && !full(c, s)) s.i.q.push({ t: "e", r: s.i.wait.shift()! });
+  };
+  /** What the Signals of `h` are when they are read: there, dealt with, or nowhere. */
+  const signals = (s: State, h: number): "held" | "done" | "nowhere" => {
+    const w = s.ws[Math.floor(h / 100)]!, r = h % 100;
+    if (w.open) return w.emits.some((e) => e.r === r) ? "held" : "done";
+    if (rules.closedRecord && s.rec.includes(h)) return "done";
+    if (w.settled.includes(r)) return "done";
+    if (w.base.emits.some((e) => e.r === r)) return "held";
+    if (r <= w.base.r) return "done";
+    return w.told.includes(r) ? "held" : "nowhere";
+  };
+  const acted = (s: State): void => { s.i.doing = false; s.i.fresh = false; };
+  const done = (s: State): void => { s.i.cur = null; acted(s); admit(s); };
+
+  // Deliveries, each an attempt of its own.
+  const deliveriesOf = (k: number, id: string): Delivery[] => (c.receivers[k] ?? [])
+    .map(({ to, a, throws, start }) => ({ id: `${id}>${nameOf(to)}`, to, a: a ?? null, throws: throws === true, start: start === true }));
+  /** An answer of W to the ingress: with it goes the registration the registry has yet to acknowledge. */
+  const handOver = (w: W): [number, number] | null => {
+    if (!unsettled(w)) return null;
+    const a = due(w);
+    if (w.act?.t === "reg" && w.act.r === w.r && w.act.a === a) return [w.r, a];
+    if (!rules.keepsAck) { w.reg = -1; if (w.act?.t === "reg") w.act.dirty = true; }
+    return [w.r, a];
+  };
+  /** The delivery `d` arrives at its instance: the answer, `null` where the server refuses it or nothing can be told yet. */
+  const arrives = (s: State, d: Delivery, stale: boolean): { ans: Answer | null; bad?: string } | null => {
+    const w = s.ws[d.to]!;
+    const own = <T extends { reg: [number, number] | null; stale: boolean }>(first: T): [number, number] | null => first.stale && !stale && !rules.anyReach ? null : first.reg;
+    if (!w.open) {
+      if (w.born === 0) return null;
+      const first = w.hereD.find((h) => h.id === d.id), kept = w.base.dl.find(([id]) => id === d.id);
+      if (first !== undefined) return { ans: { did: { r: first.r, thr: first.thr }, reg: null } };
+      if (kept !== undefined) return { ans: { did: { r: kept[1], thr: kept[2] }, reg: null } };
+      if (d.start && w.born === 2) return rules.startUnkept ? null : { ans: { did: { r: w.start![1], thr: w.start![2] }, reg: null } };
+      return { ans: { did: null, reg: null } };
+    }
+    const first = w.hereD.find((h) => h.id === d.id);
+    if (first !== undefined) return rules.answerWaits && unsettled(w) ? null : { ans: { did: { r: first.r, thr: first.thr }, reg: own(first) } };
+    if (w.n >= c.wServer) return null;
+    w.n += 1;
+    if (rules.progress === "any") w.took = true;
+    const before = d.start ? w.start ?? undefined : w.dl.find(([id]) => id === d.id);
+    if (before === undefined && over(w)) return { ans: { did: null, reg: null } };
+    let entry = before, bad: string | undefined;
+    if (entry === undefined) {
+      entry = [d.id, commit(w, { a: d.a }), d.throws];
+      w.took = true;
+      w.dl = [...w.dl, entry].slice(-c.dLedger);
+      if (s.applied.includes(d.id)) bad = `2: ${nameOf(d.to)} takes the delivery ${d.id} twice`;
+      s.applied.push(d.id);
+    }
+    const reg = rules.answerWaits ? null : handOver(w);
+    w.hereD.push({ id: d.id, r: entry[1], thr: entry[2], reg, stale });
+    return { ans: rules.answerWaits && unsettled(w) ? null : { did: { r: entry[1], thr: entry[2] }, reg }, ...bad === undefined ? {} : { bad } };
+  };
+  /** The ingress has done with the first of its deliveries. */
+  const delivered = (s: State): string | undefined => {
+    const cur = s.i.cur!, d = cur.todo!.shift()!, did = cur.ans!.did, w = s.ws[d.to]!;
+    cur.ans = null;
+    cur.went!.push(d.id);
+    let bad: string | undefined;
+    if (did === null && s.applied.includes(d.id)) bad = `2: the ingress is told that nobody took ${d.id}, which ${nameOf(d.to)} did`;
+    if (did !== null) {
+      w.knows = Math.max(w.knows, did.r);
+      if (did.thr) { const more = deliveriesOf(d.to, d.id).map((m) => ({ ...m, throws: false })); cur.todo!.push(...more); cur.all!.push(...more.map(({ id }) => id)); }
+    }
+    if (cur.todo!.length === 0) { if (cur.it.t === "e") { cur.ph = "settle"; acted(s); } else done(s); } else acted(s);
+    return bad;
+  };
+  /** A verdict on a registration that an answer handed over. */
+  const heardOver = (s: State, k: number, v: "current" | "refused"): void => {
+    const w = s.ws[k]!;
+    if (v === "refused" && w.open && !over(w)) { w.halt = true; w.eff = []; }
+  };
+
+  const { i } = from;
+  // Callers.
+  for (const caller of from.callers) {
+    const step = stepOf(caller.x), x = caller.x, k = chainOf(x), w = from.ws[k]!;
+    if (step.by === "start" && w.born === 0 && caller.s === "idle") {
+      go(`${x} starts ${nameOf(k)}`, true, (s) => { Object.assign(s.ws[k]!, { born: 1, open: true }); s.callers.find((q) => q.x === x)!.s = "open"; });
+      continue;
+    }
+    if (w.born === 1 && !w.open && caller.s === "again") go(`${x} ends uncertain`, true, (s) => { Object.assign(s.callers.find((q) => q.x === x)!, { s: "end", v: "uncertain" }); });
+    if (w.born === 2 && (caller.s === "idle" || caller.s === "again" || caller.s === "confirm")) {
+      const inner = true;
+      // A start is known for good: whoever asks again sends its `settle` alone.
+      const input = step.by === "start" ? [x, 1] as [string, number] : w.inputs.find(([q]) => q === x);
+      const here = w.here.find(([q]) => q === x), owed = w.owed.find((q) => q.x === x);
+      const say = (v: Verdict): void => go(`${x} hears "${v}"`, inner, (s) => tell(s, x, v));
+      const unsure = (): void => go(`${x} ends uncertain`, inner, (s) => { Object.assign(s.callers.find((q) => q.x === x)!, { s: "end", v: "uncertain" }); });
+      if (!w.open) {
+        const kept = w.base.owed.find((q) => q.x === x), before = w.base.inputs.find(([q]) => q === x);
+        const pending = (r: number): boolean => w.base.emits.some((e) => e.r <= r && e.st !== 1);
+        if (step.by === "start") { if (w.sure) say("committed"); else if (rules.honest) say("owed"); else unsure(); }
+        else if (kept !== undefined) { if (rules.honest) unsure(); else say(kept.v); }
+        else if (before !== undefined) say(rules.honest && pending(before[1]) ? "owed" : "committed");
+        else if (here !== undefined) { if (here[1] === null) unsure(); else say(here[1]); }
+        else if (caller.s === "confirm") unsure();
+        else say("rejected");
+      } else if (here !== undefined) {
+        if (here[1] !== null) say(here[1]);
+        else go(`${x} joins its Update`, inner, (s) => { s.callers.find((q) => q.x === x)!.s = "open"; });
+      } else if (input === undefined && owed === undefined && over(w)) {
+        if (caller.s === "confirm") unsure(); else say("rejected");
+      } else if (w.n < c.wCallers) {
+        if (input === undefined && owed === undefined && caller.s === "confirm") unsure();
+        // Judged against the state it left itself, which it no longer fits.
+        else if (input === undefined && owed === undefined && caller.r > 0) say("rejected");
+        else go(`${x} ${caller.s === "idle" ? "arrives" : "is sent again"}`, inner, (s) => {
+          const c2 = s.callers.find((q) => q.x === x)!, w2 = s.ws[k]!;
+          w2.n += 1;
+          const news = input === undefined && owed === undefined;
+          if (news || rules.progress === "any") w2.took = true;
+          let h: Handler = owed ?? { x, v: "committed", r: input?.[1] ?? 0 };
+          if (news) {
+            if (step.fails) h = { x, v: "failed", r: 0 };
+            else {
+              h = { x, v: "committed", r: commit(w2, step) };
+              c2.r = h.r;
+              w2.inputs = [...w2.inputs, [x, h.r] as [string, number]].slice(-c.wLedger);
+            }
+          }
+          c2.s = "open";
+          w2.hs.push(h);
+          w2.here.push([x, null, h.r]);
+        });
+      }
+    }
+    if (caller.s === "end" && caller.v !== null && from.losses > 0 && caller.v !== "uncertain") {
+      go(`the answer to ${x} is lost`, false, (s) => { s.losses -= 1; Object.assign(s.callers.find((q) => q.x === x)!, { s: "again", v: null }); });
+    }
+    if (c.commands && caller.s === "end" && caller.v === "committed" && caller.cmd === 0 && takes(from) && i.wait.length === 0 && i.noted === 0 && !full(c, from)) {
+      go(`${x} sends its command`, true, (s) => { s.i.n += 1; s.i.q.push({ t: "c", x }); s.callers.find((q) => q.x === x)!.cmd = 1; });
+    }
+  }
+  from.ws.forEach((w, k) => {
+    const its = k === 0 ? "" : `${nameOf(k)}'s `;
+    // The first Workflow Task of an instance somebody started.
+    if (w.open && w.born === 1) {
+      const caller = c.steps.find((q) => q.by === "start" && (q.k ?? 0) === k);
+      if (caller !== undefined) go(`${nameOf(k)} runs its start`, true, (s) => {
+        const w2 = s.ws[k]!, r = commit(w2, caller);
+        Object.assign(w2, { born: 2, took: true, n: 1 });
+        s.callers.find((q) => q.x === caller.id)!.r = r;
+        w2.hs.push({ x: caller.id, v: "committed", r });
+        w2.here.push([caller.id, null, r]);
+      });
+      else {
+        const d = i.cur!.todo!.find((q) => q.start && q.to === k)!;
+        const runs = (s: State): W => {
+          const w2 = s.ws[k]!, r = commit(w2, { a: d.a });
+          Object.assign(w2, { born: 2, took: true, start: [d.id, r, d.throws] });
+          s.applied.push(d.id);
+          return w2;
+        };
+        go(`${nameOf(k)} runs its start before the Update that asks for it`, true, (s) => { runs(s); });
+        go(`${nameOf(k)} runs its start and answers`, true, (s) => {
+          if (runs(s).startStale) arrives(s, d, true);
+          const got = arrives(s, d, false)!;
+          s.i.cur!.ans = got.ans;
+        });
+      }
+    }
+    // Its effects and Timers.
+    if (w.open && w.born === 2 && !over(w)) {
+      for (const id of w.eff) go(`effect ${id} ends`, true, (s) => { const w2 = s.ws[k]!; w2.eff = w2.eff.filter((q) => q !== id); w2.took = true; commit(w2, stepOf(id)); });
+      for (const id of from.left) if (chainOf(id) === k) go(`Timer ${id} fires`, true, (s) => { s.left = s.left.filter((q) => q !== id); s.ws[k]!.took = true; commit(s.ws[k]!, stepOf(id)); });
+    }
+    // Its Activity.
+    const act = w.act;
+    if (w.open && act !== null) {
+      const h = k * 100 + act.r;
+      if (act.ans === null) {
+        if (act.t === "reg") {
+          if (w.ask === null && i.n < c.iServer && (rules.regPasses || takes(from) || reached(from, k) && !rules.answerWaits)) go(`${its}registration ${act.a} of ${act.r} arrives`.replace(/^r/, "the r"), true, (s) => {
+            s.i.n += 1;
+            if (asksFirst(s, k, act.r, act.a)) { s.ws[k]!.ask = { r: act.r, a: act.a, by: "W", yes: null }; return; }
+            const v = register(s, k, act.r, act.a);
+            s.ws[k]!.act!.ans = v;
+            if (v === "refused") s.ws[k]!.unheard = act.r;
+          });
+        } else {
+          const probe = copy(from), ans = offered(probe, h);
+          if (ans !== null) go(`the offer of ${named(h)} arrives: ${ans}`, true, (s) => { s.ws[k]!.act!.ans = offered(s, h); });
+        }
+      } else {
+        go(`${nameOf(k)} hears "${act.ans}" of ${act.r}`, true, (s) => {
+          const v = s.ws[k]!, heard = v.act!;
+          v.act = null;
+          if (heard.t === "reg") {
+            if (heard.ans === "refused") { if (!over(v)) { v.halt = true; v.eff = []; if (rules.withdraws) v.reg = -1; } }
+            else if (!heard.dirty) v.reg = heard.a;
+            if (v.unheard === heard.r) v.unheard = 0;
+          } else {
+            const e = v.emits.find((q) => q.r === heard.r);
+            if (e !== undefined) e.st = heard.ans === "accepted" ? 1 : 2;
+          }
+        });
+      }
+      if (from.drops > 0 && act.ans !== null) go(`the answer "${act.ans}" of ${named(h)} is lost and the attempt repeated`, false, (s) => { s.drops -= 1; s.ws[k]!.act!.ans = null; });
+      if (from.lates > 0 && (act.t === "off" || act.a !== 0)) {
+        go(`a copy of the ${act.t === "reg" ? "registration" : "offer"} of ${named(h)} is delayed`, false, (s) => { s.lates -= 1; s.late.push({ at: "ingress", t: act.t, k, r: act.r, a: act.a }); });
+        if (act.t === "reg" && act.ans !== null) go(`a copy of the shard's write of ${named(h)} is delayed`, false, (s) => { s.lates -= 1; s.late.push({ at: "shard", t: "reg", k, r: act.r, a: act.a }); });
+      }
+    }
+    if (w.ask !== null) {
+      const { r, a, by, yes } = w.ask;
+      if (yes === null) go(`the shard asks ${nameOf(k)} whether it still waits as of ${r}`, true, (s) => { const w2 = s.ws[k]!; w2.ask!.yes = w2.open && due(w2) === a; });
+      else go(`the shard decides ${named(k * 100 + r)}: ${yes ? "written if there is room" : "passed over"}`, true, (s) => {
+        const w2 = s.ws[k]!;
+        w2.ask = null;
+        let v: "current" | "refused" = "current";
+        if (by === "late") { if (yes) atShard(s, k, r, a); return undefined; }
+        if (yes) v = register(s, k, r, a); else w2.last = { r, a, v };
+        if (by === "W") {
+          if (w2.act?.t === "reg" && w2.act.r === r) w2.act.ans = v;
+          if (v === "refused") w2.unheard = r;
+          return undefined;
+        }
+        heardOver(s, k, v);
+        if (c.exact) return delivered(s);
+        done(s);
+        return undefined;
+      });
+    }
+  });
+  // Late copies: nobody hears their answer.
+  from.late.forEach((l, at) => from.ws[l.k]!.ask !== null && l.t === "reg" ? undefined
+    : l.t === "del" ? go(`the late delivery ${l.d.id} reaches ${nameOf(l.k)}`, true, (s) => { s.late.splice(at, 1); return arrives(s, l.d, l.stale)?.bad; })
+    : go(`the late ${l.t === "reg" ? "registration" : "offer"} of ${named(l.k * 100 + l.r)} reaches the ${l.at}`, true, (s) => {
+      s.late.splice(at, 1);
+      const w = s.ws[l.k]!;
+      // The shard knows nothing of what the ingress remembers.
+      const asks = l.t === "reg" && (l.at === "shard" ? rules.verify && w.shard === null : asksFirst(s, l.k, l.r, l.a));
+      if (l.at === "shard") {
+        if (w.seen.includes(`${l.r}/${l.a}`)) return;
+        if (asks) w.ask = { r: l.r, a: l.a, by: "late", yes: null }; else atShard(s, l.k, l.r, l.a);
+        return;
+      }
+      if (!takes(s)) return;
+      if (l.t === "off") { offered(s, l.k * 100 + l.r); return; }
+      s.i.n += 1;
+      if (asks) w.ask = { r: l.r, a: l.a, by: "late", yes: null }; else register(s, l.k, l.r, l.a);
+    }));
+  // The ingress.
+  const ends = (s: State): void => {
+    Object.assign(s.i, { n: 0, ids: [], rolling: false, due: false, wait: [], fresh: s.i.cur !== null });
+    for (const w of s.ws) w.last = null;
+    if (rules.losesPlace && s.i.cur?.ph === "do" && s.i.cur.went!.length > 0) { s.i.cur.ph = "settle"; s.i.cur.todo = []; }
+  };
+  // The ingress waits for the registration it was handed.
+  const waits = from.ws.some((w) => w.ask !== null);
+  if (i.rolling) {
+    const k = Math.floor(i.wait[0]! / 100), w = from.ws[k]!;
+    if (!w.open || w.n < c.wServer) go("the ingress hands its waiting offers back and ends its Run", true, (s) => {
+      const w2 = s.ws[k]!, his = s.i.wait.filter((h) => Math.floor(h / 100) === k);
+      if (w2.open) {
+        w2.n += 1; w2.took = true;
+        for (const e of w2.emits) if (e.st === 2 && his.includes(k * 100 + e.r)) e.st = 0;
+        if (w2.act?.ans === "deferred") w2.act.ans = null;
+      }
+      s.i.wait = s.i.wait.filter((h) => !his.includes(h));
+      if (s.i.wait.length === 0) ends(s);
+    }, true);
+  } else if (!waits && !i.doing && (i.due || i.n >= c.iOthers) && !i.fresh) {
+    go(i.wait.length > 0 ? "the ingress begins to end its Run" : "the ingress continues as new", true, (s) => {
+      if (s.i.wait.length > 0) s.i.rolling = true; else ends(s);
+    }, i.wait.length === 0);
+  }
+  const target = i.cur === null ? null : i.cur.it.t === "e" && i.cur.ph === "settle" ? Math.floor(i.cur.it.r / 100) : i.cur.it.t === "d" ? 0 : null;
+  const noRoom = target !== null && from.ws[target]!.open && from.ws[target]!.n >= c.wServer;
+  const blocked = i.doing && noRoom && (i.cur!.it.t === "d" && !over(from.ws[0]!) || i.cur!.it.t === "e" && rules.settle === "update");
+  // It sees only that no answer came, not why, so it leaves an attempt that is taken meanwhile as well.
+  const unanswered = c.exact && i.doing && i.cur?.ph === "do";
+  if (rules.leaves && (unanswered || blocked) && !waits && i.n >= c.iOthers) go("the ingress continues as new, its action still to be done", true, (s) => {
+    s.i.doing = false;
+    if (s.i.cur!.ph === "do") {
+      s.i.cur!.ans = null;
+      if (!rules.keepsReach) {
+        for (const w of s.ws) if (w.born === 1) w.startStale = true;
+        for (const w of s.ws) for (const h of w.hereD) h.stale = true;
+        for (const l of s.late) if (l.t === "del") l.stale = true;
+      }
+    }
+    ends(s);
+  }, true);
+  if (from.iRolls > 0 && i.n > 0 && !i.due && !i.rolling) go("the ingress's Run is due to end", false, (s) => { s.iRolls -= 1; s.i.due = true; });
+  if (i.noted !== 0 && !from.ws[Math.floor(i.noted / 100)]!.open && !full(c, from)) go(`the ingress takes up ${named(i.noted)} of the closed W`, true, (s) => { s.i.q.push({ t: "e", r: s.i.noted }); s.i.noted = 0; });
+  if (i.doing && i.cur !== null) {
+    const { it, ph } = i.cur;
+    if (it.t === "e" && ph === "read") {
+      const h = it.r, k = Math.floor(h / 100);
+      go(`the ingress performs ${named(h)}`, true, (s) => {
+        const found = signals(s, h);
+        const todo = c.exact && found === "held" ? deliveriesOf(k, named(h)) : [];
+        s.i.cur = todo.length > 0 ? { it, ph: "do", todo, ans: null, went: [], all: todo.map(({ id }) => id) } : { it, ph: "settle" };
+        acted(s);
+        if (found === "nowhere") return `2: the accepted Signals of ${named(h)} are lost`;
+        if (found === "done") return s.perf.includes(h) ? undefined : `2: the accepted Signals of ${named(h)} are passed over`;
+        const his = s.perf.filter((q) => Math.floor(q / 100) === k), again = his.includes(h), later = his.some((q) => q > h);
+        s.perf.push(h);
+        if (again) return `2: the Signals of ${named(h)} are performed twice`;
+        if (later) return `1: the Signals of ${named(h)} are performed after ${named(Math.max(...his))}`;
+        return undefined;
+      });
+    } else if (ph === "do") {
+      const d = i.cur.todo![0]!, w = from.ws[d.to]!;
+      if (i.cur.ans === null) {
+        if (d.start && w.born === 0) go(`the start of ${nameOf(d.to)} is created`, true, (s) => { Object.assign(s.ws[d.to]!, { born: 1, open: true }); });
+        else if (w.born === 2 || !w.open) {
+          if (arrives(copy(from), d, false) !== null) go(`the delivery ${d.id} is answered`, true, (s) => {
+            const got = arrives(s, d, false)!;
+            s.i.cur!.ans = got.ans;
+            return got.bad;
+          });
+        }
+        if (from.lates > 0 && w.born === 2) go(`a copy of the delivery ${d.id} is delayed`, false, (s) => { s.lates -= 1; s.late.push({ at: "W", t: "del", k: d.to, r: 0, a: 0, d, stale: false }); });
+      } else {
+        if (w.ask === null) go(`the ingress hears of ${d.id}`, true, (s) => {
+          const reg = s.i.cur!.ans!.reg, w2 = s.ws[d.to]!;
+          if (reg !== null) {
+            if (asksFirst(s, d.to, ...reg)) { w2.ask = { r: reg[0], a: reg[1], by: "delivery", yes: null }; return undefined; }
+            heardOver(s, d.to, register(s, d.to, ...reg));
+          }
+          return delivered(s);
+        });
+        // One it heard, whose registration it is making, is lost no more.
+        if (from.drops > 0 && w.ask?.by !== "delivery") go(`the answer to ${d.id} is lost and the attempt repeated`, false, (s) => { s.drops -= 1; s.i.cur!.ans = null; });
+        if (from.lates > 0) go(`a copy of the delivery ${d.id} is delayed`, false, (s) => { s.lates -= 1; s.late.push({ at: "W", t: "del", k: d.to, r: 0, a: 0, d, stale: false }); });
+      }
+    } else if (it.t === "e") {
+      const h = it.r, k = Math.floor(h / 100), w = from.ws[k]!;
+      if (!w.open || rules.settle === "signal" || w.n < c.wServer) go(`the ingress settles ${named(h)}`, true, (s) => {
+        const w2 = s.ws[k]!, missed = s.i.cur!.all?.filter((id) => !s.i.cur!.went!.includes(id)) ?? [];
+        if (w2.open) {
+          if (rules.settle === "update") w2.n += 1;
+          w2.took = w2.took || rules.progress === "any" || w2.emits.some((e) => e.r === h % 100);
+          w2.emits = w2.emits.filter((e) => e.r !== h % 100);
+          w2.settled.push(h % 100);
+        } else if (rules.closedRecord) s.rec.push(h);
+        if (!s.i.led.includes(h)) s.i.led.push(h);
+        done(s);
+        return missed.length === 0 ? undefined : `2: the delivery ${missed[0]!} is never made`;
+      });
+    } else if (it.t === "c") {
+      go(`the command of ${it.x} is performed`, true, (s) => {
+        const caller = s.callers.find((q) => q.x === it.x)!;
+        caller.cmd = 2;
+        done(s);
+        if (stepOf(it.x).throws && !s.perf.includes(chainOf(it.x) * 100 + caller.r)) return `3: the command of ${it.x} is performed before the Signals of ${caller.r}, of which it was told`;
+        return undefined;
+      });
+    } else if (it.t === "p") {
+      go("another command is performed", true, (s) => { done(s); });
+    } else {
+      const w = from.ws[0]!;
+      if (w.ask === null && (!w.open || over(w) || w.n < c.wServer)) go("the delivery reaches W", true, (s) => {
+        const w2 = s.ws[0]!;
+        if (w2.open && !over(w2)) {
+          w2.n += 1; w2.took = true;
+          const r = commit(w2, { a: c.dA });
+          if (unsettled(w2)) {
+            w2.reg = -1;
+            if (w2.act?.t === "reg") w2.act.dirty = true;
+            if (asksFirst(s, 0, r, due(w2))) { w2.ask = { r, a: due(w2), by: "delivery", yes: null }; s.i.cur!.ph = "settle"; return; }
+            heardOver(s, 0, register(s, 0, r, due(w2)));
+          }
+        }
+        done(s);
+      });
+    }
+  }
+  if (takes(from) && i.wait.length === 0 && i.noted === 0 && !full(c, from)) {
+    if (from.plain > 0) go("another command is accepted", false, (s) => { s.plain -= 1; s.i.n += 1; s.i.q.push({ t: "p" }); });
+    if (from.deliveries > 0) go("a command for W is accepted", false, (s) => { s.i.n += 1; s.i.q.push(c.exact ? { t: "d", id: `d${s.deliveries}` } : { t: "d" }); s.deliveries -= 1; });
+  }
+  // What else may happen.
+  if (from.terms > 0) from.ws.forEach((w, k) => {
+    if (w.open && c.mortal.includes(k)) go(`${nameOf(k)} is terminated`, false, (s) => {
+      s.terms -= 1;
+      const w2 = s.ws[k]!;
+      Object.assign(w2, { open: false, act: null, eff: [], hs: [], killed: true });
+      for (const caller of s.callers) if (caller.s === "open" && chainOf(caller.x) === k) caller.s = rules.caller === "carry" && w2.owed.some((o) => o.x === caller.x) ? "confirm" : "again";
+    });
+  });
+  if (from.evicts > 0 && i.led.length > 0) go("the ingress's ledger yields its oldest", false, (s) => { s.evicts -= 1; s.i.led.shift(); });
+  if (from.sRolls > 0 && !waits && from.ws.some((w) => w.seen.length > 0)) go("the shard continues as new", false, (s) => { s.sRolls -= 1; for (const w of s.ws) w.seen = []; });
+  if (!from.keys) go("the registry gets room", false, (s) => { s.keys = true; });
+  return out;
+}
+
+/** Whether nothing is left to do, and what is wrong with such a state. */
+const finished = (s: State): boolean => s.i.cur === null && s.i.q.length === 0 && s.i.wait.length === 0 && s.i.noted === 0 && s.late.length === 0 &&
+  s.callers.every((k) => k.s === "end" && (k.v !== "committed" || k.cmd !== 1)) &&
+  s.ws.every((w) => w.ask === null && !(w.open && w.born === 1) && (!w.open || w.emits.length === 0 && w.act === null && !regOwed(w)));
+function wrongAtRest(s: State): string | undefined {
+  for (const [k, w] of s.ws.entries()) {
+    const it = k === 0 ? "W" : nameOf(k);
+    if (w.unheard !== 0 && !w.halt && w.open) return `5: the registration of ${w.unheard} was refused and ${it} goes on`;
+    if (w.shard !== null && (w.open ? due(w) === 0 : !w.killed)) return `6: the registry keeps ${JSON.stringify(w.shard)} of an instance that ${w.open ? "waits for nothing" : "ended"}`;
+    if (w.open && !over(w) && w.a !== 0 && w.shard?.a !== w.a) return `6: the registry lacks what ${it} waits for`;
+  }
+  return undefined;
+}
+
+/** `s` without what no later step reads: without late copies nobody asks for a settled hand-off or a decided registration again, and only a closed W is read from its records. */
+function slim(c: Case, s: State): State {
+  const { ws, i } = s, copies = s.lates > 0 || s.late.length > 0;
+  if (!copies) {
+    for (const w of ws) w.seen = [];
+    i.led = i.led.filter((h) => ws[Math.floor(h / 100)]!.emits.some((e) => e.r === h % 100));
+    const live = new Set(i.cur?.todo?.map(({ id }) => id));
+    for (const w of ws) {
+      w.dl = w.dl.filter(([id]) => live.has(id) || w.start?.[0] === id);
+      w.base.dl = w.base.dl.filter(([id]) => live.has(id));
+      w.hereD = w.hereD.filter(({ id }) => live.has(id));
+    }
+    s.applied = s.applied.filter((id) => live.has(id));
+  }
+  if (s.terms === 0 && !c.noKeys && !c.steps.some((k) => k.ends)) for (const w of ws) if (w.open) {
+    w.told = []; w.settled = []; w.base = { r: 0, emits: [], inputs: [], owed: [], dl: [] };
+  }
+  // Whoever has its answer for good reads W no more.
+  if (s.losses === 0) {
+    const answered = (x: string): boolean => s.callers.find((k) => k.x === x)!.s === "end";
+    for (const w of ws) {
+      w.here = w.here.filter(([k]) => !answered(k));
+      if (c.wLedger >= c.steps.length) w.inputs = w.inputs.filter(([k]) => !answered(k));
+    }
+  }
+  if (!c.steps.some((k) => k.by === "start")) for (const w of ws) w.sure = false;
+  return s;
+}
+
+interface Found { rule: string; path: string[] }
+interface Result {
+  states: number; complete: boolean; found: Map<string, Found>;
+  /** Every schedule of at most so many steps was searched. */
+  depth: number;
+}
+/** Where a search stops for want of room, well below what a hosted runner has: resident memory and the files of the queue. */
+const roomBytes = { memory: 8 * 2 ** 30, files: 8 * 2 ** 30 };
+
+
+/** Numbers without end, outside the heap. */
+class Ints {
+  private data = new Int32Array(1 << 16);
+  length = 0;
+  push(value: number): void {
+    if (this.length === this.data.length) { const more = new Int32Array(this.data.length * 2); more.set(this.data); this.data = more; }
+    this.data[this.length] = value;
+    this.length += 1;
+  }
+  at(index: number): number { return this.data[index]!; }
+}
+/** The states still to be expanded, in order: full blocks wait in files, so that neither heap nor memory holds them. */
+class Queue {
+  static readonly block = 1 << 24;
+  private readonly folder = mkdtempSync(join(tmpdir(), "protocol-model-"));
+  private tail: Buffer = Buffer.alloc(Queue.block); private tailAt = 0;
+  private head: Buffer | null = null; private headAt = 0; private headEnd = 0;
+  private readonly files: string[] = [];
+  private written = 0;
+  /** The bytes ever written to files, read ones included. */
+  spilled = 0;
+  push(text: string): void {
+    const bytes = Buffer.byteLength(text, "latin1");
+    if (this.tailAt + bytes + 4 > Queue.block) {
+      const file = join(this.folder, String(this.written)), handle = openSync(file, "w"), packed = deflateRawSync(this.tail.subarray(0, this.tailAt), { level: 1 });
+      this.written += 1;
+      this.spilled += packed.length;
+      writeSync(handle, packed);
+      closeSync(handle);
+      this.files.push(file);
+      this.tailAt = 0;
+    }
+    this.tailAt = this.tail.writeInt32LE(bytes, this.tailAt);
+    this.tailAt += this.tail.write(text, this.tailAt, "latin1");
+  }
+  shift(): string {
+    if (this.head === null || this.headAt === this.headEnd) {
+      const file = this.files.shift();
+      if (file === undefined) { this.head = Buffer.from(this.tail.subarray(0, this.tailAt)); this.tailAt = 0; } else { this.head = inflateRawSync(readFileSync(file)); rmSync(file); }
+      this.headAt = 0;
+      this.headEnd = this.head.length;
+    }
+    const bytes = this.head.readInt32LE(this.headAt), from = this.headAt + 4;
+    this.headAt = from + bytes;
+    return this.head.toString("latin1", from, this.headAt);
+  }
+  close(): void { rmSync(this.folder, { recursive: true }); }
+}
+/** The number of each state, by the first 128 bits of its SHA-256. Two states with one digest would hide one of them. */
+class Known {
+  private table = new Int32Array(1 << 17).fill(-1);
+  private readonly digests = new Ints();
+  count = 0;
+  is(id: number, text: string): boolean {
+    const digest = createHash("sha256").update(text, "latin1").digest();
+    return [0, 1, 2, 3].every((part) => this.digests.at(id * 4 + part) === digest.readInt32LE(part * 4));
+  }
+  /** The state's number, and whether it is new. */
+  add(text: string): [number, boolean] {
+    const digest = createHash("sha256").update(text, "latin1").digest();
+    const parts = [digest.readInt32LE(0), digest.readInt32LE(4), digest.readInt32LE(8), digest.readInt32LE(12)] as const;
+    let slot = parts[0] & (this.table.length - 1);
+    for (;;) {
+      const id = this.table[slot]!;
+      if (id < 0) break;
+      if (parts.every((part, k) => this.digests.at(id * 4 + k) === part)) return [id, false];
+      slot = (slot + 1) & (this.table.length - 1);
+    }
+    this.table[slot] = this.count;
+    for (const part of parts) this.digests.push(part);
+    this.count += 1;
+    if (this.count * 2 > this.table.length) {
+      const table = new Int32Array(this.table.length * 2).fill(-1);
+      for (let id = 0; id < this.count; id += 1) {
+        let at = this.digests.at(id * 4) & (table.length - 1);
+        while (table[at]! >= 0) at = (at + 1) & (table.length - 1);
+        table[at] = id;
+      }
+      this.table = table;
+    }
+    return [this.count - 1, true];
+  }
+}
+
+function search(c: Case, seconds: number): Result {
+  const known = new Known(), queue = new Queue(), parent = new Ints(), how = new Ints(), found = new Map<string, Found>();
+  const labels: { text: string; inner: boolean; roll: boolean; iroll: boolean }[] = [], labelIds = new Map<string, number>();
+  // The next states of state v stand from `starts` v to `starts` v + 1. `rests`: v is at rest or its next own step is a fault.
+  const starts = new Ints(), next = new Ints(), by = new Ints(), rests = new Ints();
+  const pathTo = (at: number): string[] => { const p: string[] = []; for (let k = at; k > 0; k = parent.at(k)) p.push(labels[how.at(k)]!.text); return p.reverse(); };
+  const report = (rule: string, at: number, last: string[]): void => {
+    const key = rule.replace(/\d+(?=[^:\d]|$)/g, "n").replace(/\{.*?\}/g, "…").replace(/^n/, rule[0]!);
+    if (!found.has(key)) found.set(key, { rule, path: [...pathTo(at), ...last] });
+  };
+  const add = (s: State, from: number, label: number): number => {
+    const text = JSON.stringify(s), [id, fresh] = known.add(text);
+    if (fresh) { queue.push(text); parent.push(from); how.push(label); }
+    return id;
+  };
+  add(begin(c), 0, 0);
+  const until = Date.now() + seconds * 1000;
+  let at = 0;
+  for (; at < known.count; at += 1) {
+    if ((at & 1023) === 0 && (Date.now() > until || queue.spilled > roomBytes.files || (at & 0xffff) === 0 && process.memoryUsage.rss() > roomBytes.memory)) break;
+    const s = JSON.parse(queue.shift()) as State;
+    let rest = finished(s);
+    if (rest) { const bad = wrongAtRest(s); if (bad !== undefined) report(bad, at, []); }
+    starts.push(next.length);
+    for (const e of edges(c, s)) {
+      // A state behind a fault is not followed: what comes after says nothing new.
+      if (e.bad !== undefined) { report(e.bad, at, [e.label]); rest ||= e.inner; continue; }
+      const key = `${e.label}|${e.inner}|${e.roll === true}|${e.iroll === true}`;
+      let label = labelIds.get(key);
+      if (label === undefined) { label = labels.length; labelIds.set(key, label); labels.push({ text: e.label, inner: e.inner, roll: e.roll === true, iroll: e.iroll === true }); }
+      next.push(add(slim(c, e.to), at, label));
+      by.push(label);
+    }
+    rests.push(rest ? 1 : 0);
+  }
+  const complete = at === known.count, states = known.count, depth = pathTo(Math.min(at, states - 1)).length - (complete ? 0 : 1);
+  queue.close();
+  if (complete) {
+    starts.push(next.length);
+    // Rule 7: whether every state can come to rest by itself; one whose every way ends at a fault is not counted.
+    const into = new Int32Array(states + 2);
+    for (let e = 0; e < next.length; e += 1) if (labels[by.at(e)]!.inner) into[next.at(e) + 2]! += 1;
+    for (let v = 2; v < into.length; v += 1) into[v]! += into[v - 1]!;
+    const back = new Int32Array(into[states + 1]!);
+    for (let v = 0; v < states; v += 1) for (let e = starts.at(v); e < starts.at(v + 1); e += 1) if (labels[by.at(e)]!.inner) { back[into[next.at(e) + 1]!] = v; into[next.at(e) + 1]! += 1; }
+    const can = new Uint8Array(states), todo = new Int32Array(states);
+    let open = 0;
+    for (let v = 0; v < states; v += 1) if (rests.at(v) === 1) { can[v] = 1; todo[open] = v; open += 1; }
+    while (open > 0) {
+      open -= 1;
+      const v = todo[open]!;
+      for (let e = into[v]!; e < into[v + 1]!; e += 1) { const u = back[e]!; if (can[u] === 0) { can[u] = 1; todo[open] = u; open += 1; } }
+    }
+    const stuck = can.indexOf(0);
+    if (stuck >= 0) report("7: no way to rest from here", stuck, [`(${brief(replay(c, stuck, parent, known))})`]);
+    // And no round that holds an end of a Run; it counts only when it is fair: what could happen in each of its states happens in it.
+    const part = components(states, starts, next);
+    const always = new Map<number, Set<string>>(), taken = new Map<number, Set<string>>(), rolls = new Map<number, [number, string, boolean]>();
+    for (let v = 0; v < states; v += 1) for (let e = starts.at(v); e < starts.at(v + 1); e += 1) {
+      const l = labels[by.at(e)]!, p = part[v]!;
+      if ((l.roll || l.iroll) && part[next.at(e)] === p && !(rolls.get(p)?.[2] ?? false)) rolls.set(p, [v, l.text, l.roll]);
+    }
+    if (rolls.size > 0) for (let v = 0; v < states; v += 1) {
+      const p = part[v]!;
+      if (!rolls.has(p)) continue;
+      const could = new Set<string>();
+      if (!taken.has(p)) taken.set(p, new Set());
+      for (let e = starts.at(v); e < starts.at(v + 1); e += 1) {
+        const l = labels[by.at(e)]!;
+        if (l.inner) could.add(l.text);
+        if (part[next.at(e)] === p) taken.get(p)!.add(l.text);
+      }
+      const so = always.get(p);
+      always.set(p, so === undefined ? could : new Set([...so].filter((k) => could.has(k))));
+    }
+    for (const [p, [v, label, his]] of rolls) if ([...always.get(p)!].every((k) => taken.get(p)!.has(k))) report(`7: ${his ? "W's" : "the ingress's"} Runs follow each other without progress`, v, [label, "(and round again)"]);
+  }
+  return { states, complete, found, depth };
+}
+
+/** The state `at`, made again from the first one along the way to it, since only its digest was kept. */
+function replay(c: Case, at: number, parent: Ints, known: Known): State {
+  const line: number[] = [];
+  for (let k = at; k > 0; k = parent.at(k)) line.push(k);
+  let s = begin(c);
+  for (const id of line.reverse()) {
+    const to = edges(c, s).filter((e) => e.bad === undefined).map((e) => slim(c, e.to)).find((state) => known.is(id, JSON.stringify(state)));
+    if (to === undefined) throw new Error("the state is not reached again");
+    s = to;
+  }
+  return s;
+}
+
+const brief = (s: State): string => `${s.ws.map((w, k) => `${nameOf(k)} ${w.open ? "open" : "closed"} n=${w.n} waits=${due(w)} reg=${w.reg} act=${w.act === null ? "-" : `${w.act.t}${w.act.r}`} emits=${JSON.stringify(w.emits)} hs=${w.hs.length} eff=${w.eff.length}`).join("; ")}; ` +
+  `ingress n=${s.i.n} cur=${JSON.stringify(s.i.cur)} q=${s.i.q.length} wait=${s.i.wait.length} rolling=${s.i.rolling} noted=${s.i.noted}; callers ${s.callers.map((k) => `${k.x}:${k.s}`).join(" ")}`;
+
+/** The strongly connected component of each node (Tarjan, without recursion). */
+function components(n: number, starts: Ints, next: Ints): Int32Array {
+  const index = new Int32Array(n).fill(-1), low = new Int32Array(n), part = new Int32Array(n).fill(-1), held = new Int32Array(n), work = new Int32Array(n), edge = new Int32Array(n);
+  let count = 0, parts = 0, holds = 0, deep = 0;
+  for (let root = 0; root < n; root += 1) {
+    if (index[root]! >= 0) continue;
+    work[0] = root; deep = 1; edge[root] = starts.at(root);
+    while (deep > 0) {
+      const v = work[deep - 1]!;
+      if (index[v]! < 0) { index[v] = low[v] = count; count += 1; held[holds] = v; holds += 1; }
+      if (edge[v]! < starts.at(v + 1)) {
+        const to = next.at(edge[v]!);
+        edge[v]! += 1;
+        if (index[to]! < 0) { edge[to] = starts.at(to); work[deep] = to; deep += 1; } else if (part[to]! < 0) low[v] = Math.min(low[v]!, index[to]!);
+      } else {
+        if (low[v] === index[v]) { for (;;) { holds -= 1; const u = held[holds]!; part[u] = parts; if (u === v) break; } parts += 1; }
+        deep -= 1;
+        if (deep > 0) { const u = work[deep - 1]!; low[u] = Math.min(low[u]!, low[v]!); }
+      }
+    }
+  }
+  return part;
+}
+
+// The rules compared.
+const today: Rules = { offer: "defer", end: "all", caller: "hold", own: false, regPasses: false, settle: "update", leaves: false, closedRecord: false, verify: false, withdraws: false, progress: "any", honest: false,
+  keepsReach: false, anyReach: false, keepsAck: false, forgetsDeliveries: false, answerWaits: false, losesPlace: false, startUnkept: false, startByKind: false };
+const v4: Rules = { ...today, offer: "refuse", end: "nothing", caller: "unconfirmed" };
+const v5: Rules = { ...today, offer: "refuse", end: "registration", regPasses: true, progress: "news", honest: true };
+const variants: Record<string, Rules> = {
+  today, v4,
+  "v5-hold": { ...v5, caller: "hold" }, "v5-carry": { ...v5, caller: "carry" }, "v5-owed": { ...v5, caller: "owed" }, "v5-fence": { ...v5, offer: "fence", caller: "hold" },
+  v6: { ...v5, caller: "owed", settle: "signal", closedRecord: true, verify: true },
+  v7: { ...v5, caller: "owed", leaves: true, closedRecord: true, verify: true, withdraws: true, progress: "any" },
+};
+// One part of v7 taken away or exchanged.
+const parts: Record<string, Partial<Rules>> = {
+  holdsAction: { leaves: false }, noRecord: { closedRecord: false }, noAsking: { verify: false }, noWithdrawal: { withdraws: false }, notHonest: { honest: false }, regFenced: { regPasses: false },
+  news: { progress: "news" }, hold: { caller: "hold" }, carry: { caller: "carry" }, unconfirmed: { caller: "unconfirmed" }, fence: { offer: "fence", caller: "hold" }, own: { own: true }, ownHold: { own: true, caller: "hold" }, ownFence: { own: true, offer: "fence", caller: "hold" },
+  endsAtOnce: { end: "nothing" }, defers: { offer: "defer" },
+};
+// Version 7 with a known fault put back, by which an addition to the model shows that it finds one.
+const plants: Record<string, Partial<Rules>> = {
+  anyReach: { anyReach: true, verify: false }, keepsAck: { keepsAck: true }, forgetsDeliveries: { forgetsDeliveries: true },
+  answerWaits: { answerWaits: true, regPasses: false, leaves: false }, losesPlace: { losesPlace: true },
+  startUnkept: { startUnkept: true }, startByKind: { startByKind: true },
+};
+for (const [name, part] of Object.entries(plants)) variants[`plant-${name}`] = { ...variants.v7!, ...part };
+// The proposal, no part of version 7.
+variants["v7+reach"] = { ...variants.v7!, keepsReach: true };
+// The same with one of the changes taken away, or the registration's way past the fence.
+const lacking: Record<string, Partial<Rules>> = {
+  1: { leaves: false }, 2: { closedRecord: false }, 3: { verify: false }, 4: { withdraws: false }, 5: { honest: false }, fence: { regPasses: false },
+};
+for (const [name, part] of Object.entries(lacking)) variants[`less-${name}`] = { ...variants["v7+reach"]!, ...part };
+for (const [name, part] of Object.entries(parts)) variants[`v7-${name}`] = { ...variants.v7!, ...part };
+
+// The situations, each small enough to be searched whole.
+const small: Omit<Case, "name" | "rules" | "steps"> = {
+  wCallers: 2, wServer: 3, iOthers: 3, iServer: 4, room: 2, wLedger: 9, plain: 0, deliveries: 0, dA: 2,
+  terms: 0, late: 0, losses: 0, evicts: 0, iRolls: 0, sRolls: 0, drops: 0, noKeys: false, always: false, commands: true,
+  exact: false, dLedger: 9, chains: 1, unborn: [], mortal: [0], receivers: [],
+};
+const x = (id: string, more: Partial<Step> = {}): Step => ({ id, by: "caller", ...more });
+const effect = (id: string, more: Partial<Step> = {}): Step => ({ id, by: "effect", ...more });
+const start = (id: string, more: Partial<Step> = {}): Step => ({ id, by: "start", ...more });
+const timer = (id: string, more: Partial<Step> = {}): Step => ({ id, by: "timer", ...more });
+const situations: Record<string, Partial<Case> & { steps: Step[] }> = {
+  crowd: { steps: [x("x", { throws: true }), x("y", { throws: true }), timer("t", { throws: true })], room: 1, plain: 1, iRolls: 1 },
+  timers: { steps: [x("x", { throws: true }), x("y", { throws: true }), timer("t", { throws: true }), timer("u", { throws: true })], room: 1, commands: false },
+  fullW: { steps: [x("x", { throws: true }), x("y", { throws: true }), effect("e", { a: 1 })], plain: 1 },
+  fullWMany: { steps: [x("x", { throws: true }), x("y", { throws: true }), effect("e", { a: 1 }), effect("f", { a: 2 }), effect("g", { a: 3 })], plain: 1, commands: false },
+  delivery: { steps: [x("x", { throws: true }), x("y", { a: 1 }), effect("e", { a: 3 })], deliveries: 1, plain: 1, commands: false },
+  deliveryMany: { steps: [x("x", { throws: true }), x("y", { a: 1 }), effect("e", { a: 3 }), effect("f", { a: 4 }), effect("g", { a: 5 })], deliveries: 1, commands: false },
+  deliveriesFull: { steps: [x("x"), x("y", { a: 1 }), effect("e", { a: 3 }), effect("f", { a: 4 }), effect("g", { a: 5 })], deliveries: 2, commands: false },
+  lateReg: { steps: [x("x", { a: 1 }), x("y", { a: 0 })], late: 1, iRolls: 1, sRolls: 1 },
+  lateEnd: { steps: [x("x", { a: 1 }), x("y", { ends: true, throws: true })], late: 1, iRolls: 1, sRolls: 1 },
+  refusedReg: { steps: [x("x", { a: 1 }), x("y", { a: 0 }), x("z")], noKeys: true, iRolls: 1 },
+  ledgerOfW: { steps: [x("x", { throws: true }), x("y"), x("z")], wLedger: 1, room: 1, plain: 1 },
+  insists: { steps: [x("x", { a: 1, throws: true, insists: true }), x("y", { throws: true, insists: true }), timer("t", { a: 2 })], always: true, room: 1, plain: 1, iRolls: 1 },
+  insistsKilled: { steps: [x("x", { throws: true, insists: true }), x("y", { insists: true })], terms: 1, losses: 1, room: 1, plain: 1 },
+  yielded: { steps: [x("x"), x("y")], wLedger: 1, losses: 1 },
+  noCommit: { steps: [x("x", { throws: true }), x("y", { fails: true })], room: 1, plain: 1 },
+  killed: { steps: [x("x", { throws: true }), x("y", { a: 1 })], terms: 1, room: 1, plain: 1 },
+  killedLossy: { steps: [x("x", { throws: true }), x("y", { a: 1 })], terms: 1, losses: 1, room: 1, plain: 1 },
+  killedLate: { steps: [x("x", { throws: true }), timer("t", { throws: true })], terms: 1, late: 1, evicts: 1, iRolls: 1, commands: false },
+  busyCaller: { steps: [x("x", { a: 1, throws: true })], always: true, losses: 1 },
+  mix1: { steps: [x("x", { a: 1, throws: true }), x("y", { a: 0 })], late: 1, terms: 1, iRolls: 1 },
+  mix2: { steps: [x("x", { a: 1, throws: true }), effect("e", { a: 0, throws: true })], always: true, late: 1, losses: 1, sRolls: 1 },
+  mix3: { steps: [x("x", { a: 1 }), x("y", { a: 0, throws: true })], always: true, late: 1, iRolls: 1, sRolls: 1, noKeys: true },
+  mix4: { steps: [x("x", { throws: true }), x("y", { ends: true, throws: true })], always: true, losses: 1, iRolls: 1, room: 1, plain: 1 },
+  mix5: { steps: [x("x", { a: 1, throws: true })], always: true, deliveries: 1, late: 1, terms: 1, noKeys: true },
+  mix6: { steps: [x("x", { a: 1, throws: true }), timer("t", { a: 0, throws: true })], late: 1, terms: 1, evicts: 1, losses: 1, room: 1, commands: false },
+  late2: { steps: [x("x", { a: 1 }), x("y", { a: 0 })], late: 2, iRolls: 1, sRolls: 1, commands: false },
+  killedLate2: { steps: [x("x", { throws: true }), timer("t", { throws: true })], terms: 1, late: 2, evicts: 2, iRolls: 1, commands: false },
+  haltedLate: { steps: [x("x", { a: 1 })], late: 1, iRolls: 1, noKeys: true, commands: false },
+  drop1: { steps: [x("x", { a: 1, throws: true }), x("y", { a: 0 })], drops: 2, iRolls: 1, sRolls: 1, noKeys: true, room: 1, plain: 1 },
+  drop2: { steps: [x("x", { throws: true }), effect("e", { a: 1, throws: true })], drops: 1, late: 1, terms: 1, evicts: 1, iRolls: 1, commands: false },
+  drop3: { steps: [x("x", { a: 1, throws: true })], drops: 1, late: 1, deliveries: 1, iRolls: 1, noKeys: true },
+  // Deliveries as attempts of their own. Off: a second instance, starts; keys, the shard's Run and the ingress's ledger where not named.
+  again: { steps: [x("x", { a: 1 })], exact: true, deliveries: 1, drops: 1, late: 1, always: true, commands: false },
+  againRoll: { steps: [x("x"), timer("t", { a: 3 })], exact: true, deliveries: 1, drops: 1, late: 1, iRolls: 1, plain: 1, commands: false },
+  againBack: { steps: [x("x", { throws: true }), timer("t", { a: 0 })], exact: true, deliveries: 1, room: 1, plain: 1, commands: false },
+  againStands: { steps: [timer("s", { a: 1 }), x("x", { throws: true }), timer("t", { a: 1 })], exact: true, deliveries: 1, plain: 1, commands: false },
+  againFull: { steps: [x("x"), x("y", { a: 1 }), effect("e", { a: 3 })], exact: true, deliveries: 2, plain: 1, commands: false },
+  againLost: { steps: [x("x"), timer("t", { a: 0 })], exact: true, deliveries: 1, drops: 1, late: 1, iRolls: 1, sRolls: 1, commands: false },
+  againYields: { steps: [x("x")], exact: true, deliveries: 2, late: 1, always: true, dLedger: 1, commands: false },
+  // Two instances. Off: late copies, terminations, lost answers, keys, commands.
+  pair: { steps: [x("x", { throws: true }), x("v", { k: 1, throws: true })], exact: true, chains: 2, receivers: [[{ to: 1, a: 1 }], [{ to: 0, a: 1 }]], commands: false },
+  pairFull: { steps: [x("x", { throws: true }), x("y"), x("v", { k: 1, throws: true }), x("w", { k: 1 })], exact: true, chains: 2, receivers: [[{ to: 1, a: 1 }], [{ to: 0, a: 1 }]], commands: false },
+  pairDrain: { steps: [x("x", { throws: true }), x("v", { k: 1, throws: true }), effect("e", { a: 2 }), effect("f", { k: 1, a: 2 })], exact: true, chains: 2, wCallers: 1, wServer: 2,
+    receivers: [[{ to: 1, a: 1 }], [{ to: 0, a: 1 }]], commands: false },
+  cascade: { steps: [x("x", { throws: true })], exact: true, chains: 3, wCallers: 1, wServer: 2, receivers: [[{ to: 1, a: 1 }, { to: 2, a: 1 }]], iRolls: 1, plain: 1, commands: false },
+  cascadeBack: { steps: [x("x", { throws: true }), effect("e", { a: 2 })], exact: true, chains: 2, wCallers: 1, wServer: 2, receivers: [[{ to: 1, a: 1, throws: true }], [{ to: 0, a: 1 }]], iRolls: 1, commands: false },
+  cascadeLate: { steps: [x("x", { throws: true })], exact: true, chains: 3, wCallers: 1, wServer: 2, receivers: [[{ to: 1, a: 1 }, { to: 2 }]], iRolls: 1, late: 1, drops: 1, commands: false },
+  // Starts. Off: late copies, keys, the shard's Run.
+  startOf: { steps: [start("s", { a: 1, throws: true, insists: true }), x("y", { throws: true })], unborn: [0], room: 1, plain: 1, iRolls: 1 },
+  startKilled: { steps: [start("s", { throws: true })], unborn: [0], terms: 1, losses: 1, always: true, room: 1, plain: 1 },
+  startPopulation: { steps: [x("x", { throws: true })], exact: true, chains: 2, unborn: [1], receivers: [[{ to: 1, a: 1, throws: true, start: true }], [{ to: 0, a: 1 }]], iRolls: 1, drops: 1, commands: false },
+  startPopulationKilled: { steps: [x("x", { throws: true })], exact: true, chains: 2, unborn: [1], mortal: [1], terms: 1, receivers: [[{ to: 1, a: 1, throws: true, start: true }], [{ to: 0, a: 1 }]], drops: 1, commands: false },
+  mixed: { steps: [x("x", { a: 1, throws: true }), x("y", { a: 0, throws: true })], terms: 1, late: 1, losses: 1, iRolls: 1, sRolls: 1, evicts: 1, room: 1, plain: 1 },
+  mixedKeys: { steps: [x("x", { a: 1, throws: true }), x("y", { a: 0 }), effect("e", { a: 2, throws: true })], deliveries: 1, late: 1, iRolls: 1, noKeys: true, room: 1 },
+  // Many of the rare events together, for a large machine.
+  mixedDeliveries: { steps: [x("x", { a: 1, throws: true }), timer("t", { a: 0 })], exact: true, deliveries: 2, dA: 2, late: 1, drops: 1, losses: 1, iRolls: 1, sRolls: 1, terms: 1, plain: 1, commands: false },
+  mixedPair: { steps: [x("x", { throws: true }), x("v", { k: 1, throws: true }), effect("e", { a: 2 }), effect("f", { k: 1, a: 2 })], exact: true, chains: 2, mortal: [0, 1], wCallers: 1, wServer: 2,
+    receivers: [[{ to: 1, a: 1 }], [{ to: 0, a: 1 }]], late: 1, drops: 1, terms: 1, iRolls: 1, evicts: 1, commands: false },
+  mixedStart: { steps: [start("s", { a: 1, throws: true, insists: true }), timer("t", { a: 0, throws: true })], exact: true, chains: 2, unborn: [0, 1], mortal: [0, 1],
+    receivers: [[{ to: 1, a: 1, throws: true, start: true }], [{ to: 0, a: 2 }]], late: 1, drops: 1, losses: 1, terms: 1, iRolls: 1, room: 1, commands: false },
+  lossy: { steps: [x("x", { a: 1, throws: true }), x("y", { a: 0 })], losses: 1, iRolls: 1, plain: 1, room: 1 },
+};
+
+// node protocol-model.ts <variants> <situations> [seconds in all] [brief]: names with commas, or "all"; "mix*" is every name that begins so.
+const [ofRules = "all", ofSituations = "all", limit = "20", form = ""] = process.argv.slice(2);
+const chosen = (list: string, name: string): boolean => list === "all" || list.split(",").some((k) => k.endsWith("*") ? name.startsWith(k.slice(0, -1)) : k === name);
+const until = Date.now() + Number(limit) * 1000;
+if (ofRules === "list") console.log(JSON.stringify(Object.keys(situations)));
+for (const [ruleName, rules] of Object.entries(variants)) for (const [name, situation] of Object.entries(situations)) {
+  if (!chosen(ofRules, ruleName) || !chosen(ofSituations, name)) continue;
+  const left = (until - Date.now()) / 1000;
+  if (left <= 0) { console.log(`${ruleName} ${name}: not begun, no time left`); continue; }
+  const began = Date.now(), { states, complete, found, depth } = search({ ...small, ...situation, name, rules }, left);
+  const faults = [...found.values()], kinds = [...new Set(faults.map(({ rule, path }) => form === "brief" ? `${rule.split(":")[0]!} (${path.length - (rule.startsWith("7") ? 1 : 0)} steps)` : rule))];
+  console.log(`${ruleName} ${name}: ${states} states${complete ? "" : `, NOT COMPLETE, searched whole up to ${depth} steps, rule 7 not checked`}, ${((Date.now() - began) / 1000).toFixed(1)} s, ${faults.length === 0 ? "no fault" : `breaks ${kinds.join("; ")}`}`);
+  if (form !== "brief") for (const { rule, path } of faults) console.log(`  ${rule}\n${path.map((p, k) => `    ${k + 1}. ${p}`).join("\n")}`);
+}
