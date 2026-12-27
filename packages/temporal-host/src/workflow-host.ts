@@ -8,8 +8,9 @@
  * before it enters Event History and never changes state. Host arrivals (a due timer, an Activity's result or its failure
  * for good) are queued as they resolve and applied one at a time in that recorded order (`nextArrival`), which is the
  * schedule the kernel sees. One whose wait is gone from the host view (it closed first) is stale and is dropped. The
- * kernel's refusal of any other, a rejection included, halts the chain, as a failure for good does: dropped, it would be a
- * stop nobody sees, and whatever input commits next would start the effect again, calling its handler by accident.
+ * kernel's refusal of any other, a rejection included, holds its step, as a failure for good does (`held-steps.ts`): the
+ * instance goes on, and the step rests until a person releases it. Dropped, it would be a stop nobody sees, and whatever
+ * input commits next would start the effect again, calling its handler by accident.
  *
  * Under durable scheduling every input the host applies carries Workflow time in epoch milliseconds as its logical time,
  * never one before the state's own (`hostInstant`), which absolute Date and Cron Timers need; the kernel advances its clock
@@ -29,7 +30,7 @@
  *
  * Every committed candidate is first judged against the chain's capacity bounds (`chain-candidate.ts`), so an overflow
  * commits, publishes and starts nothing: a caller's Update is refused in its validator, a population delivery or start
- * fails with the bound's code, and a host arrival halts the chain as an unsupported arrival does.
+ * fails with the bound's code, and a host arrival leaves its step held.
  *
  * Under a population scope the instance registers its open Message and Signal waits' addresses with the population
  * ingress whenever they change, one Activity at a time from the main loop, and clears them when it ends or halts. That
@@ -55,6 +56,10 @@
  * most `updatesInFlight` caller Updates and `settle`s run at once and the ingress sends one Update at a time, so a
  * hand-back's wake finds one of the ten in-flight slots; and a Run continues as new by its Update count whether or not it
  * committed (`chainRolloverDue`).
+ *
+ * A release permits one more attempt of a held step in the turn that takes it: a firing is judged, an effect's Activity
+ * scheduled, and the receipt returned, so no released step ever waits for the main loop. It is no input and waits for no
+ * registration and no answer of the ingress, which the main loop sees to after it. Its handler is installed last.
  *
  * An ended or halted instance keeps its Workflow until the ingress settled every Signal it threw: the ingress accepts a
  * hand-off by reference and reads the Signals from the chain, so the chain alone holds them. Until then it continues as
@@ -86,19 +91,21 @@ import {
   clockStimulus,
   decodeRouted,
   historyBudget,
-  hostFailureHalt,
+  effectRun,
   hostInstant,
   hostOwnsLogicalTime,
   hostScheduled,
   hostScheduledInput,
+  hostWork,
+  mayRoll,
   nextArrival,
   planHost,
   readOrRefusal,
   timerDelayMs,
+  WorkKind,
   type Arrival,
-  type EffectRequest,
+  type EffectRun,
   type ReadOrRefused,
-  type ScriptRequest,
 } from "./host-machine.js";
 import { handlerQueue } from "./handler-queue.js";
 import { canonicalJson } from "./canonical-json.js";
@@ -115,6 +122,7 @@ import {
   type RunUsage,
 } from "./capacity.js";
 import { InputOrigin, answerIn, committedOutcome, derivedRefusal, heldOf, judgeCommitted, noCarry, startBound, successorCarry, withDelivery, type ChainFrame, type HeldCarry, type Judged, type PopulationOrigin } from "./chain-candidate.js";
+import { arrivalCause, carriedHolds, changesHeld, heldStepChanged, heldSteps, noHolds, openedHolds, malformedRelease, readsAsRelease, releasedBefore, sameOccurrence, stillHeld, withHold, withoutHold, type HoldCause, type Holds } from "./held-steps.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
 import { allAnswered, dueOffers, handedBack, noOffers, offered } from "./emit-offers.js";
 import type {
@@ -138,9 +146,12 @@ import {
   type KernelPort,
   type PopulationPort,
   type ReachOutcome,
+  type ScriptSource,
   type WaitView,
 } from "./port.js";
 import {
+  HoldReason,
+  HoldReceived,
   RunKind,
   ResultKind,
   Scheduling,
@@ -161,19 +172,24 @@ import {
   stateQuery,
   publicationQuery,
   recordedAnswerQuery,
+  releaseHoldUpdate,
   rejectionType,
   settleUpdate,
   startNotCommitted,
   snapshotView,
   timerFireUpdate,
+  malformedEffectResult,
   owedSignals,
+  unsupportedScriptFormat,
   workflowClosed,
   type CommandResult,
   type Halt,
+  type HoldRelease,
   type HostActivities,
   type HostConfig,
   type HostSnapshot,
   type ProcessResult,
+  type ReleaseReceipt,
   type RunProcessArgs,
 } from "./protocol.js";
 import { distinctAddresses, type RegistrationVerdict, type WaitAddress } from "./population-registry.js";
@@ -196,19 +212,20 @@ function rejection(code: string): ApplicationFailure {
 }
 
 /**
- * The halt a non-retryable effect Activity failure leaves, once its turn comes while its wait is open. Temporal hands the
- * Workflow an `ActivityFailure` whose message is the server's "Activity task failed" and whose cause is the Activity's own
- * refusal, so the refusal is read from the cause. An effect result over its bound halts as the arrival loop and the memory
- * host halt it, `unsupported` with the bound's code; any other refusal (a Script language admission should have refused, a
- * result the kernel cannot read) is a host failure.
+ * Why a non-retryable failure of an effect's Activity holds its step, once its turn comes while its wait is open. Temporal
+ * hands the Workflow an `ActivityFailure` whose message is the server's "Activity task failed" and whose cause is the
+ * Activity's own refusal, so the refusal is read from the cause, by its type. The text of a refusal stays in the Run's
+ * Event History, since a handler wrote it at any length.
  */
-export function effectFailureHalt(key: string, error: unknown): Halt {
-  const refusal = error instanceof ActivityFailure && error.cause !== undefined ? error.cause : error;
-  const effectResultBound = capacityCode(CapacityBound.EffectResult);
-  if (refusal instanceof ApplicationFailure && refusal.type === effectResultBound) {
-    return { commandId: arrivalCommandId({ key }), outcome: "unsupported", code: effectResultBound };
+export function effectFailureCause(error: unknown): HoldCause {
+  const refusal = error instanceof ActivityFailure ? error.cause : error;
+  if (!(refusal instanceof ApplicationFailure)) return { reason: HoldReason.Unknown, received: HoldReceived.Unknown };
+  switch (refusal.type) {
+    case capacityCode(CapacityBound.EffectResult): return { reason: HoldReason.AnswerTooLarge, received: HoldReceived.Answer };
+    case malformedEffectResult: return { reason: HoldReason.AnswerUnreadable, received: HoldReceived.Answer };
+    case unsupportedScriptFormat: return { reason: HoldReason.ScriptLanguage, received: HoldReceived.None };
+    default: return { reason: HoldReason.StepFailed, received: HoldReceived.Failure };
   }
-  return hostFailureHalt(key, refusal instanceof Error ? refusal.message : String(refusal));
 }
 
 /**
@@ -299,6 +316,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   let instance = args.kind === RunKind.Continue ? restored(port.decodeState(program, args.state)) : null;
   /** The logical time of an input the host applies now. */
   const instant = (): number => hostInstant(port, instance?.state ?? null, Date.now());
+  let holds: Holds = args.kind === RunKind.Continue && instance !== null ? openedHolds(args.holds, instance.view) : noHolds;
   let log = openLog(args.kind === RunKind.Continue ? args.cursor : initialCursor);
   let halt: Halt | null = args.kind === RunKind.Continue ? args.halt : null;
   let commits = 0;
@@ -358,7 +376,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (!over()) halt = { commandId: "host:population", outcome: "unsupported", code };
   };
   /**
-   * The barrier before every answer to a caller: `answer`, taken in the turn in which nothing is `owed`. Waking says only that nothing
+   * The barrier before every answer to a caller's input: `answer`, taken in the turn in which nothing is `owed`. Waking says only that nothing
    * was owed when the condition was evaluated: a later job of the same activation may have committed since, and what one
    * wait brought may have been undone during the next, so the waiter looks again and one predicate names all it waits for.
    * An ended or halted chain owes the removal of its addresses, which the main loop makes before the Run ends, so the
@@ -390,7 +408,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   setHandler(hostViewQuery, (from) => textPage({
     firstRunId: workflowInfo().firstExecutionRunId, startAnswered,
     revision: log.cursor.revision, view: instance === null ? null : snapshotView(instance.view), halt,
-    owed: over() ? owedSignals(held.emits) : null,
+    owed: over() ? owedSignals(held.emits) : null, holds: over() ? [] : heldSteps(holds),
   } satisfies HostSnapshot, from));
   setHandler(populationSignalQuery, (question) => instance === null || over()
     ? { instanceId: null, receivers: packReceivers([]), refusesVariables: false }
@@ -462,6 +480,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   };
   const commitJudged = (judged: Extract<Judged<S>, { committed: true }>): void => {
     instance = { state: judged.state, view: judged.view };
+    holds = stillHeld(holds, judged.view);
     log = judged.log;
     held = judged.carry;
     commits += 1;
@@ -566,9 +585,15 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   ] as const;
   /** The first answer of the input Temporal now hands the Run, when it committed before. */
   const answeredBefore = (): CommandResult | null => answeredInput(inputs, currentUpdateInfo()?.id);
+  /** A caller's input through the kernel; one that would change the attempt of a held step is refused, whatever it is. */
+  const judgeCallers = ({ commandId, input }: DecodedStimulus<I>): Judged<S> => {
+    const judged = judge(commandId, input);
+    return judged.committed && changesHeld(holds, judged.view)
+      ? { committed: false, rejected: true, outcome: "rejected", code: heldStepChanged, capacity: false } : judged;
+  };
   const submitted = (route: Route, stimulus: JsonValue): CommandResult => {
-    const { commandId, input } = admitted(route, stimulus);
-    const judged = commit(commandId, input);
+    const judged = judgeCallers(admitted(route, stimulus));
+    if (judged.committed) commitJudged(judged);
     if (judged.committed) inputs = remembered(inputs, currentUpdateInfo()?.id, log.cursor.revision);
     return commandResult(judged, log.cursor.revision);
   };
@@ -587,8 +612,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
         // once in a Run, so repeats are bounded by the ledger, not by the history mark.
         if (known) return;
         refuseBeyond(historyFence(taken, usage()));
-        const { commandId, input } = admitted(route, stimulus);
-        const verdict = judge(commandId, input);
+        const verdict = judgeCallers(admitted(route, stimulus));
         if (!verdict.committed && (verdict.rejected || verdict.capacity)) throw rejection(verdict.code);
       },
     });
@@ -684,10 +708,24 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     );
   };
 
+  const scriptOf = (wait: WaitView): ScriptSource | null => port.scriptOf(program, wait);
+  const { taskQueue: engineQueue } = workflowInfo();
+  /** Starts the Activity of `run`; `judgeCommitted` refused every key whose queue's name Temporal would not take. */
+  const perform = ({ activity, request }: EffectRun): void => {
+    const taskQueue = activity === "executeEffect" ? handlerQueue(engineQueue, request) : engineQueue;
+    own(effects, request.key, () => scheduleActivity<EffectResult>(activity satisfies keyof HostActivities, [request], { ...activityOptions, taskQueue }),
+      (result) => { arrivals.push({ kind: ArrivalKind.Effect, key: request.key, effect: request.occurrence, result }); },
+      // Temporal retries every other failure (`transportRetry`).
+      (error) => { arrivals.push({ kind: ArrivalKind.EffectFailure, key: request.key, cause: effectFailureCause(error) }); });
+  };
+
   const reconcile = (draining: boolean): void => {
     if (!durable || instance === null) return;
-    const plan = planHost(instance.view, { timers: new Set(timers.keys()), effects: new Set(effects.keys()) },
-      (wait) => port.scriptOf(program, wait), !draining, Date.now());
+    // The work of a held step counts as live, so the plan neither sleeps for it nor starts it.
+    const live = (owned: ReadonlyMap<string, unknown>, kind: WorkKind): ReadonlySet<string> =>
+      new Set([...owned.keys(), ...holds.open.flatMap(({ work }) => work.kind === kind ? [work.key] : [])]);
+    const plan = planHost(instance.view, { timers: live(timers, WorkKind.Timer), effects: live(effects, WorkKind.Effect) },
+      scriptOf, !draining, Date.now());
     for (const key of plan.cancelTimers) { timers.get(key)?.cancel(); timers.delete(key); }
     for (const key of plan.cancelEffects) { effects.get(key)?.cancel(); effects.delete(key); }
     for (const { key, timer, deadlineMs } of plan.armTimers) {
@@ -698,16 +736,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     for (const { key, dueMs } of plan.awaitDue) {
       own(timers, key, () => sleep(timerDelayMs(dueMs, Date.now())), () => { timers.delete(key); reconciled = -1; });
     }
-    const perform = (activity: keyof HostActivities, taskQueue: string, request: EffectRequest | ScriptRequest): void => {
-      own(effects, request.key, () => scheduleActivity<EffectResult>(activity, [request], { ...activityOptions, taskQueue }),
-        (result) => { arrivals.push({ kind: ArrivalKind.Effect, key: request.key, effect: request.occurrence, result }); },
-        // Temporal retries every other failure (`transportRetry`).
-        (error) => { arrivals.push({ kind: ArrivalKind.EffectFailure, key: request.key, halt: effectFailureHalt(request.key, error) }); });
-    };
-    const { taskQueue: engineQueue } = workflowInfo();
-    // `judgeCommitted` refused every key whose queue's name Temporal would not take.
-    for (const request of plan.startEffects) perform("executeEffect", handlerQueue(engineQueue, request), request);
-    for (const request of plan.evaluateScripts) perform("evaluateScript", engineQueue, request);
+    for (const request of plan.startEffects) perform({ activity: "executeEffect", request });
+    for (const request of plan.evaluateScripts) perform({ activity: "evaluateScript", request });
   };
 
   const ownerOf = (arrival: Arrival): Map<string, CancellationScope> => {
@@ -719,25 +749,66 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return assertNever(arrival);
   };
 
-  /** Applies `arrival`, whose wait is open: the halt it leaves, `null` when it commits. */
-  const apply = (arrival: Arrival, wait: WaitView): Halt | null => {
-    if (arrival.kind === ArrivalKind.EffectFailure) return arrival.halt;
-    const commandId = arrivalCommandId(arrival);
+  /** Applies `arrival`, whose wait is open: why its step is held, `null` when it commits. */
+  const apply = (arrival: Arrival, wait: WaitView): HoldCause | null => {
+    if (arrival.kind === ArrivalKind.EffectFailure) return arrival.cause;
     if (arrival.kind === ArrivalKind.Effect && canonicalBytes(arrival.result) > chainCapacity.effectResultBytes) {
-      return { commandId, outcome: "unsupported", code: capacityCode(CapacityBound.EffectResult) };
+      return { reason: HoldReason.AnswerTooLarge, received: HoldReceived.Answer };
     }
-    const applied = commit(commandId, arrivalInput(port, arrival, wait, instant()));
-    return applied.committed ? null : { commandId, outcome: applied.outcome, code: applied.code };
+    const applied = commit(arrivalCommandId(arrival), arrivalInput(port, arrival, wait, instant()));
+    return applied.committed ? null : arrivalCause(arrival, applied.capacity);
+  };
+  /** Applies `arrival`, whose wait is open, or holds its step under a number of its own. */
+  const settle = (arrival: Arrival, wait: WaitView): void => {
+    const cause = apply(arrival, wait);
+    const work = hostWork(wait);
+    if (cause === null || work === null) return;
+    const next = withHold(holds, wait, work, cause, Date.now());
+    if ("open" in next) holds = next;
+    else halt = next;
   };
 
+  /** Uses the permission `release` gives, if the hold it names still stands. The hold proves that its work was due, so no clock is asked again. */
+  const released = ({ life, number, occurrence, commandId }: HoldRelease): ReleaseReceipt => {
+    const hold = holds.open.find((open) => open.number === number);
+    const wait = hold === undefined || instance === null ? null : awaited(instance.view, hold.work);
+    const work = wait === null ? null : hostWork(wait);
+    if (over() || wait === null || work === null || life !== workflowInfo().firstExecutionRunId || !sameOccurrence(wait.id, occurrence)) {
+      return { kind: "over", commandId };
+    }
+    holds = withoutHold(holds, number);
+    switch (work.kind) {
+      case WorkKind.Timer: settle({ kind: ArrivalKind.Timer, key: work.key, timer: wait.id, deadlineMs: work.dueMs }, wait); break;
+      case WorkKind.Effect: perform(effectRun(wait, work, scriptOf)); break;
+      default: assertNever(work);
+    }
+    inputs = remembered(inputs, currentUpdateInfo()?.id, log.cursor.revision);
+    return { kind: "released", commandId, revision: log.cursor.revision };
+  };
+  // The last handler: the SDK hands an Update that waited for this Run to its handler as that is installed, and by now the
+  // Run has the holds, its timers and all that a release uses.
+  setHandler(releaseHoldUpdate, fenced(async (release: HoldRelease) =>
+    releasedBefore(inputs, currentUpdateInfo()?.id, release.commandId) ?? released(release)), {
+    validator: (release: HoldRelease) => {
+      const known = answeredBefore() !== null;
+      if (!known && over()) throw rejection(workflowClosed);
+      fence();
+      if (known) return;
+      refuseBeyond(historyFence(taken, usage()));
+      if (canonicalBytes(release) > chainCapacity.stimulusBytes) throw rejection(capacityCode(CapacityBound.Stimulus));
+      if (!readsAsRelease(release)) throw rejection(malformedRelease);
+    },
+  });
+
   const rolloverDue = (): boolean => chainRolloverDue(taken, usage(), budget);
-  const successor = (current: { readonly state: S }): RunProcessArgs => {
+  const successor = (current: { readonly state: S; readonly view: HostView }): RunProcessArgs => {
     // Only the main loop registers, and it calls this between registrations, so none crosses into the next Run.
     if (registry.kind !== "acknowledged") throw new TypeError("a Run cannot continue as new before the registry acknowledged its waits");
     const state = port.encodeState(current.state);
     const registeredAddresses = JSON.parse(registry.addresses) as JsonValue;
-    return { kind: RunKind.Continue, program: args.program, config, population: scope, state, cursor: log.cursor,
-      ...successorCarry(frame, canonicalBytes(state), log.cursor, { ...held, registeredAddresses }, halt, inputs) };
+    const carried = carriedHolds(holds, current.view);
+    return { kind: RunKind.Continue, program: args.program, config, population: scope, state, cursor: log.cursor, holds: carried,
+      ...successorCarry(frame, canonicalBytes(state), log.cursor, { ...held, registeredAddresses }, carried, halt, inputs) };
   };
   // The input that began the first Run is its progress; its work starts in the next one should a trigger have fired.
   if (args.kind !== RunKind.Continue) taken += 1;
@@ -754,13 +825,15 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     }
     await reportPopulation();
     if (reconciled !== commits) continue;
-    if (draining && effects.size === 0 && arrivals.length === 0) {
+    const quiet = (): boolean => mayRoll({ activities: effects.size, arrivals: arrivals.length, over: over() });
+    if (draining && quiet()) {
       // A handler still running may wait on a registration or an offer that only this loop performs, for its own commit
       // or for one made while the Run drains, so the drain goes round again for either before the Run ends (#140).
       const owed = (): boolean => offerDue() || commits !== reconciled || populationOwed();
       await condition(() => allHandlersFinished() || owed());
       if (owed()) continue;
-      if (arrivals.length === 0 && halt === null && instance !== null && !ended()) {
+      // A handler that ran while the drain waited may have started an Activity.
+      if (quiet() && instance !== null) {
         return continueAsNew<(next: RunProcessArgs) => Promise<ProcessResult>>(successor(instance));
       }
     }
@@ -772,7 +845,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       taken += 1;
       ownerOf(arrival).delete(arrival.key);
       const wait = awaited(instance.view, arrival);
-      if (wait !== null) halt = apply(arrival, wait);
+      if (wait !== null) settle(arrival, wait);
     }
   }
 

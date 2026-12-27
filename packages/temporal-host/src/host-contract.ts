@@ -5,7 +5,7 @@
  */
 import type { PublicationCursor } from "./publication.js";
 import type { PopulationCarry, PopulationScope, UnsettledEmit } from "./population-contract.js";
-import type { HostView, JsonValue, ReachOutcome, Wire } from "./port.js";
+import type { HostView, JsonValue, OccurrenceId, ReachOutcome, Wire } from "./port.js";
 
 /** The Workflow type every process instance runs. */
 export const workflowType = "runProcess";
@@ -62,6 +62,7 @@ export type RunProcessArgs =
       readonly population: PopulationScope | null;
       readonly state: JsonValue;
       readonly cursor: PublicationCursor;
+      readonly holds: CarriedHolds;
       readonly carry: PopulationCarry;
       /** What the chain halted on, its texts cut to the room there was (`successorCarry`); it then lasts only for the Signals it owes. */
       readonly halt: Halt | null;
@@ -75,7 +76,65 @@ export interface CommandResult {
   readonly revision: number | null;
 }
 
-/** A host-generated input the kernel did not commit although its wait is open: the schedule cannot go on. */
+/** Why a step is held. */
+export enum HoldReason {
+  /** The kernel refused an answer the host could read. */
+  AnswerRefused = "answerRefused",
+  AnswerTooLarge = "answerTooLarge",
+  AnswerUnreadable = "answerUnreadable",
+  /** The step would have taken the instance over a bound of its chain. */
+  LimitReached = "limitReached",
+  /** The host runs no Script of its language. */
+  ScriptLanguage = "scriptLanguage",
+  /** What did the step failed for good, or the kernel refused to go on from a firing. */
+  StepFailed = "stepFailed",
+  Unknown = "unknown",
+}
+
+/** What the attempt of a held step had brought, which the host did not keep. */
+export enum HoldReceived {
+  Answer = "answer",
+  Failure = "failure",
+  None = "none",
+  Unknown = "unknown",
+}
+
+/** A step whose own work the host could not commit (`held-steps.ts`): it rests, and nothing else of the instance does. */
+export interface HeldStep {
+  /** Counts the holds of the instance's life, so none of them is ever mistaken for another. */
+  readonly number: number;
+  readonly atMs: number;
+  readonly reason: HoldReason;
+  readonly received: HoldReceived;
+  readonly occurrence: OccurrenceId;
+}
+
+/** The holds a chain hands its next Run: `open` names the work of each by its place in the state's work, whose keys `keys` digests. */
+export interface CarriedHolds {
+  readonly issued: number;
+  readonly keys: string;
+  readonly open: readonly (readonly [place: number, number: number, atMs: number, reason: HoldReason, received: HoldReceived])[];
+}
+
+/** The permission for one more attempt of a held step, its life, number and occurrence as one `HostSnapshot` showed them. */
+export interface HoldRelease {
+  /** `HostSnapshot.firstRunId`. */
+  readonly life: string;
+  readonly number: number;
+  readonly occurrence: OccurrenceId;
+  readonly commandId: string;
+}
+
+/**
+ * What became of a release. `released` says that it used the permission, at the publication head `revision`, and nothing of
+ * what the attempt will do, nor that the registry holds the waits it opened. `over` says that no such hold was there to use,
+ * so nothing changed.
+ */
+export type ReleaseReceipt =
+  | { readonly kind: "released"; readonly commandId: string; readonly revision: number }
+  | { readonly kind: "over"; readonly commandId: string };
+
+/** Why an instance goes on no more though the kernel's status is open: a registration was refused, or its hold numbers ran out. */
 export interface Halt {
   readonly commandId: string;
   readonly outcome: string;
@@ -120,6 +179,8 @@ export interface HostSnapshot {
   /** `null` before a committed start. */
   readonly view: SnapshotView | null;
   readonly halt: Halt | null;
+  /** The open instance's held steps, in the order they were held. */
+  readonly holds: readonly HeldStep[];
   /**
    * What keeps the Workflow of an instance that ended or halted, `null` when nothing does or the instance is still open:
    * how many Signals it threw that the population ingress has not settled, and the earliest revision that threw one.
@@ -139,6 +200,11 @@ export function owedSignals(emits: readonly UnsettledEmit[]): HostSnapshot["owed
   return first === undefined ? null
     : { signals: emits.reduce((sum, { held }) => sum + held.intents.length, 0), sinceRevision: first.revision };
 }
+
+/** The failure type of an effect's Activity whose result the kernel's codec cannot read. */
+export const malformedEffectResult = "malformed-effect-result";
+/** The failure type of a Script in a language the host does not run. */
+export const unsupportedScriptFormat = "UnsupportedScriptFormat";
 
 /** The failure type a validator refuses with; the message is the kernel's or the host's refusal code. */
 export const rejectionType = "rejected";

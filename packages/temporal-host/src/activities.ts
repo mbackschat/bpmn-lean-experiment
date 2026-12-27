@@ -13,7 +13,8 @@ import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
 import type { HandlerKey } from "./handler-queue.js";
 import type { EffectRequest } from "./host-machine.js";
-import { malformedEffectResult, readEffectResult } from "./kernel-port.js";
+import { malformedEffectResult } from "./host-contract.js";
+import { readEffectResult } from "./kernel-port.js";
 import type { EffectResult } from "./port.js";
 import type { HostActivities } from "./protocol.js";
 import { createPopulationActivities } from "./population-activities.js";
@@ -63,8 +64,8 @@ function jsonText(answer: unknown): string | null {
 
 /**
  * A handler's `answer` as the Workflow gets it, its outputs in name order. One beyond the effect-result bound fails the
- * Activity for good, and the chain halts with the bound's code, rather than Temporal refusing an oversized payload after
- * the fact; so does one the kernel cannot read, whose halt states the reason: the handler acted already, so a retry would
+ * Activity for good, and its step is held for it, rather than Temporal refusing an oversized payload after
+ * the fact; so does one the kernel cannot read: the handler acted already, so a retry would
  * only act again.
  */
 function accepted(answer: EffectResult): EffectResult {
@@ -134,7 +135,7 @@ export function createEngineActivities(options: Pick<HostActivityOptions, "scrip
       try {
         return accepted(evaluateScript(request, { timeoutMs: scriptLimit(options.scriptTimeoutMs) }));
       } catch (error) {
-        // A retry cannot help a language the host does not run; the Workflow halts on it.
+        // A retry cannot help a language the host does not run; the Workflow holds its step.
         if (error instanceof UnsupportedScriptFormat) throw ApplicationFailure.nonRetryable(error.message, error.name);
         throw error;
       }

@@ -1,0 +1,69 @@
+/**
+ * What the host decides of held steps (`held-steps.ts`), over kernel host views: which holds a commit leaves, how the next
+ * Run is handed them, the room an admission keeps for them, and when a Run may end while a released step is under way.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { Holds } from "../src/held-steps.ts";
+import type { CarriedHolds } from "../src/host-contract.ts";
+import type { HostView } from "../src/port.ts";
+import { byEffect, deadlineWon, effectFailedRunDue, effectOf, effectUnderDeadline, incidentOpen } from "./fixtures/host-views.ts";
+
+const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
+const held = await load("held-steps") as typeof import("../src/held-steps.ts");
+const { HoldReason, HoldReceived } = await load("host-contract") as typeof import("../src/host-contract.ts");
+const { hostWork, mayRoll } = await load("host-machine") as typeof import("../src/host-machine.ts");
+const { canonicalBytes, chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
+
+const cause = { reason: HoldReason.AnswerUnreadable, received: HoldReceived.Answer };
+/** `view` with each of its work held at 5, in the order of its waits. */
+const heldIn = (view: HostView, from: Holds = held.noHolds): Holds => view.openWaits.reduce((holds, wait) => {
+  const work = hostWork(wait);
+  const next = work === null ? holds : held.withHold(holds, wait, work, cause, 5);
+  return "open" in next ? next : assert.fail("the numbers ran out");
+}, from);
+
+test("the next Run is handed each hold by the place of its work, and reads the same holds from the same state", () => {
+  const holds = heldIn(effectUnderDeadline, { issued: 7, open: [] });
+  assert.deepEqual(held.heldSteps(holds).map(({ number, atMs, occurrence }) => [number, atMs, occurrence.elementId]), [[8, 5, "Task_Probe"], [9, 5, "Deadline"]]);
+  const carried = held.carriedHolds(holds, effectUnderDeadline);
+  assert.deepEqual([carried.issued, carried.open], [9, [[0, 8, 5, "answerUnreadable", "answer"], [1, 9, 5, "answerUnreadable", "answer"]]]);
+  assert.deepEqual(held.openedHolds(JSON.parse(JSON.stringify(carried)) as CarriedHolds, effectUnderDeadline), holds);
+  assert.throws(() => held.openedHolds(carried, effectFailedRunDue), /handed over with another state/u);
+});
+
+test("a hold ends when no wait asks for its attempt any more, and only a caller's input that leaves its step open with another is refused", () => {
+  const holds = heldIn(effectFailedRunDue);
+  const [open] = effectFailedRunDue.openWaits;
+  const moved: HostView = { ...effectFailedRunDue, openWaits: [{ ...open!, ends: byEffect({ ...effectOf(open)!, dueMs: 90_000 }) }] };
+  const cases: readonly (readonly [HostView, number, boolean])[] = [[effectFailedRunDue, 1, false], [moved, 0, true], [incidentOpen, 0, true], [deadlineWon, 0, false]];
+  for (const [view, left, refused] of cases) {
+    assert.deepEqual([held.stillHeld(holds, view).open.length, held.changesHeld(holds, view)], [left, refused], view.openWaits[0]!.id.elementId);
+  }
+});
+
+test("the widest hold takes 68 bytes and the frame around all of them 64 of the next Run's argument", () => {
+  const works = chainCapacity.pendingActivities + chainCapacity.pendingTimers;
+  const row = [works - 1, Number.MAX_SAFE_INTEGER, 8_640_000_000_000_000, HoldReason.AnswerUnreadable, HoldReceived.Unknown] as const;
+  const member = (open: CarriedHolds["open"]) => canonicalBytes({ holds: { issued: Number.MAX_SAFE_INTEGER, keys: "ffffffff", open } }) - 1;
+  assert.deepEqual([works, member([]), member([row, row]) - member([row])], [96, 64, 68]);
+  const name = canonicalBytes("holds") + 2;
+  assert.deepEqual([name + held.holdReserveBytes(0), held.holdReserveBytes(1) - held.holdReserveBytes(0)], [64, 68]);
+  for (const reason of Object.values(HoldReason)) {
+    for (const received of Object.values(HoldReceived)) {
+      assert.ok(name + held.holdReserveBytes(works) >= member(Array.from({ length: works }, () => [...row.slice(0, 3), reason, received] as unknown as typeof row)));
+    }
+  }
+});
+
+test("an instance that was given every number halts instead of using one twice", () => {
+  const [wait] = effectFailedRunDue.openWaits;
+  const next = held.withHold({ issued: Number.MAX_SAFE_INTEGER, open: [] }, wait!, hostWork(wait!)!, cause, 5);
+  assert.deepEqual(next, { commandId: `host:${hostWork(wait!)!.key}`, outcome: "unsupported", code: "host.capacity.holds" });
+});
+
+test("a Run ends only with no Activity under way, no arrival waiting and an instance that goes on", () => {
+  const quiet = { activities: 0, arrivals: 0, over: false };
+  assert.deepEqual([quiet, { ...quiet, activities: 1 }, { ...quiet, arrivals: 1 }, { ...quiet, over: true }].map(mayRoll), [true, false, false, false]);
+});

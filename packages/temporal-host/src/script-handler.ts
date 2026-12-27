@@ -15,6 +15,7 @@
 // guard-exception(13): a Script Task's source is model content run as an effect, never the model compiled to code.
 import vm from "node:vm";
 
+import { unsupportedScriptFormat } from "./host-contract.js";
 import type { ScriptRequest } from "./host-machine.js";
 import { defaultBounds, isJavascriptFormat } from "./kernel-port.js";
 import { EffectResultKind, type EffectResult, type JsonValue } from "./port.js";
@@ -25,7 +26,7 @@ export interface ScriptOptions {
 
 /** A Script in a language other than JavaScript reached the host: admission refuses them, so this is a host fault. */
 export class UnsupportedScriptFormat extends Error {
-  override readonly name = "UnsupportedScriptFormat";
+  override readonly name = unsupportedScriptFormat;
 }
 
 /**

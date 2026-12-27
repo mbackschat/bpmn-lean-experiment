@@ -28,6 +28,7 @@ import { InputOrigin, derivedRefusal, judgeCommitted, noCarry, startBound, withD
 import {
   Scheduling,
   workflowType,
+  malformedEffectResult,
   type CommandResult,
   type Halt,
   type HostConfig,
@@ -42,7 +43,7 @@ import {
   timerKey, WorkKind, type InputArrival, type ReadOrRefused,
 } from "./host-machine.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
-import { kernelPort, malformedEffectResult, readEffectResult } from "./kernel-port.js";
+import { kernelPort, readEffectResult } from "./kernel-port.js";
 import { endsByItself, unlessNotTaken } from "./not-taken.js";
 import { populationCommandDigest, processInstanceWorkflowId } from "./population-address.js";
 import type {
@@ -320,7 +321,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     const halt = chain.halt ?? (code === null ? null : { commandId: "host:population", outcome: "unsupported", code });
     // One start holds a Workflow ID here for good, so the ID names the life, and the population answers within the start.
     return pagedAnswer({ firstRunId: workflowId, startAnswered: chain.instance !== null, revision: chain.log.cursor.revision, view: chain.instance === null ? null : snapshotView(chain.instance.view), halt,
-      owed: chain.instance === null || this.#open(workflowId, chain) ? null : owedSignals(this.#held(workflowId, chain)) });
+      owed: chain.instance === null || this.#open(workflowId, chain) ? null : owedSignals(this.#held(workflowId, chain)), holds: [] });
   }
 
   async publication(workflowId: string, afterRevision: number, limit = 100): Promise<PublicationPage> {
