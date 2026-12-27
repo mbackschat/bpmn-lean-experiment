@@ -23,7 +23,8 @@ const { populationPort } = await load("population-port") as typeof import("../sr
 const registry = await load("population-registry") as typeof import("../src/population-registry.ts");
 const { inputUpdateId, keyedLookup, keyedRegistration } = await load("population-address") as typeof import("../src/population-address.ts");
 const { expandStrings } = await load("wire-codec") as typeof import("../src/wire-codec.ts");
-const { populationCapacity, registrationCapacityCode } = await load("population") as typeof import("../src/population.ts");
+const { populationCapacity } = await load("population") as typeof import("../src/population.ts");
+const { registrationCapacityCode } = await load("population-registration") as typeof import("../src/population-registration.ts");
 
 const sequence = (...tasks: Tasks): Promise<JsonValue> => boundarySequence("message", true, ...tasks);
 const workflowId = "W";

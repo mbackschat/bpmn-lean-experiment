@@ -53,11 +53,8 @@ import { historyBudget } from "./population-history.js";
 import type { DeploymentRequestRecord } from "./population-keys.js";
 import { MemoryPopulation, type PopulationChain, type PopulationChains } from "./population-memory.js";
 import { populationPort } from "./population-port.js";
-import {
-  configurationConflict,
-  populationCapacity,
-  registeredDeploymentIds,
-} from "./population.js";
+import { configurationConflict, populationCapacity } from "./population.js";
+import { registeredDeploymentIds } from "./population-registration.js";
 
 export { MemoryPopulation, heldChains, type PopulationChain, type PopulationChains } from "./population-memory.js";
 export { populationPort } from "./population-port.js";

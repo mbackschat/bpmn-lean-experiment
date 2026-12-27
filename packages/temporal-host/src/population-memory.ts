@@ -11,27 +11,29 @@
 import { InputOrigin, type PopulationOrigin } from "./chain-candidate.js";
 import {
   admitWaiting,
-  addressKeyRoom,
-  admitsNewRegistration,
   advance,
   answer,
-  deploymentCandidate,
-  deploymentWrites,
   emptyIngress,
   enqueueCommand,
   enqueueEmit,
+  sameEmit,
+  type Action,
+  type Answer,
+  type EmitReference,
+  type IngressState,
+} from "./population.js";
+import {
+  addressKeyRoom,
+  admitsNewRegistration,
+  deploymentCandidate,
+  deploymentWrites,
   registerDeployment,
   registrationCapacityCode,
   registrationRefusal,
   requestAnswered,
-  sameEmit,
   withRegistered,
-  type Action,
-  type Answer,
   type DeploymentAnswer,
-  type EmitReference,
-  type IngressState,
-} from "./population.js";
+} from "./population-registration.js";
 import { keyedLookup, keyedRegistration, registryShardOf } from "./population-address.js";
 import {
   askByShard, emptyKeyShard, keyShardCapacity, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,

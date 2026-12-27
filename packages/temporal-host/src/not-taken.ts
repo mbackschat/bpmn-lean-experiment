@@ -6,10 +6,11 @@
  * nothing changes.
  */
 import { CapacityBound, capacityCode, passingRefuser, type Refuser } from "./capacity.js";
+import { drainingCodes } from "./population.js";
 import {
   deploymentCapacityCode, deploymentDigestBoundCode, deploymentKeysBoundCode, deploymentMessageStartsBoundCode,
-  deploymentRequestConflictCode, deploymentRequestIdBoundCode, drainingCodes, messageStartNameBoundCode, processKeyBoundCode,
-} from "./population.js";
+  deploymentRequestConflictCode, deploymentRequestIdBoundCode, messageStartNameBoundCode, processKeyBoundCode,
+} from "./population-registration.js";
 
 /**
  * The refuser did not take the request: it ran nothing of it, changed nothing and recorded no answer, and `code` names

@@ -17,6 +17,7 @@ const { historyBudget } = await load("population-history") as typeof import("../
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
 const { populationPort: port } = await load("population-port") as typeof import("../src/population-port.ts");
 const population = await load("population") as typeof import("../src/population.ts");
+const { withRegistered } = await load("population-registration") as typeof import("../src/population-registration.ts");
 const carry = await load("population-carry") as typeof import("../src/population-carry.ts");
 const { RunFence, countedDigits, loads, receiverLoad, updateBudget } = await load("population-fence") as typeof import("../src/population-fence.ts");
 const { Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
@@ -334,7 +335,7 @@ test("a state that needs more receivers than the Run has Updates for is told, wh
     { ...state, currentIds: Array.from({ length: 200 }, (_, index) => index) },
   ];
   for (const candidate of longer) assert.equal(fence.lacks(candidate, 0, noLoad, "other"), fanOutCapacityCode);
-  const registered = population.withRegistered(state, 255, { count: 1_024, keys: 60_000, version: 9 });
+  const registered = withRegistered(state, 255, { count: 1_024, keys: 60_000, version: 9 });
   assert.ok(needs(fence, registered, most), "a shard's count is held at its widest");
 });
 

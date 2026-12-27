@@ -30,9 +30,8 @@ export {
   type RegisteredDeployment,
   type TimerFiringArgs,
 } from "./population-contract.js";
-export {
-  configurationConflictCode, deploymentRequestConflictCode, handOffsWaitingCode, populationCapacity, queueFullCode,
-} from "./population.js";
+export { configurationConflictCode, handOffsWaitingCode, populationCapacity, queueFullCode } from "./population.js";
+export { deploymentRequestConflictCode } from "./population-registration.js";
 export { deploymentLostCode } from "./population-lost.js";
 export { keyShardCapacity, type DeploymentRequestRecord } from "./population-keys.js";
 export { registryCapacity } from "./population-registry.js";
