@@ -18,6 +18,7 @@
  * (`NotTakenError`), never in a resolution (`rejected` in `population.ts`). And a record outlives the version that wrote
  * it, so a changed `CommandRecord` or resolution form must still read the records written before.
  */
+import type { LostDeployments } from "./population-lost.js";
 import type { Answer, IngressState, Queued } from "./population.js";
 import type { JsonValue, PopulationPort } from "./port.js";
 
@@ -31,6 +32,12 @@ export interface CommandAnswer {
   readonly atMs: number;
   readonly resolution: JsonValue;
   readonly chain: string | null;
+  /**
+   * The deployments that a Signal thrown while the command was answered could not ask whether it starts an instance of
+   * theirs, present only when there was one: a start by that Signal may be missing among the entries. It never says that
+   * one is, since what starts such a deployment has is not known. Of several Signals it tells of the one that lacked the most.
+   */
+  readonly lostDeployments?: LostDeployments;
 }
 
 /** The first answer of an identifier, which `answer` names, and the digest of the content that got it. */

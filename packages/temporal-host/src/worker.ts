@@ -84,7 +84,10 @@ export interface HostWorkerOptions {
   readonly namespace?: string;
   readonly taskQueue: string;
   readonly effects: EffectHandler;
-  /** The bound on one Script's evaluation, after which it is the effect's technical failure. */
+  /**
+   * The bound on one Script's evaluation, after which it is the effect's technical failure. A Script of a chain whose
+   * Activities have less time (`HostConfig.effectStartToCloseMs`) ends within that instead.
+   */
   readonly scriptTimeoutMs: number;
   readonly identity?: string;
 }

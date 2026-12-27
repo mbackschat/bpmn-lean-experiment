@@ -167,14 +167,18 @@ for (const [name, action] of Object.entries(reads)) {
       assert.equal(once(answer), every(20));
     });
     if (action.kind === "scanSnapshot") continue;
-    test(`${name}: a chain that moves ${when} its own Query, at a lookup page's end, is answered once`, async () => {
-      const world = waitingChains(inOneShard(300));
+    test(`${name}: a chain that moves ${when} its own Query, at a lookup page's end, is answered once`, async (context) => {
+      // A whole lookup page would end the Activity's page with it (`scanPageWorkflows`).
+      const { pageEntries } = registry.registryCapacity;
+      Object.assign(registry.registryCapacity, { pageEntries: 100 });
+      context.after(() => Object.assign(registry.registryCapacity, { pageEntries }));
+      const world = waitingChains(inOneShard(200));
       const last = named(registry.registryCapacity.pageEntries - 1);
       const moved = movingAt(world, last, (at, _query, asked) => at === when && asked === last);
       const { answer, pages } = await whole(world, action);
       assert.ok(moved());
       assert.equal(pages, 1, "the lookup's page ends inside one Activity page");
-      assert.equal(once(answer), every(300));
+      assert.equal(once(answer), every(200));
     });
   }
 

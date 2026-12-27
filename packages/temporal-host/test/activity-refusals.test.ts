@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { CancelledFailure } from "@temporalio/activity";
 import { MockActivityEnvironment } from "@temporalio/testing";
 import { ActivityFailure, ApplicationFailure } from "@temporalio/workflow";
 
@@ -111,3 +112,58 @@ test("any other non-retryable Activity refusal halts as a host failure carrying 
   assert.deepEqual(effectFailureHalt(request.key, delivered(refusal)),
     { commandId: "host:effect-key", outcome: "hostFailure", code: "Script format groovy is not run by this host" });
 });
+
+/** An effect Activity whose first handler never returns before `release`, and what became of its attempts. */
+function hanging() {
+  let release: () => void = () => undefined;
+  let runs = 0;
+  const { executeEffect } = createHostActivities({ scriptTimeoutMs: 1_000, effects: async () => {
+    runs += 1;
+    if (runs === 1) await new Promise<void>((resolve) => { release = resolve; });
+    return { kind: "success", outputs: [] } as unknown as EffectResult;
+  } });
+  const attempt = () => {
+    const environment = new MockActivityEnvironment();
+    return { environment, outcome: environment.run(executeEffect, request).then((answer) => answer.kind as string, (error: unknown) => error) };
+  };
+  return { attempt, release: () => { release(); }, runs: () => runs };
+}
+const soon = <T>(outcome: Promise<T>): Promise<T | "unsettled"> => Promise.race([outcome, new Promise<"unsettled">((resolve) => { setTimeout(resolve, 200, "unsettled"); })]);
+
+test("an effect whose attempt is over settles though its handler still runs, and the next attempt runs beside it", async () => {
+  const { attempt, release, runs } = hanging();
+  const first = attempt();
+  await new Promise((resolve) => setImmediate(resolve));
+  // The Worker's own timer cancels an attempt past its start-to-close time with this reason.
+  first.environment.cancel("TIMED_OUT");
+  const settled = await soon(first.outcome);
+  assert.ok(settled instanceof CancelledFailure, `the first attempt is ${String(settled)}`);
+  assert.equal(await soon(attempt().outcome), "success");
+  assert.equal(runs(), 2);
+  release();
+});
+
+// The attempt's time is not over then, so its answer still counts, and abandoning it would only repeat the effect.
+test("an effect a stopping Worker has under way ends with its handler's answer", async () => {
+  const { attempt, release } = hanging();
+  const { environment, outcome } = attempt();
+  await new Promise((resolve) => setImmediate(resolve));
+  environment.cancel("WORKER_SHUTDOWN");
+  assert.equal(await soon(outcome), "unsettled");
+  release();
+  assert.equal(await soon(outcome), "success");
+});
+
+// A Script holds the Worker's thread until its limit, so nothing can end it sooner, and a result that comes after its
+// attempt's time is dropped: every attempt would run the Script again to the same end.
+for (const [startToCloseTimeoutMs, scriptTimeoutMs, below] of [[600, 1_500, 600], [60_000, 200, 1_000]] as const) {
+  test(`a Script of a ${String(scriptTimeoutMs)} ms limit fails within its attempt's ${String(startToCloseTimeoutMs)} ms`, async () => {
+    const { evaluateScript } = createHostActivities({ effects: () => assert.fail("no effect runs"), scriptTimeoutMs });
+    const begun = performance.now();
+    const answer = await new MockActivityEnvironment({ startToCloseTimeoutMs }).run(evaluateScript, {
+      key: "effect-key", occurrence: request.occurrence, script: { format: "javascript", source: "while (true) {}", resultVariable: null }, context: [] });
+    const tookMs = performance.now() - begun;
+    assert.deepEqual(answer, { kind: "technicalFailure" });
+    assert.ok(tookMs < below, `it took ${String(Math.round(tookMs))} ms`);
+  });
+}

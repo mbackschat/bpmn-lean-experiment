@@ -5,6 +5,7 @@
  * bound within the ingress's answer reserve (`answerReserve`).
  */
 import { canonicalBytes, chainCapacity } from "./capacity.js";
+import { lostDeploymentsBytes, mostLost, type AskedDeployments } from "./population-lost.js";
 import type { FanOutPhase, Finish, IngressState } from "./population.js";
 import type { JsonValue, PopulationPort, ResolutionParts, Wire } from "./port.js";
 
@@ -13,7 +14,7 @@ import type { JsonValue, PopulationPort, ResolutionParts, Wire } from "./port.js
  * `growth` is that entry's bytes were it to settle now, less the identifiers its queue entry carried (`answerReserve`),
  * and
  * `listBytes` what the entry list adds with its first entry (a committed delivery leaves out an empty `cascade`);
- * `stopBytes` is the room kept for a stop entry (`fanOutBounds`).
+ * `stopBytes` is the room kept for how it may end (`fanOutBounds`).
  */
 export interface AnswerBytes {
   readonly growth: number;
@@ -35,7 +36,7 @@ export function fanningOut<P, S, M>(port: PopulationPort<P, S, M>, state: Ingres
     if (item.kind !== "emit") throw new TypeError("only an emit cascades its hand-off");
     const { workflowId, revision } = item.reference;
     const growth = canonicalBytes({ kind: "emit", workflowId, revision, entries: [] }) - canonicalBytes(workflowId) - canonicalBytes(revision);
-    return { kind: "fanOut", machine, budget, finish, stop: null, identityBytes, answer: { growth, entries: 0, listBytes: 0, stopBytes } };
+    return { kind: "fanOut", machine, budget, finish, stop: null, lost: null, identityBytes, answer: { growth, entries: 0, listBytes: 0, stopBytes } };
   }
   if (item.kind !== "command" || current.view === null) throw new TypeError("only a command resolves");
   const parts: ResolutionParts = finish.kind === "fanOut"
@@ -47,7 +48,7 @@ export function fanningOut<P, S, M>(port: PopulationPort<P, S, M>, state: Ingres
   const growth = canonicalBytes({ kind: "command", commandId: answer.commandId, digest: item.digest, answer }) -
     canonicalBytes(item.commandId) - canonicalBytes(item.digest);
   const entries = finish.kind === "fanOut" ? finish.prefix.length : 0;
-  return { kind: "fanOut", machine, budget, finish, stop: null, identityBytes,
+  return { kind: "fanOut", machine, budget, finish, stop: null, lost: null, identityBytes,
     answer: { growth, entries, listBytes: finish.kind === "committed" ? cascadeListBytes : 0, stopBytes } };
 }
 
@@ -67,17 +68,19 @@ export function entryBytes<P, S, M>(port: PopulationPort<P, S, M>, entry: Wire):
  * identity bound, which every registration, population start and Call keeps (OD14), and its element or start event is one
  * of a registered program's (`IngressState.identifierBytes`) or of one a cascade finds later, within
  * `chainCapacity.elementIdentifierBytes`. A fan-out cannot see the registrations the shards hold, so the reserve reads
- * the bound, never the identities registered.
+ * the bound, never the identities registered. The room also holds what the answer says of lost deployments (`lostDeploymentsOf`),
+ * which a snapshot may find after any entry.
  */
 export function fanOutBounds<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>): { readonly identityBytes: number; readonly stopBytes: number } {
   const identifierBytes = Math.max(state.identifierBytes, chainCapacity.elementIdentifierBytes + canonicalBytes(""));
-  return { identityBytes: state.identityBytes, stopBytes: port.stopEntryBytes(identityCanonicalBytes(state.identityBytes), identifierBytes) };
+  return { identityBytes: state.identityBytes, stopBytes: port.stopEntryBytes(identityCanonicalBytes(state.identityBytes), identifierBytes) + lostDeploymentsBytes };
 }
 
-/** The fan-out of `phase` going on with `machine`, whose snapshot was answered in `state`. */
-export function snapshotTaken<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, phase: FanOutPhase<M>, machine: M): FanOutPhase<M> {
+/** The fan-out of `phase` going on with `machine`, whose snapshot was answered by `snapshot` in `state`. */
+export function snapshotTaken<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, phase: FanOutPhase<M>, machine: M,
+  snapshot: AskedDeployments): FanOutPhase<M> {
   const { identityBytes, stopBytes } = fanOutBounds(port, state);
-  return { ...phase, machine, identityBytes, answer: { ...phase.answer, stopBytes } };
+  return { ...phase, machine, lost: mostLost(phase.lost, snapshot), identityBytes, answer: { ...phase.answer, stopBytes } };
 }
 
 /**

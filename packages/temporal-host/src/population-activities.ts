@@ -18,6 +18,7 @@ import {
 import type { QueryDefinition } from "@temporalio/workflow";
 
 import { closedForGood, committedBy, type ClosedRun } from "./closed-chain.js";
+import { askDeployment } from "./deployment-read.js";
 import { RunKind, rejectionType, workflowType, type ProcessResult, type RunProcessArgs } from "./host-contract.js";
 import {
   commandRecordWorkflowId,
@@ -47,12 +48,14 @@ import {
   type KeyShardArgs,
   type PopulationActivities,
   type PopulationIngressArgs,
+  type PopulationStartAnswer,
   type RegistryShardArgs,
   type ScanRequest,
   type SnapshotRequest,
   type TimerFiringRequest,
 } from "./population-contract.js";
 import { emptyKeyShard, keyShardOf, keyShardRoom, noRecords } from "./population-keys.js";
+import { withLost, type AskedDeployments } from "./population-lost.js";
 import { registryCapacity, type RegistryLookup, type WaitAddress } from "./population-registry.js";
 import { expandStrings } from "./wire-codec.js";
 import { PageFill, type PackedChainSignals, type ScanCursor, type ScanPage } from "./population-scan.js";
@@ -180,10 +183,18 @@ function shardStart(client: Client, population: string, key: string, taskQueue: 
 }
 
 /**
+ * Ends a scan whose attempt was cancelled. The attempt has settled by then (`settlingOnCancellation`), but its loop would
+ * ask all the rest beside the next attempt, which begins the page again and needs the same Worker's answers.
+ */
+function unlessCancelled(): void {
+  Context.current().cancellationSignal.throwIfAborted();
+}
+
+/**
  * The answers `read` gives for the chains `lookup` finds from `at` on, shard by shard and in a shard by Workflow ID, while
- * `fill` takes them, and the cursor past the last chain before the one the page has no room for, `null` when every chain
- * joined. A chain answering `null` reaches nothing and stays out of the page, as the driver reads only the chains a scan
- * reaches; a shard that never started holds no chain.
+ * `fill` takes them and may ask on, and the cursor past the last chain before the one the page has no room for or does not
+ * ask, `null` when every chain was read. A chain answering `null` reaches nothing and stays out of the page, as the driver
+ * reads only the chains a scan reaches; a shard that never started holds no chain.
  */
 async function chainPage<E>(client: Client, population: string, lookup: RegistryLookup, at: ScanCursor, fill: PageFill,
   read: (workflowId: string) => Promise<E | null>): Promise<readonly [readonly E[], ScanCursor | null]> {
@@ -193,34 +204,47 @@ async function chainPage<E>(client: Client, population: string, lookup: Registry
     const handle = shardHandle(client, population, shard);
     let after = shard === at.shard ? at.after : null;
     for (let more = true; more;) {
+      if (fill.spent) return [entries, { shard, after, deployment: 0 }];
+      unlessCancelled();
       const page = await unlessGone(() => handle.query(registryLookupQuery, keyed, after));
       if (page === null) break;
-      const answers = await Promise.all(page.chains.map(read));
+      const asked = fill.ask(page.chains);
+      const answers = await Promise.all(asked.map(read));
       for (const [index, answer] of answers.entries()) {
         if (answer !== null) {
           if (!fill.take(answer)) return [entries, { shard, after, deployment: 0 }];
           entries.push(answer);
         }
-        after = page.chains[index]!;
+        after = asked[index]!;
       }
-      more = page.more;
+      more = page.more || asked.length < page.chains.length;
     }
   }
   return [entries, null];
 }
 
-/** The answers `read` gives for the named deployments from index `from` on, as `chainPage` takes chains'. */
+/** The answers `read` gives for the named deployments from index `from` on, as `chainPage` takes chains', and those it finds lost. */
 async function deploymentPage<E>(deployments: readonly number[], from: number, fill: PageFill,
-  read: (deploymentId: number) => Promise<E>): Promise<readonly [readonly E[], ScanCursor | null]> {
+  read: (deploymentId: number) => Promise<E | null>): Promise<readonly [readonly E[], AskedDeployments, ScanCursor | null]> {
   const entries: E[] = [];
-  for (let start = from; start < deployments.length; start += registryCapacity.pageEntries) {
-    const answers = await Promise.all(deployments.slice(start, start + registryCapacity.pageEntries).map(read));
+  let lost: AskedDeployments = {};
+  const at = (deployment: number): ScanCursor => ({ shard: registryCapacity.shards, after: null, deployment });
+  for (let start = from; start < deployments.length;) {
+    if (fill.spent) return [entries, lost, at(start)];
+    unlessCancelled();
+    const asked = fill.ask(deployments.slice(start, start + registryCapacity.pageEntries));
+    const answers = await Promise.all(asked.map(read));
     for (const [index, answer] of answers.entries()) {
-      if (!fill.take(answer)) return [entries, { shard: registryCapacity.shards, after: null, deployment: start + index }];
+      if (answer === null) {
+        lost = withLost(lost, asked[index]!);
+        continue;
+      }
+      if (!fill.take(answer)) return [entries, lost, at(start + index)];
       entries.push(answer);
     }
+    start += asked.length;
   }
-  return [entries, null];
+  return [entries, lost, null];
 }
 
 type SignalScanAction = Extract<ScanAction, { readonly kind: "scanSignal" }> | SnapshotRequest["action"];
@@ -232,12 +256,13 @@ async function chainSignals(client: Client, action: SignalScanAction, workflowId
   return answered === null || answered.instanceId === null || answered.receivers.count === 0 ? null : { workflowId, ...answered };
 }
 
-/** A deployment's answer to a Signal scan; only a deployment whose starts the Signal reaches is read for the summary a start reads. */
+/** A deployment's answer to a Signal scan, `null` when it is lost; only a deployment whose starts the Signal reaches is read for the summary a start reads. */
 async function deploymentSignals(client: Client, population: string, action: SignalScanAction, deploymentId: number) {
-  const handle = client.workflow.getHandle(deploymentWorkflowId(population, deploymentId));
-  const answered = await handle.query(deploymentSignalStartsQuery, action.address, action.variables);
-  const summary = answered.receivers.length === 0 ? null : await handle.query(deploymentSummaryQuery);
-  return { deploymentId, ...answered, summary };
+  const asked = await askDeployment(client, population, deploymentId, async (deployment) => {
+    const answered = await deployment.query(deploymentSignalStartsQuery, action.address, action.variables);
+    return { deploymentId, ...answered, summary: answered.receivers.length === 0 ? null : await deployment.query(deploymentSummaryQuery) };
+  });
+  return asked?.answer ?? null;
 }
 
 /** A page of a cascade's snapshot, read in the kernel's order through the registry shards' identity-ordered lookups. */
@@ -246,11 +271,19 @@ function snapshot(client: Client, request: SnapshotRequest): Promise<SnapshotPag
   const keyed = keyedLookup(action.lookup);
   return snapshotPage({
     shards: registryCapacity.shards,
-    // A shard that never started holds no chain.
-    lookup: async (shard, after, limit) =>
-      await unlessGone(() => shardHandle(client, population, shard).query(registryIdentityLookupQuery, keyed, after, limit)) ?? { chains: [], more: false },
-    chain: (workflowId) => chainSignals(client, action, workflowId),
-    deployment: (deploymentId) => deploymentSignals(client, population, action, deploymentId),
+    lookup: async (shard, after, limit) => {
+      unlessCancelled();
+      // A shard that never started holds no chain.
+      return await unlessGone(() => shardHandle(client, population, shard).query(registryIdentityLookupQuery, keyed, after, limit)) ?? { chains: [], more: false };
+    },
+    chain: async (workflowId) => {
+      unlessCancelled();
+      return chainSignals(client, action, workflowId);
+    },
+    deployment: async (deploymentId) => {
+      unlessCancelled();
+      return deploymentSignals(client, population, action, deploymentId);
+    },
   }, action.deployments, request.from, request.want);
 }
 
@@ -258,14 +291,19 @@ function snapshot(client: Client, request: SnapshotRequest): Promise<SnapshotPag
 async function scan(client: Client, population: string, action: ScanAction, from: ScanCursor | null): Promise<ScanPage> {
   const at = from ?? { shard: 0, after: null, deployment: 0 };
   const fill = new PageFill();
-  const deployment = (deploymentId: number) => client.workflow.getHandle(deploymentWorkflowId(population, deploymentId));
+  /** What `read` tells of a deployment, with its summary, which a start reads; `null` when it is lost. */
+  const starts = async <E extends object>(deploymentId: number, read: (deployment: WorkflowHandle) => Promise<E>) => {
+    const asked = await askDeployment(client, population, deploymentId, (deployment) =>
+      Promise.all([read(deployment), deployment.query(deploymentSummaryQuery)]));
+    return asked === null ? null : { deploymentId, summary: asked.answer[1], ...asked.answer[0] };
+  };
   switch (action.kind) {
     case "scanSignal": {
       const [chains, rest] = await chainPage(client, population, action.lookup, at, fill, (workflowId) => chainSignals(client, action, workflowId));
       if (rest !== null) return { answer: { kind: "signalScan", chains, starts: [] }, next: rest };
-      const [starts, next] = await deploymentPage(action.deployments, at.deployment, fill,
+      const [entries, lost, next] = await deploymentPage(action.deployments, at.deployment, fill,
         (deploymentId) => deploymentSignals(client, population, action, deploymentId));
-      return { answer: { kind: "signalScan", chains, starts }, next };
+      return { answer: { kind: "signalScan", chains, starts: entries, ...lost }, next };
     }
     case "scanMessage": {
       const [chains, next] = await chainPage(client, population, action.lookup, at, fill, async (workflowId) => {
@@ -275,22 +313,14 @@ async function scan(client: Client, population: string, action: ScanAction, from
       return { answer: { kind: "messageScan", chains }, next };
     }
     case "scanMessageStarts": {
-      const [starts, next] = await deploymentPage(action.deployments, at.deployment, fill, async (deploymentId) => {
-        const [candidates, summary] = await Promise.all([
-          deployment(deploymentId).query(deploymentMessageStartsQuery, action.message), deployment(deploymentId).query(deploymentSummaryQuery),
-        ]);
-        return { deploymentId, summary, candidates };
-      });
-      return { answer: { kind: "messageStarts", starts }, next };
+      const [entries, lost, next] = await deploymentPage(action.deployments, at.deployment, fill, (deploymentId) =>
+        starts(deploymentId, async (deployment) => ({ candidates: await deployment.query(deploymentMessageStartsQuery, action.message) })));
+      return { answer: { kind: "messageStarts", starts: entries, ...lost }, next };
     }
     case "scanConditionalStarts": {
-      const [starts, next] = await deploymentPage(action.deployments, at.deployment, fill, async (deploymentId) => {
-        const [startEvents, summary] = await Promise.all([
-          deployment(deploymentId).query(deploymentConditionalStartsQuery), deployment(deploymentId).query(deploymentSummaryQuery),
-        ]);
-        return { deploymentId, summary, startEvents };
-      });
-      return { answer: { kind: "conditionalStarts", starts }, next };
+      const [entries, lost, next] = await deploymentPage(action.deployments, at.deployment, fill, (deploymentId) =>
+        starts(deploymentId, async (deployment) => ({ startEvents: await deployment.query(deploymentConditionalStartsQuery) })));
+      return { answer: { kind: "conditionalStarts", starts: entries, ...lost }, next };
     }
   }
 }
@@ -352,6 +382,27 @@ async function intentsRecorded({ args, tasked, taken }: ClosedRun, revision: num
   if (args.kind !== RunKind.Continue) return tasked ? undefined : null;
   const emit = args.carry.emits.find((owed) => owed.revision === revision);
   return emit !== undefined ? emit.held : tasked && revision > args.cursor.revision ? undefined : null;
+}
+
+/** What the closed chain `workflowId` tells of its population start, `null` when none made it. */
+function closedStart(client: Client, workflowId: string): Promise<ReachOutcome | null> {
+  const handle = client.workflow.getHandle(workflowId);
+  return committedBy(client, workflowId,
+    async () => await readPages((from) => handle.query(populationStartOutcomeQuery, from)) as ReachOutcome | null, startRecorded, queryReplaced(workflowId));
+}
+
+/**
+ * What an earlier attempt of a population start did whose deployment is lost since, so no attempt can start the instance
+ * any more: its Update is sent again to the chain that attempt may have started, under the same ID, and never starts one.
+ */
+async function startedBefore(client: Client, workflowId: string): Promise<PopulationStartAnswer> {
+  const handle = client.workflow.getHandle(workflowId);
+  try {
+    return await handle.executeUpdate(populationStartedUpdate, { updateId: startUpdateId });
+  } catch (error) {
+    if (!(error instanceof WorkflowNotFoundError) && !await closedUnfinished(handle, error)) throw error;
+    return await unlessGone(() => closedStart(client, workflowId)) ?? { kind: "deploymentLost" };
+  }
 }
 
 /** The population a firing submits to, over the Activity's own client and Task Queue. */
@@ -425,16 +476,16 @@ export function createPopulationActivities(): PopulationActivities {
     },
     startPopulation: async (request) => {
       const { client, info } = Context.current();
-      const program: JsonValue = await client.workflow
-        .getHandle(deploymentWorkflowId(request.population, request.deploymentId)).query(deploymentProgramQuery);
       const workflowId = processInstanceWorkflowId(request.population, request.instanceId);
+      const held = await askDeployment(client, request.population, request.deploymentId, (deployment) => deployment.query(deploymentProgramQuery));
+      if (held === null) return startedBefore(client, workflowId);
       const start = new WithStartWorkflowOperation<(args: RunProcessArgs) => Promise<ProcessResult>>(workflowType, {
         workflowId,
         taskQueue: info.taskQueue,
         workflowIdConflictPolicy: "USE_EXISTING",
         workflowIdReusePolicy: "REJECT_DUPLICATE",
         args: [{
-          kind: RunKind.PopulationStart, program, config: request.config,
+          kind: RunKind.PopulationStart, program: held.answer, config: request.config,
           population: { population: request.population, deploymentId: request.deploymentId }, request: request.request,
         }],
         memo: populationStartMemo({
@@ -448,9 +499,7 @@ export function createPopulationActivities(): PopulationActivities {
         // chain no population start made holds the identity as a running one does.
         const handle = client.workflow.getHandle(workflowId);
         if (!(error instanceof WorkflowExecutionAlreadyStartedError) && !await closedUnfinished(handle, error)) throw error;
-        const recorded = await committedBy(client, workflowId,
-          async () => await readPages((from) => handle.query(populationStartOutcomeQuery, from)) as ReachOutcome | null, startRecorded, queryReplaced(workflowId));
-        return recorded ?? { kind: "identityInUse" };
+        return await closedStart(client, workflowId) ?? { kind: "identityInUse" };
       }
     },
     readPopulationIntents: async (request) => {
@@ -505,8 +554,8 @@ export function createPopulationActivities(): PopulationActivities {
     readDeploymentRequest: async (request) => await unlessGone(() =>
       keyShardHandle(Context.current().client, request.population, keyShardOf("request", request.deploymentRequestId))
         .query(keyShardRequestQuery, request.deploymentRequestId)) ?? null,
-    readDeployment: async (request) => unlessGone(() => Context.current().client.workflow
-      .getHandle(deploymentWorkflowId(request.population, request.deploymentId)).query(deploymentSummaryQuery)),
+    readDeployment: async (request) => (await askDeployment(Context.current().client, request.population, request.deploymentId,
+      (deployment) => deployment.query(deploymentSummaryQuery)))?.answer ?? null,
     readKeyShard: async (request) => await unlessGone(() => keyShardHandle(Context.current().client, request.population, request.shard)
       .query(keyShardReadQuery, request.ask)) ?? noRecords,
     keyShardRoom: async (request) => {
