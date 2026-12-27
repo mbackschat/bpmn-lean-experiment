@@ -512,8 +512,9 @@ async function budgetedPopulation(label: string, historyBytes: number, program: 
   return { population, ingress, chain };
 }
 
-// CIB-LIM-0158: below a capped scan's widest answer, a Run that acted always has less room than a scan needs, so the
-// second broadcast rolls over before its scan, and the fresh Run reads every page it fits.
+// CIB-LIM-0158: below a capped scan's widest answer, a Run that acted always has less room than a scan needs. The look for
+// a broadcast's record is an action already, so each broadcast rolls over before its scan, and the fresh Run reads every
+// page it fits.
 test("history budget: a broadcast rolls over before its scan once its Run acted and has less room than a capped scan's widest answer", async () => {
   const programs = await fx.handoffPrograms();
   const { population, ingress, chain } = await budgetedPopulation("rollover", roomyHistory, programs.collector, "Collector_1");
@@ -526,9 +527,9 @@ test("history budget: a broadcast rolls over before its scan once its Run acted 
     (snapshot) => snapshot.view?.openWaits.some((wait) => wait.id.elementId === "Catch" && wait.id.activation === 3) ?? false);
   const id = populationIngressWorkflowId(population);
   const runs = await chainHistories(environment.client, id);
-  assert.ok(runs.length >= 2, `the ingress continued as new (${String(runs.length)} Runs)`);
-  assert.deepEqual(scheduled([runs.at(-1)!], "scanPopulation").length, 1, "the first Run scanned for the first broadcast only");
-  assert.deepEqual(scheduled(runs, "scanPopulation").length, 2, "each broadcast scanned once, the second in a later Run");
+  const scans = runs.map((run) => scheduled([run], "scanPopulation").length);
+  assert.equal(scans.at(-1), 0, "the first Run, which looked for the first broadcast's record, scanned for none");
+  assert.deepEqual(scans.filter((count) => count > 0), [1, 1], "each broadcast scanned once, in a fresh Run of its own");
   await replayClosedRuns(id, runs.slice(1));
 });
 
@@ -641,8 +642,11 @@ test("a command sent again after the ingress rolled over without it is answered 
   const waiting = await waits(two);
   const firstRun = (await handle.describe()).runId;
   const spent: number[] = [];
-  for (let other = 1; (await handle.query("populationResult", "again", null) as { readonly kind: string }).kind !== "unknown"; other += 1) {
-    assert.ok(other < 60, "the ingress forgets the command");
+  /** The ledger forgets the command within one Run already; only a later Run holds nothing of it for certain. */
+  const heldOn = async (): Promise<boolean> => (await handle.describe()).runId === firstRun
+    || (await handle.query("populationResult", "again", null) as { readonly kind: string }).kind !== "unknown";
+  for (let other = 1; await heldOn(); other += 1) {
+    assert.ok(other < 60, "the ingress rolls over and forgets the command");
     const before = await handle.describe();
     const startedAt = performance.now();
     assert.equal(inAWord(await ingress.command("publish", orderPublication(other + 100))), "noMatch");
@@ -650,7 +654,6 @@ test("a command sent again after the ingress rolled over without it is answered 
     if (after.runId === before.runId) spent.push(after.historyLength - before.historyLength, Math.round(performance.now() - startedAt));
   }
   context.diagnostic(`events and milliseconds of each publication that reached nobody: ${JSON.stringify(spent)}`);
-  assert.notEqual((await handle.describe()).runId, firstRun);
   assert.deepEqual(resolutionOf(await ingress.command("publish", publication)), resolutionOf(first));
   assert.deepEqual(await waits(two), waiting, "nobody else is reached");
 
