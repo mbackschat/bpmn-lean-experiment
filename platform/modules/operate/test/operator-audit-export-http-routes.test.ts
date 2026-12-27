@@ -66,8 +66,11 @@ test("distinguishes unknown confirmed identity, audit unavailability, and intern
   assert.deepEqual(missingCalls.exports, []);
 
   const unavailableCalls = counters();
+  const exportFailure = new Error("snapshot failed");
+  const unavailableReports = recordingInternalFailures();
   const unavailable = await createRoutes(unavailableCalls, {
-    exportFailure: new Error("snapshot failed"),
+    exportFailure,
+    reportInternalFailure: unavailableReports.reporter,
   }).handle(request(operatorAuditExportPath(operatorAuditInstance.processInstanceId)));
   assert.equal(unavailable?.status, 503);
   await assertError(
@@ -75,6 +78,7 @@ test("distinguishes unknown confirmed identity, audit unavailability, and intern
     "operatorAuditUnavailable",
     OperatorAuditUnavailableMessage,
   );
+  assert.deepEqual(unavailableReports.reports.map(({ error }) => error), [exportFailure]);
 
   for (const failure of ["actor", "authorization", "registration"] as const) {
     const calls = counters();
@@ -149,10 +153,16 @@ test("refuses private host-field bytes returned across the HTTP service boundary
       ...operatorAuditExport(),
       nestedPrivateHostFact: { [privateField]: `private-${privateField}` },
     }));
-    const response = await createRoutes(calls, { exportBytes }).handle(request(
+    const recorded = recordingInternalFailures();
+    const response = await createRoutes(calls, {
+      exportBytes,
+      reportInternalFailure: recorded.reporter,
+    }).handle(request(
       operatorAuditExportPath(operatorAuditInstance.processInstanceId),
     ));
     assert.equal(response?.status, 503, privateField);
+    assert.equal(recorded.reports.length, 1, privateField);
+    assert.equal(String(recorded.reports[0]!.error).includes(`private-${privateField}`), false);
     await assertError(response, "operatorAuditUnavailable", OperatorAuditUnavailableMessage);
   }
 });

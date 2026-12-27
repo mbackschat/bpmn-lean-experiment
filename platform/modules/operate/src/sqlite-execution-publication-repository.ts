@@ -18,6 +18,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 
 import {
+  ExecutionPublicationCursorError,
   ExecutionPublicationIntegrityError,
   ExecutionPublicationProjectionStatus,
   ExecutionPublicationStoredValueError,
@@ -416,7 +417,7 @@ function requireCursor(
     (afterRevision !== image.headRevision &&
       !image.batches.some(({ fromRevision }) => fromRevision === afterRevision))
   ) {
-    throw new RangeError("afterRevision must name a retained batch boundary");
+    throw new ExecutionPublicationCursorError();
   }
 }
 

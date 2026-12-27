@@ -65,6 +65,18 @@ test("preserves absent, null, Boolean false, and string false without coercion",
   }
 });
 
+test("keeps why a current value could not be read as the cause", async () => {
+  const { service } = createDetailService([
+    { name: "approved", value: { kind: "decimal", coefficient: "125", scale: 1 } },
+  ]);
+  await assert.rejects(service.getTaskDetail(task.id), (error: unknown) => {
+    assert.ok(error instanceof WorkSnapshotUnavailableError);
+    assert.ok(error.cause instanceof TypeError);
+    assert.doesNotMatch(error.cause.message, /125/u);
+    return true;
+  });
+});
+
 test("preserves Boolean false as incompatible with a string declaration", async () => {
   const stringTask: PublicWorkTask["task"] = {
     ...task,

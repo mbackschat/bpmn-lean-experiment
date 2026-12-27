@@ -180,6 +180,7 @@ export type IncidentMutationResult =
   | Readonly<{ kind: "result"; result: IncidentActionResult }>
   | Readonly<{ kind: "forbidden" | "conflict" }>;
 
+/** `cause` is set only when a caught failure made the snapshot unavailable, which the HTTP boundary then reports. */
 export class IncidentSnapshotUnavailableError extends Error {
   constructor(cause?: unknown) {
     super("The current incident snapshot is unavailable.", { cause });

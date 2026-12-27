@@ -56,8 +56,8 @@ export class PostgresqlWorkSnapshotReader {
         this.#options.maxAgeMs,
         this.#options.maxTasks,
       );
-    } catch {
-      throw new WorkSnapshotUnavailableError();
+    } catch (error: unknown) {
+      throw error instanceof WorkSnapshotUnavailableError ? error : new WorkSnapshotUnavailableError(error);
     }
   }
 }
@@ -174,7 +174,8 @@ function decodeRead(
   maxTasks: number,
 ): ProjectionRead<readonly SystemWorkTask[]> {
   const first = rows[0];
-  if (first === undefined || first.valid !== true) throw new TypeError("snapshot unavailable");
+  // The statement itself found no complete, fresh generation. That is an ordinary state, not a failure to report.
+  if (first === undefined || first.valid !== true) throw new WorkSnapshotUnavailableError();
   const nowEpochMs = safeCount(first.now_epoch_ms, "statement clock");
   const populationHead = safeCount(first.population_head, "population head");
   const completedGeneration = positive(first.completed_generation, "completed generation");
