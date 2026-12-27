@@ -22,7 +22,7 @@ import {
 
 import { canonicalBytes, chainCapacity } from "@bpmn-lean/temporal-host/host";
 
-import { deployed, heldStart, limits, scenarioBytes, servesEverything, sha256, standardProfile, testHost, testPopulation } from "./support.ts";
+import { cibProfile, deployed, heldStart, limits, scenarioBytes, servesEverything, sha256, standardProfile, testHost, testPopulation } from "./support.ts";
 
 async function request(host: EngineHost, processInstanceId = "instance-1"): Promise<EngineDefinitionStartRequest> {
   const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");
@@ -142,6 +142,22 @@ test("a deployment that does not serve the definition's needs refuses it with th
   const prepared = await prepareBpmnDefinitionVersionStart(await request(host));
   assert.equal(prepared.status, EngineDefinitionStartStatus.Rejected);
   if (prepared.status === EngineDefinitionStartStatus.Rejected) assert.equal(prepared.failure.code, "host.userTasks");
+});
+
+test("a deployment without timers refuses a definition with an asynchronous continuation before its start, and starts the same one without it", async () => {
+  const start = async (mark: string) => {
+    const host = testHost({ ...servesEverything, timers: false });
+    const bytes = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?><bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+      xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:t"><bpmn:process id="P" isExecutable="true"><bpmn:startEvent id="Start"/>
+      <bpmn:exclusiveGateway id="G"${mark}/><bpmn:endEvent id="End"/><bpmn:sequenceFlow id="F1" sourceRef="Start" targetRef="G"/><bpmn:sequenceFlow id="F2" sourceRef="G" targetRef="End"/>
+      </bpmn:process></bpmn:definitions>`);
+    const result = await startBpmnDefinitionVersion(await deployed({ host, bytes, sourceId: "gateway", expectedSha256: await sha256(bytes), profile: await cibProfile(),
+      expectedProcessId: "P", version: 1, processInstanceId: "instance-1", initialVariables: [], limits }));
+    return [result.status, result.status === EngineDefinitionStartStatus.Rejected ? result.failure.code : null,
+      await host.processes.describe(engineDefinitionMessageStartWorkflowId(testPopulation, "instance-1")) !== null];
+  };
+  assert.deepEqual(await start(' camunda:asyncBefore="true"'), [EngineDefinitionStartStatus.Rejected, "host.timers", false]);
+  assert.deepEqual(await start(""), [EngineDefinitionStartStatus.Started, null, true]);
 });
 
 test("a start of a definition version no registration holds is refused at its preparation, and prepares once it registers", async () => {

@@ -13,8 +13,10 @@ import {
   elementExecutionListeners,
   elementHeader,
   elementBodyStanding,
+  elementIncoming,
   elementJobAfter,
   elementJobBefore,
+  elementLeavesByJobs,
   elementScope,
   elementStandsHandler,
   elementStandsParent,
@@ -38,8 +40,10 @@ import {
   workIsService,
   workIsUser,
   workReceive,
+  elementEffectHost,
   type CorrelationCriterion,
   type DefinitionRef,
+  type Element,
   type ElementId,
   type FlowId,
   JobDefinitionKind,
@@ -47,7 +51,9 @@ import {
   JobSubject,
   type Program,
   type Subscription,
+  TechnicalFailure,
   type Throw,
+  type ValueSource,
   type Work,
   programPublishesOccurrences,
 } from "./il/types.js";
@@ -98,7 +104,11 @@ export { recorded } from "./state.js";
  * `requests` is whether a step can ask the host something it answers inside the transaction (`HostRequest`), so a host
  * without a request loop refuses the program: every execution listener asks, whatever implements it (`runAt` in
  * `feature/listeners.ts`). A script expression is the other asker; admission refuses it at every site, and the change
- * that admits one sets this flag for it.
+ * that admits one sets this flag for it. `timers` is whether the host may have to wake an instance at a time: for a Timer,
+ * for the job of an asynchronous continuation, which it fires when due, and for a failed effect's next run, which a retry
+ * cycle moves to a later time. A User Task's timeout listener and a Signal thrown with `camunda:async` would open such
+ * waits too; admission refuses both (`work.user.timeoutListener`, `throw.signal.asynchronous`), and the change that admits
+ * one sets this flag for it.
  */
 export interface Requirements {
   readonly timers: boolean;
@@ -155,16 +165,68 @@ function declaresListeners(program: Program): boolean {
       (elementEnvelope(element)?.boundaries ?? []).some((boundary) => boundary.envelope.listeners.length > 0));
 }
 
+/**
+ * The jobs of asynchronous continuations `element` stands itself, its boundaries' apart, as the state names them
+ * (`JobDefinitionRef`): its `asyncBefore` job, its `asyncAfter` job, then its instances' `asyncBefore` job where it stages
+ * them (`programStagesInstances`), a start Event's `asyncBefore`, an Event Sub-Process's, and its instances' `asyncAfter`
+ * job. The one list of these positions, which the job definitions and the host's requirements read. Beside each stands
+ * whether a job can open there, as the run decides it: an arrival's only where a flow arrives (`arrive` in `step.ts`), a
+ * leave's only where the leave asks the mark (`elementLeavesByJobs`), so neither of a compensation handler's own marks
+ * (CIB-LIM-0042), whose definitions are published all the same; every other position's always.
+ */
+function continuationJobs(program: Program, element: Element): readonly (readonly [JobDefinitionRef, boolean])[] {
+  const id = elementHeader(element).id;
+  const job = (kind: JobDefinitionKind, opens = true, inner = false) => [{ element: id, kind, inner }, opens] as const;
+  return [
+    ...(elementJobBefore(element) ? [job(JobDefinitionKind.AsyncBefore, elementIncoming(element).length > 0)] : []),
+    ...(elementJobAfter(element) ? [job(JobDefinitionKind.AsyncAfter, elementLeavesByJobs(element))] : []),
+    ...(programStagesInstances(program, id) ? [job(JobDefinitionKind.AsyncBefore, true, true)] : []),
+    ...(programStartStands(program, id) ? [job(JobDefinitionKind.AsyncBefore)] : []),
+    // A Compensation Event Sub-Process's `asyncBefore` job (R-07, `elementStandsHandler`).
+    ...(elementStandsHandler(element) || elementStandsParent(element) ? [job(JobDefinitionKind.AsyncBefore)] : []),
+    ...(elementEnvelope(element)?.multiInstance?.asyncAfter ?? false ? [job(JobDefinitionKind.AsyncAfter, true, true)] : []),
+  ];
+}
+
+/** Whether an asynchronous continuation of `element` or of one of its boundaries can stand as a job. */
+function standsJob(program: Program, element: Element): boolean {
+  return continuationJobs(program, element).some(([, opens]) => opens) ||
+    (elementEnvelope(element)?.boundaries ?? []).some((boundary) => boundary.envelope.asyncAfter);
+}
+
+/**
+ * Whether a retry cycle may move the next run of an effect that `element` opens to a later time, as `retryCycleOf` reads
+ * the cycle: a looping Activity's effects are its instances', whose marks and cycle are the loop's, any other Activity's
+ * its own, each under an asynchronous mark only, and a bound Message throw's under none; an absent or empty text reads the
+ * profile's `defaultRetryCycle`, which delays nothing when it is absent or empty too. Admission lets no other text through
+ * that states no cycle (`retryCycleAdmitted`). Only a profile that keeps a failed effect as an incident runs one again.
+ */
+function delaysRetry(program: Program, element: Element): boolean {
+  if (program.options.technicalFailure !== TechnicalFailure.Incident) return false;
+  const cycled = ([first]: readonly ValueSource[]): boolean =>
+    (first !== undefined && valueSourceLiteral(first) !== "") || (program.options.defaultRetryCycle ?? "") !== "";
+  const envelope = elementEnvelope(element);
+  if (envelope !== null && elementEffectHost(element)) {
+    const { asyncBefore, asyncAfter, retryCycles } = envelope.multiInstance ?? envelope;
+    return (asyncBefore || asyncAfter) && cycled(retryCycles);
+  }
+  const payload = elementEvent(element)?.[1] ?? null;
+  const thrown = payload === null ? null : eventPayloadThrow(payload);
+  return payload !== null && thrown !== null && throwEffect(thrown) !== null && cycled(payload.envelope.retryCycles);
+}
+
 export function hostRequirements(program: Program): Requirements {
   const triggers = subscriptions(program).map(([, subscription]) => subscription.trigger);
   const work = activityWork(program);
-  const timers = triggers.some((trigger) => triggerTimer(trigger) !== null);
+  const timers = triggers.some((trigger) => triggerTimer(trigger) !== null) ||
+    program.elements.some((element) => standsJob(program, element) || delaysRetry(program, element));
   const messages = triggers.some((trigger) => triggerMessage(trigger) !== null) || work.some((entry) => workReceive(entry) !== null);
   // A bound Message throw opens an effect item as a Service Task does (`feature/propagation/throws.ts#throwMessage`).
   const effects = work.some(workIsService) || throws(program).some((thrown) => throwEffect(thrown) !== null);
   const userTasks = work.some(workIsUser);
   const calls = work.some((entry) => workCall(entry) !== null);
-  const waits = triggers.length > 0 || messages || effects || userTasks || calls;
+  // A Script's evaluation is an effect wait too, which the host serves itself (`elementEffectHost`).
+  const waits = triggers.length > 0 || timers || messages || effects || userTasks || calls || program.elements.some(elementEffectHost);
   return { timers, messages, effects, userTasks, calls, requests: declaresListeners(program), maxConcurrentWaits: waits ? null : 0 };
 }
 
@@ -222,7 +284,7 @@ export interface Capabilities {
  */
 export function jobDefinitionRefs(program: Program): readonly JobDefinitionRef[] {
   return program.elements.filter((element) => programProcessOf(program, elementHeader(element)) === null).flatMap((element) => {
-    const job = (id: ElementId, kind: JobDefinitionKind, inner = false): JobDefinitionRef => ({ element: id, kind, inner });
+    const job = (id: ElementId, kind: JobDefinitionKind): JobDefinitionRef => ({ element: id, kind, inner: false });
     const timed = (subscription: Subscription | null): boolean => subscription !== null && triggerTimer(subscription.trigger) !== null;
     const id = elementHeader(element).id;
     const event = elementEvent(element);
@@ -231,13 +293,7 @@ export function jobDefinitionRefs(program: Program): readonly JobDefinitionRef[]
       elementStart(element)?.[1].subscription ?? null,
     ];
     return [
-      ...(elementJobBefore(element) ? [job(id, JobDefinitionKind.AsyncBefore)] : []),
-      ...(elementJobAfter(element) ? [job(id, JobDefinitionKind.AsyncAfter)] : []),
-      ...(programStagesInstances(program, id) ? [job(id, JobDefinitionKind.AsyncBefore, true)] : []),
-      ...(programStartStands(program, id) ? [job(id, JobDefinitionKind.AsyncBefore)] : []),
-      // A Compensation Event Sub-Process's `asyncBefore` job (R-07, `elementStandsHandler`).
-      ...(elementStandsHandler(element) || elementStandsParent(element) ? [job(id, JobDefinitionKind.AsyncBefore)] : []),
-      ...(elementEnvelope(element)?.multiInstance?.asyncAfter ?? false ? [job(id, JobDefinitionKind.AsyncAfter, true)] : []),
+      ...continuationJobs(program, element).map(([definition]) => definition),
       ...own.filter(timed).map(() => job(id, JobDefinitionKind.Timer)),
       ...(elementEnvelope(element)?.boundaries ?? []).flatMap((boundary) => [
         ...(boundary.envelope.asyncAfter ? [job(boundary.id, JobDefinitionKind.AsyncAfter)] : []),

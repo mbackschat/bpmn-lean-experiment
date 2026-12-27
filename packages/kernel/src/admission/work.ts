@@ -301,7 +301,8 @@ export const noEventSite: EventSite = {
  * `asyncAfter` with no outgoing flow on an element CIB keeps as a scope (`EventSite.keepsScope`), whose `finish` job's
  * run would destroy state the kernel does not hold, or beside a compensation boundary, the timing of whose subscription is
  * unprobed there; any other `asyncBefore` no job stands for, an effect host's. A looping
- * handler is refused whole before (`compensation.handlerMultiInstance`), as CIB's marks are untraced there.
+ * Activity handler is refused whole before (`compensation.handlerMultiInstance`); a looping Sub-Process handler is not,
+ * and its loop's marks stand its instances' jobs as any other loop's.
  *
  * An intermediate or End Event's marks each stand a job on the Event's job counter (`elementJobBefore`,
  * `elementJobAfter`), so its arms (`eventPosition`) are the positions those jobs cannot stand at or CIB reads otherwise.

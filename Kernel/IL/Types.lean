@@ -826,6 +826,12 @@ def Element.jobAfter (element : Element) : Bool :=
     (element.start?.any fun (_, payload) => payload.envelope.asyncAfter) ||
     element.gateway?.any fun (_, payload) => payload.envelope.asyncAfter
 
+/-- Whether the element's `asyncAfter` mark is asked as it completes (`Element.jobAfter`): not a Compensation Activity's,
+as CIB ends a handler without asking its marks (CIB-LIM-0042). The one decision the leave (`Feature.Flow.leavesByJobs`)
+and the host's requirements (`Kernel.Host`) read. -/
+def Element.leavesByJobs (element : Element) : Bool :=
+  element.jobAfter && !element.isCompensationActivity
+
 /-- Whether the element is a Compensation Event Sub-Process marked `asyncBefore`, which stands that mark as a job in its
 handler context (R-07): CIB starts the Event Sub-Process with `executeActivity` (`CompensationEventHandler.java:70-71`),
 whose start reaches the async-capable `ACTIVITY_START_CREATE_SCOPE`

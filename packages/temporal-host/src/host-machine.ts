@@ -86,7 +86,9 @@ export function effectKey(id: OccurrenceId, failures: number, retries: number | 
 /**
  * The work `view` needs at `nowMs` beyond `live`, and the live work it no longer has. An effect whose run is due later is
  * no Activity yet but a timer, so it neither holds a draining Run nor crosses into the next, which plans it again from the
- * committed due time. `startEffects = false` while the host drains towards Continue-As-New: no Activity starts, nor a
+ * committed due time. A due time delays a start and never withdraws one: an effect in `live` stays there while its wait is
+ * open, though `nowMs` be less than its due time again, as a Workflow's clock may move back, since withdrawing it would start
+ * the same run twice. `startEffects = false` while the host drains towards Continue-As-New: no Activity starts, nor a
  * timer that would only start one, so the Run quiesces, and the next Run starts the work afresh.
  */
 export function planHost(
@@ -104,7 +106,7 @@ export function planHost(
   for (const wait of view.openWaits) {
     if (wait.effect === undefined) continue;
     const key = effectKey(wait.id, wait.effect.failures, wait.effect.retries);
-    if (wait.effect.dueMs !== null && wait.effect.dueMs > nowMs) {
+    if (wait.effect.dueMs !== null && wait.effect.dueMs > nowMs && !live.effects.has(key)) {
       moved.push({ key, dueMs: wait.effect.dueMs });
       continue;
     }
@@ -218,25 +220,29 @@ export function nextArrival(queue: readonly Arrival[]): number {
 }
 
 /**
- * Whether `view` still has the wait `arrival` is for: the Timer at that deadline, or that run of the effect. An arrival
+ * The wait `arrival` is for, if `view` still has it: the Timer at that deadline, or that run of the effect. An arrival
  * whose wait is gone is stale, and only such a one is.
  */
-export function awaits(view: HostView, arrival: Arrival): boolean {
+export function awaited(view: HostView, arrival: Arrival): WaitView | null {
   switch (arrival.kind) {
     case ArrivalKind.Timer:
-      return view.openWaits.some(({ id, deadlineMs }) => deadlineMs !== undefined && timerKey(id, deadlineMs) === arrival.key);
+      return view.openWaits.find(({ id, deadlineMs }) => deadlineMs !== undefined && timerKey(id, deadlineMs) === arrival.key) ?? null;
     case ArrivalKind.Effect:
     case ArrivalKind.EffectFailure:
-      return view.openWaits.some(({ id, effect }) => effect !== undefined && effectKey(id, effect.failures, effect.retries) === arrival.key);
+      return view.openWaits.find(({ id, effect }) => effect !== undefined && effectKey(id, effect.failures, effect.retries) === arrival.key) ?? null;
   }
   return assertNever(arrival);
 }
 
-/** The kernel input of `arrival`, applied at logical time `atMs`; a Timer that fired is due, whatever the clock reads. */
-export function arrivalInput<P, S, I>(port: KernelPort<P, S, I>, arrival: InputArrival, atMs: number): I {
+/**
+ * The kernel input of `arrival`, whose wait is `wait` (`awaited`), applied at logical time `atMs` or at the time its work
+ * was due, if that is later: a Timer that fired is due, and so is the run of an effect that answered, whatever the clock
+ * reads, since a Workflow's clock may move back while the work is under way. The kernel refuses either before that time.
+ */
+export function arrivalInput<P, S, I>(port: KernelPort<P, S, I>, arrival: InputArrival, wait: WaitView, atMs: number): I {
   switch (arrival.kind) {
     case ArrivalKind.Timer: return port.timerInput(arrival.timer, arrival.deadlineMs, Math.max(arrival.deadlineMs, atMs));
-    case ArrivalKind.Effect: return port.effectInput(arrival.effect, arrival.result, atMs);
+    case ArrivalKind.Effect: return port.effectInput(arrival.effect, arrival.result, Math.max(wait.effect?.dueMs ?? atMs, atMs));
   }
   return assertNever(arrival);
 }

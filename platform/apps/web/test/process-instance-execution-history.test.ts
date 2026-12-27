@@ -68,6 +68,6 @@ test("shows each record's role, element and element type in revision order, and 
   assert.match(markup, /<strong>Start<\/strong>/u);
   assert.match(markup, /<strong>Sequence Flow arrival<\/strong>[\s\S]*<code>Flow_1<\/code>[\s\S]*<code>Task_Review<\/code>[\s\S]*<code>userTask<\/code>/u);
   assert.match(markup, /<strong>Scope idle<\/strong>[\s\S]*<dt>Element<\/dt><dd>None<\/dd>/u);
-  assert.match(markup, /<strong>Timer firing<\/strong>[\s\S]*<code>command-timer<\/code>/u);
+  assert.match(markup, /<strong>Timer or job firing<\/strong>[\s\S]*<code>command-timer<\/code>/u);
   assert.doesNotMatch(markup, /Logical time|Stimulus|Operation|Owner scope|Idle scope/u);
 });

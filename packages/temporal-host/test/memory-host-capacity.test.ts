@@ -14,6 +14,7 @@ import type { JsonValue } from "../src/port.ts";
 import type { MemoryProcessHost } from "../src/memory-host.ts";
 import type { PopulationHost } from "../src/process-port.ts";
 import * as fx from "./fixtures/capacity-journey.ts";
+import { asyncBefore, flows, model, user } from "./fixtures/service-tasks.ts";
 import { firstDisagreement } from "./large-values.ts";
 
 const { createMemoryProcessHost } = await import(new URL("../dist/memory-host.js", import.meta.url).href) as
@@ -150,7 +151,7 @@ test("publication batch: an input publishing exactly 64 KiB commits, one byte mo
 });
 
 /** The arming model after `armed` completions of *Arm*, each having left one open wait of `wait`'s kind. */
-async function armed(wait: "timer" | "effect", count: number): Promise<MemoryProcessHost> {
+async function armed(wait: "timer" | "effect" | "job", count: number): Promise<MemoryProcessHost> {
   const program = await fx.cibProgram(fx.armingModel(wait));
   const host = fresh();
   await drive(host, program, durable, [{ kind: "start", commandId: "s", instanceId: fx.instanceId, variables: [] },
@@ -178,6 +179,31 @@ test("pending Timers: the sixty-fourth durable Timer is armed, a sixty-fifth is 
   assert.deepEqual(await host.command(workflowId, arm(chainCapacity.pendingTimers + 1)),
     { outcome: "rejected", code: "host.capacity.pendingTimers", revision: null });
   assert.equal(firstDisagreement(await observed(host), unchanged), null);
+});
+
+test("pending Timers count the jobs of asynchronous continuations: the sixty-fourth is armed, a command that opens a sixty-fifth is refused and leaves its instance as it was", async () => {
+  const host = await armed("job", chainCapacity.pendingTimers);
+  assert.equal((await host.hostView(workflowId)).view?.openWaits.filter((wait) => wait.id.role === "job").length, chainCapacity.pendingTimers);
+  const unchanged = await observed(host);
+  assert.deepEqual(await host.command(workflowId, arm(chainCapacity.pendingTimers + 1)),
+    { outcome: "rejected", code: "host.capacity.pendingTimers", revision: null });
+  assert.equal(firstDisagreement(await observed(host), unchanged), null);
+});
+
+test("pending Timers count the jobs of asynchronous continuations: a start that opens sixty-four commits, one that opens sixty-five starts nothing", async () => {
+  /** A start that opens `count` jobs at once, one before each branch's User Task. */
+  const begin = async (count: number) => {
+    const [host, ids] = [fresh(), Array.from({ length: count }, (_, index) => `T${String(index)}`)];
+    const program = await model(`<bpmn:parallelGateway id="Split"/>`, ...ids.map((id) => asyncBefore(user(id))),
+      flows(["Start", "Split"], ...ids.flatMap((id) => [["Split", id], [id, "End"]] as const)));
+    return { host, answer: await host.start({ workflowId, program, config: durable, start: { kind: "start", commandId: "s", instanceId: fx.instanceId, variables: [] } }) };
+  };
+  const fits = await begin(chainCapacity.pendingTimers);
+  assert.equal(fits.answer.outcome, "committed", JSON.stringify(fits.answer));
+  assert.equal((await fits.host.hostView(workflowId)).view?.openWaits.length, chainCapacity.pendingTimers);
+  const over = await begin(chainCapacity.pendingTimers + 1);
+  assert.deepEqual(over.answer, { outcome: "rejected", code: "host.capacity.pendingTimers", revision: null });
+  assert.equal(await over.host.observation(workflowId), null, "nothing committed");
 });
 
 const sizingVariables = fx.sizingVariables;
