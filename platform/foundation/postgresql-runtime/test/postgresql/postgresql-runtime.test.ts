@@ -71,6 +71,7 @@ test(
           Readonly<Record<string, unknown>> & Readonly<{ server_version_num: string }>
         >({ text: "SHOW server_version_num" });
         assert.match(version.rows[0]?.server_version_num ?? "", /^18[0-9]{4}$/u);
+        assert.deepEqual((await runtime.query({ text: "SHOW jit" })).rows, [{ jit: "off" }]);
         await runtime.transaction(async (session) => {
           await session.query({
             text: "INSERT INTO migration_probe (id, note) VALUES ($1, $2)",
