@@ -59,6 +59,15 @@ test("readiness failure attempts both owner closes", async () => {
   assert.deepEqual(events, ["close:engine", "close:postgresql"]);
 });
 
+test("binds every closed recovery family", async () => {
+  const runtime = await createRecoveryWorker(config, {
+    createPostgresqlRuntime: () => ({ close: async () => undefined }) as never,
+    createEngineRuntime: () => ({ close: async () => undefined }) as never,
+    checkReadiness: async () => undefined,
+  });
+  await runtime.close();
+});
+
 test("composition contains no migration, population scan, or unbounded reconciliation hook", async () => {
   const source = await readFile(
     new URL("../src/composition.ts", import.meta.url),

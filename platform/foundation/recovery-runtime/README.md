@@ -6,6 +6,8 @@ A module describes which of its rows are candidates and the columns that identif
 
 Claims and retry eligibility use the PostgreSQL database clock. Claim transactions commit before handlers run. A handler may use its lease-bound `applyWhileOwned` context method to commit a database-only pre-dispatch transition while retaining the exact lease unchanged, perform external work after that transaction closes, and return a completion callback for the separately fenced final transition and lease deletion. A stale token invokes neither callback. Handler deadlines bound what the loop awaits and may signal cooperative cancellation to the handler; they do not promise cancellation of PostgreSQL work or an already dispatched external operation.
 
+A module whose recovery uses its server's own transitions gives its repository `leaseFencedDatabase`: every transaction then proves the lease first and throws `RecoveryLeaseLostError` once it is lost. A handler whose item stays open returns a retry with `recoveryBackoffMs`; completing the lease instead would delete the attempt count and poll the item without pause.
+
 The continuous polling API requires an observer and reports every bounded run before sleeping or starting another batch. Observer failures propagate to the application supervisor so permanent failures, lease loss, and infrastructure errors cannot disappear inside a silent loop.
 
 The default package test is database-free. Run the explicit PostgreSQL 18 witness through the repository wrapper:

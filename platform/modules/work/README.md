@@ -8,6 +8,8 @@ Register confirmed Process instances, assemble the current actor-visible task in
 
 Local mode uses the exact SQLite schema. Shared mode uses the caller-owned PostgreSQL runtime and checksum-bound migrations in `migrations/`; its Work state changes and audit-source outbox append commit atomically. Bounded recovery creates immutable population generations behind lease-fenced callbacks, and successful inbox reads prove complete, current, age-bounded coverage in one PostgreSQL statement before joining live claims. Explicit PostgreSQL tests remain outside the ordinary database-free package loop.
 
+`WorkCompletionSubmission` alone sends a bound completion and records its outcome. A user's request, the recovery at a local start (`WorkCompletionReconciliationService`) and the shared `work.completion` family (`PostgresqlWorkCompletionRecoveryStep`) all go through it, and [the completion lifecycle](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#completion-lifecycle) owns what they may do.
+
 ## Quick start
 
 ```sh

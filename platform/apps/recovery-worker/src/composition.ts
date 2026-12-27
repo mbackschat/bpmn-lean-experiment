@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { PostgresqlExactArtifactStore } from "@bpmn-lean/platform-artifact-store";
 import {
+  AuditEventFactory,
   IncidentAuditEventFactory,
   PostgresqlAuditRepository,
   PostgresqlIncidentAuditRepository,
@@ -54,6 +55,7 @@ import type {
 } from "@bpmn-lean/platform-recovery-runtime";
 import {
   PostgresqlWorkAuditRecoveryStep,
+  PostgresqlWorkCompletionRecoveryStep,
   PostgresqlWorkRecoveryCandidateSource,
   PostgresqlWorkRepository,
   PostgresqlWorkSnapshotRecoveryStep,
@@ -305,6 +307,15 @@ function createDomainRecoveryBindings(
     source: work,
     sink: new PostgresqlAuditRepository(database),
   });
+  const workCompletion = new PostgresqlWorkCompletionRecoveryStep({
+    runtime: database,
+    gateway: engine.processWork,
+    auditEvents: new AuditEventFactory({
+      generateId: randomUUID,
+      now: () => new Date(),
+    }),
+    retryDelayMs: config.retryDelayMs,
+  });
   const workSnapshot = new PostgresqlWorkSnapshotRecoveryStep({
     runtime: database,
     gateway: engine.processWork,
@@ -407,6 +418,14 @@ function createDomainRecoveryBindings(
         const result = await workAudit.prepare(lease.itemKey, config.auditBatchSize);
         return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
       },
+    },
+    {
+      family: RecoveryWorkerFamily.WorkCompletion,
+      listCandidateKeys: async () => await workCandidates.listCandidateKeys(
+        WorkPostgresqlRecoveryFamily.WorkCompletion,
+        config.candidateLimit,
+      ),
+      handle: workCompletion.handle.bind(workCompletion),
     },
     {
       family: RecoveryWorkerFamily.WorkSnapshot,

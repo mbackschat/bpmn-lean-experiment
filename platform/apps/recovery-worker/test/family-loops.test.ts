@@ -21,7 +21,7 @@ import {
 
 const encoder = new TextEncoder();
 
-test("declares exactly the twelve closed recovery families", () => {
+test("declares exactly the closed recovery families", () => {
   assert.deepEqual(recoveryWorkerFamilies, [
     RecoveryWorkerFamily.DefinitionsEngineRegistration,
     RecoveryWorkerFamily.DefinitionsConfirmedRegistration,
@@ -34,22 +34,22 @@ test("declares exactly the twelve closed recovery families", () => {
     RecoveryWorkerFamily.OperateFlowNodeOccurrence,
     RecoveryWorkerFamily.OperateIncidentSnapshot,
     RecoveryWorkerFamily.WorkAudit,
+    RecoveryWorkerFamily.WorkCompletion,
     RecoveryWorkerFamily.WorkSnapshot,
   ]);
-  assert.equal(recoveryWorkerFamilies.length, 12);
 });
 
 test("refuses missing, duplicate, and additional bindings", () => {
   const bindings = recoveryWorkerFamilies.map((family) => binding(family));
   const options = loopOptions();
-  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 12);
+  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 13);
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: bindings.slice(1) }),
-    /exactly twelve/u,
+    /exactly 13 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [...bindings, binding("extra")] }),
-    /exactly twelve/u,
+    /exactly 13 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [bindings[0]!, ...bindings.slice(0, -1)] }),

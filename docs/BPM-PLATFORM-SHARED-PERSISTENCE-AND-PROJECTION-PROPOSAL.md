@@ -129,7 +129,7 @@ Each lifecycle or projection family owns its pending rows and state machine. Sha
 
 A worker applies an outcome only when the row still carries its lease token and expected state. Lease expiry makes work reclaimable after process loss. Duplicate work remains safe through existing content identities, unique constraints, exact stored-result comparisons, and idempotent producer operations. A lease, attempt count, worker identity, cursor, or poll schedule is private infrastructure state and never enters a Product 1 command or public BPMN fact.
 
-Every loop has configured batch size, lease duration, per-item deadline, retry delay, and concurrency. A failed item cannot hold a database transaction or block unrelated rows while waiting for its delay. Poisoned or integrity-failed work becomes an explicit failed state and visible operator signal rather than an infinite hot loop.
+Every loop has configured batch size, lease duration, per-item deadline, retry delay, and concurrency. A failed item cannot hold a database transaction or block unrelated rows while waiting for its delay. Poisoned or integrity-failed work becomes an explicit failed state and visible operator signal rather than an infinite hot loop. An item that stays undecided without being poisoned, as a completion of an instance the engine no longer knows does, keeps its lease row and backs off with every attempt.
 
 ### Required families
 
@@ -137,11 +137,13 @@ The recovery-worker composition must own all current autonomous repair rather th
 
 | Family | Durable responsibility |
 |---|---|
+| Engine registration | register every stored definition version with the engine, in version order |
 | Confirmed registrations | deliver each confirmed Process identity to Operate and Work exactly by its published identity |
 | Direct start | resolve a retained start reservation and deliver its confirmed registration without redispatch |
 | Schedule | reconcile prepared, created, paused, deleted, accepted, or failed Schedule lifecycle state |
 | Message Start | reconcile publication lifecycle and confirmed Process delivery without redispatch |
 | Incident action | resolve retained Retry or Cancel actions and deliver their audit outbox |
+| Work completion | send every open completion action again under its stored binding and record its outcome ([contract](BPM-PLATFORM-HUMAN-WORK-SPEC.md#completion-lifecycle)) |
 | Work audit | deliver pending Work audit events to the Work audit store |
 | Incident audit | deliver pending incident-action audit events to the incident audit store |
 | Committed execution | pull and apply strict contiguous revision suffixes from each confirmed Process |

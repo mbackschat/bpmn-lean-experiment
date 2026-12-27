@@ -69,9 +69,9 @@ import {
 } from "./work-transition-values.js";
 import { requireWorkAuditDeliveryLimit } from "./work-audit-delivery-values.js";
 
-/** Shared PostgreSQL Work persistence over a runtime owned by its composition root. */
+/** Shared PostgreSQL Work persistence over a runtime owned by its composition root, or over one recovery attempt's fence. */
 export class PostgresqlWorkRepository {
-  constructor(private readonly runtime: PostgresqlRuntime) {}
+  constructor(private readonly runtime: Pick<PostgresqlRuntime, "query" | "transaction">) {}
 
   async recordConfirmedProcessInstance(
     publication: ConfirmedProcessWorkPublication,

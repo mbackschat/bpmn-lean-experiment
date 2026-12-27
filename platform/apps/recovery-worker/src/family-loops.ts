@@ -45,6 +45,7 @@ export const RecoveryWorkerFamily = Object.freeze({
   OperateFlowNodeOccurrence: "operate.flow-node-occurrence",
   OperateIncidentSnapshot: "operate.incident-snapshot",
   WorkAudit: "work.audit",
+  WorkCompletion: "work.completion",
   WorkSnapshot: "work.snapshot",
 } as const);
 
@@ -64,6 +65,7 @@ export const recoveryWorkerFamilies: readonly RecoveryWorkerFamily[] = Object.fr
   RecoveryWorkerFamily.OperateFlowNodeOccurrence,
   RecoveryWorkerFamily.OperateIncidentSnapshot,
   RecoveryWorkerFamily.WorkAudit,
+  RecoveryWorkerFamily.WorkCompletion,
   RecoveryWorkerFamily.WorkSnapshot,
 ]);
 
@@ -227,7 +229,7 @@ function exactBindings(
   values: readonly RecoveryFamilyBinding[],
 ): ReadonlyMap<RecoveryWorkerFamily, RecoveryFamilyBinding> {
   if (values.length !== recoveryWorkerFamilies.length) {
-    throw new TypeError("recovery-worker requires exactly twelve family bindings");
+    throw new TypeError(`recovery-worker requires exactly ${recoveryWorkerFamilies.length} family bindings`);
   }
   const allowed = new Set<string>(recoveryWorkerFamilies);
   const result = new Map<RecoveryWorkerFamily, RecoveryFamilyBinding>();
