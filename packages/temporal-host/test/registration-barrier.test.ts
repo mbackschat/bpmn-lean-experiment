@@ -1,6 +1,6 @@
 /**
- * The registration barrier (`workflow-host.ts`, `settled`): a caller's input is answered only once the registry
- * acknowledged exactly the addresses then due and no registration is outstanding. While one is, the registry holds the
+ * The registration barrier (`workflow-host.ts`, `answeredOnce`): a caller's input is answered only once the registry
+ * acknowledged exactly the addresses then due, no registration is outstanding and the ingress answered every hand-off. While one is, the registry holds the
  * value before it or its own, whatever the chain's state has become, so a population command sent after the answer could
  * miss a wait the caller saw open. The compiled Workflow runs on the real kernel over a stand-in for the SDK
  * (`workflow-stand-in.ts`), its registrations go to a real registry shard, and each test decides when a registration is
@@ -9,9 +9,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { ActivityFailure, ApplicationFailure } from "@temporalio/workflow";
+
 import type { JsonValue } from "../src/port.ts";
 import type { RunProcessArgs } from "../src/protocol.ts";
-import { boundarySequence, type Tasks } from "./fixtures/boundary-sequence.ts";
+import { boundarySequence, boundarySequenceThrowing, type Tasks } from "./fixtures/boundary-sequence.ts";
 import { Continued, holdRun, type OpenActivity } from "./workflow-stand-in.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
@@ -132,9 +134,12 @@ test("a registration that fails for good fails the Run, and no caller is told th
   await run.settle();
   sent.push(run.update("command", completing("U")));
   await run.settle();
-  only(run).fail(new Error("the service refused the request as invalid"));
+  // The SDK fails the Run on an Activity's failure, where a plain error would only fail its Workflow Task, to be retried.
+  const refused = ApplicationFailure.nonRetryable("the service refused the request as invalid");
+  const failure = new ActivityFailure("Activity task failed", "registerPopulation", "1", "NON_RETRYABLE_FAILURE", "worker", refused);
+  only(run).fail(failure);
   await run.settle();
-  assert.deepEqual([(run.ended() as Error).message, ...sent.map(outcome)], ["the service refused the request as invalid", null, null]);
+  assert.deepEqual([run.ended(), ...sent.map(outcome)], [failure, null, null]);
 });
 
 test("a Run continues as new only with a registration the registry acknowledged, which its successor takes as held", async () => {
@@ -165,4 +170,47 @@ test("a Run continues as new only with a registration the registry acknowledged,
   only(next).answer(held.apply(only(next)));
   await next.settle();
   assert.deepEqual([held.finds("M", "N"), outcome(onward)], [["N"], "committed"]);
+});
+
+/** A Run whose first task's completion threw a Signal that is on offer to the ingress, and the callers waiting on it. */
+async function offering() {
+  const run = hold(startOf(await boundarySequenceThrowing("Z", ["B", []], ["H1", []], ["H2", ["M"]])));
+  const held = shard();
+  await run.settle();
+  const thrower = run.update("command", completing("B"));
+  await run.settle();
+  const settle = run.update("settle");
+  await run.settle();
+  assert.deepEqual([run.activities.map(({ name }) => name), outcome(thrower), settle.answered], [["emitPopulation"], null, null]);
+  /** Registers the wait the second input opened; only then is anyone answered. */
+  const answersOnlyOnceRegistered = async (opening: { readonly answered: unknown }): Promise<void> => {
+    assert.deepEqual([held.finds("M"), outcome(thrower), settle.answered, outcome(opening)], [[], null, null, null],
+      "no caller is answered while the registry lacks H2's wait");
+    only(run).answer(held.apply(only(run)));
+    await run.settle();
+    assert.deepEqual([held.finds("M"), outcome(thrower), outcome(opening)], [["M"], "committed", "committed"]);
+    assert.equal(settle.answered, (opening.answered as { readonly revision: number }).revision, "a settle's revision is the registered one");
+  };
+  return { run, answersOnlyOnceRegistered };
+}
+
+test("callers waiting for a hand-off's answer wait for the registration of a wait opened meanwhile too", async () => {
+  const { run, answersOnlyOnceRegistered } = await offering();
+  const opening = run.update("command", completing("H1"));
+  await run.settle();
+  run.activities[0]!.answer({ kind: "accepted" });
+  await run.settle();
+  await answersOnlyOnceRegistered(opening);
+});
+
+test("callers woken by one job of an activation wait on when its next job opens a wait", async () => {
+  const { run, answersOnlyOnceRegistered } = await offering();
+  // The ingress settles the hand-off before the offer's own answer arrives: nothing is owed until the next job commits.
+  const offer = run.activities[0]!;
+  run.update("emitSettled", "complete-B");
+  const opening = run.update("command", completing("H1"));
+  await run.settle();
+  offer.answer({ kind: "accepted" });
+  await run.settle();
+  await answersOnlyOnceRegistered(opening);
 });

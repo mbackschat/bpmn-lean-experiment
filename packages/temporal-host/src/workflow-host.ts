@@ -254,21 +254,25 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   /** Whether the registry has yet to acknowledge exactly the addresses due, a registration under way included. */
   const populationOwed = (): boolean => scope !== null &&
     (registry.kind === "outstanding" || registry.addresses !== canonicalJson(addressesDue()));
-  /**
-   * The registration barrier. An ended or halted chain owes the removal of its addresses, which the main loop makes before
-   * the Run ends, so the barrier needs no other way out; a registration that fails for good fails the Run and its Updates.
-   */
-  const settled = async (): Promise<void> => {
-    if (populationOwed()) await condition(() => !populationOwed());
-  };
   /** What the ingress answered this Run's offers (`emit-offers.ts`). */
   let offers = noOffers;
   /**
-   * The emit barrier: resolves once the ingress answered every hand-off committed so far, accepted or deferred; it never
-   * refuses one, and a deferral holds no Update, since every later command waits behind it at the ingress.
+   * What a caller's input waits for: the registration, and the ingress's answer to every hand-off committed so far,
+   * accepted or deferred. The ingress never refuses one, and a deferral holds no Update, since every later command waits
+   * behind it at the ingress. A population Update waits for the registration alone (`populationOwed`): its step's Signals
+   * go back in its answer, and the ingress that sent it may be busy with that very command.
    */
-  const emitted = async (): Promise<void> => {
-    if (!allAnswered(emits, offers)) await condition(() => allAnswered(emits, offers));
+  const answerOwed = (): boolean => populationOwed() || !allAnswered(emits, offers);
+  /**
+   * The barrier before every answer: `answer`, taken in the turn in which nothing is `owed`. Waking says only that nothing
+   * was owed when the condition was evaluated: a later job of the same activation may have committed since, and what one
+   * wait brought may have been undone during the next, so the waiter looks again and one predicate names all it waits for.
+   * An ended or halted chain owes the removal of its addresses, which the main loop makes before the Run ends, so the
+   * barrier needs no other way out; a registration that fails for good fails the Run and its Updates.
+   */
+  const answeredOnce = async <T>(owed: () => boolean, answer: () => T): Promise<T> => {
+    while (owed()) await condition(() => !owed());
+    return answer();
   };
   /** Whether an emit waits to be offered. */
   const offerDue = (): boolean => scope !== null && dueOffers(emits, offers).length > 0;
@@ -327,9 +331,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   setHandler(settleUpdate, fenced(async () => {
     await condition(() => instance !== null || notStarted);
     if (instance === null) throw rejection(startNotCommitted);
-    await settled();
-    await emitted();
-    return log.cursor.revision;
+    return answeredOnce(answerOwed, () => log.cursor.revision);
   }), { validator: fence });
 
   /** What the chain carries beside its state once a candidate with `view` commits, with its ledger and emit entries. */
@@ -396,16 +398,16 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       return step.kind === "skipped" ? step : reached(deliveryId, step, deliveryId);
     })();
     deliveries = [...deliveries, [deliveryId, outcome] as const].slice(-deliveryLedgerCapacity);
-    await settled();
-    return outcome;
+    return answeredOnce(populationOwed, () => outcome);
   }));
   setHandler(populationStartedUpdate, counted(async () => {
     // A directly started chain holds the identity: it never gets a start outcome, so the start is refused, not waited on.
     if (startOutcome === null && args.kind !== RunKind.PopulationStart) return { kind: "identityInUse" } as const;
     await condition(() => startOutcome !== null);
-    await settled();
-    if (startOutcome === null) throw new TypeError("population start without an outcome");
-    return startOutcome;
+    return answeredOnce(populationOwed, () => {
+      if (startOutcome === null) throw new TypeError("population start without an outcome");
+      return startOutcome;
+    });
   }));
 
   /** The program's and the start stimulus's own bounds, measured again at their Workflow consumer. */
@@ -471,9 +473,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     setHandler(update, fenced(async (stimulus: JsonValue) => {
       const { commandId, input } = admitted(route, stimulus);
       const result = commandResult(commit(commandId, input), log.cursor.revision);
-      await settled();
-      await emitted();
-      return result;
+      return answeredOnce(answerOwed, () => result);
     }), {
       validator: (stimulus) => {
         fence();
