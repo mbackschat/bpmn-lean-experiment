@@ -30,11 +30,13 @@ import {
   keyedRegistration,
   populationIngressWorkflowId,
   processInstanceWorkflowId,
+  refusedUpdateId,
   registrationUpdateId,
   registryShardOf,
   registryShardWorkflowId,
   settledUpdateId,
   startUpdateId,
+  verdictUpdateId,
 } from "./population-address.js";
 import { AnswerLostError, PopulationClient, readCommandRecord } from "./population-client.js";
 import {
@@ -44,13 +46,18 @@ import {
   registryShardWorkflowType,
   type CommandRecordArgs,
   type DeploymentArgs,
+  type EmitRequest,
   type HeldIntents,
   type KeyShardArgs,
   type PopulationActivities,
   type PopulationIngressArgs,
   type PopulationStartAnswer,
   type RegistryShardArgs,
+  type Handed,
+  type IdentifiedRegistration,
+  type RegistrationRequest,
   type ScanRequest,
+  type Told,
   type SnapshotRequest,
   type TimerFiringRequest,
 } from "./population-contract.js";
@@ -65,6 +72,7 @@ import { readPages } from "./capacity.js";
 import { answerIn } from "./chain-candidate.js";
 import type { JsonValue, ReachOutcome } from "./port.js";
 import { populationStartMemo } from "./process-port.js";
+import type { ReadPlaces } from "./run-history.js";
 import {
   deploymentConditionalStartsQuery,
   deploymentMessageStartsQuery,
@@ -85,6 +93,9 @@ import {
   populationSignalQuery,
   populationStartOutcomeQuery,
   populationStartedUpdate,
+  registrationRefusedUpdate,
+  registrationUnknown,
+  registrationVerdictUpdate,
   recordedAnswerQuery,
   registryIdentityLookupQuery,
   registryLookupQuery,
@@ -102,13 +113,13 @@ async function unlessGone<T>(read: () => Promise<T>): Promise<T | null> {
     return await read();
   } catch (error) {
     if (error instanceof WorkflowNotFoundError) return null;
-    if (error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
-        error.cause.type === rejectionType) {
-      return null;
-    }
+    if (isRejection(error)) return null;
     throw error;
   }
 }
+
+const isRejection = (error: unknown): error is WorkflowUpdateFailedError & { readonly cause: ApplicationFailure } =>
+  error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure && error.cause.type === rejectionType;
 
 /**
  * Whether `error` is what a Run leaves an Update it accepted and had not finished when it closed, which every repeat of the
@@ -357,14 +368,14 @@ async function deliveryRecorded({ args, taken }: ClosedRun, deliveryId: string):
   if (earlier !== null) return earlier;
   const last = await taken(deliveryUpdateId(deliveryId));
   switch (last.kind) {
-    case "answered": return last.answer as ReachOutcome;
+    case "answered": return (last.answer as Told<ReachOutcome>).outcome;
     case "unanswered": return undefined;
     case "never": return null;
   }
 }
 
 /** What the chain's population start did, `null` for a chain no population start made. */
-async function startRecorded({ args, tasked, taken }: ClosedRun): Promise<ReachOutcome | null | undefined> {
+async function startRecorded({ args, tasked, taken, startOutcome }: ClosedRun): Promise<ReachOutcome | null | undefined> {
   switch (args.kind) {
     case RunKind.Start: return null;
     case RunKind.Continue: return args.carry.startOutcome;
@@ -372,17 +383,34 @@ async function startRecorded({ args, tasked, taken }: ClosedRun): Promise<ReachO
       // One that was handed over and never ran reached nobody, and nobody can start its identity again.
       if (!tasked) return { kind: "skipped" };
       const last = await taken(startUpdateId);
-      return last.kind === "answered" ? last.answer as ReachOutcome : undefined;
+      return last.kind === "answered" ? (last.answer as Told<ReachOutcome>).outcome : startOutcome();
     }
   }
 }
 
-/** The Signals the chain owes for its commit at `revision`, `null` for none. A commit of the last Run left them in its state alone. */
-async function intentsRecorded({ args, tasked, taken }: ClosedRun, revision: number): Promise<HeldIntents | null | undefined> {
+/**
+ * The Signals the chain owes for its commit at `revision`, `null` for none. The ingress knows of them by an offer alone, and
+ * the first offer of a commit of the last Run holds them.
+ */
+async function intentsRecorded({ args, tasked, taken, requested }: ClosedRun, revision: number): Promise<HeldIntents | null | undefined> {
   if ((await taken(settledUpdateId(revision))).kind !== "never") return null;
-  if (args.kind !== RunKind.Continue) return tasked ? undefined : null;
-  const emit = args.carry.emits.find((owed) => owed.revision === revision);
-  return emit !== undefined ? emit.held : tasked && revision > args.cursor.revision ? undefined : null;
+  if (args.kind === RunKind.Continue) {
+    const emit = args.carry.emits.find((owed) => owed.revision === revision);
+    if (emit !== undefined) return emit.held;
+    if (revision <= args.cursor.revision) return null;
+  }
+  if (!tasked) return null;
+  const offer = await requested<EmitRequest>("emitPopulation", ({ reference, told }) => reference.revision === revision && told !== null, heartbeats());
+  return offer?.told ?? undefined;
+}
+
+/** The places an Activity's attempts leave for the next one in their heartbeats, which the server keeps. */
+function heartbeats(): ReadPlaces {
+  const context = Context.current();
+  return { left: context.info.heartbeatDetails, leave: (place) => {
+    context.heartbeat(place);
+    unlessCancelled();
+  } };
 }
 
 /** What the closed chain `workflowId` tells of its population start, `null` when none made it. */
@@ -396,15 +424,25 @@ function closedStart(client: Client, workflowId: string): Promise<ReachOutcome |
  * What an earlier attempt of a population start did whose deployment is lost since, so no attempt can start the instance
  * any more: its Update is sent again to the chain that attempt may have started, under the same ID, and never starts one.
  */
-async function startedBefore(client: Client, workflowId: string): Promise<PopulationStartAnswer> {
+async function startedBefore(client: Client, workflowId: string, reach: string): Promise<Handed<PopulationStartAnswer>> {
   const handle = client.workflow.getHandle(workflowId);
   try {
-    return await handle.executeUpdate(populationStartedUpdate, { updateId: startUpdateId });
+    return handed(await handle.executeUpdate(populationStartedUpdate, { args: [reach], updateId: startUpdateId }), reach);
   } catch (error) {
     if (!(error instanceof WorkflowNotFoundError) && !await closedUnfinished(handle, error)) throw error;
-    return await unlessGone(() => closedStart(client, workflowId)) ?? { kind: "deploymentLost" };
+    return ofClosed(await unlessGone(() => closedStart(client, workflowId)) ?? { kind: "deploymentLost" });
   }
 }
+
+const identified = (registration: RegistrationRequest["registration"]): IdentifiedRegistration => {
+  const keyed = keyedRegistration({ ...registration, addresses: expandStrings(registration.addresses) as unknown as readonly WaitAddress[] });
+  return { id: registrationUpdateId(keyed), registration: keyed };
+};
+/** The answer to `reach`. What one to an earlier reach handed over was made then, and the chain may have withdrawn it since. */
+const handed = <O>({ outcome, handOver }: Told<O>, reach: string): Handed<O> =>
+  ({ outcome, registration: handOver?.reach === reach ? identified(handOver.registration) : null });
+/** What a closed chain left behind of its answer: no registration, since a chain that closes on its own withdrew it before. */
+const ofClosed = <O>(outcome: O): Handed<O> => ({ outcome, registration: null });
 
 /** The population a firing submits to, over the Activity's own client and Task Queue. */
 function firingPopulation(request: TimerFiringRequest): PopulationClient {
@@ -431,6 +469,7 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
     firstReceiver: settling(activities.firstReceiver),
     deliverPopulation: settling(activities.deliverPopulation),
     startPopulation: settling(activities.startPopulation),
+    refuseRegistration: settling(activities.refuseRegistration),
     readPopulationIntents: settling(activities.readPopulationIntents),
     settlePopulationEmit: settling(activities.settlePopulationEmit),
     registerPopulation: settling(activities.registerPopulation),
@@ -461,9 +500,9 @@ export function createPopulationActivities(): PopulationActivities {
     },
     deliverPopulation: async (request) => {
       const { client } = Context.current();
-      const delivery = { deliveryId: request.deliveryId, delivery: request.delivery };
+      const delivery = { reach: request.reach, deliveryId: request.deliveryId, delivery: request.delivery };
       const handle = client.workflow.getHandle(request.workflowId);
-      const outcome = await unlessGone(async () => {
+      const told = await unlessGone(async () => {
         try {
           return await handle.executeUpdate(populationDeliverUpdate, { args: [delivery], updateId: deliveryUpdateId(request.deliveryId) });
         } catch (error) {
@@ -471,21 +510,21 @@ export function createPopulationActivities(): PopulationActivities {
           throw error;
         }
       });
-      if (outcome !== null) return outcome;
+      if (told !== null) return handed(told, request.reach);
       // Temporal answers a repeated Update of a closed chain only from the Run that took it (Server 1.31.2,
       // `service/history/api/updateworkflow/api.go` 118-125; Verify 52050907871); a chain that continued as new since
-      // holds the outcome in the ledger it carried, and one that closed between its commit and its answer in its last
+      // holds the outcome in the ledger it carried, and one that closed before it answered in its last
       // Run's. A read that fails leaves that open, so it is repeated and never read as `gone`.
       const recorded = await unlessGone(() => committedBy(client, request.workflowId,
         async () => await readPages((from) => handle.query(recordedAnswerQuery, request.deliveryId, from)) as ReachOutcome | null,
         (run) => deliveryRecorded(run, request.deliveryId), queryReplaced(request.workflowId)));
-      return recorded ?? { kind: "gone" };
+      return ofClosed(recorded ?? { kind: "gone" });
     },
     startPopulation: async (request) => {
       const { client, info } = Context.current();
       const workflowId = processInstanceWorkflowId(request.population, request.instanceId);
       const held = await askDeployment(client, request.population, request.deploymentId, (deployment) => deployment.query(deploymentProgramQuery));
-      if (held === null) return startedBefore(client, workflowId);
+      if (held === null) return startedBefore(client, workflowId, request.reach);
       const start = new WithStartWorkflowOperation<(args: RunProcessArgs) => Promise<ProcessResult>>(workflowType, {
         workflowId,
         taskQueue: info.taskQueue,
@@ -500,13 +539,14 @@ export function createPopulationActivities(): PopulationActivities {
         }),
       });
       try {
-        return await client.workflow.executeUpdateWithStart(populationStartedUpdate, { startWorkflowOperation: start, updateId: startUpdateId });
+        return handed(await client.workflow.executeUpdateWithStart(populationStartedUpdate,
+          { args: [request.reach], startWorkflowOperation: start, updateId: startUpdateId }), request.reach);
       } catch (error) {
         // The instance identity started once and its chain has closed: its recorded start answers again, and a closed
         // chain no population start made holds the identity as a running one does.
         const handle = client.workflow.getHandle(workflowId);
         if (!(error instanceof WorkflowExecutionAlreadyStartedError) && !await closedUnfinished(handle, error)) throw error;
-        return await closedStart(client, workflowId) ?? { kind: "identityInUse" };
+        return ofClosed(await closedStart(client, workflowId) ?? { kind: "identityInUse" });
       }
     },
     readPopulationIntents: async (request) => {
@@ -522,10 +562,23 @@ export function createPopulationActivities(): PopulationActivities {
         .executeUpdate(emitSettledUpdate, { args: [request.revision], updateId: settledUpdateId(request.revision) }));
     },
     registerPopulation: async (request) => {
-      const registration = keyedRegistration({ ...request.registration,
-        addresses: expandStrings(request.registration.addresses) as unknown as readonly WaitAddress[] });
-      return ingress(Context.current().client, request.population)
-        .executeUpdate(populationRegisterUpdate, { args: [registration], updateId: registrationUpdateId(registration) });
+      const { client } = Context.current();
+      const { id, registration } = identified(request.registration);
+      const { workflowId, processInstanceId, revision } = registration;
+      const handle = ingress(client, request.population);
+      if (request.reach !== null) {
+        const named = { reach: request.reach, id, workflowId, processInstanceId, revision };
+        try {
+          return await handle.executeUpdate(registrationVerdictUpdate, { args: [named], updateId: verdictUpdateId(id) });
+        } catch (error) {
+          if (!isRejection(error) || error.cause.message !== registrationUnknown) throw error;
+        }
+      }
+      return handle.executeUpdate(populationRegisterUpdate, { args: [registration], updateId: id });
+    },
+    refuseRegistration: async (request) => {
+      await unlessGone(() => Context.current().client.workflow.getHandle(request.workflowId)
+        .executeUpdate(registrationRefusedUpdate, { args: [request.refusal], updateId: refusedUpdateId(request.refusal.revision) }));
     },
     // While the ingress continues as new its validator rejects an emit, which fails this attempt as transport does, so
     // the retry reaches the next Run.

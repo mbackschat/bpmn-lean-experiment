@@ -1,8 +1,8 @@
 /**
  * The population ingress under the server's limit on unfinished Updates (`temporal-stand-in.ts`): the compiled ingress
- * Workflow, its real client, driver, kernel and registry shards, over chains held here that register their changed waits
- * at the ingress before they answer a delivery, as a chain's Workflow does, an ended one its removal too, which is the
- * most a chain asks of the ingress while a fan-out waits for it.
+ * Workflow, its real client, driver, kernel and registry shards, over chains held here that hand the registration of their
+ * changed waits over as they answer a delivery and ask for the verdict on it, as a chain's Workflow does, an ended one its
+ * removal too.
  */
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
@@ -23,7 +23,7 @@ const { PopulationClient } = await load("population-client") as typeof import(".
 const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
 const { emptyShard, distinctAddresses, shardLookupAll, shardRegister } = await load("population-registry") as typeof import("../src/population-registry.ts");
-const { emitUpdateId, keyedLookup, keyedRegistration, populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
+const { emitUpdateId, keyedLookup, keyedRegistration, populationIngressWorkflowId, registrationUpdateId, verdictUpdateId } = await load("population-address") as typeof import("../src/population-address.ts");
 const { emptyIngress, populationCapacity } = await load("population") as typeof import("../src/population.ts");
 const { registrationCapacityCode } = await load("population-registration") as typeof import("../src/population-registration.ts");
 const { answerReserve, besideFanOutBytes, restingIngressBytes, widestCounts } = await load("population-carry") as typeof import("../src/population-carry.ts");
@@ -72,11 +72,11 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
   /** An Update of the ingress by whoever acts. */
   const update = (name: string, request: unknown, updateId?: string) =>
     client.workflow.getHandle(ingressId).executeUpdate(name, { args: [request], ...(updateId === undefined ? {} : { updateId }) });
-  const register = async (workflowId: string, as: string | null = null): Promise<void> => {
-    const registered = registration(workflowId, as);
+  const register = (workflowId: string, as: string | null = null): Promise<void> => made(registration(workflowId, as));
+  const made = async (registered: ReturnType<typeof registration>): Promise<void> => {
     for (;;) {
       try {
-        assert.equal(await update("register", registered), null);
+        assert.notEqual((await update("register", registered, registrationUpdateId(registered)) as { readonly kind: string }).kind, "refused");
         return;
       } catch (error) {
         // The Activity's retry, after the ingress's validator or the server refused it.
@@ -84,6 +84,20 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
         await new Promise((resolve) => setTimeout(resolve, 1_000));
       }
     }
+  };
+  /** What a chain hands over with its answer, which it registers by itself as well, as the Activity `registerPopulation` does. */
+  const handsOver = (reach: string, workflowId: string, as: string | null = null) => {
+    const registered = registration(workflowId, as);
+    const id = registrationUpdateId(registered);
+    const { processInstanceId, revision: at } = registered;
+    void call(async () => {
+      await update("registrationVerdict", { reach, id, workflowId: registered.workflowId, processInstanceId, revision: at }, verdictUpdateId(id))
+        .catch(async (error: unknown) => {
+          if (!(error instanceof WorkflowUpdateFailedError || error instanceof ServiceError)) throw error;
+          await made(registered);
+        });
+    });
+    return { id, registration: registered };
   };
   const starts = Array.from({ length: lowered.starts ?? 0 }, (_, index) => {
     const { program } = deployments.get(Order.Recalled)!;
@@ -139,24 +153,23 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
       closed.push(signals.map((signal) => signal.address));
       return { passed: signals.length, first: null, lost: null };
     },
-    startPopulation: async ({ instanceId }) => {
+    startPopulation: async ({ reach, instanceId }) => {
       // Its first waits, and those after an input it committed meanwhile: the most one receiver may bring.
-      for (let registrations = 0; registrations < updateBudget.receiver; registrations += 1) await register(chains.keys().next().value!, instanceId);
-      return { kind: "committed", instanceId, intents: [] };
+      const like = chains.keys().next().value!;
+      await register(like, instanceId);
+      return { outcome: { kind: "committed", instanceId, intents: [] }, registration: handsOver(reach, like, instanceId) };
     },
     readPopulationIntents: async () => null,
     settlePopulationEmit: async ({ revision }) => { emitter.settle(revision); },
     wakePopulationEmit: async ({ wake }) => { emitter.wake(wake); },
-    deliverPopulation: async ({ workflowId, delivery }) => {
+    deliverPopulation: async ({ reach, workflowId, delivery }) => {
       calls.deliveries += 1;
       const reached = chain(workflowId);
       const step = populationPort.populationReach(reached.program, reached.state, delivery, Date.now());
       if (step.kind !== "committed") throw new Error(`the delivery ${step.kind}`);
       chains.set(workflowId, { ...reached, state: step.state });
       await gate.opened;
-      // The registration barrier of `populationDeliver` (`workflow-host.ts`).
-      await register(workflowId);
-      return { kind: "committed", instanceId: reached.instanceId, intents: lowered.throws ?? [] };
+      return { outcome: { kind: "committed", instanceId: reached.instanceId, intents: lowered.throws ?? [] }, registration: handsOver(reach, workflowId) };
     },
   };
   const temporal = new TemporalStandIn({
@@ -249,14 +262,14 @@ async function updatePlaces(): Promise<readonly { readonly receiver: string; rea
   });
 }
 
-test("the places table classes every Update the host defines, and only commands wait on the fan-out", async () => {
+test("the places table classes every Update the host defines, and only commands and a reached chain's question wait on the fan-out", async () => {
   const src = new URL("../src/", import.meta.url);
   const sources = (await Promise.all((await readdir(src)).filter((name) => name.endsWith(".ts")).map((name) => readFile(new URL(name, src), "utf8")))).join("\n");
   const defined = [...sources.matchAll(/\bdefineUpdate\b(?:<[^;]*>)?\("(\w+)"\)/g)].map(([, name]) => name!);
   assert.equal(defined.length, sources.match(/\bdefineUpdate\b\s*[<(]/g)!.length);
   const places = await updatePlaces();
   assert.deepEqual(places.map(({ name }) => name).sort(), defined.sort());
-  assert.deepEqual(places.filter(({ waits }) => waits).map(({ receiver, name }) => `${receiver} ${name}`), ["Ingress command"]);
+  assert.deepEqual(places.filter(({ waits }) => waits).map(({ receiver, name }) => `${receiver} ${name}`), ["Ingress command", "Ingress registrationVerdict"]);
 });
 
 test("while a fan-out is under way its queue holds four places, so registrations and deployments go on", async () => {
@@ -611,6 +624,29 @@ test("a cascade no Run can carry, whose Run's history is used up, looks up all i
   await until("the next Run", () => run().ordinal === 2);
 });
 
+test("a broadcast's receivers write no more than the share the Run keeps for each, and none registers a second time what it handed over", async () => {
+  const recalled = 203;
+  const command = { ...recall, commandId: "c".repeat(32_000) };
+  // The Workflow IDs of the receivers still to reach take more than the next Run could carry until most are reached.
+  const { temporal, call, settled, until, run } = await ingress(0, recalled, boundWith(100_000), { idLength: 1_700 });
+  run().info.continueAsNewSuggested = true;
+  const broadcast = call((client) => client.command("broadcast", command));
+  await until("the next Run", () => run().ordinal === 2);
+  const held = run();
+  const { historySize } = held.info;
+  const [answer] = await settled([broadcast]);
+  assert.ok(answer !== undefined);
+  assert.deepEqual(reachedBy(answer), Array.from({ length: recalled }, () => "delivered"));
+  await temporal.settle(() => false, { patient: false });
+  const asked = temporal.executions.get(ingressId)!.flatMap(({ updates }) => [...updates.values()]).filter(({ name }) => name !== "command");
+  assert.equal(asked.filter(({ name }) => name === "registrationVerdict").length, recalled);
+  assert.equal(asked.filter(({ name }) => name === "register").length, recalled, "those made before the broadcast, and no whole one after it");
+  const inOneRun = [...held.updates.values()].filter(({ name }) => name === "registrationVerdict").length;
+  assert.ok(inOneRun > 100, String(inOneRun));
+  // The share is that of the item, in which the identifier stands twice.
+  assert.ok(held.info.historySize - historySize < inOneRun * (2 * canonicalBytes(command) + receiverLoad.each.bytes) + 2 * chainCapacity.queryBytes);
+});
+
 test("a broadcast whose starts lengthen the carry past the bound goes on in the next Run before they do", async () => {
   const starts = 160;
   const { call, settled } = await ingress(1, 0, boundWith(44_000), { starts });
@@ -726,7 +762,7 @@ test("a new chain registers beside others while the population's count has room 
       await until("the registrations", () => run().running === waiting.length);
     }
     open();
-    assert.deepEqual(await settled(waiting), [null, null, null]);
+    assert.deepEqual(await settled(waiting), Array.from({ length: 3 }, () => ({ kind: "current" })));
     assert.equal(registered(), 3);
   } finally {
     capacity.registrations = registrations;

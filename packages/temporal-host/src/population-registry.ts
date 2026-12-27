@@ -117,6 +117,12 @@ export function shardRoom(frame: RegistryShardFrame): number {
 }
 
 /**
+ * What became of one registration: it is the chain's `current` one, it was `refused` with a code and changed nothing, or
+ * a later one of its chain `superseded` it. An earlier registration is never told a later one's verdict.
+ */
+export type RegistrationVerdict = { readonly kind: "current" } | { readonly kind: "refused"; readonly code: string } | { readonly kind: "superseded" };
+
+/**
  * The shard's registrations once one registration was applied or refused: their count at `version`, which the ingress
  * keeps as the shard's latest (`withRegistered`), so a retried Update or an answer out of order never miscounts.
  */
@@ -124,7 +130,7 @@ export interface ShardRegistered {
   readonly count: number;
   readonly keys: number;
   readonly version: number;
-  readonly refused: string | null;
+  readonly verdict: RegistrationVerdict;
 }
 
 /** The bytes one entry adds to a list of `count` entries, its separating comma included. */
@@ -139,11 +145,12 @@ const entryBytes = (entry: unknown, count: number): number => canonicalBytes(ent
  */
 export function shardRegister(frame: RegistryShardFrame, state: RegistryShardState, registration: KeyedRegistration,
   admitsNew: boolean, refusedNew: string, keyRoom: number): readonly [RegistryShardState, ShardRegistered] {
-  const as = (next: RegistryShardState, refused: string | null = null): readonly [RegistryShardState, ShardRegistered] =>
-    [next, { count: next.registrations.length, keys: next.keys, version: next.version, refused }];
+  const as = (next: RegistryShardState, verdict: RegistrationVerdict = { kind: "current" }): readonly [RegistryShardState, ShardRegistered] =>
+    [next, { count: next.registrations.length, keys: next.keys, version: next.version, verdict }];
+  const refused = (code: string): readonly [RegistryShardState, ShardRegistered] => as(state, { kind: "refused", code });
   const at = state.registrations.findIndex((entry) => entry.workflowId === registration.workflowId);
   const held = at < 0 ? undefined : state.registrations[at];
-  if (held !== undefined && held.revision > registration.revision) return as(state);
+  if (held !== undefined && held.revision > registration.revision) return as(state, { kind: "superseded" });
   const others = held === undefined ? state.registrations : [...state.registrations.slice(0, at), ...state.registrations.slice(at + 1)];
   const without = held === undefined ? state.registrationBytes : state.registrationBytes - entryBytes(held, others.length);
   const heldKeys = held?.addresses.length ?? 0;
@@ -151,15 +158,15 @@ export function shardRegister(frame: RegistryShardFrame, state: RegistryShardSta
     return held === undefined ? as(state)
       : as({ ...state, registrations: others, registrationBytes: without, keys: state.keys - heldKeys, version: state.version + 1 });
   }
-  if (held === undefined && !admitsNew) return as(state, refusedNew);
-  if (held === undefined && state.registrations.length >= registryCapacity.registrations) return as(state, registryShardFullCode);
+  if (held === undefined && !admitsNew) return refused(refusedNew);
+  if (held === undefined && state.registrations.length >= registryCapacity.registrations) return refused(registryShardFullCode);
   const entry = slimRegistration(registration);
   // The same registration again, as a retried Update brings it, changes nothing.
   if (held !== undefined && canonicalJson(held) === canonicalJson(entry)) return as(state);
   const addedKeys = entry.addresses.length - heldKeys;
-  if (addedKeys > 0 && addedKeys > keyRoom) return as(state, addressKeyCapacityCode);
+  if (addedKeys > 0 && addedKeys > keyRoom) return refused(addressKeyCapacityCode);
   const bytes = without + entryBytes(entry, others.length);
-  if (bytes > shardRoom(frame)) return as(state, ingressContinuationCode);
+  if (bytes > shardRoom(frame)) return refused(ingressContinuationCode);
   return as({ registrations: [...others, entry], registrationBytes: bytes, keys: state.keys + entry.addresses.length - heldKeys,
     version: state.version + 1 });
 }

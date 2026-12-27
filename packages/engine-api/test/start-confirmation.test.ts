@@ -63,7 +63,7 @@ async function starting(kind: Kind, first: First, held: "registerPopulation" | "
   const activity = (name: string, answer: unknown) => () =>
     new Promise((resolve) => { if (holding === name) waiting.push(() => { resolve(answer); }); else resolve(answer); });
   const temporal = new TemporalStandIn({ workflows, activities: {
-    registerPopulation: activity("registerPopulation", null), emitPopulation: activity("emitPopulation", { kind: "accepted" }),
+    registerPopulation: activity("registerPopulation", { kind: "current" }), emitPopulation: activity("emitPopulation", { kind: "accepted" }),
   } });
   const memory = createMemoryEngineHost({ served: servesEverything, taskQueue: "q", now: () => 1_000 });
   const processes = new ProcessClient(temporal.client(), "q");

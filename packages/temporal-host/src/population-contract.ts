@@ -3,7 +3,7 @@
  * the arguments of the ingress and deployment Workflows, their Update payloads and the Activities' requests. It imports
  * nothing from the Temporal SDK; `protocol.ts` adds the SDK definitions.
  */
-import type { HostConfig } from "./host-contract.js";
+import type { HostConfig, KeptStart } from "./host-contract.js";
 import type { RecordedInput } from "./input-ledger.js";
 import type {
   Action,
@@ -15,7 +15,7 @@ import type { ChainRegistration, DeploymentAnswer } from "./population-registrat
 import type { JsonValue, ReachOutcome, Wire } from "./port.js";
 import type { DeploymentRequestRecord, KeyShardState, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
 import type { CommandAnswer, CommandRecord } from "./population-record.js";
-import type { KeyedRegistration, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
+import type { KeyedRegistration, RegistrationVerdict, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
 import type { PackedReceivers, ScanCursor, ScanPage } from "./population-scan.js";
 import type { ClosingAnswer, ClosingRequest } from "./population-closing.js";
 import type { SnapshotCursor, SnapshotPage } from "./population-snapshot.js";
@@ -147,8 +147,59 @@ export type RegisteredAnswer = Extract<DeploymentAnswer, { readonly deploymentId
  */
 export type RegistrationAnswer = RegisteredAnswer | PopulationRefusal<DeploymentAnswer>;
 
-/** One delivery to a chain; `deliveryId` is its Update ID and its key in the chain's delivery ledger. */
+/**
+ * What a chain answers the population, in the Workflow Task that commits: the outcome and, where the registry has yet to
+ * acknowledge the addresses due, the registration of them, which the ingress makes itself. So the answer waits for nothing
+ * and stands in the Run's history as soon as the commit does.
+ */
+export interface Told<O> {
+  readonly outcome: O;
+  readonly handOver: HandOver | null;
+}
+
+/**
+ * The registration an answer hands to the ingress. `reach` is that of the request answered: Temporal gives a repeated Update
+ * the first answer, whose registration may be long withdrawn, and only an answer to the present reach is made.
+ */
+export interface HandOver {
+  readonly reach: string;
+  readonly registration: RegistrationRequest["registration"];
+}
+
+/** What an Activity hands the ingress of it, the registration as the shards key it. */
+export interface Handed<O> {
+  readonly outcome: O;
+  readonly registration: IdentifiedRegistration | null;
+}
+
+/** A registration with its `registrationUpdateId`, which Workflow code cannot compute. */
+export interface IdentifiedRegistration {
+  readonly id: string;
+  readonly registration: KeyedRegistration;
+}
+
+/** A chain's registration that the ingress should have from the chain's answer to `reach`, by its `registrationUpdateId`. */
+export interface NamedRegistration {
+  readonly reach: string;
+  readonly id: string;
+  readonly workflowId: string;
+  readonly processInstanceId: string;
+  readonly revision: number;
+}
+
+export interface RefusedRegistration {
+  readonly revision: number;
+  readonly code: string;
+}
+
+export interface RegistrationRefusal {
+  readonly workflowId: string;
+  readonly refusal: RefusedRegistration;
+}
+
+/** One delivery to a chain; `deliveryId` is its Update ID and its key in the chain's delivery ledger, `reach` as in `HandOver`. */
 export interface PopulationDelivery {
+  readonly reach: string;
   readonly deliveryId: string;
   readonly delivery: Wire;
 }
@@ -195,12 +246,15 @@ export interface SnapshotRequest {
 }
 
 export interface DeliverRequest {
+  /** One action of one ingress Run, the same for each attempt at it. */
+  readonly reach: string;
   readonly workflowId: string;
   readonly deliveryId: string;
   readonly delivery: Wire;
 }
 
 export interface PopulationStartRequest {
+  readonly reach: string;
   readonly population: string;
   readonly config: HostConfig;
   readonly deploymentId: number;
@@ -210,11 +264,14 @@ export interface PopulationStartRequest {
 
 /**
  * A chain's registration as its Workflow sends it: its distinct addresses, values and all, as `internStrings` writes
- * them, so a name or value its addresses repeat is sent once; the Activity forwards their keys (`keyedRegistration`).
+ * them, so a name or value its addresses repeat is sent once; the Activity forwards their keys (`keyedRegistration`). It
+ * keeps a population start that committed and that nobody had asked about by the Run's first Workflow Task.
  */
-export interface RegistrationRequest {
+export interface RegistrationRequest extends KeptStart {
   readonly population: string;
   readonly registration: Omit<ChainRegistration, "addresses"> & { readonly addresses: JsonValue };
+  /** The reach whose answer handed it over (`HandOver`), so that its name should do; `null` for one no answer did. */
+  readonly reach: string | null;
 }
 
 /** An emit offer; `handedBack` is the ingress Run that last handed the chain's deferred emits back (`emitUpdateId`). */
@@ -222,6 +279,11 @@ export interface EmitRequest {
   readonly population: string;
   readonly reference: EmitReference;
   readonly handedBack: string | null;
+  /**
+   * The Signals themselves in the first offer that the Run which committed them makes, so that its history holds them once
+   * no Worker can replay it (`intentsRecorded`); `null` in every other. The ingress is sent the reference alone.
+   */
+  readonly told: HeldIntents | null;
 }
 
 /**
@@ -333,12 +395,13 @@ export interface PopulationActivities {
   readonly scanSnapshot: (request: SnapshotRequest) => Promise<SnapshotPage>;
   /** The first receiver of the Signals a cascade had still to look up, which goes from page to page by itself (`population-closing.ts`). */
   readonly firstReceiver: (request: ClosingRequest) => Promise<ClosingAnswer>;
-  readonly deliverPopulation: (request: DeliverRequest) => Promise<ReachOutcome | { readonly kind: "gone" }>;
-  readonly startPopulation: (request: PopulationStartRequest) => Promise<PopulationStartAnswer>;
+  readonly deliverPopulation: (request: DeliverRequest) => Promise<Handed<ReachOutcome | { readonly kind: "gone" }>>;
+  readonly startPopulation: (request: PopulationStartRequest) => Promise<Handed<PopulationStartAnswer>>;
+  /** Tells a chain that the registration it handed over was refused, which halts it; one that no longer exists needs no word. */
+  readonly refuseRegistration: (request: RegistrationRefusal) => Promise<void>;
   readonly readPopulationIntents: (request: IntentsRequest) => Promise<HeldIntents | null>;
   readonly settlePopulationEmit: (request: IntentsRequest) => Promise<void>;
-  /** Returns the ingress's refusal code, `null` when registered. */
-  readonly registerPopulation: (request: RegistrationRequest) => Promise<string | null>;
+  readonly registerPopulation: (request: RegistrationRequest) => Promise<RegistrationVerdict>;
   readonly emitPopulation: (request: EmitRequest) => Promise<EmitVerdict>;
   /** Hands a chain's deferred emits back; a chain that no longer exists needs no wake. */
   readonly wakePopulationEmit: (request: WakeRequest) => Promise<void>;

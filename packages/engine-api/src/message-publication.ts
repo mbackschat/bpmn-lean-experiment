@@ -113,32 +113,34 @@ export async function publishEngineMessage(request: EngineMessagePublicationRequ
       failure: { code: engineHostRefusalCodes.messages, evidence: "The deployment does not serve Messages." },
     };
   }
-  const selector = await selectorJson(request.host, request.definition);
+  const { host } = request;
+  // The caller may change its objects while the version's registration is read.
+  const address = request.message.kind === "channel"
+    ? { channel: structuredClone(request.message.channel) as JsonValue }
+    : { name: requireWireString(request.message.name, "message.name") };
+  const content = {
+    commandId,
+    criteria: structuredClone(request.criteria) as unknown as JsonValue,
+    ...(request.payload === null ? {} : { payload: structuredClone(request.payload) as JsonValue }),
+    variables: structuredClone(request.variables) as unknown as JsonValue,
+    ...(request.businessKey === null ? {} : { businessKey: requireWireString(request.businessKey, "businessKey") }),
+    mode: request.mode,
+  };
+  const selector = await selectorJson(host, request.definition);
   if (selector === null) {
     return {
       status: EngineMessagePublicationStatus.Refused,
       failure: { code: engineDefinitionNotDeployedCode, evidence: "No population registration holds the definition version." },
     };
   }
-  const address = request.message.kind === "channel"
-    ? { channel: structuredClone(request.message.channel) as JsonValue }
-    : { name: requireWireString(request.message.name, "message.name") };
-  const answer = await takenOrRefused(request.host.population.command("publish", {
-    commandId,
-    address: { ...address, ...selector },
-    criteria: structuredClone(request.criteria) as unknown as JsonValue,
-    ...(request.payload === null ? {} : { payload: structuredClone(request.payload) as JsonValue }),
-    variables: structuredClone(request.variables) as unknown as JsonValue,
-    ...(request.businessKey === null ? {} : { businessKey: requireWireString(request.businessKey, "businessKey") }),
-    mode: request.mode,
-  }));
+  const answer = await takenOrRefused(host.population.command("publish", { ...content, address: { ...address, ...selector } }));
   if ("refused" in answer) {
     return {
       status: EngineMessagePublicationStatus.Refused,
       failure: { code: answer.refused, evidence: `The population refused this sending of the publication (${answer.refused}). ${earlierEvidence(answer)}` },
     };
   }
-  const result = populationCommandResult(request.host, answer);
+  const result = populationCommandResult(host, answer);
   const resolution = result.resolution;
   if (resolution.kind === EnginePopulationResolutionKind.Rejected && resolution.code === contentMismatchCode) {
     return { status: EngineMessagePublicationStatus.IdentityConflict };

@@ -1,7 +1,7 @@
 /**
  * What a Run of the population ingress has left, and the one judge of everything it takes
  * ([places for Updates](../../../docs/kernel/ARCHITECTURE-SPEC.md#places-for-updates)). Temporal takes 2,000 Updates in
- * one Run and refuses every later one, a registration a delivery under way waits for included; it ends a Run whose Event
+ * one Run and refuses every later one, one a receiver of the fan-out brings included; it ends a Run whose Event
  * History passes a limit; and a Run can continue as new only between two receivers of a fan-out, once its whole carry fits.
  *
  * The carry of a fan-out shrinks with each instance reached, and may grow with each start, whose entry holds its
@@ -16,7 +16,8 @@
  * lengthen the carry, so the need: a command, an emit, a deployment, and not a registration, whose shard's count is held
  * at its widest. Each is judged here with the state it would leave, and turned away when the invariant would not hold
  * there. So a broadcast whose receivers all commit and throw nothing reaches them all or is refused first. What may break
- * it: receivers that throw, since the need grows by what they threw, or that fail; an evaluation whose starts pass, since
+ * it: receivers that throw, since the need grows by what they threw, or that fail, one halted because its registration was
+ * refused included, which takes a notice and its removal more; an evaluation whose starts pass, since
  * a stretch is judged as if all of them committed and ends with the answer's room for that, so it may be longer; and a
  * chain that commits about `margin` further inputs during one delivery.
  *
@@ -36,8 +37,8 @@ export const updateBudget = {
   /** `history.maxTotalUpdates`, refused as FAILED_PRECONDITION past it (Temporal Server 1.31.2). */
   perRun: 2_000,
   /**
-   * What a reached chain may bring the ingress at most: the registration it had under way when the delivery came, and the
-   * one for the waits it holds then, or its removal.
+   * What a reached chain may bring the ingress at most: the registration it had under way when the delivery came, and its
+   * question for the verdict on the one its answer handed over, for the waits it holds then or its removal.
    */
   receiver: 2,
   /**
@@ -74,11 +75,17 @@ const recordLoad = (frame: IngressFrame): Load => ({ bytes: 2 * frame.queryBytes
 const addressKeyBytes = 102;
 
 export const receiverLoad = {
-  /** The delivery beside its own bytes, and two registrations, an Update and an Activity each, beside their addresses. */
+  /**
+   * The delivery beside its own bytes; the registration under way, an Update and an Activity; and the one its answer hands
+   * over, an Activity, with the Update by which the chain asks for the verdict on it. Each beside its addresses.
+   */
   each: { bytes: 5 * step.bytes, events: 5 * step.events } satisfies Load,
   /**
    * The addresses of those registrations, for all receivers together: the population holds at most
-   * `populationCapacity.addressKeys`, before the deliveries and after them, and each stands in an Update and an Activity.
+   * `populationCapacity.addressKeys`, before the deliveries and after them. Before, each stands in an Update and in the
+   * request of its shard's Activity, and after in the delivery's result and in that request: the chain that registers
+   * them once more names what it handed over (`registrationVerdict`) instead of repeating it. A name this Run does not
+   * know is refused, which writes nothing, and is one of a reach before, whose registration follows whole as one under way.
    */
   addresses: 2 * 2 * populationCapacity.addressKeys * addressKeyBytes,
 } as const;
@@ -87,6 +94,7 @@ export const receiverLoad = {
 export const loads = {
   command: (request: unknown): Load => ({ bytes: canonicalBytes(request) + step.bytes, events: step.events }),
   emit: (request: unknown): Load => ({ bytes: canonicalBytes(request) + step.bytes, events: step.events }),
+  registrationVerdict: (request: unknown): Load => ({ bytes: canonicalBytes(request) + step.bytes, events: step.events }),
   /** Its addresses stand in the Update and in its shard's Activity. */
   register: (request: unknown): Load => ({ bytes: 2 * (canonicalBytes(request) + step.bytes), events: 2 * step.events }),
   /**

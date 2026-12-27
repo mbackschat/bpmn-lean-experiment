@@ -268,6 +268,33 @@ test("a missing Schedule of a deployment Temporal no longer holds is not created
   assert.deepEqual(await createBpmnDefinitionSchedule({ ...reserved, host: losing(1) }), pending, "one that exists is told, whatever is lost since");
 });
 
+test("a retry that finds its Schedule creates none, though that one is deleted before the retry learns of it", async () => {
+  for (const operation of [createBpmnDefinitionSchedule, recoverBpmnDefinitionSchedule]) {
+    const host = testHost();
+    const reserved = await request(host);
+    await createBpmnDefinitionSchedule(reserved);
+    const { scheduleId } = reserved;
+    let deleted = 0;
+    const schedules: typeof host.schedules = Object.assign(Object.create(host.schedules), {
+      describe: async (asked: string) => {
+        const found = await host.schedules.describe(asked);
+        if (deleted === 0) {
+          deleted = 1;
+          assert.equal(await deleteBpmnDefinitionSchedule({ host, scheduleId }), true);
+        }
+        return found;
+      },
+    });
+    const population = { ...host.population, registered: async () => assert.fail("a Schedule that exists needs no program") };
+    const answer = await operation({ ...reserved, host: { ...host, schedules, population } });
+    assert.equal(answer.status === EngineDefinitionScheduleStatus.IntegrityFailure && answer.failure.code,
+      EngineDefinitionScheduleIntegrityCode.ScheduleMissing);
+    assert.equal(deleted, 1);
+    assert.equal(host.schedules.created.length, 1, "the first request's alone");
+    assert.equal(await host.schedules.describe(scheduleId), null);
+  }
+});
+
 test("pause expects the Schedule paused afterwards; delete removes one that is not held", async () => {
   const host = testHost();
   await createBpmnDefinitionSchedule(await request(host));

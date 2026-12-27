@@ -1,4 +1,4 @@
-/** One Run's Event History, read from the service page by page and only as far as its reader goes on, and the argument in its first Event. */
+/** One Run's Event History, read from the service page by page and only as far as its reader goes on, and the arguments its Events hold. */
 import type { Client } from "@temporalio/client";
 
 type HistoryPage = Awaited<ReturnType<Client["workflowService"]["getWorkflowExecutionHistory"]>>;
@@ -25,15 +25,66 @@ export async function* runHistoryEvents(client: Client, workflowId: string, runI
   } while (nextPageToken != null && nextPageToken.length > 0);
 }
 
+/** How far a Run's history was read backwards: the token of the page to read next, in base64. */
+interface HistoryPlace {
+  readonly runId: string;
+  readonly page: string;
+}
+
+/** Where an earlier attempt of a reader stood, if it left a word, and how this one leaves its own. */
+export interface ReadPlaces {
+  readonly left: unknown;
+  readonly leave: (place: HistoryPlace) => void;
+}
+
 /**
- * The argument the Workflow `workflowId` began with, by its first Event, decoded as the SDK's client encoded it: the
- * codecs in opposite order, then the converter, each told the Workflow the payload belongs to. The SDK exports no
- * function for it. A payload the converter offloaded to external storage does not decode, which throws.
+ * The Events of the Run `runId` from its last one back, four a page as `runHistoryEvents` reads them. A Run may hold more
+ * Events than one attempt of an Activity can read, so after each page the place is left, and the next attempt goes on
+ * there; the place in another Run says nothing.
  */
-export async function workflowInput<T>(client: Client, workflowId: string, started: RunHistoryEvent | undefined): Promise<T | undefined> {
+export async function* runHistoryBackwards(client: Client, workflowId: string, runId: string, { left, leave }: ReadPlaces): AsyncGenerator<RunHistoryEvent, void> {
+  const place = left as HistoryPlace | null | undefined;
+  let nextPageToken: Uint8Array | null = place?.runId === runId ? Buffer.from(place.page, "base64") : null;
+  do {
+    const page: Awaited<ReturnType<Client["workflowService"]["getWorkflowExecutionHistoryReverse"]>> =
+      await client.workflowService.getWorkflowExecutionHistoryReverse({
+        namespace: client.options.namespace,
+        execution: { workflowId, runId },
+        maximumPageSize: 4,
+        nextPageToken,
+      });
+    yield* page.history?.events ?? [];
+    nextPageToken = page.nextPageToken ?? null;
+    if (nextPageToken != null && nextPageToken.length > 0) leave({ runId, page: Buffer.from(nextPageToken).toString("base64") });
+  } while (nextPageToken != null && nextPageToken.length > 0);
+}
+
+/** The argument the Workflow `workflowId` began with, by its first Event. */
+export function workflowInput<T>(client: Client, workflowId: string, started: RunHistoryEvent | undefined): Promise<T | undefined> {
+  return firstPayload(client, workflowId, started?.workflowExecutionStartedEventAttributes?.input?.payloads);
+}
+
+/** The request of the Activity whose scheduling `scheduled` records. */
+export function activityRequest<T>(client: Client, workflowId: string, scheduled: RunHistoryEvent): Promise<T | undefined> {
+  return firstPayload(client, workflowId, scheduled.activityTaskScheduledEventAttributes?.input?.payloads);
+}
+
+/** The result of the Workflow whose completion `completed` records. */
+export function workflowResult<T>(client: Client, workflowId: string, completed: RunHistoryEvent): Promise<T | undefined> {
+  return firstPayload(client, workflowId, completed.workflowExecutionCompletedEventAttributes?.result?.payloads);
+}
+
+type Payload = Parameters<Client["options"]["loadedDataConverter"]["payloadConverter"]["fromPayload"]>[0];
+
+/**
+ * The first value a Workflow's Event holds, decoded as the SDK encoded it: the codecs in opposite order, then the
+ * converter, each told the Workflow the payload belongs to. The SDK exports no function for it. A payload the converter
+ * offloaded to external storage does not decode, which throws.
+ */
+async function firstPayload<T>(client: Client, workflowId: string, encoded: readonly Payload[] | null | undefined): Promise<T | undefined> {
   const { namespace, loadedDataConverter: { payloadCodecs, payloadConverter } } = client.options;
   const context = { type: "workflow", namespace, workflowId } as const;
-  let payloads = [...started?.workflowExecutionStartedEventAttributes?.input?.payloads ?? []];
+  let payloads = [...encoded ?? []];
   for (const codec of payloadCodecs.toReversed()) payloads = await codec.decode(payloads, context);
   const [payload] = payloads;
   return payload === undefined ? undefined : payloadConverter.fromPayload<T>(payload, context);

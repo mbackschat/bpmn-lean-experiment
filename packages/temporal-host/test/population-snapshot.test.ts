@@ -65,7 +65,7 @@ function population(seed: number, count: number, padding = 0) {
     const [state, registered] = registry.shardRegister({ population: "P", shard: chain.shard }, states[chain.shard]!, address.keyedRegistration({
       workflowId: chain.workflowId, processInstanceId: chain.instanceId, deploymentId: 1, revision: 1, addresses: [{ signal }],
     }), true, registrationCapacityCode, populationCapacity.addressKeys);
-    assert.equal(registered.refused, null);
+    assert.equal(registered.verdict.kind, "current");
     states[chain.shard] = state;
   }
   const starts = new Map([6, 2, 4, 1, 5, 3].map((deploymentId) => [deploymentId, next() < 0.5 ? Math.floor(next() * 3) : 0] as const));

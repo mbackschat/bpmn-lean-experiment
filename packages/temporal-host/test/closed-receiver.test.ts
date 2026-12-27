@@ -10,129 +10,20 @@ import { test } from "node:test";
 
 import { startedInstanceId } from "@bpmn-lean/kernel";
 import { ApplicationFailure } from "@temporalio/activity";
+import { ServiceError } from "@temporalio/client";
 
-import type { HostConfig } from "../src/host-contract.ts";
-import type { CommandAnswer, PopulationRefusal } from "../src/population-contract.ts";
+import type { CommandAnswer, PopulationRefusal, RegistrationRequest } from "../src/population-contract.ts";
 import type { JsonValue } from "../src/port.ts";
-import { startedBy } from "./fixtures/boundary-sequence.ts";
-import { listener, receiver, started } from "./fixtures/closed-receiver.ts";
-import { TemporalStandIn, inOrder, type Move } from "./temporal-stand-in.ts";
+import { wireProgram } from "./fixtures/boundary-sequence.ts";
+import { quiet, started } from "./fixtures/closed-receiver.ts";
+import { chainOf, hosted, reached, resolutionOf, waitsAt, type Role } from "./fixtures/hosted-population.ts";
+import type { TemporalStandIn } from "./temporal-stand-in.ts";
 
-const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
-const workflows = { ...await load("workflows") as object } as ConstructorParameters<typeof TemporalStandIn>[0]["workflows"];
-const { createHostActivities } = await load("activities") as typeof import("../src/activities.ts");
-const { ProcessClient, PopulationClient } = await load("client") as typeof import("../src/client.ts");
-const { inputUpdateId, processInstanceWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
-
-const config: HostConfig = { scheduling: "external" as HostConfig["scheduling"], effectStartToCloseMs: 60_000, historyEventBudget: null };
-
-/** The Process an instance runs: `receiver` or `listener`. */
-type Role = "R" | "L";
-
-const chainOf = (instanceId: string): string => processInstanceWorkflowId("P", instanceId);
-
-/**
- * A population with the instance `R` of `receiver` and `L` of `listener`; `registering` stands for what `R`'s registration
- * does from now on, and what `held` names happens only once nothing else can.
- */
-async function hosted() {
-  let registering: (() => Promise<never>) | null = null;
-  let rolling: string | null = null;
-  let held: (move: Move) => boolean = () => false;
-  let lost: (move: Move) => boolean = () => false;
-  const pick = (open: readonly Move[]): number => {
-    const free = open.findIndex((move) => !move.timer && !held(move));
-    return free >= 0 ? free : Math.max(0, open.findIndex(({ timer }) => timer));
-  };
-  const real = createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 });
-  const temporal = new TemporalStandIn({ workflows, scheduler: { ...inOrder, pick, loses: (move) => lost(move), suggests: ({ actor }) => actor === rolling }, activities: { ...real,
-    registerPopulation: (request: Parameters<typeof real.registerPopulation>[0]) =>
-      registering !== null && request.registration.workflowId === chainOf("R") ? registering() : real.registerPopulation(request) } });
-  const processes = new ProcessClient(temporal.client(), "q");
-  const population = new PopulationClient(temporal.client(), "q", "P", config);
-  const calling = <T>(call: () => Promise<T>) => {
-    const told: { answer?: T; error?: unknown } = {};
-    void temporal.as("a client", call).then((answer) => { told.answer = answer; }, (error: unknown) => { told.error = error; });
-    return told;
-  };
-  /** What `call` answers within the moves an ordinary command makes, far fewer than an Activity repeated without end. */
-  const answer = async <T>(told: ReturnType<typeof calling<T>>): Promise<T> => {
-    await temporal.settle(() => told.answer !== undefined || told.error !== undefined, { limit: 2_000 });
-    if (told.error !== undefined) throw told.error;
-    return told.answer ?? assert.fail("no answer");
-  };
-  const programs = { R: [1, receiver], L: [2, listener] } as const;
-  const starting = (instanceId: string, role: Role) => {
-    const [deploymentId, program] = programs[role];
-    const start = { kind: "start", commandId: "start", instanceId, at: 1, variables: [] };
-    return calling(() => processes.start({ workflowId: chainOf(instanceId), program, config, population: { population: "P", deploymentId }, start }));
-  };
-  const start = async (instanceId: string, role: Role) => {
-    assert.equal((await answer(starting(instanceId, role))).outcome, "committed");
-  };
-  for (const role of ["R", "L"] as const) {
-    const [deploymentId, program] = programs[role];
-    const deployed = await answer(calling(() => population.registerDeployment({ deploymentRequestId: role, digest: role, program })));
-    assert.equal("deploymentId" in deployed && deployed.deploymentId, deploymentId);
-    await start(role, role);
-  }
-  /** Brings the chain of `instanceId` by what `next` causes to its second Run, before that Run's first Workflow Task. */
-  const rollOver = async (instanceId: string, next: () => unknown) => {
-    const chain = chainOf(instanceId);
-    rolling = `task ${chain}`;
-    next();
-    assert.ok(await temporal.settle(() => temporal.run(chain)?.ordinal === 2, { limit: 2_000 }));
-    rolling = null;
-    assert.equal(temporal.run(chain)?.tasked, false);
-  };
-  const closeUntasked = async (instanceId: string, next: () => unknown) => {
-    await rollOver(instanceId, next);
-    temporal.terminate(chainOf(instanceId));
-  };
-  /** Starts an instance that is registered and whose chain closed before the first Workflow Task of its second Run. */
-  const startUntasked = (instanceId: string, role: Role) => closeUntasked(instanceId, () => starting(instanceId, role));
-  /** An Update that changes nothing, whose Workflow Task lets the chain of `instanceId` roll over. */
-  const touch = (instanceId: string) => calling(() => temporal.client().workflow.getHandle(chainOf(instanceId)).executeUpdate("settle", {}));
-  const publish = (commandId: string, name: string, mode = "executionsOnly") =>
-    calling(() => population.command("publish", { commandId, address: { name }, criteria: [], variables: [], mode }));
-  const broadcast = (commandId: string, name: string) =>
-    calling(() => population.command("broadcast", { commandId, address: { name }, variables: [] }));
-  /** A caller's delivery under the name of its content, the same at every call. */
-  const deliver = (instanceId: string, elementId: string, messageId: string) => {
-    const stimulus = { kind: "deliver", commandId: `deliver-${elementId}`, at: 2_000_000, occurrence: { processInstanceId: instanceId, elementId, activation: 1 },
-      trigger: { kind: "message", channel: { kind: "directMessage", messageId } } };
-    return calling(() => processes.deliver(chainOf(instanceId), stimulus, inputUpdateId("deliver", stimulus)));
-  };
-  /** Deploys a Process that the Message `N` starts. */
-  const deployStarted = async (program?: JsonValue) => {
-    program ??= await startedBy("message", "N");
-    const deployed = await answer(calling(() => population.registerDeployment({ deploymentRequestId: "D", digest: "D", program })));
-    assert.equal("deploymentId" in deployed && deployed.deploymentId, 3);
-  };
-  return { temporal, publish, broadcast, deliver, answer, start, startUntasked, closeUntasked, rollOver, touch, deployStarted,
-    registers: (as: () => Promise<never>) => { registering = as; }, holds: (moves: typeof held) => { held = moves; },
-    loses: (moves: typeof lost) => { lost = moves; } };
-}
-
-const resolutionOf = (answer: CommandAnswer | PopulationRefusal): JsonValue => "refused" in answer ? assert.fail(answer.refused) : answer.resolution;
-/** What a publication did: the instance it reached, and those its Signals reached. */
-const reached = (answer: CommandAnswer | PopulationRefusal): unknown => {
-  type Entry = { readonly kind: string; readonly target?: { readonly processInstanceId: string } };
-  const { kind, target, cascade } = resolutionOf(answer) as Entry & { readonly cascade?: readonly Entry[] };
-  return [kind, target?.processInstanceId, cascade?.map((entry) => [entry.kind, entry.target?.processInstanceId])];
-};
-const waitsAt = (temporal: TemporalStandIn, instanceId: string, elementId: string): boolean => {
-  const page = temporal.peek(chainOf(instanceId), "hostView", 0) as { readonly text: string } | undefined;
-  return page !== undefined && (JSON.parse(page.text) as { readonly view: { readonly openWaits: readonly { readonly id: { readonly elementId: string } }[] } | null })
-    .view?.openWaits.some((wait) => wait.id.elementId === elementId) === true;
-};
-
-test("a receiver terminated after it committed a delivery, before its addresses were registered, answers what it committed", async () => {
+test("a receiver terminated after it committed a delivery, before it registered its addresses, answers what it committed", async () => {
   const { temporal, publish, answer, registers } = await hosted();
   registers(() => new Promise(() => undefined));
   const sent = publish("first", "N");
   assert.ok(await temporal.settle(() => waitsAt(temporal, "R", "Second")));
-  assert.equal(await temporal.settle(() => sent.answer !== undefined, { patient: false }), false, "the delivery waits for the registration");
   temporal.terminate(chainOf("R"));
   assert.deepEqual(reached(await answer(sent)), ["committed", "R", [["delivered", "L"]]]);
   assert.ok(waitsAt(temporal, "L", "Last"), "its Signal arrived");
@@ -430,22 +321,22 @@ for (const [how, close] of unreadable) {
 const unanswered = (world: Awaited<ReturnType<typeof hosted>>, sent: Parameters<Awaited<ReturnType<typeof hosted>>["answer"]>[0]) =>
   assert.rejects(world.answer(sent), /2000 moves/u);
 
-test("a delivery its receiver accepted and never answered is told by a replay alone, and never as one that did nothing", async () => {
-  const world = await hosted();
-  const { temporal, publish, answer, registers } = world;
+// Such a chain answered with its commit, so what it did stands in its history, which takes no Worker to read.
+test("a receiver no Worker can run, terminated after it committed a delivery and before it registered its addresses, holds up nobody", async () => {
+  const { temporal, publish, answer, registers } = await hosted();
   registers(() => new Promise(() => undefined));
   const sent = publish("first", "N");
   assert.ok(await temporal.settle(() => waitsAt(temporal, "R", "Second")));
   temporal.breaks(chainOf("R"));
   temporal.terminate(chainOf("R"));
-  await unanswered(world, sent);
-  temporal.mends(chainOf("R"));
   assert.deepEqual(reached(await answer(sent)), ["committed", "R", [["delivered", "L"]]]);
+  assert.deepEqual(reached(await answer(publish("second", "Z"))), ["committed", "L", undefined]);
 });
 
-test("the Signals the last Run threw are told by a replay alone, and never as none", async () => {
+/** Closes the chain of `R`, which no Worker can replay, while the ingress reads the Signals its commit owes. */
+async function closedOwing() {
   const world = await hosted();
-  const { temporal, deliver, publish, answer, holds } = world;
+  const { temporal, deliver, answer, holds } = world;
   const query = `pendingIntents? ${chainOf("R")}`;
   holds(({ label }) => label === query);
   assert.equal((await answer(deliver("R", "First", "N"))).outcome, "committed");
@@ -453,25 +344,89 @@ test("the Signals the last Run threw are told by a replay alone, and never as no
   temporal.breaks(chainOf("R"));
   temporal.terminate(chainOf("R"));
   holds(() => false);
+  return world;
+}
+
+test("the Signals the last Run threw are told by its first offer of them when no Worker can replay it", async () => {
+  const { publish, answer } = await closedOwing();
+  assert.deepEqual(reached(await answer(publish("later", "Z"))), ["committed", "L", undefined]);
+});
+
+test("Signals the ingress was offered and no record holds are told by a replay alone, and never as none", async () => {
+  const world = await closedOwing();
+  const { temporal, publish, answer } = world;
+  const { scheduled } = temporal.run(chainOf("R"))!;
+  scheduled.splice(0, scheduled.length, ...scheduled.filter(([name]) => name !== "emitPopulation"));
   const later = publish("later", "Z");
   await unanswered(world, later);
   temporal.mends(chainOf("R"));
   assert.deepEqual(reached(await answer(later)), ["committed", "L", undefined]);
 });
 
-test("a population start its chain accepted and never answered is told by a replay alone, and never as one that did nothing", async () => {
-  const world = await hosted();
-  const { temporal, publish, answer, deployStarted, holds } = world;
+test("a chain no Worker can run, terminated after its population start and before it registered its addresses, holds up nobody", async () => {
+  const { temporal, publish, answer, deployStarted, holds } = await hosted();
   await deployStarted(started);
   temporal.terminate(chainOf("R"));
   const chain = chainOf(startedInstance);
   holds(({ actor }) => actor === `registerPopulation of ${chain}`);
   const sent = publish("first", "N", "any");
   assert.ok(await temporal.settle(() => temporal.run(chain)?.tasked === true));
+  assert.deepEqual(keptBy(temporal, chain), [undefined], "its answer tells the start");
   temporal.breaks(chain);
   temporal.terminate(chain);
-  await unanswered(world, sent);
-  temporal.mends(chain);
   assert.deepEqual(startedAs(await answer(sent)), [["started", undefined], ["delivered", undefined]]);
   assert.ok(waitsAt(temporal, "L", "Last"), "its Signal arrived");
+});
+
+/** The kinds of the population starts that the registrations of the chain's Run keep. */
+const keptBy = (temporal: TemporalStandIn, chain: string) => temporal.run(chain)!.scheduled.filter(([name]) => name === "registerPopulation")
+  .map(([, [request]]) => (request as RegistrationRequest).populationStart?.kind);
+
+/** A start that no sequence flow takes on. */
+const stuck = await wireProgram("message", ["N"], `<bpmn:exclusiveGateway id="G"/><bpmn:userTask id="U"/>
+  <bpmn:sequenceFlow id="a" sourceRef="Start" targetRef="G"/>${["b", "d"].map((id) => `<bpmn:sequenceFlow id="${id}" sourceRef="G" targetRef="U"><bpmn:conditionExpression>\${false}</bpmn:conditionExpression></bpmn:sequenceFlow>`).join("")}
+  <bpmn:sequenceFlow id="c" sourceRef="U" targetRef="End"/>`, null, { key: "Stuck", starting: `<bpmn:messageEventDefinition id="StartD" messageRef="N"/>` });
+
+/**
+ * What the publication that starts an instance of `program` is answered: the server loses the start's Update before the
+ * Run's first Workflow Task, as it does when a shard moves, and the Run is closed, and unreadable, before it is sent again.
+ */
+async function askedTooLate(program: JsonValue) {
+  const world = await hosted();
+  const { temporal, publish, answer, deployStarted, holds } = world;
+  await deployStarted(program);
+  temporal.terminate(chainOf("R"));
+  const chain = chainOf(startedInstance);
+  holds(({ actor }) => actor === `task ${chain}`);
+  const sent = publish("first", "N", "any");
+  assert.ok(await temporal.settle(() => temporal.run(chain)?.updates.size === 1));
+  const run = temporal.run(chain)!;
+  const [update] = [...run.updates.values()];
+  run.updates.clear();
+  run.jobs.splice(0);
+  update!.answer({ error: new ServiceError("the shard moved", { cause: Object.assign(new Error("the shard moved"), { code: 14, details: "", metadata: {} }) }) });
+  holds(({ actor }) => actor === `registerPopulation of ${chain}`);
+  assert.ok(await temporal.settle(() => run.tasked, { patient: false }));
+  assert.equal(run.updates.size, 0, "nobody asked the Run");
+  temporal.breaks(chain);
+  if (run.status === "RUNNING") temporal.terminate(chain);
+  holds(() => false);
+  return { ...world, answered: await answer(sent) };
+}
+
+for (const [what, program] of [["with waits to register", started], ["with none", await quiet("message")]] as const) {
+  test(`a start ${what} whose Update the server lost before the first Workflow Task is told what it committed by its registration's request`, async () => {
+    const { temporal, answered } = await askedTooLate(program);
+    assert.deepEqual(startedAs(answered), [["started", undefined], ["delivered", undefined]]);
+    assert.deepEqual(keptBy(temporal, chainOf(startedInstance)), ["committed"]);
+    assert.ok(waitsAt(temporal, "L", "Last"), "its Signal arrived");
+  });
+}
+
+test("a start that committed nothing and whose Update the server lost is told its whole failure by its Run's result", async () => {
+  const { temporal, answered, publish, answer } = await askedTooLate(stuck);
+  assert.equal(temporal.run(chainOf(startedInstance))?.status, "COMPLETED");
+  assert.deepEqual(resolutionOf(answered), { kind: "fanOut", entries: [
+    { kind: "failed", target: { kind: "start", deploymentId: 3, startEvent: "Start" }, outcome: "rolledBack", code: "exclusive-gateway-no-outgoing-flow" }] });
+  assert.deepEqual(reached(await answer(publish("later", "Z"))), ["noMatch", undefined, undefined]);
 });
