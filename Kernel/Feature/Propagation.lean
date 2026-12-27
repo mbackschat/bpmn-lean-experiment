@@ -318,31 +318,24 @@ def leaveOccurrence (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (or
     if boundary.envelope.asyncBefore then uncarried (standCaught hooks ctx boundary parent (throwerLeaves ctx origin state))
     else .ok (throwerLeaves ctx origin (boundary.fire occurrence.occurrence none parent [] origin.offers state), true)
 
-/-- Whether the thrower of `origin` is one CIB makes a scope, read off its own IL facts (CIB-EXT-0034): it carries
-`camunda:inputOutput` parameters of any kind (`Element.parameters`, `BpmnParse.java:4799-4814`) or a boundary other than
-a compensation one (`:3290-3301`, where a compensation boundary takes the Activity as its event scope without making it
-one). A Multi-Instance thrower raises in its instance's scope occurrence, never directly at the root. -/
-def throwerIsScope (ctx : Ctx) (origin : Origin) : Bool :=
-  (ctx.program.element? origin.element).any fun element =>
-    !element.parameters.1.isEmpty || !element.parameters.2.isEmpty ||
-      element.envelope?.any (·.boundaries.any (!·.subscription.trigger.isCompensation))
-
 /-- Under `RaisedCallOutputs.atCalledRoot` (CIB-EXT-0034) a called root the search visits passes its Call's outputs,
-except where the root's own Event Sub-Process `catches` a raise of a thrower that is no scope (`throwerIsScope`) running
-directly at the root beside another path (`Ctx.lastPath`). CIB's walk then starts at the thrower's concurrent execution,
-not the process-instance execution (`tree/ActivityExecutionHierarchyWalker.java:52-54`), and stops at that catch before
-its propagator (`tree/OutputVariablesPropagator.java:34-48`) sees the root (`BpmnExceptionHandler.java:111-117`), so
-nothing passes (retained `error-caught-at-busy-root`). A thrower CIB makes a scope starts the walk at its own
-execution, whose flow scope maps onto the process-instance execution (`:55-58`), so the outputs pass; so do they for
-a thrower alone at the root, which runs on that execution, and for a catcher further out, the Call's own boundary
-included (retained `caught-at-busy-called-root`). An Error End Event has left before its raise; an Escalation throw and
-a raising Activity still stand, and `lastPath` passes them. -/
+except where the root's own Event Sub-Process `catches` a raise of a thrower that is no scope
+(`Program.standsAsScope`) running directly at the root beside another path (`Ctx.lastPath`). CIB's walk then starts at
+the thrower's concurrent execution, not the process-instance execution
+(`tree/ActivityExecutionHierarchyWalker.java:52-54`), and stops at that catch before its propagator
+(`tree/OutputVariablesPropagator.java:34-48`) sees the root (`BpmnExceptionHandler.java:111-117`), so nothing passes
+(retained `error-caught-at-busy-root`). A thrower CIB makes a scope starts the walk at its own execution, whose flow
+scope maps onto the process-instance execution (`:55-58`), so the outputs pass; so do they for a thrower alone at the
+root, which runs on that execution, and for a catcher further out, the Call's own boundary included (retained
+`caught-at-busy-called-root`). An Error End Event has left before its raise; an Escalation throw and a raising
+Activity still stand, and `lastPath` passes them. -/
 def passCallOutputs (hooks : PropagationHooks) (ctx : Ctx) (origin : Origin) (catches : Bool) (occurrence : ScopeOccurrence)
     (state : State) : Outcome :=
   match ctx.program.options.raisedCallOutputs with
   | .atCalledRoot =>
     if !state.calledRoot occurrence.id then .ok state
-    else if catches && origin.scope == occurrence.id && !throwerIsScope ctx origin &&
+    else if catches && origin.scope == occurrence.id &&
+        !(ctx.program.element? origin.element).any ctx.program.standsAsScope &&
         !origin.thrower.any (ctx.lastPath state occurrence.id) then .ok state
     else hooks.callOutputs ctx occurrence state
   | .none => .ok state

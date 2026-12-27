@@ -20,6 +20,8 @@ The bounded test: one admitted Signal throw against an idle completion that writ
 
 To resume: read the findings ledger, then the branches below. The newest proof line is `spike/k5b-test-1` on top of `spike/pilot-17`. The latter is pushed; the other pilot branches lie only in the maintainer's archive. Of the pilot, only the kernel fix `25fce91b0` with its law in `9ff45bbbb` is on the mainline of K5b.
 
+**Result of the hub tests (2026-12-27, about 6.05 of 7 agent hours).** Forced work that branches passed within limits (PF62, PF63). The lineage of merging lines of work did not: four conditions of its statement fell one after another, each at a model admission accepts and whose orders agree, and no statement replaces it (PF61). A second route, "a run whose unordered units share no conflicting state cell speaks for every order", is refuted as stated (PF64). A hosted search found no accepted model with two results (PF65). Every other entry of the list below is as open as before, so the owner's condition for going on with the proof is not met. The owner decides how K5b continues.
+
 ## Branches
 
 The spike branches up to 2026-12-24 are calibrations; each one's report is `spikes/k5b-<name>/REPORT.md` on its branch. The pilot's Lean files lie in `spikes/k5b-footprint/`, those of steps 7 and 13 in `spikes/k5b-order/`. The branches of steps 7 and 13 start at `5766f4d28`, the others at the older `ecbcabc98`. Step 10 is the branch `calibrate/landing-2`, and step 14 has no commit.
@@ -76,7 +78,10 @@ The spike branches up to 2026-12-24 are calibrations; each one's report is `spik
 | `spike/pilot-16` | archive only, `8bb64879938481fc6ae0e73b1898d7848ebd7944` | step 16: the newer contract over `Due`; its `thrown_square` is empty | pilot, not for landing |
 | `spike/pilot-17` | `72f9ff85953a57eaf6753b9e07c2a5d56f226571` | step 17: the repaired square with two concrete programs, a throw against an entry, a loop's finish | pilot, not for landing |
 | `spike/k5b-final` | `6248bceee` | the K5b proof draft, about 334 commits behind | pushed for resume; port or restate per the repricing |
-| `spike/k5b-test-1` | archive only, `e1c89d41293dd87b23565c7db1e4c192afb622e4` | the bounded test's phase 1: facts by cell, three further observations, the root interrupt as a step | test, not for landing; the newest line |
+| `spike/k5b-test-1` | archive only, `e1c89d41293dd87b23565c7db1e4c192afb622e4` | the bounded test's phase 1: facts by cell, three further observations, the root interrupt as a step | test, not for landing |
+| `spike/k5b-square` | archive only, `6fcade9213b09f64ea52abf26c9753f4c0a3d5d5` | one exchange theorem for two units and the work they force (PF58) | test, not for landing |
+| `spike/k5b-branching` | archive only, `57f03e5b3251c888f52113b4b264d553412209e0` | on `spike/k5b-square`: forced work of any branching, then an interrupting beside a non-interrupting boundary (PF62, PF63) | test, not for landing; the newest line |
+| `spike/k5b-merge` | archive only, `d650e8c98e5698cc3064d0ed041f630f285a60b5` | the merge lemma over a statement since refuted (PF61); its three files compile together only at `25c09cbc75828154de46b5efb5b03d736562e938` | test, not for landing |
 
 ## Potential hubs
 
@@ -88,9 +93,9 @@ The owner's requirement (2026-12-26): K5b's proof goes on only when every entry 
 | What a unit adds (`Adds`) | one clause per located map, from every finished producer (PF51) | **open** | a new map with one writer, no finished producer changed, and a writer outside its footprint refused |
 | What a step does to what waits (`Moved`) | the same, under the route to agreement (PF56) | **open** | the same test, or a route to agreement that does without the record |
 | Exchange of two units | a proof per pair of writing, looping or forcing forms (PF55) | **open**: one theorem covers two forms (PF58), with about 35 lines of glue per pair | the glue from one theorem over all pending units, and a third form with another tail |
-| Forced work that branches | two receivers of one Signal leave two units due at once, which the general theorem's fixed row cannot say (PF59) | **open**, under test | one theorem for any number of branches, the finished forms unchanged, or a guarded refusal |
+| Forced work that branches | two receivers of one Signal leave two units due at once, which the general theorem's fixed row cannot say (PF59) | cured for five kinds of forced unit that end no scope occurrence; the record had to be weakened once, in general, for units that end one (PF62, PF63). **Open** for what is not carried over: a parallel branch beside such a row, a Sub-Process as host, seven further signals | the exchange with a parallel branch over the weakened record, with a Sub-Process as host, and no finished kind changed |
 | From admission to "any two due units are apart" | today shown for laid-out example programs, by tables per program | **open**; for every admitted program it is most of part one itself, so a smaller closing test has to be agreed | a theorem from admission's own check, for every admitted program |
-| Lineage where lines of work merge (a join, an idle Sub-Process that completes, a loop's finish) | the obligation of a merged unit ranges over every other live unit (`Ghost.lean`), and the spike's rows for a join are used nowhere | **open**; the piece most likely to stop the route once units exchange. A search on the TypeScript kernel found no counterexample (PF57), which is evidence, not a closure; under test in Lean | one merge lemma in Lean for a join, an idle completion and a loop's finish, whose premises name no other unit's kind |
+| Lineage where lines of work merge (a join, an idle Sub-Process that completes, a loop's finish) | the obligation of a merged unit ranges over every other live unit (`Ghost.lean`), and the spike's rows for a join are used nowhere | **open**; the piece most likely to stop the route once units exchange. A search on the TypeScript kernel found no counterexample (PF57), which is evidence, not a closure; the statement tested in Lean is refuted (PF61, 2026-12-27) and none replaces it | one merge lemma in Lean for a join, an idle completion and a loop's finish, whose premises name no other unit's kind |
 | From a queue entry to what may follow it (`Reached`, `Meets` in `Born.lean`) | a case per sort of signal, split again by later proofs | **open** | one total function, a sort of signal added and no finished proof changed |
 | A unit's account (`Sound` in `Kernel/Proofs/Concurrency/Bridge.lean`) | one clause per field of the account, from every kind | **open** | a field added with an empty default and no finished kind changed |
 | General facts of the state (`WellFormed`, `Whole`, `Rested`) | a new clause may ask every kind to keep it | **open** | a clause added and kept by the step's footprint alone |
@@ -102,6 +107,8 @@ The owner's requirement (2026-12-26): K5b's proof goes on only when every entry 
 | Further records with a clause per map (`Owes`, `Parks`, `Joined`, `Shrinks`, `Homed` and about five others) | the same as `Adds` | **open**, entered 2026-12-26, not judged | the cure of `Adds` covers them, by the same test |
 | `BodyPhases` in `Kernel/Laws/Step/Contract.lean` | a new phase asks every feature that builds one directly, eleven places by the reviewer's count | **open**, entered 2026-12-26; the one phase added that day was taken out again | a phase added through the shared boundary with no direct builder changed |
 | A root interrupted by its Event Sub-Process | nothing else may be due beside it (PF52) | open; no shipped profile that runs in any order admits it | the refusal stays, or a proof from admission |
+| Cells that commute (only on the route by one run, PF64) | each declared commuting cell needs a lemma; it recurs if commuting has to be shown per pair of writers | **open**, entered 2026-12-27; two owners known, a loop's record and a compensation run's | a second commuting cell added with no finished lemma changed |
+| Rules of the forced order (the same route) | a new threshold mechanism, such as a loop's finish, adds a rule and its case in the one proof | **open**, entered 2026-12-27 | one rule over "a counted group", a third group added without touching the first two |
 
 ## External review findings
 

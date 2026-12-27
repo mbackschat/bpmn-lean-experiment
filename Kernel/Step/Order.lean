@@ -219,8 +219,8 @@ def latest (log : RunLog) (queued : TreeMap UnitKey Token compare) : Option (Uni
 other unit runs, so the queue holds one cascade, in which breadth-first order is the order the batches were queued in,
 and a batch's signals have one depth, so the batch runs whole before any signal it queued (KD3, T56 F2). A body's finish
 and a compensation readiness are keyed under a group root instead (`Step.groupKey?`), which may be shallower than the
-batch that queued them; that this order still keeps every batch whole is what `Proofs.Concurrency.SettleRuns`, open,
-needs, which a probe found so on every retained single-instance scenario (2026-12-06, CIB-LIM-0061). -/
+batch that queued them and then interrupts it: overlapping compensation joins do (B8 in `docs/kernel/k5b/README.md`), no
+retained single-instance scenario does (2026-12-06, CIB-LIM-0061). -/
 def firstBreadth (queued : TreeMap UnitKey Signal compare) : Option (UnitKey × Signal) :=
   -- Linear in the queued signals, once per micro-step: priced debt in docs/PLAN.md#k0-landing-ledger.
   least (fun a b => UnitKey.breadth.val a b == .lt) queued.toList

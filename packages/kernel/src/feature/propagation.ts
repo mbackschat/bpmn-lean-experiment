@@ -35,11 +35,10 @@ import {
   UnhandledError,
   assertNever,
   elementEnvelope,
-  elementParameters,
-  triggerIsCompensation,
   elementEvent,
   elementScope,
   programElement,
+  programStandsAsScope,
   type Boundary,
   type ElementId, type FlowId,
 } from "../il/types.js";
@@ -486,30 +485,17 @@ function leaveOccurrence(
 }
 
 /**
- * Whether the thrower of `origin` is one CIB makes a scope, read off its own IL facts (CIB-EXT-0034): it carries
- * `camunda:inputOutput` parameters of any kind (`elementParameters`, `BpmnParse.java:4799-4814`) or a boundary other
- * than a compensation one (`:3290-3301`, where a compensation boundary takes the Activity as its event scope without
- * making it one). A Multi-Instance thrower raises in its instance's scope occurrence, never directly at the root.
- */
-function throwerIsScope(ctx: Ctx, origin: Origin): boolean {
-  const element = programElement(ctx.program, origin.element);
-  if (element === null) return false;
-  const [inputs, outputs] = elementParameters(element);
-  return inputs.length > 0 || outputs.length > 0 ||
-    (elementEnvelope(element)?.boundaries.some((boundary) => !triggerIsCompensation(boundary.subscription.trigger)) ?? false);
-}
-
-/**
  * Under `RaisedCallOutputs.AtCalledRoot` (CIB-EXT-0034) a called root the search visits passes its Call's outputs,
- * except where the root's own Event Sub-Process `catches` a raise of a thrower that is no scope (`throwerIsScope`)
- * running directly at the root beside another path (`ctxLastPath`). CIB's walk then starts at the thrower's concurrent
- * execution, not the process-instance execution (`tree/ActivityExecutionHierarchyWalker.java:52-54`), and stops at that
- * catch before its propagator (`tree/OutputVariablesPropagator.java:34-48`) sees the root
- * (`BpmnExceptionHandler.java:111-117`), so nothing passes (retained `error-caught-at-busy-root`). A thrower CIB makes a
- * scope starts the walk at its own execution, whose flow scope maps onto the process-instance execution (`:55-58`), so
- * the outputs pass; so do they for a thrower alone at the root, which runs on that execution, and for a catcher further
- * out, the Call's own boundary included (retained `caught-at-busy-called-root`). An Error End Event has left before its
- * raise; an Escalation throw and a raising Activity still stand, and `ctxLastPath` passes them.
+ * except where the root's own Event Sub-Process `catches` a raise of a thrower that is no scope
+ * (`programStandsAsScope`) running directly at the root beside another path (`ctxLastPath`). CIB's walk then starts
+ * at the thrower's concurrent execution, not the process-instance execution
+ * (`tree/ActivityExecutionHierarchyWalker.java:52-54`), and stops at that catch before its propagator
+ * (`tree/OutputVariablesPropagator.java:34-48`) sees the root (`BpmnExceptionHandler.java:111-117`), so nothing
+ * passes (retained `error-caught-at-busy-root`). A thrower CIB makes a scope starts the walk at its own execution,
+ * whose flow scope maps onto the process-instance execution (`:55-58`), so the outputs pass; so do they for a thrower
+ * alone at the root, which runs on that execution, and for a catcher further out, the Call's own boundary included
+ * (retained `caught-at-busy-called-root`). An Error End Event has left before its raise; an Escalation throw and a
+ * raising Activity still stand, and `ctxLastPath` passes them.
  */
 function passCallOutputs(
   hooks: PropagationHooks,
@@ -519,11 +505,12 @@ function passCallOutputs(
   occurrence: ScopeOccurrence,
   state: State,
 ): Outcome {
+  const thrower = programElement(ctx.program, origin.element);
   const selected = ctx.program.options.raisedCallOutputs;
   switch (selected) {
     case RaisedCallOutputs.AtCalledRoot:
       if (!calledRoot(state, occurrence.id)) return committed(state);
-      if (catches && origin.scope === occurrence.id && !throwerIsScope(ctx, origin) &&
+      if (catches && origin.scope === occurrence.id && !(thrower !== null && programStandsAsScope(ctx.program, thrower)) &&
         !(origin.thrower !== null && ctxLastPath(ctx, state, occurrence.id, origin.thrower))) return committed(state);
       return hooks.callOutputs(ctx, occurrence, state);
     case RaisedCallOutputs.None:
