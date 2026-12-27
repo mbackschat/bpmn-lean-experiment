@@ -515,7 +515,7 @@ export function createRunRegistryShard(): (args: RegistryShardArgs) => Promise<v
       state = next;
       return outcome;
     }, { validator });
-    setHandler(registryLookupQuery, (lookup, from) => shardLookup(state, lookup, from));
+    setHandler(registryLookupQuery, (lookup, after) => shardLookup(state, lookup, after));
     setHandler(registryIdentityLookupQuery, (lookup, after, limit) => shardIdentityLookup(state, lookup, after, limit));
     await condition(() => workflowInfo().continueAsNewSuggested);
     rolling = true;

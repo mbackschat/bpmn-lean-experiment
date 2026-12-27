@@ -28,11 +28,14 @@ export const historyBudget = {
   bytes: 40 * MiB,
   events: 40_960,
   /**
-   * The room a scan needs before it starts: the widest answer a capped scan records, 1,000 receivers of 12,796 bytes
-   * each (one receiver a chain, its identity and element identifier at their bounds; measured 2026-12-09) and the page
-   * that passes the cap, about 13.8 MB. A Message chain's receiver adds its channel's three identifiers, each within the
-   * same bound, but names no identity beside its receivers, so its entry stays narrower (about 7.5 KB, measured
-   * 2026-12-10); no receiver carries a flow.
+   * The room a scan needs before it starts, for Workflow IDs that are digests (`processInstanceWorkflowId`): the widest
+   * answer a capped scan then records, 1,000 receivers of 12,796 bytes each (one receiver a chain, its identity and
+   * element identifier at their bounds; measured 2026-12-09) and the page that passes the cap, about 13.8 MB, and beside
+   * each page its cursor, twice, in its answer's envelope and in the next request (`scanPageEnvelopeBytes`), together
+   * about 14.2 MB. It is no bound: a Workflow ID a caller chose at Temporal's limit widens a receiver's entry to about
+   * 18.7 KB and the scan to about 20 MB, which `historyRoom` holds within the budget page by page. A Message chain's receiver adds its channel's three
+   * identifiers, each within the same bound, but names no identity beside its receivers, so its entry stays narrower
+   * (about 7.5 KB, measured 2026-12-10); no receiver carries a flow.
    */
   scanHeadroomBytes: 14 * MiB,
   /** A page's Activity scheduled, started and completed, and the Workflow Task its result wakes, scheduled, started and completed. */

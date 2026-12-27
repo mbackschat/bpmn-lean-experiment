@@ -7,7 +7,7 @@
  * one receiver more than the reach: the history it records grows with the cascade's reach, never with the waiting
  * instances its Signal matches beyond them.
  *
- * Equal identities keep the whole read's order, by shard and then by sequence (`linearizeReceivers` sorts stably what
+ * Equal identities keep the whole read's order, by shard and then by Workflow ID (`linearizeReceivers` sorts stably what
  * the shards answer in that order), so the read is a prefix of the whole read's linearization, ending at a chain's or a
  * deployment's last receiver.
  */
@@ -16,9 +16,9 @@ import { compareStrings } from "@bpmn-lean/kernel";
 import type { IdentityAfter, IdentityEntry } from "./population-registry.js";
 import { PageFill, type PackedChainSignals, type PackedScanAnswer } from "./population-scan.js";
 
-/** Where a snapshot's next page starts: past the chain of `instanceId` in `shard` at `sequence`, or at the `index`th start. */
+/** Where a snapshot's next page starts: past the chain `workflowId` of `instanceId` in `shard`, or at the `index`th start. */
 export type SnapshotCursor =
-  | { readonly kind: "chains"; readonly instanceId: string; readonly shard: number; readonly sequence: number }
+  | { readonly kind: "chains"; readonly instanceId: string; readonly shard: number; readonly workflowId: string }
   | { readonly kind: "starts"; readonly index: number };
 
 export type SnapshotStarts = Extract<PackedScanAnswer, { readonly kind: "signalScan" }>["starts"];
@@ -40,12 +40,12 @@ export interface SnapshotReaders {
 /** The chains a shard's lookup answers at a time, and the chains whose answers one step reads together. */
 export const snapshotLookahead = 16;
 
-/** The position of `shard`'s entries past the merged read's `from`: equal identities follow by shard, then sequence. */
+/** The position of `shard`'s entries past the merged read's `from`: equal identities follow by shard, then Workflow ID. */
 function shardAfter(from: Extract<SnapshotCursor, { kind: "chains" }> | null, shard: number): IdentityAfter | null {
   if (from === null) return null;
-  if (shard < from.shard) return { instanceId: from.instanceId, sequence: Number.MAX_SAFE_INTEGER };
-  if (shard > from.shard) return { instanceId: from.instanceId, sequence: -1 };
-  return { instanceId: from.instanceId, sequence: from.sequence };
+  if (shard < from.shard) return { instanceId: from.instanceId, ties: { kind: "all" } };
+  if (shard > from.shard) return { instanceId: from.instanceId, ties: { kind: "none" } };
+  return { instanceId: from.instanceId, ties: { kind: "through", workflowId: from.workflowId } };
 }
 
 interface Head {
@@ -69,7 +69,7 @@ function first(heads: readonly Head[]): Head | undefined {
 /**
  * The next `count` chains in the merged order, each with its shard, refilling a shard's lookahead once it is used up.
  * Heads are scanned in shard order and a later shard replaces the least only on a lesser identity, so equal identities
- * come by shard, and within a shard by sequence.
+ * come by shard, and within a shard by Workflow ID.
  */
 async function nextChains(read: SnapshotReaders, heads: readonly Head[], count: number): Promise<readonly (readonly [Head["shard"], IdentityEntry])[]> {
   const taken: (readonly [number, IdentityEntry])[] = [];
@@ -79,7 +79,7 @@ async function nextChains(read: SnapshotReaders, heads: readonly Head[], count: 
     if (head === undefined || entry === undefined) break;
     taken.push([head.shard, entry]);
     if (head.entries.length === 0 && head.more) {
-      const page = await read.lookup(head.shard, { instanceId: entry[1], sequence: entry[2] }, snapshotLookahead);
+      const page = await read.lookup(head.shard, { instanceId: entry[1], ties: { kind: "through", workflowId: entry[0] } }, snapshotLookahead);
       head.entries = [...page.chains];
       head.more = page.more;
     }
@@ -110,13 +110,13 @@ export async function snapshotPage(read: SnapshotReaders, deployments: readonly 
       if (batch.length === 0) break;
       const answers = await Promise.all(batch.map(([, [workflowId]]) => read.chain(workflowId)));
       for (const [index, answer] of answers.entries()) {
-        const [shard, [, instanceId, sequence]] = batch[index]!;
+        const [shard, [workflowId, instanceId]] = batch[index]!;
         if (answer !== null) {
           if (!fill.take(answer)) return page(position);
           chains.push(answer);
           receivers += answer.receivers.count;
         }
-        position = { kind: "chains", instanceId, shard, sequence };
+        position = { kind: "chains", instanceId, shard, workflowId };
         if (receivers >= want) return page(null);
       }
     }

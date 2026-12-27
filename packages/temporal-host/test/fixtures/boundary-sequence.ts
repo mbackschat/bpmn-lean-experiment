@@ -1,0 +1,59 @@
+/**
+ * A Process of User Tasks one after another, whose waits a test moves by completing them: each task `[id, names]` has a
+ * boundary per name, `<id><name>`, that catches the Message or Signal of that name and leads to a User Task of its own,
+ * `On<id><name>`.
+ */
+import { readFile } from "node:fs/promises";
+
+import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
+
+import type { JsonValue } from "../../src/port.ts";
+
+/** The CIB profile, under which a Message without a correlation key reaches the waits its criteria accept. */
+const profile = JSON.parse(await readFile(new URL("../../../../profiles/cibseven-2.2.0/profile.json", import.meta.url), "utf8")) as
+  { readonly bpmn: { readonly relationships: Parameters<typeof kernelProfileOptions>[0] } };
+
+export type Tasks = readonly (readonly [id: string, names: readonly string[]])[];
+const flow = (id: string, source: string, target: string): string => `<bpmn:sequenceFlow id="${id}" sourceRef="${source}" targetRef="${target}"/>`;
+const definition = (event: "message" | "signal", id: string, name: string): string =>
+  `<bpmn:${event}EventDefinition id="${id}" ${event}Ref="${name}"/>`;
+
+/** The wire program of `body`, which references every event of `names`, and the Signal `thrown`, by its identifier. */
+async function wireProgram(event: "message" | "signal", names: Iterable<string>, body: string, thrown: string | null = null): Promise<JsonValue> {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+    xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:t">
+    ${[...names].map((name) => `<bpmn:${event} id="${name}" name="${name}"/>`).join("")}${thrown === null ? "" : `<bpmn:signal id="${thrown}" name="${thrown}"/>`}
+    <bpmn:process id="P" isExecutable="true" camunda:historyTimeToLive="P1D"><bpmn:startEvent id="Start"/>${body}<bpmn:endEvent id="End"/></bpmn:process></bpmn:definitions>`;
+  const read = await readKernelProgram({ bytes: new TextEncoder().encode(xml), overlay: null, profile: "cibseven-2.2.0",
+    limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 } }, kernelProfileOptions(profile.bpmn.relationships));
+  if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
+  return JSON.parse(JSON.stringify(read.program)) as JsonValue;
+}
+
+export function boundarySequence(event: "message" | "signal", interrupting: boolean, ...tasks: Tasks): Promise<JsonValue> {
+  return sequence(event, interrupting, null, tasks);
+}
+
+/** A Process whose first task leads to a throw of the Signal `thrown`, with interrupting Message boundaries. */
+export function boundarySequenceThrowing(thrown: string, ...tasks: Tasks): Promise<JsonValue> {
+  return sequence("message", true, thrown, tasks);
+}
+
+function sequence(event: "message" | "signal", interrupting: boolean, thrown: string | null, tasks: Tasks): Promise<JsonValue> {
+  const nodes = ["Start", ...tasks.map(([id]) => id), "End"];
+  if (thrown !== null) nodes.splice(2, 0, "Throw");
+  const flows = nodes.slice(1).map((target, index) => flow(`F${String(index)}`, nodes[index]!, target));
+  const boundaries = tasks.flatMap(([id, names]) => names.map((name) => `<bpmn:boundaryEvent id="${id}${name}" attachedToRef="${id}"
+    cancelActivity="${String(interrupting)}">${definition(event, `${id}${name}D`, name)}</bpmn:boundaryEvent><bpmn:userTask id="On${id}${name}"/>
+    <bpmn:endEvent id="${id}${name}E"/>${flow(`${id}${name}F`, `${id}${name}`, `On${id}${name}`)}${flow(`${id}${name}G`, `On${id}${name}`, `${id}${name}E`)}`));
+  return wireProgram(event, new Set(tasks.flatMap(([, names]) => names)),
+    [...tasks.map(([id]) => `<bpmn:userTask id="${id}"/>`), ...boundaries, ...flows, ...(thrown === null ? [] : [throwEvent(thrown)])].join(""), thrown);
+}
+
+const throwEvent = (name: string): string =>
+  `<bpmn:intermediateThrowEvent id="Throw">${definition("signal", "ThrowD", name)}</bpmn:intermediateThrowEvent>`;
+
+/** A Process that waits at the User Task `Before` and then throws the Signal `name`. */
+export function signalThrower(name: string): Promise<JsonValue> {
+  return wireProgram("signal", [name], `<bpmn:userTask id="Before"/>${throwEvent(name)}${flow("F0", "Start", "Before")}${flow("F1", "Before", "Throw")}${flow("F2", "Throw", "End")}`);
+}

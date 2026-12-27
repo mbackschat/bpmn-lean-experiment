@@ -192,7 +192,7 @@ test("a full shard's registrations stay within its byte room, and one that would
     { count: 0, keys: 0, version: 0, refused: carry.ingressContinuationCode });
 });
 
-test("a lookup answers a page at a time, in registration order, every match once", () => {
+test("a lookup answers a page at a time, in the order of the Workflow IDs, every match once", () => {
   let state = registry.emptyShard;
   for (let index = 0; index < 600; index += 1) {
     const message = index % 2 === 0 ? { name: "M", channel: null } : { name: "N", channel: null };
@@ -201,37 +201,41 @@ test("a lookup answers a page at a time, in registration order, every match once
     true, registrationCapacityCode, populationCapacity.addressKeys);
   }
   const lookup = { kind: "message", name: "M", channel: null, deployments: null } as const;
-  const first = registry.shardLookup(state, keyedLookup(lookup), 0);
+  const first = registry.shardLookup(state, keyedLookup(lookup), null);
   assert.equal(first.chains.length, registryCapacity.pageEntries);
-  assert.ok(first.next !== null);
+  assert.ok(first.more);
   const all = registry.shardLookupAll(state, keyedLookup(lookup));
-  assert.deepEqual(all, Array.from({ length: 300 }, (_, index) => chain(2 * index)));
+  assert.deepEqual(all, Array.from({ length: 300 }, (_, index) => chain(2 * index)).sort());
   assert.deepEqual(registry.shardLookupAll(state, keyedLookup({ ...lookup, deployments: [1] })),
-    Array.from({ length: 600 }, (_, index) => index).filter((index) => index % 2 === 0 && index % 3 === 0).map(chain));
+    Array.from({ length: 600 }, (_, index) => index).filter((index) => index % 2 === 0 && index % 3 === 0).map(chain).sort());
 });
 
-// The ingress reads a lookup a page at a time, one Query each, and a chain's Update may land between two of them: paging
-// by list position missed the chain the removal or re-registration shifted onto the first page's end and repeated the
-// re-registered one, so a Signal missed a receiver and a Message could turn ambiguous.
-test("a lookup paged across a re-registration and a removal finds every chain still waiting once", () => {
+// The ingress reads a lookup a page at a time, one Query each, and a chain's Update may land between two of them. A cursor
+// that a removal or a return moves a chain past answers that chain twice or misses it: a position in the list did, and so
+// did a number each registration took when it entered the shard, which a chain that left and returned took anew.
+test("a lookup paged across a re-registration, a removal and a return finds every chain still waiting once", () => {
   const wait = (index: number, revision: number, waiting = true) => keyedRegistration({ workflowId: chain(index), processInstanceId: chain(index),
     deploymentId: 1, revision, addresses: waiting ? [signalWait(chain(index))] : [] });
   let state = registry.emptyShard;
   for (let index = 0; index < 300; index += 1) [state] = registry.shardRegister(shardFrame, state, wait(index, 1), true, registrationCapacityCode, populationCapacity.addressKeys);
   const lookup = keyedLookup({ kind: "signal", address: { name: "S" } });
-  const first = registry.shardLookup(state, lookup, 0);
-  assert.ok(first.next !== null);
-  // Between the two page Queries: chain 0 registers again, still waiting, and chain 1 stops waiting.
+  const first = registry.shardLookup(state, lookup, null);
+  assert.ok(first.more);
+  // Between the two page Queries: chain 0 registers again, still waiting, chain 1 stops waiting, and the last chain of the
+  // first page stops waiting and waits again.
   [state] = registry.shardRegister(shardFrame, state, wait(0, 2), true, registrationCapacityCode, populationCapacity.addressKeys);
   [state] = registry.shardRegister(shardFrame, state, wait(1, 2, false), true, registrationCapacityCode, populationCapacity.addressKeys);
-  const second = registry.shardLookup(state, lookup, first.next);
-  assert.equal(second.next, null);
-  const found = [...first.chains, ...second.chains].map(([workflowId]) => workflowId);
+  const last = Number(first.chains.at(-1)!.slice(1));
+  [state] = registry.shardRegister(shardFrame, state, wait(last, 2, false), true, registrationCapacityCode, populationCapacity.addressKeys);
+  [state] = registry.shardRegister(shardFrame, state, wait(last, 3), true, registrationCapacityCode, populationCapacity.addressKeys);
+  const second = registry.shardLookup(state, lookup, first.chains.at(-1)!);
+  assert.equal(second.more, false);
+  const found = [...first.chains, ...second.chains];
   assert.equal(new Set(found).size, found.length, "no chain twice");
   assert.deepEqual([...new Set(found)].sort(), Array.from({ length: 300 }, (_, index) => chain(index)).sort(),
     "every chain the first page did not reach, the second finds");
-  assert.deepEqual(registry.shardLookupAll(state, lookup), Array.from({ length: 299 }, (_, index) => chain(index === 0 ? 0 : index + 1)),
-    "a re-registered chain keeps its place");
+  assert.deepEqual(registry.shardLookupAll(state, lookup), Array.from({ length: 300 }, (_, index) => chain(index)).filter((id) => id !== chain(1)).sort(),
+    "a chain that registered again, or left and returned, keeps its place");
 });
 
 // A chain sends its registration to its Activity with values and all, since Workflow code has no `node:crypto` for the

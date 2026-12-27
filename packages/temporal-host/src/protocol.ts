@@ -93,8 +93,8 @@ export const deploymentSummaryQuery = defineQuery<Wire>("summary");
 
 /** A chain's registration in its registry shard. */
 export const registryRegisterUpdate = defineUpdate<ShardRegistered, [Omit<ShardRegistrationRequest, "population">]>("registryRegister");
-/** One page of the chains a lookup finds in the shard, from registration `from` on. */
-export const registryLookupQuery = defineQuery<LookupPage, [lookup: KeyedLookup, from: number]>("registryLookup");
+/** One page of the chains a lookup finds in the shard past the Workflow ID `after`, from the first when `null`. */
+export const registryLookupQuery = defineQuery<LookupPage, [lookup: KeyedLookup, after: string | null]>("registryLookup");
 export const registryIdentityLookupQuery = defineQuery<Readonly<{ chains: readonly IdentityEntry[]; more: boolean }>,
   [lookup: KeyedLookup, after: IdentityAfter | null, limit: number]>("registryIdentityLookup");
 /** The records the key shard holds of an ask; a shard's records fit one answer (`keyShardCapacity.bytes`). */
