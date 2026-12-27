@@ -1,11 +1,11 @@
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+
 export const currentProcessInstanceDatabaseSchemaEpoch = 5;
 
 /** Raised before row access when the complete Operate store needs a pre-release reset. */
-export class OperateSchemaResetRequiredError extends Error {
+export class OperateSchemaResetRequiredError extends DiagnosedFailure {
   constructor() {
-    super(
-      "Operate SQLite schema is from an incompatible pre-release; reset the Operate database before restarting",
-    );
+    super(FailureDiagnosis.LocalOperateSchema);
     this.name = "OperateSchemaResetRequiredError";
   }
 }

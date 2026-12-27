@@ -244,7 +244,7 @@ test("rejects a divergent extra schema object", () => {
     database.close();
     assert.throws(
       () => new SqliteIncidentAuditRepository(databaseFile),
-      /exact supported epoch/u,
+      /does not have the schema of this release/u,
     );
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -290,7 +290,7 @@ test("rejects the previous incident-audit schema epoch without migration", () =>
     database.close();
     assert.throws(
       () => new SqliteIncidentAuditRepository(databaseFile),
-      /exact supported epoch/u,
+      /does not have the schema of this release/u,
     );
   } finally {
     rmSync(directory, { recursive: true, force: true });

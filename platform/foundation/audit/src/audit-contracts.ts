@@ -1,3 +1,4 @@
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type {
   WorkAuditEvent,
   WorkAuditRequest,
@@ -57,9 +58,9 @@ export class AuditStreamUnavailableError extends Error {
   }
 }
 
-export class AuditSchemaResetRequiredError extends Error {
+export class AuditSchemaResetRequiredError extends DiagnosedFailure {
   constructor() {
-    super("audit SQLite schema is not the exact supported epoch");
+    super(FailureDiagnosis.LocalWorkAuditSchema);
     this.name = "AuditSchemaResetRequiredError";
   }
 }

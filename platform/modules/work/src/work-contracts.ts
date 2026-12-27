@@ -1,4 +1,5 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type {
   PublicProcessInstanceIdentity,
   PublicFormValue,
@@ -221,9 +222,9 @@ export class WorkRepositoryStoredValueError extends Error {
   }
 }
 
-export class WorkSchemaResetRequiredError extends Error {
+export class WorkSchemaResetRequiredError extends DiagnosedFailure {
   constructor() {
-    super("Work SQLite schema is not the exact supported epoch");
+    super(FailureDiagnosis.LocalWorkSchema);
     this.name = "WorkSchemaResetRequiredError";
   }
 }

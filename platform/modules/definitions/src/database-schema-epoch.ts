@@ -1,5 +1,5 @@
 import { definitionSourceOverlaySqliteColumns, definitionSqliteTables, priorDefinitionSqliteTableSql } from "./definition-sqlite-tables.js";
-import { decodePublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
+import { decodePublicProcessInstanceIdentity, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { DatabaseSync } from "node:sqlite";
 
 const legacyDefinitionDatabaseSchemaEpoch = 3;
@@ -54,11 +54,9 @@ export const confirmedProcessInstancesTableSql = `
 `;
 
 /** Raised before table access when durable Product 2 data predates the current pre-release schema. */
-export class DefinitionSchemaResetRequiredError extends Error {
+export class DefinitionSchemaResetRequiredError extends DiagnosedFailure {
   constructor() {
-    super(
-      "definition SQLite schema is from an incompatible pre-release; reset the platform database before restarting",
-    );
+    super(FailureDiagnosis.LocalDefinitionsSchema);
     this.name = "DefinitionSchemaResetRequiredError";
   }
 }

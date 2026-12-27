@@ -65,6 +65,33 @@ test("a stored value that fails the start stays out of the log, and the process 
   }
 });
 
+for (const [file, store] of [
+  ["definitions.sqlite", "definitions"],
+  ["process-instances.sqlite", "Operate"],
+  ["work.sqlite", "Work"],
+  ["audit.sqlite", "Work audit"],
+  ["incident-audit.sqlite", "incident audit"],
+] as const) {
+  test(`a local ${store} database of another schema is told with what to do`, async () => {
+    const dataDirectory = mkdtempSync(join(tmpdir(), "bpmn-server-failure-"));
+    try {
+      const database = new DatabaseSync(join(dataDirectory, file));
+      database.exec(`CREATE TABLE ${marker} (id TEXT); PRAGMA user_version = 99`);
+      database.close();
+      const { error } = toldFailure(await toldBy(
+        runPlatformServer({ ...environment, PLATFORM_DATA_DIRECTORY: dataDirectory }),
+      ));
+      assert.match(error.name, /SchemaResetRequiredError$/u);
+      assert.equal(
+        error.message,
+        `The local ${store} database does not have the schema of this release; start with an empty PLATFORM_DATA_DIRECTORY, because the local databases belong together`,
+      );
+    } finally {
+      rmSync(dataDirectory, { recursive: true, force: true });
+    }
+  });
+}
+
 test("a parser's quotation of what it read stays out of the log", async () => {
   const { message, error } = toldFailure(await toldBy(runPlatformServer(environment, {
     createServer: async () => JSON.parse(`{"${marker}":?}`) as never,
@@ -135,6 +162,7 @@ test("a closed stderr does not turn one failure into another", () => {
 
 type Told = Readonly<{
   name: string;
+  message?: string;
   code?: string;
   stack?: readonly string[];
   cause?: Told;

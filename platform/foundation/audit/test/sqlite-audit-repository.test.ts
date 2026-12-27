@@ -240,7 +240,7 @@ test("rejects the previous audit schema epoch without migration", () => {
     database.close();
     assert.throws(
       () => new SqliteAuditRepository(databaseFile),
-      /exact supported epoch/u,
+      /does not have the schema of this release/u,
     );
   } finally {
     rmSync(directory, { recursive: true, force: true });

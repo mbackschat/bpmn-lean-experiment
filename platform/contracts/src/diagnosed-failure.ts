@@ -6,10 +6,19 @@
  * takes no value in.
  */
 export const FailureDiagnosis = {
+  EngineConnection: "The connection to the engine failed; check PLATFORM_TEMPORAL_ADDRESS and that Temporal is running",
   ExecutionHistoryRefused: "The engine cannot continue the retained execution history",
   IncidentEffectArguments: "The incident's effect has arguments, which Product 2 cannot present",
   IncidentsUnreadable: "The Process instance has incidents that cannot be read",
+  LocalDefinitionsSchema: "The local definitions database does not have the schema of this release; start with an empty PLATFORM_DATA_DIRECTORY, because the local databases belong together",
+  LocalIncidentAuditSchema: "The local incident audit database does not have the schema of this release; start with an empty PLATFORM_DATA_DIRECTORY, because the local databases belong together",
+  LocalOperateSchema: "The local Operate database does not have the schema of this release; start with an empty PLATFORM_DATA_DIRECTORY, because the local databases belong together",
+  LocalWorkAuditSchema: "The local Work audit database does not have the schema of this release; start with an empty PLATFORM_DATA_DIRECTORY, because the local databases belong together",
+  LocalWorkSchema: "The local Work database does not have the schema of this release; start with an empty PLATFORM_DATA_DIRECTORY, because the local databases belong together",
   OpenTasksUnreadable: "The Process instance has open tasks that cannot be read",
+  SharedDatabaseSchema: "The shared database does not have the schema epoch of this release; run the migrations of this release, or start the release that the database belongs to",
+  SharedDatabaseUnanswered: "The shared database did not answer the readiness check; check PLATFORM_POSTGRESQL_RUNTIME_URL and that the migrations have run",
+  SharedDatabaseVersion: "The shared database is not PostgreSQL 18",
   TaskAssignee: "The User Task carries an assignee, which the Work contract cannot present",
   TaskCandidateUsers: "The User Task carries candidate users, which the Work contract cannot present",
   TaskFormFieldType: "The User Task carries a form field that is neither string nor boolean, which the Work contract cannot present",

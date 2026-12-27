@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import {
   checkSharedPlatformServerReadiness,
 } from "@bpmn-lean/platform-server";
@@ -34,13 +35,15 @@ test("proves only PostgreSQL 18, epoch 17, and engine connectivity", async () =>
   assert.equal(engineChecks, 1);
 });
 
-test("refuses the wrong PostgreSQL major or schema epoch before engine readiness", async () => {
-  for (const row of [
-    { server_major: 17, epoch_rows: 1, schema_epoch: 17 },
-    { server_major: 18, epoch_rows: 2, schema_epoch: 17 },
-    { server_major: 18, epoch_rows: 1, schema_epoch: 16 },
-    { server_major: 18, epoch_rows: 1, schema_epoch: 18 },
-  ]) {
+test("refuses the wrong PostgreSQL major or schema epoch before engine readiness, and says which", async () => {
+  for (const [row, diagnosis] of [
+    [{ server_major: 17, epoch_rows: 1, schema_epoch: 17 }, FailureDiagnosis.SharedDatabaseVersion],
+    [{ server_major: 17, epoch_rows: 1, schema_epoch: 16 }, FailureDiagnosis.SharedDatabaseVersion],
+    [{ server_major: 18, epoch_rows: 0, schema_epoch: null }, FailureDiagnosis.SharedDatabaseSchema],
+    [{ server_major: 18, epoch_rows: 2, schema_epoch: 17 }, FailureDiagnosis.SharedDatabaseSchema],
+    [{ server_major: 18, epoch_rows: 1, schema_epoch: 16 }, FailureDiagnosis.SharedDatabaseSchema],
+    [{ server_major: 18, epoch_rows: 1, schema_epoch: 18 }, FailureDiagnosis.SharedDatabaseSchema],
+  ] as const) {
     let engineChecks = 0;
     await assert.rejects(checkSharedPlatformServerReadiness({
       runtime: {
@@ -51,10 +54,36 @@ test("refuses the wrong PostgreSQL major or schema epoch before engine readiness
           engineChecks += 1;
         },
       },
-    }), /readiness contract/u);
+    }), diagnosed(diagnosis));
     assert.equal(engineChecks, 0);
   }
 });
+
+test("says whether the database or the engine did not answer, and keeps the cause", async () => {
+  const cause = Object.assign(new Error("no relation"), { code: "42P01" });
+  const ready = readinessQuery(() => ({ server_major: 18, epoch_rows: 1, schema_epoch: 17 }));
+  const refuse = async (): Promise<never> => { throw cause; };
+  await assert.rejects(checkSharedPlatformServerReadiness({
+    runtime: { query: refuse },
+    engineRuntime: { ensureConnected: async () => assert.fail("the engine must not be asked") },
+  }), diagnosed(FailureDiagnosis.SharedDatabaseUnanswered, cause));
+  await assert.rejects(checkSharedPlatformServerReadiness({
+    runtime: { query: ready },
+    engineRuntime: { ensureConnected: refuse },
+  }), diagnosed(FailureDiagnosis.EngineConnection, cause));
+});
+
+test("no diagnosis names a path", () => {
+  for (const text of Object.values(FailureDiagnosis)) assert.doesNotMatch(text, /[/\\]|\.sqlite/u);
+});
+
+function diagnosed(diagnosis: FailureDiagnosis, cause?: unknown): (error: unknown) => true {
+  return (error) => {
+    assert.ok(error instanceof DiagnosedFailure);
+    assert.deepEqual([error.diagnosis, error.cause], [diagnosis, cause]);
+    return true;
+  };
+}
 
 function readinessQuery(
   row: (text: string) => PostgresqlRow,
