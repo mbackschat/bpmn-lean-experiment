@@ -10,7 +10,9 @@ version: 2
 # upgrades stay owner-initiated rather than proposed on a schedule.
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /.github/actions/*
     schedule:
       interval: weekly
       day: monday

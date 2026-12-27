@@ -137,12 +137,7 @@ jobs:
           node-version: ${{ steps.pins.outputs.node }}
 
       - name: Set up Lean
-        uses: leanprover/lean-action@38fbc41a8c28c4cbaec22d7f7de508ec2e7c0dd9 # v1.5.0
-        with:
-          auto-config: false
-          build: false
-          test: false
-          use-mathlib-cache: false
+        uses: ./.github/actions/set-up-lean
 
       - name: Restore Lean build output
         id: lean-cache
@@ -237,12 +232,7 @@ jobs:
           node-version: ${{ steps.pins.outputs.node }}
 
       - name: Set up Lean
-        uses: leanprover/lean-action@38fbc41a8c28c4cbaec22d7f7de508ec2e7c0dd9 # v1.5.0
-        with:
-          auto-config: false
-          build: false
-          test: false
-          use-mathlib-cache: false
+        uses: ./.github/actions/set-up-lean
 
       - name: Restore Lean library output
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -307,12 +297,7 @@ jobs:
           node-version: ${{ steps.pins.outputs.node }}
 
       - name: Set up Lean
-        uses: leanprover/lean-action@38fbc41a8c28c4cbaec22d7f7de508ec2e7c0dd9 # v1.5.0
-        with:
-          auto-config: false
-          build: false
-          test: false
-          use-mathlib-cache: false
+        uses: ./.github/actions/set-up-lean
 
       - name: Require clean committed HEAD
         run: node scripts/clean-committed-head.ts
@@ -361,12 +346,7 @@ jobs:
           node-version: ${{ steps.pins.outputs.node }}
 
       - name: Set up Lean
-        uses: leanprover/lean-action@38fbc41a8c28c4cbaec22d7f7de508ec2e7c0dd9 # v1.5.0
-        with:
-          auto-config: false
-          build: false
-          test: false
-          use-mathlib-cache: false
+        uses: ./.github/actions/set-up-lean
 
       - name: Require clean committed HEAD
         run: node scripts/clean-committed-head.ts
@@ -416,12 +396,7 @@ jobs:
           node-version: ${{ steps.pins.outputs.node }}
 
       - name: Set up Lean
-        uses: leanprover/lean-action@38fbc41a8c28c4cbaec22d7f7de508ec2e7c0dd9 # v1.5.0
-        with:
-          auto-config: false
-          build: false
-          test: false
-          use-mathlib-cache: false
+        uses: ./.github/actions/set-up-lean
 
       - name: Restore Lean library output
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -590,12 +565,7 @@ jobs:
           cache-dependency-path: runners/cibseven/pom.xml
 
       - name: Set up Lean
-        uses: leanprover/lean-action@38fbc41a8c28c4cbaec22d7f7de508ec2e7c0dd9 # v1.5.0
-        with:
-          auto-config: false
-          build: false
-          test: false
-          use-mathlib-cache: false
+        uses: ./.github/actions/set-up-lean
 
       - name: Resolve the external source root
         run: printf 'BPMN_EXTERNAL_ROOT=%s\n' "$(cd "$GITHUB_WORKSPACE/.." && pwd)/oss" >> "$GITHUB_ENV"
@@ -1057,12 +1027,7 @@ jobs:
           cache: pnpm
 
       - name: Set up Lean
-        uses: leanprover/lean-action@38fbc41a8c28c4cbaec22d7f7de508ec2e7c0dd9 # v1.5.0
-        with:
-          auto-config: false
-          build: false
-          test: false
-          use-mathlib-cache: false
+        uses: ./.github/actions/set-up-lean
 
       # The model corpus reads pinned external models: the OMG examples of the verify scope and three research checkouts,
       # provisioned alone so the lane clones no other research tree.
