@@ -31,10 +31,11 @@ import {
   type JsonValue,
 } from "@bpmn-lean/temporal-host/client";
 import { ScheduleCreation, timerFiringWorkflowType, type CommandAnswer } from "@bpmn-lean/temporal-host/host";
-import { createCachedLocalEnvironment, runScenario } from "@bpmn-lean/temporal-host/testing";
+import { chainHistories, createCachedLocalEnvironment, replayClosedRuns, runScenario } from "@bpmn-lean/temporal-host/testing";
 import { EffectResultKind, createHostWorker, replayHistory, type EffectRequest } from "@bpmn-lean/temporal-host/worker";
 
 import { completeTask, instanceId, scenarioProgram } from "./fixtures/capacity-journey.ts";
+import { retryBeside } from "./fixtures/service-tasks.ts";
 import { firstDisagreement } from "./large-values.ts";
 
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
@@ -114,6 +115,8 @@ let worker: Worker;
 let running: Promise<void>;
 let client: ProcessClient;
 const effectRequests: EffectRequest[] = [];
+/** The runs of the one effect that fails at first (`retryBeside`). */
+const slowRuns = (): readonly EffectRequest[] => effectRequests.filter((request) => request.occurrence.elementId === "Slow");
 const finished: string[] = [];
 const workflowId = (label: string): string => `temporal-host-${label}-${randomUUID()}`;
 
@@ -124,7 +127,8 @@ async function startWorker(): Promise<void> {
     scriptTimeoutMs: 1_000,
     effects: async (request) => {
       effectRequests.push(request);
-      return { kind: EffectResultKind.Success, outputs: [] };
+      const firstRunOfSlow = request.occurrence.elementId === "Slow" && slowRuns().length === 1;
+      return firstRunOfSlow ? { kind: EffectResultKind.TechnicalFailure } : { kind: EffectResultKind.Success, outputs: [] };
     },
   });
   running = worker.run();
@@ -222,6 +226,27 @@ test("chain handoff: a Run past its history budget continues as new with its sta
   const previousRun = handed.events?.[0]?.workflowExecutionStartedEventAttributes?.continuedExecutionRunId ?? "";
   await replayHistory(await environment.client.workflow.getHandle(id, previousRun).fetchHistory(), id);
   finished.push(id);
+});
+
+test("chain handoff beside a waiting retry: Runs continue as new and start other effects before the retry is due", async () => {
+  const id = workflowId("waiting-retry");
+  const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: 5 };
+  const program = await retryBeside("PT8S");
+  await client.start({ workflowId: id, program, config, start: { kind: "start", commandId: "start", instanceId, variables: [] } });
+  const failed = await until("the failed run", () => client.hostView(id),
+    (snapshot) => snapshot.view?.openWaits.some(({ effect }) => effect?.dueMs != null) ?? false);
+  const dueMs = failed.view?.openWaits.find(({ effect }) => effect?.dueMs != null)?.effect?.dueMs ?? 0;
+  assert.equal((await client.command(id, completeTask("complete-u", "U", 1))).outcome, "committed");
+  await until("the effect beside the retry", () => client.hostView(id), hasUserTask("V"));
+  assert.equal(slowRuns().length, 1, "V waits while the retry is not due");
+  await until("the retry", () => client.hostView(id), (snapshot) => snapshot.view?.openWaits.every(({ id: { elementId } }) => elementId === "V") ?? false);
+  assert.ok(Date.now() >= dueMs, "the retry kept its due time");
+  assert.equal((await client.command(id, completeTask("complete-v", "V", 1))).outcome, "committed");
+  assert.equal((await client.result(id)).kind, ResultKind.Ended);
+  assert.equal(slowRuns().length, 2, "no run is lost and none made twice");
+  const histories = await chainHistories(environment.client, id);
+  assert.ok(histories.length > 2, "the retry's wait crossed Runs");
+  await replayClosedRuns(id, histories);
 });
 
 // The ingress repeats a delivery whose answer it never received with the same request, so running the Activity twice and

@@ -59,7 +59,8 @@ export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: Publica
   const next = appendJournal(log, commandId, view.journal);
   const stateBytes = canonicalBytes(frame.port.encodeState(state));
   const plan = frame.config.scheduling === Scheduling.Durable
-    ? planHost(view, { timers: new Set(), effects: new Set() }, (wait) => frame.port.scriptOf(frame.program, wait), true)
+    // Every effect counts as the Activity it needs, one whose run is due later included.
+    ? planHost(view, { timers: new Set(), effects: new Set() }, (wait) => frame.port.scriptOf(frame.program, wait), true, Infinity)
     : null;
   const refused = chainRefusal({
     stateBytes,

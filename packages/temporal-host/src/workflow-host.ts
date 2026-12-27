@@ -5,21 +5,26 @@
  * an Activity's transport failures are retried by Temporal, and only its business result becomes an input.
  *
  * Inputs arrive as Updates whose validators run the kernel on the current state, so a rejected input is refused
- * before it enters Event History and never changes state. Host arrivals (a due timer, an Activity's result) are
- * queued as they resolve and applied one at a time in that recorded order (`nextArrival`), which is the schedule the
- * kernel sees; one that the kernel rejects is stale (its wait closed first) and is dropped.
+ * before it enters Event History and never changes state. Host arrivals (a due timer, an Activity's result or its failure
+ * for good) are queued as they resolve and applied one at a time in that recorded order (`nextArrival`), which is the
+ * schedule the kernel sees. One whose wait is gone from the host view (it closed first) is stale and is dropped. The
+ * kernel's refusal of any other, a rejection included, halts the chain, as a failure for good does: dropped, it would be a
+ * stop nobody sees, and whatever input commits next would start the effect again, calling its handler by accident.
  *
  * Under durable scheduling every input the host applies carries Workflow time in epoch milliseconds as its logical time,
- * which absolute Date and Cron Timers need; the kernel advances its clock to it. A caller's stimulus that states its own
- * time is refused (`hostOwnsLogicalTime`) rather than overridden. Under external scheduling the caller's stimuli keep
- * the logical times they state, since a scenario's times are its explicit inputs.
+ * never one before the state's own (`hostInstant`), which absolute Date and Cron Timers need; the kernel advances its clock
+ * to it. A caller's stimulus that states its own time is refused (`hostOwnsLogicalTime`) rather than overridden. Under
+ * external scheduling the caller's stimuli keep the logical times they state, since a scenario's times are its explicit
+ * inputs.
  *
  * The Run continues as new once a rollover trigger fires (`capacity.ts`, `rolloverDue`: Event History against the budget
  * derived from the program's requirements and the table's trigger, history bytes, accepted Updates, retained
  * publication): it stops starting Activities, waits until none is in flight, no arrival is queued and every Update
  * handler has finished, and carries `{program, state, publication cursor, run ordinal}`. Durable timers do not cross
- * Runs; the next Run re-arms them from the carried state at their remaining logical delay. A chain needing a Run beyond
- * the table's count, or a carried argument beyond its bound, halts instead.
+ * Runs; the next Run re-arms them from the carried state at their remaining logical delay. The wait of a failed effect
+ * for its next run's due time is such a timer, not an Activity in flight, so it holds no draining Run. An Activity whose
+ * transport fails is in flight for as long as Temporal retries it. A chain needing a Run beyond the table's count, or a
+ * carried argument beyond its bound, halts instead.
  *
  * Every committed candidate is first judged against the chain's capacity bounds (`chain-candidate.ts`), so an overflow
  * commits, publishes and starts nothing: a caller's Update is refused in its validator, a population delivery or start
@@ -69,13 +74,17 @@ import {
   arrivalCommandId,
   arrivalInput,
   assertNever,
+  awaits,
   clockStimulus,
   historyBudget,
+  hostInstant,
   hostOwnsLogicalTime,
   nextArrival,
   planHost,
   timerDelayMs,
   type Arrival,
+  type EffectRequest,
+  type ScriptRequest,
 } from "./host-machine.js";
 import { canonicalJson } from "./canonical-json.js";
 import {
@@ -163,10 +172,11 @@ function rejection(code: string): ApplicationFailure {
 }
 
 /**
- * The halt a non-retryable effect Activity failure leaves. Temporal hands the Workflow an `ActivityFailure` whose
- * message is the server's "Activity task failed" and whose cause is the Activity's own refusal, so the refusal is read
- * from the cause. An effect result over its bound halts as the arrival loop and the memory host halt it, `unsupported`
- * with the bound's code; any other refusal (a Script language admission should have refused) is a host failure.
+ * The halt a non-retryable effect Activity failure leaves, once its turn comes while its wait is open. Temporal hands the
+ * Workflow an `ActivityFailure` whose message is the server's "Activity task failed" and whose cause is the Activity's own
+ * refusal, so the refusal is read from the cause. An effect result over its bound halts as the arrival loop and the memory
+ * host halt it, `unsupported` with the bound's code; any other refusal (a Script language admission should have refused, a
+ * result the kernel cannot read) is a host failure.
  */
 export function effectFailureHalt(key: string, error: unknown): Halt {
   const refusal = error instanceof ActivityFailure && error.cause !== undefined ? error.cause : error;
@@ -232,10 +242,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   };
   const durable = config.scheduling === Scheduling.Durable;
   /** The stimulus as the kernel receives it, `null` when it states a time the host owns. */
-  const timed = (stimulus: JsonValue): JsonValue | null => durable ? clockStimulus(stimulus, Date.now()) : stimulus;
+  const timed = (stimulus: JsonValue): JsonValue | null => durable ? clockStimulus(stimulus, instant()) : stimulus;
 
   /** The committed state and its host view; `null` until a start commits. */
   let instance: { readonly state: S; readonly view: HostView } | null = null;
+  /** The logical time of an input the host applies now. */
+  const instant = (): number => hostInstant(port, instance?.state ?? null, Date.now());
   let log = openLog(args.kind === RunKind.Continue ? args.cursor : initialCursor);
   let halt: Halt | null = null;
   let commits = 0;
@@ -397,7 +409,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (known !== undefined) return known;
     if (instance === null || halt !== null) return { kind: "skipped" } as const;
     const outcome = derivedRefusal(CapacityBound.Stimulus, delivery, chainCapacity.stimulusBytes) ?? (() => {
-      const step = populationPort.populationReach(program, instance.state, delivery, Date.now());
+      const step = populationPort.populationReach(program, instance.state, delivery, instant());
       return step.kind === "skipped" ? step : reached(deliveryId, step, deliveryId);
     })();
     deliveries = [...deliveries, [deliveryId, outcome] as const].slice(-deliveryLedgerCapacity);
@@ -536,16 +548,21 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const effects = new Map<string, CancellationScope>();
   const arrivals: Arrival[] = [];
 
-  /** Owns `work` under `key` until its arrival is applied or it is withdrawn; a withdrawn scope's outcome is dropped. */
-  const own = <T>(owned: Map<string, CancellationScope>, key: string, work: () => Promise<T>, arrive: (value: T) => Arrival) => {
+  /** The number of commits the work was last planned for; -1 when it must be planned again without one. */
+  let reconciled = -1;
+
+  /**
+   * Owns `work` under `key` until its `outcome` or failure is dealt with or it is withdrawn; a withdrawn scope's is dropped.
+   * A timer fails only by being withdrawn, so any other failure of one is a defect and fails the Workflow Task.
+   */
+  const own = <T>(owned: Map<string, CancellationScope>, key: string, work: () => Promise<T>, outcome: (value: T) => void,
+    failed: (error: unknown) => void = (error) => { throw error; }) => {
     const scope = new CancellationScope();
     owned.set(key, scope);
     scope.run(work).then(
-      (value) => { if (owned.get(key) === scope) arrivals.push(arrive(value)); },
+      (value) => { if (owned.get(key) === scope) outcome(value); },
       (error: unknown) => {
-        if (owned.get(key) !== scope || isCancellation(error)) return;
-        // Only a non-retryable Activity failure gets here: no input exists for it, so the schedule halts.
-        halt ??= effectFailureHalt(key, error);
+        if (owned.get(key) === scope && !isCancellation(error)) failed(error);
       },
     );
   };
@@ -553,38 +570,45 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const reconcile = (draining: boolean): void => {
     if (!durable || instance === null) return;
     const plan = planHost(instance.view, { timers: new Set(timers.keys()), effects: new Set(effects.keys()) },
-      (wait) => port.scriptOf(program, wait), !draining);
+      (wait) => port.scriptOf(program, wait), !draining, Date.now());
     for (const key of plan.cancelTimers) { timers.get(key)?.cancel(); timers.delete(key); }
     for (const key of plan.cancelEffects) { effects.get(key)?.cancel(); effects.delete(key); }
     for (const { key, timer, deadlineMs } of plan.armTimers) {
       own(timers, key, () => sleep(timerDelayMs(deadlineMs, Date.now())),
-        () => ({ kind: ArrivalKind.Timer, key, timer, deadlineMs }));
+        () => { arrivals.push({ kind: ArrivalKind.Timer, key, timer, deadlineMs }); });
     }
-    // A run a retry cycle moved waits for its due time inside the Activity's own scope, so withdrawing it cancels both.
-    const due = async (key: string): Promise<void> => {
-      const notBeforeMs = plan.notBeforeMs[key];
-      if (notBeforeMs !== undefined) await sleep(timerDelayMs(notBeforeMs, Date.now()));
+    // A due time is no input: it only lets the next plan start the run, or wait on should the clock not have reached it.
+    for (const { key, dueMs } of plan.awaitDue) {
+      own(timers, key, () => sleep(timerDelayMs(dueMs, Date.now())), () => { timers.delete(key); reconciled = -1; });
+    }
+    const perform = (activity: keyof HostActivities, request: EffectRequest | ScriptRequest): void => {
+      own(effects, request.key, () => scheduleActivity<EffectResult>(activity, [request], activityOptions),
+        (result) => { arrivals.push({ kind: ArrivalKind.Effect, key: request.key, effect: request.occurrence, result }); },
+        // Temporal retries every other failure (`transportRetry`).
+        (error) => { arrivals.push({ kind: ArrivalKind.EffectFailure, key: request.key, halt: effectFailureHalt(request.key, error) }); });
     };
-    for (const request of plan.startEffects) {
-      own(effects, request.key, async () => {
-        await due(request.key);
-        return scheduleActivity<EffectResult>("executeEffect" satisfies keyof HostActivities, [request], activityOptions);
-      }, (result) => ({ kind: ArrivalKind.Effect, key: request.key, effect: request.occurrence, result }));
-    }
-    for (const request of plan.evaluateScripts) {
-      own(effects, request.key, async () => {
-        await due(request.key);
-        return scheduleActivity<EffectResult>("evaluateScript" satisfies keyof HostActivities, [request], activityOptions);
-      }, (result) => ({ kind: ArrivalKind.Effect, key: request.key, effect: request.occurrence, result }));
-    }
+    for (const request of plan.startEffects) perform("executeEffect", request);
+    for (const request of plan.evaluateScripts) perform("evaluateScript", request);
   };
 
   const ownerOf = (arrival: Arrival): Map<string, CancellationScope> => {
     switch (arrival.kind) {
       case ArrivalKind.Timer: return timers;
-      case ArrivalKind.Effect: return effects;
+      case ArrivalKind.Effect:
+      case ArrivalKind.EffectFailure: return effects;
     }
     return assertNever(arrival);
+  };
+
+  /** Applies `arrival`, whose wait is open: the halt it leaves, `null` when it commits. */
+  const apply = (arrival: Arrival): Halt | null => {
+    if (arrival.kind === ArrivalKind.EffectFailure) return arrival.halt;
+    const commandId = arrivalCommandId(arrival);
+    if (arrival.kind === ArrivalKind.Effect && canonicalBytes(arrival.result) > chainCapacity.effectResultBytes) {
+      return { commandId, outcome: "unsupported", code: capacityCode(CapacityBound.EffectResult) };
+    }
+    const applied = commit(commandId, arrivalInput(port, arrival, instant()));
+    return applied.committed ? null : { commandId, outcome: applied.outcome, code: applied.code };
   };
 
   const rolloverDue = (): boolean => chainRolloverDue(commits, {
@@ -609,7 +633,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     }
     return { kind: RunKind.Continue, program: args.program, config, population: scope, state, cursor: log.cursor, carry, run };
   };
-  let reconciled = -1;
   for (;;) {
     if (ended() || halt !== null) break;
     const draining = rolloverDue();
@@ -636,15 +659,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       (draining ? effects.size === 0 : rolloverDue()));
     while (arrivals.length > 0 && halt === null && !ended()) {
       const [arrival] = arrivals.splice(nextArrival(arrivals), 1);
-      if (arrival === undefined) break;
+      if (arrival === undefined || instance === null) break;
       ownerOf(arrival).delete(arrival.key);
-      const commandId = arrivalCommandId(arrival);
-      if (arrival.kind === ArrivalKind.Effect && canonicalBytes(arrival.result) > chainCapacity.effectResultBytes) {
-        halt = { commandId, outcome: "unsupported", code: capacityCode(CapacityBound.EffectResult) };
-        break;
-      }
-      const applied = commit(commandId, arrivalInput(port, arrival, Date.now()));
-      if (!applied.committed && !applied.rejected) halt = { commandId, outcome: applied.outcome, code: applied.code };
+      if (awaits(instance.view, arrival)) halt = apply(arrival);
     }
   }
 
