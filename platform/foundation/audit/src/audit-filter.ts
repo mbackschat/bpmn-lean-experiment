@@ -59,7 +59,7 @@ export function incidentAuditFilters(query: IncidentAuditRepositoryQuery): reado
 type AuditFilterParameter = (value: string | number, column: string | null) => string;
 
 export function selectsByFiltersSql(filters: readonly AuditFilter[], parameter: AuditFilterParameter): string {
-  return filters.map((filter) => matchesColumnsSql(filter, parameter)).join(" AND ") || "true";
+  return joined(filters.map((filter) => matchesColumnsSql(filter, parameter)), "AND") || "true";
 }
 
 /** Holds for a row whose typed columns and stored event disagree about one of `filters`; `position` is the database's search in a text. */
@@ -68,13 +68,17 @@ export function contradictsFiltersSql(
   parameter: AuditFilterParameter,
   position: "instr" | "strpos",
 ): string {
-  return filters
-    .map((filter) => `(${matchesColumnsSql(filter, parameter)}) <> (${position}(event_json, ${parameter(filter.eventText, null)}) > 0)`)
-    .join(" OR ") || "false";
+  const contradictions = filters.map((filter) =>
+    `(${matchesColumnsSql(filter, parameter)}) <> (${position}(event_json, ${parameter(filter.eventText, null)}) > 0)`);
+  return joined(contradictions, "OR") || "false";
 }
 
 function matchesColumnsSql(filter: AuditFilter, parameter: AuditFilterParameter): string {
-  return filter.columns.map(([column, value]) => `${column} = ${parameter(value, column)}`).join(" AND ");
+  return joined(filter.columns.map(([column, value]) => `${column} = ${parameter(value, column)}`), "AND");
+}
+
+function joined(conditions: readonly string[], operator: "AND" | "OR"): string {
+  return conditions.reduce((sql, condition) => sql === "" ? condition : `${sql} ${operator} ${condition}`, "");
 }
 
 /** A quote inside a JSON string is escaped, so this text occurs in canonical JSON only as the member itself. */
