@@ -132,6 +132,12 @@ const rows: readonly Row[] = [
   { name: "a fraction's trailing zeros count as digits", build: (t) => t.bin("add", t.id("price"), t.str("1." + "0".repeat(4096))), expect: tooManyDigits },
   { name: "a sign, a point and an exponent are no digits", build: (t) => t.bin("gt", t.id("price"), t.str(`-${"9".repeat(4000)}.${"0".repeat(96)}e-4000`)), expect: { value: bool(true) } },
   { name: "a text of 4,097 digits before another letter is no number", build: (t) => t.bin("lt", t.id("price"), t.str("9".repeat(4097) + "x")), expect: { failure: "juel.error" } },
+  // The digits of an exponent are not counted: its value decides, after the grammar and the digits before it.
+  { name: "zeros before an exponent's value do not count", build: (t) => t.bin("eq", t.id("price"), t.str(`15e-${"0".repeat(5000)}1`)), expect: { value: bool(true) } },
+  { name: "an exponent of 20,000 digits is outside Java's scale", build: (t) => t.bin("lt", t.id("price"), t.str(`1e${"9".repeat(20_000)}`)), expect: { failure: "juel.error" } },
+  { name: "a text of 4,097 digits without its exponent's digits is no number", build: (t) => t.bin("lt", t.id("price"), t.str(`${"9".repeat(4097)}e-`)), expect: { failure: "juel.error" } },
+  { name: "a text of 4,097 digits is refused before its scale is", build: (t) => t.bin("lt", t.id("price"), t.str(`${"9".repeat(4097)}e99999999999`)), expect: tooManyDigits },
+  { name: "a text of 4,096 digits outside Java's scale fails", build: (t) => t.bin("lt", t.id("price"), t.str(`${"9".repeat(4096)}e99999999999`)), expect: { failure: "juel.error" } },
   { name: "a text of 4,097 digits is still compared as a text", build: (t) => t.bin("eq", t.str("9".repeat(4097)), t.str("9".repeat(4097))), expect: { value: bool(true) } },
   // Relational and equality (BooleanOperations; EL §1.8)
   { name: "text order is by code unit", build: (t) => t.bin("lt", t.str("10"), t.str("9")), expect: { value: bool(true) } },
