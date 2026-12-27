@@ -163,8 +163,10 @@ export function stimulusFromJson(json: unknown): Decoded<readonly [string, Input
 const timersOf = new WeakMap<Program, boolean>();
 
 /**
- * Every state a test reaches holds no job its program did not declare to its host (`hostRequirements`): a deployment that
- * serves no timers starts a program that asks for none, and the job would wait for a firing that never comes. The jobs of
+ * A backstop: a state that `step` below commits holds no job of a program that asks its host for no timers
+ * (`hostRequirements`), where the job would wait for a firing that never comes. It proves no position complete, since a
+ * Timer elsewhere in the program hides an undeclared job, and the other runners of this file do not ask; the declared
+ * positions are tested one at a time, each without a Timer beside it. The jobs of
  * two positions stay undeclared while admission refuses them: a boundary's `asyncBefore` (`job.asynchronous.boundary`) and
  * a Signal thrown with `camunda:async` (`throw.signal.asynchronous`).
  */
