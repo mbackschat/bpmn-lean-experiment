@@ -41,6 +41,8 @@
  *   (`@temporalio/workflow` `worker-interface.js`, `activate`, `tryUnblockConditions`), so a waiter may wake to a condition
  *   a later job made false again. An activation of nothing but rejected Updates evaluates none (`worker` `vm-shared.js`).
  *   An Update without a handler at the end of an activation is rejected (`rejectBufferedUpdates`).
+ * - A Run keeps the Task Queue it was started on, over Continue-As-New too, and an Activity goes to the queue it names or else
+ *   to its Run's. One on a queue no Worker polls waits, without an attempt, until one does (`stopPolling`, `startPolling`).
  * - An Activity runs at least once: an attempt whose answer is lost took its effect and is made again after a backoff.
  *
  * It models no replay, no Worker cache, no payload limit and no attempt that outlives its own timeout beside the next one.
@@ -146,6 +148,7 @@ export interface RunInfo {
   readonly workflowId: string;
   readonly runId: string;
   readonly firstExecutionRunId: string;
+  readonly taskQueue: string;
   historyLength: number;
   historySize: number;
   continueAsNewSuggested: boolean;
@@ -188,8 +191,8 @@ export interface Run {
   /** How often the Workflow Task under way made it wait. */
   waits: number;
   begun: boolean;
-  /** The Activities it scheduled, in order, each with its arguments. */
-  readonly scheduled: (readonly [string, readonly unknown[]])[];
+  /** The Activities it scheduled, in order, each with its arguments and its Task Queue. */
+  readonly scheduled: (readonly [string, readonly unknown[], string])[];
   /** Whether it completed a Workflow Task. */
   tasked: boolean;
   checks: boolean;
@@ -287,6 +290,8 @@ export class TemporalStandIn {
   private readonly names = new Map<string, string>();
   /** What the Worker fails every activation of a chain with that it cannot run, by Workflow ID. */
   private readonly broken = new Map<string, Error>();
+  /** What waits on each Task Queue no Worker polls. */
+  private readonly unpolled = new Map<string, (() => void)[]>();
   private readonly options: StandInOptions;
   private readonly scheduler: Scheduler;
   private ordinal = 0;
@@ -388,7 +393,7 @@ export class TemporalStandIn {
       }) }),
       describe: () => this.exchange(`describe ${this.name(workflowId)}`, () => {
         const run = this.known(workflowId, runId);
-        return { outcome: { workflowId, type: run.type, taskQueue: "q", status: { name: run.status, code: statusCodes[run.status] }, memo: run.memo, runId: run.info.runId,
+        return { outcome: { workflowId, type: run.type, taskQueue: run.info.taskQueue, status: { name: run.status, code: statusCodes[run.status] }, memo: run.memo, runId: run.info.runId,
           raw: { workflowExecutionInfo: { firstRunId: run.info.firstExecutionRunId } } } };
       }),
       result: async () => {
@@ -434,7 +439,7 @@ export class TemporalStandIn {
       if (run === undefined) throw Object.assign(new Error("workflow not found"), { code: grpc.notFound, details: "workflow not found", metadata: {} });
       const started = { workflowExecutionStartedEventAttributes: { input: payloads([run.args]) } };
       if (!run.tasked) return [started];
-      const scheduled = run.scheduled.map(([name, args]) => ({ activityTaskScheduledEventAttributes: { activityType: { name }, input: payloads(args) } }));
+      const scheduled = run.scheduled.map(([name, args, taskQueue]) => ({ activityTaskScheduledEventAttributes: { activityType: { name }, taskQueue: { name: taskQueue }, input: payloads(args) } }));
       const completed = run.closed !== null && "value" in run.closed ? [{ workflowExecutionCompletedEventAttributes: { result: payloads([run.closed.value]) } }] : [];
       return [started, { workflowTaskCompletedEventAttributes: {} }, ...scheduled, ...completed];
     };
@@ -482,7 +487,7 @@ export class TemporalStandIn {
         throw new WorkflowExecutionAlreadyStartedError("Workflow execution already started", workflowId, type);
       }
     }
-    return this.open(workflowId, type, (options["args"] as readonly unknown[])[0], copy(options["memo"]), requestId);
+    return this.open(workflowId, type, (options["args"] as readonly unknown[])[0], copy(options["memo"]), requestId, options["taskQueue"] as string);
   }
 
   /** Ends the current Run of `workflowId` as an operator does, whatever it is at; one that closed is not found. */
@@ -612,13 +617,13 @@ export class TemporalStandIn {
     return `${what}-${String(this.ordinal)}`;
   }
 
-  private open(workflowId: string, type: string, args: unknown, memo: unknown, requestId: string | null, first: string | null = null): Run {
+  private open(workflowId: string, type: string, args: unknown, memo: unknown, requestId: string | null, taskQueue: string, first: string | null = null): Run {
     const runs = this.executions.get(workflowId) ?? [];
     this.executions.set(workflowId, runs);
     this.ordinal += 1;
     const runId = `run-${String(this.ordinal)}`;
     const run: Run = {
-      info: { workflowId, runId, firstExecutionRunId: first ?? runId, historyLength: 3, historySize: 1_000, continueAsNewSuggested: false },
+      info: { workflowId, runId, firstExecutionRunId: first ?? runId, taskQueue, historyLength: 3, historySize: 1_000, continueAsNewSuggested: false },
       type, args: copy(args), memo, requestId, ordinal: runs.length + 1, status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
       conditions: new Set(), cancels: new Set(), updates: new Map(), jobs: [], buffered: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
       begun: false, scheduled: [], tasked: false, checks: false, now: this.read(),
@@ -799,7 +804,7 @@ export class TemporalStandIn {
     }
     run.status = "CONTINUED_AS_NEW";
     this.history.push(`  continued as new: ${name}`);
-    this.open(run.info.workflowId, run.type, run.end.continued.args, run.memo, null, run.info.firstExecutionRunId);
+    this.open(run.info.workflowId, run.type, run.end.continued.args, run.memo, null, run.info.taskQueue, run.info.firstExecutionRunId);
   }
 
   /** The server forgets the Updates a Run that closes had not accepted and ends those whose handlers had not returned. */
@@ -822,22 +827,36 @@ export class TemporalStandIn {
     return () => { run.commands = run.commands.filter((held) => held !== send); };
   }
 
+  /** No Worker takes an Activity from `taskQueue` any more. */
+  stopPolling(taskQueue: string): void {
+    this.unpolled.set(taskQueue, []);
+  }
+
+  /** A Worker polls `taskQueue` again and finds what waits there. */
+  startPolling(taskQueue: string): void {
+    const waiting = this.unpolled.get(taskQueue) ?? [];
+    this.unpolled.delete(taskQueue);
+    for (const taken of waiting) taken();
+  }
+
   /** Runs the Activity `name` until an attempt's answer arrives or fails for good. */
-  async perform(run: Run, name: string, args: readonly unknown[], startToCloseTimeoutMs: number, resolve: (value: unknown) => void, reject: (error: Error) => void): Promise<void> {
+  async perform(run: Run, name: string, args: readonly unknown[], taskQueue: string, startToCloseTimeoutMs: number, resolve: (value: unknown) => void, reject: (error: Error) => void): Promise<void> {
     const label = this.once(`${name} of ${this.name(run.info.workflowId)}`);
     const activity = this.options.activities[name] as Handler | undefined;
     if (activity === undefined) throw new Error(`no Activity ${name}`);
     record(run, 1, sizeOf(args));
-    run.scheduled.push([name, copy(args)]);
+    run.scheduled.push([name, copy(args), taskQueue]);
     const arrives = (settled: () => void, answer?: unknown): void => {
       record(run, 2, sizeOf(answer));
       if (run.status === "RUNNING") this.enqueue(run, { update: false, apply: settled });
     };
     let heartbeatDetails: unknown;
     for (let attempt = 1; ; attempt += 1) {
+      const waiting = this.unpolled.get(taskQueue);
+      if (waiting !== undefined) await new Promise<void>((taken) => { waiting.push(taken); });
       const answered = await acting.run({ temporal: this, run: null, actor: label, scope: null }, async (): Promise<Settled | null> => {
         await new Promise<void>((begin) => { this.move(label, `${label} begins`, () => { begin(); }); });
-        const environment = new MockActivityEnvironment({ taskQueue: "q", attempt, startToCloseTimeoutMs, heartbeatDetails, workflowExecution: { workflowId: run.info.workflowId, runId: run.info.runId } }, { client: this.client(), logger: silent });
+        const environment = new MockActivityEnvironment({ taskQueue, attempt, startToCloseTimeoutMs, heartbeatDetails, workflowExecution: { workflowId: run.info.workflowId, runId: run.info.runId } }, { client: this.client(), logger: silent });
         environment.on("heartbeat", (details: unknown) => { heartbeatDetails = copy(details); });
         const settled = await environment.run(activity as (...given: unknown[]) => Promise<unknown>, ...copy(args)).then(
           (value: unknown) => ({ value: copy(value) }), (error: unknown) => ({ error }));
@@ -930,11 +949,11 @@ export const sleep = (ms: number): Promise<void> => cancellable<void>((run, temp
     if (run.status === "RUNNING") temporal.enqueue(run, { update: false, apply: resolve });
   });
 });
-type Timed = Readonly<{ startToCloseTimeout: number | "1m" }>;
-export const scheduleActivity = (name: string, args: readonly unknown[], { startToCloseTimeout }: Timed): Promise<unknown> => {
+type Timed = Readonly<{ startToCloseTimeout: number | "1m"; taskQueue?: string }>;
+export const scheduleActivity = (name: string, args: readonly unknown[], { startToCloseTimeout, taskQueue }: Timed): Promise<unknown> => {
   const given = copy(args);
   const timeoutMs = startToCloseTimeout === "1m" ? 60_000 : startToCloseTimeout;
-  return cancellable<unknown>((run, temporal, resolve, reject) => { void temporal.perform(run, name, given, timeoutMs, resolve, reject); });
+  return cancellable<unknown>((run, temporal, resolve, reject) => { void temporal.perform(run, name, given, taskQueue ?? run.info.taskQueue, timeoutMs, resolve, reject); });
 };
 export const proxyActivities = (options: Timed): Readonly<Record<string, (...args: unknown[]) => Promise<unknown>>> =>
   new Proxy({}, { get: (_target, name: string) => (...args: unknown[]) => scheduleActivity(name, args, options) });
