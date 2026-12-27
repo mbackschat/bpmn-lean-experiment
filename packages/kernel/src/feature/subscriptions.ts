@@ -75,6 +75,7 @@ import {
   type FailedRun,
   type JobDetail,
   leaveOutgoing,
+  closingDeadlineMs,
   localScope,
   messageChannelEquals,
   occurrenceOf,
@@ -580,8 +581,9 @@ function admitFiring(hooks: SubscriptionsHooks, ctx: Ctx, subscription: Subscrip
   const view = openKindView(item.kind);
   switch (fired.tag) {
     case FiredTag.Timer:
-      if (view.deadlineMs === null) return failed(FailureTag.Rejected, "not-a-timer");
-      return fired.logicalTimeMs === view.deadlineMs && view.deadlineMs <= state.logicalTimeMs
+      const deadlineMs = closingDeadlineMs(view.closing);
+      if (deadlineMs === null) return failed(FailureTag.Rejected, "not-a-timer");
+      return fired.logicalTimeMs === deadlineMs && deadlineMs <= state.logicalTimeMs
         ? committed([state, []])
         : failed(FailureTag.Rejected, "timer-not-due");
     case FiredTag.Message: {

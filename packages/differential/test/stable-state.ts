@@ -106,10 +106,10 @@ export function classifyFinalState(views: ReadonlyArray<HostViewJson>, parentOf:
  * wait, whatever its phase, so a kind that forgets its due time is told by the first scenario that opens one.
  */
 export function unnamedFirings(views: ReadonlyArray<Readonly<{ openWaits: ReadonlyArray<unknown> }>>): readonly string[] {
-  return [...new Set(views.flatMap(({ openWaits }) => (openWaits as ReadonlyArray<FiredWait>).flatMap(({ id, input, deadlineMs }) =>
-    input === "timerFire" && !Number.isSafeInteger(deadlineMs) ? [`${id.elementId} (${id.role ?? "element"}) names no due time`] : [])))];
+  return [...new Set(views.flatMap(({ openWaits }) => (openWaits as ReadonlyArray<FiredWait>).flatMap(({ id, ends }) =>
+    ends?.input === "timerFire" && !Number.isSafeInteger(ends.dueMs) ? [`${id.elementId} (${id.role ?? "element"}) names no due time`] : [])))];
 }
-type FiredWait = Readonly<{ id: Readonly<{ elementId: string; role?: string }>; input?: string; deadlineMs?: number; effect?: Readonly<{ dueMs?: number | null }> }>;
+type FiredWait = Readonly<{ id: Readonly<{ elementId: string; role?: string }>; ends?: Readonly<{ input?: string; dueMs?: number; effect?: Readonly<{ dueMs?: number | null }> }> }>;
 
 /**
  * The waits of `run` its program did not declare to its host (`hostRequirements`), each by its element and role: a deployment
@@ -122,10 +122,10 @@ export function undeclaredWaits({ hostRequirements: { timers, maxConcurrentWaits
   hostRequirements: Readonly<{ timers: boolean; maxConcurrentWaits: number | null }>;
   hostViews: ReadonlyArray<Readonly<{ openWaits: ReadonlyArray<unknown> }>>;
 }>): readonly string[] {
-  return [...new Set(hostViews.flatMap(({ openWaits }) => (openWaits as ReadonlyArray<FiredWait>).flatMap(({ id, input, effect }) => {
+  return [...new Set(hostViews.flatMap(({ openWaits }) => (openWaits as ReadonlyArray<FiredWait>).flatMap(({ id, ends }) => {
     const wait = `${id.elementId} (${id.role ?? "element"})`;
     return [
-      ...(!timers && (input === "timerFire" || typeof effect?.dueMs === "number") ? [`${wait} waits for a time, and the program asks for no timers`] : []),
+      ...(!timers && (ends?.input === "timerFire" || typeof ends?.effect?.dueMs === "number") ? [`${wait} waits for a time, and the program asks for no timers`] : []),
       ...(maxConcurrentWaits === 0 ? [`${wait} is open, and the program declares no wait`] : []),
     ];
   })))];

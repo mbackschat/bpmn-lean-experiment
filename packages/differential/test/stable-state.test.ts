@@ -46,16 +46,16 @@ test("a task begun without its open wait, a dropped completion and an empty cont
 });
 
 test("a wait only a firing ends names when it is due, whatever its kind; one that another input ends need not", () => {
-  const wait = (elementId: string, input: string, rest: object = {}, role?: string) => ({ id: { ...occurrence(elementId), role }, input, ...rest });
-  const timer = wait("Timer", "timerFire", { deadlineMs: 2_000 });
-  assert.deepEqual(unnamedFirings([view([], "running", [timer, wait("Job", "timerFire", { deadlineMs: 0 }, "job"), wait("Task", "command")])]), []);
+  const wait = (elementId: string, input: string, rest: object = {}, role?: string) => ({ id: { ...occurrence(elementId), role }, ends: { by: input === "timerFire" ? "host" : "caller", input, ...rest } });
+  const timer = wait("Timer", "timerFire", { dueMs: 2_000 });
+  assert.deepEqual(unnamedFirings([view([], "running", [timer, wait("Job", "timerFire", { dueMs: 0 }, "job"), wait("Task", "command")])]), []);
   assert.deepEqual(unnamedFirings([view([], "running", [timer]), view([], "running", [wait("Job", "timerFire", {}, "job")]), view([], "completed")]),
     ["Job (job) names no due time"]);
 });
 
 test("a wait for a time needs the program to ask for timers, and any wait to declare that it can hold one", () => {
-  const wait = (elementId: string, rest: object, role?: string) => ({ id: { ...occurrence(elementId), role }, ...rest });
-  const job = wait("Job", { input: "timerFire", deadlineMs: 0 }, "job");
+  const wait = (elementId: string, ends: object, role?: string) => ({ id: { ...occurrence(elementId), role }, ends: { by: "host", ...ends } });
+  const job = wait("Job", { input: "timerFire", dueMs: 0 }, "job");
   const effect = (dueMs: number | null) => wait("Effect", { input: "effectResult", effect: { dueMs } });
   const undeclared = (timers: boolean, maxConcurrentWaits: number | null, ...openWaits: unknown[]) =>
     undeclaredWaits({ hostRequirements: { timers, maxConcurrentWaits }, hostViews: [view([], "running", openWaits)] });

@@ -15,6 +15,7 @@ import type { HandlerRequest } from "../src/activities.ts";
 import type { CommandResult, HostConfig, HostSnapshot, ProcessResult } from "../src/host-contract.ts";
 import type { EffectResult, JsonValue, OccurrenceId } from "../src/port.ts";
 import { wireProgram } from "./fixtures/boundary-sequence.ts";
+import { effectOf, firesAt } from "./fixtures/host-views.ts";
 import { asyncAfter, asyncBefore, failingJob, flows, instances, model, readyPresent, retried, retryBeside, service, timer, user } from "./fixtures/service-tasks.ts";
 import { TemporalStandIn, inOrder, type Scheduler } from "./temporal-stand-in.ts";
 
@@ -171,7 +172,7 @@ for (const drains of [false, true]) {
     const run = await chain(await retryBeside("PT1M"), (request, nth) =>
       request.occurrence.elementId !== "Slow" ? success : nth === 1 ? technicalFailure : wait(minute, success));
     assert.ok(await run.temporal.settle(() => slowRuns(run) === 2));
-    run.held.behind = run.temporal.now - run.snapshot()!.view!.openWaits.find(({ id }) => id.elementId === "Slow")!.effect!.dueMs! + 1;
+    run.held.behind = run.temporal.now - effectOf(run.snapshot()!.view!.openWaits.find(({ id }) => id.elementId === "Slow"))!.dueMs! + 1;
     run.held.rolls = drains;
     const completed = run.complete("U");
     await run.quiet();
@@ -196,7 +197,7 @@ test("a retry whose answer is queued is started once though the clock moves back
   const run = await chain(program, (_, nth) => nth === 1 ? technicalFailure : wait(100, success), inOrder.pick,
     { registerPopulation: () => wait(slow.registration, { kind: "current" }), emitPopulation: () => wait(200, { kind: "accepted" }) });
   assert.ok(await run.temporal.settle(() => slowRuns(run) === 2));
-  const due = run.snapshot()!.view!.openWaits.find(({ id }) => id.elementId === "Slow")!.effect!.dueMs!;
+  const due = effectOf(run.snapshot()!.view!.openWaits.find(({ id }) => id.elementId === "Slow"))!.dueMs!;
   run.complete("U");
   await run.pass(150);
   slow.registration = minute;
@@ -407,7 +408,7 @@ for (const [name, answer] of Object.entries(readableAnswers)) {
     const [due] = run.snapshot()!.view!.openWaits;
     await run.pass(minute);
     const waited = (elementId: string) => ({ commandId: "the test's own", occurrence: { processInstanceId: "W", elementId, activation: 1 } });
-    assert.equal((await host.arrive("W", { ...waited("Wait"), kind: "timerFire", logicalTimeMs: due!.deadlineMs! })).outcome, "committed");
+    assert.equal((await host.arrive("W", { ...waited("Wait"), kind: "timerFire", logicalTimeMs: firesAt(due)! })).outcome, "committed");
     assert.equal((await host.arrive("W", { ...waited("S"), kind: "effectResult", outcome: answer as unknown as JsonValue })).outcome, "committed");
     assert.deepEqual(await host.publication("W", 0), JSON.parse(JSON.stringify(run.temporal.peek("W", "publication", 0, 100))));
     assert.deepEqual((await host.hostView("W")).view, run.snapshot()!.view);
@@ -442,12 +443,12 @@ test("a job due after the Run ends is fired once by a later Run, at the time its
   const wait = () => run.snapshot()!.view!.openWaits.find(({ id }) => id.elementId === "Check")!;
   const stood = run.temporal.now;
   await run.pass(minute);
-  const due = wait().deadlineMs!;
+  const due = firesAt(wait())!;
   assert.ok(due >= stood + hour && due < stood + hour + minute, "the first run failed at once");
   run.complete("U");
   await run.rollOver();
   await run.pass(hour);
-  assert.deepEqual([run.runs(), wait().deadlineMs, wait().incident], [2, undefined, { generation: 1, cancellable: true }]);
+  assert.deepEqual([run.runs(), firesAt(wait()), wait().incident], [2, undefined, { generation: 1, cancellable: true }]);
   const revision = run.snapshot()!.revision;
   await run.pass(10 * hour);
   assert.equal(run.snapshot()!.revision, revision, "nothing fires a job whose incident is open");
@@ -471,16 +472,16 @@ test("a called definition's job keeps its due time across a rollover and is fire
     { beside: `<bpmn:process id="Child" isExecutable="true" camunda:historyTimeToLive="P1D"><bpmn:startEvent id="Begin"/>${child}<bpmn:endEvent id="Left"/><bpmn:sequenceFlow id="Go" sourceRef="Begin" targetRef="Check"/></bpmn:process>` }), () => success);
   const job = () => run.snapshot()!.view!.openWaits.find(({ id }) => id.elementId === "Check")!;
   await run.pass(1_000);
-  const due = job().deadlineMs!;
+  const due = firesAt(job())!;
   assert.deepEqual([job().id.role, due > run.temporal.now], ["job", true], "the first run failed");
   run.complete("U");
   await run.rollOver();
   await run.quiet();
-  assert.deepEqual([run.runs(), job().deadlineMs], [2, due]);
+  assert.deepEqual([run.runs(), firesAt(job())], [2, due]);
   await run.pass(due - run.temporal.now + 1);
   const opened = run.snapshot()!.revision;
   await run.pass(minute);
-  assert.deepEqual([job().deadlineMs, job().incident?.generation, run.snapshot()!.revision], [undefined, 1, opened]);
+  assert.deepEqual([firesAt(job()), job().incident?.generation, run.snapshot()!.revision], [undefined, 1, opened]);
   run.retry(job().id, 1);
   await run.pass(minute);
   assert.equal(job().incident?.generation, 2, "the retry is one run, which failed");

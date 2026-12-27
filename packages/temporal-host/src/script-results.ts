@@ -10,6 +10,7 @@
  * `script-result:<element>:<activation>:<failures>:<retries>`, so a result opening another Script, or a failed run
  * leaving the Script for its next run, is answered in turn. Inputs after the run ends are kept as written.
  */
+import { hostWork, WorkKind } from "./host-machine.js";
 import { kernelPort } from "./kernel-port.js";
 import { EffectResultKind, type EffectResult, type JsonValue } from "./port.js";
 import { evaluateScript, type ScriptOptions } from "./script-handler.js";
@@ -50,14 +51,17 @@ export function withScriptResults(programJson: JsonValue, scenarioJson: JsonValu
     state = step.state;
     const results: Stimulus[] = [];
     for (const wait of kernelPort.hostView(program, state).openWaits) {
-      const script = wait.effect === undefined ? null : kernelPort.scriptOf(program, wait);
-      if (wait.effect === undefined || script === null) continue;
-      const run = `${String(wait.effect.failures)}:${String(wait.effect.retries)}`;
+      const work = hostWork(wait);
+      if (work?.kind !== WorkKind.Effect) continue;
+      const { effect } = work;
+      const script = kernelPort.scriptOf(program, wait);
+      if (script === null) continue;
+      const run = `${String(effect.failures)}:${String(effect.retries)}`;
       const commandId = `script-result:${wait.id.elementId}:${String(wait.id.activation)}:${run}`;
       const key = JSON.stringify([wait.id.processInstanceId, commandId]);
       if (answered.has(key)) continue;
       answered.add(key);
-      const result = evaluateScript({ key: commandId, occurrence: wait.id, script, context: wait.effect.arguments }, options);
+      const result = evaluateScript({ key: commandId, occurrence: wait.id, script, context: effect.arguments }, options);
       results.push({
         kind: "effectResult", commandId,
         occurrence: { processInstanceId: wait.id.processInstanceId, elementId: wait.id.elementId, activation: wait.id.activation },

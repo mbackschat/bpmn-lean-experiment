@@ -185,9 +185,9 @@ import type { Binding } from "../state.js";
 import { decisionResource } from "./codec/decision.js";
 import {
   accept, bool, entriesFromJson, entryToJson, inductive, int, isObject, leaf, list, mapDecoded, members, nat, objVal, objValD,
-  option, pair, refuseDecoding, string, struct, valueCodec, type Codec, type Decoded, type JsonValue, ShapeTag, type Shape,
+  option, pair, refuseDecoding, string, struct, valueCodec, type Codec, type Decoded, type EntryJson, type JsonValue, ShapeTag, type Shape,
 } from "./codec/value.js";
-export { accept, isObject, mapDecoded, nat, objVal, objValD, refuseDecoding, string, valueCodec, ShapeTag, type Decoded, type JsonValue, type Shape };
+export { accept, type EntryJson, isObject, mapDecoded, nat, objVal, objValD, refuseDecoding, string, valueCodec, ShapeTag, type Decoded, type JsonValue, type Shape };
 
 // The kernel IL, in `Kernel.IL.Types` declaration order.
 
@@ -834,7 +834,7 @@ export function bindingsFromJson(json: unknown): Decoded<readonly Binding[]> {
   return nestsTooDeep(json) ? refuseDecoding(tooDeep) : entriesFromJson(json);
 }
 
-export function bindingsToJson(bindings: readonly Binding[]): JsonValue {
+export function bindingsToJson(bindings: readonly Binding[]): readonly EntryJson[] {
   return bindings.map(entryToJson);
 }
 

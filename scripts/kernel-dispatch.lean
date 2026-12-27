@@ -52,6 +52,7 @@ def owners : List (Name × List Name) := [
   (`Kernel.Raised, [`Kernel.Feature.Propagation, `Kernel.Feature.Subscriptions, `Kernel.Laws.Propagation,
     `Kernel.Laws.Subscriptions, `Kernel.Proofs.Step]),
   (`Kernel.OpenKind, [`Kernel.Proofs.Step]),
+  (`Kernel.Closing, [`Kernel.Run, `Kernel.Proofs.Step]),
   (`Kernel.Trigger, [`Kernel.Feature.Subscriptions, `Kernel.Admission.Subscriptions, `Kernel.Laws.Subscriptions,
     `Kernel.Proofs.Step]),
   (`Kernel.Work, [`Kernel.Feature.Work, `Kernel.Admission.Work, `Kernel.Laws.Work, `Kernel.Proofs.Step]),

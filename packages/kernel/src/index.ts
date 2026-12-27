@@ -16,6 +16,7 @@ export {
   runSignalStartReceivers,
   runStep,
   unsupportedDeploymentResult,
+  type WaitEnds,
 } from "./run.js";
 export {
   CodecRefusalCode,

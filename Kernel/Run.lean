@@ -382,11 +382,21 @@ def transitionJson (transition : Transition) : Json :=
     (if transition.dropped.isEmpty then [] else [("dropped", Json.arr (transition.dropped.map fun fact =>
       Json.mkObj [("occurrence", keyJson fact.occurrence), ("interruptedBy", keyJson fact.interruptedBy)]).toArray)]))
 
-/-- The time a wait that only a `timerFire` input ends is due at, which that input must name: a Timer's deadline, or the
-due time of a job, whose own view states no deadline, since publication would take it for a Timer's. A wait whose
-incident is open takes no such input. -/
-def firingDueMs? (view : WaitView) : Option Nat :=
-  view.deadlineMs <|> view.job.bind fun job => if job.incidentOpen then none else some job.dueMs
+/-- How a wait ends, as a host reads it: by a variable write, by a caller's input, or by work of the host's own, with the
+input that work brings, when it is due and which attempt it is. A `timerFire` input must name that due time. -/
+def closingJson (closing : Closing) : Json :=
+  let ends (who : String) (fields : List (String × Json)) : Json :=
+    Json.mkObj ([("by", Json.str who)] ++ (closing.input.map fun tag => ("input", Json.str (inputTagName tag))).toList ++
+      fields)
+  match closing with
+  | .write => ends "write" []
+  | .caller _ => ends "caller" []
+  | .timer firing | .job firing => ends "host" [("dueMs", toJson firing.dueMs), ("failures", toJson firing.failures),
+      ("retries", nullable firing.retries toJson)]
+  | .effect effect => ends "host" [("effect", Json.mkObj [("protocol", Json.str effect.protocol),
+      ("operation", Json.str effect.operation), ("arguments", Codec.bindingsToJson effect.arguments),
+      ("failures", toJson effect.failures), ("retries", nullable effect.retries toJson),
+      ("dueMs", nullable effect.dueMs toJson)])]
 
 /-- `lastFailure` is a failed job's or Timer's, which the state observation leaves out (CIB-LIM-0131). -/
 def waitJson (wait : Host.OpenWait) : Json :=
@@ -395,17 +405,12 @@ def waitJson (wait : Host.OpenWait) : Json :=
     (value.map fun value => (name, encode value)).toList
   Json.mkObj ([("id", referenceJson wait.id)] ++
     optional "definition" wait.definition toJson ++
-    optional "input" view.input (fun tag => Json.str (inputTagName tag)) ++
-    optional "deadlineMs" (firingDueMs? view) toJson ++
+    [("ends", closingJson view.closing)] ++
     optional "period" (view.recurrence.bind Timer.periodMs?) toJson ++
     optional "channel" view.channel Codec.channelToJson ++
     (if view.criteria.isEmpty then [] else [("criteria", Json.arr (view.criteria.map Json.str).toArray)]) ++
     optional "lastFailure" ((view.job.bind (·.lastFailure)) <|> (view.timer.bind (·.lastFailure))) (fun failure => Json.mkObj
       [("activity", toJson failure.activity), ("code", Json.str failure.code), ("atMs", toJson failure.atMs)]) ++
-    optional "effect" view.effect (fun effect => Json.mkObj [("protocol", Json.str effect.protocol),
-      ("operation", Json.str effect.operation), ("arguments", Codec.bindingsToJson effect.arguments),
-      ("failures", toJson effect.failures), ("retries", nullable effect.retries toJson),
-      ("dueMs", nullable effect.dueMs toJson)]) ++
     optional "incident" view.openIncident? (fun (generation, cancellable) => Json.mkObj [("generation", toJson generation),
       ("cancellable", toJson cancellable)]) ++
     optional "userTask" view.userTask (fun task => Json.mkObj (

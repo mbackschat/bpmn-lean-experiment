@@ -83,12 +83,12 @@ names it is refused as out of retries (`Feature.Subscriptions.retriesExhausted`)
 theorem timer_incident_unfired {detail : TimerDetail} (open_ : detail.incidentOpen = true) :
     (OpenKind.timer detail).view.deadlineMs = none ∧ (OpenKind.timer detail).view.input = some .command ∧
       (OpenKind.timer detail).view.timer = some detail := by
-  simp [OpenKind.view, open_]
+  simp [OpenKind.view, WaitView.deadlineMs, Closing.deadlineMs, WaitView.input, Closing.input, CallerInput.tag, open_]
 
 /-- A Timer whose incident is not open names its deadline. -/
 theorem timer_dated {detail : TimerDetail} (closed : detail.incidentOpen = false) :
     (OpenKind.timer detail).view.deadlineMs = some detail.deadlineMs := by
-  simp [OpenKind.view, closed]
+  simp [OpenKind.view, WaitView.deadlineMs, Closing.deadlineMs, TimerDetail.firing, closed]
 
 /-- Only a cycle Timer follows itself up. -/
 theorem followUp_recurs {timer next : TimerDetail} (follows : timer.followUp = some next) : timer.recurrence.isSome = true := by
@@ -375,7 +375,7 @@ theorem undated : (∀ detail, (OpenKind.userTask detail).view.deadlineMs = none
     (∀ detail, (OpenKind.effect detail).view.deadlineMs = none) ∧
     (∀ detail, (OpenKind.incident detail).view.deadlineMs = none) ∧ ∀ detail, (OpenKind.job detail).view.deadlineMs = none :=
   ⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun detail => by
-    cases open_ : detail.incidentOpen <;> simp [OpenKind.view, open_]⟩
+    cases open_ : detail.incidentOpen <;> simp [OpenKind.view, WaitView.deadlineMs, Closing.deadlineMs, open_]⟩
 
 /-- A job rekinded where a job stood still fits, in its phase: only a job's site and an instance's hold one. -/
 theorem SiteFits.rekindJob {site : ItemSite} {old : OpenKind} {element : ElementId}
@@ -489,7 +489,7 @@ theorem timer_suspended_view (armed : TimerDetail) (suspension : SuspensionState
     (OpenKind.timer { armed with suspension }).view =
       { (OpenKind.timer armed).view with timer := some { armed with suspension } } := by
   cases open_ : armed.incidentOpen <;>
-    simp [OpenKind.view, open_, show ({ armed with suspension } : TimerDetail).incidentOpen = armed.incidentOpen from rfl]
+    simp [OpenKind.view, TimerDetail.firing, open_, show ({ armed with suspension } : TimerDetail).incidentOpen = armed.incidentOpen from rfl]
 
 /-- What an opener asks of a kind whose job is `detail` holds of the kind it takes as a job created under its
 definition's suspension (`OpenKind.createdJob`, R-31): at most its job's suspension changes. -/
