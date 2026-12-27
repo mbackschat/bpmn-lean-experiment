@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { CancelledFailure } from "@temporalio/activity";
-import { WorkflowNotFoundError, type Client } from "@temporalio/client";
+import { ApplicationFailure, WorkflowNotFoundError, WorkflowUpdateFailedError, type Client } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 import type { PopulationActivities } from "../src/population-contract.ts";
@@ -136,15 +136,21 @@ test("a population start retains the deployment and the instance it runs", async
 });
 
 /**
- * A closed chain as Temporal answers for it: an Update by its ID only when the last Run completed it (Server 1.31.2,
- * `service/history/api/updateworkflow/api.go` 118-125), any other as not found, and Queries from the last Run's state,
- * whose delivery ledger crossed every Continue-As-New. `null` is a chain whose history Temporal no longer retains.
+ * A closed chain as Temporal answers for it: an Update by its ID only when the last Run took it (Server 1.31.2,
+ * `service/history/api/updateworkflow/api.go` 118-125), with the failure the Run left it when that is an error, any other
+ * as not found, and Queries from the last Run's state, whose delivery ledger crossed every Continue-As-New. `null` is a
+ * chain whose history Temporal no longer retains.
  */
-function closedChain(chain: { readonly lastRun: ReadonlyMap<string, unknown>; readonly ledger: ReadonlyMap<string, unknown> } | null): Client {
+function closedChain(chain: { readonly lastRun: ReadonlyMap<string, unknown>; readonly ledger: ReadonlyMap<string, unknown> } | null,
+  status = "TERMINATED"): Client {
   const notFound = () => Promise.reject(new WorkflowNotFoundError("workflow execution already completed", "chain", undefined));
   const handle = {
-    executeUpdate: (_update: unknown, options: { readonly updateId: string }) =>
-      chain?.lastRun.has(options.updateId) ? Promise.resolve(chain.lastRun.get(options.updateId)) : notFound(),
+    executeUpdate: (_update: unknown, options: { readonly updateId: string }) => {
+      const answered = chain?.lastRun.get(options.updateId);
+      if (answered instanceof Error) return Promise.reject(answered);
+      return answered === undefined ? notFound() : Promise.resolve(answered);
+    },
+    describe: () => Promise.resolve({ status: { name: status } }),
     query: (_query: unknown, deliveryId: string, from: number) =>
       chain === null ? notFound() : Promise.resolve(textPage(chain.ledger.get(deliveryId) ?? null, from)),
   };
@@ -164,4 +170,32 @@ test("a repeated delivery to a closed chain answers what the delivery did, which
   assert.deepEqual(await repeated({ lastRun: new Map(), ledger }), committed, "an earlier Run took it");
   assert.deepEqual(await repeated({ lastRun: new Map(), ledger: new Map() }), { kind: "gone" }, "no Run took it");
   assert.deepEqual(await repeated(null), { kind: "gone" }, "its history is no longer retained");
+});
+
+const failedUpdate = (cause: Error) => new WorkflowUpdateFailedError("Workflow Update failed", cause);
+const unfinished = failedUpdate(ApplicationFailure.create({ message: "closed", type: "AcceptedUpdateCompletedWorkflow", nonRetryable: true }));
+const cancelled = failedUpdate(new CancelledFailure("Workflow cancelled"));
+/** What the delivery answers whose Update ended with `failure`, by a chain of `status` that remembers `ledger`. */
+const deliveredAfter = (failure: Error, ledger: ReadonlyMap<string, unknown>, status: string) => new MockActivityEnvironment(undefined,
+  { client: closedChain({ lastRun: new Map([[deliveryUpdateId("delivery"), failure]]), ledger }, status) })
+  .run(createPopulationActivities().deliverPopulation, requests.deliverPopulation);
+
+// A repeat is told the same failure for good, so an Activity that repeated it would hold the population's ingress for ever.
+for (const [how, failure, status] of [["terminated", unfinished, "TERMINATED"], ["cancelled", cancelled, "CANCELLED"]] as const) {
+  test(`a delivery whose receiver was ${how} before it answered is what the receiver holds, or gone`, async () => {
+    const committed = { kind: "committed", instanceId: "Relay_1", intents: [{ address: "signal-two" }] };
+    assert.deepEqual(await deliveredAfter(failure, new Map([["delivery", committed]]), status), committed);
+    assert.deepEqual(await deliveredAfter(failure, new Map(), status), { kind: "gone" });
+  });
+}
+
+// `gone` settles the command, so only evidence that the receiver closed may say it.
+test("a delivery whose handler fails in a receiver that runs on is no verdict", async () => {
+  const other = failedUpdate(ApplicationFailure.create({ message: "boom", type: "Other", nonRetryable: true }));
+  for (const failure of [other, cancelled]) await assert.rejects(deliveredAfter(failure, new Map(), "RUNNING"), failure);
+});
+
+test("a delivery whose closed receiver cannot be read is no verdict", async () => {
+  const unread = new Error("no Worker answers the Query");
+  await assert.rejects(deliveredAfter(unfinished, { get: () => { throw unread; } } as unknown as ReadonlyMap<string, unknown>, "TERMINATED"), unread);
 });

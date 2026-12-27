@@ -3,7 +3,7 @@
  * registration or emit to the ingress, and retries transport failures only. A chain or Workflow that no longer exists
  * is an answer (`gone`, `null`), never a retry, and a request the service refuses as invalid fails for good.
  */
-import { ApplicationFailure, Context } from "@temporalio/activity";
+import { ApplicationFailure, CancelledFailure, Context } from "@temporalio/activity";
 import {
   WithStartWorkflowOperation,
   WorkflowExecutionAlreadyStartedError,
@@ -11,6 +11,7 @@ import {
   WorkflowUpdateFailedError,
   isGrpcServiceError,
   type Client,
+  type WorkflowHandle,
 } from "@temporalio/client";
 
 import { RunKind, rejectionType, workflowType, type ProcessResult, type RunProcessArgs } from "./host-contract.js";
@@ -96,6 +97,18 @@ async function unlessGone<T>(read: () => Promise<T>): Promise<T | null> {
     }
     throw error;
   }
+}
+
+/**
+ * Whether `error` is what a Run leaves an Update it accepted and had not finished when it closed, which every repeat of the
+ * Update's ID is told as well (Server 1.31.2, `service/history/workflow/update/registry.go` 205-220,
+ * `errors_failures.go` 27-35): the server's own failure, or its handler's cancellation. A handler may be cancelled in a Run
+ * that goes on, so only a closed Run makes that one final. Any other failure of an Update is no evidence that its Run closed.
+ */
+async function closedUnfinished(handle: WorkflowHandle, error: unknown): Promise<boolean> {
+  if (!(error instanceof WorkflowUpdateFailedError)) return false;
+  if (error.cause instanceof ApplicationFailure) return error.cause.type === "AcceptedUpdateCompletedWorkflow";
+  return error.cause instanceof CancelledFailure && (await handle.describe()).status.name !== "RUNNING";
 }
 
 /**
@@ -313,12 +326,19 @@ export function createPopulationActivities(): PopulationActivities {
       const { client } = Context.current();
       const delivery = { deliveryId: request.deliveryId, delivery: request.delivery };
       const handle = client.workflow.getHandle(request.workflowId);
-      const outcome = await unlessGone(() => handle
-        .executeUpdate(populationDeliverUpdate, { args: [delivery], updateId: deliveryUpdateId(request.deliveryId) }));
+      const outcome = await unlessGone(async () => {
+        try {
+          return await handle.executeUpdate(populationDeliverUpdate, { args: [delivery], updateId: deliveryUpdateId(request.deliveryId) });
+        } catch (error) {
+          if (await closedUnfinished(handle, error)) return null;
+          throw error;
+        }
+      });
       if (outcome !== null) return outcome;
       // Temporal answers a repeated Update of a closed chain only from the Run that took it (Server 1.31.2,
       // `service/history/api/updateworkflow/api.go` 118-125; Verify 52050907871); a chain that continued as new since
-      // holds the outcome in the ledger it carried.
+      // holds the outcome in the ledger it carried, and one that closed between its commit and its answer in its last
+      // Run's. A Query that fails leaves that open, so it is repeated and never read as `gone`.
       const recorded = await unlessGone(async () =>
         await readPages((from) => handle.query(recordedAnswerQuery, request.deliveryId, from)) as ReachOutcome | null);
       return recorded ?? { kind: "gone" };

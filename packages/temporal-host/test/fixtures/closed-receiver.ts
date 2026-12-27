@@ -1,0 +1,17 @@
+/**
+ * Two Processes of one population whose instances a Message and the Signal it causes reach: `receiver` waits for the
+ * Message `N` at `First`, throws the Signal `S` and waits for the Message `Q` at `Second`; `listener` waits for `S` at
+ * `Heard`, then for the Message `Z` at `Last`.
+ */
+import { wireProgram } from "./boundary-sequence.ts";
+
+const flows = (...nodes: readonly string[]): string => nodes.slice(1).map((target, index) =>
+  `<bpmn:sequenceFlow id="F${String(index)}" sourceRef="${nodes[index]!}" targetRef="${target}"/>`).join("");
+const event = (element: "intermediateCatchEvent" | "intermediateThrowEvent", id: string, kind: "message" | "signal", name: string): string =>
+  `<bpmn:${element} id="${id}"><bpmn:${kind}EventDefinition id="${id}D" ${kind}Ref="${name}"/></bpmn:${element}>`;
+
+export const receiver = await wireProgram("message", ["N", "Q"], [event("intermediateCatchEvent", "First", "message", "N"),
+  event("intermediateThrowEvent", "Throw", "signal", "S"), event("intermediateCatchEvent", "Second", "message", "Q"),
+  flows("Start", "First", "Throw", "Second", "End")].join(""), "S", { key: "Receiver" });
+export const listener = await wireProgram("message", ["Z"], [event("intermediateCatchEvent", "Heard", "signal", "S"),
+  event("intermediateCatchEvent", "Last", "message", "Z"), flows("Start", "Heard", "Last", "End")].join(""), "S", { key: "Listener" });

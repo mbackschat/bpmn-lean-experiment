@@ -15,8 +15,10 @@ import { after, before, test } from "node:test";
 
 import { assembleProgram, kernelProfileOptions, readKernelProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
 import { admit, decodeProgram, runScenario as runKernelScenario, timerInstanceId } from "@bpmn-lean/kernel";
+import { Context } from "@temporalio/activity";
+import { ApplicationFailure, WorkflowUpdateFailedError } from "@temporalio/client";
 import { MockActivityEnvironment, type TestWorkflowEnvironment } from "@temporalio/testing";
-import type { Worker } from "@temporalio/worker";
+import { Worker } from "@temporalio/worker";
 
 import {
   PageKind,
@@ -33,10 +35,11 @@ import {
 } from "@bpmn-lean/temporal-host/client";
 import { ScheduleCreation, timerFiringWorkflowType, type CommandAnswer } from "@bpmn-lean/temporal-host/host";
 import { chainHistories, createCachedLocalEnvironment, replayClosedRuns, runScenario } from "@bpmn-lean/temporal-host/testing";
-import { EffectResultKind, createHostWorker, replayHistory, type HandlerRequest } from "@bpmn-lean/temporal-host/worker";
+import { EffectResultKind, createHostActivities, createHostWorker, loadWorkflowBundle, replayHistory, type HandlerRequest } from "@bpmn-lean/temporal-host/worker";
 
 import { boundarySequence } from "./fixtures/boundary-sequence.ts";
 import { completeTask, instanceId, scenarioProgram } from "./fixtures/capacity-journey.ts";
+import * as closing from "./fixtures/closed-receiver.ts";
 import { retryBeside } from "./fixtures/service-tasks.ts";
 import { firstDisagreement } from "./large-values.ts";
 
@@ -44,6 +47,7 @@ const { createPopulationActivities } = await import(new URL("../dist/population-
   typeof import("../src/population-activities.ts");
 const { deliveryUpdateId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
+const { populationDeliverUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
 
 const projectRoot = new URL("../../../", import.meta.url);
 const taskQueue = "bpmn-lean-temporal-host-test";
@@ -296,6 +300,61 @@ for (const [run, historyEventBudget] of [["the Run that closed", null], ["an ear
     finished.push(id);
   });
 }
+
+// A receiver answers a delivery once its addresses are registered, so a Worker whose registration never ends for it holds
+// it between its commit and its answer. Temporal then fails the accepted Update, for every repeat as well, and the
+// ingress goes on with what the closed chain holds (`closed-receiver.test.ts` decides the orders).
+test("closed receiver: a population whose receiver is terminated before it answers its delivery delivers its Signals and serves the next command", async () => {
+  const queue = `${taskQueue}-closed-receiver`;
+  let held: string | null = null;
+  const activities = createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 });
+  const holding = await Worker.create({
+    connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(),
+    activities: { ...activities, registerPopulation: (request: Parameters<typeof activities.registerPopulation>[0]) =>
+      request.registration.workflowId === held ? Context.current().cancelled : activities.registerPopulation(request) },
+  });
+  const polling = holding.run();
+  try {
+    const processes = new ProcessClient(environment.client, queue);
+    const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+    const name = `witness-${randomUUID()}`;
+    const population = new PopulationClient(environment.client, queue, name, config);
+    const chains = { receiver: workflowId("closed-receiver"), listener: workflowId("closed-receiver-listener") };
+    for (const [role, deploymentId] of [["receiver", 1], ["listener", 2]] as const) {
+      const program = closing[role];
+      const deployed = await population.registerDeployment({ deploymentRequestId: role, digest: role, program });
+      assert.equal("deploymentId" in deployed && deployed.deploymentId, deploymentId);
+      assert.equal((await processes.start({ workflowId: chains[role], program, config, population: { population: name, deploymentId },
+        start: { kind: "start", commandId: "start", instanceId: role, variables: [] } })).outcome, "committed");
+    }
+    const publish = async (commandId: string, message: string) => {
+      const answer = await population.command("publish", { commandId, address: { name: message }, criteria: [], variables: [], mode: "executionsOnly" });
+      if ("refused" in answer) throw new Error(answer.refused);
+      const { kind, target, cascade } = answer.resolution as { readonly kind: string; readonly target?: { readonly processInstanceId: string };
+        readonly cascade?: readonly { readonly kind: string }[] };
+      return [kind, target?.processInstanceId, cascade?.map((entry) => entry.kind)];
+    };
+    held = chains.receiver;
+    const first = publish("first", "N");
+    first.catch(() => undefined);
+    await until("the delivery's commit", () => processes.hostView(chains.receiver),
+      (snapshot) => snapshot.view?.openWaits.some((wait) => wait.id.elementId === "Second") ?? false);
+    const chain = environment.client.workflow.getHandle(chains.receiver);
+    const taken = ((await chain.fetchHistory()).events ?? []).flatMap((event) => event.workflowExecutionUpdateAcceptedEventAttributes ?? [])
+      .filter((accepted) => accepted.acceptedRequest?.input?.name === populationDeliverUpdate.name);
+    assert.equal(taken.length, 1, "the receiver accepted the delivery");
+    await chain.terminate("the receiver goes before it answers");
+    assert.deepEqual(await first, ["committed", "receiver", ["delivered"]]);
+    assert.deepEqual(await publish("second", "Z"), ["committed", "listener", undefined]);
+    // The rule the stand-in states for a closed Run's accepted Update (`temporal-stand-in.ts`, `endUpdates`).
+    await assert.rejects(chain.executeUpdate(populationDeliverUpdate, { args: [{} as never], updateId: taken[0]?.protocolInstanceId ?? "" }),
+      (error: unknown) => error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
+        error.cause.type === "AcceptedUpdateCompletedWorkflow");
+  } finally {
+    holding.shutdown();
+    await polling;
+  }
+});
 
 /** How often the current Run of `id` accepted the Update `updateId`. */
 const acceptedByLastRun = async (id: string, updateId: string): Promise<number> => (await environment.client.workflow.getHandle(id).fetchHistory()).events
