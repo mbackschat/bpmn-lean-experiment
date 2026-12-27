@@ -18,9 +18,9 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 
 import {
-  activity, base, boundary, callWork, catchEvent, definitionRef, duration, end, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, scope, serviceWork, signal,
+  activity, base, boundary, callWork, catchEvent, definitionRef, duration, end, eventSubProcess, flow, gateway, hears, literalValue, loop, mapping, model, scope, serviceWork, signal,
   signalThrow, start, terminateThrow,
-  text as literalText, throwing, userWork, variable, wired, withOptions, writer,
+  text as literalText, throwing, throws, userWork, variable, wired, withOptions, writer,
 } from "../../kernel/test/admission-refusal-support.ts";
 import {
   bodyBesideWriters, boundariesInLine, boundaryOfHeld, completedBesideRemoval, conditionalsInLine, contestedPaths, disjointConditions, heldBeforeConditional, hostsBesideWriter, loopItemRedeclared, openedBesideWriter,
@@ -34,6 +34,7 @@ import { Action, admissionOf, checkedCodes, classify, type Classified } from "./
 import { atBounds, checkModel, commandsFor, declaringAll, everyOrder, kindOf, outcomeUnder, programOf, RaceTier, unforeseenRecords, type Bounds, type ModelVerdict, type Stimulus, vocabularyOf } from "./schedule-oracle.ts";
 import { chainShapes, undoing } from "./schedule-oracle-chains.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
+import { mergeKinds, meets, mergeShapes, type MergeShape } from "./schedule-oracle-merges.ts";
 import { readinessShapes } from "./schedule-oracle-readiness.ts";
 import { recordShapes } from "./schedule-oracle-records.ts";
 import { cancelledHostWaits, resultShapes } from "./schedule-oracle-results.ts";
@@ -820,4 +821,57 @@ test(`schedule oracle: ${String(readinessCount)} shapes of seed ${String(readine
   // One entry short of what the own order scans, some orders commit; with just as many, some stop.
   assert.ok(near.filter(({ code, verdict }) => code === null && verdict.cheaper > 0).length >= 2);
   assert.ok(near.filter(({ code, verdict }) => code === null && verdict.dearer > 0).length >= 2);
+});
+
+/**
+ * The fast lane's shapes in which lines of work merge within one closure (PF61): a fixed seed, so a failure replays, which draws of
+ * each kind of merge admitted models that reach it with a choice of orders, and refused ones that reach it and race.
+ */
+const mergeSeed = 1;
+const mergeCount = 50;
+
+test(`schedule oracle: ${String(mergeCount)} shapes of seed ${String(mergeSeed)} whose lines of work merge in one closure hold no admitted race`, (t) => {
+  const all = holdNoAdmittedRace(t, mergeShapes(mergeSeed, mergeCount), mergeCount / 2, checkedCodes, { depth: 0, cap: 100, total: 400 });
+  for (const kind of mergeKinds) {
+    const met = ({ shape }: Judged<MergeShape>): boolean => shape.kind === kind && meets(shape);
+    assert.ok(counted(all, true, (one) => met(one) && one.verdict.chosen.size > 0) >= 2, `no admitted model reaches ${kind}`);
+    assert.ok(counted(all, false, (one) => met(one) && (one.verdict.tier === RaceTier.Data || one.verdict.tier === RaceTier.Journal)) >= 1, `no refused model races in ${kind}`);
+  }
+});
+
+const along = (...paths: readonly string[]): Json[] => paths.flatMap((path) => {
+  const ids = path.split(" ");
+  return ids.slice(1).map((id, index) => flow(`${ids[index]!}_${id}`, ids[index]!, id));
+});
+
+/** `X` begins two Tasks without a start Event, and the start listener of each raises. */
+const raisingListeners = (): Json => {
+  const audited = { listeners: [{ event: "start", implementation: { handler: { payload: { family: "delegateExpression", text: "${audit}", delegateRoot: "audit", fields: [] } } } }] };
+  return declared(model([start("S"), scope("X", "embedded"), activity("A", "none", audited, "X"), activity("B", "none", audited, "X"), end("E")], along("S X E")));
+};
+/** `U` leads to a throw that starts the non-interrupting handler `Z` of `X` and to one that lets `X` complete. */
+const handlerBesideCompletion = (): Json => declared(model([
+  start("S"), gateway("G", "parallel"), activity("U", userWork()), gateway("F", "parallel"), throwing("T1", throws("A")), throwing("T2", throws("B")), end("E1"), end("E2"), end("E3"),
+  scope("X", "embedded"), start("Xs", null, [], "X"), catchEvent("C", hears("B"), [], "X"), end("Xe", "none", "X"),
+  scope("Z", eventSubProcess(hears("A"), false), {}, { incoming: [], outgoing: [] }, "X"), start("Zs", hears("A"), [], "Z"), activity("W", userWork(), {}, "Z"), end("Ze", "none", "Z"),
+], along("S G U F T1 E1", "F T2 E2", "G X E3", "Xs C Xe", "Zs W Ze")));
+
+test("schedule oracle: PF64's two models, whose races no pair of conflicting units shows, are refused and commit different results", () => {
+  const trap = programOf(handlerBesideCompletion());
+  assert.equal(admissionOf(trap).code, "flow.concurrentInterference");
+  assert.equal(everyOrder(trap, [startBare, completed("U")], fixedBounds.cap).tier, RaceTier.Data);
+
+  // No profile that leaves the order open runs a listener.
+  const raising = programOf(raisingListeners());
+  assert.equal(admissionOf(raising).code, "listener.execution.profile");
+  const answers: Json[] = [];
+  const began = (): Stimulus => ({ ...startBare, answers });
+  for (const pick of [firstOption, lastOption]) {
+    const outcome = outcomeUnder(raising, [began()], pick);
+    if (outcome.ok || outcome.failure.tag !== HaltTag.Request) continue;
+    const request = outcome.failure.request.payload as unknown as Json;
+    answers.push({ kind: "listener", request, answer: { kind: "raised", code: request.holder, message: "m", operations: [] } });
+  }
+  assert.deepEqual(answers.map(({ request }) => (request as Json).holder).sort(), ["A", "B"]);
+  assert.equal(everyOrder(raising, [began()], fixedBounds.cap).tier, RaceTier.Data);
 });
