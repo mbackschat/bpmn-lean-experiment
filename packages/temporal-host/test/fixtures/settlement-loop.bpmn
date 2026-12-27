@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Probe model of the branch only: one correlated catch on an operation channel stays open while a second catch, on
+     another channel, rewrites the key's property as often as the probe delivers to it. The match ends the instance. -->
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Definitions_SettlementLoop" targetNamespace="https://bpmn-lean.org/probe/settlement-loop">
+  <bpmn:itemDefinition id="ItemDefinition_SettlementReference" />
+  <bpmn:message id="Message_SettlementConfirmed" name="Settlement confirmed" itemRef="ItemDefinition_SettlementReference" />
+  <bpmn:message id="Message_ReferenceChanged" name="Reference changed" itemRef="ItemDefinition_SettlementReference" />
+  <bpmn:interface id="Interface_ClearingHouse" name="Clearing house">
+    <bpmn:operation id="Operation_ConfirmSettlement" name="Confirm settlement">
+      <bpmn:inMessageRef>Message_SettlementConfirmed</bpmn:inMessageRef>
+    </bpmn:operation>
+    <bpmn:operation id="Operation_ChangeReference" name="Change reference">
+      <bpmn:inMessageRef>Message_ReferenceChanged</bpmn:inMessageRef>
+    </bpmn:operation>
+  </bpmn:interface>
+  <bpmn:correlationProperty id="CorrelationProperty_SettlementReference" name="Settlement reference">
+    <bpmn:correlationPropertyRetrievalExpression id="RetrievalExpression_SettlementReference" messageRef="Message_SettlementConfirmed">
+      <bpmn:messagePath id="MessagePath_SettlementReference" language="urn:bpmn-lean:correlation-scalar-path:v1">payload</bpmn:messagePath>
+    </bpmn:correlationPropertyRetrievalExpression>
+  </bpmn:correlationProperty>
+  <bpmn:process id="Process_SettlementLoop" isExecutable="true" definitionalCollaborationRef="Collaboration_SettlementLoop">
+    <bpmn:property id="Property_SettlementReference" />
+    <bpmn:startEvent id="StartEvent_PaymentInstructed">
+      <bpmn:outgoing>Flow_Instructed_Fork</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:sequenceFlow id="Flow_Instructed_Fork" sourceRef="StartEvent_PaymentInstructed" targetRef="Gateway_Fork" />
+    <bpmn:parallelGateway id="Gateway_Fork">
+      <bpmn:incoming>Flow_Instructed_Fork</bpmn:incoming>
+      <bpmn:outgoing>Flow_Fork_Correlated</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Fork_Merge</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:sequenceFlow id="Flow_Fork_Correlated" sourceRef="Gateway_Fork" targetRef="MessageCatch_CorrelatedSettlement" />
+    <bpmn:sequenceFlow id="Flow_Fork_Merge" sourceRef="Gateway_Fork" targetRef="Gateway_Merge" />
+    <bpmn:intermediateCatchEvent id="MessageCatch_CorrelatedSettlement">
+      <bpmn:incoming>Flow_Fork_Correlated</bpmn:incoming>
+      <bpmn:outgoing>Flow_Correlated_Settled</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MessageEventDefinition_CorrelatedSettlement" messageRef="Message_SettlementConfirmed">
+        <bpmn:operationRef>Operation_ConfirmSettlement</bpmn:operationRef>
+      </bpmn:messageEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:sequenceFlow id="Flow_Correlated_Settled" sourceRef="MessageCatch_CorrelatedSettlement" targetRef="EndEvent_Settled" />
+    <bpmn:endEvent id="EndEvent_Settled">
+      <bpmn:incoming>Flow_Correlated_Settled</bpmn:incoming>
+      <bpmn:terminateEventDefinition id="TerminateEventDefinition_Settled" />
+    </bpmn:endEvent>
+    <bpmn:exclusiveGateway id="Gateway_Merge">
+      <bpmn:incoming>Flow_Fork_Merge</bpmn:incoming>
+      <bpmn:incoming>Flow_Changed_Merge</bpmn:incoming>
+      <bpmn:outgoing>Flow_Merge_Change</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:sequenceFlow id="Flow_Merge_Change" sourceRef="Gateway_Merge" targetRef="MessageCatch_ReferenceChanged" />
+    <bpmn:intermediateCatchEvent id="MessageCatch_ReferenceChanged">
+      <bpmn:incoming>Flow_Merge_Change</bpmn:incoming>
+      <bpmn:outgoing>Flow_Changed_Merge</bpmn:outgoing>
+      <bpmn:dataOutput id="DataOutput_ChangedReference" name="Changed reference" itemSubjectRef="ItemDefinition_SettlementReference" />
+      <bpmn:dataOutputAssociation id="DataOutputAssociation_ChangedReference">
+        <bpmn:sourceRef>DataOutput_ChangedReference</bpmn:sourceRef>
+        <bpmn:targetRef>Property_SettlementReference</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+      <bpmn:outputSet id="OutputSet_ChangedReference">
+        <bpmn:dataOutputRefs>DataOutput_ChangedReference</bpmn:dataOutputRefs>
+      </bpmn:outputSet>
+      <bpmn:messageEventDefinition id="MessageEventDefinition_ReferenceChanged" messageRef="Message_ReferenceChanged">
+        <bpmn:operationRef>Operation_ChangeReference</bpmn:operationRef>
+      </bpmn:messageEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:sequenceFlow id="Flow_Changed_Merge" sourceRef="MessageCatch_ReferenceChanged" targetRef="Gateway_Merge" />
+    <bpmn:correlationSubscription id="CorrelationSubscription_SettlementReference" correlationKeyRef="CorrelationKey_SettlementReference">
+      <bpmn:correlationPropertyBinding id="CorrelationPropertyBinding_SettlementReference" correlationPropertyRef="CorrelationProperty_SettlementReference">
+        <bpmn:dataPath id="DataPath_SettlementReference" language="urn:bpmn-lean:correlation-scalar-path:v1">property:Property_SettlementReference</bpmn:dataPath>
+      </bpmn:correlationPropertyBinding>
+    </bpmn:correlationSubscription>
+  </bpmn:process>
+  <bpmn:collaboration id="Collaboration_SettlementLoop">
+    <bpmn:participant id="Participant_ExternalClearingHouse" name="External clearing house" />
+    <bpmn:participant id="Participant_SettlementProcess" name="Settlement process" processRef="Process_SettlementLoop" />
+    <bpmn:messageFlow id="MessageFlow_CorrelatedSettlement" sourceRef="Participant_ExternalClearingHouse" targetRef="MessageCatch_CorrelatedSettlement" messageRef="Message_SettlementConfirmed" />
+    <bpmn:conversation id="Conversation_Settlement">
+      <bpmn:participantRef>Participant_ExternalClearingHouse</bpmn:participantRef>
+      <bpmn:participantRef>Participant_SettlementProcess</bpmn:participantRef>
+      <bpmn:messageFlowRef>MessageFlow_CorrelatedSettlement</bpmn:messageFlowRef>
+      <bpmn:correlationKey id="CorrelationKey_SettlementReference" name="Settlement reference">
+        <bpmn:correlationPropertyRef>CorrelationProperty_SettlementReference</bpmn:correlationPropertyRef>
+      </bpmn:correlationKey>
+    </bpmn:conversation>
+  </bpmn:collaboration>
+</bpmn:definitions>
