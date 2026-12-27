@@ -1,0 +1,79 @@
+{
+  "kind": "scenario",
+  "id": "effect-later-runs-end-listener-interrupted-beside",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "effect-later-runs-end-listener-beside",
+    "relativePath": "scenarios/open-rows/effect-later-runs/end-listener-beside.bpmn",
+    "sha256": "24772726ad283a61bf6e1f2684155cd8736ecc4e15797b53b3006ae7d0cd58d3",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "charge-fails",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "ServiceTask_Charge",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "deliver",
+      "commandId": "stop-order",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "StartEvent_Stop",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Stop"
+        }
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-stopped",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_Stopped",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionCreateScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncContinuationJobHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/DefaultJobRetryCmd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationActivityInstanceEnd.java"
+    ]
+  }
+}
