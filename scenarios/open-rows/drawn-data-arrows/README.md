@@ -18,6 +18,9 @@ In the other models a User Task `Review` without a loop is followed by the User 
 | [plain-output-arrow](plain-output-arrow.bpmn) | the drawn output arrow to a Data Object Reference |
 | [plain-output-arrow-store](plain-output-arrow-store.bpmn) | the drawn output arrow to a Data Store Reference |
 | [declared-output](declared-output.bpmn) | the control: an `ioSpecification` with the Data Output `request` and an output arrow from it to the Data Object Reference |
+| [sequential-property-unnamed](sequential-property-unnamed.bpmn) | sequential loop; a bare `property` without a name |
+| [two-input-arrows](two-input-arrows.bpmn) | two drawn input arrows, from the references `request` and `policy`, into the one placeholder `property` |
+| [async-after-property](async-after-property.bpmn) | `camunda:asyncAfter`, the bare placeholder `property` and no outgoing flow; no `Conclude` follows |
 | [property-mapped](property-mapped.bpmn) | a `property` named `copy` with `camunda:src="original"` and `camunda:dst="returned"` |
 
 | Schedule | Question |
@@ -36,5 +39,15 @@ In the other models a User Task `Review` without a loop is followed by the User 
 | [property-mapped](property-mapped.scenario.json) | `original` is set at the start: does the process hold `returned` while `Review` is open or after it completes? |
 
 `BpmnParse` reads a `property` of a User Task only (`parseUserTask`), with the extension attributes `type`, `src`, `srcExpr`, `dst`, `dstExpr`, `link` and `linkExpr`, and `ExecutionEntity#initialize` applies the declarations when the task's scope starts.
+
+The second group of questions was asked on 2026-12-27; a schedule without a `cibseven-evidence.json` beside it is not answered yet.
+
+| Schedule | Question |
+|---|---|
+| [two-input-arrows](two-input-arrows.scenario.json) | Neither source is set: does the model deploy, does `Review` open and complete, and does any variable appear? The control is plain-input-arrow-absent, with one arrow. |
+| [sequential-property-unnamed](sequential-property-unnamed.scenario.json) | Does the loop go on after the first completion as it does with the named `property` of sequential-property, the control? |
+| [parallel-property-submits-input](parallel-property-submits-input.scenario.json) | On [parallel-property](parallel-property.bpmn), `halt` starts false for the process and for each instance's input, and the first completion submits `halt` as true: does the loop end, and does the process's `halt` change? |
+| [parallel-submits-input](parallel-submits-input.scenario.json) | The control without a `property`: the same schedule on [parallel-own-input](../activity-local-scope/parallel-own-input.bpmn). |
+| [async-after-property](async-after-property.scenario.json) | Does `Review` leave a job when it completes, and does the job's run end the instance? The kernel refuses the model (`job.asynchronous.noOutflowScope`), since CIB keeps the scope until that run; the control without a `property` is [finish-job-root](../continuation-job-failure/finish-job-root.scenario.json). |
 
 The schedules carry no expected variable or Process state; the retained CIB evidence is the answer.

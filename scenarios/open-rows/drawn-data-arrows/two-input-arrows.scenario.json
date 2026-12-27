@@ -1,0 +1,60 @@
+{
+  "kind": "scenario",
+  "id": "drawn-data-arrows-two-input-arrows",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "drawn-data-arrows-two-input-arrows",
+    "relativePath": "scenarios/open-rows/drawn-data-arrows/two-input-arrows.bpmn",
+    "sha256": "133ac13d9dbbdea5635a063f510a9b2ccb5ca8bcd7c8df9d24ea62cd907aa68e",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "subject",
+          "value": {
+            "kind": "string",
+            "value": "order"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "first",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Review",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": [
+          {
+            "name": "decision",
+            "value": {
+              "kind": "string",
+              "value": "approved"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.4.1",
+      "BPMN 2.0.2 §10.4.2"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/ExecutionEntity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/variable/VariableDeclaration.java"
+    ]
+  }
+}
