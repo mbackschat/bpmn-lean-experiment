@@ -184,9 +184,9 @@ function shardStart(client: Client, population: string, key: string, taskQueue: 
 
 /**
  * The answers `read` gives for the chains `lookup` finds from `at` on, shard by shard and in a shard by Workflow ID, while
- * `fill` takes them, and the cursor past the last chain before the one the page has no room for, `null` when every chain
- * joined. A chain answering `null` reaches nothing and stays out of the page, as the driver reads only the chains a scan
- * reaches; a shard that never started holds no chain.
+ * `fill` takes them and may ask on, and the cursor past the last chain before the one the page has no room for or does not
+ * ask, `null` when every chain was read. A chain answering `null` reaches nothing and stays out of the page, as the driver
+ * reads only the chains a scan reaches; a shard that never started holds no chain.
  */
 async function chainPage<E>(client: Client, population: string, lookup: RegistryLookup, at: ScanCursor, fill: PageFill,
   read: (workflowId: string) => Promise<E | null>): Promise<readonly [readonly E[], ScanCursor | null]> {
@@ -196,17 +196,19 @@ async function chainPage<E>(client: Client, population: string, lookup: Registry
     const handle = shardHandle(client, population, shard);
     let after = shard === at.shard ? at.after : null;
     for (let more = true; more;) {
+      if (fill.spent) return [entries, { shard, after, deployment: 0 }];
       const page = await unlessGone(() => handle.query(registryLookupQuery, keyed, after));
       if (page === null) break;
-      const answers = await Promise.all(page.chains.map(read));
+      const asked = fill.ask(page.chains);
+      const answers = await Promise.all(asked.map(read));
       for (const [index, answer] of answers.entries()) {
         if (answer !== null) {
           if (!fill.take(answer)) return [entries, { shard, after, deployment: 0 }];
           entries.push(answer);
         }
-        after = page.chains[index]!;
+        after = asked[index]!;
       }
-      more = page.more;
+      more = page.more || asked.length < page.chains.length;
     }
   }
   return [entries, null];
@@ -217,16 +219,20 @@ async function deploymentPage<E>(deployments: readonly number[], from: number, f
   read: (deploymentId: number) => Promise<E | null>): Promise<readonly [readonly E[], AskedDeployments, ScanCursor | null]> {
   const entries: E[] = [];
   let lost: AskedDeployments = {};
-  for (let start = from; start < deployments.length; start += registryCapacity.pageEntries) {
-    const answers = await Promise.all(deployments.slice(start, start + registryCapacity.pageEntries).map(read));
+  const at = (deployment: number): ScanCursor => ({ shard: registryCapacity.shards, after: null, deployment });
+  for (let start = from; start < deployments.length;) {
+    if (fill.spent) return [entries, lost, at(start)];
+    const asked = fill.ask(deployments.slice(start, start + registryCapacity.pageEntries));
+    const answers = await Promise.all(asked.map(read));
     for (const [index, answer] of answers.entries()) {
       if (answer === null) {
-        lost = withLost(lost, deployments[start + index]!);
+        lost = withLost(lost, asked[index]!);
         continue;
       }
-      if (!fill.take(answer)) return [entries, lost, { shard: registryCapacity.shards, after: null, deployment: start + index }];
+      if (!fill.take(answer)) return [entries, lost, at(start + index)];
       entries.push(answer);
     }
+    start += asked.length;
   }
   return [entries, lost, null];
 }

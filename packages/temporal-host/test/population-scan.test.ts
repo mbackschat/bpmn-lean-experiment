@@ -20,7 +20,7 @@ const registry = await import(new URL("../dist/population-registry.js", import.m
 const address = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
 const scan = await import(new URL("../dist/population-scan.js", import.meta.url).href) as typeof import("../src/population-scan.ts");
-const { canonicalBytes } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
+const { canonicalBytes, chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
 const history = await import(new URL("../dist/population-history.js", import.meta.url).href) as
   typeof import("../src/population-history.ts");
 const { compareStrings } = await import("@bpmn-lean/kernel");
@@ -41,8 +41,10 @@ const receiver = (index: number) => ({ processInstanceId: identity(index), eleme
 /**
  * A client over registry shards holding every chain, each chain answering one Signal receiver, and `deployments`
  * deployment Workflows that start nothing on the Signal, but those `starting` names, which start one instance each.
+ * The chains `silent` names reach no receiver, and `asked` lists the chains and deployments a scan's question reached.
  */
-function populationClient(chains: number, deployments: number, starting: ReadonlySet<number> = new Set()): Client {
+function populationClient(chains: number, deployments: number, starting: ReadonlySet<number> = new Set(),
+  { silent = () => false, asked = [] }: { readonly silent?: (index: number) => boolean; readonly asked?: string[] } = {}): Client {
   const shards = Array.from({ length: registry.registryCapacity.shards }, () => registry.emptyShard);
   for (let index = 0; index < chains; index += 1) {
     const workflowId = chainId(index);
@@ -68,10 +70,12 @@ function populationClient(chains: number, deployments: number, starting: Readonl
     }
     const index = chainIndex.get(workflowId);
     if (index !== undefined && name === "signalReceivers") {
-      return { instanceId: identity(index), receivers: scan.packReceivers([receiver(index)]), refusesVariables: false };
+      asked.push(workflowId);
+      return { instanceId: identity(index), receivers: scan.packReceivers(silent(index) ? [] : [receiver(index)]), refusesVariables: false };
     }
     const deploymentId = byDeployment.get(workflowId) ?? 0;
     if (byDeployment.has(workflowId) && name === "startReceivers") {
+      asked.push(workflowId);
       return { receivers: starting.has(deploymentId) ? [{ deploymentId, startEvent: "S" }] : [], refusesVariables: false };
     }
     if (byDeployment.has(workflowId) && name === "summary") return { deploymentId };
@@ -102,6 +106,55 @@ test("a Signal scan of every registered chain at the widest identities answers p
   assert.equal(joined.chains.map((entry) => entry.workflowId).sort().join("\n"),
     Array.from({ length: chains }, (_, index) => chainId(index)).sort().join("\n"), "every chain once");
   assert.equal(joined.starts.map((start) => start.deploymentId).join(","), action.deployments.join(","), "every deployment once, in the order named");
+});
+
+// Entries alone would bound no page's time: a chain that reaches nothing adds none, and small answers fill no page.
+for (const kind of ["scanSignal", "scanSnapshot"] as const) {
+  test(`${kind}: a page ends once it asked its count of Workflows, whatever they answer, and the pages join to every receiver once`, async () => {
+    const [chains, deployments] = [600, 300];
+    const asked: string[] = [];
+    // Of the chains only the one of greatest identity answers, so a page of others holds no entry at all.
+    const last = Array.from({ length: chains }, (_, index) => index).sort((left, right) => compareStrings(identity(left), identity(right))).at(-1)!;
+    const client = populationClient(chains, deployments, new Set([deployments]), { silent: (index) => index !== last, asked });
+    const action = { lookup: { kind: "signal", address: signal }, deployments: Array.from({ length: deployments }, (_, index) => index + 1),
+      address: signal, variables: [], emitter: null } as const;
+    const activities = createPopulationActivities();
+    const counts: number[] = [];
+    const entries: number[] = [];
+    const joined = await scan.scanPages<unknown>(async (from) => {
+      const before = asked.length;
+      const environment = new MockActivityEnvironment(undefined, { client });
+      const page = await (kind === "scanSignal"
+        ? environment.run(activities.scanPopulation, { population, action: { ...action, kind }, from: from as import("../src/population-scan.ts").ScanCursor | null })
+        : environment.run(activities.scanSnapshot, { population, action: { ...action, kind, reach: 9 }, from: from as import("../src/population-snapshot.ts").SnapshotCursor | null, want: 10 }));
+      counts.push(asked.length - before);
+      entries.push(scan.scanReceivers(scan.unpackScanAnswer(page.answer)));
+      assert.ok(counts.length <= 100, "the pages end");
+      return page;
+    }, null, () => true);
+    assert.deepEqual([Math.max(...counts), counts.length], [scan.scanPageWorkflows, Math.ceil((chains + deployments) / scan.scanPageWorkflows)], counts.join(" "));
+    assert.ok(entries.includes(0), `a page of chains that reach nothing holds no entry: ${entries.join(" ")}`);
+    assert.equal(new Set(asked).size, chains + deployments, "every chain and deployment is asked");
+    assert.equal(asked.length, chains + deployments, "and once");
+    assert.ok(joined?.answer.kind === "signalScan");
+    if (joined?.answer.kind !== "signalScan") return;
+    assert.deepEqual(joined.answer.chains.map((chain) => chain.workflowId), [chainId(last)]);
+    assert.deepEqual(joined.answer.starts.filter((start) => start.receivers.length > 0).map((start) => start.deploymentId), [deployments]);
+  });
+}
+
+// CIB-LIM-0158: a page that ends by its count is recorded with its request and cursor like a full one. Where every page
+// does, a chain's entry averages below a page's bytes over its count, so the widest such scan is this one.
+test("a scan of every registration and deployment whose pages end by their count fits a fresh Run's history", () => {
+  const cursor = { shard: registry.registryCapacity.shards, after: "\u0001".repeat(1_000), deployment: populationCapacity.deployments };
+  const request = canonicalBytes({ population: "p".repeat(255), from: cursor,
+    action: { kind: "scanMessage", lookup: "k".repeat(1_024), publication: "x".repeat(chainCapacity.stimulusBytes) } });
+  const named = canonicalBytes(Array.from({ length: populationCapacity.deployments }, (_, index) => index + 1));
+  const pages = Math.ceil((populationCapacity.registrations + populationCapacity.deployments) / scan.scanPageWorkflows);
+  const entries = populationCapacity.registrations * (scan.scanPageBytes / scan.scanPageWorkflows);
+  const recorded = chainCapacity.continuationBytes + entries + pages * (request + named + scan.scanPageEnvelopeBytes);
+  assert.ok(history.historyRoom(history.historyBudget.bytes, { bytes: recorded, events: pages * history.historyBudget.pageEvents },
+    history.scanPageCost(request) + named, history.historyBudget.pageEvents), `${String(recorded)} B in ${String(pages)} pages`);
 });
 
 // Finding 8 of the cold audit: every page a scan reads is an Activity result in the ingress's Event History, which
@@ -321,9 +374,10 @@ test("a chain's widest Message answer, every channel identifier at its bound, tr
   const signalEntry = entry({ workflowId: chainId(0), instanceId: wideIdentity, receivers: scan.packReceivers([ref(0)]), refusesVariables: false });
   const messageEntry = entry({ workflowId: chainId(0), scan: { kind: "receivers", receivers: scan.packReceivers([[ref(0), channel(0)]]) } });
   assert.ok(messageEntry < signalEntry, `a Message receiver's entry ${String(messageEntry)} B, a Signal receiver's ${String(signalEntry)} B`);
-  // Each page's cursor is recorded twice, in its answer's envelope and in the next page's request.
-  const pages = history.scanHeadroomEvents / history.historyBudget.pageEvents;
-  assert.ok(populationCapacity.receivers * signalEntry + scan.scanPageBytes + 2 * pages * scan.scanPageEnvelopeBytes <= history.historyBudget.scanHeadroomBytes,
+  // Each page's cursor is recorded twice, in its answer's envelope and in the next page's request, its Workflow ID a digest.
+  const cursor = 256 + canonicalBytes({ kind: "chains", instanceId: wideIdentity, shard: registry.registryCapacity.shards, workflowId: chainId(0) });
+  const pages = history.scanHeadroomEvents() / history.historyBudget.pageEvents;
+  assert.ok(populationCapacity.receivers * signalEntry + scan.scanPageBytes + 2 * pages * cursor <= history.historyBudget.scanHeadroomBytes,
     "a capped scan's widest answer, the page passing the cap and their cursors stay within the headroom");
 });
 
