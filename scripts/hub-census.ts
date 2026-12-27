@@ -138,7 +138,8 @@ import {
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 
 /** Types the validated analysis labels `unowned`. */
-const unownedTypes = new Set(["Kernel.Value", "Kernel.MappingSource", "Kernel.VariableCopy"]);
+const unownedTypes = new Set(["Kernel.Value", "Kernel.TextView", "Kernel.NumberView", "Kernel.MomentView", "Kernel.MappingSource",
+  "Kernel.VariableCopy"]);
 /** The guarded types the kernel architecture's spec table lists. */
 const specTableTypes = new Set([
   "Kernel.Element", "Kernel.Input", "Kernel.OpenKind", "Kernel.Trigger", "Kernel.Work", "Kernel.GatewayKind", "Kernel.ScopeKind", "Kernel.Throw",
