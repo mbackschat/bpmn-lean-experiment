@@ -136,12 +136,13 @@ export type StartDispatch =
   | Readonly<{ kind: StartDispatchKind.Rejected | StartDispatchKind.IntegrityFailure; failure: EngineFailure }>;
 
 /**
- * Starts the prepared chain under `deployment`, the one its definition version registered, so the population's commands
- * reach its waits; a program other than the registered one is refused and nothing is sent. The start is the first request made of the host: a caller that sends a stored start once only cannot
- * tell a reading that failed here from a lost start, so it reads the deployment beforehand. A Workflow ID already taken
- * by a chain with the same intent is this start, retried, answering that start's own verdict; with another intent it is
- * a different start holding the address. A start the kernel did not commit is rejected with the kernel's code. A retry
- * racing a start that has no verdict yet throws, as a lost response does, for a later description to settle.
+ * Starts the prepared chain under `deployment`, the one its definition version registered, so the population's
+ * commands reach its waits; a program other than the registered one is refused and nothing is sent. The start is the
+ * first request made of the host: a caller that sends a stored start once only cannot tell a reading that failed here
+ * from a lost start, so it reads the deployment beforehand. A Workflow ID already taken by a chain with the same
+ * intent is this start, retried, answering that start's own verdict; with another intent it is a different start
+ * holding the address. A start the kernel did not commit is rejected with the kernel's code. A retry racing a start
+ * that has no verdict yet throws, as a lost response does, for a later description to settle.
  */
 export async function dispatchStart(host: EngineHost, prepared: PreparedStart, deployment: EngineDeploymentScope):
   Promise<StartDispatch> {
