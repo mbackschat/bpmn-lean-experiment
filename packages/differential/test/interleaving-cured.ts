@@ -47,7 +47,7 @@ export const cured: readonly { readonly what: string; readonly failing: () => Pr
     failing: async () => ({
       workload: ownWorkload("forgotten", await moving("message", true), [start("moving", "One"), publish("again"), start("moving", "Two"),
         ...Array.from({ length: 12 }, (_, index) => publish(`other ${String(index)}`, `nobody ${String(index)}`)), publish("again")], 0, 0, { continuationBytes: 215_000 }),
-      plan: { ...nothing, suggested: ["task Ingress #62"] },
+      plan: { ...nothing, suggested: ["task Ingress #50"] },
     }),
   },
 ];

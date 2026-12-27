@@ -374,14 +374,18 @@ function byRank(rankOf: (actor: string) => number, unranked: (actor: string) => 
   };
 }
 
-/** The scheduler that decides as `plan` says. */
-export function following(plan: Plan): Scheduler {
+/** The scheduler that decides as `plan` says, and the decisions about a move the run has not come to. */
+export function following(plan: Plan): { readonly scheduler: Scheduler; readonly unmet: () => readonly string[] } {
   const ranks = new Map(plan.ranks);
-  const held = new Set(plan.held);
+  const [held, lost, suggested] = [new Set(plan.held), new Set(plan.lost), new Set(plan.suggested)];
   return {
-    pick: byRank((actor) => ranks.get(actor) ?? 1, (actor) => !ranks.has(actor), ({ label }) => held.delete(label)),
-    loses: ({ label }) => plan.lost.includes(label),
-    suggests: ({ label }) => plan.suggested.includes(label),
+    scheduler: {
+      pick: byRank((actor) => ranks.get(actor) ?? 1, (actor) => !ranks.has(actor), ({ label }) => held.delete(label)),
+      // A label names one move, which is asked about once.
+      loses: ({ label }) => lost.delete(label),
+      suggests: ({ label }) => suggested.delete(label),
+    },
+    unmet: () => [...held, ...lost, ...suggested],
   };
 }
 

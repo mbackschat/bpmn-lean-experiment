@@ -11,10 +11,11 @@ export interface Failing {
 const shrinkRuns = 300;
 const shrinkKernelRuns = 20_000;
 
-/** Runs `failing` as its plan says and judges it. */
-export async function replay({ workload, plan }: Failing): Promise<Judged & { readonly history: readonly string[] }> {
-  const outcome = await run(workload, following(plan));
-  return { ...judge(workload, outcome), history: outcome.history };
+/** Runs `failing` as its plan says and judges it; `unmet` are the decisions of the plan whose move never came. */
+export async function replay({ workload, plan }: Failing): Promise<Judged & { readonly history: readonly string[]; readonly unmet: readonly string[] }> {
+  const { scheduler, unmet } = following(plan);
+  const outcome = await run(workload, scheduler);
+  return { ...judge(workload, outcome), history: outcome.history, unmet: unmet() };
 }
 
 /** `workload` without its step `index`, `null` for a deployment, which others name by its ordinal. */

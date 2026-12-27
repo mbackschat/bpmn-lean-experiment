@@ -29,7 +29,8 @@ for (const { id, what, shows } of known) {
 
 for (const { what, failing } of cured) {
   test(`an order that once failed: ${what}`, async () => {
-    const { verdict, why } = await replay(await failing());
+    const { verdict, why, unmet } = await replay(await failing());
+    assert.deepEqual(unmet, [], "the order still happens: every move its plan decides about came");
     assert.equal(verdict, Verdict.Serial, why);
   });
 }
