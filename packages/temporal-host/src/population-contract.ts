@@ -372,8 +372,11 @@ export interface PopulationActivities {
 /** The answer a chain's population start leaves for a repeated start of the same instance identity. */
 export type PopulationStartOutcome = ReachOutcome;
 
-/** A population start's answer: its outcome, or `identityInUse` when a chain no population start made holds the identity. */
-export type PopulationStartAnswer = ReachOutcome | { readonly kind: "identityInUse" };
+/**
+ * A population start's answer: its outcome, `identityInUse` when a chain no population start made holds the identity, or
+ * `deploymentLost` when nobody can read its deployment any more and no earlier attempt started it.
+ */
+export type PopulationStartAnswer = ReachOutcome | { readonly kind: "identityInUse" | "deploymentLost" };
 
 /** The Signals one committed non-population input threw, with whether the ingress accepted their emit (`EmitVerdict`). */
 export interface UnsettledEmit {

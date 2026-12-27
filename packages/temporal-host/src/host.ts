@@ -33,6 +33,7 @@ export {
 export {
   configurationConflictCode, deploymentRequestConflictCode, handOffsWaitingCode, populationCapacity, queueFullCode,
 } from "./population.js";
+export { deploymentLostCode } from "./population-lost.js";
 export { keyShardCapacity, type DeploymentRequestRecord } from "./population-keys.js";
 export { registryCapacity } from "./population-registry.js";
 export { historyBudget } from "./population-history.js";

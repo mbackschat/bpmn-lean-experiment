@@ -13,6 +13,7 @@
  */
 import { compareStrings } from "@bpmn-lean/kernel";
 
+import { withLost, type AskedDeployments } from "./population-lost.js";
 import type { IdentityAfter, IdentityEntry } from "./population-registry.js";
 import { PageFill, type PackedChainSignals, type PackedScanAnswer } from "./population-scan.js";
 
@@ -34,7 +35,8 @@ export interface SnapshotReaders {
   readonly lookup: (shard: number, after: IdentityAfter | null, limit: number) => Promise<Readonly<{ chains: readonly IdentityEntry[]; more: boolean }>>;
   /** `null` for a chain that is gone or reaches no receiver. */
   readonly chain: (workflowId: string) => Promise<PackedChainSignals | null>;
-  readonly deployment: (deploymentId: number) => Promise<SnapshotStarts[number]>;
+  /** `null` for a lost deployment, which the page counts and passes over. */
+  readonly deployment: (deploymentId: number) => Promise<SnapshotStarts[number] | null>;
 }
 
 /** The chains a shard's lookup answers at a time, and the chains whose answers one step reads together. */
@@ -98,7 +100,8 @@ export async function snapshotPage(read: SnapshotReaders, deployments: readonly 
   const chains: PackedChainSignals[] = [];
   const starts: SnapshotStarts[number][] = [];
   let receivers = 0;
-  const page = (next: SnapshotCursor | null): SnapshotPage => ({ answer: { kind: "signalScan", chains, starts }, next });
+  let lost: AskedDeployments = {};
+  const page = (next: SnapshotCursor | null): SnapshotPage => ({ answer: { kind: "signalScan", chains, starts, ...lost }, next });
   if (from === null || from.kind === "chains") {
     const heads: Head[] = await Promise.all(Array.from({ length: read.shards }, async (_, shard) => {
       const found = await read.lookup(shard, shardAfter(from, shard), snapshotLookahead);
@@ -124,6 +127,10 @@ export async function snapshotPage(read: SnapshotReaders, deployments: readonly 
   const ordered = [...deployments].sort((left, right) => left - right);
   for (let index = from?.kind === "starts" ? from.index : 0; index < ordered.length; index += 1) {
     const answered = await read.deployment(ordered[index]!);
+    if (answered === null) {
+      lost = withLost(lost, ordered[index]!);
+      continue;
+    }
     if (answered.receivers.length === 0) continue;
     if (!fill.take(answered)) return page({ kind: "starts", index });
     starts.push(answered);

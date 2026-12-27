@@ -16,7 +16,7 @@ import { after, before, test } from "node:test";
 import { assembleProgram, kernelProfileOptions, readKernelProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
 import { admit, decodeProgram, runScenario as runKernelScenario, startedInstanceId, timerInstanceId } from "@bpmn-lean/kernel";
 import { Context } from "@temporalio/activity";
-import { ApplicationFailure, QueryNotRegisteredError, ServiceError, WorkflowUpdateFailedError, isGrpcServiceError, type WorkflowHandle } from "@temporalio/client";
+import { ApplicationFailure, QueryNotRegisteredError, ServiceError, WorkflowNotFoundError, WorkflowUpdateFailedError, isGrpcServiceError, type WorkflowHandle } from "@temporalio/client";
 import { MockActivityEnvironment, type TestWorkflowEnvironment } from "@temporalio/testing";
 import { Worker } from "@temporalio/worker";
 
@@ -45,7 +45,7 @@ import { firstDisagreement } from "./large-values.ts";
 
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
   typeof import("../src/population-activities.ts");
-const { deliveryUpdateId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
+const { deliveryUpdateId, deploymentWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
 const { populationDeliverUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
 
@@ -54,6 +54,9 @@ const taskQueue = "bpmn-lean-temporal-host-test";
 const deadlineMs = 20_000;
 /** gRPC's FAILED_PRECONDITION. */
 const failedPrecondition = 9;
+/** Whether the server refused a Query, saying `details`, by which the host knows a closed Run that never answers one (`deployment-read.ts`). */
+const refusedQuery = (error: unknown, details: string): boolean =>
+  error instanceof ServiceError && isGrpcServiceError(error.cause) && error.cause.code === failedPrecondition && error.cause.details === details;
 /** `temporal.api.enums.v1.WorkflowTaskFailedCause`, what a Worker reports whose code does not replay a history. */
 const nonDeterministicError = 24;
 
@@ -419,7 +422,7 @@ async function closeUntasked(chain: WorkflowHandle): Promise<void> {
   });
   await chain.terminate("before a Worker takes its first task");
   await assert.rejects(new ProcessClient(environment.client, "nobody").hostView(chain.workflowId),
-    (error: unknown) => error instanceof ServiceError && isGrpcServiceError(error.cause) && error.cause.code === failedPrecondition);
+    (error: unknown) => refusedQuery(error, "Workflow execution closed before WorkflowTaskStarted event"));
 }
 
 test("closed scan: a publication is answered beside a registered instance whose Run closed before its first Workflow Task", async () => {
@@ -486,6 +489,42 @@ test("closed scan: an input sent again is told the first answer once its chain r
   assert.equal((await processes.command(id, completeTask("complete-2", "T2", 1), "other")).code, "workflow-closed");
 });
 
+/** Deletes a Workflow, as the server does by itself once its retention ends. */
+async function deleteWorkflow(workflow: WorkflowHandle): Promise<void> {
+  await environment.client.workflowService.deleteWorkflowExecution({
+    namespace: environment.client.options.namespace, workflowExecution: { workflowId: workflow.workflowId } });
+  await until("the Workflow's removal", () => workflow.describe().then(() => false, (error: unknown) => {
+    if (error instanceof WorkflowNotFoundError) return true;
+    throw error;
+  }), (gone) => gone);
+}
+
+for (const [how, lose] of [["was deleted", deleteWorkflow], ["closed before the first Workflow Task of its Run", closeUntasked]] as const) {
+  test(`lost deployment: a Message is refused while the deployment's Workflow ${how}, and a new version starts by it again`, async () => {
+    const queue = `${taskQueue}-lost-${randomUUID()}`;
+    const name = `witness-${randomUUID()}`;
+    const population = new PopulationClient(environment.client, queue, name, { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null });
+    const program = await startedBy("message", "N");
+    const deploy = async (request: string) => {
+      const deployed = await population.registerDeployment({ deploymentRequestId: request, digest: "started", program });
+      return "deploymentId" in deployed ? deployed.deploymentId : assert.fail(JSON.stringify(deployed));
+    };
+    const publish = async (commandId: string) => {
+      const answer = await population.command("publish", { commandId, address: { name: "N" }, criteria: [], variables: [], mode: "any" });
+      return "refused" in answer ? assert.fail(answer.refused) : answer.resolution;
+    };
+    await (await workerOf(queue)).runUntil(async () => { assert.equal(await deploy("first"), 1); });
+    await lose(environment.client.workflow.getHandle(deploymentWorkflowId(name, 1)));
+    await (await workerOf(queue)).runUntil(async () => {
+      assert.deepEqual(await publish("before"), { kind: "rejected", code: "host.population.deploymentLost" });
+      assert.equal(await deploy("again"), 2);
+      assert.deepEqual((await population.deployments()).map(({ deploymentId }) => deploymentId), [2]);
+      const { entries } = await publish("after") as { readonly entries: readonly { readonly kind: string; readonly deploymentId?: number }[] };
+      assert.deepEqual(entries.map(({ kind, deploymentId }) => [kind, deploymentId]), [["started", 2]]);
+    });
+  });
+}
+
 /** Fails `times` Workflow Tasks of `queue`, whose Worker is gone, as one that cannot run their chain does. */
 async function failTasks(queue: string, times: number): Promise<void> {
   const { options: { namespace }, workflowService } = environment.client;
@@ -514,7 +553,7 @@ const unreadable = [
     await failTasks(queue, 3);
     await chain.terminate("its Worker cannot run it");
   }, (work: () => Promise<void>, _queue: string) => work(),
-  (error: unknown) => error instanceof ServiceError && isGrpcServiceError(error.cause) && error.cause.code === failedPrecondition],
+  (error: unknown) => refusedQuery(error, "Unable to query workflow due to Workflow Task in failed state.")],
   ["whose replay fails", async (chain: WorkflowHandle) => { await chain.terminate("its Worker cannot run it"); },
     async (work: () => Promise<void>, queue: string) => (await brokenWorkerOf(queue)).runUntil(work),
     (error: unknown) => error instanceof QueryNotRegisteredError],

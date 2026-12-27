@@ -20,6 +20,7 @@ import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
 import { IngressCapacityExceeded, admittedAtRest, answerReserve, committedEntry, fittedAtRest, ingressContinuationCode, startIdentity, type IngressFrame } from "./population-carry.js";
+import { deploymentLostCode, lacksDeployment, lostDeploymentsOf, lostTimerRefusal, type AskedDeployments, type LostDeployments } from "./population-lost.js";
 import { entryBytes, fanningOut, recorded, roomFor, snapshotTaken, spent, stoppable, type AnswerBytes } from "./population-answer.js";
 import { noRecords, registryWrites, type DeploymentRequestRecord, type KeyWrites, type RegistryAsk, type RegistryRecords } from "./population-keys.js";
 import { firstHeld, firstSettled, heldCommand, lookedUpRecord, repeated, type CommandRecord, type SettledCommand, type Unrecorded } from "./population-record.js";
@@ -226,7 +227,9 @@ export type Phase<M> =
        * The host code its stop records once a host bound spent it, whatever `budget` is: `fanOutCapacityCode` by its
        * answer's bytes, `historyBudgetCode` at a snapshot its Run's history could not hold; `null` while only `budget` does.
        */
-      readonly stop: string | null };
+      readonly stop: string | null;
+      /** The deployments its Signals could not ask, `null` for none. */
+      readonly lost: LostDeployments | null };
 
 export type FanOutPhase<M> = Extract<Phase<M>, { kind: "fanOut" }>;
 
@@ -354,9 +357,9 @@ export interface DeploymentSignals {
 
 /**
  * What reaching one receiver answered: its outcome, or that its chain no longer exists (`gone`), or, for a start, that
- * another chain hosts its instance identity (`identityInUse`).
+ * another chain hosts its instance identity (`identityInUse`) or nobody can read its deployment (`deploymentLost`).
  */
-export type ReachAnswer = ReachOutcome | { readonly kind: "gone" } | { readonly kind: "identityInUse" };
+export type ReachAnswer = ReachOutcome | { readonly kind: "gone" | "identityInUse" | "deploymentLost" };
 
 export type Answer =
   /** What an identifier first answered, `null` for none. */
@@ -367,12 +370,12 @@ export type Answer =
   | { readonly kind: "settled" }
   | SignalScan
   | { readonly kind: "messageScan"; readonly chains: readonly { readonly workflowId: string; readonly scan: MessageScan }[] }
-  | { readonly kind: "messageStarts"; readonly starts: readonly { readonly deploymentId: number; readonly summary: Wire;
+  | AskedDeployments & { readonly kind: "messageStarts"; readonly starts: readonly { readonly deploymentId: number; readonly summary: Wire;
       readonly candidates: readonly (readonly [string, Wire])[] }[] }
   /** Each deployment's root Conditional starts by public identifier, in the order the action named the deployments. */
-  | { readonly kind: "conditionalStarts"; readonly starts: readonly { readonly deploymentId: number; readonly summary: Wire;
+  | AskedDeployments & { readonly kind: "conditionalStarts"; readonly starts: readonly { readonly deploymentId: number; readonly summary: Wire;
       readonly startEvents: readonly string[] }[] }
-  /** A deployment's registered summary, which its Workflow holds; `null` for none. */
+  /** A deployment's registered summary, which its Workflow holds; `null` for a lost one. */
   | { readonly kind: "deployment"; readonly summary: Wire | null }
   | { readonly kind: "registry"; readonly records: RegistryRecords }
   | { readonly kind: "reached"; readonly outcome: ReachAnswer }
@@ -382,7 +385,7 @@ export type Answer =
    */
   | { readonly kind: "historyBudget"; readonly least: SignalScan | null };
 
-export interface SignalScan {
+export interface SignalScan extends AskedDeployments {
   readonly kind: "signalScan";
   readonly chains: readonly ChainSignals[];
   readonly starts: readonly DeploymentSignals[];
@@ -719,6 +722,7 @@ function startFailure<P, S, M>(port: PopulationPort<P, S, M>, outcome: Exclude<R
     case "gone":
     case "skipped": return port.hostRefusal(chainGoneCode);
     case "identityInUse": return port.hostRefusal(instanceIdentityInUseCode);
+    case "deploymentLost": return port.hostRefusal(deploymentLostCode);
   }
 }
 
@@ -755,7 +759,8 @@ export function occurrenceKey(occurrence: OccurrenceId): string {
 function resolve<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, parts: ResolutionParts, chain: string | null = null): IngressState<M> {
   const current = inFlight(state);
   if (current.item.kind !== "command" || current.view === null) throw new TypeError("only a command resolves");
-  const answer = { commandId: current.view.commandId, ordinal: current.ordinal, atMs: current.atMs, resolution: port.renderResolution(parts), chain };
+  const answer = { commandId: current.view.commandId, ordinal: current.ordinal, atMs: current.atMs, resolution: port.renderResolution(parts), chain,
+    ...lostDeploymentsOf(current.phase) };
   return { ...state, current: { ...current, command: null, view: null, routes: [], summaries: [],
     phase: { kind: "record", record: { digest: current.item.digest, answer } } } };
 }
@@ -1062,7 +1067,7 @@ function overBudget<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<
   if (phase.kind === "fanOut" && least !== null && port.fanOutNext(phase.machine).kind === "snapshot") {
     const [snapshot, read] = signalSnapshot(port, state, least);
     const stopped = spent(port, phase, historyBudgetCode);
-    return withPhase(read, snapshotTaken(port, read, stopped, port.fanOutSnapshot(stopped.machine, snapshot)));
+    return withPhase(read, snapshotTaken(port, read, stopped, port.fanOutSnapshot(stopped.machine, snapshot), least));
   }
   if (least === null && unreachedScans.has(phase.kind)) return rejected(port, state, historyBudgetCode);
   throw new TypeError(`no ${phase.kind} step scans that far`);
@@ -1096,6 +1101,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
   const view = current.view;
   const capacity = receivers;
   if (given.kind === "historyBudget") return overBudget(port, state, given.least);
+  if (unreachedScans.has(phase.kind) && lacksDeployment(given)) return rejected(port, state, deploymentLostCode);
   switch (phase.kind) {
     case "recall": {
       if (given.kind !== "record" || current.item.kind !== "command") break;
@@ -1164,6 +1170,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
           return resolve(port, state, { kind: "failed", target: phase.target, failure: port.hostRefusal(chainGoneCode) }, phase.workflowId);
         case "passed":
         case "identityInUse":
+        case "deploymentLost":
           break;
       }
       break;
@@ -1202,7 +1209,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
     }
     case "timerDeployment": {
       if (given.kind !== "deployment" || view?.kind !== "timerStart") break;
-      if (given.summary === null) return timerChecked(port, state, null, []);
+      if (given.summary === null) return rejected(port, state, lostTimerRefusal(state.currentIds.includes(view.deploymentId)));
       return withPhase(withSummaries(state, [[view.deploymentId, given.summary]]), { kind: "timerRegistry", key: port.summaryKey(given.summary) });
     }
     case "timerRegistry":
@@ -1234,7 +1241,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
       const next = port.fanOutNext(phase.machine);
       if (next.kind === "snapshot" && given.kind === "signalScan") {
         const [snapshot, read] = signalSnapshot(port, state, given);
-        return withPhase(read, snapshotTaken(port, read, phase, port.fanOutSnapshot(phase.machine, snapshot)));
+        return withPhase(read, snapshotTaken(port, read, phase, port.fanOutSnapshot(phase.machine, snapshot), given));
       }
       if (next.kind !== "reach" || given.kind !== "reached") break;
       const outcome = given.outcome;
@@ -1258,7 +1265,8 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
           case "skipped":
           case "gone": return uncommitted(port.skippedEntry(target), { routes });
           case "passed":
-          case "identityInUse": break;
+          case "identityInUse":
+          case "deploymentLost": break;
         }
         break;
       }
