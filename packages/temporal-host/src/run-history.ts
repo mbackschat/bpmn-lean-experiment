@@ -61,29 +61,30 @@ export async function* runHistoryBackwards(client: Client, workflowId: string, r
 
 /** The argument the Workflow `workflowId` began with, by its first Event. */
 export function workflowInput<T>(client: Client, workflowId: string, started: RunHistoryEvent | undefined): Promise<T | undefined> {
-  return firstPayload(client, workflowId, started?.workflowExecutionStartedEventAttributes?.input?.payloads);
+  return firstPayload(client, { type: "workflow", namespace: client.options.namespace, workflowId }, started?.workflowExecutionStartedEventAttributes?.input?.payloads);
 }
 
 /** The request of the Activity whose scheduling `scheduled` records. */
 export function activityRequest<T>(client: Client, workflowId: string, scheduled: RunHistoryEvent): Promise<T | undefined> {
-  return firstPayload(client, workflowId, scheduled.activityTaskScheduledEventAttributes?.input?.payloads);
+  const { activityId, input } = scheduled.activityTaskScheduledEventAttributes ?? {};
+  return firstPayload(client, { type: "activity", namespace: client.options.namespace, workflowId, ...activityId ? { activityId } : {}, isLocal: false }, input?.payloads);
 }
 
 /** The result of the Workflow whose completion `completed` records. */
 export function workflowResult<T>(client: Client, workflowId: string, completed: RunHistoryEvent): Promise<T | undefined> {
-  return firstPayload(client, workflowId, completed.workflowExecutionCompletedEventAttributes?.result?.payloads);
+  return firstPayload(client, { type: "workflow", namespace: client.options.namespace, workflowId }, completed.workflowExecutionCompletedEventAttributes?.result?.payloads);
 }
 
 type Payload = Parameters<Client["options"]["loadedDataConverter"]["payloadConverter"]["fromPayload"]>[0];
+type SerializationContext = Parameters<Client["options"]["loadedDataConverter"]["payloadCodecs"][number]["decode"]>[1];
 
 /**
  * The first value a Workflow's Event holds, decoded as the SDK encoded it: the codecs in opposite order, then the
- * converter, each told the Workflow the payload belongs to. The SDK exports no function for it. A payload the converter
+ * converter, each told the Workflow or Activity the payload belongs to. The SDK exports no function for it. A payload the converter
  * offloaded to external storage does not decode, which throws.
  */
-async function firstPayload<T>(client: Client, workflowId: string, encoded: readonly Payload[] | null | undefined): Promise<T | undefined> {
-  const { namespace, loadedDataConverter: { payloadCodecs, payloadConverter } } = client.options;
-  const context = { type: "workflow", namespace, workflowId } as const;
+async function firstPayload<T>(client: Client, context: SerializationContext, encoded: readonly Payload[] | null | undefined): Promise<T | undefined> {
+  const { payloadCodecs, payloadConverter } = client.options.loadedDataConverter;
   let payloads = [...encoded ?? []];
   for (const codec of payloadCodecs.toReversed()) payloads = await codec.decode(payloads, context);
   const [payload] = payloads;

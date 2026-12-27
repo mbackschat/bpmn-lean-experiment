@@ -17,6 +17,8 @@ const { createPopulationActivities } = await import(new URL("../dist/population-
   typeof import("../src/population-activities.ts");
 const { commandRecordWorkflowId, populationCommandDigest, populationIngressWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
+const { activityRequest } = await import(new URL("../dist/run-history.js", import.meta.url).href) as
+  typeof import("../src/run-history.ts");
 const { EarlierUnreadError, NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as
   typeof import("../src/not-taken.ts");
 const { Scheduling, rejectionType } = await import(new URL("../dist/protocol.js", import.meta.url).href) as
@@ -397,23 +399,33 @@ test("a record written and forgotten by the ingress between the two reads of a r
   assert.deepEqual(await new PopulationClient(client, "queue", "P", config).result("b"), { kind: "settled", answer });
 });
 
+/** Wraps each payload's data in `mark` and what it belongs to, and takes off nothing else. */
+const wrapping = (mark: string): Codec => {
+  const seal = (context: unknown): Buffer => Buffer.from(`${mark}${JSON.stringify(context)}`);
+  return {
+    encode: async (payloads, context) => payloads.map((payload) => ({ ...payload, data: Buffer.concat([seal(context), payload.data!]) })),
+    decode: async (payloads, context) => payloads.map((payload) => {
+      const sealed = seal(context);
+      assert.ok(Buffer.from(payload.data!).subarray(0, sealed.length).equals(sealed), `${mark} is outermost`);
+      return { ...payload, data: Buffer.from(payload.data!).subarray(sealed.length) };
+    }),
+  };
+};
+
 test("a record is decoded as the client's own data converter encodes a Workflow's input", async () => {
   const record = { digest: "d", answer: { commandId: "b", ordinal: 1, atMs: 0, resolution: { kind: "noMatch" }, chain: null } };
-  /** Wraps each payload's data in `mark` and the Workflow it belongs to, and takes off nothing else. */
-  const wrapping = (mark: string): Codec => {
-    const seal = (context: unknown): Buffer => Buffer.from(`${mark}${JSON.stringify(context)}`);
-    return {
-      encode: async (payloads, context) => payloads.map((payload) => ({ ...payload, data: Buffer.concat([seal(context), payload.data!]) })),
-      decode: async (payloads, context) => payloads.map((payload) => {
-        const sealed = seal(context);
-        assert.ok(Buffer.from(payload.data!).subarray(0, sealed.length).equals(sealed), `${mark} is outermost`);
-        return { ...payload, data: Buffer.from(payload.data!).subarray(sealed.length) };
-      }),
-    };
-  };
   const read = (codecs: readonly Codec[]) => readCommandRecord(recordReader("b", record, codecs) as unknown as Client, "P", "b");
   assert.deepEqual(await read([]), record);
   assert.deepEqual(await read([wrapping("inner"), wrapping("outer")]), record);
+});
+
+test("an Activity's request is decoded as the Worker encodes it, as the Activity's and not as its Workflow's", async () => {
+  const codec = wrapping("codec");
+  // `activityContext` in `@temporalio/worker` 1.27.0, `workflow-codec-runner.ts`.
+  const payloads = await codec.encode([defaultPayloadConverter.toPayload({ revision: 1 })],
+    { type: "activity", namespace: "N", workflowId: "chain", activityId: "7", isLocal: false });
+  const client = { options: { namespace: "N", loadedDataConverter: { payloadConverter: defaultPayloadConverter, payloadCodecs: [codec] } } } as unknown as Client;
+  assert.deepEqual(await activityRequest(client, "chain", { activityTaskScheduledEventAttributes: { activityId: "7", input: { payloads } } }), { revision: 1 });
 });
 
 test("a Timer firing's Activities answer whether it is pending without waiting, and a lost answer fails it for good", async () => {

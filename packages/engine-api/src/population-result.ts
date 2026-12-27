@@ -112,10 +112,11 @@ export type EnginePopulationResultObservation =
 export async function observeEnginePopulationResult(
   request: EnginePopulationResultRequest,
 ): Promise<EnginePopulationResultObservation> {
-  const recorded: PopulationResult = await request.host.population.result(requireWireString(request.commandId, "commandId"));
+  const { host } = request;
+  const recorded: PopulationResult = await host.population.result(requireWireString(request.commandId, "commandId"));
   switch (recorded.kind) {
     case "settled":
-      return { status: EnginePopulationResultStatus.Settled, result: populationCommandResult(request.host, recorded.answer) };
+      return { status: EnginePopulationResultStatus.Settled, result: populationCommandResult(host, recorded.answer) };
     case "pending":
       return { status: EnginePopulationResultStatus.Pending };
     case "unknown":

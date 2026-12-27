@@ -14,7 +14,7 @@ import type {
   NewDefinitionMetadata,
   PendingDefinitionReference,
 } from "./contracts.js";
-import { storedVersionNumber } from "./definition-values.js";
+import { storedVersionNumber, unplacedFirst } from "./definition-values.js";
 import {
   decodeBoundHumanTaskCatalog,
   decodeDefinitionMetadata,
@@ -127,10 +127,10 @@ export class PostgresqlDefinitionRepository implements
       `,
       values: [processId === undefined ? null : encodePostgresqlText(processId)],
     });
-    return result.rows.map((row) => ({
+    return unplacedFirst(result.rows.map((row) => ({
       processId: requireNonemptyByteText(row, "process_id"),
       version: storedVersionNumber(row.version),
-    }));
+    })));
   }
 
   async recordEngineRegistration(

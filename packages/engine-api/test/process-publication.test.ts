@@ -87,3 +87,21 @@ test("a chain running another definition or instance is an integrity failure; an
     host, locator: engineProcessLocatorForCanonicalProcess(testPopulation, "nobody"), definition, processInstanceId: "nobody", afterRevision: 0 });
   assert.deepEqual(unknown, { status: EnginePublicationStatus.Unknown });
 });
+
+test("a request changed after the call reads the instance it named then, whole", async () => {
+  const { host, definition } = await started();
+  const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");
+  const second = await startBpmnDefinitionVersion({ host, bytes, sourceId: "approval", expectedSha256: await sha256(bytes), profile: standardProfile,
+    expectedProcessId: "Process_SequentialUserTask", version: 4, processInstanceId: "second", initialVariables: [], limits });
+  assert.equal(second.status, EngineDefinitionStartStatus.Started);
+  const request = { host, locator, definition: structuredClone(definition) as { ref: { version: number } } & EngineDefinitionIdentity,
+    processInstanceId: "published", afterRevision: 0, limit: 100 };
+  const reading = observeEngineProcessExecution(request);
+  request.locator = engineProcessLocatorForCanonicalProcess(testPopulation, "second");
+  request.host = testHost();
+  request.definition.ref.version = 5;
+  request.afterRevision = 1_000;
+  const read = await reading;
+  if (read.status !== EnginePublicationStatus.Available) return assert.fail(read.status);
+  assert.deepEqual([read.batches[0]?.commandId, read.current?.state.instanceId], ["start:published", "published"]);
+});
