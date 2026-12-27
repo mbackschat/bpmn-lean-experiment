@@ -90,8 +90,12 @@ export class SqliteFlowNodeOccurrenceRepository
     return this.#transaction(() => {
       this.#requireRegistration(registration);
       const identity = occurrenceIdentityFromRegistration(registration);
+      this.#requireExecutionAsFar(execution);
       const prior = this.#read(registration.instance.processInstanceId, execution) ??
         createEmptyFlowNodeOccurrenceProjection(identity);
+      if (prior.status === FlowNodeOccurrenceProjectionStatus.Gap) {
+        throw new FlowNodeOccurrenceIntegrityError("a retained occurrence gap admits no page");
+      }
       const next = applyFlowNodeOccurrencePage(prior, page, execution);
       if (JSON.stringify(prior) !== JSON.stringify(next)) {
         this.#writeHeader(next);
@@ -155,15 +159,20 @@ export class SqliteFlowNodeOccurrenceRepository
     status:
       | FlowNodeOccurrenceProjectionStatus.Gap
       | FlowNodeOccurrenceProjectionStatus.Unavailable,
-  ): Promise<void> {
+    askedFrom?: number,
+  ): Promise<boolean> {
     const processInstanceId = registration.instance.processInstanceId;
     const execution = this.#hasPositiveHead(processInstanceId)
       ? await this.#requireExecution(processInstanceId)
       : null;
-    this.#transaction(() => {
+    return this.#transaction(() => {
       this.#requireRegistration(registration);
       const identity = occurrenceIdentityFromRegistration(registration);
       const prior = this.#read(processInstanceId, execution);
+      if (prior?.status === FlowNodeOccurrenceProjectionStatus.Gap) {
+        return status === FlowNodeOccurrenceProjectionStatus.Gap;
+      }
+      if (askedFrom !== undefined && askedFrom !== (prior?.headRevision ?? 0)) return false;
       if (prior === null) {
         this.#writeHeader({
           ...createEmptyFlowNodeOccurrenceProjection(identity),
@@ -181,6 +190,7 @@ export class SqliteFlowNodeOccurrenceRepository
           );
         }
       }
+      return true;
     });
   }
 
@@ -312,6 +322,20 @@ export class SqliteFlowNodeOccurrenceRepository
     `).get(processInstanceId);
     return row !== undefined &&
       requireNonnegative(row.head_revision, "head_revision") > 0;
+  }
+
+  /** The execution is read before the transaction, so another process may have stored occurrences beyond it since. */
+  #requireExecutionAsFar(execution: ExecutionPublicationProjectionImage): void {
+    const row = this.#database.prepare(`
+      SELECT producer_head_revision FROM flow_node_occurrence_publications
+      WHERE process_instance_id = ?
+    `).get(execution.identity.processInstanceId);
+    if (
+      row !== undefined && row.producer_head_revision !== null &&
+      requireNonnegative(row.producer_head_revision, "producer_head_revision") > execution.headRevision
+    ) {
+      throw new FlowNodeOccurrenceAuthorityNotReadyError();
+    }
   }
 
   async #requireExecution(

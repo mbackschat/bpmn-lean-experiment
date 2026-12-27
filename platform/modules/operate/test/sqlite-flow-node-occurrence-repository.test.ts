@@ -203,6 +203,26 @@ test("appends, advances, and marks occurrences without deleting accepted rows", 
   });
 });
 
+test("waits where another process stored occurrences beyond the execution it has read", async () => {
+  await withRepositories(async ({ instances, executions, occurrences, databaseFile }) => {
+    const registration = await recordRegistration(instances);
+    await executions.applyPage(registration, firstPage());
+    const earlier = await executions.get(registration.instance.processInstanceId);
+    await executions.applyPage(registration, secondPage());
+    await occurrences.applyPage(registration, occurrenceFirstPage(3));
+    await occurrences.applyPage(registration, occurrenceSecondPage());
+    const before = semanticRows(databaseFile);
+    const behind = new SqliteFlowNodeOccurrenceRepository(databaseFile, { get: async () => earlier } as never);
+    try {
+      await assert.rejects(() => behind.applyPage(registration, occurrenceFirstPage()),
+        { name: "FlowNodeOccurrenceAuthorityNotReadyError" });
+    } finally {
+      behind.close();
+    }
+    assert.deepEqual(semanticRows(databaseFile), before);
+  });
+});
+
 async function recordRegistration(instances: SqliteProcessInstanceRepository) {
   await instances.recordConfirmed({
     instance: occurrenceRegistration.instance,

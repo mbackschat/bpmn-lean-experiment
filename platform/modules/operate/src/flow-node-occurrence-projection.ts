@@ -51,6 +51,10 @@ export type FlowNodeOccurrenceProjectionImage = Readonly<{
 
 export interface FlowNodeOccurrenceRepository {
   get(processInstanceId: string): Promise<FlowNodeOccurrenceProjectionImage | null>;
+  /**
+   * Admits one page onto what is retained when it is written. A page that another call has overtaken must equal the
+   * retained batches it covers, and the answer is then what is retained. A retained gap admits no page.
+   */
   applyPage(
     registration: OperateProcessRegistration,
     page: FlowNodeOccurrencePage,
@@ -59,12 +63,18 @@ export interface FlowNodeOccurrenceRepository {
     registration: OperateProcessRegistration,
     pages: readonly FlowNodeOccurrencePage[],
   ): Promise<FlowNodeOccurrenceProjectionImage>;
+  /**
+   * Classifies the retained row, and answers whether it did. With `askedFrom` it classifies only a row still at that
+   * head: an answer to a question from there says nothing about a row that another call has brought further. A retained
+   * gap stays a gap.
+   */
   mark(
     registration: OperateProcessRegistration,
     status:
       | FlowNodeOccurrenceProjectionStatus.Gap
       | FlowNodeOccurrenceProjectionStatus.Unavailable,
-  ): Promise<void>;
+    askedFrom?: number,
+  ): Promise<boolean>;
 }
 
 export interface FlowNodeOccurrenceGateway {
@@ -175,7 +185,10 @@ export function replayStoredFlowNodeOccurrences(
   }, execution), createEmptyFlowNodeOccurrenceProjection(identity));
 }
 
-/** Folds one page onto `priorValue`, against the batches that E1 retains, whole or not. */
+/**
+ * Folds one page onto `priorValue`, against the batches that E1 retains, whole or not. A page that ends before the
+ * retained head is a late answer, not a contradiction, as long as each of its batches equals the retained one.
+ */
 function foldPage(
   priorValue: FlowNodeOccurrenceProjectionImage,
   pageValue: FlowNodeOccurrencePage,
@@ -192,7 +205,6 @@ function foldPage(
   }
   if (
     page.requestedAfterRevision > prior.headRevision ||
-    page.pageThroughRevision < prior.headRevision ||
     (prior.producerHeadRevision !== null &&
       page.headRevision < prior.producerHeadRevision)
   ) {
@@ -248,10 +260,10 @@ function foldPage(
     headRevision = batch.throughRevision;
     batches.push(structuredClone(batch));
   }
-  if (headRevision !== page.pageThroughRevision) {
+  if (headRevision !== Math.max(prior.headRevision, page.pageThroughRevision)) {
     throw integrity("occurrence page does not end at the projected head");
   }
-  if (page.headRevision > headRevision && page.batches.length === 0) {
+  if (page.headRevision > page.pageThroughRevision && page.batches.length === 0) {
     throw integrity("occurrence producer omitted an available suffix");
   }
   return {
