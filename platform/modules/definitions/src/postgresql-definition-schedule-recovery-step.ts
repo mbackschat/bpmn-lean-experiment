@@ -112,23 +112,20 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
   ): Promise<PostgresqlDefinitionsRecoveryStepResult> {
     const request = await this.#request(record);
     if (isFailure(request)) return request;
-    let result;
-    try {
-      result = await this.#options.host[operation](request);
-    } catch {
-      return retryHostUnavailable();
+    const [answer] = await Promise.allSettled([this.#options.host[operation](request)]);
+    const current = await readDefinitionScheduleRecoveryRecord(this.#options.runtime, record.reference, false);
+    if (current?.cleanupComplete === true) {
+      // Nobody is left to remove a Schedule this call created, answered or not, and Temporal keeps a paused one for good.
+      try {
+        await this.#options.host.delete(request);
+      } catch {
+        return retryHostUnavailable();
+      }
     }
-    const step = applyHostResult(record, result, expectPaused);
     // A failure is recorded for good, unlike a change, which its fence compares with the row: a request may have moved the
     // row on during the call, and the answer then says nothing against it.
-    return step.kind !== PostgresqlDefinitionsRecoveryStepKind.Complete && !await this.#isCurrent(record)
-      ? completeWithoutDatabaseChange()
-      : step;
-  }
-
-  async #isCurrent(record: DefinitionScheduleRecord): Promise<boolean> {
-    const current = await readDefinitionScheduleRecoveryRecord(this.#options.runtime, record.reference, false);
-    return current !== null && current.state === record.state;
+    if (current?.state !== record.state) return completeWithoutDatabaseChange();
+    return answer.status === "rejected" ? retryHostUnavailable() : applyHostResult(record, answer.value, expectPaused);
   }
 
   async #finish(

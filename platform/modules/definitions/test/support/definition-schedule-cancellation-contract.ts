@@ -94,6 +94,28 @@ export function registerScheduleCancellationContract(
     });
   }
 
+  for (const [who, late] of [
+    ["request", (fixture) => fixture.service().delete(fixture.reference)],
+    ["recovery", async (fixture) => { await fixture.recover(); }],
+  ] as ReadonlyArray<readonly [string, (fixture: Awaited<ReturnType<typeof scheduleFixture>>) => Promise<unknown>]>) {
+    for (const answered of [true, false]) {
+      scenario(`the paused create a ${who} sent before the cleanup is removed after it, its reply ${answered ? "received" : "lost"}`, async (fixture) => {
+        await fixture.reserveInterrupted();
+        await fixture.schedules.requestCancellation(fixture.reference);
+        fixture.at(longAfter);
+        const held = gate();
+        fixture.beforeNextCreate(held.pass, answered);
+        const stale = late(fixture).catch((error: unknown) => assert.match(String(error), /reply was lost/u));
+        await held.reached;
+        await fixture.service().delete(fixture.reference);
+        assert.equal((await fixture.schedules.get(fixture.reference))?.cleanupComplete, true);
+        held.release();
+        await stale;
+        assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "absent"]);
+      });
+    }
+  }
+
   scenario("a cancelled Schedule is deleted once a late create could no longer fire", async (fixture) => {
     await fixture.service().put({ ...fixture.reference, dueAt });
     await fixture.service().delete(fixture.reference);
