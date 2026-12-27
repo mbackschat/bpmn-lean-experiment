@@ -51,6 +51,10 @@ export type WorkCompletionRepository = Readonly<{
     actionId: string,
     binding: WorkCompletionBinding,
   ): Promise<WorkCompletionSubmissionResult>;
+  resumeCompletionSubmission(
+    actionId: string,
+    binding: WorkCompletionBinding,
+  ): Promise<WorkCompletionSubmissionResult>;
   recordCompletionOutcome(
     input: WorkCompletionOutcomeInput,
   ): Promise<WorkCompletionOutcomeResult>;
@@ -92,7 +96,8 @@ type EngineCompletionResult =
       kind: "processUnknown";
       commandId: string;
       processInstanceId: string;
-    }>;
+    }>
+  | Readonly<{ kind: "notTaken"; commandId: string }>;
 
 export type WorkCompletionServiceOptions = Readonly<{
   work: WorkStructuredTaskReader;
@@ -206,22 +211,24 @@ export class WorkCompletionService {
     action: StoredWorkCompletionAction,
     locator: string,
   ): Promise<WorkCompletionServiceResult> {
+    const { repository } = this.options;
+    const { actionId } = action.binding;
+    let submission: WorkCompletionSubmissionResult;
     switch (action.state) {
       case "committed":
       case "rejected":
         return { kind: "result", result: requireCompletionResult(action) };
       case "submitting":
-        return this.#activeSubmissions.has(action.binding.actionId)
-          ? { kind: "result", result: indeterminateResult(action.binding) }
-          : this.#submitCompletion(action.binding, locator);
+        if (this.#activeSubmissions.has(actionId)) {
+          return { kind: "result", result: indeterminateResult(action.binding) };
+        }
+        submission = await repository.resumeCompletionSubmission(actionId, action.binding);
+        break;
       case "reserved":
       case "indeterminate":
+        submission = await repository.beginCompletionSubmission(actionId, action.binding);
         break;
     }
-    const submission = await this.options.repository.beginCompletionSubmission(
-      action.binding.actionId,
-      action.binding,
-    );
     switch (submission.kind) {
       case "conflict":
         throw new WorkCompletionIntegrityError("completion action changed before submission");
@@ -238,7 +245,7 @@ export class WorkCompletionService {
   ): Promise<WorkCompletionServiceResult> {
     try {
       this.#activeSubmissions.add(binding.actionId);
-      let outcome: WorkCompletionOutcome;
+      let outcome: WorkCompletionOutcomeInput["outcome"];
       try {
         const result = await this.options.gateway.completeWork({
           locator,
@@ -257,15 +264,18 @@ export class WorkCompletionService {
       } catch {
         outcome = { kind: "indeterminate" };
       }
-      const recorded = await this.options.repository.recordCompletionOutcome({
-        binding,
-        outcome,
-        audit: this.#audit(binding.actorId, binding.task, {
-          kind: "completion",
-          actionId: binding.actionId,
-          outcome: auditOutcomeFor(outcome),
-        }),
-      });
+      const recorded = await this.options.repository.recordCompletionOutcome(
+        outcome.kind === "notTaken"
+          ? {
+              binding,
+              outcome,
+              audit: {
+                nothingTaken: this.#outcomeAudit(binding, "rejected"),
+                answerLostBefore: this.#outcomeAudit(binding, "indeterminate"),
+              },
+            }
+          : { binding, outcome, audit: this.#outcomeAudit(binding, auditOutcomeFor(outcome)) },
+      );
       await this.options.outbox.reconcileAll();
       switch (recorded.kind) {
         case "conflict":
@@ -332,6 +342,17 @@ export class WorkCompletionService {
     return matches[0]!.locator;
   }
 
+  #outcomeAudit(
+    binding: WorkCompletionBinding,
+    outcome: "committed" | "rejected" | "indeterminate",
+  ): WorkAuditEvent {
+    return this.#audit(binding.actorId, binding.task, {
+      kind: "completion",
+      actionId: binding.actionId,
+      outcome,
+    });
+  }
+
   #audit(
     actorId: string,
     task: WorkTaskReference,
@@ -395,7 +416,7 @@ function retainedSubmissionResult(
 function classifyEngineResult(
   result: EngineCompletionResult,
   binding: WorkCompletionBinding,
-): WorkCompletionOutcome {
+): WorkCompletionOutcomeInput["outcome"] {
   if (result.commandId !== binding.actionId) return { kind: "indeterminate" };
   switch (result.kind) {
     case "semantic":
@@ -414,6 +435,8 @@ function classifyEngineResult(
         : { kind: "indeterminate" };
     case "processUnknown":
       return { kind: "indeterminate" };
+    case "notTaken":
+      return { kind: "notTaken" };
   }
 }
 

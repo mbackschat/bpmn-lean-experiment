@@ -78,6 +78,40 @@ test("an hourly Timer start fired in order keeps one ledger entry, so the contin
   assert.deepEqual(fire(memory, 750, 1_500 * hourMs), { kind: "rejected", code: "timer-start-occurrence-consumed" });
 });
 
+// The queue's room is momentary, so a firing it refused would lose its occurrence for good. The firing's queue entry
+// gives way to the entry its occurrence adds to the ledger, so a full ingress takes it.
+test("a Timer start fires though the ingress has no byte of room", async () => {
+  const hourly = await program(hourlyXml);
+  const port = binding.populationPort;
+  const memory = hourlyPopulation(frame.continuationBytes);
+  memory.deploy("d", "digest", hourly, 0);
+  const firing = { commandId: "f", deploymentId: 1, startEvent: "EveryHour", dueMs: hourMs };
+  const queued = population.enqueueCommand(frame, memory.ingress, "f", "timerStart", firing, "d".repeat(64), []);
+  assert.ok("state" in queued);
+  let state = queued.state;
+  // A bound the ingress reaches exactly, an override's own digits included.
+  const lowered = { ...frame, continuationBytes: frame.continuationBytes - 1 };
+  const full = { ...lowered, continuationBytes: carry.restingIngressBytes(lowered, state) + carry.answerReserve(frame) };
+  assert.notEqual(carry.admittedAtRest(full, state), null);
+  assert.equal(carry.admittedAtRest({ ...full, continuationBytes: full.continuationBytes - 1 }, state), null);
+  const answers: Record<string, import("../src/population.ts").Answer> = {
+    readDeployment: { kind: "deployment", summary: (memory as unknown as { summaries: ReadonlyMap<number, Wire> }).summaries.get(1)! },
+    readRegistry: { kind: "registry", records: memory.keyShards.map(keys.keyShardRecords).find((held) => held.keys.length > 0)! },
+    start: { kind: "reached", outcome: { kind: "committed", instanceId: "i", intents: [] } },
+  };
+  const asked: string[] = [];
+  while (state.ledger.length === memory.ingress.ledger.length) {
+    const [next, action] = population.advance(port, full, state, hourMs);
+    state = next;
+    if (action === null || !(action.kind in answers)) break;
+    asked.push(action.kind);
+    state = population.answer(port, full, state, answers[action.kind]!, populationCapacity.receivers);
+  }
+  const settled = state.ledger.at(-1);
+  assert.ok(settled?.kind === "command" && started(settled.answer.resolution as JsonValue), JSON.stringify([asked, settled]));
+  assert.deepEqual(state.timers, [[1, 0, hourMs, []]]);
+});
+
 test("a firing that would list a 4,097th ledger entry is refused with the ledger's code, and one that closes the gap is not", async () => {
   const memory = hourlyPopulation(frame.continuationBytes);
   memory.deploy("d", "digest", await program(hourlyXml), 0);
@@ -357,7 +391,8 @@ test("4,096 Timer ledger entries of 255-character start identifiers reach the le
 // What the ingress holds at rest between commands is numbers and counts its capacity rows bound, so no input within the
 // declared bounds fills it: only queued commands and emits, which settle, take the room an admission measures. Each
 // figure is its widest: ordinals, tickets and instants at the largest safe integer, a start's position below 100,000,
-// since a program within the program bound holds fewer start events, and every ledger entry a start of its own.
+// since a program within the program bound holds fewer start events, and every ledger entry a start of its own. So an
+// ingress's continuation refusal ends by itself (`passingRefuser`): without a queue it takes the largest command.
 test("the ingress's widest state at rest between commands leaves room for an admission beside the answer reserve", () => {
   const widest = Number.MAX_SAFE_INTEGER;
   const deployments = populationCapacity.deployments;
@@ -373,7 +408,9 @@ test("the ingress's widest state at rest between commands leaves room for an adm
   const room = frame.continuationBytes - carry.answerReserve(frame) - resting;
   // The widest state, measured 2026-12-09: 171,927 bytes at rest with 256 registry shards' counts, leaving 90,194 for queued items.
   assert.ok(room > 64 * 1_024, `${String(room)} bytes of room beside ${String(resting)} at rest`);
-  assert.ok(carry.admittedAtRest(frame, state) !== null);
+  const shell = { kind: "broadcast", commandId: "00000000-0000-4000-8000-000000000000", variables: "" };
+  const largest = { ...shell, variables: "v".repeat(chainCapacity.stimulusBytes - JSON.stringify(shell).length) };
+  assert.ok("state" in population.enqueueCommand(frame, state, shell.commandId, "broadcast", largest, "d".repeat(64), []));
 });
 
 test("a key shard whose records would pass its room refuses the deployment with its own code before it takes an ordinal", async () => {

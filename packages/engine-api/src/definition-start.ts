@@ -1,6 +1,6 @@
 /**
- * Exact-definition direct start: preparation recompiles the stored bytes and binds the start into an intent without
- * touching the host; the prepared start dispatches at most once; recovery compares the intent the host retained.
+ * Exact-definition direct start: preparation recompiles the stored bytes and binds the start into an intent
+ * once the population holds the version's registration; the prepared start dispatches at most once; recovery compares the intent the host retained.
  */
 import {
   requireWireString,
@@ -17,6 +17,7 @@ import {
   type JsonValue,
 } from "./common.js";
 import { atVersion, compileProgram, type CompiledDefinition } from "./definition.js";
+import { engineDeploymentScope, type EngineDeploymentScope } from "./definition-deployment.js";
 import { engineProcessWorkflowId, type EngineHost } from "./host.js";
 import { engineProcessLocatorForCanonicalProcess, type EngineProcessLocator } from "./process-locator.js";
 import {
@@ -61,7 +62,11 @@ export type EngineDefinitionStartPreparationRequest = Readonly<{
 
 export type EngineDefinitionStartRequest = EngineDefinitionStartPreparationRequest & Readonly<{ host: EngineHost }>;
 
-export type EnginePreparedDefinitionStartRequest = EngineDefinitionStartRequest & Readonly<{ expectedIntent: EngineIntent }>;
+export type EnginePreparedDefinitionStartRequest = EngineDefinitionStartRequest & Readonly<{
+  expectedIntent: EngineIntent;
+  /** The registered deployment of the definition version, as its preparation or `engineDeploymentScope` answered it. */
+  deployment: EngineDeploymentScope;
+}>;
 
 type Outcome<S extends EngineDefinitionStartStatus> = Readonly<{
   status: S;
@@ -73,6 +78,7 @@ export type EnginePreparedDefinitionStart = Outcome<EngineDefinitionStartStatus.
   processInstanceId: string;
   locator: EngineProcessLocator;
   intent: EngineIntent;
+  deployment: EngineDeploymentScope;
 }>;
 
 export type EngineStartedDefinition = Outcome<EngineDefinitionStartStatus.Started> & Readonly<{ processInstanceId: string }>;
@@ -89,19 +95,27 @@ export type EngineDefinitionStartDescriptionRequest = Readonly<{
   expectedIntent: EngineIntent;
 }>;
 
-/** Recompiles and binds one direct start without a host call; the host only says what it serves. */
+/**
+ * Recompiles and binds one direct start, and starts nothing. A version no registration holds is refused here rather than
+ * at its dispatch, because a caller stores the prepared start and may dispatch it once only: refused then, it could
+ * never succeed after the version registers.
+ */
 export async function prepareBpmnDefinitionVersionStart(
   request: EngineDefinitionStartPreparationRequest & Readonly<{ host: EngineHost }>,
 ): Promise<EngineDefinitionStartPreparationResult> {
   const prepared = await prepare(snapshot(request), request.host);
   if ("failure" in prepared) return prepared;
+  const { source, definition } = prepared.compiled.compilation;
+  const scope = await engineDeploymentScope(request.host, definition);
+  if ("code" in scope) return { status: EngineDefinitionStartStatus.Rejected, source, definition, failure: scope };
   return {
     status: EngineDefinitionStartStatus.Admitted,
-    source: prepared.compiled.compilation.source,
-    definition: prepared.compiled.compilation.definition,
+    source,
+    definition,
     processInstanceId: prepared.processInstanceId,
     locator: engineProcessLocatorForCanonicalProcess(request.host.population.population, prepared.processInstanceId),
     intent: prepared.intent,
+    deployment: scope,
   };
 }
 
@@ -124,7 +138,7 @@ export async function startPreparedBpmnDefinitionVersion(
       },
     };
   }
-  const dispatched = await dispatchStart(request.host, prepared);
+  const dispatched = await dispatchStart(request.host, prepared, request.deployment);
   switch (dispatched.kind) {
     case StartDispatchKind.Started:
       return { status: EngineDefinitionStartStatus.Started, source, definition, processInstanceId: prepared.processInstanceId };
@@ -139,7 +153,7 @@ export async function startPreparedBpmnDefinitionVersion(
 export async function startBpmnDefinitionVersion(request: EngineDefinitionStartRequest): Promise<EngineDefinitionStartResult> {
   const prepared = await prepareBpmnDefinitionVersionStart(request);
   if (prepared.status !== EngineDefinitionStartStatus.Admitted) return prepared;
-  return startPreparedBpmnDefinitionVersion({ ...request, expectedIntent: prepared.intent });
+  return startPreparedBpmnDefinitionVersion({ ...request, expectedIntent: prepared.intent, deployment: prepared.deployment });
 }
 
 /** Compares the intent the host retained for the instance with the expected one. */

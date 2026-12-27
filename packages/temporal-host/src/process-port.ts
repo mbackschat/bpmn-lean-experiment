@@ -27,8 +27,33 @@ export interface StartRequest {
    * population's commands reach them. Absent, only an addressed delivery reaches them.
    */
   readonly population?: PopulationScope;
-  /** Caller-owned facts about the start, returned verbatim by `describe`; the host never reads them. */
+  /**
+   * Caller-owned facts about the start, returned verbatim by `describe`; the host never reads them. A start the
+   * population makes has no caller and retains `populationStartMemo`.
+   */
   readonly memo?: Readonly<Record<string, JsonValue>>;
+}
+
+/**
+ * What a chain the population started retains of its start, as a caller's start retains its own memo: such a start has
+ * no caller to say what it runs. `null` for a memo of another form.
+ */
+export interface PopulationStarted extends PopulationScope {
+  readonly processInstanceId: string;
+}
+
+export function populationStartMemo(started: PopulationStarted): Readonly<Record<string, JsonValue>> {
+  const { population, deploymentId, processInstanceId } = started;
+  return { populationStart: { population, deploymentId, processInstanceId } };
+}
+
+export function populationStarted(memo: Readonly<Record<string, JsonValue>> | null): PopulationStarted | null {
+  const started = memo?.["populationStart"] as Partial<Record<keyof PopulationStarted, JsonValue>> | null | undefined;
+  if (started === null || typeof started !== "object") return null;
+  const { population, deploymentId, processInstanceId } = started;
+  return typeof population === "string" && typeof deploymentId === "number" && typeof processInstanceId === "string"
+    ? { population, deploymentId, processInstanceId }
+    : null;
 }
 
 /** A chain as Temporal retains it; `running` is false once the chain has ended, however it ended. */
@@ -40,6 +65,10 @@ export interface ProcessDescription {
   readonly memo: Readonly<Record<string, JsonValue>> | null;
 }
 
+/**
+ * The process chains by Workflow ID. A chain's refusal of an input is its `rejected` verdict; an input the chain only had
+ * no room for at that moment is thrown as `NotTakenError`, since a verdict is recorded and that input was never judged.
+ */
 export interface ProcessHost {
   start(request: StartRequest): Promise<CommandResult>;
   command(workflowId: string, stimulus: JsonValue): Promise<CommandResult>;
@@ -54,8 +83,9 @@ export interface ProcessHost {
 /**
  * One population's ingress as its caller uses it, under the chain configuration the caller gave: a registration or
  * command under another configuration than the running ingress's is refused (`host.population.configurationConflict`),
- * as is a command the full queue cannot take. Such a refusal before acceptance is answered as `{ refused }`; a thrown
- * error is the infrastructure's. Readings take no configuration, as the ingress's Queries do.
+ * as is a command past the stimulus bound. Such a refusal before acceptance is answered as `{ refused }`; a refusal time
+ * alone ends, as a full queue's, is thrown as `NotTakenError`, and any other thrown error is the infrastructure's. Either
+ * way the caller may make the same request again. Readings take no configuration, as the ingress's Queries do.
  */
 export interface PopulationHost {
   readonly population: string;

@@ -7,10 +7,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { WorkflowNotFoundError, type Client } from "@temporalio/client";
+import { ApplicationFailure, WorkflowNotFoundError, WorkflowUpdateFailedError, type Client } from "@temporalio/client";
 
 const { ProcessClient } = await import(new URL("../dist/client.js", import.meta.url).href) as
   typeof import("../src/client.ts");
+const { rejectionType } = await import(new URL("../dist/protocol.js", import.meta.url).href) as
+  typeof import("../src/protocol.ts");
+const { CapacityBound, capacityCode } = await import(new URL("../dist/capacity.js", import.meta.url).href) as
+  typeof import("../src/capacity.ts");
+const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as
+  typeof import("../src/not-taken.ts");
 
 type Description = Readonly<{ status: Readonly<{ name: string }> }> | "not found" | Error;
 
@@ -43,4 +49,25 @@ test("a describe that fails otherwise, or finds the address running, propagates 
   await assert.rejects(new ProcessClient(clientDescribing(unavailable), "queue").command("W", stimulus), unavailable);
   await assert.rejects(new ProcessClient(clientDescribing({ status: { name: "RUNNING" } }), "queue").command("W", stimulus),
     /running/u);
+});
+
+// A full fence opens again by itself, so its refusal says nothing about the command and no caller may record it.
+test("a chain that could not take the Update at that moment is a not-taken error, and every other refusal a verdict", async () => {
+  const refusing = (code: string): Client => ({ workflow: { getHandle: () => ({
+    executeUpdate: () => Promise.reject(new WorkflowUpdateFailedError("Workflow Update failed",
+      ApplicationFailure.create({ message: code, type: rejectionType, nonRetryable: true }))),
+  }) } }) as unknown as Client;
+  const codes = Object.values(CapacityBound).map(capacityCode);
+  const thrown: string[] = [];
+  for (const code of [...codes, "host-halted", "unknown-user-task"]) {
+    const client = new ProcessClient(refusing(code), "queue");
+    for (const submit of ["command", "deliver", "timerFire", "effectResult"] as const) {
+      const answer = await client[submit]("W", stimulus).catch((error: unknown) => error);
+      if (answer instanceof NotTakenError) {
+        assert.equal(answer.code, code);
+        if (submit === "command") thrown.push(code);
+      } else assert.deepEqual(answer, { outcome: "rejected", code, revision: null });
+    }
+  }
+  assert.deepEqual(thrown, ["host.capacity.updates", "host.capacity.updatesInFlight"]);
 });

@@ -10,6 +10,7 @@ import {
   canonicalJson,
   capacityCode,
   chainCapacity,
+  populationStarted,
   workflowType,
   type ProcessDescription,
 } from "@bpmn-lean/temporal-host/host";
@@ -25,7 +26,7 @@ import {
 } from "./common.js";
 import type { CompiledDefinition } from "./definition.js";
 import { engineHostRefusal } from "./definition.js";
-import { engineDeploymentScope } from "./definition-deployment.js";
+import { engineDeploymentScope, type EngineDeploymentScope } from "./definition-deployment.js";
 import { engineHostConfig, type EngineHost } from "./host.js";
 
 export type PreparedStart = Readonly<{
@@ -132,21 +133,21 @@ export type StartDispatch =
   | Readonly<{ kind: StartDispatchKind.Rejected | StartDispatchKind.IntegrityFailure; failure: EngineFailure }>;
 
 /**
- * Starts the prepared chain under the deployment its definition version registered, so the population's commands reach
- * its waits; an unregistered version is `definition-not-deployed`. A Workflow ID already taken by a chain with the same
- * intent is this start, retried, answering that start's own verdict; with another intent it is a different start
- * holding the address. A start the kernel did not commit is rejected with the kernel's code. A retry racing a start that
- * has no verdict yet throws, as a lost response does, for a later description to settle.
+ * Starts the prepared chain under `deployment`, the one its definition version registered, so the population's commands
+ * reach its waits. The start is the first request made of the host: a caller that sends a stored start once only cannot
+ * tell a reading that failed here from a lost start, so it reads the deployment beforehand. A Workflow ID already taken
+ * by a chain with the same intent is this start, retried, answering that start's own verdict; with another intent it is
+ * a different start holding the address. A start the kernel did not commit is rejected with the kernel's code. A retry
+ * racing a start that has no verdict yet throws, as a lost response does, for a later description to settle.
  */
-export async function dispatchStart(host: EngineHost, prepared: PreparedStart): Promise<StartDispatch> {
-  const population = await engineDeploymentScope(host, prepared.compiled.compilation.definition);
-  if ("code" in population) return { kind: StartDispatchKind.Rejected, failure: population };
+export async function dispatchStart(host: EngineHost, prepared: PreparedStart, deployment: EngineDeploymentScope):
+  Promise<StartDispatch> {
   const result = await host.processes.start({
     workflowId: prepared.workflowId,
     program: prepared.compiled.program,
     config: engineHostConfig(host),
     start: prepared.stimulus,
-    population,
+    population: deployment,
     memo: startMemo(prepared) as unknown as Readonly<Record<string, JsonValue>>,
   });
   if (result.outcome === "committed") return { kind: StartDispatchKind.Started };
@@ -228,10 +229,23 @@ export async function describeStart(
   }
 }
 
-/** Whether the chain under `workflowId` runs `identity`; `null` when the host retains no engine memo for it. */
-export function retainedIdentityMatches(memo: Readonly<Record<string, JsonValue>> | null, identity: EngineDefinitionIdentity,
-  processInstanceId: string): boolean | null {
+/** The instance the chain with `memo` hosts, whoever started it; `null` for a chain neither the engine nor its population started. */
+export function retainedInstanceId(memo: Readonly<Record<string, JsonValue>> | null): string | null {
+  return retainedMemo(memo)?.processInstanceId ?? populationStarted(memo)?.processInstanceId ?? null;
+}
+
+/**
+ * Whether the chain with `memo` hosts `processInstanceId` as an instance of `definition`. A caller's start retains the
+ * definition itself. A start the population made retains the deployment it runs, which is compared with the one
+ * `definition` registered as.
+ */
+export async function retainedStartRuns(host: EngineHost, memo: Readonly<Record<string, JsonValue>> | null,
+  definition: EngineDefinitionIdentity, processInstanceId: string): Promise<boolean> {
+  if (retainedInstanceId(memo) !== processInstanceId) return false;
   const retained = retainedMemo(memo);
-  if (retained === null) return null;
-  return sameIdentity(retained.definition, identity) && retained.processInstanceId === processInstanceId;
+  if (retained !== null) return sameIdentity(retained.definition, definition);
+  const started = populationStarted(memo);
+  const registered = await engineDeploymentScope(host, definition);
+  return started !== null && !("code" in registered) &&
+    started.population === registered.population && started.deploymentId === registered.deploymentId;
 }

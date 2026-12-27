@@ -9,6 +9,7 @@ import { assembleProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
 import { admit, decodeProgram } from "@bpmn-lean/kernel";
 import {
   CapacityBound,
+  NotTakenError,
   canonicalBytes,
   canonicalJson,
   capacityCode,
@@ -59,6 +60,8 @@ export enum EngineDeploymentStatus {
   Registered = "registered",
   /** The population refused the registration with the kernel's code (`deployment.messageStartName`) or its own. */
   Refused = "refused",
+  /** The population had no room for the registration at that moment; the same registration may be made again. */
+  NotTaken = "notTaken",
   IntegrityFailure = "integrityFailure",
 }
 
@@ -88,7 +91,8 @@ export type EngineDeploymentResult =
       versions: readonly (readonly [string, number])[];
       deployedAtMs: number;
     }>
-  | Readonly<{ status: EngineDeploymentStatus.Refused | EngineDeploymentStatus.IntegrityFailure; failure: EngineFailure }>;
+  | Readonly<{ status: EngineDeploymentStatus.Refused | EngineDeploymentStatus.IntegrityFailure; failure: EngineFailure }>
+  | Readonly<{ status: EngineDeploymentStatus.NotTaken; code: string }>;
 
 /** Recompiles the stored version, checks it is what the platform stored, and registers it with the population. */
 export async function registerEngineDeployment(request: EngineDeploymentRequest): Promise<EngineDeploymentResult> {
@@ -98,11 +102,17 @@ export async function registerEngineDeployment(request: EngineDeploymentRequest)
     const code = capacityCode(CapacityBound.Program);
     return { status: EngineDeploymentStatus.Refused, failure: { code, evidence: `The program exceeds the host's byte bound (${code}).` } };
   }
-  const answer = await request.host.population.registerDeployment({
-    deploymentRequestId: engineDeploymentRequestId(compiled.compilation.definition),
-    digest: sha256Hex(canonicalJson(compiled.program)),
-    program: compiled.program,
-  });
+  let answer;
+  try {
+    answer = await request.host.population.registerDeployment({
+      deploymentRequestId: engineDeploymentRequestId(compiled.compilation.definition),
+      digest: sha256Hex(canonicalJson(compiled.program)),
+      program: compiled.program,
+    });
+  } catch (error) {
+    if (error instanceof NotTakenError) return { status: EngineDeploymentStatus.NotTaken, code: error.code };
+    throw error;
+  }
   if ("refused" in answer) {
     return {
       status: EngineDeploymentStatus.Refused,
@@ -159,9 +169,15 @@ export async function engineDeployment(host: EngineHost, definition: EngineDefin
   return answer === null || "refused" in answer ? null : answer;
 }
 
-/** The population scope every start of `definition` runs under, or `definition-not-deployed`. */
+/**
+ * The registered deployment a start runs under. A registration is never withdrawn, so one read before a start is stored
+ * or dispatched serves that start whenever it is sent.
+ */
+export type EngineDeploymentScope = PopulationScope;
+
+/** The deployment every start of `definition` runs under, or `definition-not-deployed`. */
 export async function engineDeploymentScope(host: EngineHost, definition: EngineDefinitionIdentity):
-  Promise<PopulationScope | EngineFailure> {
+  Promise<EngineDeploymentScope | EngineFailure> {
   const deployment = await engineDeployment(host, definition);
   return deployment === null
     ? { code: engineDefinitionNotDeployedCode, evidence: "No population registration holds the definition version." }

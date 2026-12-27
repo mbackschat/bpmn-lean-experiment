@@ -20,6 +20,7 @@ const { createMemoryProcessHost } = await import(new URL("../dist/memory-host.js
 const { Scheduling } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
 const { canonicalBytes, chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as
   typeof import("../src/capacity.ts");
+const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as typeof import("../src/not-taken.ts");
 const codec = await import(new URL("../dist/wire-codec.js", import.meta.url).href) as typeof import("../src/wire-codec.ts");
 const { planHost } = await import(new URL("../dist/host-machine.js", import.meta.url).href) as typeof import("../src/host-machine.ts");
 
@@ -443,8 +444,8 @@ async function handoffHost(emitter: "watcher" | "ticker") {
 test("behind a deferred hand-off a population command is refused as waiting on the drain, and an input that throws no Signal still commits", async () => {
   const { host, population } = await handoffHost("watcher");
   assert.equal((await host.command(workflowId, fx.emitterCompletion(1, 20_000))).outcome, "committed");
-  assert.deepEqual(await population.command("broadcast", { kind: "broadcast", commandId: "b", address: { kind: "named", name: "go" }, variables: [] } as never),
-    { refused: "host.population.handOffsWaiting" });
+  await assert.rejects(population.command("broadcast", { kind: "broadcast", commandId: "b", address: { kind: "named", name: "go" }, variables: [] } as never),
+    (error: unknown) => error instanceof NotTakenError && error.code === "host.population.handOffsWaiting");
   assert.equal((await host.deliver(workflowId, fx.watchDelivery)).outcome, "committed", "the watcher's Message closes its wait");
   assert.ok((await host.hostView("R")).view?.openWaits.some((wait) => wait.id.elementId === "Catch"), "no hand-off was delivered");
   await fx.freeHandoffRoom(population);

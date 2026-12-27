@@ -61,6 +61,8 @@ import {
 } from "./work-repository-values.js";
 import {
   requireCompletionAudit,
+  settledCompletion,
+  validateCompletionOutcome,
   validateClaimInput,
   validateReleaseInput,
 } from "./work-transition-values.js";
@@ -369,6 +371,22 @@ export class PostgresqlWorkRepository {
     actionId: string,
     expectedBinding: WorkCompletionBinding,
   ): Promise<WorkCompletionSubmissionResult> {
+    return await this.#acquireSubmission(actionId, expectedBinding, false);
+  }
+
+  /** Takes over a submission nobody answers for any more, and stores that its answer was lost. */
+  async resumeCompletionSubmission(
+    actionId: string,
+    expectedBinding: WorkCompletionBinding,
+  ): Promise<WorkCompletionSubmissionResult> {
+    return await this.#acquireSubmission(actionId, expectedBinding, true);
+  }
+
+  async #acquireSubmission(
+    actionId: string,
+    expectedBinding: WorkCompletionBinding,
+    interrupted: boolean,
+  ): Promise<WorkCompletionSubmissionResult> {
     const binding = snapshotCompletionBinding(expectedBinding);
     if (binding.actionId !== actionId) return { kind: "conflict" };
     return await this.runtime.transaction(async (session) => {
@@ -386,7 +404,19 @@ export class PostgresqlWorkRepository {
             values: [text(actionId, "actionId")],
           });
           return { kind: "acquired", action: { ...action, state: "submitting" } };
-        case "submitting":
+        case "submitting": {
+          if (!interrupted) return { kind: "retained", action };
+          const result = completionResult(binding, { kind: "indeterminate" });
+          await session.query({
+            text: `
+              UPDATE bpmn_platform.work_completions
+              SET result_json = $1
+              WHERE action_id = $2
+            `,
+            values: [JSON.stringify(result), text(actionId, "actionId")],
+          });
+          return { kind: "acquired", action: { ...action, result } };
+        }
         case "committed":
         case "rejected":
           return { kind: "retained", action };
@@ -398,21 +428,21 @@ export class PostgresqlWorkRepository {
     input: WorkCompletionOutcomeInput,
   ): Promise<WorkCompletionOutcomeResult> {
     const binding = snapshotCompletionBinding(input.binding);
-    const result = completionResult(binding, input.outcome);
-    requireCompletionAudit(input.audit, binding, result.state);
+    validateCompletionOutcome(input, binding);
     return await this.runtime.transaction(async (session) => {
       const observed = await readCompletion(session, binding.actionId, false);
       if (observed === null || !sameJson(observed.binding, binding)) return { kind: "conflict" };
       const claim = await lockClaim(session, binding.task);
       const current = await readCompletion(session, binding.actionId, true);
       if (current === null || !sameJson(current.binding, binding)) return { kind: "conflict" };
+      const { result, audit } = settledCompletion(input, binding, current);
       if (current.state === "committed" || current.state === "rejected") {
         return sameJson(current.result, result)
           ? { kind: "retained", action: current }
           : { kind: "conflict" };
       }
       if (current.state === "indeterminate" && result.state === "indeterminate") {
-        await writeOutbox(session, input.audit);
+        await writeOutbox(session, audit);
         return { kind: "retained", action: current };
       }
       if (current.state !== "submitting") return { kind: "conflict" };
@@ -442,7 +472,7 @@ export class PostgresqlWorkRepository {
           throw new WorkRepositoryIntegrityError("completion refers to an unknown registration");
         }
       }
-      await writeOutbox(session, input.audit);
+      await writeOutbox(session, audit);
       return { kind: "recorded", action: { binding, state: result.state, result } };
     });
   }

@@ -4,12 +4,12 @@
  * Every read distinguishes an ended chain (`closed`), a chain the host does not know (`unknown`) and a host it could
  * not reach (`unavailable`).
  */
-import { workflowClosed, workflowUnknown, type ProcessDescription } from "@bpmn-lean/temporal-host/host";
+import { NotTakenError, workflowClosed, workflowUnknown, type ProcessDescription } from "@bpmn-lean/temporal-host/host";
 
 import { member, occurrenceRoleOf, requireWireString, type EngineBinding, type EngineOccurrenceId, type JsonValue } from "./common.js";
 import type { EngineHost } from "./host.js";
 import { engineProcessLocatorWorkflowId, type EngineProcessLocator } from "./process-locator.js";
-import { retainedMemo } from "./start-dispatch.js";
+import { retainedInstanceId } from "./start-dispatch.js";
 
 /** One open wait of the canonical observation; `detail.kind` names the wait's detail form. */
 export type EngineOpenWait = Readonly<{
@@ -39,10 +39,8 @@ export type Observed =
   | Readonly<{ kind: ObservedKind.Closed | ObservedKind.Unknown | ObservedKind.Unavailable }>;
 
 /**
- * The running chain's description and state. A chain the engine did not start for `processInstanceId`, or whose
- * instance never committed a start, is unknown. A chain the population started, as a Timer-start firing does, carries
- * no start memo; its running kernel state names the instance it hosts, and its address is already derived from that
- * instance's identity (`processInstanceWorkflowId`).
+ * The running chain's description and state. A chain neither the engine nor its population started for
+ * `processInstanceId`, or whose instance never committed a start, is unknown.
  */
 export async function observeProcess(host: EngineHost, locator: EngineProcessLocator, processInstanceId: string): Promise<Observed> {
   const workflowId = engineProcessLocatorWorkflowId(locator);
@@ -50,13 +48,11 @@ export async function observeProcess(host: EngineHost, locator: EngineProcessLoc
   try {
     const description = await host.processes.describe(workflowId);
     if (description === null) return { kind: ObservedKind.Unknown };
-    const memo = retainedMemo(description.memo);
-    if (memo !== null && memo.processInstanceId !== processInstanceId) return { kind: ObservedKind.Unknown };
+    if (retainedInstanceId(description.memo) !== processInstanceId) return { kind: ObservedKind.Unknown };
     if (!description.running) return { kind: ObservedKind.Closed };
     const state = await host.processes.observation(workflowId);
     if (state === null) return { kind: ObservedKind.Unknown };
     const observation = state as unknown as EngineStateObservation;
-    if (memo === null && observation.instanceId !== processInstanceId) return { kind: ObservedKind.Unknown };
     return { kind: ObservedKind.Running, workflowId, description, state: observation };
   } catch {
     return { kind: ObservedKind.Unavailable };
@@ -86,9 +82,10 @@ export function requireOccurrence(value: EngineOccurrenceId, name: string): Engi
 
 /**
  * A command's verdict as Product 2 records it: the kernel's outcome; the chain having ended before it arrived, with
- * the instance's final status (`null` when the ended chain's state could not be read); or the address holding no chain
+ * the instance's final status (`null` when the ended chain's state could not be read); the address holding no chain
  * the host can describe (`processUnknown`), never started or no longer retained, which says nothing about the
- * instance's fate.
+ * instance's fate; or the chain having no room for the command at that moment (`notTaken`, `code` names what was
+ * full). The last speaks of this submission alone: an earlier one of the same command may have been taken.
  */
 export type EngineCommandResult =
   | Readonly<{ kind: "semantic"; commandId: string; outcome: string; code: string | null }>
@@ -97,9 +94,10 @@ export type EngineCommandResult =
       commandId: string;
       receipt: Readonly<{ processInstanceId: string; status: string | null }>;
     }>
-  | Readonly<{ kind: "processUnknown"; commandId: string; processInstanceId: string }>;
+  | Readonly<{ kind: "processUnknown"; commandId: string; processInstanceId: string }>
+  | Readonly<{ kind: "notTaken"; commandId: string; code: string }>;
 
-/** Submits one command stimulus to the chain behind `locator`. */
+/** Submits one command stimulus to the chain behind `locator`; a lost answer is thrown. */
 export async function submitCommand(
   host: EngineHost,
   locator: EngineProcessLocator,
@@ -107,7 +105,13 @@ export async function submitCommand(
   stimulus: Readonly<{ commandId: string } & Record<string, JsonValue>>,
 ): Promise<EngineCommandResult> {
   const workflowId = engineProcessLocatorWorkflowId(locator);
-  const result = await host.processes.command(workflowId, stimulus);
+  let result;
+  try {
+    result = await host.processes.command(workflowId, stimulus);
+  } catch (error) {
+    if (error instanceof NotTakenError) return { kind: "notTaken", commandId: stimulus.commandId, code: error.code };
+    throw error;
+  }
   if (result.outcome === "rejected" && result.code === workflowClosed) {
     return closed(host, workflowId, stimulus.commandId, processInstanceId);
   }

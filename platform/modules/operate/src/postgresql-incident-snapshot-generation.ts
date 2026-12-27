@@ -3,6 +3,8 @@ import type {
   PostgresqlRuntime,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { noRecoveryCandidates, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
 
 import { OperateIncidentIntegrityError } from "./incident-contracts.js";
 
@@ -10,12 +12,14 @@ const maximumCandidateLimit = 1_000;
 
 /** Owns bounded incident generation creation, materialization, and pointer swaps. */
 export class PostgresqlIncidentSnapshotGeneration {
+  readonly #pager = new RecoveryCandidatePager();
+
   constructor(private readonly runtime: PostgresqlRuntime) {}
 
   async listCandidateKeys(
     limitValue: number,
     maxAgeMsValue: number,
-  ): Promise<ReadonlyArray<Uint8Array>> {
+  ): Promise<RecoveryCandidatePage> {
     const limit = requireIncidentSnapshotCandidateLimit(limitValue);
     const maxAgeMs = requireIncidentSnapshotMaximumAge(maxAgeMsValue);
     return await this.runtime.transaction(async (session) => {
@@ -29,27 +33,20 @@ export class PostgresqlIncidentSnapshotGeneration {
       )) {
         generation = await createGeneration(session, control);
       }
-      if (generation === null) return [];
+      if (generation === null) return noRecoveryCandidates;
       await materializeNextBatch(session, generation, limit);
       await completeIncidentSnapshotGenerationIfReady(session, generation);
-      const result = await session.query<CandidateRow>({
+      return await this.#pager.page(session, {
+        family: "operate.incident-snapshot",
         text: `
           SELECT item.process_instance_id AS candidate_key
           FROM bpmn_platform.operate_incident_snapshot_control AS control
           JOIN bpmn_platform.operate_incident_snapshot_generation_items AS item
             ON item.generation = control.building_generation
           WHERE control.singleton = true AND item.state = 'pending'
-          ORDER BY item.process_instance_id ASC
-          LIMIT $1
         `,
-        values: [limit],
-      });
-      return result.rows.map(({ candidate_key: candidateKey }) => {
-        if (!(candidateKey instanceof Uint8Array) || candidateKey.byteLength === 0) {
-          throw new PostgresqlIncidentSnapshotStoredValueError();
-        }
-        return Uint8Array.from(candidateKey);
-      });
+        keyColumns: ["candidate_key"],
+      }, limit);
     });
   }
 }
@@ -119,8 +116,6 @@ type SnapshotControl = Readonly<{
   buildingGeneration: number | null;
   completedGeneration: number | null;
 }>;
-
-type CandidateRow = PostgresqlRow & Readonly<{ candidate_key: unknown }>;
 
 async function lockControl(session: PostgresqlSession): Promise<SnapshotControl> {
   const result = await session.query<PostgresqlRow>({

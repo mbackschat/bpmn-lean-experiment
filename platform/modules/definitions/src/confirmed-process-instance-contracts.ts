@@ -101,11 +101,21 @@ export type DirectProcessInstanceDispatchResult =
       evidence: string;
     }>;
 
+/** `start` sends the start; a refusal is one the engine would meet again, so the start is never sent. */
+export type DirectProcessInstanceReadiness =
+  | Readonly<{ status: "ready"; start: () => Promise<DirectProcessInstanceDispatchResult> }>
+  | Readonly<{ status: "rejected" | "integrityFailure"; evidence: string }>;
+
 /** Product 1 start/describe capability over one already persisted exact intent. */
 export interface DirectProcessInstanceHost {
-  start(
+  /**
+   * Reads everything the start needs and sends nothing. A row is dispatched once only, and a failure after that right is
+   * taken counts as a start that may have been sent; so whatever can fail without having sent it fails here, where a
+   * thrown error leaves the row `reserved` for a later dispatch.
+   */
+  ready(
     reservation: DirectProcessInstanceReservation,
-  ): Promise<DirectProcessInstanceDispatchResult>;
+  ): Promise<DirectProcessInstanceReadiness>;
   describe(
     reservation: DirectProcessInstanceReservation,
   ): Promise<DirectProcessInstanceDescription>;

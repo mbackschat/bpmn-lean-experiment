@@ -10,8 +10,8 @@
  * drain and continues as new; a start whose Signal is deferred, whose caller's next population command waits behind it;
  * an ingress continuing as new while a hand-off is deferred, which hands it back for its successor Run to deliver
  * exactly once; under a lowered Event History budget, a broadcast rolling over before its scan and a publication
- * refused uncommitted before it; and a burst of commands past the server's limit on one execution's unfinished Updates,
- * each answered. The memory host finds each exact knob (`memory-host-capacity.test.ts`), since it judges candidates
+ * refused uncommitted before it; an ingress Run that ends under deployers who never pause; and a burst of commands past
+ * the server's limit on one execution's unfinished Updates, each answered. The memory host finds each exact knob (`memory-host-capacity.test.ts`), since it judges candidates
  * with the Workflow's own measure.
  */
 import assert from "node:assert/strict";
@@ -37,6 +37,7 @@ import type { PopulationActivities } from "../src/population-contract.ts";
 import * as fx from "./fixtures/capacity-journey.ts";
 import { Order, inAWord, orderInstances, orderProgram, orderPublication, reachedBy, reachedTask, recall } from "./fixtures/order-burst.ts";
 
+const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as typeof import("../src/not-taken.ts");
 const { populationIngressWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
 
@@ -350,10 +351,46 @@ test("start barrier: a start whose Signal the full ingress defers answers after 
   assert.equal(deployed.deploymentId, 1);
   const started = await within("the late start", lateStart(client, deployed.deploymentId));
   assert.equal(started.outcome, "committed");
-  assert.deepEqual(await ingress.command("broadcast", { kind: "broadcast", commandId: "after-start", address: { kind: "named", name: "go" }, variables: [] } as never),
-    { refused: "host.population.handOffsWaiting" }, "the caller's next command waits behind the start's Signal");
+  const behind = () => ingress.command("broadcast",
+    { kind: "broadcast", commandId: "after-start", address: { kind: "named", name: "go" }, variables: [] } as never);
+  await assert.rejects(behind(),
+    (error: unknown) => error instanceof NotTakenError && error.code === "host.population.handOffsWaiting",
+    "the caller's next command waits behind the start's Signal");
   await fx.freeHandoffRoom(ingress);
   await until("the start's hand-off settled", () => ingress.backlog(), (backlog) => backlog === 0);
+  // Temporal keeps the outcome of an accepted Update under its ID, so a refusal after acceptance would answer this too.
+  const repeated = await within("the same command again", behind());
+  assert.ok("resolution" in repeated, JSON.stringify(repeated));
+});
+
+// Another Update accepted by a Run that is ending keeps it open, so callers who never pause would keep it from ending.
+test("the ingress's Runs end though three deployers register without a pause, and every request is answered", async () => {
+  const population = `capacity-deployers-${randomUUID()}`;
+  const config = durable(null);
+  const rolloverEvents = 100;
+  const ingress = new PopulationClient(environment.client, taskQueue, population, config, rolloverEvents);
+  const program = await orderProgram(Order.GoesOn);
+  assert.ok("deploymentId" in await ingress.registerDeployment({ deploymentRequestId: `${population}:first`, digest: "d", program }));
+  // A forced rollover waits for the Run's first action.
+  assert.equal(inAWord(await ingress.command("publish", orderPublication(0))), "noMatch");
+  const id = populationIngressWorkflowId(population);
+  let stop = false;
+  const deployers = Array.from({ length: 3 }, async (_, deployer) => {
+    let deployed = 0;
+    for (; !stop; deployed += 1) {
+      const answer = await ingress.registerDeployment({ deploymentRequestId: `${population}:${String(deployer)}:${String(deployed)}`, digest: "d", program });
+      assert.ok("deploymentId" in answer, JSON.stringify(answer));
+    }
+    return deployed;
+  });
+  try {
+    await until("the ingress's next Run", () => chainHistories(environment.client, id), (runs) => runs.length >= 2);
+  } finally {
+    stop = true;
+    const deployed = await Promise.allSettled(deployers);
+    assert.ok(deployed.every((each) => each.status === "fulfilled" && each.value > 0), JSON.stringify(deployed));
+    await environment.client.workflow.getHandle(id).terminate("the deployers are done").catch(() => undefined);
+  }
 });
 
 /**

@@ -33,7 +33,7 @@ export interface MemoryScheduleHost extends ScheduleHost {
    * before acceptance fails it, as it fails the firing Workflow.
    */
   fire(scheduleId: string): Promise<CommandAnswer>;
-  stored: (request: OneShotScheduleRequest) => StoredSchedule | null;
+  stored: (request: OneShotScheduleRequest) => ScheduleRecord | null;
 }
 
 export type MemoryEngineHost = EngineHost & {
@@ -56,8 +56,11 @@ export const servesEverything: EngineServedRequirements = {
   calls: true,
 };
 
+/** What a stored Schedule holds, whenever it is read. */
+export type ScheduleRecord = Omit<StoredSchedule, "observedAtEpochMs">;
+
 /** A stored Schedule exactly as `request` created it, before its action instant. */
-export function pendingSchedule(request: OneShotScheduleRequest, taskQueue: string, paused = false): StoredSchedule {
+export function pendingSchedule(request: OneShotScheduleRequest, taskQueue: string, paused = false): ScheduleRecord {
   const { firing } = request;
   const actionAt = scheduleActionAtMs(firing.dueMs);
   return {
@@ -111,7 +114,8 @@ function memoryScheduleHost(taskQueue: string, population: PopulationHost, now: 
     },
     async describe(scheduleId) {
       const request = created.find((entry) => entry.scheduleId === scheduleId);
-      return request === undefined || deleted.includes(scheduleId) ? null : host.stored(request);
+      const stored = request === undefined || deleted.includes(scheduleId) ? null : host.stored(request);
+      return stored === null ? null : { ...stored, observedAtEpochMs: now() };
     },
     async firing(workflowId) {
       const answer = answers.get(workflowId);

@@ -401,14 +401,92 @@ test("unknown, mismatched command, and mismatched closed receipt stay indetermin
   }
 });
 
+test("a completion the instance did not take gives the claim's place free at once", async () => {
+  let taken = false;
+  const harness = await createHarness({
+    complete: async (commandId) => taken
+      ? { kind: "semantic", commandId, outcome: "committed" }
+      : { kind: "notTaken", commandId },
+  });
+  try {
+    await claim(harness);
+    const refused = {
+      kind: "result",
+      result: { state: "rejected", actionId: "complete-1", taskId: task.id, engineResult: { kind: "notTaken" } },
+    };
+    assert.deepEqual(await harness.service.completeTask("complete-1", completionRequest()), refused);
+    taken = true;
+    assert.deepEqual(await harness.service.completeTask("complete-1", completionRequest()), refused);
+    assert.deepEqual(await harness.service.completeTask("complete-2", completionRequest()), {
+      kind: "result",
+      result: { state: "committed", actionId: "complete-2", taskId: task.id },
+    });
+    assert.deepEqual(
+      harness.audit.map(({ action }) => [action.actionId, action.outcome]),
+      [["claim-1", "claimed"], ["complete-1", "reserved"], ["complete-1", "rejected"],
+        ["complete-2", "reserved"], ["complete-2", "committed"]],
+    );
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a repeat the instance did not take leaves a lost answer uncertain", async () => {
+  let calls = 0;
+  const harness = await createHarness({
+    complete: async (commandId) => {
+      calls += 1;
+      if (calls === 1) throw new Error("response lost");
+      return { kind: "notTaken", commandId };
+    },
+  });
+  try {
+    await claim(harness);
+    for (let round = 0; round < 3; round += 1) {
+      const result = await harness.service.completeTask("complete-1", completionRequest());
+      assert.equal(result.kind === "result" ? result.result.state : result.kind, "indeterminate");
+    }
+    assert.equal(calls, 3);
+    assert.deepEqual(await harness.service.completeTask("complete-2", completionRequest()), { kind: "conflict" });
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a repeat after a restart in the middle of a submission stays uncertain", async () => {
+  const harness = await createHarness({ complete: async (commandId) => ({ kind: "notTaken", commandId }) });
+  try {
+    await claim(harness);
+    const binding = {
+      actionId: "complete-1",
+      actorId: "demo-user",
+      task: reference(),
+      claimGeneration: 1,
+      submittedField: {
+        key: "approved",
+        declaredType: "boolean" as const,
+        value: { kind: "boolean" as const, value: true },
+      },
+    };
+    await harness.repository.reserveCompletion({ binding, audit: completionAudit("reserved") });
+    await harness.repository.beginCompletionSubmission("complete-1", binding);
+
+    const result = await harness.service.completeTask("complete-1", completionRequest());
+    assert.equal(result.kind === "result" ? result.result.state : result.kind, "indeterminate");
+  } finally {
+    await harness.close();
+  }
+});
+
 type CompletionResult =
   | Readonly<{ kind: "semantic"; commandId: string; outcome: "committed" | "rolledBack" | "rejected" | "semanticFailure" | "unsupported" }>
   | Readonly<{ kind: "processClosed"; commandId: string; receipt: Readonly<{ processInstanceId: string }> }>
-  | Readonly<{ kind: "processUnknown"; commandId: string; processInstanceId: string }>;
+  | Readonly<{ kind: "processUnknown"; commandId: string; processInstanceId: string }>
+  | Readonly<{ kind: "notTaken"; commandId: string }>;
 
 type HarnessOptions = Readonly<{
   detailVariables?: readonly unknown[];
-  complete?: () => Promise<CompletionResult>;
+  complete?: (commandId: string) => Promise<CompletionResult>;
 }>;
 
 async function createHarness(options: HarnessOptions = {}) {
@@ -443,9 +521,9 @@ async function createHarness(options: HarnessOptions = {}) {
         inputVariables: structuredClone(options.detailVariables ?? []),
       },
     }),
-    completeWork: async () => {
+    completeWork: async ({ stimulus }: { stimulus: { commandId: string } }) => {
       completionCalls += 1;
-      return options.complete?.() ?? {
+      return options.complete?.(stimulus.commandId) ?? {
         kind: "semantic" as const,
         commandId: "complete-1",
         outcome: "committed" as const,

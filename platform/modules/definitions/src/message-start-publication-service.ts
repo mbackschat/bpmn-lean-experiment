@@ -2,6 +2,7 @@ import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type {
   PutMessageStartPublicationRequest,
 } from "@bpmn-lean/platform-contracts";
+import type { DefinitionDeploymentScope } from "@bpmn-lean/platform-engine-gateway";
 
 import {
 } from "./contracts.js";
@@ -19,6 +20,7 @@ import {
   MessageStartPublicationIntegrityError,
   MessageStartPublicationNotFoundError,
   MessageStartPublicationState,
+  MessageStartPublicationUnregisteredError,
   MessageStartPublicationValidationError,
 } from "./message-start-publication-contracts.js";
 import type {
@@ -71,6 +73,9 @@ export class MessageStartPublicationService {
       this.#requireSamePublicRequest(previous, request);
     }
     const prepared = await this.#prepare(publicationId, request, previous);
+    // A stored publication may be dispatched once only, so one the engine would refuse for now is not stored.
+    const deployment = previous === null ? await this.#dependencies.host.deployment(prepared.request) : null;
+    if (previous === null && deployment === null) throw new MessageStartPublicationUnregisteredError();
     const reservation = previous === null
       ? await this.#dependencies.publications.reserve({
           publicationId,
@@ -85,6 +90,7 @@ export class MessageStartPublicationService {
     const record = await this.#reconcile(
       reservation.record,
       prepared.request,
+      deployment,
     );
     return {
       created: reservation.inserted,
@@ -265,11 +271,13 @@ export class MessageStartPublicationService {
     return { processInstanceId, commandId, workflowId };
   }
 
+  /** `deployment` is the version's registered deployment where the caller has just read it. */
   async #reconcile(
     record: MessageStartPublicationRecord,
     request: MessageStartPublicationHostRequest,
+    deployment: DefinitionDeploymentScope | null = null,
   ): Promise<MessageStartPublicationRecord> {
-    const reconciled = await this.#reconcileLifecycle(record, request);
+    const reconciled = await this.#reconcileLifecycle(record, request, deployment);
     if (reconciled.state === MessageStartPublicationState.Accepted) {
       await this.#publishAccepted(reconciled);
     }
@@ -291,9 +299,14 @@ export class MessageStartPublicationService {
   async #reconcileLifecycle(
     record: MessageStartPublicationRecord,
     request: MessageStartPublicationHostRequest,
+    known: DefinitionDeploymentScope | null = null,
   ): Promise<MessageStartPublicationRecord> {
     switch (record.state) {
       case MessageStartPublicationState.Reserved: {
+        const deployment = known ?? await this.#dependencies.host.deployment(request);
+        if (deployment === null) {
+          return await this.#failIntegrity(record, "the engine holds no registration of the publication's version");
+        }
         const starting = await this.#dependencies.publications.compareAndSet(
           record.publicationId,
           MessageStartPublicationState.Reserved,
@@ -301,7 +314,7 @@ export class MessageStartPublicationService {
         );
         return starting === null
           ? await this.#reconcileCurrent(record.publicationId, request)
-          : await this.#dispatch(starting, request);
+          : await this.#dispatch(starting, request, deployment);
       }
       case MessageStartPublicationState.Starting:
       case MessageStartPublicationState.Indeterminate:
@@ -318,12 +331,14 @@ export class MessageStartPublicationService {
   async #dispatch(
     starting: MessageStartPublicationRecord,
     request: MessageStartPublicationHostRequest,
+    deployment: DefinitionDeploymentScope,
   ): Promise<MessageStartPublicationRecord> {
     let result;
     try {
       result = await this.#dependencies.host.start({
         ...request,
         expectedIntent: { ...starting.intent },
+        deployment,
       });
     } catch {
       return await this.#describe(starting, request);

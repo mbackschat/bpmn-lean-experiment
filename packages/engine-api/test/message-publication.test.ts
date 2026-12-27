@@ -33,7 +33,7 @@ import {
   type EngineProfile,
   type EngineValue,
 } from "@bpmn-lean/engine-api";
-import { Scheduling } from "@bpmn-lean/temporal-host/host";
+import { NotTakenError, Scheduling } from "@bpmn-lean/temporal-host/host";
 
 import { cibProfile, deployed, limits, scenarioBytes, servesEverything, sha256, testHost, testPopulation, type TestHost } from "./support.ts";
 
@@ -197,6 +197,24 @@ test("outside executions-only a publication no wait takes starts the one Message
   if (entry?.kind !== "started") return;
   assert.deepEqual({ ...entry, processInstanceId: null, locator: null },
     { kind: "started", processInstanceId: null, locator: null, deploymentId: 1, version: 1, startEventId: "StartConfirmation" });
+
+  // The started instance publishes like one a caller started, and only as the definition and instance it runs.
+  const definition = await identity(intake);
+  const observed = (expected: EngineDefinitionIdentity, processInstanceId: string) => observeEngineProcessExecution({
+    host, locator: entry.locator, definition: expected, processInstanceId, afterRevision: 0 });
+  const execution = await observed(definition, entry.processInstanceId);
+  assert.equal(execution.status, EnginePublicationStatus.Available);
+  if (execution.status === EnginePublicationStatus.Available) {
+    assert.equal(execution.current?.state.instanceId, entry.processInstanceId);
+  }
+  await deploy(host, orders);
+  for (const other of [
+    await observed(definition, "another"),
+    await observed(await identity(orders), entry.processInstanceId),
+    await observed({ ...definition, ref: { ...definition.ref, version: 2 } }, entry.processInstanceId),
+  ]) {
+    assert.equal(other.status, EnginePublicationStatus.IntegrityFailure);
+  }
   assert.equal(entry.locator, locatorOf(entry.processInstanceId));
   const unknownKey = await publishEngineMessage(request(host, {
     commandId: "unknown-key", mode: EngineMessagePublicationMode.StartOnly, definition: { kind: "currentVersion", definitionKey: "Process_Unknown" },
@@ -302,4 +320,35 @@ test("a population running under another chain configuration refuses a registrat
   const published = await publishEngineMessage(request(host, { criteria: onOrder("A-1") }));
   assert.equal(published.status === EngineMessagePublicationStatus.Resolved && published.result.resolution.kind,
     EnginePopulationResolutionKind.Committed, "the refused requests left the population unchanged");
+});
+
+// The registration is no refusal of the program, so a caller that records refusals must be able to tell the two apart.
+test("a registration the population could not take at that moment is typed as not taken and registers when repeated", async () => {
+  const host = await waitingOrders();
+  const code = "host.population.queueFull";
+  const full = { ...host, population: { ...host.population, registerDeployment: () => Promise.reject(new NotTakenError(code)) } };
+  const bytes = await scenarioBytes(intake.path);
+  const registration = {
+    bytes, sourceId: intake.sourceId, expectedSha256: await sha256(bytes), profile: intake.profile,
+    expectedProcessId: intake.processId, version: 1, limits,
+  };
+  assert.deepEqual(await registerEngineDeployment({ ...registration, host: full }), { status: EngineDeploymentStatus.NotTaken, code });
+  assert.equal((await registerEngineDeployment({ ...registration, host })).status, EngineDeploymentStatus.Registered);
+});
+
+// The population takes the publication once its queue drained, so the caller is told so and nothing is recorded.
+test("a publication the population could not take at that moment is refused with its code and takes effect when repeated", async () => {
+  const host = await waitingOrders();
+  const code = "host.population.queueFull";
+  const full = { ...host, population: { ...host.population, command: () => Promise.reject(new NotTakenError(code)) } };
+  assert.deepEqual(await publishEngineMessage(request(host, { host: full, criteria: onOrder("A-1") })), {
+    status: EngineMessagePublicationStatus.Refused,
+    failure: { code, evidence: `The population refused the publication before accepting it (${code}).` },
+  });
+  const lost = new Error("connection lost");
+  await assert.rejects(publishEngineMessage(request(host, { host: { ...full, population: { ...full.population, command: () => Promise.reject(lost) } } })),
+    (error: unknown) => error === lost);
+  const published = await publishEngineMessage(request(host, { criteria: onOrder("A-1") }));
+  assert.equal(published.status === EngineMessagePublicationStatus.Resolved && published.result.resolution.kind,
+    EnginePopulationResolutionKind.Committed);
 });

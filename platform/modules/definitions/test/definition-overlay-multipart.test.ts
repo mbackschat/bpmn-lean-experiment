@@ -14,7 +14,7 @@ const repository = { allocateNext: refuseServiceEntry, listLatest: refuseService
 const artifacts = { put: refuseServiceEntry, get: refuseServiceEntry };
 const publication = new ConfirmedProcessInstancePublicationService({ repository: new InMemoryConfirmedProcessInstanceRepository(), operate: { recordConfirmedProcessInstance: refuseServiceEntry }, work: { recordConfirmedProcessInstance: refuseServiceEntry } });
 const deployment = new DefinitionDeploymentService({ ...registeringEngine(), compileDefinition: refuseServiceEntry }, artifacts, repository);
-const start = new DefinitionStartService({ prepareDefinitionVersion: refuseServiceEntry, startPreparedDefinitionVersion: refuseServiceEntry, startDefinitionVersion: refuseServiceEntry, describeDefinitionVersionStart: refuseServiceEntry }, artifacts, repository, () => { assert.fail("transport refusal must precede identity allocation"); }, publication);
+const start = new DefinitionStartService({ prepareDefinitionVersion: refuseServiceEntry, definitionVersionDeployment: refuseServiceEntry, startPreparedDefinitionVersion: refuseServiceEntry, startDefinitionVersion: refuseServiceEntry, describeDefinitionVersionStart: refuseServiceEntry }, artifacts, repository, () => { assert.fail("transport refusal must precede identity allocation"); }, publication);
 const routes = new DefinitionHttpRoutes(deployment, start, { maxSourceBytes: 64, reportInternalFailure: unexpectedInternalFailure });
 
 function form(): FormData {

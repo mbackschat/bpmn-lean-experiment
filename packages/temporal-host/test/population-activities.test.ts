@@ -47,6 +47,7 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   wakePopulationEmit: { workflowId: "chain", wake: { run: "run", commandIds: ["command"] } },
   startDeployment: { population: "p", deploymentId: 1, program: {}, summary: null },
   fireTimerStart: { population: "p", config: {}, deploymentId: 1, startEvent: "Start", dueMs: 0, commandId: "firing" } as never,
+  readTimerStart: { population: "p", config: {}, deploymentId: 1, startEvent: "Start", dueMs: 0, commandId: "firing", reads: 1 } as never,
   registerInShard: { population: "p", registration: { workflowId: "chain" }, admitsNew: true, keyRoom: 0 } as never,
   readDeploymentRequest: { population: "p", deploymentRequestId: "request" },
   readDeployment: { population: "p", deploymentId: 1 },
@@ -109,6 +110,25 @@ test("a registration names the same Update ID at the ingress and at its shard on
   assert.ok(first.every((id) => typeof id === "string" && id === first[0]), JSON.stringify(first));
   const later = await ids(2);
   assert.notEqual(later[0], first[0]);
+});
+
+// A reader compares the memo with what it expects the chain to run; without one the platform's History of such an instance
+// stayed a gap for good.
+test("a population start retains the deployment and the instance it runs", async () => {
+  const started: { readonly startWorkflowOperation: { readonly options: { readonly memo?: Record<string, unknown> } } }[] = [];
+  const client = {
+    withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
+    workflow: {
+      getHandle: () => ({ query: async () => ({}) }),
+      executeUpdateWithStart: async (_update: unknown, options: (typeof started)[number]) => {
+        started.push(options);
+        return { kind: "gone" };
+      },
+    },
+  } as unknown as Client;
+  await new MockActivityEnvironment(undefined, { client }).run(createPopulationActivities().startPopulation, requests.startPopulation);
+  assert.deepEqual(started[0]?.startWorkflowOperation.options.memo,
+    { populationStart: { population: "p", deploymentId: 1, processInstanceId: "instance" } });
 });
 
 /**

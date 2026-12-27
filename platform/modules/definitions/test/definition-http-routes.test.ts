@@ -35,6 +35,7 @@ import {
   recordingInternalFailures,
   unexpectedInternalFailure,
 } from "@bpmn-lean/platform-contracts/testing";
+import { testDeployment } from "./support/direct-start-host.ts";
 
 const encoder = new TextEncoder();
 const compilerFailure = new Error("private compiler detail");
@@ -599,6 +600,7 @@ function createFixture(
     prepareDefinitionVersion: async () => {
       throw new Error("start is outside this fixture");
     },
+    definitionVersionDeployment: async () => testDeployment,
     startPreparedDefinitionVersion: async () => {
       throw new Error("start is outside this fixture");
     },

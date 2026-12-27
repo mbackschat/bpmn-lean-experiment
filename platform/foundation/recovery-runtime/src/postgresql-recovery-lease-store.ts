@@ -46,7 +46,11 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
     this.#runtime = runtime;
   }
 
-  /** Claims a stable supplied-order batch in one committed `READ COMMITTED` transaction. */
+  /**
+   * Claims a batch in one committed `READ COMMITTED` transaction: the items eligible longest come first, items eligible
+   * alike in the supplied order. A completed item that is supplied again is eligible anew from then, so it waits behind
+   * every item the batch size left out; in the supplied order alone the first items would take every batch.
+   */
   async claimCandidates(
     input: ClaimCandidatesInput,
   ): Promise<readonly RecoveryLease[]> {
@@ -82,7 +86,7 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
           WHERE
             (lease.state = 'ready' AND lease.next_attempt_at <= clock_timestamp())
             OR (lease.state = 'leased' AND lease.lease_expires_at <= clock_timestamp())
-          ORDER BY candidates.supplied_order
+          ORDER BY coalesce(lease.next_attempt_at, lease.lease_expires_at), candidates.supplied_order
           LIMIT $3
           FOR UPDATE OF lease SKIP LOCKED
         `,

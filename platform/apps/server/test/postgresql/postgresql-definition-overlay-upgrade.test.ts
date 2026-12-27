@@ -130,6 +130,7 @@ if (baseConnectionString === undefined) {
     const dispatched: string[] = []; const described: string[] = [];
     const starter: DefinitionVersionStarter = {
       prepareDefinitionVersion: async () => { throw new Error("recovery cannot reprepare"); }, startDefinitionVersion: async () => { throw new Error("recovery cannot allocate a new start"); },
+      definitionVersionDeployment: async () => ({ population: "test-population", deploymentId: 1 }),
       startPreparedDefinitionVersion: async (request) => { dispatched.push(request.processInstanceId); return { status: DefinitionStartStatus.Started, processInstanceId: request.processInstanceId, source, definition: { processId: definition.processId, semanticProfile: definition.semanticProfile, sourceOverlay: null } }; },
       describeDefinitionVersionStart: async (request) => { described.push(request.processInstanceId); return { status: DefinitionStartDescriptionStatus.Matching }; },
     };

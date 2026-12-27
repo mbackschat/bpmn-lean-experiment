@@ -338,6 +338,8 @@ function rejectedCompletionMessage(
   switch (result.engineResult.kind) {
     case "processClosed":
       return "Completion was rejected because the Process is closed.";
+    case "notTaken":
+      return "The Process instance is busy and did not take the completion. Nothing was changed; you can complete the task again.";
     case "semantic":
       return `Completion was rejected with semantic outcome ${result.engineResult.outcome}.`;
   }

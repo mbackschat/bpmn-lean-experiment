@@ -436,6 +436,11 @@ export interface PopulationPort<P, S, M> {
   /** A machine's wire form, flat whatever its length, which `machineOf` inverts. */
   readonly machineWire: (machine: M) => Wire;
   readonly machineOf: (wire: Wire) => M;
+  /**
+   * What the fan-out has still to do, first item first, each with the canonical bytes `machineWire` writes it in: a
+   * receiver it reaches, or `null` for an intent, whose receivers only its snapshot tells.
+   */
+  readonly fanOutAhead: (machine: M) => readonly { readonly receiver: Wire | null; readonly bytes: number }[];
   /** The machine with no receiver left to spend, so its next step stops at its next receiver as at its bound. */
   readonly fanOutSpent: (machine: M) => M;
   /** The receivers the fan-out may still reach before it stops at the next. */

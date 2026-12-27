@@ -103,9 +103,11 @@ export {
   compileDefinitionForDeployment,
   engineCrossDeploymentCallCode,
   engineDefinitionNotDeployedCode,
+  engineDeploymentScope,
   registerEngineDeployment,
   type EngineDeploymentRequest,
   type EngineDeploymentResult,
+  type EngineDeploymentScope,
 } from "./definition-deployment.js";
 export {
   EngineMessagePublicationMode,

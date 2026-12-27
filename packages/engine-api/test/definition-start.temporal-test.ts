@@ -67,10 +67,10 @@ async function request(path: string, processId: string, processInstanceId: strin
 async function startAndDescribe(start: EngineDefinitionStartRequest) {
   const prepared = await prepareBpmnDefinitionVersionStart(start);
   if (prepared.status !== EngineDefinitionStartStatus.Admitted) throw new Error("not admitted");
-  const started = await startPreparedBpmnDefinitionVersion({ ...start, expectedIntent: prepared.intent });
+  const started = await startPreparedBpmnDefinitionVersion({ ...start, expectedIntent: prepared.intent, deployment: prepared.deployment });
   const description = await describeBpmnDefinitionVersionStart({
     host: runtime.host, processInstanceId: start.processInstanceId, expectedIntent: prepared.intent });
-  const retried = await startPreparedBpmnDefinitionVersion({ ...start, expectedIntent: prepared.intent });
+  const retried = await startPreparedBpmnDefinitionVersion({ ...start, expectedIntent: prepared.intent, deployment: prepared.deployment });
   return { started, description, retried };
 }
 

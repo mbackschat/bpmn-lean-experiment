@@ -45,8 +45,17 @@ registerHooks({
 
 /** The server's default `history.maxInFlightUpdates`. */
 export const serverPlaces = 10;
-/** gRPC's RESOURCE_EXHAUSTED and UNAVAILABLE. */
-const grpc = { resourceExhausted: 8, unavailable: 14 } as const;
+/** How many Updates a Run takes in all, finished ones included (`history.maxTotalUpdates`), refused ones forgotten. */
+export const serverUpdates = 2_000;
+/**
+ * When the server suggests to continue as new, by default: at nine tenths of the Updates
+ * (`history.maxTotalUpdates.suggestContinueAsNewThreshold`), and by `limit.historyCount` and `limit.historySize`.
+ */
+const suggested = { updates: 1_800, events: 4_096, bytes: 4_194_304 } as const;
+/** About what an event takes beside the payload it carries. */
+const eventBytes = 200;
+/** gRPC's RESOURCE_EXHAUSTED, FAILED_PRECONDITION and UNAVAILABLE. */
+const grpc = { resourceExhausted: 8, failedPrecondition: 9, unavailable: 14 } as const;
 /** How often a client's call repeats a request the server had no room for (`@temporalio/client` `grpc-retry.js`). */
 const clientAttempts = 10;
 
@@ -167,10 +176,19 @@ const inWorkflow = (): Context & { readonly run: Run } => {
 };
 
 const copy = <T>(value: T): T => value === undefined ? value : JSON.parse(JSON.stringify(value)) as T;
+const sizeOf = (value: unknown): number => value === undefined ? 0 : JSON.stringify(value).length;
+/** Counts what the server records of `run`. */
+const record = (run: Run, events: number, payload: number): void => {
+  run.info.historyLength += events;
+  run.info.historySize += events * eventBytes + payload;
+};
 /** Lets every promise that can go on do so. */
 const drained = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 const serviceError = (message: string, code: number): ServiceError =>
   new ServiceError(message, { cause: Object.assign(new Error(message), { code, details: message, metadata: {} }) });
+
+/** Whether the client repeats no request that brought `error` (`@temporalio/client` `grpc-retry.js`, `retryableCodes`). */
+const isPrecondition = (error: ServiceError): boolean => (error.cause as { readonly code?: number } | undefined)?.code === grpc.failedPrecondition;
 
 // Code under a stand-in reads its clock and waits by it: a Run at its activation's time, a client or an Activity at the server's.
 const real = { now: Date.now, setTimeout: globalThis.setTimeout, random: Math.random };
@@ -388,7 +406,7 @@ export class TemporalStandIn {
         });
       });
       const settled = await applied.settled;
-      if ("error" in settled && settled.error instanceof ServiceError && attempt < clientAttempts) {
+      if ("error" in settled && settled.error instanceof ServiceError && !isPrecondition(settled.error) && attempt < clientAttempts) {
         await new Promise<void>((again) => { this.after(Math.min(5_000, 1_000 * 1.7 ** attempt), actor, `${actor} waited`, again); });
         continue;
       }
@@ -453,8 +471,6 @@ export class TemporalStandIn {
   /** Gives the Run a job for its next Workflow Task. */
   enqueue(run: Run, job: Job): void {
     run.jobs.push(job);
-    run.info.historyLength += 3;
-    run.info.historySize += 600;
     this.schedule(run);
   }
 
@@ -468,6 +484,10 @@ export class TemporalStandIn {
     if (run.unfinished.length >= serverPlaces) {
       this.history.push(`  no place for ${name} at ${this.name(run.info.workflowId)}`);
       throw serviceError(`limit on number of concurrent in-flight updates has been reached (${String(serverPlaces)})`, grpc.resourceExhausted);
+    }
+    if (run.updates.size >= serverUpdates) {
+      this.history.push(`  no Update left for ${name} at ${this.name(run.info.workflowId)}`);
+      throw serviceError(`The limit on the total number of distinct updates in this workflow has been reached (${String(serverUpdates)})`, grpc.failedPrecondition);
     }
     run.unfinished.push(name);
     let open = true;
@@ -508,7 +528,11 @@ export class TemporalStandIn {
     }
     run.checks = true;
     run.running += 1;
-    void (async () => handler.run(...copy(update.args)))().then((value) => (): void => { update.answer({ value: copy(value) }); }, failed)
+    record(run, 2, sizeOf(update.args));
+    void (async () => handler.run(...copy(update.args)))().then((value) => (): void => {
+      record(run, 0, sizeOf(value));
+      update.answer({ value: copy(value) });
+    }, failed)
       .then((finish) => {
         run.running -= 1;
         run.finished.push(finish);
@@ -520,6 +544,9 @@ export class TemporalStandIn {
     const jobs = run.jobs.splice(0);
     run.now = this.read();
     run.waits = 0;
+    record(run, 3, 0);
+    run.info.continueAsNewSuggested ||= run.updates.size >= suggested.updates || run.info.historyLength >= suggested.events ||
+      run.info.historySize >= suggested.bytes;
     run.checks = jobs.some(({ update }) => !update);
     acting.run({ temporal: this, run, actor: run.info.workflowId, scope: null }, () => {
       for (const { apply } of [...jobs.filter(({ update }) => update), ...jobs.filter(({ update }) => !update)]) {
@@ -606,7 +633,9 @@ export class TemporalStandIn {
     const label = this.once(`${name} of ${this.name(run.info.workflowId)}`);
     const activity = this.options.activities[name] as Handler | undefined;
     if (activity === undefined) throw new Error(`no Activity ${name}`);
-    const arrives = (settled: () => void): void => {
+    record(run, 1, sizeOf(args));
+    const arrives = (settled: () => void, answer?: unknown): void => {
+      record(run, 2, sizeOf(answer));
       if (run.status === "RUNNING") this.enqueue(run, { update: false, apply: settled });
     };
     for (let attempt = 1; ; attempt += 1) {
@@ -624,7 +653,7 @@ export class TemporalStandIn {
         });
       });
       if (answered !== null && "value" in answered) {
-        arrives(() => { resolve(answered.value); });
+        arrives(() => { resolve(answered.value); }, answered.value);
         return;
       }
       if (answered !== null && answered.error instanceof ApplicationFailure && answered.error.nonRetryable === true) {
@@ -687,7 +716,9 @@ function cancellable<T>(start: (run: Run, temporal: TemporalStandIn, resolve: (v
 }
 export const sleep = (ms: number): Promise<void> => cancellable<void>((run, temporal, resolve) => {
   const actor = `timer of ${temporal.name(run.info.workflowId)}`;
+  record(run, 1, 0);
   return temporal.after(ms, actor, actor, () => {
+    record(run, 1, 0);
     if (run.status === "RUNNING") temporal.enqueue(run, { update: false, apply: resolve });
   });
 });

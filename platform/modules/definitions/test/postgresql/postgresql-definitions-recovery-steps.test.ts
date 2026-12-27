@@ -55,6 +55,7 @@ import {
   subscriber,
 } from "./support/definitions-recovery-step-fixture.ts";
 import { overlayBytes, overlayIdentity, registerRetainedOverlayRecoveryContract } from "../support/definitions-repository-contract.ts";
+import { readyStart, testDeployment } from "../support/direct-start-host.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -102,10 +103,10 @@ if (baseUrl === undefined) {
     const recovery = new PostgresqlDirectStartRecoveryStep({
       runtime,
       host: {
-        start: async () => {
+        ready: readyStart(async () => {
           startCalls += 1;
           throw new Error("accepted response was lost");
-        },
+        }),
         describe: async () => {
           describeCalls += 1;
           return { status: "matching" };
@@ -428,12 +429,18 @@ if (baseUrl === undefined) {
     const record = messageRecord(definition, "message\u0000😀", "message-instance");
     await publications.reserve(record);
     let hostCalls = 0;
+    let registryReadable = false;
     const recovery = new PostgresqlMessageStartRecoveryStep({
       runtime,
       artifacts,
       host: {
+        deployment: async () => {
+          if (!registryReadable) throw new Error("the registry could not be read");
+          return testDeployment;
+        },
         start: async (request) => {
           hostCalls += 1;
+          assert.deepEqual(request.deployment, testDeployment);
           assert.equal(
             new TextDecoder().decode(request.bytes),
             "lease-fenced recovery definition",
@@ -450,6 +457,10 @@ if (baseUrl === undefined) {
       locators: { canonicalLocator: (id) => `message:${id}` },
     });
 
+    const unread = await recovery.prepare(messageKey(record.publicationId));
+    assert.equal(unread.kind, PostgresqlDefinitionsRecoveryStepKind.Retry);
+    assert.equal((await publications.get(record.publicationId))?.state, "reserved");
+    registryReadable = true;
     const dispatch = await recovery.prepare(messageKey(record.publicationId));
     assert.equal(hostCalls, 0);
     assert.equal((await publications.get(record.publicationId))?.state, "reserved");
@@ -484,6 +495,7 @@ if (baseUrl === undefined) {
         },
       },
       host: {
+        deployment: async () => testDeployment,
         start: async () => {
           throw new Error("accepted recovery must not start Product 1");
         },
@@ -514,6 +526,7 @@ if (baseUrl === undefined) {
       runtime,
       artifacts,
       host: {
+        deployment: async () => testDeployment,
         start: async () => {
           lostStarts += 1;
           throw new Error("accepted response was lost");

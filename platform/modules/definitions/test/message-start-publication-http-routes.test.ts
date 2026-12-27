@@ -16,6 +16,7 @@ import {
   MessageStartPublicationHttpRoutes,
   MessageStartPublicationIntegrityError,
   MessageStartPublicationNotFoundError,
+  MessageStartPublicationUnregisteredError,
   MessageStartPublicationValidationError,
 } from "@bpmn-lean/platform-definitions";
 import type {
@@ -201,6 +202,11 @@ test("maps changed-target conflict and all private failures without evidence lea
     },
     {
       error: new MessageStartPublicationValidationError("private admission evidence"),
+      status: 422,
+      code: PublicApiErrorCode.InvalidRequest,
+    },
+    {
+      error: new MessageStartPublicationUnregisteredError(),
       status: 422,
       code: PublicApiErrorCode.InvalidRequest,
     },

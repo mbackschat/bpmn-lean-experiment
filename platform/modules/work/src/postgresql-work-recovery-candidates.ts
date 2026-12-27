@@ -1,60 +1,48 @@
-import type {
-  PostgresqlRow,
-  PostgresqlRuntime,
-} from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
+
 import { PostgresqlWorkSnapshotGeneration } from "./postgresql-work-snapshot-generation.js";
 
 const maximumCandidateLimit = 1_000;
+const auditStreamKey = new TextEncoder().encode("stream");
 
 export enum WorkPostgresqlRecoveryFamily {
   WorkAudit = "work.audit",
   WorkSnapshot = "work.snapshot",
 }
 
-/** Read-only, bounded candidate discovery over a caller-owned PostgreSQL runtime. */
+/** Bounded candidate discovery over a caller-owned PostgreSQL runtime; one source keeps the place of every family. */
 export class PostgresqlWorkRecoveryCandidateSource {
-  constructor(private readonly runtime: PostgresqlRuntime) {}
+  readonly #pager = new RecoveryCandidatePager();
+  readonly #snapshots: PostgresqlWorkSnapshotGeneration;
+
+  constructor(private readonly runtime: PostgresqlRuntime) {
+    this.#snapshots = new PostgresqlWorkSnapshotGeneration(runtime);
+  }
 
   async listCandidateKeys(
     family: WorkPostgresqlRecoveryFamily,
     limitValue: number,
     snapshotMaxAgeMs?: number,
-  ): Promise<ReadonlyArray<Uint8Array>> {
+  ): Promise<RecoveryCandidatePage> {
     const limit = requirePositiveSafeInteger(limitValue);
     switch (family) {
       case WorkPostgresqlRecoveryFamily.WorkAudit:
-        return await this.#querySingleton(`
-          SELECT decode('73747265616d', 'hex') AS candidate_key
-          WHERE EXISTS (
-            SELECT 1
-            FROM bpmn_platform.work_audit_outbox
-            WHERE delivered = false
-          )
+        return await this.#pager.singleton(this.runtime, auditStreamKey, `
+          SELECT 1
+          FROM bpmn_platform.work_audit_outbox
+          WHERE delivered = false
         `);
       case WorkPostgresqlRecoveryFamily.WorkSnapshot:
         if (snapshotMaxAgeMs === undefined) {
           throw new TypeError("Work snapshot maximum age is required");
         }
-        return await new PostgresqlWorkSnapshotGeneration(this.runtime)
-          .listCandidateKeys(limit, snapshotMaxAgeMs);
+        return await this.#snapshots.listCandidateKeys(limit, snapshotMaxAgeMs);
       default:
         throw new TypeError(`unknown Work PostgreSQL recovery family: ${String(family)}`);
     }
   }
-
-  async #querySingleton(text: string): Promise<ReadonlyArray<Uint8Array>> {
-    const result = await this.runtime.query<CandidateRow>({ text });
-    return result.rows.map(decodeCandidateKey);
-  }
-}
-
-type CandidateRow = PostgresqlRow & Readonly<{ candidate_key: unknown }>;
-
-function decodeCandidateKey(row: CandidateRow): Uint8Array {
-  if (!(row.candidate_key instanceof Uint8Array) || row.candidate_key.byteLength === 0) {
-    throw new TypeError("Work PostgreSQL recovery candidate key must be nonempty bytea");
-  }
-  return Uint8Array.from(row.candidate_key);
 }
 
 function requirePositiveSafeInteger(value: number): number {

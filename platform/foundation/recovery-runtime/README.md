@@ -1,6 +1,8 @@
 # Recovery runtime
 
-`@bpmn-lean/platform-recovery-runtime` owns generic Product 2 PostgreSQL lease mechanics and the bounded process-local loop that drives one caller-owned recovery family. It owns no domain candidate discovery, payload, table, gateway, public HTTP fact, or application lifecycle.
+`@bpmn-lean/platform-recovery-runtime` owns generic Product 2 PostgreSQL lease mechanics, the pager over a family's candidates and the bounded process-local loop that drives one caller-owned recovery family. It owns no domain population, payload, table, gateway, public HTTP fact, or application lifecycle.
+
+A module describes which of its rows are candidates and the columns that identify them; `RecoveryCandidatePager` alone orders and limits them. Each page continues after the family's previous one and wraps at the end, because a member may stay a candidate for good and a page that always began at the lowest key would never reach those behind it. A loop accepts no other list of keys: the page type can only come from the pager.
 
 Claims and retry eligibility use the PostgreSQL database clock. Claim transactions commit before handlers run. A handler may use its lease-bound `applyWhileOwned` context method to commit a database-only pre-dispatch transition while retaining the exact lease unchanged, perform external work after that transaction closes, and return a completion callback for the separately fenced final transition and lease deletion. A stale token invokes neither callback. Handler deadlines bound what the loop awaits and may signal cooperative cancellation to the handler; they do not promise cancellation of PostgreSQL work or an already dispatched external operation.
 

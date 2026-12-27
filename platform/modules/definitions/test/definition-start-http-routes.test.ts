@@ -36,6 +36,7 @@ import {
   recordingInternalFailures,
   unexpectedInternalFailure,
 } from "@bpmn-lean/platform-contracts/testing";
+import { testDeployment } from "./support/direct-start-host.ts";
 
 const bytes = new TextEncoder().encode("<exact-process/>");
 const storedDefinition = {
@@ -366,6 +367,7 @@ function createFixture(
               protocol: "bpmn-direct-start-v1",
               intentSha256: "b".repeat(64),
             },
+            deployment: testDeployment,
           };
         case StartBehavior.Rejected:
           return {
@@ -389,6 +391,7 @@ function createFixture(
           throw new Error("unreachable throw behavior");
       }
     },
+    definitionVersionDeployment: async () => testDeployment,
     startPreparedDefinitionVersion: async (request) => {
       if (behavior === StartBehavior.Throw) {
         throw new Error("private start detail");

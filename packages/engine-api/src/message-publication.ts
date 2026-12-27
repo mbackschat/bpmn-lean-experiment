@@ -6,6 +6,8 @@
  * instance, as CIB Seven correlates (root decision, WP2, 2026-11-09). The receiver scan, the criteria refusals and the
  * target's recheck are the kernel's ([population semantics](../../../docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md)).
  */
+import { NotTakenError, type CommandAnswer, type PopulationRefusal } from "@bpmn-lean/temporal-host/host";
+
 import {
   requireWireString,
   type EngineBinding,
@@ -87,7 +89,8 @@ export enum EngineMessagePublicationStatus {
   /**
    * The deployment does not serve Messages or the selected definition version is not deployed, so nothing was submitted;
    * or the population refused the publication before accepting it (a full queue, a capacity bound, content its value
-   * codec cannot read, a configuration conflict), so it took no effect and its command identifier stays unrecorded.
+   * codec cannot read, a configuration conflict), so it took no effect and its command identifier stays unrecorded: the
+   * same request may be made again, and takes effect once what refused it for the moment only, as a full queue, ended.
    */
   Refused = "refused",
 }
@@ -115,7 +118,7 @@ export async function publishEngineMessage(request: EngineMessagePublicationRequ
   const address = request.message.kind === "channel"
     ? { channel: structuredClone(request.message.channel) as JsonValue }
     : { name: requireWireString(request.message.name, "message.name") };
-  const answer = await request.host.population.command("publish", {
+  const answer = await takenOrRefused(request.host.population.command("publish", {
     commandId,
     address: { ...address, ...selector },
     criteria: structuredClone(request.criteria) as unknown as JsonValue,
@@ -123,7 +126,7 @@ export async function publishEngineMessage(request: EngineMessagePublicationRequ
     variables: structuredClone(request.variables) as unknown as JsonValue,
     ...(request.businessKey === null ? {} : { businessKey: requireWireString(request.businessKey, "businessKey") }),
     mode: request.mode,
-  });
+  }));
   if ("refused" in answer) {
     return {
       status: EngineMessagePublicationStatus.Refused,
@@ -136,6 +139,19 @@ export async function publishEngineMessage(request: EngineMessagePublicationRequ
     return { status: EngineMessagePublicationStatus.IdentityConflict };
   }
   return { status: EngineMessagePublicationStatus.Resolved, result };
+}
+
+/**
+ * The population's answer, a refusal for the moment only among them: the caller learns the code and asks again itself,
+ * since a publication records no pending state a throw could leave it in.
+ */
+async function takenOrRefused(answer: Promise<CommandAnswer | PopulationRefusal>): Promise<CommandAnswer | PopulationRefusal> {
+  try {
+    return await answer;
+  } catch (error) {
+    if (error instanceof NotTakenError) return { refused: error.code };
+    throw error;
+  }
 }
 
 /**

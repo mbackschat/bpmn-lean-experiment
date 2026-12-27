@@ -14,6 +14,14 @@ import { timerFiringWorkflowType, type CommandAnswer, type TimerFiringArgs } fro
 /** A missed occurrence is taken late only within this window; later than that, the Schedule reports it missed. */
 export const scheduleCatchupWindowMs = 60_000;
 
+/**
+ * How long after its action instant a Schedule may have taken its action up without having recorded it. Temporal gives
+ * up a start that is still unanswered at the end of the catch-up window (Server 1.31.2,
+ * `service/worker/scheduler/workflow.go`, `startWorkflow`) and never repeats it; the second window allows for a late
+ * record and for a reader whose clock runs ahead.
+ */
+const scheduleTakeUpBoundMs = 2 * scheduleCatchupWindowMs;
+
 /** The instant a Schedule fires the occurrence due at `dueMs`: the first whole UTC second not before it. */
 export function scheduleActionAtMs(dueMs: number): number {
   return Math.ceil(dueMs / 1_000) * 1_000;
@@ -34,6 +42,8 @@ export enum ScheduleCreation {
 
 export enum SchedulePhase {
   Pending = "pending",
+  /** The one action was taken up and its result is not recorded yet; a later read tells what became of it. */
+  Firing = "firing",
   Started = "started",
   Missed = "missed",
   Drift = "drift",
@@ -41,7 +51,7 @@ export enum SchedulePhase {
 }
 
 export type ScheduleAssessment =
-  | { readonly phase: SchedulePhase.Pending; readonly paused: boolean }
+  | { readonly phase: SchedulePhase.Pending | SchedulePhase.Firing; readonly paused: boolean }
   | { readonly phase: SchedulePhase.Started; readonly paused: boolean; readonly workflowId: string }
   | { readonly phase: SchedulePhase.Missed; readonly paused: boolean }
   | { readonly phase: SchedulePhase.Drift | SchedulePhase.InvalidPhase; readonly evidence: string };
@@ -66,6 +76,8 @@ export interface StoredSchedule {
   /** Workflow IDs of the taken actions' firing Workflows, recent ones first-to-last, then running ones. */
   readonly recentWorkflowIds: readonly string[];
   readonly runningWorkflowIds: readonly string[];
+  /** When the host read this, by the reader's clock. */
+  readonly observedAtEpochMs: number;
 }
 
 export interface ExpectedSchedule {
@@ -105,8 +117,11 @@ function immutableDrift(stored: StoredSchedule, expected: ExpectedSchedule): str
 }
 
 /**
- * Separates the immutable stored Schedule from its one-action phase: pending before the action instant, started once
- * its single action ran (naming the firing Workflow it started), missed when the catch-up window passed without it.
+ * Separates the immutable stored Schedule from its one-action phase: pending before the action instant, firing while its
+ * single action runs, started once it ran (naming the firing Workflow it started), missed when the catch-up window
+ * passed without it. Temporal spends the remaining action before it starts the Workflow and counts the action as taken
+ * only after, so a read between the two shows neither; an action whose start failed shows the same for good, and
+ * only the time tells them apart.
  */
 export function assessSchedule(stored: StoredSchedule, expected: ExpectedSchedule): ScheduleAssessment {
   const drift = immutableDrift(stored, expected);
@@ -116,6 +131,13 @@ export function assessSchedule(stored: StoredSchedule, expected: ExpectedSchedul
       stored.recentWorkflowIds.length === 0 && stored.runningWorkflowIds.length === 0 &&
       stored.nextActionEpochMs.length === 1 && stored.nextActionEpochMs[0] === scheduleActionAtMs(expected.dueAtEpochMs)) {
     return { phase: SchedulePhase.Pending, paused: stored.paused };
+  }
+  if (stored.remainingActions === 0 && stored.actionsTaken === 0 && stored.actionsMissed === 0 && quiet &&
+      stored.recentWorkflowIds.length === 0 && stored.runningWorkflowIds.length === 0 &&
+      stored.nextActionEpochMs.length === 0) {
+    return stored.observedAtEpochMs <= scheduleActionAtMs(expected.dueAtEpochMs) + scheduleTakeUpBoundMs
+      ? { phase: SchedulePhase.Firing, paused: stored.paused }
+      : { phase: SchedulePhase.InvalidPhase, evidence: "The Schedule took its action up but never recorded a started Workflow." };
   }
   if (stored.remainingActions === 0 && stored.actionsTaken === 1 && stored.actionsMissed === 0 && quiet &&
       stored.nextActionEpochMs.length === 0) {
@@ -131,7 +153,7 @@ export function assessSchedule(stored: StoredSchedule, expected: ExpectedSchedul
       stored.nextActionEpochMs.length === 0) {
     return { phase: SchedulePhase.Missed, paused: stored.paused };
   }
-  return { phase: SchedulePhase.InvalidPhase, evidence: "Schedule counters describe neither pending, started nor missed." };
+  return { phase: SchedulePhase.InvalidPhase, evidence: "Schedule counters describe neither pending, firing, started nor missed." };
 }
 
 /**

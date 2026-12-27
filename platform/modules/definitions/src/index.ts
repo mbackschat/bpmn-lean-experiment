@@ -3,6 +3,7 @@ export {
   DefinitionDeploymentStatus,
   DefinitionDeploymentIntegrityError,
   DefinitionEngineRegistrationError,
+  DefinitionRegistrationNotTakenError,
   DefinitionStartIntegrityError,
   DefinitionVersionStartStatus,
 } from "./contracts.js";
@@ -69,6 +70,7 @@ export type {
   DirectProcessInstanceDispatchResult,
   DirectProcessInstanceHost,
   DirectProcessInstanceIntent,
+  DirectProcessInstanceReadiness,
   DirectProcessInstanceReservation,
   ProcessWorkLocatorFactory,
 } from "./confirmed-process-instance-contracts.js";
@@ -168,6 +170,7 @@ export {
   MessageStartPublicationIntegrityError,
   MessageStartPublicationNotFoundError,
   MessageStartPublicationState,
+  MessageStartPublicationUnregisteredError,
   MessageStartPublicationValidationError,
 } from "./message-start-publication-contracts.js";
 export type {
