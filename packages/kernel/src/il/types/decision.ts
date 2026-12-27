@@ -211,9 +211,12 @@ export interface DecisionResource {
 
 /**
  * The significant digits of `coefficient`, trailing zeros dropped: at most 15 is exact both as a Decimal128 and as a
- * Java `double` (DECISION-SEMANTICS-SPEC item 4).
+ * Java `double` (DECISION-SEMANTICS-SPEC item 4). The zeros are counted from the end: `/0+$/` tries again from every zero
+ * of a run that ends elsewhere, 16 s for 100,000 of them (Node 26.14, 2026-12-27).
  */
 export function significantDigits(coefficient: bigint): number {
-  const digits = (coefficient < 0n ? -coefficient : coefficient).toString().replace(/0+$/u, "");
-  return Math.max(digits.length, 1);
+  const digits = (coefficient < 0n ? -coefficient : coefficient).toString();
+  let end = digits.length;
+  while (end > 1 && digits.charCodeAt(end - 1) === 0x30) end -= 1;
+  return end;
 }

@@ -1,7 +1,7 @@
 /**
  * The kernel reads a text in time linear in its length. A Workflow activation has 5 s, and V8's own searches compare
  * again from every place where a long part of the needle matched, as a pattern tries again from every place it can split
- * a run of digits at: over these texts each would take many seconds to minutes. What the searches find is `packages/kernel/test/juel-evaluation.test.ts`, paired with Lean; the texts
+ * a run of digits or zeros at: over these texts each would take many seconds to minutes. What the searches find is `packages/kernel/test/juel-evaluation.test.ts`, paired with Lean; the texts
  * here are out of reach of Lean's definitions, which state the meaning and compare at every place.
  */
 import assert from "node:assert/strict";
@@ -21,6 +21,9 @@ type Coercion = Readonly<{
 const { double, firstIndex, lastIndex, replaceUnits, text } =
   // guard-exception(16): lean-law Kernel.Feature.Data.Juel.replaceUnits: the module that holds the internal searches.
   await import(path.join(projectRoot, "packages/kernel/dist/feature/data/juel/coercion.js")) as Coercion;
+const { significantDigits } =
+  // guard-exception(16): lean-law Kernel.significantDigits: the module that holds the internal count.
+  await import(path.join(projectRoot, "packages/kernel/dist/il/types/decision.js")) as { significantDigits: (coefficient: bigint) => number };
 
 /** Generous, as a slow machine shares it with other work: each reading here takes milliseconds. */
 const withinMs = 5_000;
@@ -37,6 +40,7 @@ const readings: readonly (readonly [string, () => void])[] = [
     const failed = double(text("nine"), text("1.0"));
     assert.deepEqual(double(text(`${"9".repeat(100_000)}x`), text("1.0")), failed);
   }],
+  ["the count of significant digits around a run of zeros", () => { assert.equal(significantDigits(10n ** 100_000n + 1n), 100_001); }],
 ];
 for (const [name, reading] of readings) {
   test(`${name} takes linear time`, () => {
