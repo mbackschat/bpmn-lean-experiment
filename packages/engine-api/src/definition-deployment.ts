@@ -3,7 +3,7 @@
  * which numbers it and versions its keys as the kernel deploys (`Kernel.Population.deploy`). Every engine start of the
  * version runs under the deployment the registration answered, and a publication reaches only registered deployments'
  * instances. The registration is keyed by the version's definition identity and its program's digest, so a repeated
- * registration answers as the first and another program under the same identity is refused.
+ * registration answers as the first, once that one is recorded, and another program under the same identity is refused.
  */
 import { ReadRefusalCode, assembleProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
 import { admit, decodeProgram } from "@bpmn-lean/kernel";

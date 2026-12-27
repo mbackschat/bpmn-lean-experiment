@@ -133,6 +133,18 @@ test("a key shard refuses a write past its room with its code and keeps its reco
   assert.ok(full.bytes <= keys.keyShardCapacity.bytes, "a write within the room is taken");
 });
 
+// Temporal refuses a payload past `limit.blobSize.error`, 2 MB by default, as INVALID_ARGUMENT, which fails the write for
+// good after its deployment became visible (`population-ingress.ts`).
+test("the widest write a key shard takes is a twelfth of what Temporal takes as one payload", () => {
+  const written = (width: number): KeyWrites =>
+    ({ ordinal: 4_096, records: { keys: [{ key: "k".repeat(width), count: 1, current: null }], names: [] }, requests: [] });
+  const beside = afterWrite(keys.emptyKeyShard, written(0)).bytes;
+  const widest = written(keys.keyShardCapacity.bytes - beside);
+  assert.equal(keys.keyShardRoom(keys.emptyKeyShard, widest), null);
+  assert.equal(keys.keyShardRoom(keys.emptyKeyShard, written(keys.keyShardCapacity.bytes - beside + 1)), keys.registryKeysFullCode);
+  assert.ok(12 * Buffer.byteLength(JSON.stringify(widest)) < 2 * 1_024 * 1_024);
+});
+
 test("a key shard records a request's answer once, in the shard its identifier spreads to", () => {
   const record = (id: string, digest = "d") => ({ deploymentRequestId: id, digest, answer: { refused: "x" } });
   const at = (id: string) => ({ ordinal: 1, records: keys.noRecords, requests: [record(id)] });

@@ -348,7 +348,12 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       if (writes !== null) {
         if (canonicalJson(writes) !== canonicalJson(measured)) throw new TypeError("a deployment applied writes the key shards did not measure");
         // The request's record last: whoever finds it, a repeat refused for the moment included, takes the registration for
-        // complete (`PopulationClient.registerDeployment`), which it is once every other shard took its records.
+        // complete (`PopulationClient.registerDeployment`), which it is once every other shard took its records. That is no
+        // all or nothing: the ingress holds the deployment by now, and a write that failed for good would leave it without
+        // its records, to be registered a second time by the next sending. Temporal repeats every failure of a write but
+        // INVALID_ARGUMENT (`failingForGood`), which no request the ingress takes meets under Temporal's default limits: a
+        // write's identifiers are digests, and its records fit one shard's room, 163,840 bytes of the 2 MB a payload may have.
+        // An operator who fails or cancels the Activity, or a server whose limit lies below that room, still leaves it so.
         const parts = writesByShard(writes, keyShardOf);
         const refusals: (string | null)[] = [];
         for (const group of [parts.filter(([, part]) => part.requests.length === 0), parts.filter(([, part]) => part.requests.length > 0)]) {

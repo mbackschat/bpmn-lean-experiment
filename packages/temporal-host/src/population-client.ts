@@ -238,6 +238,7 @@ export class PopulationClient implements PopulationHost {
   /**
    * Registers a deployment. A request's record is written after every other record of its deployment, so one that is found
    * after a refusal shows a complete registration: its answer stands for a refusal for the moment and beside one for good.
+   * None shows nothing: an earlier sending may be registering, its deployment visible before its record, or on its way.
    */
   async registerDeployment(request: Omit<DeploymentRequest, "config">): Promise<RegistrationAnswer> {
     const sending = await this.sent<RegisteredAnswer>(() => this.client.workflow.executeUpdateWithStart(registerDeploymentUpdate, {
