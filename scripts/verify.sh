@@ -118,6 +118,12 @@ verify_runtime() {
   export KERNEL_BUILD_REFERENCE_CPU
   node scripts/kernel-build-budget.ts typescript
   ./scripts/pnpm.sh run test:bpmn-source:built
+}
+
+# The live CIB Seven engine against the retained evidence, in a hosted job of its own: inside the runtime lane it took 5
+# to 6 of that job's 14 to 15 minutes, past 70% of its limit on a slower runner (Verify runs 52139864943 and 52147621573,
+# 2026-12-27). It reads no TypeScript build and no Lean output.
+verify_cib_oracle() {
   ./scripts/test-cibseven-oracle.sh
 }
 
@@ -169,6 +175,7 @@ case "${1:-all}" in
     verify_lean_library
     verify_lean_measured
     verify_runtime
+    verify_cib_oracle
     verify_differential
     verify_differential_invariance
     verify_temporal
@@ -180,12 +187,13 @@ case "${1:-all}" in
   lean-clean) verify_lean_clean ;;
   lean-increments) verify_lean_increments ;;
   runtime) verify_common; verify_runtime ;;
+  cib-oracle) verify_cib_oracle ;;
   differential) build_verification_typescript; verify_differential ;;
   differential-invariance) build_verification_typescript; verify_differential_invariance ;;
   schedule-oracle) build_verification_typescript; verify_schedule_oracle ;;
   temporal) verify_temporal ;;
   temporal-differential) verify_temporal_differential ;;
   pipeline) verify_pipeline ;;
-  *) echo "usage: $0 [all|lean-library|lean-checks|lean-clean|lean-increments|runtime|differential|differential-invariance|schedule-oracle|temporal|temporal-differential|pipeline]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|lean-library|lean-checks|lean-clean|lean-increments|runtime|cib-oracle|differential|differential-invariance|schedule-oracle|temporal|temporal-differential|pipeline]" >&2; exit 2 ;;
 esac
 exit "$verify_failed"

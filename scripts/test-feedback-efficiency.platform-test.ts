@@ -52,8 +52,9 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   assert.match(showcaseWorkflow, /test:pre-push:showcase/u);
   assert.match(uiWorkflow, /test:pre-push:ui/u);
   assert.match(verifyWorkflow, /node scripts\/ci-change-selection\.ts/u);
-  assert.equal(matches(verifyWorkflow, /if: needs\.changes\.outputs\.product1 == 'true'/gu), 13);
+  assert.equal(matches(verifyWorkflow, /if: needs\.changes\.outputs\.product1 == 'true'/gu), 14);
   assert.match(verifyWorkflow, /^  verify_lean:$/mu);
+  assert.match(verifyWorkflow, /^  verify_cib_oracle:$/mu);
   assert.match(verifyWorkflow, /^  verify_differential:$/mu);
   assert.match(verifyWorkflow, /^  verify_differential_invariance:$/mu);
   assert.match(verifyWorkflow, /^  verify_schedule_oracle:$/mu);
@@ -83,7 +84,7 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   assert.match(verifyWorkflow, /run: \.\/scripts\/verify\.sh temporal-differential\n/u);
   assert.match(verifyWorkflow, /run: \.\/scripts\/verify\.sh pipeline\n/u);
   assert.match(verifyWorkflow, /name: verify-complete/u);
-  assert.match(verifyWorkflow, /test "\$\{\{ needs\.changes\.outputs\.product1 \}\}" = "false" \|\| \{\n            test "\$\{\{ needs\.verify_lean\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_checks\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_clean_1\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_clean_2\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_increments\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_bound\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_runtime\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_differential\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_differential_invariance\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_schedule_oracle\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_temporal\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_temporal_differential\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_pipeline\.result \}\}" = "success"\n          \}/u);
+  assert.match(verifyWorkflow, /test "\$\{\{ needs\.changes\.outputs\.product1 \}\}" = "false" \|\| \{\n            test "\$\{\{ needs\.verify_lean\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_checks\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_clean_1\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_clean_2\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_increments\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_lean_bound\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_runtime\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_cib_oracle\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_differential\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_differential_invariance\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_schedule_oracle\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_temporal\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_temporal_differential\.result \}\}" = "success"\n            test "\$\{\{ needs\.verify_pipeline\.result \}\}" = "success"\n          \}/u);
   assert.doesNotMatch(uiWorkflow, /test:platform-operations-checkpoint/u);
   assert.doesNotMatch(platformWorkflow, /playwright|chromium|test:ui-quality/iu);
   assert.doesNotMatch(platformWorkflow, /postgres(?:ql)?:18\.4|BPMN_TEST_POSTGRES_URL/iu);
@@ -196,7 +197,7 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   }
   assert.doesNotMatch(verifyScript, /test:contracts|check:source-hygiene|test:infrastructure:runtime/u);
   assert.doesNotMatch(verifyScript, /lake\.sh build checkCheckedSourceRelationExperiment/u);
-  for (const stage of ["verify_common", "verify_lean_library", "verify_lean_checks", "verify_lean_clean", "verify_lean_increments", "verify_lean_measured", "verify_runtime", "verify_temporal", "verify_temporal_differential", "verify_pipeline"]) {
+  for (const stage of ["verify_common", "verify_lean_library", "verify_lean_checks", "verify_lean_clean", "verify_lean_increments", "verify_lean_measured", "verify_runtime", "verify_cib_oracle", "verify_temporal", "verify_temporal_differential", "verify_pipeline"]) {
     assert.notEqual(shellFunction(verifyScript, stage), null, `${stage} must own one verification stage`);
   }
   // Guard 6's axiom scan and the cross-cone compositions run after the library build, in the lane that owns it; guard
@@ -212,13 +213,16 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   for (const stage of ["verify_lean_checks", "verify_lean_clean", "verify_lean_increments", "verify_lean_measured"]) {
     assert.doesNotMatch(shellFunction(verifyScript, stage) ?? "", /kernel-axioms|kernel-compositions/u, `${stage} is a guard 15 lane`);
   }
-  assert.match(verifyScript, /all\)\n\s+verify_common\n\s+verify_lean_library\n\s+verify_lean_measured\n\s+verify_runtime\n\s+verify_differential\n\s+verify_differential_invariance\n\s+verify_temporal\n\s+verify_temporal_differential\n\s+verify_pipeline\n\s+;;/u);
+  assert.match(verifyScript, /all\)\n\s+verify_common\n\s+verify_lean_library\n\s+verify_lean_measured\n\s+verify_runtime\n\s+verify_cib_oracle\n\s+verify_differential\n\s+verify_differential_invariance\n\s+verify_temporal\n\s+verify_temporal_differential\n\s+verify_pipeline\n\s+;;/u);
   assert.match(shellFunction(verifyScript, "verify_lean_measured") ?? "", /verify_lean_checks\n\s+verify_lean_clean\n\s+verify_lean_clean\n\s+verify_lean_increments\n\s+node scripts\/kernel-build-budget\.ts bound /u);
   assert.match(verifyScript, /lean-library\) verify_lean_library ;;/u);
   assert.match(verifyScript, /lean-checks\) verify_lean_checks ;;/u);
   assert.match(verifyScript, /lean-clean\) verify_lean_clean ;;/u);
   assert.match(verifyScript, /lean-increments\) verify_lean_increments ;;/u);
   assert.match(verifyScript, /runtime\) verify_common; verify_runtime ;;/u);
+  assert.match(verifyScript, /cib-oracle\) verify_cib_oracle ;;/u);
+  // The live engine took a third to half of the runtime job, past 70% of its limit on a slower runner (Verify runs 52139864943, 52147621573).
+  assert.doesNotMatch(shellFunction(verifyScript, "verify_runtime") ?? "", /cibseven/u);
   assert.match(verifyScript, /  temporal\) verify_temporal ;;/u);
   assert.match(verifyScript, /  temporal-differential\) verify_temporal_differential ;;/u);
   assert.match(verifyScript, /pipeline\) verify_pipeline ;;/u);

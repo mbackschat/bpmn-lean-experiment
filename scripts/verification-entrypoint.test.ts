@@ -182,6 +182,7 @@ test("a verification stage reports every independent failure, and stops only whe
     assert.equal(red.built, true, "the later jobs still get the build");
     assert.deepEqual(ran(red.stdout), ran(green.stdout), "every other check ran");
     for (const name of ["test:infrastructure", "test:kernel"]) assert.match(red.stdout, new RegExp(`::error [^\\n]*run ${name}$`, "mu"));
+    assert.deepEqual(ran(run("cib-oracle", "").stdout), ["RAN "], "the oracle lane runs the oracle alone and needs no build");
     const unbuilt = run("runtime", "build:verification-typescript");
     assert.equal(unbuilt.status, 1);
     assert.equal(unbuilt.built, false);

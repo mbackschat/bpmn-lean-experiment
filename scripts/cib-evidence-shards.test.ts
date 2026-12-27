@@ -208,7 +208,7 @@ test("the hosted replay runs one bounded job per shard and verifies the runtime 
   // the runtime job, which ran at 90-99% of its 20-minute limit in Verify runs 47607848918-47616223239, ENGINEERING-POLICY:55).
   // The pipeline compares the kernel with the retained answers; without the new set a replay's own run compared none of
   // a new witness's answers and passed (Verify runs 50634328781 and 50650836674; the next run found the disagreements).
-  for (const [job, lane] of [["verify_runtime", "runtime"], ["verify_differential", "differential"], ["verify_pipeline", "pipeline"]] as const) {
+  for (const [job, lane] of [["verify_runtime", "runtime"], ["verify_cib_oracle", "cib-oracle"], ["verify_differential", "differential"], ["verify_pipeline", "pipeline"]] as const) {
     const runtime = jobBlock(workflow, job);
     if (job !== "verify_pipeline") {
       assert.match(runtime, /^ {4}needs:\n {6}- changes\n {6}- replace_cib_evidence$/mu);
