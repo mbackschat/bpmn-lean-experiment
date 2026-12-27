@@ -140,7 +140,7 @@ test("an ended instance stays until its hand-off is settled, since only it holds
 
 test("a chain continues as new as often as its inputs ask for", async () => {
   const tasks = Array.from({ length: 140 }, (_, index) => `T${String(index)}`);
-  const run = await open({ ...startOf(await boundarySequence("message", true, ...tasks.map((id) => [id, []] as const))), population: null });
+  const run = await open({ ...startOf(await boundarySequence("message", true, ...tasks.map((id) => [id, []] as const))), population: null } as RunProcessArgs);
   run.ingress.suggests = true;
   for (const id of tasks.slice(0, -1)) assert.equal(outcome(await run.command(completing(id))), "committed", `${id} in Run ${String(run.runs())}`);
   assert.deepEqual([run.runs() > 129, run.snapshot().halt, run.result()], [true, null, null]);
