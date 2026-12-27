@@ -103,7 +103,9 @@ def TaskListener.timeout? (listener : TaskListener) : Option TaskTimeout :=
 mapping from its `camunda:src` or `srcExpr` to its `dst`, `none` for a Property that declares none of them, which reads
 and writes nothing. -/
 structure TaskProperty where
+  -- guard-exception(19): names the Property for a reader; what runs is decided by its presence and its write alone.
   id : String
+  -- guard-exception(19): names the Property for a reader; what runs is decided by its presence and its write alone.
   name : Option String := none
   write : Option Mapping := none
 
