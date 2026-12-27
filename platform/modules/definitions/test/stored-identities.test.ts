@@ -18,6 +18,7 @@ import {
   MessageStartPublicationService,
   MessageStartPublicationState,
   PostgresqlConfirmedProcessInstanceRepository,
+  PostgresqlDefinitionScheduleRecoveryStep,
   PostgresqlDefinitionScheduleRepository,
   PostgresqlDefinitionsRecoveryCandidateSource,
   PostgresqlDefinitionsRecoveryStepKind,
@@ -325,6 +326,28 @@ test("a Schedule rewritten while the host answered for it is asked about anew", 
   });
   assert.equal((await service.get(scheduleReference("a")))?.status, "scheduled");
   assert.deepEqual(asked, ["host:a", "host:other"]);
+});
+
+test("the worker records no failure against a Schedule that was rewritten while the host answered for it", async () => {
+  const stored = new ByteKeyedPostgresql();
+  const { schedules } = overPostgresql(stored.runtime);
+  await schedules.reserve(schedule("a"));
+  await schedules.compareAndSet(await judgedIn("creating", schedules.get(scheduleReference("a"))), { state: "creatingHost" });
+  const unused = async () => assert.fail("only a creation is under way");
+  const recovery = new PostgresqlDefinitionScheduleRecoveryStep({
+    runtime: stored.runtime, artifacts: readerDependencies([]).artifacts,
+    host: {
+      createOrCompare: async () => {
+        stored.rows("definition_schedules")[0]!.host_schedule_id = Buffer.from("host:other");
+        return { phase: "integrityFailure", evidence: "another Schedule" };
+      },
+      inspect: unused, pause: unused, hold: unused, delete: unused,
+    },
+  });
+  const step = await recovery.prepare(encodeDefinitionsRecoveryCandidateKey({
+    family: DefinitionsRecoveryFamily.Schedule, reference: scheduleReference("a"),
+  }));
+  assert.equal(step.kind, PostgresqlDefinitionsRecoveryStepKind.Complete);
 });
 
 function readerDependencies(started: string[], sent: () => Promise<void> = async () => undefined) {

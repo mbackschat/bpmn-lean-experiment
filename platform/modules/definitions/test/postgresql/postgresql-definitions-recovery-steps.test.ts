@@ -333,10 +333,10 @@ if (baseUrl === undefined) {
     const schedules = new PostgresqlDefinitionScheduleRepository(runtime);
     return {
       definition, definitions, artifacts, schedules,
-      recover: async (_service, host) => {
+      recover: async (_service, host, steps) => {
         const [row] = await schedules.listForDefinition(definition);
         assert.ok(row !== undefined);
-        return await recoverScheduleThroughWorker(runtime, artifacts, host, row.reference);
+        return await recoverScheduleThroughWorker(runtime, artifacts, host, row.reference, steps);
       },
       close: async () => undefined,
     };

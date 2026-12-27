@@ -22,7 +22,7 @@ import type {
   DefinitionScheduleTransition,
   NewDefinitionScheduleRecord,
 } from "./definition-schedule-contracts.js";
-import { requireCanonicalDueAt, requireOwnSchedule } from "./definition-schedule-values.js";
+import { isTerminalSchedule, requireCanonicalDueAt, requireOwnSchedule } from "./definition-schedule-values.js";
 import {
   decodeNonemptyDefinitionMetadata,
   encodeNullablePostgresqlText,
@@ -310,7 +310,7 @@ export function decodePostgresqlDefinitionScheduleRecord(
   const refusalCode = requireNullableString(row, "refusal_code");
   requireStateFields(state, cancellationOrigin, processLocator, refusalCode);
   const cleanupComplete = requireBoolean(row, "cleanup_complete");
-  if (!isTerminal(state) && cleanupComplete) {
+  if (!isTerminalSchedule(state) && cleanupComplete) {
     throw new TypeError("PostgreSQL schedule cleaned a nonterminal Schedule");
   }
   return {
@@ -382,7 +382,7 @@ function requireLegalTransition(
   next: DefinitionScheduleRecord,
 ): void {
   const legal = current.state === next.state
-    ? isTerminal(current.state) && !current.cleanupComplete && next.cleanupComplete
+    ? isTerminalSchedule(current.state) && !current.cleanupComplete && next.cleanupComplete
     : legalNextStates(current.state).includes(next.state);
   if (!legal) {
     throw new DefinitionScheduleIntegrityError(
@@ -472,13 +472,6 @@ function decodeCancellationOrigin(
   if (value === null || value === DefinitionScheduleState.CreatingHost ||
       value === DefinitionScheduleState.Scheduled) return value;
   throw new TypeError("PostgreSQL schedule has invalid cancellation origin");
-}
-
-function isTerminal(state: DefinitionScheduleState): boolean {
-  return state === DefinitionScheduleState.Started ||
-    state === DefinitionScheduleState.Refused ||
-    state === DefinitionScheduleState.Missed ||
-    state === DefinitionScheduleState.Cancelled;
 }
 
 function requireInputString(value: string, label: string): void {

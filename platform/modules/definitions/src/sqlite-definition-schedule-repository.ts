@@ -18,7 +18,7 @@ import {
   DefinitionScheduleIntegrityError,
   DefinitionScheduleState,
 } from "./definition-schedule-contracts.js";
-import { requireCanonicalDueAt, requireOwnSchedule } from "./definition-schedule-values.js";
+import { isTerminalSchedule, requireCanonicalDueAt, requireOwnSchedule } from "./definition-schedule-values.js";
 import { requireDefinitionDatabaseSchemaEpoch } from "./database-schema-epoch.js";
 import { immediately } from "./sqlite-immediate-transaction.js";
 import type {
@@ -318,7 +318,7 @@ function decodeRecord(row: Record<string, SQLOutputValue>): DefinitionScheduleRe
   }
   const dueAt = requireCanonicalDueAt(requireNonemptyString(row, "due_at"));
   const cleanupComplete = requireBoolean(row, "cleanup_complete");
-  if (!isTerminal(state) && cleanupComplete) {
+  if (!isTerminalSchedule(state) && cleanupComplete) {
     throw new TypeError("SQLite schedule row cleaned a nonterminal Schedule");
   }
   return {
@@ -389,7 +389,7 @@ function requireLegalTransition(
   next: DefinitionScheduleRecord,
 ): void {
   const legal = current.state === next.state
-    ? isTerminal(current.state) && !current.cleanupComplete && next.cleanupComplete
+    ? isTerminalSchedule(current.state) && !current.cleanupComplete && next.cleanupComplete
     : legalNextStates(current.state).includes(next.state);
   if (!legal) {
     throw new DefinitionScheduleIntegrityError(
@@ -487,13 +487,6 @@ function decodeCancellationOrigin(
     return value;
   }
   throw new TypeError("SQLite schedule row has invalid cancellation_origin");
-}
-
-function isTerminal(state: DefinitionScheduleRecord["state"]): boolean {
-  return state === DefinitionScheduleState.Started ||
-    state === DefinitionScheduleState.Refused ||
-    state === DefinitionScheduleState.Missed ||
-    state === DefinitionScheduleState.Cancelled;
 }
 
 function requireString(row: Record<string, SQLOutputValue>, field: string): string {

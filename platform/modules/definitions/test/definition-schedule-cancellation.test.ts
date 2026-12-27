@@ -35,9 +35,9 @@ registerScheduleCancellationContract("the local platform", open(() => async (ser
 }));
 
 registerScheduleCancellationContract("the shared worker over a local row", open(({ schedules, artifacts, definition }) =>
-  async (_service, host) => {
+  async (_service, host, steps) => {
     const reference = { processId: definition.processId, version: definition.version, scheduleId: "s" };
-    return await recoverScheduleThroughWorker(rowRuntime(schedules, reference), artifacts, host, reference);
+    return await recoverScheduleThroughWorker(rowRuntime(schedules, reference), artifacts, host, reference, steps);
   }));
 
 /** The PostgreSQL runtime of the worker's step: its queries about one schedule go to the local store, and the instance it confirms is kept here. */
