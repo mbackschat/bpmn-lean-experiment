@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import { WithStartWorkflowOperation } from "@temporalio/client";
+import { WithStartWorkflowOperation, WorkflowFailedError, WorkflowNotFoundError } from "@temporalio/client";
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 
 import type { CommandResult } from "../src/host-contract.ts";
@@ -124,6 +124,33 @@ for (const { what, program, start, outcome, code } of refusedStarts) {
     });
   }
 }
+
+for (const [where, host] of hosts) {
+  test(`a publication whose instance identity a refused start holds is answered so again, and its result is that answer, ${where}`, async () => {
+    const { processes, population, ask } = host();
+    await ask(() => population.registerDeployment({ deploymentRequestId: "D", digest: "digest", program: readable }));
+    await ask(async () => processes.start({ workflowId: processInstanceWorkflowId("P", await startedBy("taken")), program: unreadable, config, start: starting([]) }));
+    const first = await ask(() => population.command("publish", publication("taken")));
+    assert.match(JSON.stringify(first), /host\.population\.instanceIdentityInUse/u);
+    const again = await ask(() => population.command("publish", publication("taken")));
+    assert.deepEqual((again as Published).resolution, (first as Published).resolution);
+    assert.deepEqual(await ask(() => population.result("taken")), { kind: "settled", answer: first });
+  });
+}
+
+test("the Run of a refused start is closed, so nobody ends it again, and one ended before it ran tells its start's caller", async () => {
+  const { temporal, processes, ask } = overTemporal();
+  await ask(() => processes.start({ workflowId: "W", program: unreadable, config, start: starting([]) }));
+  assert.throws(() => { temporal.terminate("W"); }, WorkflowNotFoundError);
+  assert.equal(temporal.run("W")?.status, "COMPLETED");
+  let told: unknown;
+  void temporal.as("a caller", () => processes.start({ workflowId: "V", program: unreadable, config, start: starting([]) })).catch((error: unknown) => { told = error; });
+  assert.ok(await temporal.settle(() => temporal.run("V") !== undefined));
+  temporal.terminate("V");
+  assert.ok(await temporal.settle(() => told !== undefined, { limit: 3_000 }));
+  assert.ok(told instanceof Error);
+  await assert.rejects(ask(() => temporal.client().workflow.getHandle("V").result()), WorkflowFailedError);
+});
 
 for (const [where, host] of hosts) {
   test(`a later input whose value the codec cannot read is refused and the instance goes on, ${where}`, async () => {

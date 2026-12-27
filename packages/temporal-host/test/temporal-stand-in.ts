@@ -34,7 +34,7 @@ import { registerHooks } from "node:module";
 
 import {
   ActivityFailure, ApplicationFailure, CancelledFailure, ServiceError, TemporalFailure, WorkflowExecutionAlreadyStartedError,
-  WorkflowNotFoundError, WorkflowUpdateFailedError, defaultPayloadConverter, type Client,
+  TerminatedFailure, WorkflowFailedError, WorkflowNotFoundError, WorkflowUpdateFailedError, defaultPayloadConverter, type Client,
 } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 import { DefaultLogger } from "@temporalio/worker";
@@ -390,10 +390,12 @@ export class TemporalStandIn {
     return this.open(workflowId, type, (options["args"] as readonly unknown[])[0], copy(options["memo"]), requestId);
   }
 
-  /** Ends the current Run of `workflowId` as an operator does, whatever it is at. */
+  /** Ends the current Run of `workflowId` as an operator does, whatever it is at; one that closed is not found. */
   terminate(workflowId: string): void {
     const run = this.known(workflowId);
+    if (run.status !== "RUNNING") throw new WorkflowNotFoundError("workflow execution already completed", workflowId, undefined);
     run.status = "TERMINATED";
+    run.closed = { error: new WorkflowFailedError("Workflow execution terminated", new TerminatedFailure("terminated"), "NON_RETRYABLE_FAILURE") };
     this.history.push(`  terminated: ${this.name(workflowId)}`);
     this.endUpdates(run);
   }
