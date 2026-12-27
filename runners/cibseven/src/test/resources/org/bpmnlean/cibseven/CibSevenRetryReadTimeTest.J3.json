@@ -1,0 +1,132 @@
+{
+  "kind": "scenario",
+  "id": "retry-read-time-j3",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "retry-read-time-plain",
+    "relativePath": "runners/cibseven/src/test/resources/org/bpmnlean/cibseven/CibSevenRetryReadTimeTest.plain.bpmn",
+    "sha256": "3f4724c7d4a7145d60099814fbf9e699a919653b87aec0382f5b90a7701117af",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "I",
+      "variables": [
+        {
+          "name": "x",
+          "value": {
+            "kind": "string",
+            "value": "old"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "b-fails-1",
+      "occurrence": {
+        "processInstanceId": "I",
+        "elementId": "B",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      },
+      "at": 0
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "b-fails-2",
+      "occurrence": {
+        "processInstanceId": "I",
+        "elementId": "B",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      },
+      "at": 0
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "b-fails-3",
+      "occurrence": {
+        "processInstanceId": "I",
+        "elementId": "B",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      },
+      "at": 0
+    },
+    {
+      "kind": "command",
+      "commandId": "u-writes-new",
+      "occurrence": {
+        "processInstanceId": "I",
+        "elementId": "U",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": [
+          {
+            "name": "x",
+            "value": {
+              "kind": "string",
+              "value": "new"
+            }
+          }
+        ]
+      },
+      "at": 0
+    },
+    {
+      "kind": "command",
+      "commandId": "repair",
+      "occurrence": {
+        "processInstanceId": "I",
+        "elementId": "B",
+        "activation": 1
+      },
+      "action": {
+        "kind": "retryIncident",
+        "generation": 1
+      },
+      "at": 0
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "b-succeeds",
+      "occurrence": {
+        "processInstanceId": "I",
+        "elementId": "B",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "success",
+        "outputs": []
+      },
+      "at": 0
+    }
+  ],
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a710.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/DefaultJobRetryCmd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/JobEntity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncContinuationJobHandler.java"
+    ]
+  }
+}

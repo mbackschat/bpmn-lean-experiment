@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_plain" targetNamespace="urn:bpmn-lean:cibseven-tests:retry-read-time:plain">
+  <process id="Process_plain" name="A Service Task beside a User Task that writes the variable it reads" isExecutable="true">
+    <startEvent id="Started" />
+    <parallelGateway id="Fork" gatewayDirection="Diverging" />
+    <serviceTask id="B" name="B"
+                 implementation="urn:bpmn-lean:effect:probe-v1"
+                 camunda:delegateExpression="${bpmnLeanEffectHandler}" camunda:asyncBefore="true">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="arg">${x}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </serviceTask>
+    <userTask id="U" name="U" />
+    <endEvent id="EndedB" />
+    <endEvent id="EndedU" />
+    <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Fork" />
+    <sequenceFlow id="Flow_B" sourceRef="Fork" targetRef="B" />
+    <sequenceFlow id="Flow_U" sourceRef="Fork" targetRef="U" />
+    <sequenceFlow id="Flow_EndedB" sourceRef="B" targetRef="EndedB" />
+    <sequenceFlow id="Flow_EndedU" sourceRef="U" targetRef="EndedU" />
+  </process>
+</definitions>

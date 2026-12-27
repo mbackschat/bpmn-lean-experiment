@@ -93,6 +93,11 @@ final class CibSevenEngineScenarioRunner implements AutoCloseable {
     return new CibSevenEngineScenarioRunner(CibSevenEngineBundleFactory.create(incidentCreationEnabled));
   }
 
+  /** The runner's effect test double, for a test that reads what its calls saw. */
+  CibSevenScriptedEffect effects() {
+    return effects;
+  }
+
   public synchronized ScenarioResult run(
       ScenarioDefinition scenario, Path projectRoot, CibEffectExecutionSchedule effectSchedule)
       throws IOException {
