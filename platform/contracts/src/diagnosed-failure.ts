@@ -23,6 +23,7 @@ export const FailureDiagnosis = {
   SharedDatabaseSchema: "The shared database does not have the schema epoch of this release; run the migrations of this release, or start the release that the database belongs to",
   SharedDatabaseUnanswered: "The shared database did not answer the readiness check; check PLATFORM_POSTGRESQL_RUNTIME_URL and that the migrations have run",
   SharedDatabaseVersion: "The shared database is not PostgreSQL 18",
+  StepHistoryRefused: "The retained step history of the Process instance cannot be continued from the engine",
 } as const;
 
 export type FailureDiagnosis = typeof FailureDiagnosis[keyof typeof FailureDiagnosis];

@@ -85,7 +85,7 @@ export class FlowNodeMetricsAggregationService {
         const occurrences = await this.options.occurrences.reconcile(
           registration, isFinal(projection) ? projection.headRevision : undefined);
         if (occurrences.kind !== FlowNodeOccurrenceReconciliationKind.Available) {
-          return unavailableFlowNodeMetrics();
+          return unavailableFlowNodeMetrics(occurrences.cause);
         }
         const reason = projection.current?.stopped;
         if (reason !== undefined) stopped[reason] += 1;

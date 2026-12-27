@@ -220,6 +220,9 @@ test("keeps the unexpected failure behind an unavailable aggregate, and names no
     assert.equal(await causeOf(aggregateService(population, {
       executions: async () => ({ kind: ExecutionPublicationReconciliationKind.Gap, cause: refused }),
     })), refused);
+    assert.equal(await causeOf(aggregateService(population, {
+      occurrenceReconciliation: async () => ({ kind: FlowNodeOccurrenceReconciliationKind.Gap, cause: refused }),
+    })), refused);
     const contradictory = { ...running("instance-1", "Task", 1), occurrence: { ...running("instance-1", "Task", 1).occurrence, elementId: "" } };
     assert.ok(await causeOf(aggregateService(population, { occurrences: [contradictory] })) instanceof TypeError);
 

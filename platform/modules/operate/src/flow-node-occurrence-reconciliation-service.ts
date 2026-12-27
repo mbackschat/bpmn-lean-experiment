@@ -1,5 +1,7 @@
 import {
   decodeFlowNodeOccurrencePublicationResult,
+  DiagnosedFailure,
+  FailureDiagnosis,
   FlowNodeOccurrencePublicationResultKind,
 } from "@bpmn-lean/platform-contracts";
 import type { FlowNodeOccurrencePage } from "@bpmn-lean/platform-contracts";
@@ -29,11 +31,15 @@ export type FlowNodeOccurrenceReconciliationResult =
       kind: FlowNodeOccurrenceReconciliationKind.Available;
       projection: FlowNodeOccurrenceProjectionImage;
     }>
-  | Readonly<{
-      kind:
-        | FlowNodeOccurrenceReconciliationKind.Unavailable
-        | FlowNodeOccurrenceReconciliationKind.Gap;
-    }>;
+  | IncompleteReconciliation;
+
+/** `cause` is set only when nobody expects the result, not for an engine that has no answer yet. */
+type IncompleteReconciliation = Readonly<{
+  kind:
+    | FlowNodeOccurrenceReconciliationKind.Unavailable
+    | FlowNodeOccurrenceReconciliationKind.Gap;
+  cause?: unknown;
+}>;
 
 export type FlowNodeOccurrenceReconciliationServiceOptions = Readonly<{
   publications: FlowNodeOccurrenceRepository;
@@ -96,7 +102,7 @@ export class FlowNodeOccurrenceReconciliationService {
     let afterRevision = 0;
     if (!rebuild) {
       const retained = await this.#retainedHead(registration);
-      if (retained === null) return { kind: FlowNodeOccurrenceReconciliationKind.Gap };
+      if (retained === null) return gap(historyRefused(registration));
       afterRevision = retained;
     }
     let pageCount = 0;
@@ -114,9 +120,9 @@ export class FlowNodeOccurrenceReconciliationService {
           afterRevision,
           limit: 100,
         });
-      } catch {
+      } catch (error: unknown) {
         const reached = await this.#gapOrReachedHead(registration, askedFrom);
-        if (reached === null) return { kind: FlowNodeOccurrenceReconciliationKind.Gap };
+        if (reached === null) return gap(error);
         afterRevision = reached;
         pageCount += 1;
         continue;
@@ -140,7 +146,7 @@ export class FlowNodeOccurrenceReconciliationService {
             }
             if (isIntegrityFailure(error)) {
               await this.#options.publications.mark(registration, FlowNodeOccurrenceProjectionStatus.Gap);
-              return { kind: FlowNodeOccurrenceReconciliationKind.Gap };
+              return gap(error);
             }
             throw error;
           }
@@ -161,7 +167,7 @@ export class FlowNodeOccurrenceReconciliationService {
         case FlowNodeOccurrencePublicationResultKind.Gap:
         case FlowNodeOccurrencePublicationResultKind.IntegrityFailure: {
           const reached = await this.#gapOrReachedHead(registration, askedFrom);
-          if (reached === null) return { kind: FlowNodeOccurrenceReconciliationKind.Gap };
+          if (reached === null) return gap(historyRefused(registration));
           afterRevision = reached;
           pageCount += 1;
           break;
@@ -181,7 +187,7 @@ export class FlowNodeOccurrenceReconciliationService {
     afterRevision: number,
   ): Promise<
     | Readonly<{ kind: "observed"; value: unknown }>
-    | Readonly<{ kind: FlowNodeOccurrenceReconciliationKind.Unavailable }>
+    | Readonly<{ kind: FlowNodeOccurrenceReconciliationKind.Unavailable; cause: unknown }>
   > {
     const identity = occurrenceIdentityFromRegistration(registration);
     try {
@@ -195,8 +201,8 @@ export class FlowNodeOccurrenceReconciliationService {
           limit: 100,
         }),
       };
-    } catch {
-      return { kind: FlowNodeOccurrenceReconciliationKind.Unavailable };
+    } catch (error: unknown) {
+      return { kind: FlowNodeOccurrenceReconciliationKind.Unavailable, cause: error };
     }
   }
 
@@ -215,6 +221,15 @@ export class FlowNodeOccurrenceReconciliationService {
     const marked = await this.#options.publications.mark(registration, FlowNodeOccurrenceProjectionStatus.Gap, askedFrom);
     return marked ? null : this.#retainedHead(registration);
   }
+}
+
+function gap(cause: unknown): IncompleteReconciliation {
+  return { kind: FlowNodeOccurrenceReconciliationKind.Gap, cause };
+}
+
+function historyRefused(registration: OperateProcessRegistration): DiagnosedFailure {
+  const { processInstanceId } = registration.instance;
+  return new DiagnosedFailure(FailureDiagnosis.StepHistoryRefused, { processInstanceId });
 }
 
 function isIntegrityFailure(error: unknown): boolean {
