@@ -37,6 +37,8 @@ export enum LeaseMutationResult {
 
 export type RetryLeaseInput = Readonly<{
   retryDelayMs: number;
+  /** Database-only domain work that commits with the lease's return. */
+  apply?: RecoveryDatabaseApply;
 }>;
 
 export type FailLeaseInput = Readonly<{
@@ -72,8 +74,15 @@ export interface RecoveryLeaseStore {
   ): Promise<LeaseMutationResult>;
 }
 
+/**
+ * What an attempt makes of its item. `Complete` ends the lease and with it the count of attempts, so an item that is still
+ * a candidate afterwards is asked for again at the next poll, without end. An item the attempt could not decide is
+ * therefore `Undecided`: it keeps its lease row, and the loop lets it wait longer after every attempt. `Retry` is for an
+ * attempt that could not do its work, at the family's own delay.
+ */
 export enum RecoveryHandlerOutcomeKind {
   Complete = "complete",
+  Undecided = "undecided",
   Retry = "retry",
   Fail = "fail",
 }
@@ -84,9 +93,10 @@ export type RecoveryHandlerOutcome =
       apply: (session: PostgresqlSession) => Promise<void>;
     }>
   | Readonly<{
-      kind: RecoveryHandlerOutcomeKind.Retry;
-      retryDelayMs?: number;
+      kind: RecoveryHandlerOutcomeKind.Undecided;
+      apply?: (session: PostgresqlSession) => Promise<void>;
     }>
+  | Readonly<{ kind: RecoveryHandlerOutcomeKind.Retry }>
   | Readonly<{
       kind: RecoveryHandlerOutcomeKind.Fail;
       failureCode: string;

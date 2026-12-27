@@ -13,6 +13,8 @@ import type {
   StoredIncidentAction,
 } from "./incident-contracts.js";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import { answerWithinAttempt } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryHandlerContext } from "@bpmn-lean/platform-recovery-runtime";
 import { OperateIncidentIntegrityError } from "./incident-contracts.js";
 import type { IncidentAggregationService } from "./incident-aggregation-service.js";
 import type { IncidentActionAuditOutboxService } from "./incident-audit-outbox-service.js";
@@ -46,9 +48,21 @@ export type IncidentMutationServiceOptions = Readonly<{
   deliveryMode?: IncidentMutationDeliveryMode;
 }>;
 
+/** The part of a recovery attempt that bounds how long the engine is asked. */
+export type IncidentActionRecoveryAttempt = Pick<RecoveryHandlerContext, "deadlineEpochMs">;
+
+/**
+ * `submission` applies the step to `submitting` before it `continue`s to the engine, both under one lease: an attempt
+ * that ended after the step would lose the count by which an `undecided` action waits longer.
+ */
 export type IncidentActionRecoveryResult =
   | Readonly<{
-      kind: "complete";
+      kind: "submission";
+      apply: (session: PostgresqlSession) => Promise<void>;
+      continue: () => Promise<IncidentActionRecoveryResult>;
+    }>
+  | Readonly<{
+      kind: "complete" | "undecided";
       apply: (session: PostgresqlSession) => Promise<void>;
     }>
   | Readonly<{ kind: "retry"; reason: "reservedAuditPending" }>;
@@ -173,6 +187,7 @@ export class IncidentMutationService {
   /** Prepares one lease-fenced shared-worker step without mutating PostgreSQL. */
   async prepareRecoveryCandidate(
     actionIdValue: string,
+    attempt: IncidentActionRecoveryAttempt,
   ): Promise<IncidentActionRecoveryResult> {
     const actionId = requireNonemptyString(actionIdValue, "actionId");
     const retained = await this.#options.repository.get(actionId);
@@ -198,18 +213,19 @@ export class IncidentMutationService {
           case "reserved":
           case "indeterminate":
             return {
-              kind: "complete",
+              kind: "submission",
               apply: async (session) => {
                 await recovery.applyRecoverySubmission(session, retained);
               },
+              continue: () => this.prepareRecoveryCandidate(actionId, attempt),
             };
           case "submitting": {
-            const result = await this.#requestOutcome(retained.binding);
+            const result = await this.#requestOutcome(retained.binding, attempt);
             const auditEvent = snapshotAuditEvent(
               this.#audit(retained.binding, result.state),
             );
             return {
-              kind: "complete",
+              kind: result.state === "indeterminate" ? "undecided" : "complete",
               apply: async (session) => {
                 await recovery.applyRecoveryOutcome(
                   session,
@@ -297,14 +313,16 @@ export class IncidentMutationService {
 
   async #requestOutcome(
     binding: IncidentActionBinding,
+    attempt?: IncidentActionRecoveryAttempt,
   ): Promise<IncidentActionResult> {
+    const ask = () => this.#options.gateway.submitIncidentOperation({
+      locator: binding.locator,
+      hostingProcessInstanceId: binding.hostingInstance.processInstanceId,
+      stimulus: stimulusFor(binding),
+    });
     try {
       return classifyEngineResult(
-        await this.#options.gateway.submitIncidentOperation({
-          locator: binding.locator,
-          hostingProcessInstanceId: binding.hostingInstance.processInstanceId,
-          stimulus: stimulusFor(binding),
-        }),
+        attempt === undefined ? await ask() : await answerWithinAttempt(ask, attempt),
         binding,
       );
     } catch {

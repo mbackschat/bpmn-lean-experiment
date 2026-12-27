@@ -192,7 +192,7 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
     });
   }
 
-  /** Makes the current lease eligible after a database-clock delay. */
+  /** Applies the item's domain work, if any, and makes its lease eligible after a database-clock delay, atomically. */
   async retry(
     lease: RecoveryLease,
     input: RetryLeaseInput,
@@ -203,6 +203,7 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
       if (!(await ownsLease(session, snapshot))) {
         return LeaseMutationResult.LeaseLost;
       }
+      await retry.apply?.(session);
       const updated = await session.query({
         text: `
           UPDATE bpmn_platform.recovery_leases

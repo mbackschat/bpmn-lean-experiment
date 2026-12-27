@@ -39,27 +39,26 @@ test("a decided action ends its lease, and its outcome stands beside the user's 
   });
 });
 
-test("an action nobody can decide waits longer after every attempt", async () => {
+test("an action nobody can decide stays undecided with its claim, however often it is asked for", async () => {
   await withStep(async ({ repository, handle, outcomes }) => {
-    const delays: (number | undefined)[] = [];
-    for (const attempt of [1, 2, 3, 40]) {
-      const outcome = await handle(unknown, { attempt });
-      assert.equal(outcome.kind, RecoveryHandlerOutcomeKind.Retry);
-      delays.push(outcome.kind === RecoveryHandlerOutcomeKind.Retry ? outcome.retryDelayMs : undefined);
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      assert.equal((await handle(unknown)).kind, RecoveryHandlerOutcomeKind.Undecided);
     }
-    assert.deepEqual(delays, [1_000, 2_000, 4_000, 900_000]);
     assert.equal((await repository.getCompletionAction("complete-1"))?.state, "indeterminate");
     assert.deepEqual((await repository.getClaim(task)).claim, { actorId: "actor\u0000a", generation: 1 });
     assert.deepEqual(await outcomes(), ["claimed", "reserved", "indeterminate"]);
   });
 });
 
-test("a silent engine counts as a lost answer before the attempt itself runs out", async () => {
+test("a silent engine counts as a lost answer before the attempt itself runs out", async (context) => {
   await withStep(async ({ repository, handle }) => {
-    const started = Date.now();
-    const outcome = await handle(() => new Promise(() => undefined), { deadlineMs: 200 });
-    assert.equal(outcome.kind, RecoveryHandlerOutcomeKind.Retry);
-    assert.ok(Date.now() - started < 200);
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+    const outcome = await handle(() => {
+      setImmediate(() => context.mock.timers.tick(150));
+      return new Promise(() => undefined);
+    }, { deadlineMs: 200 });
+    assert.equal(outcome.kind, RecoveryHandlerOutcomeKind.Undecided);
+    assert.equal(Date.now(), 150);
     assert.equal((await repository.getCompletionAction("complete-1"))?.state, "indeterminate");
   });
 });
@@ -94,7 +93,7 @@ test("an action whose hosting registration is gone fails for good with its reaso
 
 type Handle = (
   engine: (commandId: string) => Promise<EngineAnswer>,
-  options?: Readonly<{ attempt?: number; deadlineMs?: number; registered?: boolean }>,
+  options?: Readonly<{ deadlineMs?: number; registered?: boolean }>,
 ) => ReturnType<PostgresqlWorkCompletionRecoveryStep["handle"]>;
 
 /** Runs over one reserved action. The SQLite transitions stand in for the PostgreSQL ones, each behind the step's fence. */
@@ -117,14 +116,13 @@ async function withStep(run: (harness: Readonly<{
       repository,
       lose: () => { owned = false; },
       outcomes: async () => (await repository.listUndeliveredAuditEvents()).map(({ event }) => event.action.outcome),
-      handle: (engine, { attempt = 1, deadlineMs = 5_000, registered = true } = {}) => {
+      handle: (engine, { deadlineMs = 5_000, registered = true } = {}) => {
         const step = new PostgresqlWorkCompletionRecoveryStep({
           runtime: { query: () => assert.fail("unused"), transaction: () => assert.fail("unfenced") } as unknown as RecoveryDatabase,
           gateway: { completeWork: ({ stimulus }) => engine(stimulus.commandId) },
           auditEvents: {
             create: (seed) => ({ ...structuredClone(seed), eventId: `recovered-${events += 1}`, recordedAt: "2026-12-27T10:00:00.000Z" }),
           },
-          retryDelayMs: 1_000,
           repository: (database) => ({
             getCompletionAction: (actionId) => repository.getCompletionAction(actionId),
             getProcessRegistration: async (id) => registered ? repository.getProcessRegistration(id) : null,
@@ -133,7 +131,7 @@ async function withStep(run: (harness: Readonly<{
             recordCompletionOutcome: (input) => database.transaction(() => repository.recordCompletionOutcome(input)),
           }),
         });
-        return step.handle({ itemKey: new TextEncoder().encode("complete-1"), attempt }, {
+        return step.handle({ itemKey: new TextEncoder().encode("complete-1") }, {
           deadlineEpochMs: Date.now() + deadlineMs,
           applyWhileOwned: async (apply) => {
             if (!owned) return LeaseMutationResult.LeaseLost;

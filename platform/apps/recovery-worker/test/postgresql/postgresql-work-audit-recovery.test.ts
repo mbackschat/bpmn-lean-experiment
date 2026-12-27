@@ -243,7 +243,6 @@ function completionLoop(
     runtime,
     gateway: { completeWork: async ({ stimulus }) => await engine(stimulus.commandId) },
     auditEvents: new AuditEventFactory({ generateId: randomUUID, now: () => new Date() }),
-    retryDelayMs: 60_000,
   });
   return new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
     family: WorkPostgresqlRecoveryFamily.WorkCompletion,

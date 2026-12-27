@@ -5,6 +5,7 @@ import {
   RecoveryHandlerOutcomeKind,
   recoveryBounds,
 } from "./recovery-contracts.js";
+import { recoveryBackoffMs } from "./recovery-backoff.js";
 import type {
   RecoveryHandlerOutcome,
   RecoveryLease,
@@ -12,6 +13,7 @@ import type {
   RecoveryLoopOptions,
   RecoveryLoopObserver,
   RecoveryLoopRun,
+  RetryLeaseInput,
 } from "./recovery-contracts.js";
 import {
   snapshotClaimCandidates,
@@ -121,7 +123,7 @@ export class RecoveryLoop {
           }),
       );
     } catch {
-      await this.#applyRetry(fencedLease, this.#options.retryDelayMs, run);
+      await this.#applyRetry(fencedLease, { retryDelayMs: this.#options.retryDelayMs }, run);
       return;
     }
 
@@ -134,12 +136,17 @@ export class RecoveryLoop {
             "completed",
           );
           return;
-        case RecoveryHandlerOutcomeKind.Retry:
+        case RecoveryHandlerOutcomeKind.Undecided: {
+          const retryDelayMs = recoveryBackoffMs(this.#options.retryDelayMs, fencedLease.attempt);
           await this.#applyRetry(
             fencedLease,
-            outcome.retryDelayMs ?? this.#options.retryDelayMs,
+            outcome.apply === undefined ? { retryDelayMs } : { retryDelayMs, apply: outcome.apply },
             run,
           );
+          return;
+        }
+        case RecoveryHandlerOutcomeKind.Retry:
+          await this.#applyRetry(fencedLease, { retryDelayMs: this.#options.retryDelayMs }, run);
           return;
         case RecoveryHandlerOutcomeKind.Fail: {
           const failure = snapshotFailure(outcome);
@@ -160,17 +167,12 @@ export class RecoveryLoop {
 
   async #applyRetry(
     lease: RecoveryLease,
-    retryDelayMs: number,
+    input: RetryLeaseInput,
     run: MutableRun,
   ): Promise<void> {
     try {
-      validateNonnegativeBoundedInteger(
-        retryDelayMs,
-        "retryDelayMs",
-        recoveryBounds.durationMs,
-      );
       recordMutation(
-        await this.#store.retry(lease, { retryDelayMs }),
+        await this.#store.retry(lease, input),
         run,
         "retried",
       );

@@ -322,7 +322,10 @@ test("composition obtains the artifact-validating direct recovery host", async (
 
 // The recovery worker polls fresh rows while the live start is still in flight, before or after the host committed it,
 // so its pass over the engine's own intent must leave that start's verdict to the start.
-for (const hold of ["beforeHostStart", "afterHostCommit"] as const) {
+for (const [hold, ends] of [
+  ["beforeHostStart", PostgresqlDefinitionsRecoveryStepKind.Undecided],
+  ["afterHostCommit", PostgresqlDefinitionsRecoveryStepKind.Complete],
+] as const) {
   test(`recovery observing a live engine start held ${hold} leaves it to commit as started`, async () => {
     const engine = await engineStartFixture();
     const held = holdStart(engine.processes, hold);
@@ -334,7 +337,7 @@ for (const hold of ["beforeHostStart", "afterHostCommit"] as const) {
       runtime: recoveryRuntime(engine.repository),
       host: engine.service(engine.processes, () => "unused").directStartRecoveryHost(),
     });
-    await runRecoveryStep(step, engine.repository, "live-engine-instance");
+    await runRecoveryStep(step, engine.repository, "live-engine-instance", ends);
     assert.notEqual(
       (await engine.repository.get("live-engine-instance"))?.state,
       ConfirmedProcessInstanceState.IntegrityFailure,
@@ -737,7 +740,7 @@ function recoveryRuntime(repository: InMemoryConfirmedProcessInstanceRepository)
 
 /**
  * One recovery-worker pass over the item, its intermediates applied while owned as `handleDefinitionsRecoveryStep` does;
- * the pass must end in `expected`, and a complete one is applied.
+ * the pass must end in `expected`, and what it has to write is applied.
  */
 async function runRecoveryStep(
   step: PostgresqlDirectStartRecoveryStep,
@@ -754,7 +757,7 @@ async function runRecoveryStep(
   if (result.kind !== expected) {
     throw new Error(`the recovery step answered ${result.kind}`);
   }
-  if (result.kind === PostgresqlDefinitionsRecoveryStepKind.Complete) await result.apply(session);
+  if ("apply" in result) await result.apply(session);
 }
 
 function createFixture(initialDescription: "missing" | "matching") {

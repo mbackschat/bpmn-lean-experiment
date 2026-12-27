@@ -32,6 +32,7 @@ import {
   PostgresqlDefinitionsRecoveryStoredValueError,
   retryHostUnavailable,
   retryStartPending,
+  undecidedStart,
 } from "./postgresql-definitions-recovery-step.js";
 import type {
   PostgresqlDefinitionsRecoveryStepResult,
@@ -192,8 +193,10 @@ export class PostgresqlMessageStartRecoveryStep {
         return apply(record, MessageStartPublicationState.IntegrityFailure);
       case "missing":
         return record.state === MessageStartPublicationState.Starting
-          ? apply(record, MessageStartPublicationState.Indeterminate)
-          : completeWithoutDatabaseChange();
+          ? undecidedStart(async (session) => {
+              await applyMessageStartRecovery(session, record, MessageStartPublicationState.Indeterminate, null);
+            })
+          : undecidedStart();
       case "divergent":
         return apply(record, MessageStartPublicationState.IntegrityFailure);
       case "unavailable":

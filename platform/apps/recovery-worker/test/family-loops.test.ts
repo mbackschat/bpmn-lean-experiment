@@ -13,8 +13,8 @@ import {
 import {
   createRecoveryLoops,
   handleDefinitionsRecoveryStep,
+  handleIncidentActionRecovery,
   mapOperateRecoveryStep,
-  prepareIncidentActionRecovery,
   RecoveryWorkerFamily,
   recoveryWorkerFamilies,
 } from "../dist/family-loops.js";
@@ -107,17 +107,46 @@ test("Definitions intermediate continuation requires both generic and module own
 test("incident action uses bounded reconcileAction and maps reserved Audit to Retry", async () => {
   let actionCalls = 0;
   let allCalls = 0;
-  const result = await prepareIncidentActionRecovery({
+  const result = await handleIncidentActionRecovery({
     reconcileAction: async (actionId: string) => {
       actionCalls += 1;
       assert.equal(actionId, "action\u0000id");
       return { kind: "retry", reason: "reservedAuditPending" };
     },
     reconcileAll: async () => { allCalls += 1; },
-  }, encoder.encode("action\u0000id"));
+  }, encoder.encode("action\u0000id"), handlerContext(async () => assert.fail("nothing was sent")));
   assert.equal(result.kind, RecoveryHandlerOutcomeKind.Retry);
   assert.equal(actionCalls, 1);
   assert.equal(allCalls, 0);
+});
+
+test("an incident action goes to the engine only under its lease, and an undecided one keeps it", async () => {
+  const applied: string[] = [];
+  const service = {
+    reconcileAction: async () => ({
+      kind: "submission" as const,
+      apply: async () => { applied.push("submission"); },
+      continue: async () => {
+        applied.push("engine");
+        return { kind: "undecided" as const, apply: async () => { applied.push("outcome"); } };
+      },
+    }),
+  };
+  const session = { query: async () => ({ rows: [], rowCount: 0 }) };
+  const undecided = await handleIncidentActionRecovery(service, encoder.encode("action"), handlerContext(async (apply) => {
+    await apply(session);
+    return LeaseMutationResult.Applied;
+  }));
+  if (undecided.kind !== RecoveryHandlerOutcomeKind.Undecided) assert.fail(undecided.kind);
+  assert.deepEqual(applied, ["submission", "engine"]);
+  await undecided.apply?.(session);
+  assert.deepEqual(applied.splice(0), ["submission", "engine", "outcome"]);
+
+  const lost = await handleIncidentActionRecovery(
+    service, encoder.encode("action"), handlerContext(async () => LeaseMutationResult.LeaseLost),
+  );
+  assert.equal(lost.kind, RecoveryHandlerOutcomeKind.Complete);
+  assert.deepEqual(applied, []);
 });
 
 test("closed domain failure evidence is deterministic bounded data and handler infrastructure escapes", async () => {

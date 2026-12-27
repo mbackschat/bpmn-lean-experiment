@@ -3,6 +3,7 @@ import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 export const PostgresqlDefinitionsRecoveryStepKind = {
   Complete: "complete",
   Intermediate: "intermediate",
+  Undecided: "undecided",
   Retry: "retry",
   Fail: "fail",
 } as const;
@@ -58,7 +59,9 @@ export type PostgresqlDefinitionsRecoveryIntermediateResult =
 
 export type PostgresqlDefinitionsRecoveryStepResult =
   | Readonly<{
-      kind: typeof PostgresqlDefinitionsRecoveryStepKind.Complete;
+      kind:
+        | typeof PostgresqlDefinitionsRecoveryStepKind.Complete
+        | typeof PostgresqlDefinitionsRecoveryStepKind.Undecided;
       apply: (session: PostgresqlSession) => Promise<void>;
     }>
   | Readonly<{
@@ -83,6 +86,13 @@ export function completeWithoutDatabaseChange(): PostgresqlDefinitionsRecoverySt
     kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
     apply: async () => undefined,
   };
+}
+
+/** The host knows nothing of a start that may have been sent, so the row stays `indeterminate` and is asked for later. */
+export function undecidedStart(
+  apply: (session: PostgresqlSession) => Promise<void> = async () => undefined,
+): PostgresqlDefinitionsRecoveryStepResult {
+  return { kind: PostgresqlDefinitionsRecoveryStepKind.Undecided, apply };
 }
 
 export function retryHostUnavailable(): PostgresqlDefinitionsRecoveryStepResult {

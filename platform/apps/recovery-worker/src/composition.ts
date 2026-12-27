@@ -71,9 +71,9 @@ import type {
 import {
   createRecoveryLoops,
   handleDefinitionsRecoveryStep,
+  handleIncidentActionRecovery,
   mapOperateRecoveryStep,
   mapWorkSnapshotRecoveryStep,
-  prepareIncidentActionRecovery,
   RecoveryWorkerFamily,
 } from "./family-loops.js";
 import type {
@@ -314,7 +314,6 @@ function createDomainRecoveryBindings(
       generateId: randomUUID,
       now: () => new Date(),
     }),
-    retryDelayMs: config.retryDelayMs,
   });
   const workSnapshot = new PostgresqlWorkSnapshotRecoveryStep({
     runtime: database,
@@ -368,9 +367,10 @@ function createDomainRecoveryBindings(
         OperatePostgresqlRecoveryFamily.IncidentAction,
         config.candidateLimit,
       ),
-      handle: async (lease) => await prepareIncidentActionRecovery(
+      handle: async (lease, context) => await handleIncidentActionRecovery(
         incidentReconciliation,
         lease.itemKey,
+        context,
       ),
     },
     {

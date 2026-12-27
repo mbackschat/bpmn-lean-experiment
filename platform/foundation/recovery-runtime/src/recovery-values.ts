@@ -80,7 +80,12 @@ export function snapshotRetry(input: RetryLeaseInput): RetryLeaseInput {
     "retryDelayMs",
     recoveryBounds.durationMs,
   );
-  return { retryDelayMs: input.retryDelayMs };
+  if (input.apply !== undefined && typeof input.apply !== "function") {
+    throw new TypeError("recovery retry apply must be a function");
+  }
+  return input.apply === undefined
+    ? { retryDelayMs: input.retryDelayMs }
+    : { retryDelayMs: input.retryDelayMs, apply: input.apply };
 }
 
 export function snapshotFailure(input: FailLeaseInput): FailLeaseInput {

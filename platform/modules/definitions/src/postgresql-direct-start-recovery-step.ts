@@ -17,6 +17,7 @@ import {
   PostgresqlDefinitionsRecoveryStoredValueError,
   retryHostUnavailable,
   retryStartPending,
+  undecidedStart,
   completeWithoutDatabaseChange,
 } from "./postgresql-definitions-recovery-step.js";
 import type {
@@ -150,8 +151,10 @@ export class PostgresqlDirectStartRecoveryStep {
         return transition(record, ConfirmedProcessInstanceState.IntegrityFailure);
       case "missing":
         return record.state === ConfirmedProcessInstanceState.Starting
-          ? transition(record, ConfirmedProcessInstanceState.Indeterminate)
-          : completeWithoutDatabaseChange();
+          ? undecidedStart(async (session) => {
+              await applyConfirmedRecoveryState(session, record, ConfirmedProcessInstanceState.Indeterminate);
+            })
+          : undecidedStart();
       case "divergent":
         return transition(record, ConfirmedProcessInstanceState.IntegrityFailure);
       case "unavailable":

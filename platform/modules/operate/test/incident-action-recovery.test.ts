@@ -37,9 +37,9 @@ test("lease loss before apply leaves an acknowledged reserved action unchanged",
     await incidents.reserve(binding, incidentAudit(binding, "reserved"));
     await incidents.acknowledgeAuditEvent(incidentAudit(binding, "reserved").eventId);
     const fixture = recoveryFixture(processes, incidents);
-    const prepared = await fixture.reconciliation.reconcileAction(binding.actionId);
+    const prepared = await fixture.reconciliation.reconcileAction(binding.actionId, attempt);
 
-    assert.equal(prepared.kind, "complete");
+    assert.equal(prepared.kind, "submission");
     assert.equal((await incidents.get(binding.actionId))?.state, "reserved");
     assert.equal(fixture.gatewayCalls.length, 0);
     assert.deepEqual(await incidents.listUndeliveredAuditEvents(), []);
@@ -53,7 +53,7 @@ test("advances reserved and outcome states only through separate apply callbacks
     await incidents.reserve(binding, incidentAudit(binding, "reserved"));
     const fixture = recoveryFixture(processes, incidents);
 
-    assert.deepEqual(await fixture.reconciliation.reconcileAction(binding.actionId), {
+    assert.deepEqual(await fixture.reconciliation.reconcileAction(binding.actionId, attempt), {
       kind: "retry",
       reason: "reservedAuditPending",
     });
@@ -61,15 +61,14 @@ test("advances reserved and outcome states only through separate apply callbacks
     assert.equal(fixture.delivered.length, 0);
 
     assert.equal(await fixture.outbox.reconcileBatch(1), 1);
-    const submission = await fixture.reconciliation.reconcileAction(binding.actionId);
-    assert.equal(submission.kind, "complete");
-    if (submission.kind !== "complete") assert.fail("submission was not prepared");
+    const submission = await fixture.reconciliation.reconcileAction(binding.actionId, attempt);
+    if (submission.kind !== "submission") assert.fail("submission was not prepared");
     assert.equal((await incidents.get(binding.actionId))?.state, "reserved");
     await submission.apply(unusedSession);
     assert.equal((await incidents.get(binding.actionId))?.state, "submitting");
     assert.equal(fixture.gatewayCalls.length, 0);
 
-    const outcome = await fixture.reconciliation.reconcileAction(binding.actionId);
+    const outcome = await submission.continue();
     assert.equal(outcome.kind, "complete");
     if (outcome.kind !== "complete") assert.fail("outcome was not prepared");
     assert.equal(fixture.gatewayCalls.length, 1);
@@ -109,7 +108,7 @@ test("defers an indeterminate action when its reserved audit is pending again", 
     }
     const fixture = recoveryFixture(processes, incidents);
 
-    assert.deepEqual(await fixture.reconciliation.reconcileAction(binding.actionId), {
+    assert.deepEqual(await fixture.reconciliation.reconcileAction(binding.actionId, attempt), {
       kind: "retry",
       reason: "reservedAuditPending",
     });
@@ -132,17 +131,44 @@ test("fences indeterminate-to-submitting before a later Product 1 call", async (
     );
     const fixture = recoveryFixture(processes, incidents);
 
-    const submission = await fixture.reconciliation.reconcileAction(binding.actionId);
-    assert.equal(submission.kind, "complete");
+    const submission = await fixture.reconciliation.reconcileAction(binding.actionId, attempt);
     assert.equal(fixture.gatewayCalls.length, 0);
-    if (submission.kind !== "complete") assert.fail("submission was not prepared");
+    if (submission.kind !== "submission") assert.fail("submission was not prepared");
     await submission.apply(unusedSession);
     assert.equal((await incidents.get(binding.actionId))?.state, "submitting");
     assert.equal(fixture.gatewayCalls.length, 0);
 
-    const outcome = await fixture.reconciliation.reconcileAction(binding.actionId);
+    const outcome = await submission.continue();
     assert.equal(outcome.kind, "complete");
     assert.equal(fixture.gatewayCalls.length, 1);
+  });
+});
+
+test("an action the engine cannot decide, or answers too late, stays undecided under its lease", async (context) => {
+  await withStore(async ({ processes, incidents }) => {
+    await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+    const binding = incidentBinding("undecided-action");
+    await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+    await incidents.acknowledgeAuditEvent(incidentAudit(binding, "reserved").eventId);
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+    for (const answer of [
+      async () => ({ kind: "notTaken", commandId: binding.actionId }),
+      () => {
+        setImmediate(() => context.mock.timers.tick(750));
+        return new Promise(() => undefined);
+      },
+    ]) {
+      const fixture = recoveryFixture(processes, incidents, answer);
+      const submission = await fixture.reconciliation.reconcileAction(binding.actionId, { deadlineEpochMs: Date.now() + 1_000 });
+      if (submission.kind !== "submission") assert.fail("submission was not prepared");
+      await submission.apply(unusedSession);
+      const outcome = await submission.continue();
+      if (outcome.kind !== "undecided") assert.fail(outcome.kind);
+      assert.equal((await incidents.get(binding.actionId))?.state, "submitting");
+      await outcome.apply(unusedSession);
+      assert.equal((await incidents.get(binding.actionId))?.state, "indeterminate");
+    }
+    assert.equal(Date.now(), 750);
   });
 });
 
@@ -157,7 +183,7 @@ test("a stale terminal candidate is complete without touching another action", a
     await incidents.recordOutcome(terminal, committed(terminal), incidentAudit(terminal, "committed"));
     const fixture = recoveryFixture(processes, incidents);
 
-    const prepared = await fixture.reconciliation.reconcileAction(terminal.actionId);
+    const prepared = await fixture.reconciliation.reconcileAction(terminal.actionId, attempt);
     assert.equal(prepared.kind, "complete");
     if (prepared.kind !== "complete") assert.fail("terminal action did not complete");
     await prepared.apply(unusedSession);
@@ -173,6 +199,7 @@ test("a stale terminal candidate is complete without touching another action", a
 function recoveryFixture(
   processes: SqliteProcessInstanceRepository,
   incidents: SqliteIncidentActionRepository,
+  answer?: () => Promise<unknown>,
 ) {
   const delivered: IncidentAuditOutboxItem[] = [];
   const gatewayCalls: unknown[] = [];
@@ -186,6 +213,7 @@ function recoveryFixture(
     observeIncidents: async () => ({ status: "observed", incidents: [] }),
     submitIncidentOperation: async (request: unknown) => {
       gatewayCalls.push(structuredClone(request));
+      if (answer !== undefined) return answer();
       const commandId = (request as { stimulus: { commandId: string } }).stimulus.commandId;
       return { kind: "semantic", commandId, outcome: "committed", code: null };
     },
@@ -216,6 +244,8 @@ function recoveryFixture(
     reconciliation: new IncidentActionReconciliationService(incidents, mutations, outbox),
   };
 }
+
+const attempt = { get deadlineEpochMs() { return Date.now() + 10_000; } };
 
 const unusedSession = {
   query: async () => assert.fail("SQLite recovery test must not query PostgreSQL"),

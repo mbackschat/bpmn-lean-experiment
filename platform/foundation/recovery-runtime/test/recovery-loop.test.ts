@@ -3,6 +3,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { test } from "node:test";
 
 import {
+  answerWithinAttempt,
   LeaseMutationResult,
   PostgresqlRecoveryLeaseStore,
   RecoveryHandlerOutcomeKind,
@@ -148,6 +149,61 @@ test("runs handlers after claims close and bounds independent work concurrency",
   });
   assert.equal(maximumActiveHandlers, 2);
   assert.equal(store.maximumOutcomeTransactions, 1);
+});
+
+test("an undecided item keeps its lease's count and waits longer after every attempt", async () => {
+  const attempts = [1, 2, 3, 40];
+  const store = new FakeLeaseStore(attempts.map((attempt) => ({ ...lease(attempt), attempt })));
+  const written: number[] = [];
+  const loop = new RecoveryLoop(store, loopOptions({
+    retryDelayMs: 1_000,
+    handle: async ({ attempt }) => ({
+      kind: RecoveryHandlerOutcomeKind.Undecided,
+      ...(attempt === 2 ? {} : { apply: async () => { written.push(attempt); } }),
+    }),
+  }));
+  assert.deepEqual(await loop.runOnce(), {
+    claimed: 4, completed: 0, retried: 4, permanentlyFailed: 0, leaseLost: 0, errors: 0,
+  });
+  assert.deepEqual(store.retryDelaysMs, [1_000, 2_000, 4_000, 900_000]);
+  assert.deepEqual(written, [1, 3, 40]);
+});
+
+test("the wait of an undecided item never falls below the family's own delay", async () => {
+  for (const [retryDelayMs, expected] of [[3_600_000, 3_600_000], [0, 0]] as const) {
+    const store = new FakeLeaseStore([{ ...lease(1), attempt: Number.MAX_SAFE_INTEGER }]);
+    await new RecoveryLoop(store, loopOptions({
+      retryDelayMs, handle: async () => ({ kind: RecoveryHandlerOutcomeKind.Undecided }),
+    })).runOnce();
+    assert.deepEqual(store.retryDelaysMs, [expected]);
+  }
+});
+
+test("an item that merely could not be worked on waits the family's own delay", async () => {
+  const store = new FakeLeaseStore([{ ...lease(1), attempt: 9 }, { ...lease(2), attempt: 9 }]);
+  const loop = new RecoveryLoop(store, loopOptions({
+    handle: async ({ itemKey }) => {
+      if (itemKey[0] === 1) return { kind: RecoveryHandlerOutcomeKind.Retry };
+      throw new Error("infrastructure");
+    },
+  }));
+  assert.equal((await loop.runOnce()).retried, 2);
+  assert.deepEqual(store.retryDelaysMs, [50, 50]);
+});
+
+test("an answer is awaited for a share of the attempt, which leaves time to write down its absence", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  const attempt = { deadlineEpochMs: 1_000 };
+  let failure: unknown;
+  const silent = answerWithinAttempt(() => new Promise(() => undefined), attempt).catch((error: unknown) => { failure = error; });
+  context.mock.timers.tick(749);
+  await Promise.resolve();
+  assert.equal(failure, undefined);
+  context.mock.timers.tick(1);
+  await silent;
+  assert.match(String(failure), /did not answer/u);
+  assert.equal(await answerWithinAttempt(async () => "answer", attempt), "answer");
+  await assert.rejects(answerWithinAttempt(async () => { throw new Error("refused"); }, attempt), /refused/u);
 });
 
 test("binds guarded intermediate applies to the current lease without spanning external work", async () => {
@@ -316,6 +372,7 @@ class FakeLeaseStore implements RecoveryLeaseStore {
   outcomeTransactions = 0;
   maximumOutcomeTransactions = 0;
   readonly intermediateLeaseTokens: string[] = [];
+  readonly retryDelaysMs: number[] = [];
 
   constructor(leases: readonly RecoveryLease[]) {
     this.#leases = leases;
@@ -349,9 +406,12 @@ class FakeLeaseStore implements RecoveryLeaseStore {
 
   async retry(
     _lease: RecoveryLease,
-    _input: RetryLeaseInput,
+    { retryDelayMs, apply }: RetryLeaseInput,
   ): Promise<LeaseMutationResult> {
-    return await this.#inOutcomeTransaction(async () => undefined);
+    this.retryDelaysMs.push(retryDelayMs);
+    return await this.#inOutcomeTransaction(async () => {
+      await apply?.({ query: async () => ({ rows: [], rowCount: 0 }) });
+    });
   }
 
   async fail(

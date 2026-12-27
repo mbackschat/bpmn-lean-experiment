@@ -16,6 +16,7 @@ test("Definitions recovery exposes one erasable closed step result", () => {
   assert.deepEqual(Object.values(PostgresqlDefinitionsRecoveryStepKind), [
     "complete",
     "intermediate",
+    "undecided",
     "retry",
     "fail",
   ]);
@@ -243,13 +244,16 @@ test("PostgreSQL recovery clones the driver bytea before deferred host dispatch"
 });
 
 // A chain that retains the start's intent is not yet a committed start: recovery leaves an undecided start to its
-// dispatcher and records a start the kernel refused, confirming only the kernel's committed verdict.
-for (const [description, kind, written] of [
-  ["pending", PostgresqlDefinitionsRecoveryStepKind.Retry, []],
-  ["notCommitted", PostgresqlDefinitionsRecoveryStepKind.Complete, ["integrityFailure"]],
+// dispatcher and records a start the kernel refused, confirming only the kernel's committed verdict. A start the host
+// does not know may still have been sent, so its row stays open and must not end its lease.
+for (const [state, description, kind, written] of [
+  ["starting", "pending", PostgresqlDefinitionsRecoveryStepKind.Retry, []],
+  ["starting", "notCommitted", PostgresqlDefinitionsRecoveryStepKind.Complete, ["integrityFailure"]],
+  ["starting", "missing", PostgresqlDefinitionsRecoveryStepKind.Undecided, ["indeterminate"]],
+  ["indeterminate", "missing", PostgresqlDefinitionsRecoveryStepKind.Undecided, []],
 ] as const) {
-  test(`direct recovery of a starting row described ${description} writes ${JSON.stringify(written)}`, async () => {
-    const rows = recoveryRows({ ...directRow(), state: "starting" });
+  test(`direct recovery of a row in ${state} described ${description} writes ${JSON.stringify(written)}`, async () => {
+    const rows = recoveryRows({ ...directRow(), state });
     const recovery = new PostgresqlDirectStartRecoveryStep({
       runtime: rows.runtime,
       host: {
@@ -260,12 +264,12 @@ for (const [description, kind, written] of [
 
     const step = await recovery.prepare(new TextEncoder().encode(JSON.stringify(["described-instance"])));
     assert.equal(step.kind, kind);
-    if (step.kind === PostgresqlDefinitionsRecoveryStepKind.Complete) await step.apply(rows.runtime);
+    if ("apply" in step) await step.apply(rows.runtime);
     assert.deepEqual(rows.written(), written);
   });
 
-  test(`Message Start recovery of a starting row described ${description} writes ${JSON.stringify(written)}`, async () => {
-    const rows = recoveryRows({ ...messageRow(), state: "starting" });
+  test(`Message Start recovery of a row in ${state} described ${description} writes ${JSON.stringify(written)}`, async () => {
+    const rows = recoveryRows({ ...messageRow(), state });
     const recovery = new PostgresqlMessageStartRecoveryStep({
       runtime: rows.runtime,
       artifacts: {} as never,
@@ -279,7 +283,7 @@ for (const [description, kind, written] of [
 
     const step = await recovery.prepare(new TextEncoder().encode(JSON.stringify(["described-publication"])));
     assert.equal(step.kind, kind);
-    if (step.kind === PostgresqlDefinitionsRecoveryStepKind.Complete) await step.apply(rows.runtime);
+    if ("apply" in step) await step.apply(rows.runtime);
     assert.deepEqual(rows.written(), written);
   });
 }
