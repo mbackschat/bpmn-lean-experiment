@@ -36,6 +36,20 @@ const numberTexts = (text: string): readonly Json[] => [
   binding("Date", { kind: "date", epochMs: text }), binding("Decimal", { kind: "decimal", coefficient: text, scale: 0 }),
   binding("Double", { kind: "double", bits: text }),
 ];
+/** A Double by its bits, directly and as deep as a List in a Map in a completion, where no other check reads it. */
+const doubleAt = (bits: string): readonly Json[] => {
+  const double = { kind: "double", bits };
+  const nested = { kind: "map", value: [binding("k", { kind: "list", value: [double] })] };
+  return [start({ variables: [binding("x", double)] }), start({ variables: [binding("x", nested)] }),
+    { kind: "command", commandId: "c", occurrence, action: { kind: "completeUserTask", values: [binding("x", nested)] } }];
+};
+const doubleBits: ReadonlyArray<readonly [string, string, string]> = [
+  ["zero", "0", "accepted"], ["the smallest", "1", "accepted"], ["the smallest negative", "9223372036854775809", "accepted"],
+  ["Infinity", "9218868437227405312", "accepted"], ["-Infinity", "18442240474082181120", "accepted"], ["Java's NaN", "9221120237041090560", "accepted"],
+  ["-0.0", "9223372036854775808", "codec.valueOutsideDomain"], ["another quiet NaN", "9221120237041090561", "codec.valueOutsideDomain"],
+  ["a signalling NaN", "9218868437227405313", "codec.valueOutsideDomain"], ["a negative NaN", "18444492273895866368", "codec.valueOutsideDomain"],
+  ["the last pattern", "18446744073709551615", "codec.valueOutsideDomain"], ["more than 64 bits", "18446744073709551616", "codec.malformed"],
+];
 const mapOf = (...names: readonly string[]): Json => ({ kind: "map", value: names.map((name) => binding(name)) });
 
 /** `depth` Lists, or Maps, each the one member of the one around it. */
@@ -89,6 +103,8 @@ const stimuli: ReadonlyArray<readonly [string, Json, string]> = [
   ["a negative Date and Decimal", start({ variables: numberTexts("-7").slice(0, 2) }), "accepted"],
   ...["007", "-0", "-07", "1_0", "+7", "", "-"].flatMap((spelled) => numberTexts(spelled).map((variable): readonly [string, Json, string] =>
     [`a ${String(variable["name"])} spelled ${JSON.stringify(spelled)}`, start({ variables: [variable] }), "codec.malformed"])),
+  ...doubleBits.flatMap(([name, bits, expected]) => doubleAt(bits).map((document, at): readonly [string, Json, string] =>
+    [`the Double ${name} ${["alone", "in a List in a Map", "in a completion"][at] ?? ""}`, document, expected])),
   ["an Integer of each Java class", start({ variables: ["integer", "long", "short"].map((carrier) =>
     binding(carrier, { kind: "integer", value: 7, carrier })) }), "accepted"],
   ["an Integer carrier named unknown, which is spelled by absence", start({ variables: [binding("x", { kind: "integer", value: 7, carrier: "unknown" })] }),

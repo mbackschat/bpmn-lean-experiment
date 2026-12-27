@@ -69,7 +69,7 @@ partial def valueToJson : Value → Json
       carrier.wireName.toList.map fun name => ("carrier", Json.str name))
   | .decimal coefficient scale =>
     Json.mkObj [("kind", "decimal"), ("coefficient", toString coefficient), ("scale", toJson scale)]
-  | .double bits => Json.mkObj [("kind", "double"), ("bits", toString bits)]
+  | .double value => Json.mkObj [("kind", "double"), ("bits", toString value.bits)]
   | .date epochMs => Json.mkObj [("kind", "date"), ("epochMs", toString epochMs)]
   | .string value => Json.mkObj [("kind", "string"), ("value", Json.str value)]
   | .stringList items => Json.mkObj [("kind", "stringList"), ("value", toJson items)]
@@ -101,6 +101,10 @@ instance (priority := high) boundedInt : FromJson Int := ⟨fun json => do
 contract's canonical order, strictly ascending by Unicode scalar value, which is `String`'s order (`contracts/README.md`,
 #152). Strict decoding cannot see it: such a list re-encodes to its own text. -/
 def bindingOrder : String := "codec.bindingOrder"
+
+/-- The refusal of a Double no `Value` can hold (`KeptDouble`). The value is unreadable input like any other a decoder
+refuses; its own code and text only say that sending it again fails again. -/
+def valueOutsideDomain : String := "codec.valueOutsideDomain"
 
 /-- Whether `names` strictly ascend. -/
 def namesAscend : List String → Bool
@@ -134,8 +138,12 @@ partial def valueFromJson (json : Json) : Except String Value := do
   | "double" =>
     let bits ← json.getObjValAs? String "bits"
     match canonicalInt? bits with
-    | some value => if 0 ≤ value && value < 2 ^ 64 then pure (.double value.toNat.toUInt64) else
-        throw s!"invalid double bits {bits}"
+    | some value =>
+      if 0 ≤ value && value < 2 ^ 64 then
+        match KeptDouble.of? value.toNat.toUInt64 with
+        | some kept => pure (.double kept)
+        | none => throw s!"{valueOutsideDomain}: the number with the bits {bits} cannot be represented; sending it again fails again"
+      else throw s!"invalid double bits {bits}"
     | none => throw s!"invalid double bits {bits}"
   | "date" =>
     let epochMs ← json.getObjValAs? String "epochMs"

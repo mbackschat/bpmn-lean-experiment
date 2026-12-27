@@ -500,6 +500,29 @@ export function codecTableFindings(tree: KernelTree): string[] {
   return findings;
 }
 
+/** The one module that may cast to `KeptDouble`, and the host modules that cast whole stored objects `fromWire` rebuilt. */
+const keptDoubleMaker = `${kernelPrefix}il/types/expression.ts`;
+const storedObjectDecoders: ReadonlyArray<string> = ["wire-codec.ts", "kernel-port.ts", "population-port.ts"].map((name) => `packages/temporal-host/src/${name}`);
+
+/**
+ * Guard 11's clause for the kept Double (CIB-LIM-0014): a cast states without a check that a Double is one a value may
+ * hold, so `as KeptDouble` stands only beside `keptDouble`, which checks it, and only the listed decoders cast what
+ * `fromWire` rebuilt, whose Doubles it checks. A backstop: a cast of a whole object under another name escapes it.
+ */
+export function keptDoubleCastFindings(tree: KernelTree): string[] {
+  if (tree.typeScript.length === 0 || tree.host.length === 0) return [emptyInputFinding(11, "TypeScript kernel or host modules")];
+  return [...tree.typeScript, ...tree.host].flatMap((source) => source.tokens.flatMap((token, index) => {
+    if (isJustified(source, token.line, 11)) return [];
+    const next = source.tokens[index + 1]?.text;
+    if (token.text === "as" && next === "KeptDouble" && source.file !== keptDoubleMaker) {
+      return [finding(11, source, token.line, "casts to KeptDouble instead of asking keptDouble")];
+    }
+    return token.text === "fromWire" && next === "(" && !storedObjectDecoders.includes(source.file)
+      ? [finding(11, source, token.line, "rebuilds a stored object with fromWire outside the listed decoders")]
+      : [];
+  }));
+}
+
 /** The kernel's own tests, plus the differential modules that feed it: its targets and the scenario discovery. */
 function isDiscoverySurface(file: string): boolean {
   return /^packages\/kernel\/test\/[^/]+\.ts$/u.test(file) ||

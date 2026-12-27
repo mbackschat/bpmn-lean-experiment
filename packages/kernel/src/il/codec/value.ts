@@ -5,7 +5,7 @@
  * modules read.
  */
 import {
-  IntClass, NullTypeTag, OpaqueType, ValueTag, assertNever, carrierOf, compareStrings, intClassInRange, intClassWireName, intValue, nullValue, valueNullType,
+  IntClass, NullTypeTag, OpaqueType, ValueTag, assertNever, carrierOf, compareStrings, intClassInRange, intClassWireName, intValue, keptDouble, nullValue, valueNullType,
   type NullType, type Value,
 } from "../types.js";
 import type { Binding } from "../../state.js";
@@ -318,6 +318,12 @@ function entryFromJson(entry: unknown): Decoded<Binding> {
  */
 export const bindingOrder = "codec.bindingOrder";
 
+/**
+ * The refusal of a Double no `Value` can hold (`KeptDouble`). The value is unreadable input like any other a decoder
+ * refuses; its own code and text only say that sending it again fails again.
+ */
+export const valueOutsideDomain = "codec.valueOutsideDomain";
+
 export function entriesFromJson(json: unknown): Decoded<readonly Binding[]> {
   const entries = list<Binding>({ decode: entryFromJson, encode: entryToJson, shape: leaf({ name: "x", value: { kind: "null" } }) }).decode(json);
   if (!entries.ok) return entries;
@@ -452,7 +458,10 @@ const valueKinds: ReadonlyMap<string, (json: unknown) => Decoded<Value>> = new M
       if (parsed === null || parsed < 0n || parsed >= 1n << 64n) {
         return refuseDecoding(`invalid double bits ${bits.value}`);
       }
-      return accept<Value>({ tag: ValueTag.Double, bits: parsed });
+      const kept = keptDouble(parsed);
+      return kept === null
+        ? refuseDecoding(`${valueOutsideDomain}: the number with the bits ${bits.value} cannot be represented; sending it again fails again`)
+        : accept<Value>({ tag: ValueTag.Double, bits: kept });
     },
   ],
   [
