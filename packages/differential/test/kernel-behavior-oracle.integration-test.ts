@@ -88,7 +88,7 @@ type HostViewRun = Readonly<{
   result: CanonicalResult;
   hostRequirements: Readonly<{ timers: boolean; maxConcurrentWaits: number | null }>;
   hostViews: ReadonlyArray<Readonly<{
-    openWaits: ReadonlyArray<Readonly<{ id: Readonly<{ role?: string }>; input?: string }>>;
+    openWaits: ReadonlyArray<Readonly<{ id: Readonly<{ role?: string }>; input?: string; ends: Readonly<{ input?: string }> }>>;
     addresses?: ReadonlyArray<Readonly<{ message?: unknown; signal?: unknown }>>;
   }>>;
 }>;
