@@ -168,6 +168,7 @@ export {
   MessageStartPublicationIntegrityError,
   MessageStartPublicationNotFoundError,
   MessageStartPublicationState,
+  MessageStartPublicationUnregisteredError,
   MessageStartPublicationValidationError,
 } from "./message-start-publication-contracts.js";
 export type {

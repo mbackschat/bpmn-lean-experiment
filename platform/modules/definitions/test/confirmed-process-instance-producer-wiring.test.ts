@@ -286,6 +286,7 @@ test("non-confirmed producer states never record an instance", async () => {
         status: "admitted",
         intent: { protocol: "intent-v1", intentSha256: "8".repeat(64) },
       }),
+      registered: async () => true,
       start: async () => {
         throw new Error("possibly delivered");
       },
@@ -308,6 +309,7 @@ test("non-confirmed producer states never record an instance", async () => {
           status: "admitted",
           intent: { protocol: "intent-v1", intentSha256: "8".repeat(64) },
         }),
+        registered: async () => true,
         start: async () => ({ status: "rejected", evidence: "not accepted" }),
         describe: async () => ({ status: "divergent" }),
       },
@@ -557,6 +559,7 @@ function messageHost(onStart: () => void): MessageStartPublicationHost {
       status: "admitted",
       intent: { protocol: "intent-v1", intentSha256: "9".repeat(64) },
     }),
+    registered: async () => true,
     start: async () => {
       onStart();
       return { status: "started" };

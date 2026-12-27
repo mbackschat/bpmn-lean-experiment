@@ -428,6 +428,20 @@ test("recovery dispatches a reserved engine start the crashed API left behind", 
   })).status, ProcessWorkObservationStatus.Open);
 });
 
+test("a start before its version is registered reserves nothing, and the version starts once it is registered", async () => {
+  const repository = new InMemoryConfirmedProcessInstanceRepository();
+  const engine = await engineStartFixture(repository, "unregistered");
+  const service = engine.service(engine.processes, () => "early-engine-instance");
+
+  const early = await service.start(engine.reference, { initialVariables: [] });
+  assert.equal(early.status, DefinitionVersionStartStatus.Rejected);
+  if (early.status === DefinitionVersionStartStatus.Rejected) assert.equal(early.failure.code, "definition-not-deployed");
+  assert.equal(await repository.get("early-engine-instance"), null);
+
+  await engine.register();
+  assert.equal((await service.start(engine.reference, { initialVariables: [] })).status, DefinitionVersionStartStatus.Started);
+});
+
 test("recovery leaves an intent the engine does not compute to the engine's refusal", async () => {
   const engine = await engineStartFixture();
   await engine.repository.reserveDirect({
@@ -456,9 +470,10 @@ test("recovery leaves an intent the engine does not compute to the engine's refu
 
 type EngineProcesses = EngineHostRuntime["host"]["processes"];
 
-/** A real engine gateway on the in-process host, with one stored version registered and the platform's own lifecycle. */
+/** A real engine gateway on the in-process host, with one stored version and the platform's own lifecycle. */
 async function engineStartFixture(
   repository: InMemoryConfirmedProcessInstanceRepository = new InMemoryConfirmedProcessInstanceRepository(),
+  version: "registered" | "unregistered" = "registered",
 ) {
   const bytes = new Uint8Array(await readFile(new URL(
     "../../../../scenarios/user-task-preserved-notation/process.bpmn",
@@ -485,17 +500,20 @@ async function engineStartFixture(
     startCapabilities: structuredClone(compiled.startCapabilities),
     sourceOverlay: null,
   };
-  const registered = await registrar.registerDefinitionVersion({
-    bytes,
-    sourceId: stored.source.id,
-    expectedSha256: stored.source.sha256,
-    semanticProfile: stored.semanticProfile,
-    expectedProcessId: stored.processId,
-    version: stored.version,
-  });
-  if (registered.status !== DefinitionRegistrationStatus.Registered) {
-    throw new Error("the witness version must register");
-  }
+  const register = async (): Promise<void> => {
+    const registered = await registrar.registerDefinitionVersion({
+      bytes,
+      sourceId: stored.source.id,
+      expectedSha256: stored.source.sha256,
+      semanticProfile: stored.semanticProfile,
+      expectedProcessId: stored.processId,
+      version: stored.version,
+    });
+    if (registered.status !== DefinitionRegistrationStatus.Registered) {
+      throw new Error("the witness version must register");
+    }
+  };
+  if (version === "registered") await register();
   const publications = new ConfirmedProcessInstancePublicationService({
     repository,
     operate: { recordConfirmedProcessInstance: async () => undefined },
@@ -503,6 +521,7 @@ async function engineStartFixture(
   });
   return {
     repository,
+    register,
     host: runtime.host,
     processes: runtime.host.processes,
     stored,

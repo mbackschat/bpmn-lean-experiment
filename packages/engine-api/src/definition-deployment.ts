@@ -159,6 +159,11 @@ export async function engineDeployment(host: EngineHost, definition: EngineDefin
   return answer === null || "refused" in answer ? null : answer;
 }
 
+/** Whether the population holds the registration of `definition`, which every start of it and publication to it needs. */
+export async function engineDefinitionRegistered(host: EngineHost, definition: EngineDefinitionIdentity): Promise<boolean> {
+  return await engineDeployment(host, definition) !== null;
+}
+
 /** The population scope every start of `definition` runs under, or `definition-not-deployed`. */
 export async function engineDeploymentScope(host: EngineHost, definition: EngineDefinitionIdentity):
   Promise<PopulationScope | EngineFailure> {

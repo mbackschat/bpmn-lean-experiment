@@ -15,6 +15,7 @@ import type {
 import {
   MessageStartPublicationConflictError,
   MessageStartPublicationNotFoundError,
+  MessageStartPublicationUnregisteredError,
   MessageStartPublicationValidationError,
 } from "./message-start-publication-contracts.js";
 import {
@@ -97,6 +98,13 @@ export class MessageStartPublicationHttpRoutes {
     }
     if (error instanceof MessageStartPublicationNotFoundError) {
       return notFound("The exact definition version was not found.");
+    }
+    if (error instanceof MessageStartPublicationUnregisteredError) {
+      return errorResponse(
+        422,
+        PublicApiErrorCode.InvalidRequest,
+        "The engine has not registered this definition version, so nothing was published. Publish again once its deployment has completed.",
+      );
     }
     if (error instanceof MessageStartPublicationValidationError) {
       return errorResponse(

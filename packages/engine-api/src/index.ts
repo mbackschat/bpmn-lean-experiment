@@ -103,6 +103,7 @@ export {
   compileDefinitionForDeployment,
   engineCrossDeploymentCallCode,
   engineDefinitionNotDeployedCode,
+  engineDefinitionRegistered,
   registerEngineDeployment,
   type EngineDeploymentRequest,
   type EngineDeploymentResult,

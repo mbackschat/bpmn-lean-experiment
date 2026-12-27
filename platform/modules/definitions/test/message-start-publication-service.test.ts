@@ -19,6 +19,7 @@ import {
   MessageStartPublicationIntegrityError,
   MessageStartPublicationService,
   MessageStartPublicationState,
+  MessageStartPublicationUnregisteredError,
   SqliteMessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
 import type {
@@ -345,7 +346,30 @@ test("a lost response over an undecided Message start stays pending, and the ker
   });
 });
 
+test("a publication before its version is registered reserves nothing, and the same identity starts once it is registered", async () => {
+  await withDatabase(async ({ databaseFile, artifacts, definitions }) => {
+    const repository = new SqliteMessageStartPublicationRepository(databaseFile);
+    const host = new RecordingHost();
+    host.versionRegistered = false;
+    const sut = service(repository, host, artifacts, definitions);
+
+    await assert.rejects(sut.put("early", request()), MessageStartPublicationUnregisteredError);
+    assert.equal(await repository.get("early"), null);
+    assert.equal(host.starts, 0);
+
+    host.versionRegistered = true;
+    assert.equal((await sut.put("early", request())).publication.status, "accepted");
+
+    // A stored publication is judged by its own start, so reading it asks nothing of the registration.
+    host.versionRegistered = false;
+    assert.equal((await sut.get("early"))?.status, "accepted");
+    assert.equal((await sut.put("early", request())).publication.status, "accepted");
+    repository.close();
+  });
+});
+
 class RecordingHost implements MessageStartPublicationHost {
+  versionRegistered = true;
   prepares = 0;
   starts = 0;
   sdkStarts = 0;
@@ -374,6 +398,10 @@ class RecordingHost implements MessageStartPublicationHost {
           : "2".repeat(64),
       },
     };
+  }
+
+  async registered() {
+    return this.versionRegistered;
   }
 
   async start(request: MessageStartPublicationHostRequest) {
@@ -457,6 +485,9 @@ function unavailableAcceptedRecoveryDependencies() {
     prepare: async () => {
       calls.prepare += 1;
       throw new Error("accepted recovery must not prepare through Product 1");
+    },
+    registered: async () => {
+      throw new Error("accepted recovery must not ask Product 1 for the registration");
     },
     start: async () => {
       throw new Error("accepted recovery must not start through Product 1");

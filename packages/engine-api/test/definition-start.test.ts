@@ -1,5 +1,5 @@
 /**
- * Direct start: preparation binds the exact start into an intent with no host call, the prepared start dispatches at
+ * Direct start: preparation binds the exact start into an intent and starts nothing, the prepared start dispatches at
  * most once, a retry after a lost response is recognized by the retained intent, and recovery compares that intent.
  */
 import assert from "node:assert/strict";
@@ -40,7 +40,7 @@ async function request(host: EngineHost, processInstanceId = "instance-1"): Prom
   });
 }
 
-test("preparation yields an intent and an opaque locator without touching the host", async () => {
+test("preparation yields an intent and an opaque locator and starts no chain", async () => {
   const host = testHost();
   const prepared = await prepareBpmnDefinitionVersionStart(await request(host));
   assert.equal(prepared.status, EngineDefinitionStartStatus.Admitted);
@@ -144,12 +144,18 @@ test("a deployment that does not serve the definition's needs refuses it with th
   if (prepared.status === EngineDefinitionStartStatus.Rejected) assert.equal(prepared.failure.code, "host.userTasks");
 });
 
-test("a start of a definition version no registration holds is rejected before any chain starts", async () => {
-  const unregistered = testHost();
-  const result = await startBpmnDefinitionVersion({ ...await request(testHost()), host: unregistered });
-  assert.equal(result.status, EngineDefinitionStartStatus.Rejected);
-  if (result.status === EngineDefinitionStartStatus.Rejected) assert.equal(result.failure.code, "definition-not-deployed");
-  assert.equal(await unregistered.processes.describe(engineDefinitionMessageStartWorkflowId(testPopulation, "instance-1")), null);
+test("a start of a definition version no registration holds is refused at its preparation, and prepares once it registers", async () => {
+  const host = testHost();
+  const early = { ...await request(testHost()), host };
+  const refused = await prepareBpmnDefinitionVersionStart(early);
+  assert.equal(refused.status, EngineDefinitionStartStatus.Rejected);
+  if (refused.status === EngineDefinitionStartStatus.Rejected) assert.equal(refused.failure.code, "definition-not-deployed");
+  assert.equal((await startBpmnDefinitionVersion(early)).status, EngineDefinitionStartStatus.Rejected);
+  assert.equal(await host.processes.describe(engineDefinitionMessageStartWorkflowId(testPopulation, "instance-1")), null);
+
+  await deployed(early);
+  assert.equal((await prepareBpmnDefinitionVersionStart(early)).status, EngineDefinitionStartStatus.Admitted);
+  assert.equal((await startBpmnDefinitionVersion(early)).status, EngineDefinitionStartStatus.Started);
 });
 
 test("a stored definition that no longer compiles, or compiles to another identity, is an integrity failure", async () => {

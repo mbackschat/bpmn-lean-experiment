@@ -19,6 +19,7 @@ import {
   MessageStartPublicationIntegrityError,
   MessageStartPublicationNotFoundError,
   MessageStartPublicationState,
+  MessageStartPublicationUnregisteredError,
   MessageStartPublicationValidationError,
 } from "./message-start-publication-contracts.js";
 import type {
@@ -71,6 +72,10 @@ export class MessageStartPublicationService {
       this.#requireSamePublicRequest(previous, request);
     }
     const prepared = await this.#prepare(publicationId, request, previous);
+    // A stored publication may be dispatched once only, so one the engine would refuse for now is not stored.
+    if (previous === null && !await this.#dependencies.host.registered(prepared.request)) {
+      throw new MessageStartPublicationUnregisteredError();
+    }
     const reservation = previous === null
       ? await this.#dependencies.publications.reserve({
           publicationId,
