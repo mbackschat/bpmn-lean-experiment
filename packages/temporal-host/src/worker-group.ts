@@ -30,7 +30,7 @@ export function combined(failures: readonly [unknown, ...unknown[]]): unknown {
   const [first, ...later] = failures;
   if (later.length === 0) return first;
   const text = (error: unknown): string => error instanceof Error ? error.message : String(error);
-  return new AggregateError(later, `${text(first)}; then: ${later.map(text).join("; ")}`, { cause: first });
+  return new AggregateError(later, later.reduce<string>((told, error) => `${told}; then: ${text(error)}`, text(first)), { cause: first });
 }
 
 /** `task`, whose failure goes to `failures`, one that is thrown at once included. */
