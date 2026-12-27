@@ -485,7 +485,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
    */
   const scanned = (action: Action, next: IngressState<M>): IngressState<M> => {
     if (next.current?.phase.kind !== "fanOut") return next;
-    const lacking = fence.lacks(next, 0, noLoad, "receiver");
+    const lacking = fence.lacks(next, 0, noLoad, "receiver", admission);
     if (lacking !== null) {
       rollsFirst = worthRolling() && carriable();
       if (rollsFirst) return state;
@@ -536,7 +536,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     }
     const reaches = action.kind === "deliver" || action.kind === "start";
     if (reaches && state.current?.phase.kind === "fanOut") {
-      rollsFirst = worthRolling() && fence.rollsBefore(state);
+      rollsFirst = worthRolling() && fence.rollsBefore(state, admission);
       if (rollsFirst) continue;
       const lacking = fence.lacksNext(action);
       if (lacking !== null) {
