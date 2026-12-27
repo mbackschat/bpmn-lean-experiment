@@ -89,11 +89,14 @@ export class WorkCompletionSubmission {
 
   constructor(private readonly options: WorkCompletionSubmissionOptions) {}
 
-  /** Takes an action one submission further. A submission this process already has on its way is not sent a second time. */
+  /**
+   * Takes an action one submission further, or answers `null` for one that was never sent and whose claim has passed on.
+   * A submission this process already has on its way is not sent a second time.
+   */
   async advance(
     action: StoredWorkCompletionAction,
     locator: string,
-  ): Promise<WorkCompletionResult> {
+  ): Promise<WorkCompletionResult | null> {
     const { repository } = this.options;
     const { actionId } = action.binding;
     let submission: WorkCompletionSubmissionResult;
@@ -113,6 +116,8 @@ export class WorkCompletionSubmission {
     switch (submission.kind) {
       case "conflict":
         throw new WorkCompletionIntegrityError("completion action changed before submission");
+      case "claimLost":
+        return null;
       case "retained":
         return retainedSubmissionResult(submission.action);
       case "acquired":
@@ -121,7 +126,7 @@ export class WorkCompletionSubmission {
   }
 
   /** Advances an action read from the store, at the address its own hosting registration names. */
-  async advanceRetained(action: StoredWorkCompletionAction): Promise<WorkCompletionResult> {
+  async advanceRetained(action: StoredWorkCompletionAction): Promise<WorkCompletionResult | null> {
     const { hostingProcessInstanceId } = action.binding.task;
     const registration = await this.options.repository.getProcessRegistration(hostingProcessInstanceId);
     if (registration === null) {

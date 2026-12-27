@@ -43,6 +43,7 @@ import {
   snapshotTaskReference,
 } from "./work-repository-values.js";
 import {
+  holdsClaim,
   isStoredClaimAction,
   isStoredReleaseAction,
   outcomeDisposition,
@@ -297,13 +298,7 @@ export class SqliteWorkRepository {
           ? { kind: "retained", action }
           : { kind: "conflict" };
       }
-      const claim = this.#getClaim(binding.task);
-      if (
-        claim.claim?.actorId !== binding.actorId ||
-        claim.claim.generation !== binding.claimGeneration
-      ) {
-        return { kind: "notFound" };
-      }
+      if (!holdsClaim(this.#getClaim(binding.task), binding)) return { kind: "notFound" };
       try {
         this.#database.prepare(`
           INSERT INTO work_completions (
@@ -357,6 +352,9 @@ export class SqliteWorkRepository {
       if (row === undefined) return { kind: "conflict" };
       const action = decodeCompletionRow(row);
       if (!sameJson(action.binding, binding)) return { kind: "conflict" };
+      if (action.state === "reserved" && !holdsClaim(this.#getClaim(binding.task), binding)) {
+        return { kind: "claimLost" };
+      }
       switch (action.state) {
         case "reserved":
         case "indeterminate":

@@ -76,7 +76,7 @@ export class WorkCompletionService {
       if (!await this.#requestMatches(retained.binding, actionId, request)) {
         return { kind: "conflict" };
       }
-      return { kind: "result", result: await this.#submission.advanceRetained(retained) };
+      return submissionResult(await this.#submission.advanceRetained(retained));
     }
 
     const visible = await this.options.details.findVisibleTaskDetail(
@@ -142,10 +142,9 @@ export class WorkCompletionService {
       case "reserved":
       case "retained":
         await this.options.outbox.reconcileAll();
-        return {
-          kind: "result",
-          result: await this.#submission.advance(reservation.action, visible.registration.locator),
-        };
+        return submissionResult(
+          await this.#submission.advance(reservation.action, visible.registration.locator),
+        );
     }
   }
 
@@ -204,6 +203,11 @@ export class WorkCompletionService {
       action,
     });
   }
+}
+
+/** An action whose claim has passed on is refused like a request that names a claim the actor no longer holds. */
+function submissionResult(result: WorkCompletionResult | null): WorkCompletionServiceResult {
+  return result === null ? { kind: "conflict" } : { kind: "result", result };
 }
 
 function referenceForVisible(

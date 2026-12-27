@@ -480,6 +480,35 @@ test("a repeat after a restart in the middle of a submission stays uncertain", a
   }
 });
 
+test("a completion that was never sent is not sent again by its user after the claim was given back", async () => {
+  const harness = await createHarness();
+  try {
+    await claim(harness);
+    const binding = {
+      actionId: "complete-1",
+      actorId: "demo-user",
+      task: reference(),
+      claimGeneration: 1,
+      submittedField: {
+        key: "approved",
+        declaredType: "boolean" as const,
+        value: { kind: "boolean" as const, value: true },
+      },
+    };
+    await harness.repository.reserveCompletion({ binding, audit: completionAudit("reserved") });
+    assert.equal((await harness.service.releaseTask(task.id, { actionId: "release-1", generation: 1 })).kind, "released");
+    const other = harness.serviceFor("other-user", ["reviewers"]);
+    assert.equal((await other.claimTask(task.id, { actionId: "claim-2", expectedGeneration: 2 })).kind, "claimed");
+
+    assert.deepEqual(await harness.service.completeTask("complete-1", completionRequest()), { kind: "conflict" });
+    assert.equal(harness.completionCalls, 0);
+    assert.equal((await harness.repository.getCompletionAction("complete-1"))?.state, "reserved");
+    assert.deepEqual((await harness.repository.getClaim(reference())).claim, { actorId: "other-user", generation: 3 });
+  } finally {
+    await harness.close();
+  }
+});
+
 test("two servers that send one completion agree on its first final outcome", async () => {
   const answers: ((result: CompletionResult | Error) => void)[] = [];
   let reached = (): void => undefined;

@@ -61,6 +61,7 @@ import {
   snapshotTaskReference,
 } from "./work-repository-values.js";
 import {
+  holdsClaim,
   outcomeDisposition,
   requireCompletionAudit,
   settledCompletion,
@@ -339,10 +340,7 @@ export class PostgresqlWorkRepository {
             ? { kind: "retained", action: concurrent }
             : { kind: "conflict" };
         }
-        if (claim.claim?.actorId !== binding.actorId ||
-            claim.claim.generation !== binding.claimGeneration) {
-          return { kind: "notFound" };
-        }
+        if (!holdsClaim(claim, binding)) return { kind: "notFound" };
         const active = await session.query({
           text: `
             SELECT action_id FROM bpmn_platform.work_completions
@@ -401,8 +399,15 @@ export class PostgresqlWorkRepository {
     const binding = snapshotCompletionBinding(expectedBinding);
     if (binding.actionId !== actionId) return { kind: "conflict" };
     return await this.runtime.transaction(async (session) => {
+      const observed = await readCompletion(session, actionId, false);
+      if (observed === null || !sameJson(observed.binding, binding)) return { kind: "conflict" };
+      // The claim's lock comes before the action's, as everywhere; an action that was sent once needs no claim any more.
+      const claim = observed.state === "reserved" ? await lockClaim(session, binding.task) : null;
       const action = await readCompletion(session, actionId, true);
       if (action === null || !sameJson(action.binding, binding)) return { kind: "conflict" };
+      if (action.state === "reserved" && (claim === null || !holdsClaim(claim, binding))) {
+        return { kind: "claimLost" };
+      }
       switch (action.state) {
         case "reserved":
         case "indeterminate":

@@ -312,6 +312,27 @@ export function registerWorkRepositoryContract(
     }
   });
 
+  test(`${label}: a completion that was never sent neither holds its claim nor outlives it`, async () => {
+    const harness = await create();
+    const binding = completionBinding("completion-reserved");
+    try {
+      await harness.first.recordConfirmedProcessInstance(publication);
+      await harness.first.claimTask(claimInput("claim", "actor\u0000a", 0, "claim"));
+      await harness.first.reserveCompletion({ binding, audit: completionAudit(binding, "reserved") });
+      assert.equal((await harness.second.releaseTask(releaseInput("release", "actor\u0000a", 1, "release"))).kind, "released");
+      const refused = async () => {
+        assert.deepEqual(await harness.first.beginCompletionSubmission(binding.actionId, binding), { kind: "claimLost" });
+        assert.equal((await harness.second.getCompletionAction(binding.actionId))?.state, "reserved");
+      };
+      await refused();
+      await harness.second.claimTask(claimInput("claim-b", "actor-b", 2, "claim-b"));
+      await refused();
+      assert.deepEqual((await harness.first.getClaim(task)).claim, { actorId: "actor-b", generation: 3 });
+    } finally {
+      await harness.dispose();
+    }
+  });
+
   test(`${label}: the first final outcome of a completion stands against every later one`, async () => {
     const harness = await create();
     const first = completionBinding("completion-first");

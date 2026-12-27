@@ -3,6 +3,7 @@ import type { WorkAuditEvent, WorkCompletionResult } from "@bpmn-lean/platform-c
 import type {
   StoredWorkClaimReleaseAction,
   StoredWorkCompletionAction,
+  WorkClaimSnapshot,
   WorkClaimTransitionInput,
   WorkCompletionBinding,
   WorkCompletionOutcomeInput,
@@ -38,6 +39,14 @@ export function isStoredReleaseAction(
   action: StoredWorkClaimReleaseAction,
 ): action is Extract<StoredWorkClaimReleaseAction, { binding: { kind: "release" } }> {
   return action.binding.kind === "release";
+}
+
+/** Whether the claim is still the one the completion was asked for under. */
+export function holdsClaim(
+  { claim }: WorkClaimSnapshot,
+  binding: Pick<WorkCompletionBinding, "actorId" | "claimGeneration">,
+): boolean {
+  return claim?.actorId === binding.actorId && claim.generation === binding.claimGeneration;
 }
 
 export function validateClaimInput(

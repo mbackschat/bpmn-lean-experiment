@@ -127,7 +127,6 @@ async function withStep(run: (harness: Readonly<{
           retryDelayMs: 1_000,
           repository: (database) => ({
             getCompletionAction: (actionId) => repository.getCompletionAction(actionId),
-            getClaim: (of) => repository.getClaim(of),
             getProcessRegistration: async (id) => registered ? repository.getProcessRegistration(id) : null,
             beginCompletionSubmission: (...of) => database.transaction(() => repository.beginCompletionSubmission(...of)),
             resumeCompletionSubmission: (...of) => database.transaction(() => repository.resumeCompletionSubmission(...of)),

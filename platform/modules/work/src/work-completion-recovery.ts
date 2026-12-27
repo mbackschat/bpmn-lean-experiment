@@ -1,6 +1,6 @@
 import type { WorkCompletionResult } from "@bpmn-lean/platform-contracts";
 
-import type { StoredWorkCompletionAction, WorkClaimSnapshot, WorkTaskReference } from "./work-contracts.js";
+import type { StoredWorkCompletionAction } from "./work-contracts.js";
 import type {
   WorkCompletionSubmission,
   WorkCompletionSubmissionRepository,
@@ -8,7 +8,6 @@ import type {
 
 export type WorkCompletionRecoveryRepository = WorkCompletionSubmissionRepository & Readonly<{
   getCompletionAction(actionId: string): Promise<StoredWorkCompletionAction | null>;
-  getClaim(task: WorkTaskReference): Promise<WorkClaimSnapshot>;
 }>;
 
 /**
@@ -16,8 +15,8 @@ export type WorkCompletionRecoveryRepository = WorkCompletionSubmissionRepositor
  * when there is nothing to recover.
  *
  * An action that may have been sent is always sent again, since only the engine knows what became of it. A `reserved` one
- * was never sent. Its user asked for the completion and holds the claim, so recovery sends it, or the claim's place would
- * stay taken; a user who gave the claim back wants it no longer, and nothing is lost by leaving it.
+ * was never sent. Its user asked for the completion, so recovery sends it, or the claim's place would stay taken; once the
+ * claim has passed on, the submission leaves it as it is.
  */
 export async function recoverCompletion(
   repository: WorkCompletionRecoveryRepository,
@@ -25,12 +24,7 @@ export async function recoverCompletion(
   actionId: string,
 ): Promise<WorkCompletionResult | null> {
   const action = await repository.getCompletionAction(actionId);
-  if (action === null) return null;
-  if (action.state === "reserved") {
-    const { claim } = await repository.getClaim(action.binding.task);
-    if (claim?.actorId !== action.binding.actorId || claim.generation !== action.binding.claimGeneration) return null;
-  }
-  return submission.advanceRetained(action);
+  return action === null ? null : submission.advanceRetained(action);
 }
 
 export type WorkCompletionReconciliationOptions = Readonly<{

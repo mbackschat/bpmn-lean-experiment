@@ -159,9 +159,11 @@ export type WorkCompletionReservationResult =
   | DeepReadonly<{ kind: "conflict" }>
   | DeepReadonly<{ kind: "notFound" }>;
 
+/** `claimLost`: the action was never sent and its claim has passed on, so it stays `reserved` and is not sent now. */
 export type WorkCompletionSubmissionResult =
   | DeepReadonly<{ kind: "acquired"; action: StoredWorkCompletionAction }>
   | DeepReadonly<{ kind: "retained"; action: StoredWorkCompletionAction }>
+  | DeepReadonly<{ kind: "claimLost" }>
   | DeepReadonly<{ kind: "conflict" }>;
 
 export type WorkCompletionOutcome =
