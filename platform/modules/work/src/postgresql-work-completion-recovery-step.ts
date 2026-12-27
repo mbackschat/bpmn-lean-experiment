@@ -42,7 +42,10 @@ export class PostgresqlWorkCompletionRecoveryStep {
     const repository = this.options.repository?.(database) ?? new PostgresqlWorkRepository(database);
     const submission = new WorkCompletionSubmission({
       repository,
-      gateway: { completeWork: (request) => answerWithinAttempt(() => gateway.completeWork(request), context) },
+      gateway: {
+        completeWork: (request) => answerWithinAttempt(() => gateway.completeWork(request), context),
+        readWorkDetail: (request) => answerWithinAttempt(() => gateway.readWorkDetail(request), context),
+      },
       auditEvents,
       // The `work.audit` family delivers what the transitions leave in the outbox.
       outbox: { reconcileAll: async () => undefined },

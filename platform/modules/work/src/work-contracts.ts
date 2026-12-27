@@ -177,18 +177,19 @@ export type WorkCompletionOutcome =
   | DeepReadonly<{ kind: "indeterminate" }>;
 
 /**
- * What one submission learned. That the engine did not take it settles the action only if no answer to an earlier
- * submission was lost, which the stored action alone knows, so `notTaken` brings the audit event of either case.
+ * What one submission learned. That it was refused, was not taken or came after the instance's end settles the action only
+ * if no answer to an earlier submission was lost, which may have committed; the stored action alone knows, so such an
+ * outcome brings the audit event of either case. A refusal with one event is proven: the task was still open after it.
  */
 export type WorkCompletionOutcomeInput =
   | DeepReadonly<{
       binding: WorkCompletionBinding;
-      outcome: WorkCompletionOutcome;
+      outcome: Exclude<WorkCompletionOutcome, { kind: "processClosed" }>;
       audit: WorkAuditEvent;
     }>
   | DeepReadonly<{
       binding: WorkCompletionBinding;
-      outcome: { kind: "notTaken" };
+      outcome: Extract<WorkCompletionOutcome, { kind: "semanticRejected" | "processClosed" }> | { kind: "notTaken" };
       audit: { nothingTaken: WorkAuditEvent; answerLostBefore: WorkAuditEvent };
     }>;
 

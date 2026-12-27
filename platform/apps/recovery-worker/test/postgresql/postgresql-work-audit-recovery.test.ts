@@ -278,7 +278,10 @@ function completionLoop(
   const candidates = new PostgresqlWorkRecoveryCandidateSource(runtime);
   const step = new PostgresqlWorkCompletionRecoveryStep({
     runtime,
-    gateway: { completeWork: async ({ stimulus }) => await engine(stimulus.commandId) },
+    gateway: {
+      completeWork: async ({ stimulus }) => await engine(stimulus.commandId),
+      readWorkDetail: async () => ({ status: "notFound" }),
+    },
     auditEvents: new AuditEventFactory({ generateId: randomUUID, now: () => new Date() }),
   });
   return new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {

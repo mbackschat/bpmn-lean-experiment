@@ -90,7 +90,8 @@ export function requireCompletionAudit(
 /** Checks an outcome's audit before any transaction. */
 export function validateCompletionOutcome(input: WorkCompletionOutcomeInput, binding: WorkCompletionBinding): void {
   if ("eventId" in input.audit) {
-    if (input.outcome.kind === "notTaken") throw new TypeError("a completion not taken needs the audit event of either case");
+    const { kind } = input.outcome;
+    if (kind === "notTaken" || kind === "processClosed") throw new TypeError(`a completion with ${kind} needs the audit event of either case`);
     requireCompletionAudit(input.audit, binding, completionResult(binding, input.outcome).state);
     return;
   }
@@ -99,9 +100,9 @@ export function validateCompletionOutcome(input: WorkCompletionOutcomeInput, bin
 }
 
 /**
- * What an outcome makes of the action as it is stored now. A submission that was not taken proves that nothing was
- * taken only while the action has no result yet: a result there is the mark of an earlier submission whose answer was
- * lost and which may have committed.
+ * What an outcome makes of the action as it is stored now. A submission that was refused, was not taken or came after the
+ * instance's end proves that nothing was taken only while the action has no result yet: a result there is the mark of an
+ * earlier submission whose answer was lost. That one may have committed, for the engine's memory of an input ends one day.
  */
 export function settledCompletion(
   input: WorkCompletionOutcomeInput,
