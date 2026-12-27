@@ -26,7 +26,8 @@ the derived instance identities `startedInstanceId`, `cascadeInstanceId` and `ti
 Each law is followed by its non-vacuity witness: values that satisfy it and, where the law could otherwise hold of
 everything, values that violate it. The witnesses read only the laws, never a population mechanism's body.
 
-The lemmas about the mechanisms' bodies are two. `runStimuli_held` is that a run reaches its instances only through
+The lemmas about the mechanisms' bodies are three. `linearizeReceivers_linearized` is that the kernel lists a snapshot
+in the defined linearization, which `Linearized.unique` makes the only one. `runStimuli_held` is that a run reaches its instances only through
 `Step.step` of their deployments' programs, so whatever `Step.step` keeps of an instance every instance it holds keeps
 (`StepsKeep`); `Kernel.Proofs.State` instantiates it with `Laws.State.WellFormed`. `timerStartCheck_agrees` is that a
 Timer start check reads of the compact registry only its deployment's key's current entry, so a host that keeps the
@@ -181,22 +182,103 @@ def EvaluationReaches (bound : Nat) (order : List Receiver) (falseStart : Receiv
     Budgeted bound ((order.take considered).filter falseStart).length entries ∧
     ((∀ entry ∈ entries, ¬ BoundStop entry) → considered = order.length)
 
-/-- `first` may come before `second` in the defined linearization: waiting catches before starts, catches by instance
-identifier, starts by deploy ordinal; `rank` orders the receivers within one instance (arming order) and within one
-deployment (document order) ([CIB-INT-0030](../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-int-0030--a-signal-reaches-a-snapshot-of-its-receivers-waiting-catches-by-instance-before-starts)). -/
-def Precedes (rank : Receiver → Nat) : Receiver → Receiver → Prop
-  | .occurrence first, .occurrence second =>
-    first.processInstanceId < second.processInstanceId ∨
-      first.processInstanceId = second.processInstanceId ∧ rank (.occurrence first) ≤ rank (.occurrence second)
-  | .occurrence _, .start _ _ => True
-  | .start _ _, .occurrence _ => False
-  | .start firstDeployment firstEvent, .start secondDeployment secondEvent =>
-    firstDeployment < secondDeployment ∨ firstDeployment = secondDeployment ∧
-      rank (.start firstDeployment firstEvent) ≤ rank (.start secondDeployment secondEvent)
+/-- `first` may come before `second` in the defined linearization: each is one block of a snapshot under its tag, the
+waiting receivers of one root instance's State under the root's identifier or a deployment's starts under its deploy
+ordinal ([CIB-INT-0030](../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-int-0030--a-signal-reaches-a-snapshot-of-its-receivers-waiting-catches-by-instance-before-starts)).
+No receiver's own identifier takes part: a called instance's differs from its root's. -/
+def Precedes {α β : Type} [LE α] (first second : α × β) : Prop :=
+  first.1 ≤ second.1
 
-/-- A snapshot listed in the defined linearization. -/
-def Linearized (rank : Receiver → Nat) (receivers : List Receiver) : Prop :=
-  receivers.Pairwise (Precedes rank)
+/-- `ordered` holds the blocks of `given` in the order of their tags, those of one tag as `given` has them; so each block
+is there once for each time it was given, its list as it was. -/
+structure Arranged {α β : Type} [LE α] [DecidableEq α] (given ordered : List (α × β)) : Prop where
+  sorted : ordered.Pairwise Precedes
+  kept : ∀ tag, ordered.filter (·.1 = tag) = given.filter (·.1 = tag)
+
+/-- `receivers` is the snapshot of `waiting` and `starts` in the defined linearization: the roots' blocks whole, one after
+the other, then the deployments'. The order within a block is its list's own: committed positions within one State
+(`signalReceiversOf`), document order within one deployment. -/
+def Linearized (waiting : List (String × List OccurrenceRef)) (starts : List (Nat × List Receiver))
+    (receivers : List Receiver) : Prop :=
+  ∃ roots deployments, Arranged waiting roots ∧ Arranged starts deployments ∧
+    receivers = (roots.flatMap (·.2)).map .occurrence ++ deployments.flatMap (·.2)
+
+/-- One arrangement fits: the tags order the blocks of different tags and `given` those of one. -/
+theorem Arranged.unique {α β : Type} [LE α] [DecidableEq α] (antisymm : ∀ {a b : α}, a ≤ b → b ≤ a → a = b)
+    {given : List (α × β)} : ∀ {one other : List (α × β)}, Arranged given one → Arranged given other → one = other := by
+  have same : ∀ one other : List (α × β), one.Pairwise Precedes → other.Pairwise Precedes →
+      (∀ tag, one.filter (·.1 = tag) = other.filter (·.1 = tag)) → one = other := by
+    intro one
+    induction one with
+    | nil =>
+      intro other _ _ kept
+      cases other with
+      | nil => rfl
+      | cons head rest => simpa using kept head.1
+    | cons first rest ih =>
+      intro other sorted sorted' kept
+      cases other with
+      | nil => simpa using kept first.1
+      | cons head rest' =>
+        have inOther : first ∈ head :: rest' :=
+          (List.mem_filter.mp (kept first.1 ▸ List.mem_filter.mpr ⟨List.mem_cons_self, by simp⟩)).1
+        have inOne : head ∈ first :: rest :=
+          (List.mem_filter.mp ((kept head.1).symm ▸ List.mem_filter.mpr ⟨List.mem_cons_self, by simp⟩)).1
+        have tags : first.1 = head.1 := by
+          rcases List.mem_cons.mp inOther with rfl | later
+          · rfl
+          · rcases List.mem_cons.mp inOne with rfl | later'
+            · rfl
+            · exact antisymm (List.rel_of_pairwise_cons sorted later') (List.rel_of_pairwise_cons sorted' later)
+        have heads : first = head := by
+          have at_ := kept first.1
+          rw [List.filter_cons_of_pos (by simp), List.filter_cons_of_pos (by simp [tags])] at at_
+          exact (List.cons.inj at_).1
+        subst heads
+        refine congrArg _ (ih rest' (List.pairwise_cons.mp sorted).2 (List.pairwise_cons.mp sorted').2 fun tag => ?_)
+        have at_ := kept tag
+        simp only [List.filter_cons] at at_
+        split at at_
+        · exact (List.cons.inj at_).2
+        · exact at_
+  exact fun {_ _} one other => same _ _ one.sorted other.sorted fun tag => (one.kept tag).trans (other.kept tag).symm
+
+/-- A snapshot has one linearization. -/
+theorem Linearized.unique {waiting : List (String × List OccurrenceRef)} {starts : List (Nat × List Receiver)}
+    {one other : List Receiver} (first : Linearized waiting starts one) (second : Linearized waiting starts other) :
+    one = other := by
+  obtain ⟨roots, deployments, rooted, tail⟩ := first
+  obtain ⟨deployed, rfl⟩ := tail
+  obtain ⟨roots', deployments', rooted', tail'⟩ := second
+  obtain ⟨deployed', rfl⟩ := tail'
+  rw [rooted.unique String.le_antisymm rooted', deployed.unique Nat.le_antisymm deployed']
+
+/-- A stable sort by the tags arranges the blocks. -/
+theorem arranged_mergeSort {α β : Type} [LE α] [DecidableEq α] {le : α × β → α × β → Bool}
+    (reads : ∀ a b, le a b = true ↔ a.1 ≤ b.1) (trans : ∀ {a b c : α}, a ≤ b → b ≤ c → a ≤ c)
+    (total : ∀ a b : α, a ≤ b ∨ b ≤ a) (given : List (α × β)) : Arranged given (given.mergeSort le) := by
+  have transitive : ∀ a b c : α × β, le a b → le b c → le a c := fun a b c ab bc =>
+    (reads a c).mpr (trans ((reads a b).mp ab) ((reads b c).mp bc))
+  have totally : ∀ a b : α × β, le a b || le b a := fun a b => by
+    simpa only [Bool.or_eq_true, reads] using total a.1 b.1
+  refine ⟨(List.pairwise_mergeSort transitive totally given).imp fun {a b} ordered => (reads a b).mp ordered, fun tag => ?_⟩
+  have refl : ∀ a : α, a ≤ a := fun a => (total a a).elim id id
+  have equal : (given.filter (·.1 = tag)).Pairwise (le · ·) :=
+    List.pairwise_of_forall_mem_list fun a inA b inB => by
+      have tagA : a.1 = tag := by simpa using (List.mem_filter.mp inA).2
+      have tagB : b.1 = tag := by simpa using (List.mem_filter.mp inB).2
+      exact (reads a b).mpr (tagA ▸ tagB ▸ refl _)
+  have inside := (List.sublist_mergeSort transitive totally equal List.filter_sublist).filter (·.1 = tag)
+  rw [List.filter_filter] at inside
+  simp only [Bool.and_self] at inside
+  exact (inside.eq_of_length ((List.mergeSort_perm given le).filter _).length_eq.symm).symm
+
+/-- The kernel's linearization is the defined one, whatever the blocks hold: it keeps the order of the roots and each
+root's list, a called instance's receivers among them. -/
+theorem linearizeReceivers_linearized (waiting : List (String × List OccurrenceRef)) (starts : List (Nat × List Receiver)) :
+    Linearized waiting starts (linearizeReceivers waiting starts) :=
+  ⟨_, _, arranged_mergeSort (fun _ _ => decide_eq_true_iff) String.le_trans String.le_total waiting,
+    arranged_mergeSort (fun _ _ => decide_eq_true_iff) Nat.le_trans Nat.le_total starts, rfl⟩
 
 /-! ## Derived instance identity -/
 
@@ -396,30 +478,49 @@ theorem reversed_order_rejected :
   have same := reached.eq_of_length (by simp)
   simp [receiverOf, refA, refB] at same
 
-theorem catches_first (rank : Receiver → Nat) : Linearized rank [.occurrence refA, .occurrence refB, .start 1 "S"] := by
-  simp [Linearized, Precedes, refA, refB]
+/-- Root `z` waits at its boundary `B`, then in the instance its Call `C` entered, and root `m` at a catch. -/
+def boundaryZ : OccurrenceRef := { processInstanceId := "z", element := ⟨"B"⟩, activation := 1, role := .element }
+def calledZ : OccurrenceRef := { processInstanceId := "call:1:z:1:C:1", element := ⟨"Catch"⟩, activation := 1, role := .element }
+def refM : OccurrenceRef := { refA with processInstanceId := "m" }
+def snapshotZM : List (String × List OccurrenceRef) := [("z", [boundaryZ, calledZ]), ("m", [refM])]
 
-theorem start_first_rejected (rank : Receiver → Nat) : ¬ Linearized rank [.start 1 "S", .occurrence refA] := by
-  simp [Linearized, Precedes]
+/-- `m` before `z`, each whole, then the starts, although the called instance's identifier comes before `m` as text. -/
+theorem roots_whole : Linearized snapshotZM [(2, [.start 2 "S"]), (1, [.start 1 "S"])]
+    [.occurrence refM, .occurrence boundaryZ, .occurrence calledZ, .start 1 "S", .start 2 "S"] := by
+  have sorted : "m" ≤ "z" := by decide +kernel
+  refine ⟨[("m", [refM]), ("z", [boundaryZ, calledZ])], [(1, [.start 1 "S"]), (2, [.start 2 "S"])],
+    ⟨by simp [Precedes, sorted], fun tag => ?_⟩, ⟨by simp [Precedes], fun tag => ?_⟩, rfl⟩
+  · by_cases one : "m" = tag
+    · subst one; simp [snapshotZM]
+    · by_cases other : "z" = tag <;> simp_all [snapshotZM]
+  · by_cases one : 1 = tag
+    · subst one; simp
+    · by_cases other : 2 = tag <;> simp_all
 
-/-- No rank reorders instances: instance `b`'s catch never precedes instance `a`'s. -/
-theorem instance_order_rejected (rank : Receiver → Nat) : ¬ Linearized rank [.occurrence refB, .occurrence refA] := by
-  have later : ¬ "b" < "a" := by decide +kernel
-  have other : "b" ≠ "a" := by decide +kernel
-  simp [Linearized, Precedes, refA, refB, later, other]
+/-- Ordering by each receiver's own identifier parts one State's receivers around another root's. -/
+theorem called_apart_rejected : ¬ Linearized snapshotZM [(2, [.start 2 "S"]), (1, [.start 1 "S"])]
+    [.occurrence calledZ, .occurrence refM, .occurrence boundaryZ, .start 1 "S", .start 2 "S"] := fun parted => by
+  simpa [calledZ, refM] using roots_whole.unique parted
 
-/-- The arming order within one instance, read here as the activation. -/
-def armingRank : Receiver → Nat
-  | .occurrence ref => ref.activation
-  | .start _ _ => 0
+/-- The called instance's receiver, listed after the boundary, never goes before it. -/
+theorem list_order_rejected : ¬ Linearized snapshotZM [(2, [.start 2 "S"]), (1, [.start 1 "S"])]
+    [.occurrence refM, .occurrence calledZ, .occurrence boundaryZ, .start 1 "S", .start 2 "S"] := fun turned => by
+  simpa [calledZ, boundaryZ] using roots_whole.unique turned
 
-def refA2 : OccurrenceRef := { refA with activation := 2 }
+theorem root_order_rejected : ¬ Linearized snapshotZM [(2, [.start 2 "S"]), (1, [.start 1 "S"])]
+    [.occurrence boundaryZ, .occurrence calledZ, .occurrence refM, .start 1 "S", .start 2 "S"] := fun turned => by
+  simpa [boundaryZ, refM] using roots_whole.unique turned
 
-theorem arming_order : Linearized armingRank [.occurrence refA, .occurrence refA2] := by
-  simp [Linearized, Precedes, armingRank, refA, refA2]
+theorem start_first_rejected : ¬ Linearized snapshotZM [(2, [.start 2 "S"]), (1, [.start 1 "S"])]
+    [.start 1 "S", .occurrence refM, .occurrence boundaryZ, .occurrence calledZ, .start 2 "S"] := fun early => by
+  simpa using roots_whole.unique early
 
-theorem arming_order_rejected : ¬ Linearized armingRank [.occurrence refA2, .occurrence refA] := by
-  simp [Linearized, Precedes, armingRank, refA, refA2]
+/-- Two blocks of one identifier stay as the snapshot lists them. -/
+theorem tie_kept : Linearized [("a", [refB]), ("a", [refA])] [] [.occurrence refB, .occurrence refA] :=
+  ⟨_, _, ⟨by simp [Precedes], fun _ => rfl⟩, ⟨.nil, fun _ => rfl⟩, rfl⟩
+
+theorem tie_turned_rejected : ¬ Linearized [("a", [refB]), ("a", [refA])] [] [.occurrence refA, .occurrence refB] :=
+  fun turned => by simpa [refA, refB] using tie_kept.unique turned
 
 def startS1 : Receiver := .start 1 "S1"
 def startS2 : Receiver := .start 1 "S2"

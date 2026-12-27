@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:own="urn:bpmn-lean:scenarios:signal-broadcast-population:tender"
+             id="Definitions_TenderNorth" targetNamespace="urn:bpmn-lean:scenarios:signal-broadcast-population:tender">
+  <signal id="Signal_Tender" name="tender" />
+  <signal id="Signal_NorthBid" name="north-bid" />
+  <process id="Process_NorthOffice" name="Answer a tender through the northern desk" isExecutable="true">
+    <startEvent id="NorthOpen" name="Northern office open" />
+    <callActivity id="AskDesk" name="Ask the desk" calledElement="own:Process_NorthDesk" />
+    <endEvent id="NorthClosed" name="Northern office closed" />
+    <sequenceFlow id="Flow_NorthOpen" sourceRef="NorthOpen" targetRef="AskDesk" />
+    <sequenceFlow id="Flow_NorthClosed" sourceRef="AskDesk" targetRef="NorthClosed" />
+  </process>
+  <process id="Process_NorthDesk" name="Bid for the north" isExecutable="true">
+    <startEvent id="DeskOpen" name="Desk open" />
+    <intermediateCatchEvent id="DeskHears" name="Tender heard at the desk">
+      <signalEventDefinition id="DeskHears_Signal" signalRef="Signal_Tender" />
+    </intermediateCatchEvent>
+    <endEvent id="NorthBids" name="Northern bid made">
+      <signalEventDefinition id="NorthBids_Signal" signalRef="Signal_NorthBid" />
+    </endEvent>
+    <sequenceFlow id="Flow_DeskOpen" sourceRef="DeskOpen" targetRef="DeskHears" />
+    <sequenceFlow id="Flow_DeskBids" sourceRef="DeskHears" targetRef="NorthBids" />
+  </process>
+</definitions>

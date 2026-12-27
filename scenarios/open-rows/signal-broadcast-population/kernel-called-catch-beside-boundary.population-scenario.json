@@ -1,0 +1,104 @@
+{
+  "kind": "populationScenario",
+  "id": "signal-broadcast-population-kernel-called-catch-beside-boundary",
+  "profile": "bpmn-2.0.2",
+  "definitions": [
+    {
+      "definitionRef": "recalled-parcel",
+      "bpmn": {
+        "id": "signal-broadcast-population-recalled-parcel",
+        "relativePath": "scenarios/open-rows/signal-broadcast-population/recalled-parcel.bpmn",
+        "sha256": "10c6e8e044f9f3b92908da63b64c82dedd184895b19190c91746c65a773d3687",
+        "sourceOverlay": null
+      }
+    }
+  ],
+  "steps": [
+    {
+      "kind": "instance",
+      "definitionRef": "recalled-parcel",
+      "instanceId": "a-parcel",
+      "at": 0,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s01-start-a-parcel",
+        "instanceId": "a-parcel",
+        "variables": []
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "recalled-parcel",
+      "instanceId": "z-parcel",
+      "at": 0,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s02-start-z-parcel",
+        "instanceId": "z-parcel",
+        "variables": []
+      }
+    },
+    {
+      "kind": "broadcast",
+      "commandId": "s03-broadcast-recall",
+      "address": {
+        "signalRef": {
+          "id": "Signal_Recall",
+          "namespace": "urn:bpmn-lean:scenarios:signal-broadcast-population:recalled-parcel"
+        }
+      },
+      "variables": [],
+      "at": 10
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "recalled-parcel",
+      "instanceId": "a-parcel",
+      "at": 20,
+      "stimulus": {
+        "kind": "command",
+        "commandId": "s04-complete-TakeBack-a-parcel",
+        "occurrence": {
+          "processInstanceId": "a-parcel",
+          "elementId": "TakeBack",
+          "activation": 1
+        },
+        "action": {
+          "kind": "completeUserTask",
+          "values": []
+        }
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "recalled-parcel",
+      "instanceId": "z-parcel",
+      "at": 20,
+      "stimulus": {
+        "kind": "command",
+        "commandId": "s05-complete-TakeBack-z-parcel",
+        "occurrence": {
+          "processInstanceId": "z-parcel",
+          "elementId": "TakeBack",
+          "activation": 1
+        },
+        "action": {
+          "kind": "completeUserTask",
+          "values": []
+        }
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 10.3.5",
+      "BPMN 2.0.2 Clause 10.5.1",
+      "BPMN 2.0.2 Clause 10.5.4",
+      "BPMN 2.0.2 Clause 10.5.6",
+      "BPMN 2.0.2 Clause 13.3.4",
+      "BPMN 2.0.2 Table 10.88"
+    ],
+    "cibRevision": "not-applicable",
+    "cibRefs": []
+  }
+}
