@@ -145,11 +145,6 @@ final class CibSevenOpenWaitProjector {
   private final Date logicalEpoch;
   private final boolean incidentsCancellable;
   private final CibSevenEffectBindings effectBindings;
-  /**
-   * Whether external tasks are open waits: where the scenario states an effect result. The retained answers of
-   * scenarios that state none were recorded without them (`continuation-job-failure/finish-scope-external`).
-   */
-  private final boolean projectsExternalTasks;
   /** Every failed-job incident seen per job within the scenario: the effect's `failures` count. */
   private final Map<String, Set<String>> incidentsByJob = new HashMap<>();
 
@@ -157,13 +152,11 @@ final class CibSevenOpenWaitProjector {
       ProcessEngine engine,
       Date logicalEpoch,
       boolean incidentsCancellable,
-      CibSevenEffectBindings effectBindings,
-      boolean projectsExternalTasks) {
+      CibSevenEffectBindings effectBindings) {
     this.engine = engine;
     this.logicalEpoch = logicalEpoch;
     this.incidentsCancellable = incidentsCancellable;
     this.effectBindings = effectBindings;
-    this.projectsExternalTasks = projectsExternalTasks;
   }
 
   /** What a command acts on: one engine object per wait. */
@@ -203,9 +196,7 @@ final class CibSevenOpenWaitProjector {
       projectSubscriptions(instance, occurrences, projection);
       projectAddressless(instance, occurrences, projection);
       projectJobs(instance, occurrences, projection);
-      if (projectsExternalTasks) {
-        projectExternalTasks(instance, occurrences, projection);
-      }
+      projectExternalTasks(instance, occurrences, projection);
     }
     projection.waits().sort(WAIT_ORDER);
     projection.subscriptions().sort(SUBSCRIPTION_ORDER);

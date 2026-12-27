@@ -92,11 +92,6 @@ final class CibSevenScriptedEffect {
     mutations = 0;
   }
 
-  /** Whether the scenario states any effect result, synchronous and external alike. */
-  boolean holdsResults() {
-    return !pending.isEmpty();
-  }
-
   void beginCommand(String commandId) {
     currentCommandId = commandId;
   }
