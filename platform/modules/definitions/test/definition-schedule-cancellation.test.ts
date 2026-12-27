@@ -39,19 +39,29 @@ registerScheduleCancellationContract("the shared worker over a local row", open(
     return await recoverScheduleThroughWorker(rowRuntime(schedules, reference), artifacts, host, reference);
   }));
 
-/** The PostgreSQL runtime of the worker's step, answering its queries about one schedule from the local store. */
+/** The PostgreSQL runtime of the worker's step: its queries about one schedule go to the local store, and the instance it confirms is kept here. */
 function rowRuntime(schedules: EngineChangeScheduleStore["schedules"], reference: DefinitionScheduleReference): PostgresqlRuntime {
   const bytes = (value: string | null) => value === null ? null : Buffer.from(value, "utf8");
   const rows = (...found: PostgresqlRow[]) => ({ rowCount: found.length, rows: found });
+  let confirmed: PostgresqlRow | undefined;
   const session = {
     query: async ({ text, values = [] }: { text: string; values?: readonly unknown[] }) => {
       if (/^\s*UPDATE bpmn_platform\.definition_schedules/u.test(text)) {
-        const [state, cleanupComplete, cancellationOrigin, , refusalCode] =
-          values as readonly [DefinitionScheduleState, boolean, "creatingHost" | "scheduled" | null, unknown, string | null];
+        const [state, cleanupComplete, cancellationOrigin, locator, refusalCode] =
+          values as readonly [DefinitionScheduleState, boolean, "creatingHost" | "scheduled" | null, Buffer | null, string | null];
         const updated = await schedules.compareAndSet(reference, values[8] as DefinitionScheduleState,
-          { state, cleanupComplete, cancellationOrigin, refusalCode });
+          { state, cleanupComplete, cancellationOrigin, processLocator: locator?.toString("utf8") ?? null, refusalCode });
         return updated === null ? rows() : { rowCount: 1, rows: [] };
       }
+      if (/^\s*INSERT INTO bpmn_platform\.confirmed_process_instances/u.test(text)) {
+        const [process_instance_id, public_instance_json, work_locator] = values;
+        confirmed ??= {
+          process_instance_id, public_instance_json, work_locator, direct_intent_json: null, direct_start_command: null,
+          state: "confirmed", operate_pending: true, work_pending: true,
+        };
+        return rows();
+      }
+      if (/bpmn_platform\.confirmed_process_instances/u.test(text)) return confirmed === undefined ? rows() : rows(confirmed);
       if (!/^\s*SELECT \* FROM bpmn_platform\.definition_schedules/u.test(text)) throw new Error(`unexpected query ${text}`);
       const record = await schedules.get(reference);
       if (record === null) return rows();

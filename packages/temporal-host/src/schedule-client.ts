@@ -135,6 +135,7 @@ function storedSchedule(description: ScheduleDescription): StoredSchedule {
     nextActionEpochMs: info.nextActionTimes.map((time) => time.getTime()),
     recentWorkflowIds: info.recentActions.map((result) => result.action.workflow.workflowId),
     runningWorkflowIds: info.runningActions.map((result) => result.workflow.workflowId),
+    createdAtEpochMs: info.createdAt.getTime(),
     observedAtEpochMs: Date.now(),
   };
 }

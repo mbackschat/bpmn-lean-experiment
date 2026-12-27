@@ -57,7 +57,7 @@ export const servesEverything: EngineServedRequirements = {
 };
 
 /** What a stored Schedule holds, whenever it is read. */
-export type ScheduleRecord = Omit<StoredSchedule, "observedAtEpochMs">;
+export type ScheduleRecord = Omit<StoredSchedule, "createdAtEpochMs" | "observedAtEpochMs">;
 
 /** A stored Schedule exactly as `request` created it, before its action instant. */
 export function pendingSchedule(request: OneShotScheduleRequest, taskQueue: string, paused = false): ScheduleRecord {
@@ -93,7 +93,9 @@ export function firingWorkflowId(request: OneShotScheduleRequest): string {
 
 function memoryScheduleHost(taskQueue: string, population: PopulationHost, now: () => number): MemoryScheduleHost {
   /** `processedAtMs` is Temporal's `LastProcessedTime`: a Schedule has no action at or before it. */
-  const live = new Map<string, { readonly request: OneShotScheduleRequest; paused: boolean; processedAtMs: number }>();
+  const live = new Map<string, {
+    readonly request: OneShotScheduleRequest; readonly createdAtMs: number; paused: boolean; processedAtMs: number; fired: boolean;
+  }>();
   const created: OneShotScheduleRequest[] = [];
   const paused: string[] = [];
   const deleted: string[] = [];
@@ -106,20 +108,22 @@ function memoryScheduleHost(taskQueue: string, population: PopulationHost, now: 
       const held = live.get(request.scheduleId);
       const pending = pendingSchedule(request, taskQueue, held?.paused);
       const workflowId = firingWorkflowId(request);
-      return answers.has(workflowId)
+      return held?.fired === true
         ? { ...pending, remainingActions: 0, actionsTaken: 1, nextActionEpochMs: [], recentWorkflowIds: [workflowId] }
         : (held?.processedAtMs ?? 0) >= scheduleActionAtMs(request.firing.dueMs) ? { ...pending, nextActionEpochMs: [] } : pending;
     },
     async create(request) {
       if (live.has(request.scheduleId)) return ScheduleCreation.AlreadyExists;
       created.push(request);
-      live.set(request.scheduleId, { request, paused: request.paused ?? false, processedAtMs: now() });
+      const createdAtMs = now();
+      live.set(request.scheduleId, { request, createdAtMs, paused: request.paused ?? false, processedAtMs: createdAtMs, fired: false });
       return ScheduleCreation.Created;
     },
     async describe(scheduleId) {
       const held = live.get(scheduleId);
-      const stored = held === undefined ? null : host.stored(held.request);
-      return stored === null ? null : { ...stored, observedAtEpochMs: now() };
+      if (held === undefined) return null;
+      const stored = host.stored(held.request);
+      return stored === null ? null : { ...stored, createdAtEpochMs: held.createdAtMs, observedAtEpochMs: now() };
     },
     async firing(workflowId) {
       const answer = answers.get(workflowId);
@@ -136,6 +140,7 @@ function memoryScheduleHost(taskQueue: string, population: PopulationHost, now: 
         { commandId: workflowId, deploymentId: firing.deploymentId, startEvent: firing.startEvent, dueMs: firing.dueMs });
       if ("refused" in answer) throw new Error(`the population refused the firing of ${scheduleId} (${answer.refused})`);
       answers.set(workflowId, answer);
+      held.fired = true;
       return answer;
     },
     async pause(scheduleId) {

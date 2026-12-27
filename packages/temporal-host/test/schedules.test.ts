@@ -39,6 +39,7 @@ const pending: StoredSchedule = {
   nextActionEpochMs: [due],
   recentWorkflowIds: [],
   runningWorkflowIds: [],
+  createdAtEpochMs: due - 2_000,
   observedAtEpochMs: due - 1_000,
 };
 
@@ -100,6 +101,15 @@ test("an instant the service passed without taking or missing the action has lap
   assert.deepEqual(assessSchedule(lapsed, expected), { phase: SchedulePhase.Lapsed, paused: false });
   assert.deepEqual(assessSchedule({ ...lapsed, paused: true }, expected), { phase: SchedulePhase.Lapsed, paused: true });
   assert.equal(assessSchedule({ ...lapsed, actionsMissed: 2 }, expected).phase, SchedulePhase.InvalidPhase);
+});
+
+test("a Schedule created once Temporal may have forgotten an earlier one witnesses nothing about it", () => {
+  const forgotten = due + 7 * 24 * 3_600_000;
+  const lapsed = { ...pending, nextActionEpochMs: [], observedAtEpochMs: forgotten + 1_000 };
+  assert.equal(assessSchedule({ ...lapsed, createdAtEpochMs: forgotten - 1 }, expected).phase, SchedulePhase.Lapsed);
+  for (const paused of [false, true]) {
+    assert.deepEqual(assessSchedule({ ...lapsed, paused, createdAtEpochMs: forgotten }, expected), { phase: SchedulePhase.Unwitnessed, paused });
+  }
 });
 
 test("a stopped Schedule holds its identifier until the service passed the instant by its own account", () => {

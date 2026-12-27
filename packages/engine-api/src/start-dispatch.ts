@@ -27,7 +27,7 @@ import {
 import type { CompiledDefinition } from "./definition.js";
 import { engineHostRefusal } from "./definition.js";
 import { engineDeploymentScope, programChanged, programSha256, scopeIssuedBy, type EngineDeploymentScope } from "./definition-deployment.js";
-import { engineDeploymentRequestId, engineHostConfig, type EngineHost } from "./host.js";
+import { engineDeploymentRequestId, engineHostConfig, engineProcessWorkflowId, type EngineHost } from "./host.js";
 
 export type PreparedStart = Readonly<{
   compiled: CompiledDefinition;
@@ -252,6 +252,20 @@ export async function describeStart(
   } catch {
     return EngineStartDescriptionStatus.Unavailable;
   }
+}
+
+/**
+ * What the chain the population started for `processInstanceId` says of its start, `missing` when Temporal retains none
+ * or another start holds the address.
+ */
+export async function populationInstanceStart(host: EngineHost, processInstanceId: string): Promise<
+  EngineStartDescriptionStatus.Matching | EngineStartDescriptionStatus.Pending |
+  EngineStartDescriptionStatus.NotCommitted | EngineStartDescriptionStatus.Missing
+> {
+  const described = await host.processes.describe(engineProcessWorkflowId(host.population.population, processInstanceId));
+  return described !== null && populationStarted(described.memo)?.processInstanceId === processInstanceId
+    ? retainedStartVerdict(host, described)
+    : EngineStartDescriptionStatus.Missing;
 }
 
 /** The instance the chain with `memo` hosts, whoever started it; `null` for a chain neither the engine nor its population started. */

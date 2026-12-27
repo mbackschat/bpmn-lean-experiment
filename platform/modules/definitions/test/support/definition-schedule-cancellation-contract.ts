@@ -17,6 +17,8 @@ import type { EngineHostRuntime } from "@bpmn-lean/platform-engine-gateway";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 import {
   ConfirmedProcessInstancePublicationService,
+  DefinitionScheduleConflictError,
+  DefinitionScheduleIntegrityError,
   DefinitionScheduleService,
   DefinitionScheduleState,
   InMemoryConfirmedProcessInstanceRepository,
@@ -36,6 +38,8 @@ const due = 2_000;
 const dueAt = new Date(due).toISOString();
 /** Long after the occurrence, by every clock involved. */
 const longAfter = 1_000_000;
+/** Longer than Temporal keeps a Schedule that has nothing left to do. */
+const forgottenAfter = 8 * 24 * 3_600_000;
 const hostScheduleId = "host-schedule";
 
 /** Holds one call until `release`, and tells when it was reached. */
@@ -114,6 +118,28 @@ export function registerScheduleCancellationContract(
         assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "absent"]);
       });
     }
+  }
+
+  for (const cancelled of [false, true]) {
+    scenario(`a firing whose Schedule Temporal forgot before its row learned of it is ${cancelled ? "no cancellation" : "started, not missed"}`, async (fixture) => {
+      await fixture.reserveInterrupted("after");
+      fixture.at(due);
+      await fixture.host.schedules.fire(hostScheduleId);
+      fixture.at(due + forgottenAfter);
+      await fixture.host.schedules.delete(hostScheduleId);
+      if (cancelled) await assert.rejects(fixture.service().delete(fixture.reference), DefinitionScheduleConflictError);
+      else assert.deepEqual(await fixture.recover(), []);
+      assert.equal((await fixture.schedules.get(fixture.reference))?.state, DefinitionScheduleState.Started);
+    });
+
+    scenario(`a reservation ${cancelled ? "cancelled" : "recovered"} once Temporal may have forgotten its Schedule stays undecided`, async (fixture) => {
+      await fixture.reserveInterrupted();
+      fixture.at(due + forgottenAfter);
+      if (cancelled) await assert.rejects(fixture.service().delete(fixture.reference), DefinitionScheduleIntegrityError);
+      else assert.equal((await fixture.recover()).length, 1);
+      assert.equal((await fixture.schedules.get(fixture.reference))?.state,
+        cancelled ? DefinitionScheduleState.Cancelling : DefinitionScheduleState.CreatingHost);
+    });
   }
 
   scenario("a cancelled Schedule is deleted once a late create could no longer fire", async (fixture) => {

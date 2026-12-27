@@ -46,6 +46,7 @@ import {
   type TimerStartRefusal,
 } from "./definition-timer-occurrences.js";
 import { engineHostConfig, type EngineHost } from "./host.js";
+import { EngineStartDescriptionStatus, populationInstanceStart } from "./start-dispatch.js";
 import { engineProcessLocatorForCanonicalProcess, type EngineProcessLocator } from "./process-locator.js";
 
 export const engineTimerStartProtocol = "bpmn-kernel-timer-start";
@@ -176,7 +177,7 @@ export async function pauseBpmnDefinitionSchedule(
 
 async function pause(host: EngineHost, stored: PreparedSchedule): Promise<EngineDefinitionScheduleResult> {
   const found = await host.schedules.describe(stored.expected.scheduleId);
-  if (found === null) return scheduleMissing();
+  if (found === null) return inspect(host, stored, true);
   const assessment = assessSchedule(found, stored.expected);
   if (assessment.phase === SchedulePhase.Drift) {
     return integrityFailure(EngineDefinitionScheduleIntegrityCode.ScheduleDrift,
@@ -317,7 +318,7 @@ async function create(host: EngineHost, prepared: PreparedSchedule, paused: bool
 
 async function inspect(host: EngineHost, prepared: PreparedSchedule, expectedPaused: boolean): Promise<EngineDefinitionScheduleResult> {
   const stored = await host.schedules.describe(prepared.expected.scheduleId);
-  if (stored === null) return scheduleMissing();
+  if (stored === null) return await startedInstance(host, prepared, expectedPaused) ?? scheduleMissing();
   const assessment = assessSchedule(stored, prepared.expected);
   switch (assessment.phase) {
     case SchedulePhase.Drift:
@@ -329,6 +330,7 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, expectedPau
     case SchedulePhase.Started:
     case SchedulePhase.Missed:
     case SchedulePhase.Lapsed:
+    case SchedulePhase.Unwitnessed:
       break;
   }
   if (assessment.paused !== expectedPaused) {
@@ -346,10 +348,14 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, expectedPau
     case SchedulePhase.Lapsed:
       // Paused across its instant, the action was never missed: the Schedule was stopped before it could fire.
       return { status: paused ? EngineDefinitionScheduleStatus.Pending : EngineDefinitionScheduleStatus.Missed, paused };
+    case SchedulePhase.Unwitnessed:
+      return await startedInstance(host, prepared, paused) ?? integrityFailure(EngineDefinitionScheduleIntegrityCode.FiringUnwitnessed,
+        "The Schedule was created after Temporal may have forgotten an earlier one of its identifier, and no instance of the " +
+        "occurrence is retained, so nothing tells whether it fired.");
     case SchedulePhase.Started: {
       const outcome = await host.schedules.firing(assessment.workflowId);
       if (outcome === null) {
-        return integrityFailure(EngineDefinitionScheduleIntegrityCode.FiringUnanswered, "No firing Workflow of the action is retained.");
+        return await startedInstance(host, prepared, paused) ?? integrityFailure(EngineDefinitionScheduleIntegrityCode.FiringUnanswered, "No firing Workflow of the action is retained.");
       }
       switch (outcome.kind) {
         case "running":
@@ -360,6 +366,29 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, expectedPau
           return fired(host.population.population, outcome.answer, paused);
       }
     }
+  }
+}
+
+/**
+ * What the instance of the occurrence says of its firing when the Schedule cannot: the kernel names it, so its chain is
+ * found whatever Temporal still knows of the Schedule. `null` when no committed or open start of it is retained, which
+ * proves nothing, since a chain is forgotten too.
+ */
+async function startedInstance(host: EngineHost, { firing }: PreparedSchedule, paused: boolean): Promise<EngineDefinitionScheduleResult | null> {
+  const processInstanceId = timerInstanceId(firing.deploymentId, firing.startEvent, firing.dueMs);
+  switch (await populationInstanceStart(host, processInstanceId)) {
+    case EngineStartDescriptionStatus.Matching:
+      return {
+        status: EngineDefinitionScheduleStatus.Started,
+        paused,
+        processInstanceId,
+        locator: engineProcessLocatorForCanonicalProcess(host.population.population, processInstanceId),
+      };
+    case EngineStartDescriptionStatus.Pending:
+      return { status: EngineDefinitionScheduleStatus.Firing, paused };
+    case EngineStartDescriptionStatus.NotCommitted:
+    case EngineStartDescriptionStatus.Missing:
+      return null;
   }
 }
 
