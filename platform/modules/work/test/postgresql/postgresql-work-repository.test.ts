@@ -211,6 +211,51 @@ if (baseUrl === undefined) {
     );
   });
 
+  test("a submission racing a release, and final outcomes racing each other, have one winner", async () => {
+    const repositories = [new PostgresqlWorkRepository(runtime), new PostgresqlWorkRepository(runtime)] as const;
+    const reserved = async (actionId: string) => {
+      await resetDatabase(runtime);
+      await repositories[0].recordConfirmedProcessInstance(publication);
+      await repositories[0].claimTask(claimInput("claim", "actor\u0000a", 0, "claim"));
+      const binding = completionBinding(actionId);
+      await repositories[0].reserveCompletion({ binding, audit: completionAudit(binding, "reserved") });
+      return binding;
+    };
+    for (let round = 0; round < 5; round += 1) {
+      const binding = await reserved("racing-a-release");
+      const [submission, release] = await Promise.all([
+        repositories[0].beginCompletionSubmission(binding.actionId, binding),
+        repositories[1].releaseTask(releaseInput("release", "actor\u0000a", 1, "release")),
+      ]);
+      assert.ok(["acquired conflict", "claimLost released"].includes(`${submission.kind} ${release.kind}`));
+    }
+    for (const other of ["indeterminate", "rejected"] as const) {
+      for (let round = 0; round < 5; round += 1) {
+        const binding = await reserved("racing-outcomes");
+        await repositories[0].beginCompletionSubmission(binding.actionId, binding);
+        await repositories[1].resumeCompletionSubmission(binding.actionId, binding);
+        const [commit] = await Promise.all([
+          repositories[0].recordCompletionOutcome({
+            binding, outcome: { kind: "committed" }, audit: completionAudit(binding, "committed"),
+          }),
+          repositories[1].recordCompletionOutcome({
+            binding,
+            outcome: other === "rejected" ? { kind: "semanticRejected", outcome: "rejected" } : { kind: "indeterminate" },
+            audit: completionAudit(binding, other),
+          }),
+        ]);
+        const state = (await repositories[0].getCompletionAction(binding.actionId))?.state;
+        const { claim } = await repositories[0].getClaim(task);
+        if (commit.kind === "recorded") {
+          assert.equal(state, "committed");
+          assert.equal(claim, null);
+        } else {
+          assert.deepEqual([other, commit.kind, state, claim?.generation], ["rejected", "conflict", "rejected", 1]);
+        }
+      }
+    }
+  });
+
   test("privileged canonical JSON and redundant-column corruption fail closed", async () => {
     await resetDatabase(runtime);
     const repository = new PostgresqlWorkRepository(runtime);

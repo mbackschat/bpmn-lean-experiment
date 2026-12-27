@@ -40,6 +40,7 @@ import {
   completionAudit,
   completionBinding,
   publication,
+  releaseInput,
   task,
 } from "../../../../modules/work/test/support/work-repository-contract.ts";
 
@@ -202,6 +203,42 @@ if (baseUrl === undefined) {
     await agePastGrace(runtime);
     assert.equal((await work.resumeCompletionSubmission("complete-1", binding)).kind, "acquired");
     assert.equal((await loop.runOnce()).claimed, 0);
+  });
+
+  test("while the worker's request is on its way nobody else gets the claim, and its commit ends the right one", async () => {
+    await resetDatabase(runtime);
+    const work = new PostgresqlWorkRepository(runtime);
+    await reserveCompletion(work, "complete-1");
+    await agePastGrace(runtime);
+    const loop = completionLoop(runtime, async (commandId) => {
+      assert.deepEqual(await work.releaseTask(releaseInput("release", "actor\u0000a", 1, "release")), { kind: "conflict" });
+      assert.deepEqual(await work.claimTask(claimInput("claim-b", "actor-b", 1, "claim-b")), { kind: "conflict" });
+      return { kind: "semantic", commandId, outcome: "committed" };
+    });
+    assert.equal((await loop.runOnce()).completed, 1);
+    assert.equal((await work.getCompletionAction("complete-1"))?.state, "committed");
+    assert.deepEqual(await work.getClaim(task), { claimGeneration: 2, claim: null });
+    assert.deepEqual(await outcomesOf(work), ["claimed", "reserved", "conflict", "conflict", "committed"]);
+  });
+
+  test("a worker that lost its lease while the engine answered writes nothing", async () => {
+    await resetDatabase(runtime);
+    const work = new PostgresqlWorkRepository(runtime);
+    await reserveCompletion(work, "complete-1");
+    await agePastGrace(runtime);
+    const loop = completionLoop(runtime, async (commandId) => {
+      await runtime.query({
+        text: "UPDATE bpmn_platform.recovery_leases SET lease_token = gen_random_uuid() WHERE family = $1",
+        values: [WorkPostgresqlRecoveryFamily.WorkCompletion],
+      });
+      return { kind: "semantic", commandId, outcome: "committed" };
+    });
+    assert.deepEqual(await loop.runOnce(), {
+      claimed: 1, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 1, errors: 0,
+    });
+    assert.equal((await work.getCompletionAction("complete-1"))?.state, "submitting");
+    assert.equal((await work.getClaim(task)).claim?.generation, 1);
+    assert.deepEqual(await outcomesOf(work), ["claimed", "reserved"]);
   });
 
   test("a completion of an instance nobody knows waits for its next turn and keeps its claim", async () => {
