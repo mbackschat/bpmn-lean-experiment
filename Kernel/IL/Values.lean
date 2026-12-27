@@ -6,7 +6,7 @@ public import Kernel.IL.Types
 
 What a variable may hold
 ([DATA-SEMANTICS-SPEC "Values"](../../docs/kernel/semantics/DATA-SEMANTICS-SPEC.md#values)), part of the IL so that
-admission refuses a literal outside it, as it refuses every static shape (`Kernel.Admission.Data.literalBounds`).
+admission refuses a literal outside it, as it refuses every static shape (`Kernel.Admission.Data.literal`).
 `Kernel.State.Values` checks every input's values against it and features measure submissions by it, through
 `Kernel.Hooks`, which re-exports both.
 -/

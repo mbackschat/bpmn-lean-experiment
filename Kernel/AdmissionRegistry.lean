@@ -193,7 +193,7 @@ def throwSite (program : Program) (header : Header) (envelope : EventEnvelope) :
       Admission.Data.mappings program.options [(typed program header [] (site program (some header.id)), list)] <|>
         Admission.Data.copies program.options.deploymentErrors list
     delegateRoot := Admission.Work.delegateRoot program
-    literal := Admission.Data.literal
+    literal := Admission.Data.literal program.options.bounds
     reference := compensationTarget program header
     envelope }
 
@@ -358,13 +358,14 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
       (payload.work.call?.bind fun work =>
         Admission.Data.mappings program.options [(site program (some header.id), copiedMappings work.inputs),
           (site program (some header.id), copiedMappings work.outputs)] <|>
-          work.businessKeys.findSome? (Admission.Data.valueSource program.options.evaluator (site program (some header.id)) true) <|>
+          work.businessKeys.findSome? (Admission.Data.valueSource program.options (site program (some header.id)) true) <|>
           Admission.Data.copies program.options.deploymentErrors (copiedMappings (work.inputs ++ work.outputs))) <|>
-      Admission.Work.activity program header payload (Admission.Data.loopAt (site program (some header.id))) <|>
+      Admission.Work.activity program header payload (Admission.Data.loopAt program.options.bounds (site program (some header.id))) <|>
       activityOrigin program header payload <|>
       handlerPlacement program header payload.envelope none <|>
       payload.envelope.multiInstance.bind
-        (Admission.MultiInstance.activityLoop program.options Admission.Data.loopExpression Admission.Data.loopCardinality
+        (Admission.MultiInstance.activityLoop program.options (Admission.Data.loopExpression program.options.bounds)
+          (Admission.Data.loopCardinality program.options.bounds)
           (Admission.Work.instanceBody payload.work) payload.envelope) <|>
       outputTargets program header (payload.envelope.outputs ++ ((payload.work.call?.map (copiedMappings ·.outputs)).getD [])) <|>
       Admission.Subscriptions.boundaries program.options (subscriptionReading program header.parent)
@@ -381,7 +382,8 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
       processEventSubProcess header payload <|>
       -- A Sub-Process instance submits no output data item, so `submits` is false (PC-MI-10).
       payload.envelope.multiInstance.bind
-        (Admission.MultiInstance.activityLoop program.options Admission.Data.loopExpression Admission.Data.loopCardinality
+        (Admission.MultiInstance.activityLoop program.options (Admission.Data.loopExpression program.options.bounds)
+          (Admission.Data.loopCardinality program.options.bounds)
           (some false) payload.envelope) <|>
       outputTargets program header payload.envelope.outputs <|>
       (eventSubProcessReading? payload).bind (fun (start, interrupting) =>

@@ -11,7 +11,8 @@ import { admit, decodeProgram, rootScope, variablesOf } from "./lean-paired.ts";
 import type { Outcome, Program } from "@bpmn-lean/kernel";
 
 import {
-  activity, base, boundary, end, errorTrigger, flow, loop, mapping, literalValue, serviceWork, task, userWork, withFlows, withOptions, wired,
+  activity, append, base, boundary, callWork, definitionRef, end, errorTrigger, flow, loop, mapping, literalValue, serviceWork, start,
+  signalThrow, structuredMapping, task, throwing, userWork, withFlows, withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { committedState, driveFrom, instance } from "./compensation-support.ts";
@@ -72,13 +73,58 @@ test("a caught Error's message past the bounds' text bytes is unsupported, not w
     { tag: "unsupported", code: "write.valueOutsideDomain" });
 });
 
-test("a literal input parameter past the bounds' text bytes is refused at admission", () => {
-  const program = (text: string): Json => wired(task(activity("T", userWork(), { inputs: [mapping("x", literalValue({ kind: "string", value: text }))] }))(base()));
-  const decoded = (text: string): Program => {
-    const read = decodeProgram(program(text));
+/** `S -> T -> E` under JUEL with CIB's loop options, `T` the Activity `work` with `env`. */
+const underJuel = (work: Json, env: Json = {}): Json => wired(withOptions(task(activity("T", work, env))(base()), {
+  evaluator: "juel", multiInstanceBinding: "loopReferences", localValues: "activityLocals", multiInstanceCounters: "cibLocals",
+  branchSchedule: "declarationDepthFirst", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt",
+  structuredParameters: "built", undeclaredWrite: "atInstanceRoot",
+}));
+/** `T` a Service Task whose loop has `over`, each instance's item in its element variable `item`. */
+const looping = (over: Json): Json => underJuel(serviceWork(), {
+  multiInstance: loop({ inputDataItem: null, outputDataItem: null, elementVariable: "item", ...over }),
+});
+/** `T` an intermediate throw of the Signal `Sig` under `businessKey`. */
+const signalling = (businessKey: Json): Json => {
+  const thrown = signalThrow as { signal: { payload: Json } };
+  return wired(withOptions(task(throwing("T", { signal: { payload: { ...thrown.signal.payload, businessKey } } }))(base()),
+    { evaluator: "juel", signalPayload: "variables" }));
+};
+/** `T` a Call of the process `Called`, `CS -> CE`. */
+const calling = (businessKey: Json): Json => wired(withOptions({
+  ...withFlows(append(task(activity("T", callWork({ businessKeys: [businessKey] })))(base()), start("CS"), end("CE")), flow("called", "CS", "CE")),
+  processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [], executable: true, declarations: [],
+    priorities: { job: null, task: null }, listeners: [] }],
+}, { evaluator: "juel", calledBusinessKey: "evaluated" }));
+
+/** Every admission site that reads a literal value (`Admission.Data.literal`), as a program carrying `value` there. */
+const literalSites: ReadonlyArray<readonly [string, (value: Json) => Json]> = [
+  ["a mapping", (value) => wired(task(activity("T", userWork(), { inputs: [mapping("x", value)] }))(base()))],
+  ["a structured parameter's leaf", (value) => underJuel(userWork(), { inputs: [structuredMapping("x", [{ value: { body: value } }, { list: { items: [0] } }])] })],
+  ["a loop's collection", (value) => looping({ count: { collection: { items: value } } })],
+  ["a loop's cardinality", (value) => looping({ count: { cardinality: { count: value } }, elementVariable: null })],
+  ["a loop's completion condition", (value) => looping({ completionCondition: value })],
+  ["a User Task field", (value) => underJuel(userWork({ assignee: { expression: { body: value } } }))],
+  ["a Signal throw's business key", signalling],
+  ["a Call's business key", calling],
+];
+const list = (...items: Json[]): Json => ({ kind: "list", value: items });
+const decimal = (coefficient: string, scale: number): Json => ({ kind: "decimal", coefficient, scale });
+/** Each bound a literal can pass, beside the nearest value within it. */
+const literals: ReadonlyArray<readonly [string, Json, Json]> = [
+  ["text bytes", { kind: "string", value: "t".repeat(1025) }, { kind: "string", value: "t".repeat(1024) }],
+  ["a Decimal's canonical form", list(decimal("10", 1)), list(decimal("1", 0))],
+  ["a List's members", list(...Array.from({ length: 33 }, () => decimal("1", 0))), list(...Array.from({ length: 32 }, () => decimal("1", 0)))],
+];
+
+test("a literal outside the value domain is refused at admission wherever a model states one", () => {
+  const admission = (program: Json): string | null => {
+    const read = decodeProgram(program);
     assert.ok(read.ok, read.ok ? "" : read.refusal);
-    return read.value;
+    return admit(read.value);
   };
-  assert.equal(admit(decoded("t".repeat(1024))), null);
-  assert.equal(admit(decoded("t".repeat(1025))), "mapping.literalOutsideDomain");
+  const cases = literalSites.flatMap(([site, at]) => literals.map((literal) => [site, at, literal] as const));
+  assert.deepEqual(
+    cases.map(([site, at, [bound, outside, inside]]) => [site, bound, admission(at(literalValue(inside))), admission(at(literalValue(outside)))]),
+    cases.map(([site, , [bound]]) => [site, bound, null, "value.outsideDomain"]),
+  );
 });
