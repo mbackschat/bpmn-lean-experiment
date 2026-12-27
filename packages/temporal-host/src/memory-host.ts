@@ -200,8 +200,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         }
         const refusal = this.port.admit(program);
         const answer = held.driver.deploy(request.deploymentRequestId, request.digest,
-          refusal === null ? program : { refused: refusal }, this.now());
-        if ("deploymentId" in answer) held.programs.set(answer.deploymentId, { wire: request.program, bytes: canonicalBytes(request.program) });
+          refusal === null ? program : { refused: refusal }, this.now(),
+          (deploymentId) => { held.programs.set(deploymentId, { wire: request.program, bytes: canonicalBytes(request.program) }); });
         return unlessNotTaken(Refuser.Ingress, answer);
       },
       deployment: async (deploymentRequestId): Promise<DeploymentRequestRecord | null> => {
@@ -320,10 +320,11 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   /** The chains of population `name`, as its driver reads them; a population start makes a chain under `config`. */
   #store(name: string, config: HostConfig): PopulationChains<P, S> {
     /** What a chain of deployment `deploymentId` is made with. */
-    const made = (deploymentId: number, program: P) => ({
-      program, programBytes: this.#population(name, config).programs.get(deploymentId)?.bytes ?? 0,
-      config, population: { population: name, deploymentId },
-    });
+    const made = (deploymentId: number, program: P) => {
+      const registered = this.#population(name, config).programs.get(deploymentId);
+      if (registered === undefined) throw new TypeError(`deployment ${String(deploymentId)} holds no program`);
+      return { program, programBytes: registered.bytes, config, population: { population: name, deploymentId } };
+    };
     return {
       taken: (workflowId) => this.#taken(workflowId),
       get: (workflowId) => {
@@ -345,7 +346,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         this.#commit(chain, judged);
         return null;
       },
-      refused: (deploymentId, program, origin, input) => derivedRefusal(this.#frame(made(deploymentId, program)), origin, input),
+      refused: (workflowId, deploymentId, program, origin, input) =>
+        derivedRefusal(this.#frame(this.#chains.get(workflowId) ?? made(deploymentId, program)), origin, input),
       unstarted: (workflowId, deploymentId, processInstanceId) => {
         this.#unstarted.set(workflowId, populationStartMemo({ population: name, deploymentId, processInstanceId }));
       },

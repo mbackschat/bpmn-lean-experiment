@@ -62,8 +62,8 @@ export interface PopulationChains<P, S> {
   taken(workflowId: string): boolean;
   get(workflowId: string): PopulationChain<P, S> | undefined;
   set(workflowId: string, chain: PopulationChain<P, S>, commandId: string, origin: PopulationOrigin): string | null;
-  /** The answer of an `input` of `origin` over a bound of the holder, which the kernel then never sees; `null` for none. */
-  refused(deploymentId: number, program: P, origin: PopulationOrigin, input: Wire): ReachOutcome | null;
+  /** The answer of an `input` of `origin` to the Workflow ID over a bound of the holder, which the kernel then never sees; `null` for none. */
+  refused(workflowId: string, deploymentId: number, program: P, origin: PopulationOrigin, input: Wire): ReachOutcome | null;
   /** Notes that a population start of the Workflow ID committed nothing, which uses the ID all the same. */
   unstarted(workflowId: string, deploymentId: number, instanceId: string): void;
   /** Notes that the delivery `deliveryId` to the chain was answered with `outcome`, which committed nothing. */
@@ -133,9 +133,11 @@ export class MemoryPopulation<P, S, M> {
   /**
    * Register a deployment of `program`, or one admission refused with `refused`, as the ingress's serialized handler
    * does: it reads the key records it needs, its request's key shard answers a repeated request, and the key shards
-   * take the records it leaves, its request's record among them.
+   * take the records it leaves, its request's record among them. `registered` hears of a new deployment before any
+   * instance of it starts, which a deferred emit may do before this answers.
    */
-  deploy(deploymentRequestId: string, digest: string, program: P | { readonly refused: string }, atMs: number): DeploymentAnswer {
+  deploy(deploymentRequestId: string, digest: string, program: P | { readonly refused: string }, atMs: number,
+    registered: (deploymentId: number) => void = () => undefined): DeploymentAnswer {
     const candidate = typeof program === "object" && program !== null && "refused" in program
       ? program : deploymentCandidate(this.port, program as P);
     const records = "summary" in candidate ? this.readRegistration(this.port.registryReads(candidate.summary)) : noRecords;
@@ -143,17 +145,18 @@ export class MemoryPopulation<P, S, M> {
     const keysRefusal = measured === null ? null : writesByShard(measured, this.keySpread)
       .map(([keyShard, part]) => keyShardRoom(this.keyShards[keyShard]!, part)).find((room) => room !== null) ?? null;
     const evaluated = registerDeployment(this.port, this.frame, this.ingress, records, deploymentRequestId, digest, candidate, atMs);
-    const registered = requestAnswered(this.ingress, digest, evaluated, this.requested(deploymentRequestId), keysRefusal);
-    this.ingress = registered.state;
-    for (const [keyShard, part] of registered.writes === null ? [] : writesByShard(registered.writes, this.keySpread)) {
+    const answered = requestAnswered(this.ingress, digest, evaluated, this.requested(deploymentRequestId), keysRefusal);
+    this.ingress = answered.state;
+    for (const [keyShard, part] of answered.writes === null ? [] : writesByShard(answered.writes, this.keySpread)) {
       const [next, refused] = keyShardWrite(this.keyShards[keyShard]!, part);
       if (refused !== null) throw new TypeError(`a key shard refused a deployment's measured writes: ${refused}`);
       this.keyShards[keyShard] = next;
     }
-    const { answer: deployed, summary } = registered;
+    const { answer: deployed, summary } = answered;
     if ("deploymentId" in deployed && summary !== null) {
       this.programs.set(deployed.deploymentId, program as P);
       this.summaries.set(deployed.deploymentId, summary);
+      registered(deployed.deploymentId);
     }
     // A new version frees the Timer start ledger entries of the deployment it supersedes, which the deferred emits take,
     // as on Temporal.
@@ -392,7 +395,7 @@ export class MemoryPopulation<P, S, M> {
         const { workflowId, deliveryId, delivery } = action;
         const { deploymentId, program, state } = chain;
         const origin = { kind: InputOrigin.Delivery, deliveryId } as const;
-        const outcome = this.chains.refused(deploymentId, program, origin, delivery) ?? (() => {
+        const outcome = this.chains.refused(workflowId, deploymentId, program, origin, delivery) ?? (() => {
           const step = port.populationReach(program, state, delivery, atMs);
           return step.kind === "skipped" ? step : this.reached(workflowId, deliveryId, origin, deploymentId, program, step);
         })();
@@ -406,7 +409,7 @@ export class MemoryPopulation<P, S, M> {
         if (recorded !== undefined) return { kind: "reached", outcome: recorded };
         if (this.chains.taken(workflowId)) return { kind: "reached", outcome: { kind: "identityInUse" } };
         const origin = { kind: InputOrigin.PopulationStart } as const;
-        const outcome = this.chains.refused(action.deploymentId, program, origin, action.request)
+        const outcome = this.chains.refused(workflowId, action.deploymentId, program, origin, action.request)
           ?? this.reached(workflowId, `population:${workflowId}`, origin, action.deploymentId, program, port.populationStart(program, action.request, atMs));
         this.starts.set(workflowId, outcome);
         if (outcome.kind !== "committed") this.chains.unstarted(workflowId, action.deploymentId, action.instanceId);
