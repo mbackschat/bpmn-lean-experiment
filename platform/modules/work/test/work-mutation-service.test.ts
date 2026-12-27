@@ -480,6 +480,44 @@ test("a repeat after a restart in the middle of a submission stays uncertain", a
   }
 });
 
+test("two servers that send one completion agree on its first final outcome", async () => {
+  const answers: ((result: CompletionResult | Error) => void)[] = [];
+  let reached = (): void => undefined;
+  const harness = await createHarness({
+    complete: () => new Promise((resolve, reject) => {
+      reached();
+      answers.push((result) => result instanceof Error ? reject(result) : resolve(result));
+    }),
+  });
+  const committed: CompletionResult = { kind: "semantic", commandId: "complete-1", outcome: "committed" };
+  try {
+    await claim(harness);
+    const states: string[] = [];
+    const sent: Promise<void>[] = [];
+    for (const server of [harness.service, harness.serviceFor("demo-user", ["reviewers"]), harness.serviceFor("demo-user", ["reviewers"])]) {
+      const asked = new Promise<void>((resolve) => { reached = resolve; });
+      sent.push(server.completeTask("complete-1", completionRequest()).then((result) => {
+        states.push(result.kind === "result" ? result.result.state : result.kind);
+      }));
+      await asked;
+    }
+    answers[0]!(new Error("response lost"));
+    await sent[0];
+    answers[1]!(committed);
+    await sent[1];
+    answers[2]!(new Error("response lost"));
+    await sent[2];
+    assert.deepEqual(states, ["indeterminate", "committed", "committed"]);
+    assert.deepEqual(await harness.repository.getClaim(reference()), { claimGeneration: 2, claim: null });
+    assert.deepEqual(
+      harness.audit.map(({ action }) => action.outcome),
+      ["claimed", "reserved", "indeterminate", "committed"],
+    );
+  } finally {
+    await harness.close();
+  }
+});
+
 type CompletionResult =
   | Readonly<{ kind: "semantic"; commandId: string; outcome: "committed" | "rolledBack" | "rejected" | "semanticFailure" | "unsupported" }>
   | Readonly<{ kind: "processClosed"; commandId: string; receipt: Readonly<{ processInstanceId: string }> }>

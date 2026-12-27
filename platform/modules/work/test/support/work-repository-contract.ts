@@ -272,6 +272,60 @@ export function registerWorkRepositoryContract(
       await harness.dispose();
     }
   });
+
+  test(`${label}: the first final outcome of a completion stands against every later one`, async () => {
+    const harness = await create();
+    const first = completionBinding("completion-first");
+    const later: WorkCompletionBinding = { ...completionBinding("completion-later"), claimGeneration: 3 };
+    const reserveAndSendTwice = async (binding: WorkCompletionBinding) => {
+      await harness.first.reserveCompletion({ binding, audit: completionAudit(binding, "reserved") });
+      await harness.first.beginCompletionSubmission(binding.actionId, binding);
+      assert.equal((await harness.second.resumeCompletionSubmission(binding.actionId, binding)).kind, "acquired");
+    };
+    const lost = (binding: WorkCompletionBinding): WorkCompletionOutcomeInput =>
+      ({ binding, outcome: { kind: "indeterminate" }, audit: completionAudit(binding, "indeterminate") });
+    const committed = (binding: WorkCompletionBinding): WorkCompletionOutcomeInput =>
+      ({ binding, outcome: { kind: "committed" }, audit: completionAudit(binding, "committed") });
+    const refused = (binding: WorkCompletionBinding): WorkCompletionOutcomeInput =>
+      ({ binding, outcome: { kind: "semanticRejected", outcome: "rejected" }, audit: completionAudit(binding, "rejected") });
+    const closed = (binding: WorkCompletionBinding): WorkCompletionOutcomeInput =>
+      ({ binding, outcome: { kind: "processClosed" }, audit: completionAudit(binding, "rejected") });
+    try {
+      await harness.first.recordConfirmedProcessInstance(publication);
+      await harness.first.claimTask(claimInput("claim", "actor\u0000a", 0, "claim"));
+      await reserveAndSendTwice(first);
+      const uncertain = await harness.second.recordCompletionOutcome(lost(first));
+      assert.equal(uncertain.kind === "recorded" ? uncertain.action.state : uncertain.kind, "indeterminate");
+      const decided = await harness.first.recordCompletionOutcome(committed(first));
+      assert.equal(decided.kind === "recorded" ? decided.action.state : decided.kind, "committed");
+      for (const late of [lost(first), refused(first), closed(first)]) {
+        const kept = await harness.second.recordCompletionOutcome(late);
+        assert.equal(kept.kind === "retained" ? kept.action.state : kept.kind, "committed", late.outcome.kind);
+      }
+      assert.deepEqual(await harness.first.getClaim(task), { claimGeneration: 2, claim: null });
+
+      await harness.first.claimTask(claimInput("claim-again", "actor\u0000a", 2, "claim-again"));
+      await reserveAndSendTwice(later);
+      assert.equal((await harness.first.recordCompletionOutcome(refused(later))).kind, "recorded");
+      for (const late of [lost(later), closed(later)]) {
+        const kept = await harness.second.recordCompletionOutcome(late);
+        assert.deepEqual(
+          kept.kind === "retained" && kept.action.result?.state === "rejected" ? kept.action.result.engineResult : kept.kind,
+          { kind: "semantic", outcome: "rejected" },
+          late.outcome.kind,
+        );
+      }
+      // A commit after a recorded refusal is a contradiction, which nobody may pass over.
+      assert.deepEqual(await harness.second.recordCompletionOutcome(committed(later)), { kind: "conflict" });
+      assert.equal((await harness.first.getCompletionAction(later.actionId))?.state, "rejected");
+      assert.deepEqual(
+        (await harness.first.listUndeliveredAuditEvents()).map(({ event }) => event.action.outcome),
+        ["claimed", "reserved", "indeterminate", "committed", "claimed", "reserved", "rejected"],
+      );
+    } finally {
+      await harness.dispose();
+    }
+  });
 }
 
 export function claimInput(

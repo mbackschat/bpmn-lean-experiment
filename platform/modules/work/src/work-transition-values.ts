@@ -115,6 +115,30 @@ export function settledCompletion(
   }
 }
 
+/**
+ * What becomes of one submission's result, since two servers and the recovery worker may have sent the same action at
+ * once. The first final result stands: a late loss, refusal or closed instance says only that this submission learned
+ * less, for the engine's memory of an input ends one day. Only a commit reported after a recorded refusal contradicts it,
+ * and it is a conflict. While the action is `indeterminate`, a submission still on its way may decide it.
+ */
+export function outcomeDisposition(
+  current: StoredWorkCompletionAction,
+  result: WorkCompletionResult,
+): "record" | "retain" | "conflict" {
+  switch (current.state) {
+    case "committed":
+      return "retain";
+    case "rejected":
+      return result.state === "committed" ? "conflict" : "retain";
+    case "submitting":
+      return "record";
+    case "indeterminate":
+      return result.state === "indeterminate" ? "retain" : "record";
+    case "reserved":
+      return "conflict";
+  }
+}
+
 function requireStoredResult(action: StoredWorkCompletionAction): WorkCompletionResult {
   if (action.result === null) throw new TypeError("a settled completion has no result");
   return action.result;

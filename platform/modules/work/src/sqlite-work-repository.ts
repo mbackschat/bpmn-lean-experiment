@@ -45,6 +45,7 @@ import {
 import {
   isStoredClaimAction,
   isStoredReleaseAction,
+  outcomeDisposition,
   requireCompletionAudit,
   settledCompletion,
   validateCompletionOutcome,
@@ -358,16 +359,14 @@ export class SqliteWorkRepository {
       const current = decodeCompletionRow(row);
       if (!sameJson(current.binding, binding)) return { kind: "conflict" };
       const { result, audit } = settledCompletion(input, binding, current);
-      if (current.state === "committed" || current.state === "rejected") {
-        return sameJson(current.result, result)
-          ? { kind: "retained", action: current }
-          : { kind: "conflict" };
+      switch (outcomeDisposition(current, result)) {
+        case "conflict":
+          return { kind: "conflict" };
+        case "retain":
+          return { kind: "retained", action: current };
+        case "record":
+          break;
       }
-      if (current.state === "indeterminate" && result.state === "indeterminate") {
-        this.#outbox(audit);
-        return { kind: "retained", action: current };
-      }
-      if (current.state !== "submitting") return { kind: "conflict" };
       const state = result.state;
       this.#database.prepare(`
         UPDATE work_completions SET state = ?, result_json = ? WHERE action_id = ?

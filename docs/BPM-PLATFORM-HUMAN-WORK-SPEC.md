@@ -278,10 +278,12 @@ Product 2 durably reserves the exact completion action before any engine call. T
 reserved      -> submitting -> committed
                             +-> rejected
                             +-> indeterminate
-indeterminate -> submitting
+indeterminate -> submitting | committed | rejected
 ```
 
 Only `reserved` may initiate the first engine call. Reconciliation may move `indeterminate` back to `submitting` only for the byte-equivalent retained action. A possibly transmitted action never becomes a different dispatchable action. Exact retries use the same content-bound engine command, so response loss or platform restart cannot create a second semantic completion. A chain that had no room for the completion at that moment (`host.capacity.updatesInFlight`, `host.capacity.updates`) judged nothing, and the engine answers `notTaken`, unless the chain remembers that the completion committed: its answer is then still owed, and the engine throws as for a lost one ([repeated inputs](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#repeated-inputs)). If the action was never submitted before, that proves nothing was taken: the action ends as `rejected` with `notTaken`, gives the claim's place free, and the user, told that the instance is busy, may complete the task again under a new action. If an answer to an earlier submission of the action was lost, that submission may have committed, so the action stays `indeterminate`. The stored action decides between the two, not the memory of a server: it has a result from the first lost answer on, and a server that takes over a `submitting` action nobody answers for stores that loss before it submits again.
+
+Two servers may send one retained action at the same time, and each records what its own submission learned. The first final outcome stands: a lost answer, a refusal or a closed instance reported after it changes nothing, writes no audit event and is answered with the recorded outcome. While the action is `indeterminate`, a submission still on its way decides it as one that is `submitting`. Only a commit reported after a recorded refusal contradicts the record; it is an integrity failure and leaves the record as it is.
 
 The retained-action lookup and actor/content binding run before current-task authorization only when `actionId` already exists. That rule applies equally to retained `committed`, `rejected`, `indeterminate`, and `processClosed` results. It lets an exact response-loss retry observe the original result after the engine task and platform claim have disappeared, while a new action still requires a fresh visible task and live claim.
 

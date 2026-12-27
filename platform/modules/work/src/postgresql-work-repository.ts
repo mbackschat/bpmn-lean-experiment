@@ -60,6 +60,7 @@ import {
   snapshotTaskReference,
 } from "./work-repository-values.js";
 import {
+  outcomeDisposition,
   requireCompletionAudit,
   settledCompletion,
   validateCompletionOutcome,
@@ -436,16 +437,14 @@ export class PostgresqlWorkRepository {
       const current = await readCompletion(session, binding.actionId, true);
       if (current === null || !sameJson(current.binding, binding)) return { kind: "conflict" };
       const { result, audit } = settledCompletion(input, binding, current);
-      if (current.state === "committed" || current.state === "rejected") {
-        return sameJson(current.result, result)
-          ? { kind: "retained", action: current }
-          : { kind: "conflict" };
+      switch (outcomeDisposition(current, result)) {
+        case "conflict":
+          return { kind: "conflict" };
+        case "retain":
+          return { kind: "retained", action: current };
+        case "record":
+          break;
       }
-      if (current.state === "indeterminate" && result.state === "indeterminate") {
-        await writeOutbox(session, audit);
-        return { kind: "retained", action: current };
-      }
-      if (current.state !== "submitting") return { kind: "conflict" };
       await session.query({
         text: `
           UPDATE bpmn_platform.work_completions
