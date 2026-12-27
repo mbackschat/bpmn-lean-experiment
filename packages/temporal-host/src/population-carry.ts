@@ -2,14 +2,16 @@
  * What the population ingress carries across Continue-As-New, and its measure against the continuation bound
  * ([capacity table](../../../docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#workflow-chain-capacity)): the carried state with
  * its in-flight fan-out machine in wire form, the ledger eviction that keeps it within the bound, and what a Run owes the
- * answers no Update returned. The driver (`population.ts`) measures the state at rest; only a Continue-As-New encodes the
- * machine.
+ * answers no Update returned. The driver (`population.ts`) measures the state at rest; only a Continue-As-New and the walk
+ * the Run's fence makes once a scan encode the machine.
  */
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, objectBytes } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
 import { entryBytes, roomFor, withEntry } from "./population-answer.js";
 import { loweredHistory } from "./population-history.js";
-import { occurrenceKey, type InFlight, type IngressState, type Phase, type Settled } from "./population.js";
+import {
+  occurrenceKey, populationCapacity, type InFlight, type IngressState, type Phase, type Settled, type ShardCount,
+} from "./population.js";
 import type { PopulationPort, Wire } from "./port.js";
 import { registryCapacity } from "./population-registry.js";
 
@@ -196,22 +198,26 @@ export function admittedAtRest<M>(frame: IngressFrame, state: IngressState<M>): 
 }
 
 /**
- * The receivers the item in flight must still reach before the ingress could carry it, if each records what a receiver
- * that commits and throws nothing records: 0 when it could carry it now, and at least 1 otherwise. What a receiver throws
- * is known only once it is reached, so a cascade may need more, and the ingress measures again after these.
+ * The item in flight as the ingress would carry it, and how each receiver it has still to reach shrinks it, if the
+ * receiver commits and throws nothing. What a receiver throws is known only once it is reached.
  */
-export function receiversUntilCarried<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>): number {
-  const current = state.current;
-  let excess = ingressContinuationBytes(port, frame, { ...state, ledger: [] }) - frame.continuationBytes;
-  if (excess <= 0 || current === null) return 0;
-  if (current.phase.kind !== "fanOut") return 1;
+export interface FanOutWalk {
+  readonly bytes: number;
+  /** The bytes gone once the receivers up to and with each one were reached, for as many as its answer has room for. */
+  readonly freed: readonly number[];
+}
+
+export function fanOutWalk<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>, current: InFlight<M>): FanOutWalk {
+  const bytes = canonicalBytes(carriedState(port, { ...state, current }).current);
+  const freed: number[] = [];
+  if (current.phase.kind !== "fanOut") return { bytes, freed };
   let phase = current.phase;
   const starts = startsAhead(port, phase.machine);
   const lastStart = new Map([...starts].map(([index, deploymentId]) => [deploymentId, index]));
   const summaries = new Map(current.summaries);
   const routes = new Map(current.routes);
-  let receivers = 0;
-  for (const [index, { receiver, bytes }] of port.fanOutAhead(phase.machine).entries()) {
+  let sum = 0;
+  for (const [index, { receiver, bytes: held }] of port.fanOutAhead(phase.machine).entries()) {
     if (receiver === null) continue;
     const entry = committedEntry(port, current, receiver);
     const rendered = entryBytes(port, entry);
@@ -221,13 +227,24 @@ export function receiversUntilCarried<P, S, M>(port: PopulationPort<P, S, M>, fr
     const view = port.receiverView(receiver);
     const key = view.kind === "occurrence" ? occurrenceKey(view.occurrence) : null;
     const started = starts.get(index);
-    excess -= bytes - canonicalBytes(entry);
-    if (key !== null && routes.has(key)) excess -= canonicalBytes([key, routes.get(key)]) + 1;
-    if (started !== undefined && lastStart.get(started) === index) excess -= canonicalBytes([started, summaries.get(started) ?? null]) + 1;
-    receivers += 1;
-    if (excess <= 0) break;
+    sum += held - canonicalBytes(entry);
+    if (key !== null && routes.has(key)) sum += canonicalBytes([key, routes.get(key)]) + 1;
+    if (started !== undefined && lastStart.get(started) === index) sum += canonicalBytes([started, summaries.get(started) ?? null]) + 1;
+    freed.push(sum);
   }
-  return Math.max(1, receivers);
+  return { bytes, freed };
+}
+
+/** Each registry shard's count at its widest once it took `registrations` more. */
+export function widestCounts<M>(state: IngressState<M>, registrations: number): readonly ShardCount[] {
+  const version = Math.max(0, ...state.registered.map((shard) => shard.version)) + registrations;
+  return Array.from({ length: registryCapacity.shards }, () =>
+    ({ count: registryCapacity.registrations, keys: populationCapacity.addressKeys, version }));
+}
+
+/** The bytes the ingress would carry beside its item in flight and its ledger, which yields, with `registered` for its shards' counts. */
+export function besideFanOutBytes<M>(frame: IngressFrame, state: IngressState<M>, registered: readonly ShardCount[]): number {
+  return argumentBytes(frame, canonicalBytes({ ...withoutAnswers(state), ledger: [], current: null, registered })) - canonicalBytes(null);
 }
 
 /** What the fan-out records once `receiver` committed; every started identity the population derives is as long. */

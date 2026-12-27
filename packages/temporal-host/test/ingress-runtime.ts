@@ -211,7 +211,10 @@ export class WorkflowRuntime {
       workflow: {
         executeUpdateWithStart: (update: Definition, options: Readonly<{ args: readonly unknown[]; updateId?: string }>) =>
           this.retried(update.name, options.args, options.updateId),
-        getHandle: () => ({ query: async (query: Definition, ...args: unknown[]) => this.query(query.name, args) }),
+        getHandle: () => ({
+          query: async (query: Definition, ...args: unknown[]) => this.query(query.name, args),
+          describe: async () => ({ status: { name: this.failure === null ? "RUNNING" : "FAILED" } }),
+        }),
       },
     } as unknown as Client;
   }
