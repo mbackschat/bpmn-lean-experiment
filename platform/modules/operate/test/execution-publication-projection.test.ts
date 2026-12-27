@@ -95,6 +95,20 @@ test("learns at an accepted revision why the instance stopped, and neither forge
   assert.throws(() => applyExecutionPublicationPage(marked, stopped(ProcessStop.EndedOutsideEngine)), /current state changed/u);
 });
 
+test("a Signal thrown at an accepted revision stays known although a later reading, after a rollover, names it no more", () => {
+  const page = headOnlyPage(2, true);
+  const threw = (name: string) => ({ ...page, current: { ...page.current!, state: { ...page.current!.state, broadcasts: [{
+    name, variables: [], origin: { processInstanceId: identity.processInstanceId, elementId: "Throw", activation: 1 },
+  }] } } });
+  const prior = applyExecutionPublicationPage(createEmptyExecutionPublicationProjection(identity), firstPage());
+  const thrown = applyExecutionPublicationPage(prior, threw("Go"));
+  assert.deepEqual(thrown.current?.state.broadcasts?.length, 1);
+  assert.deepEqual(applyExecutionPublicationPage(thrown, page), thrown);
+  const stopped = applyExecutionPublicationPage(thrown, { ...page, current: { ...page.current!, stopped: ProcessStop.StoppedByEngine } });
+  assert.deepEqual(stopped.current, { ...thrown.current, stopped: "stoppedByEngine" });
+  assert.throws(() => applyExecutionPublicationPage(thrown, threw("Halt")), /current state changed/u);
+});
+
 test("treats an exact overlap as a no-op and a changed overlap as integrity failure", () => {
   const first = firstPage();
   const prior = applyExecutionPublicationPage(

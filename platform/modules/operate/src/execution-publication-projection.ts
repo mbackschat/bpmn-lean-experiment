@@ -100,7 +100,7 @@ export function applyExecutionPublicationPage(
     : null;
   const current = page.current === null || retainedCurrent === null
     ? page.current ?? retainedCurrent
-    : withRetainedStop(retainedCurrent, page.current);
+    : withBothReadings(retainedCurrent, page.current);
   if (current !== null) {
     if (current.revision !== headRevision) {
       throw integrity("publication current is not the projected head");
@@ -117,16 +117,28 @@ export function applyExecutionPublicationPage(
 }
 
 /**
- * What two readings of the state at one revision amount to. Why an instance stopped may be known only to the later of
- * them, and it never goes on again, so a reading that names no reason takes none back.
+ * What two readings of the state at one revision amount to. Only one of them may name why the instance stopped, which can
+ * be learned later, or the Signals its last input threw, which the engine does not carry into its next Run. Either stays
+ * true at that revision, so a reading without it takes nothing back; anything else must be equal.
  */
-function withRetainedStop(retained: CurrentCommittedExecution, read: CurrentCommittedExecution): CurrentCommittedExecution {
-  const { stopped } = retained;
-  if (!sameJson(retained.state, read.state) ||
-      (stopped !== undefined && read.stopped !== undefined && stopped !== read.stopped)) {
+function withBothReadings(retained: CurrentCommittedExecution, read: CurrentCommittedExecution): CurrentCommittedExecution {
+  const { broadcasts: retainedBroadcasts, ...retainedState } = retained.state;
+  const { broadcasts: readBroadcasts, ...readState } = read.state;
+  if (!sameJson(retainedState, readState) || contradicts(retainedBroadcasts, readBroadcasts) ||
+      contradicts(retained.stopped, read.stopped)) {
     throw integrity("publication current state changed at an accepted revision");
   }
-  return stopped === undefined ? read : retained;
+  const broadcasts = retainedBroadcasts ?? readBroadcasts;
+  const stopped = retained.stopped ?? read.stopped;
+  return {
+    ...retained,
+    state: { ...retainedState, ...(broadcasts === undefined ? {} : { broadcasts }) },
+    ...(stopped === undefined ? {} : { stopped }),
+  };
+}
+
+function contradicts(retained: unknown, read: unknown): boolean {
+  return retained !== undefined && read !== undefined && !sameJson(retained, read);
 }
 
 export function projectionIdentityFromRegistration(
