@@ -271,7 +271,7 @@ const juelDepthLimit = 200;
  * table of few nodes cannot state more work than one that writes each of them. The largest of 2,931 expressions in this
  * repository's models has 12 (2026-12-28).
  */
-const juelVisitLimit = 1024; // guard-exception(8): a count of node visits, no bound of a value
+const juelVisitLimit = 1000;
 
 type JuelMeasure = Readonly<{ levels: number; visits: number }>;
 

@@ -235,23 +235,23 @@ export const rows: readonly Row[] = [
   },
   {
     code: "expression.juel.visits",
-    description: "a composite of 1,024 parts, one node more than an evaluation may visit",
-    mutate: juelInput(...partsOf(1024)),
-    control: juelInput(...partsOf(1023)),
+    description: "a composite of 1,000 parts, one node more than an evaluation may visit",
+    mutate: juelInput(...partsOf(1000)),
+    control: juelInput(...partsOf(999)),
   },
   {
-    // A shared child counts each time it is visited: ten doublings of one node are 2,047 visits by 11 nodes.
+    // A shared child counts each time it is visited: nine doublings of one node are 1,023 visits by 10 nodes.
     code: "expression.juel.visits",
-    description: "a sum that doubles itself ten times",
-    mutate: juelInput(...doublingsOf(10)),
-    control: juelInput(...doublingsOf(9)),
+    description: "a sum that doubles itself nine times",
+    mutate: juelInput(...doublingsOf(9)),
+    control: juelInput(...doublingsOf(8)),
   },
   {
     // 2^200 visits: the count stops at the limit and is no work of its own.
     code: "expression.juel.visits",
     description: "a condition that doubles itself as deep as an expression may nest",
     mutate: underJuel(gatewayWith(juel(...doublingsOf(199)))),
-    control: underJuel(gatewayWith(juel(...doublingsOf(9)))),
+    control: underJuel(gatewayWith(juel(...doublingsOf(8)))),
   },
   {
     // The depth decides before the visits do.

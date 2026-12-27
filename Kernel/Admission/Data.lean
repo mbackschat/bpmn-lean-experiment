@@ -220,7 +220,7 @@ def juelDepthLimit : Nat := 200
 
 /-- The most nodes one evaluation of a table visits, a shared child as often as it is reached (CIB-LIM-0209), so that a
 table of few nodes cannot state more work than one that writes each of them. -/
-def juelVisitLimit : Nat := 1024 -- guard-exception(8): a count of node visits, no bound of a value
+def juelVisitLimit : Nat := 1000
 
 /-- A node's levels and visits from those of its children, by position in the table; every count past `juelVisitLimit` is
 the next number, so the measure never computes with a larger one. -/
