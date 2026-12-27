@@ -31,6 +31,7 @@ import type {
   DefinitionReference,
   DefinitionRepository,
   ExactArtifactStore,
+  PendingDefinitionReference,
 } from "./contracts.js";
 import {
   cloneDefinitionMetadata,
@@ -182,8 +183,9 @@ export class DefinitionDeploymentService {
    * own process: it is asked for again after each of `registrationRetryDelaysMs`, and one still not taken stays pending
    * without failing the caller. One the engine refused without deciding about the version, as for a wrong setting, holds
    * up its own process too, but no wait ends that: `reportFailure` is told of it once, and the next recovery asks again.
-   * The same holds for a version whose row or retained source cannot be read; while one does not even tell its process,
-   * no version registers. A transport failure ends the reconciliation.
+   * The same holds for a version whose row or retained source cannot be read or registered as it is. One of no usable
+   * number holds up every version of its process, and while one does not even tell its process, no version registers. A
+   * transport failure ends the reconciliation.
    */
   async reconcileAll({ reportFailure }: Readonly<{ reportFailure: (error: unknown) => void }>): Promise<void> {
     const held = new Set<string>();
@@ -202,7 +204,7 @@ export class DefinitionDeploymentService {
    */
   async #registerPending(held: Set<string>, reportFailure: (error: unknown) => void): Promise<boolean> {
     const notTaken = new Set<string>();
-    let versions: ReadonlyArray<DefinitionReference>;
+    let versions: ReadonlyArray<PendingDefinitionReference>;
     try {
       versions = await this.#repository.listPendingEngineRegistrations();
     } catch (error: unknown) {
@@ -275,7 +277,8 @@ export class DefinitionDeploymentService {
    */
   async #registerThrough(definition: DefinitionMetadata): Promise<DefinitionEngineRegistration> {
     for (const pending of await this.#repository.listPendingEngineRegistrations(definition.processId)) {
-      if (pending.version >= definition.version) break;
+      // One of no usable number comes first, and its read throws.
+      if (pending.version !== null && pending.version >= definition.version) break;
       await this.#register(await readPendingVersion(this.#repository, pending), UnproducibleVersion.Refuse);
     }
     return await this.#register(definition, UnproducibleVersion.Refuse);

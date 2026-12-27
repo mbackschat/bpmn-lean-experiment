@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 
-import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
+import { readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 
 import type {
   IncidentActionBinding,
@@ -202,10 +202,10 @@ export class SqliteIncidentActionRepository implements IncidentActionRepository 
 
   async listReconciliableActionIds(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>> {
     return readableItems(this.#database.prepare(`
-      SELECT action_id FROM incident_actions
+      SELECT CAST(action_id AS BLOB) AS action_id FROM incident_actions
       WHERE state IN ('submitting','indeterminate')
       ORDER BY action_id COLLATE BINARY ASC
-    `).all(), (row) => requireNonemptyString(row.action_id, "action_id"), reportUnreadable);
+    `).all(), (row) => requireNonemptyString(withExactTexts(row, "action_id").action_id, "action_id"), reportUnreadable);
   }
 
   async listUndeliveredAuditEvents(limitValue?: number): Promise<ReadonlyArray<IncidentAuditOutboxItem>> {

@@ -116,7 +116,7 @@ test("a repeat that meets a full fence after a rollover is an answer still owed,
   let held: (() => void)[] | null = null;
   const temporal = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort) } as unknown as typeof workflows,
-    activities: { registerPopulation: () => new Promise((resolve) => { if (held === null) resolve(null); else held.push(() => { resolve(null); }); }) },
+    activities: { registerPopulation: () => new Promise((resolve) => { if (held === null) resolve({ kind: "current" }); else held.push(() => { resolve({ kind: "current" }); }); }) },
   });
   const client = new ProcessClient(temporal.client(), "q");
   const sent = (stimulus: JsonValue): { answer: unknown } => {

@@ -184,6 +184,9 @@ export type DefinitionEngineRegistration =
   | Readonly<{ state: "registered" }>
   | Readonly<{ state: "refused"; code: string }>;
 
+/** A pending version by its identity; `version` is `null` where the stored number is none a version can have. */
+export type PendingDefinitionReference = Readonly<{ processId: string; version: number | null }>;
+
 /**
  * The engine registration of stored versions. A version with no recorded answer is pending: allocated, but not yet
  * answered by the engine, because the deploy that allocated it has not reached the engine yet or failed in transport.
@@ -191,11 +194,12 @@ export type DefinitionEngineRegistration =
  */
 export interface DefinitionEngineRegistrationRepository {
   /**
-   * The pending versions, of every process or of `processId` only, by process identifier and then version, by identity
-   * alone, so that one that does not decode holds up its own process only. It rejects when an identity itself cannot be
+   * The pending versions, of every process or of `processId` only, by process identifier and then version, one of no
+   * number a version can have first (`unplacedFirst`), by identity alone, so that one that does not decode holds up its
+   * own process only. It rejects when a process identifier cannot be
    * read: that version may be of any process, and the engine takes no version of a process back behind a later one.
    */
-  listPendingEngineRegistrations(processId?: string): Promise<ReadonlyArray<DefinitionReference>>;
+  listPendingEngineRegistrations(processId?: string): Promise<ReadonlyArray<PendingDefinitionReference>>;
   /** Records the engine's answer for a stored version; an answer once recorded is kept. */
   recordEngineRegistration(reference: DefinitionReference, registration: DefinitionEngineRegistration): Promise<void>;
 }

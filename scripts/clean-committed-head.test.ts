@@ -82,11 +82,11 @@ test("makes clean committed HEAD the shared local and GitHub pre-push boundary",
   );
   assert.equal(
     manifest.scripts?.["test:pre-push:ui"],
-    "pnpm check:clean-head && pnpm test:feedback-policy && pnpm build:platform-web && pnpm test:platform-web:built && pnpm test:ui-quality:built",
+    'pnpm check:clean-head && pnpm build:platform-web && node scripts/run-every.ts "pnpm test:feedback-policy" "pnpm test:platform-web:built" "pnpm test:ui-quality:built"',
   );
   assert.equal(
     manifest.scripts?.["test:pre-push:showcase"],
-    "pnpm check:clean-head && pnpm test:feedback-policy && pnpm test:showcase:types",
+    'pnpm check:clean-head && node scripts/run-every.ts "pnpm test:feedback-policy" "pnpm test:showcase:types"',
   );
   // Derived rather than counted: each hosted slice runs one `verify.sh` stage, so the two counts must agree.
   const hostedSlices = verifyWorkflow.match(/run: \.\/scripts\/verify\.sh [a-z-]+/gu)?.length ?? 0;

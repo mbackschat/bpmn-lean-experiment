@@ -16,7 +16,7 @@ import { after, before, test } from "node:test";
 import { assembleProgram, kernelProfileOptions, readKernelProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
 import { admit, decodeProgram, runScenario as runKernelScenario, startedInstanceId, timerInstanceId } from "@bpmn-lean/kernel";
 import { Context } from "@temporalio/activity";
-import { ApplicationFailure, QueryNotRegisteredError, ServiceError, WorkflowNotFoundError, WorkflowUpdateFailedError, isGrpcServiceError, type WorkflowHandle } from "@temporalio/client";
+import { ApplicationFailure, Client, QueryNotRegisteredError, ServiceError, WorkflowNotFoundError, WorkflowUpdateFailedError, WorkflowUpdateStage, isGrpcServiceError, type WorkflowHandle } from "@temporalio/client";
 import { MockActivityEnvironment, type TestWorkflowEnvironment } from "@temporalio/testing";
 import { Worker } from "@temporalio/worker";
 
@@ -47,7 +47,9 @@ const { createPopulationActivities } = await import(new URL("../dist/population-
   typeof import("../src/population-activities.ts");
 const { deliveryUpdateId, deploymentWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
-const { populationDeliverUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
+const { deliverUpdate, emitSettledUpdate, populationDeliverUpdate, settleUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
+
+const { populationPort } = await import(new URL("../dist/population-port.js", import.meta.url).href) as typeof import("../src/population-port.ts");
 
 const projectRoot = new URL("../../../", import.meta.url);
 const taskQueue = "bpmn-lean-temporal-host-test";
@@ -291,11 +293,11 @@ for (const [run, historyEventBudget] of [["the Run that closed", null], ["an ear
     assert.equal(started.outcome, "committed");
     const deliveryId = `${id}#1`;
     const deliver = () => new MockActivityEnvironment(undefined, { client: environment.client }).run(createPopulationActivities().deliverPopulation, {
-      workflowId: id, deliveryId,
+      reach: "a reach", workflowId: id, deliveryId,
       delivery: { signal: { address: { tag: "named", name: "signal-one" }, variables: [], issuer: null,
         target: { processInstanceId: instanceId, element: "CatchRelaySignalOne", activation: 1 } } },
     });
-    const lost = await deliver();
+    const { outcome: lost } = await deliver();
     assert.ok(lost.kind === "committed" && lost.intents.length === 1, JSON.stringify(lost));
     const lastRunTookIt = async (): Promise<boolean> => (await environment.client.workflow.getHandle(id).fetchHistory()).events
       ?.some((event) => event.workflowExecutionUpdateAcceptedEventAttributes?.protocolInstanceId === deliveryUpdateId(deliveryId)) ?? false;
@@ -303,15 +305,15 @@ for (const [run, historyEventBudget] of [["the Run that closed", null], ["an ear
     assert.equal((await client.command(id, completeTask("acknowledge", "Acknowledge", 1))).outcome, "committed");
     assert.equal((await client.result(id)).kind, ResultKind.Ended);
     assert.equal(await lastRunTookIt(), historyEventBudget === null, "the Run that took the delivery");
-    assert.deepEqual(await deliver(), lost);
+    assert.deepEqual((await deliver()).outcome, lost);
     finished.push(id);
   });
 }
 
-// A receiver answers a delivery once its addresses are registered, so a Worker whose registration never ends for it holds
-// it between its commit and its answer. Temporal then fails the accepted Update, for every repeat as well, and the
-// ingress goes on with what the closed chain holds (`closed-receiver.test.ts` decides the orders).
-test("closed receiver: a population whose receiver is terminated before it answers its delivery delivers its Signals and serves the next command", async () => {
+// A receiver answers a delivery with its commit, though a Worker never ends the registration of its waits, and the ingress
+// goes on (`closed-receiver.test.ts` decides the orders). A caller's Update waits for that registration, and Temporal fails
+// the accepted one when the Run closes, for every repeat as well.
+test("closed receiver: a population whose receiver is terminated before it registers its waits delivers its Signals and serves the next command", async () => {
   const queue = `${taskQueue}-closed-receiver`;
   let held: string | null = null;
   const activities = createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 });
@@ -342,21 +344,17 @@ test("closed receiver: a population whose receiver is terminated before it answe
       return [kind, target?.processInstanceId, cascade?.map((entry) => entry.kind)];
     };
     held = chains.receiver;
-    const first = publish("first", "N");
-    first.catch(() => undefined);
-    await until("the delivery's commit", () => processes.hostView(chains.receiver),
-      (snapshot) => snapshot.view?.openWaits.some((wait) => wait.id.elementId === "Second") ?? false);
+    assert.deepEqual(await publish("first", "N"), ["committed", "receiver", ["delivered"]], "the delivery waits for no registration of the receiver");
     const chain = environment.client.workflow.getHandle(chains.receiver);
-    const taken = ((await chain.fetchHistory()).events ?? []).flatMap((event) => event.workflowExecutionUpdateAcceptedEventAttributes ?? [])
-      .filter((accepted) => accepted.acceptedRequest?.input?.name === populationDeliverUpdate.name);
-    assert.equal(taken.length, 1, "the receiver accepted the delivery");
-    await chain.terminate("the receiver goes before it answers");
-    assert.deepEqual(await first, ["committed", "receiver", ["delivered"]]);
+    // A caller's Update does wait for it, so this one is accepted and unanswered as the receiver goes.
+    const unanswered = await chain.startUpdate(settleUpdate, { updateId: "unanswered", waitForStage: WorkflowUpdateStage.ACCEPTED });
+    await chain.terminate("the receiver goes before it registers its waits");
     assert.deepEqual(await publish("second", "Z"), ["committed", "listener", undefined]);
     // The rule the stand-in states for a closed Run's accepted Update (`temporal-stand-in.ts`, `endUpdates`).
-    await assert.rejects(chain.executeUpdate(populationDeliverUpdate, { args: [{} as never], updateId: taken[0]?.protocolInstanceId ?? "" }),
-      (error: unknown) => error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
+    for (const ask of [() => unanswered.result(), () => chain.executeUpdate(settleUpdate, { updateId: "unanswered" })]) {
+      await assert.rejects(ask, (error: unknown) => error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
         error.cause.type === "AcceptedUpdateCompletedWorkflow");
+    }
   } finally {
     holding.shutdown();
     await polling;
@@ -403,6 +401,80 @@ test("closed scan: a publication finds no receiver in a registered instance that
     assert.deepEqual(await publish("alone"), ["noMatch", undefined]);
     await start("live");
     assert.deepEqual(await publish("beside"), ["committed", "live"]);
+  });
+});
+
+/** The Workflow Task Events around the Update `name`, taken once: the last one before its acceptance, and those until its answer. */
+async function tasksAround(chain: WorkflowHandle, name: string) {
+  const events = (await chain.fetchHistory()).events ?? [];
+  const accepted = events.flatMap((event, index) => event.workflowExecutionUpdateAcceptedEventAttributes?.acceptedRequest?.input?.name === name
+    ? [{ index, updateId: event.workflowExecutionUpdateAcceptedEventAttributes.protocolInstanceId }] : []);
+  assert.equal(accepted.length, 1, `${name} was accepted once`);
+  const [{ index: from, updateId } = assert.fail()] = accepted;
+  const to = events.findIndex((event) => event.workflowExecutionUpdateCompletedEventAttributes?.meta?.updateId === updateId);
+  assert.ok(to > from, `${name} was answered after its acceptance`);
+  const tasks = (part: typeof events) => part.flatMap((event) => event.workflowTaskScheduledEventAttributes ? ["scheduled"]
+    : event.workflowTaskStartedEventAttributes ? ["started"] : event.workflowTaskCompletedEventAttributes ? ["completed"]
+    : event.workflowTaskFailedEventAttributes ? ["failed"] : event.workflowTaskTimedOutEventAttributes ? ["timedOut"] : []);
+  return { before: tasks(events.slice(0, from)).at(-1), between: tasks(events.slice(from, to)) };
+}
+
+// The caller's input waits for the registration of the instance's next wait, an Activity, so its answer needs a later task.
+test("an Update whose handler waits for nothing is accepted and answered by one Workflow Task, and one that waits for an Activity is answered by a later one", async () => {
+  const queue = `${taskQueue}-update-task`;
+  const worker = await workerOf(queue);
+  await worker.runUntil(async () => {
+    const { start } = await receivers(queue);
+    const chain = await start("thrower");
+    assert.equal((await new ProcessClient(environment.client, queue).deliver(chain.workflowId, { kind: "deliver", commandId: "deliver-first",
+      occurrence: { processInstanceId: "thrower", elementId: "First", activation: 1 },
+      trigger: { kind: "message", channel: { kind: "directMessage", messageId: "N" } } })).outcome, "committed");
+    await until("the settlement of its Signal", () => chain.fetchHistory(), ({ events }) => events?.some((event) =>
+      event.workflowExecutionUpdateAcceptedEventAttributes?.acceptedRequest?.input?.name === emitSettledUpdate.name) ?? false);
+    assert.deepEqual(await tasksAround(chain, emitSettledUpdate.name), { before: "completed", between: [] });
+    const waited = await tasksAround(chain, deliverUpdate.name);
+    assert.equal(waited.before, "completed");
+    assert.ok(waited.between.includes("completed"), waited.between.join(" "));
+  });
+});
+
+// The two answers a population waits for, by the handlers that give them: an instance closed right after one still shows it.
+test("a delivery and a population start are answered by the Workflow Task that commits them, and their waits are found though no instance registers", async () => {
+  const queue = `${taskQueue}-hand-over`;
+  let holds = false;
+  const activities = createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 });
+  const worker = await Worker.create({
+    connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(),
+    activities: { ...activities, registerPopulation: (request: Parameters<typeof activities.registerPopulation>[0]) =>
+      holds ? Context.current().cancelled : activities.registerPopulation(request) },
+  });
+  await worker.runUntil(async () => {
+    const name = `witness-${randomUUID()}`;
+    const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+    const population = new PopulationClient(environment.client, queue, name, config);
+    for (const [digest, program, deploymentId] of [["receiver", closing.receiver, 1], ["started", await startedBy("message", "B", "M"), 2]] as const) {
+      const deployed = await population.registerDeployment({ deploymentRequestId: digest, digest, program });
+      assert.equal("deploymentId" in deployed && deployed.deploymentId, deploymentId);
+    }
+    const receiverId = processInstanceWorkflowId(name, "receiver");
+    assert.equal((await new ProcessClient(environment.client, queue).start({ workflowId: receiverId, program: closing.receiver, config,
+      population: { population: name, deploymentId: 1 }, start: { kind: "start", commandId: "start", instanceId: "receiver", variables: [] } })).outcome, "committed");
+    holds = true;
+    const publish = async (commandId: string, message: string, mode: string) => {
+      const answer = await population.command("publish", { commandId, address: { name: message }, criteria: [], variables: [], mode });
+      if ("refused" in answer) throw new Error(answer.refused);
+      return answer.resolution as { readonly kind: string; readonly entries?: readonly { readonly kind: string }[]; readonly target?: { readonly processInstanceId: string } };
+    };
+    assert.equal((await publish("delivers", "N", "executionsOnly")).kind, "committed");
+    assert.deepEqual((await publish("starts", "B", "any")).entries?.map(({ kind }) => kind), ["started"]);
+    const started = startedInstanceId("starts", 2, "Start");
+    for (const [id, update] of [[receiverId, "populationDeliver"], [processInstanceWorkflowId(name, started), "populationStart"]] as const) {
+      assert.deepEqual(await tasksAround(environment.client.workflow.getHandle(id), update), { before: "completed", between: [] }, update);
+    }
+    for (const [commandId, message, instance] of [["second", "Q", "receiver"], ["then", "M", started]] as const) {
+      const { kind, target } = await publish(commandId, message, "executionsOnly");
+      assert.deepEqual([kind, target?.processInstanceId], ["committed", instance], message);
+    }
   });
 });
 
@@ -568,11 +640,11 @@ for (const [how, close, serving, refusal] of unreadable) {
     const chain = environment.client.workflow.getHandle(id);
     const processes = new ProcessClient(environment.client, queue);
     const deliver = (deliveryId: string) => new MockActivityEnvironment(undefined, { client: environment.client }).run(createPopulationActivities().deliverPopulation, {
-      workflowId: id, deliveryId,
+      reach: "a reach", workflowId: id, deliveryId,
       delivery: { signal: { address: { tag: "named", name: "signal-one" }, variables: [], issuer: null,
         target: { processInstanceId: instanceId, element: "CatchRelaySignalOne", activation: 1 } } },
     });
-    const lost = await (await workerOf(queue)).runUntil(async () => {
+    const { outcome: lost } = await (await workerOf(queue)).runUntil(async () => {
       assert.equal((await processes.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: 5 },
         start: { kind: "start", commandId: "start", instanceId, variables: [] } })).outcome, "committed");
       const answer = await deliver("taken");
@@ -584,11 +656,67 @@ for (const [how, close, serving, refusal] of unreadable) {
     await close(chain, queue);
     await serving(async () => {
       await assert.rejects(processes.hostView(id), refusal);
-      assert.deepEqual(await deliver("taken"), lost);
-      assert.deepEqual(await deliver("another"), { kind: "gone" });
+      assert.deepEqual(await deliver("taken"), { outcome: lost, registration: null });
+      assert.deepEqual(await deliver("another"), { outcome: { kind: "gone" }, registration: null });
     }, queue);
   });
 }
+
+// The Run is started without the Update that asks for its start, as one is whose Update a moving shard lost.
+for (const [what, program, kept] of [["committed", await closing.quiet("timer"), "committed"], ["found its program refused", { format: "none" }, "failed"]] as const) {
+  test(`closed scan: a population start that ${what} and that nobody asked about is told by its closed Run though its replay fails`, async () => {
+    const queue = `${taskQueue}-unasked-${randomUUID()}`;
+    const [name, instance] = [`witness-${randomUUID()}`, "unasked"];
+    const id = processInstanceWorkflowId(name, instance);
+    const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+    const activities = { ...createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 }),
+      registerPopulation: () => Context.current().cancelled };
+    const request = populationPort.timerStartRequest(instance, "Start");
+    const worker = await Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(), activities });
+    const chain = await worker.runUntil(async () => {
+      const started = await environment.client.workflow.start("runProcess", { workflowId: id, taskQueue: queue,
+        args: [{ kind: "populationStart", program, config, population: { population: name, deploymentId: 1 }, request }] });
+      await until("its first Workflow Task", () => firstTaskOf(started), (completed) => completed !== undefined);
+      return started;
+    });
+    if (kept === "committed") await chain.terminate("its Worker cannot run it");
+    await (await brokenWorkerOf(queue)).runUntil(async () => {
+      await assert.rejects(new ProcessClient(environment.client, queue).hostView(id), QueryNotRegisteredError);
+      const { outcome, registration } = await new MockActivityEnvironment({ taskQueue: queue }, { client: environment.client })
+        .run(createPopulationActivities().startPopulation, { reach: "a reach", population: name, config, deploymentId: 1, instanceId: instance, request });
+      assert.deepEqual([outcome.kind, registration], [kept, null]);
+      if (outcome.kind === "committed") assert.equal(outcome.intents.length, 1, "with the Signal it threw");
+      if (outcome.kind === "failed") assert.match(populationPort.failureCode(outcome.failure), /^malformed-program: /u);
+    });
+  });
+}
+
+// The server gives a history from its end by a call of its own, here over a Worker's connection as the Activity makes it.
+test("closed scan: the Signals of a terminated chain whose replay fails are read from the offer its last Run made of them", async () => {
+  const queue = `${taskQueue}-offered-${randomUUID()}`;
+  const id = workflowId("offered");
+  const activities = { ...createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 }),
+    registerPopulation: async () => ({ kind: "current" }), emitPopulation: async () => ({ kind: "accepted" }) };
+  const worker = await Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(), activities });
+  const processes = new ProcessClient(environment.client, queue);
+  const workersClient = new Client({ connection: environment.nativeConnection, namespace: environment.client.options.namespace });
+  const owed = (revision: number) => new MockActivityEnvironment(undefined, { client: workersClient }).run(createPopulationActivities().readPopulationIntents, { workflowId: id, revision });
+  const { revision, held } = await worker.runUntil(async () => {
+    assert.equal((await processes.start({ workflowId: id, program: closing.receiver, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null },
+      population: { population: "nobody", deploymentId: 1 }, start: { kind: "start", commandId: "start", instanceId, variables: [] } })).outcome, "committed");
+    const { outcome, revision } = await processes.deliver(id, { kind: "deliver", commandId: "deliver-first",
+      occurrence: { processInstanceId: instanceId, elementId: "First", activation: 1 },
+      trigger: { kind: "message", channel: { kind: "directMessage", messageId: "N" } } });
+    if (outcome !== "committed" || revision === null) throw new Error(outcome);
+    return { revision, held: await owed(revision) };
+  });
+  assert.equal(held?.intents.length, 1);
+  await environment.client.workflow.getHandle(id).terminate("its Worker cannot run it");
+  await (await brokenWorkerOf(queue)).runUntil(async () => {
+    await assert.rejects(processes.hostView(id), QueryNotRegisteredError);
+    assert.deepEqual(await owed(revision), held);
+  });
+});
 
 /** How often the current Run of `id` accepted the Update `updateId`. */
 const acceptedByLastRun = async (id: string, updateId: string): Promise<number> => (await environment.client.workflow.getHandle(id).fetchHistory()).events

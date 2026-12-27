@@ -228,6 +228,35 @@ test("a journey source whose bytes are not its recorded digest is refused before
   assert.equal(await host.processes.describe(workflowId), null);
 });
 
+test("a registered version answers for neither artifact under other bytes, though its record is there", async () => {
+  const host = testHost();
+  const request = deployment(host, serial);
+  assert.equal((await registerEngineDeployment(request)).status, EngineDeploymentStatus.Registered);
+  for (const damaged of [{ bytes: rework.bytes }, { sourceOverlay: { ...serial.overlay, bytes: rework.overlay.bytes } }]) {
+    for (const within of [limits, { ...limits, maxBytes: 10 }]) {
+      const answer = await registerEngineDeployment({ ...request, ...damaged, limits: within });
+      assert.deepEqual("failure" in answer ? [answer.status, answer.failure.code] : [answer.status],
+        [EngineDeploymentStatus.IntegrityFailure, EngineDeploymentIntegrityCode.CompilationRejected]);
+    }
+  }
+});
+
+test("a registration judges the bytes and the identity it was called with, whatever becomes of the caller's buffers", async () => {
+  const host = testHost();
+  const first = await registerEngineDeployment(deployment(host, serial));
+  assert.equal(first.status, EngineDeploymentStatus.Registered);
+  for (const within of [limits, { ...limits, maxBytes: 10 }]) {
+    const overlay = { ...serial.overlay, bytes: Uint8Array.from(serial.overlay.bytes) };
+    const selected = { ...deployment(host, serial), bytes: Uint8Array.from(serial.bytes), sourceOverlay: overlay, limits: within };
+    const answer = registerEngineDeployment(selected);
+    selected.bytes.fill(0);
+    overlay.bytes.fill(0);
+    Object.assign(overlay, { id: "other", sha256: "0" });
+    Object.assign(selected, { host: testHost(), version: 2, expectedProcessId: "Other", expectedSha256: "0" });
+    assert.deepEqual(await answer, first);
+  }
+});
+
 test("a deployed journey started from stale bytes is an integrity failure that starts no instance", async () => {
   const host = testHost();
   const request = await deployed(deployment(host, businessError));

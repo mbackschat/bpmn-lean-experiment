@@ -13,6 +13,7 @@ import type { JsonValue, Wire } from "../src/port.ts";
 
 const load = async (name: string): Promise<unknown> => await import(new URL(`../dist/${name}.js`, import.meta.url).href) as unknown;
 const { canonicalBytes, chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
+const { closingBytes } = await load("population-closing") as typeof import("../src/population-closing.ts");
 const { historyBudget } = await load("population-history") as typeof import("../src/population-history.ts");
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
 const { populationPort: port } = await load("population-port") as typeof import("../src/population-port.ts");
@@ -57,9 +58,9 @@ function scanning(identityBytes: number, command: { readonly commandId: string }
 const waiting = (instanceId: string, workflowId: string) => ({ workflowId, instanceId, refusesVariables: false,
   receivers: [JSON.parse(receiver.replaceAll("recalled_0", instanceId)) as Wire] });
 
-/** The ingress once it scanned the broadcast's 1,000 receivers. */
-function scanned(identityLength: number, workflowIdLength: number): State {
-  const chains = Array.from({ length: populationCapacity.receivers }, (_, index) =>
+/** The ingress once it scanned the broadcast's `count` receivers. */
+function scanned(identityLength: number, workflowIdLength: number, count: number = populationCapacity.receivers): State {
+  const chains = Array.from({ length: count }, (_, index) =>
     waiting(String(index).padStart(identityLength, "I"), String(index).padEnd(workflowIdLength, "w")));
   return population.answer(port, frame, scanning(identityLength), { kind: "signalScan", chains, starts: [] }, populationCapacity.receivers);
 }
@@ -74,7 +75,7 @@ const startsOf = (count: number) => Array.from({ length: count }, (_, index) => 
 const snapshotOf = (deployments: number) => ({ kind: "signalScan", chains: [], starts: startsOf(deployments) }) as const;
 
 /** The ingress once the broadcast's first receiver, of `identityLength` bytes, threw a Signal, before `behind`, and `snapshot` answered it. */
-function cascading(identityLength: number, snapshot: ReturnType<typeof snapshotOf> | { readonly kind: "historyBudget"; readonly least: ReturnType<typeof snapshotOf> },
+function cascading(identityLength: number, snapshot: ReturnType<typeof snapshotOf> | Extract<import("../src/population.ts").Answer, { readonly kind: "closed" }>,
   behind: readonly ReturnType<typeof waiting>[] = []): State {
   const thrower = "A".repeat(identityLength);
   const thrown = { address: { tag: SignalAddressTag.Named, name: "orders-recalled" }, variables: [], businessKey: null,
@@ -188,7 +189,7 @@ test("a cascade that outgrows what the ingress can carry needs the receivers unt
 });
 
 test("a cascade stopped for its Run's history at a start needs no receiver more", () => {
-  const state = cascading(36, { kind: "historyBudget", least: snapshotOf(1) });
+  const state = cascading(36, { kind: "closed", passed: 0, first: snapshotOf(1), lost: null });
   assert.ok(needed(fenceOf(state), state) <= 1);
   assert.notEqual(carry.carriedState(port, state).current, null);
   const [, action] = population.advance(port, frame, state, 1);
@@ -219,7 +220,7 @@ for (const taken of [0, 1_780, 1_840]) {
         assert.notEqual(carry.fittedIngress(port, frame, state), null);
         [fence, runs] = [fenceOf(state), runs + 1];
       }
-      assert.equal(fence.lacksNext({ start: 0 }), null, `stopped after ${String(index)}`);
+      assert.equal(fence.lacksNext({ start: 0 }, state), null, `stopped after ${String(index)}`);
       longest = Math.max(longest, needed(fence, state));
       await accept(fence, updateBudget.receiver);
       state = reached(fence, state);
@@ -345,12 +346,34 @@ const record = { bytes: 2 * chainCapacity.queryBytes + 1_024, events: 6 };
 test("the next receiver is reached exactly while the Run's history holds it and the answer's record after it", () => {
   const state = scanned(36, 85);
   const delivery = { deliver: "x".repeat(500) };
-  const lacksNext = (bytes: number, events: number) => fenceOf(state, { bytes, events }).lacksNext(delivery);
+  const lacksNext = (bytes: number, events: number) => fenceOf(state, { bytes, events }).lacksNext(delivery, state);
   const bytes = historyBudget.bytes - record.bytes - receiverLoad.each.bytes - canonicalBytes(delivery);
   const events = historyBudget.events - record.events - receiverLoad.each.events;
   assert.equal(lacksNext(bytes, events), null);
   assert.equal(lacksNext(bytes + 1, events), historyBudgetCode);
   assert.equal(lacksNext(bytes, events + 1), historyBudgetCode);
+});
+
+test("a page is read and a receiver reached exactly while the history holds the read that closes the cascade behind them", () => {
+  const wide = (name: string) => ({ address: { tag: SignalAddressTag.Named, name }, variables: variablesOf(9_000), businessKey: null,
+    origin: { processInstanceId: "A", element: "Throw", activation: 1 }, issuer: null }) as unknown as Wire;
+  const [first, thrown] = [population.advance(port, frame, scanning(1_024), 1)[0], [wide("S-0"), wide("S-1")]];
+  const scan = population.answer(port, frame, first, { kind: "signalScan", chains: [waiting("A", "w"), waiting("B", "v")], starts: [] }, populationCapacity.receivers);
+  const [delivering] = population.advance(port, frame, scan, 1);
+  const cascade = population.answer(port, frame, delivering, { kind: "reached", outcome: { kind: "committed", instanceId: "A", intents: thrown } }, populationCapacity.receivers);
+  const ahead = population.thrownAhead(port, cascade);
+  assert.deepEqual(ahead.map((signal) => (signal.address as { readonly name: string }).name), ["S-0", "S-1"], "and not past the next receiver");
+  const holds = (bytes: number) => fenceOf(cascade, { bytes, events: 0 }).scanHolds(cascade, 1_000, 6);
+  const room = historyBudget.bytes - 1_000 - closingBytes(frame.population, cascade.currentIds, ahead);
+  assert.ok(room < historyBudget.bytes - 19_000);
+  assert.deepEqual([holds(room), holds(room + 1)], [true, false]);
+  // The first Signal reaches a start; before it is made, the second still waits to be looked up.
+  const reaching = population.answer(port, frame, cascade, snapshotOf(1), populationCapacity.receivers);
+  const behind = population.thrownAhead(port, reaching);
+  assert.deepEqual(behind.map((signal) => (signal.address as { readonly name: string }).name), ["S-1"]);
+  const lacks = (bytes: number) => fenceOf(reaching, { bytes, events: 0 }).lacksNext({}, reaching);
+  const left = historyBudget.bytes - record.bytes - receiverLoad.each.bytes - 2 - closingBytes(frame.population, reaching.currentIds, behind);
+  assert.deepEqual([lacks(left), lacks(left + 1)], [null, historyBudgetCode]);
 });
 
 test("the Run's history is kept for the receivers still needed, the addresses they may register, the answer's record in its request and its result, and what its handlers may write", async () => {
@@ -366,6 +389,23 @@ test("the Run's history is kept for the receivers still needed, the addresses th
   const handling = fenceOf(state, program);
   await handling.accept({ bytes: 1, events: 0 }, () => assert.equal(handling.lacks(state, 0, noLoad, "receiver"), historyBudgetCode));
   assert.equal(handling.lacks(state, 0, noLoad, "receiver"), null);
+});
+
+test("a fresh Run holds 203 receivers of a 64 KiB broadcast, the addresses of a whole population beside them, and no more", () => {
+  const most = 203;
+  const lacks = (receivers: number) => {
+    const state = scanned(36, 85, receivers);
+    const { current } = state;
+    assert.ok(current?.item.kind === "command");
+    const empty = { ...current.item, command: "" };
+    const item = { ...empty, command: "x".repeat(65_536 - canonicalBytes(empty)) } as unknown as typeof current.item;
+    assert.equal(canonicalBytes(item), 65_536);
+    // No state is ever carried within this bound, so every receiver is needed.
+    const uncarried = { ...frame, continuationBytes: 1 };
+    const fence = new RunFence(port, uncarried, state, () => ({ bytes: chainCapacity.continuationBytes + 1_024, events: 6 }));
+    return fence.lacks({ ...state, current: { ...current, item } }, 0, noLoad, "receiver");
+  };
+  assert.deepEqual([lacks(most), lacks(most + 1)], [null, historyBudgetCode]);
 });
 
 test("the widest registration a population holds stands within the addresses kept for it", () => {

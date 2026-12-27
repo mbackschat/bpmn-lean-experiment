@@ -91,6 +91,11 @@ export function settledUpdateId(revision: number): string {
   return `settled:${String(revision)}`;
 }
 
+/** The Update ID by which the ingress tells a chain that its registration at `revision` was refused, which halts it for good. */
+export function refusedUpdateId(revision: number): string {
+  return `refused:${String(revision)}`;
+}
+
 /**
  * An emit offer's Update ID. Temporal answers a repeated Update ID with its first result within a Run, so an offer made
  * after Run `handedBack` handed the emit back carries that Run in its ID: were that Run still continuing as new, it would
@@ -109,6 +114,11 @@ export function emitUpdateId(reference: EmitReference, handedBack: string | null
  */
 export function registrationUpdateId(registration: KeyedRegistration): string {
   return `register:${sha256(canonicalJson([registration.workflowId, registration.revision, registration.addresses]))}`;
+}
+
+/** The Update ID under which a chain asks for the verdict on the registration `id` it handed over. */
+export function verdictUpdateId(id: string): string {
+  return `verdict:${id}`;
 }
 
 /**

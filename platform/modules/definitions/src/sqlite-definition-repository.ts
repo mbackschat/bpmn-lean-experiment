@@ -1,5 +1,6 @@
 import { definitionEngineRegistrationsTableSql, definitionVersionsTableSql } from "./definition-sqlite-tables.js";
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
+import { withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 
@@ -17,11 +18,13 @@ import type {
   DefinitionRepository,
   HumanTaskCatalogRepository,
   NewDefinitionMetadata,
+  PendingDefinitionReference,
 } from "./contracts.js";
 import {
   decodeDefinitionStartCapabilities,
   encodeDefinitionStartCapabilities,
 } from "./definition-capabilities.js";
+import { storedVersionNumber, unplacedFirst } from "./definition-values.js";
 import {
   DefinitionSchemaResetRequiredError,
   requireDefinitionDatabaseSchemaEpoch,
@@ -171,8 +174,8 @@ export class SqliteDefinitionRepository implements
 
   async listPendingEngineRegistrations(
     processId?: string,
-  ): Promise<ReadonlyArray<DefinitionReference>> {
-    return this.#database.prepare(`
+  ): Promise<ReadonlyArray<PendingDefinitionReference>> {
+    const pending = this.#database.prepare(`
       SELECT CAST(definition.process_id AS BLOB) AS process_id, definition.version
       FROM definition_versions AS definition
       WHERE (? IS NULL OR definition.process_id = ?)
@@ -182,7 +185,10 @@ export class SqliteDefinitionRepository implements
             AND registration.version = definition.version
         )
       ORDER BY definition.process_id ASC, definition.version ASC
-    `).all(processId ?? null, processId ?? null).map(decodePendingReference);
+    `);
+    // As a number, one integer beyond 2^53 would fail the read of every row.
+    pending.setReadBigInts(true);
+    return unplacedFirst(pending.all(processId ?? null, processId ?? null).map(decodePendingReference));
   }
 
   async recordEngineRegistration(
@@ -208,17 +214,19 @@ export class SqliteDefinitionRepository implements
         process_id,
         version,
         source_kind,
-        source_id,
+        CAST(source_id AS BLOB) AS source_id,
         source_sha256,
         source_byte_length,
         source_declared_encoding,
         source_decoded_as,
-        source_overlay_id, source_overlay_sha256, semantic_profile,
+        CAST(source_overlay_id AS BLOB) AS source_overlay_id, source_overlay_sha256,
+        CAST(semantic_profile AS BLOB) AS semantic_profile,
         start_capabilities_json
       FROM definition_versions
       WHERE process_id = ? AND version = ?
     `).get(reference.processId, reference.version);
-    return row === undefined ? null : decodeMetadata(row);
+    // A registration names the engine these three, so a damaged one must not become another name.
+    return row === undefined ? null : decodeMetadata(withExactTexts(row, "source_id", "source_overlay_id", "semantic_profile"));
   }
 
   async getHumanTaskCatalog(
@@ -329,16 +337,10 @@ function encodeBoundCatalog(
   );
 }
 
-/** Read as bytes, since SQLite's text answers a replacement character for each byte that is no UTF-8. */
-function decodePendingReference(row: Record<string, SQLOutputValue>): DefinitionReference {
-  const { process_id: processId } = row;
-  if (!(processId instanceof Uint8Array) || processId.byteLength === 0) {
-    throw new TypeError("SQLite definition row has invalid process_id");
-  }
-  return {
-    processId: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(processId),
-    version: requirePositiveSafeIntegerField(row, "version"),
-  };
+function decodePendingReference(row: Record<string, SQLOutputValue>): PendingDefinitionReference {
+  const processId = requireStringField(withExactTexts(row, "process_id"), "process_id");
+  if (processId.length === 0) throw new TypeError("SQLite definition row has invalid process_id");
+  return { processId, version: storedVersionNumber(row.version) };
 }
 
 function decodeMetadata(

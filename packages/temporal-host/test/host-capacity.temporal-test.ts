@@ -10,7 +10,7 @@
  * drain and continues as new; a start whose Signal is deferred, whose caller's next population command waits behind it;
  * an ingress continuing as new while a hand-off is deferred, which hands it back for its successor Run to deliver
  * exactly once; under a lowered Event History budget, a broadcast rolling over before its scan and a publication
- * refused uncommitted before it; an ingress Run that ends under deployers who never pause; a burst of commands past
+ * refused uncommitted before it; a scan's page that goes on over several attempts, which end themselves or time out; an ingress Run that ends under deployers who never pause; a burst of commands past
  * the server's limit on one execution's unfinished Updates, each answered; and a population command sent again once the
  * ingress forgot it, answered from its record while Temporal retains that, at the widest and terminated. The memory host finds each exact knob (`memory-host-capacity.test.ts`), since it judges candidates
  * with the Workflow's own measure.
@@ -19,10 +19,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 
+import { Context } from "@temporalio/activity";
 import { defaultPayloadConverter } from "@temporalio/client";
-import type { TestWorkflowEnvironment } from "@temporalio/testing";
-import type { Worker } from "@temporalio/worker";
+import { MockActivityEnvironment, type TestWorkflowEnvironment } from "@temporalio/testing";
+import { DefaultLogger, Worker, bundleWorkflowCode } from "@temporalio/worker";
 
 import {
   PopulationClient, ProcessClient, ResultKind, Scheduling, type HostConfig, type HostSnapshot, type JsonValue, type ProcessHost,
@@ -36,6 +38,7 @@ import { EffectResultKind, createHostWorker, type EffectResult } from "@bpmn-lea
 
 import type { PopulationActivities } from "../src/population-contract.ts";
 import * as fx from "./fixtures/capacity-journey.ts";
+import type { PageName, readPage } from "./fixtures/page-caller.ts";
 import { Order, inAWord, orderInstances, orderProgram, orderPublication, reachedBy, reachedTask, recall } from "./fixtures/order-burst.ts";
 
 const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as typeof import("../src/not-taken.ts");
@@ -55,6 +58,12 @@ const { inputUpdateId } = await import(new URL("../dist/population-address.js", 
   typeof import("../src/population-address.ts");
 const { inputLedgerReserveBytes } = await import(new URL("../dist/input-ledger.js", import.meta.url).href) as
   typeof import("../src/input-ledger.ts");
+
+const { canonicalJson } = await import(new URL("../dist/canonical-json.js", import.meta.url).href) as typeof import("../src/canonical-json.ts");
+const { createPopulationActivities, pageContinues } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
+  typeof import("../src/population-activities.ts");
+const { registryCapacity } = await import(new URL("../dist/population-registry.js", import.meta.url).href) as
+  typeof import("../src/population-registry.ts");
 
 const projectRoot = new URL("../../../", import.meta.url);
 const taskQueue = "bpmn-lean-temporal-host-capacity-test";
@@ -576,6 +585,124 @@ test("history budget: a publication whose scan no Run of the budget holds is ref
   assert.ok((await client.hostView(chain)).view?.openWaits.some((wait) => wait.id.elementId === "Watch"), "the Message wait still waits");
   const runs = await chainHistories(environment.client, populationIngressWorkflowId(population));
   assert.deepEqual([scheduled(runs, "scanPopulation").length, scheduled(runs, "deliverPopulation").length], [0, 0], "no page read, nothing delivered");
+});
+
+/** An attempt at a page: when it began, the place it found, and the registry shards it asked. */
+interface PageAttempt {
+  readonly begun: number;
+  readonly found: { readonly at: { readonly shard: number; readonly after?: string | null } | null } | undefined;
+  readonly shards: string[];
+}
+
+/**
+ * A population of collectors, and a Worker of its own whose page Activities run on the clock `clock` and whose lookups each
+ * wait for `wait`. `read` reads the page the ingress asked for last, `whole` the same page in one attempt.
+ */
+async function slowPages(clock: () => number, wait: (name: PageName, attempt: number, asked: number) => Promise<unknown>) {
+  const collectors = 12;
+  const programs = await fx.handoffPrograms();
+  const population = `capacity-pages-${randomUUID()}`;
+  const config = external(null);
+  const ingress = new PopulationClient(environment.client, taskQueue, population, config);
+  const start = async (label: "collector" | "emitter", deploymentId: number, instanceId: string) => {
+    const chain = workflowId(`pages-${instanceId}`);
+    const started = await client.start({ workflowId: chain, program: programs[label], config, population: { population, deploymentId },
+      start: { kind: "start", commandId: "start", instanceId, variables: [] } });
+    assert.equal(started.outcome, "committed");
+    return chain;
+  };
+  const deploy = async (label: "collector" | "emitter") => {
+    const deployed = await ingress.registerDeployment({ deploymentRequestId: label, digest: label, program: programs[label] });
+    return "deploymentId" in deployed ? deployed.deploymentId : assert.fail(JSON.stringify(deployed));
+  };
+  const collector = await deploy("collector");
+  const chains = await Promise.all(Array.from({ length: collectors }, (_, index) => start("collector", collector, `Collector_${String(index)}`)));
+  const emitter = await start("emitter", await deploy("emitter"), "Emitter_1");
+  // A broadcast and a thrown Signal make the ingress ask for a page of either kind, and every collector waits again after each.
+  assert.ok(!("refused" in await within("the broadcast", ingress.command("broadcast", { kind: "broadcast", commandId: "go", address: { name: "go" }, variables: [] }))));
+  await committed(emitter, [fx.completeTask("throw", "Task", 1)]);
+  await until("both Signals at every collector", () => Promise.all(chains.map((chain) => client.hostView(chain))), (snapshots) => snapshots.every((snapshot) =>
+    snapshot.view?.openWaits.some((open) => open.id.elementId === "Catch" && open.id.activation === 3) ?? false));
+  const runs = await chainHistories(environment.client, populationIngressWorkflowId(population));
+
+  const attempts: Record<PageName, PageAttempt[]> = { scanPopulation: [], scanSnapshot: [] };
+  const paged = createPopulationActivities(clock);
+  const noted = <Request, Page>(page: (request: Request) => Promise<Page>) => (request: Request): Promise<Page> => {
+    const { activityType, attempt, heartbeatDetails } = Context.current().info;
+    attempts[activityType as PageName][attempt - 1] = { begun: performance.now(), found: heartbeatDetails as PageAttempt["found"], shards: [] };
+    return page(request);
+  };
+  const pagesQueue = `${taskQueue}-pages-${randomUUID()}`;
+  const pages = await Worker.create({
+    connection: environment.nativeConnection,
+    taskQueue: pagesQueue,
+    workflowBundle: await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("fixtures/page-caller.ts", import.meta.url)), logger: new DefaultLogger("ERROR") }),
+    activities: { scanPopulation: noted(paged.scanPopulation), scanSnapshot: noted(paged.scanSnapshot) },
+    interceptors: { client: { workflow: [{ query: async (input, next) => {
+      if (input.queryType === "registryLookup" || input.queryType === "registryIdentityLookup") {
+        const { activityType, attempt } = Context.current().info;
+        const { shards } = attempts[activityType as PageName][attempt - 1]!;
+        shards.push(input.workflowExecution.workflowId);
+        await wait(activityType as PageName, attempt, shards.length);
+      }
+      return next(input);
+    } }] } },
+  });
+  const requested = (name: PageName) => scheduled(runs, name).at(-1) ?? assert.fail(`the ingress read no ${name}`);
+  return {
+    collectors, attempts, pages,
+    whole: (name: PageName) => new MockActivityEnvironment(undefined, { client: environment.client })
+      .run(createPopulationActivities(() => 0)[name] as (request: unknown) => Promise<{ readonly answer: { readonly chains: readonly unknown[] } }>, requested(name)),
+    read: async (name: PageName, startToCloseMs: number) => {
+      const handle = await environment.client.workflow.start<typeof readPage>("readPage",
+        { taskQueue: pagesQueue, workflowId: workflowId(`page-${name}`), args: [name, requested(name), startToCloseMs] });
+      const page = await within(name, handle.result());
+      const begun = (await handle.fetchHistory()).events?.find((event) => event.activityTaskStartedEventAttributes != null)?.activityTaskStartedEventAttributes;
+      return { page, lastFailure: begun?.lastFailure };
+    },
+  };
+}
+
+// The Worker passes a heartbeat on at most every 30 s where the Activity has no heartbeat timeout, so that no shard is asked
+// twice, but the one an attempt stood in, shows that the server hands the next attempt the place that came with the
+// failure, not the one last heartbeaten.
+test("a scan's page that takes longer than an attempt goes on in the next where the last ended itself, and asks no registry shard before that again", async () => {
+  // Thirty times as fast, so that half the ingress's minute is over after a second. A page asks the shards one after another, a snapshot's sixteen together.
+  const slow = { scanPopulation: 16, scanSnapshot: 250 };
+  const { collectors, attempts, pages, whole, read } = await slowPages(() => 30 * performance.now(), (name) => sleep(slow[name]));
+  await pages.runUntil(Promise.all((["scanPopulation", "scanSnapshot"] as const).map(async (name) => {
+    const expected = await whole(name);
+    assert.equal(expected.answer.chains.length, collectors, name);
+    const { page, lastFailure } = await read(name, 60_000);
+    assert.equal(canonicalJson(page), canonicalJson(expected), `${name}: the answer of one unhurried page`);
+    assert.ok(attempts[name].length >= 3, `${name}: ${String(attempts[name].length)} attempts`);
+    assert.deepEqual(attempts[name].map(({ found }) => found != null), attempts[name].map((_, index) => index > 0), `${name}: each but the first began at a place`);
+    const asked = new Set<string>();
+    for (const [index, { shards }] of attempts[name].entries()) {
+      const stoodIn = attempts[name][index - 1]?.shards.at(-1);
+      assert.deepEqual(shards.filter((shard) => asked.has(shard) && shard !== stoodIn), [], `${name}: shards attempt ${String(index + 1)} asked again`);
+      for (const shard of shards) asked.add(shard);
+    }
+    assert.equal(asked.size, registryCapacity.shards, `${name}: every shard`);
+    assert.equal(lastFailure?.applicationFailureInfo?.type, pageContinues);
+  })));
+});
+
+test("a scan's page whose attempt times out goes on in the next from the place the first heartbeat left", async () => {
+  const startToCloseMs = 3_000;
+  const { attempts, pages, whole, read } = await slowPages(() => performance.now(),
+    (_, attempt, asked) => sleep(attempt === 1 && asked === 20 ? startToCloseMs + 1_000 : 4));
+  await pages.runUntil(async () => {
+    const expected = await whole("scanPopulation");
+    const { page } = await read("scanPopulation", startToCloseMs);
+    assert.equal(canonicalJson(page), canonicalJson(expected));
+  });
+  const [first, second] = attempts.scanPopulation;
+  assert.ok(first !== undefined && second !== undefined && second.begun - first.begun >= startToCloseMs, "the server ended the first");
+  // Past the first shard, or within it where it holds a collector.
+  const at = second.found?.at ?? assert.fail("the first step's heartbeat went out at once");
+  assert.ok(at.shard === 1 || (at.shard === 0 && at.after != null), JSON.stringify(at));
+  assert.equal(second.shards[0], first.shards[at.shard], "the second began there");
 });
 
 test("a burst of thirty commands, past the ten unfinished Updates Temporal allows the ingress, whose receivers go on with other waits or end, is answered whole", async () => {

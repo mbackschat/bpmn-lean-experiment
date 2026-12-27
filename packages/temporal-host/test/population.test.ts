@@ -30,6 +30,7 @@ const { MemoryPopulation } = await import(new URL("../dist/population-memory.js"
   typeof import("../src/population-memory.ts");
 const { kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as typeof import("../src/kernel-port.ts");
 const { emptyIngress, enqueueEmit, populationCapacity } = population;
+const { packReceivers } = await import(new URL("../dist/population-scan.js", import.meta.url).href) as typeof import("../src/population-scan.ts");
 const { populationResult, takeAnswer } = await import(new URL("../dist/population-record.js", import.meta.url).href) as
   typeof import("../src/population-record.ts");
 const capacity = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
@@ -235,7 +236,7 @@ test("a publication whose scan passed the Run's history budget is refused with t
   assert.ok(ticket !== null);
   const [scanning, scan] = advance(kernel, state, 0);
   assert.equal(scan?.kind, "scanMessage");
-  const answered = answerWith(kernel, scanning, { kind: "historyBudget", least: null });
+  const answered = answerWith(kernel, scanning, { kind: "historyBudget" });
   assert.deepEqual(takeAnswer(answered, ticket)?.[1], { commandId: "m", ordinal: 1, atMs: 0, resolution: { kind: "rejected", code: population.historyBudgetCode }, chain: null });
   assert.deepEqual(advance(kernel, answered, 0)[1], null, "nothing is delivered or started after the refusal");
 });
@@ -539,8 +540,9 @@ test("a cascade whose snapshot passed the Run's history budget stops at the rece
   assert.ok(first.kind === "occurrence" && first.occurrence.processInstanceId === "Echo_B", "the whole snapshot reaches Echo_B first");
   const reaching = answers.filter((chain) => chain.receivers.length > 0);
   const least = reaching.filter((chain) => reaching.every((other) => compareStrings(chain.instanceId, other.instanceId) <= 0));
-  const stopped = population.answer(real, frame, scanning, { kind: "historyBudget", least: { kind: "signalScan", chains: least, starts: [] } },
-    populationCapacity.receivers);
+  assert.throws(() => population.answer(real, frame, scanning, { kind: "closed", passed: 0, first: null, lost: null }, populationCapacity.receivers), TypeError);
+  const stopped = population.answer(real, frame, scanning, { kind: "closed", passed: 0, lost: null,
+    first: { kind: "signalScan", chains: least.map((chain) => ({ ...chain, receivers: packReceivers(chain.receivers as readonly JsonValue[]) })), starts: [] } }, populationCapacity.receivers);
   const [settled, next] = advancedPastRecords(population, real, frame, stopped, 10);
   assert.equal(next, null, "the cascade reaches no receiver after its stop");
   const answer = settled.ledger.find((entry) => entry.kind === "command" && entry.commandId === "echo");

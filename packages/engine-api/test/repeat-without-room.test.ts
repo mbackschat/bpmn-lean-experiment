@@ -29,7 +29,7 @@ async function committedWithoutAnswer() {
   const temporal = new TemporalStandIn({
     workflows,
     scheduler: { ...inOrder, loses: ({ label }) => losing && label.startsWith("answer of command") && !(losing = false) },
-    activities: { registerPopulation: () => new Promise((resolve) => { if (held === null) resolve(null); else held.push(() => { resolve(null); }); }) },
+    activities: { registerPopulation: () => new Promise((resolve) => { if (held === null) resolve({ kind: "current" }); else held.push(() => { resolve({ kind: "current" }); }); }) },
   });
   const { promise: again, resolve: repeat } = Promise.withResolvers<void>();
   const broken = { query: false };

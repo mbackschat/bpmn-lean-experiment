@@ -49,7 +49,7 @@ async function open(program: JsonValue, population = false) {
       executeEffect: ({ key }: { readonly key: string }) => new Promise((resolve) => {
         asked.push({ key, answer: () => { resolve({ kind: "success", outputs: [] }); } });
       }),
-      registerPopulation: async () => null,
+      registerPopulation: async () => ({ kind: "current" }),
       emitPopulation: async (_request: EmitRequest) => ({ kind: "deferred", run: "X" }),
     },
     scheduler: { ...inOrder, suggests: () => settings.suggests, pick: (moves) => {

@@ -1,6 +1,6 @@
 import { definitionSchedulesTableSql } from "./definition-sqlite-tables.js";
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
-import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
+import { readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
@@ -111,13 +111,18 @@ implements DefinitionScheduleRepository {
   }
 
   async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<DefinitionScheduleReference>> {
-    return readableItems(this.#database.prepare(`
-      SELECT process_id, version, schedule_id FROM definition_schedules
+    const open = this.#database.prepare(`
+      SELECT CAST(process_id AS BLOB) AS process_id, version, CAST(schedule_id AS BLOB) AS schedule_id
+      FROM definition_schedules
       WHERE state IN ('creating', 'creatingHost', 'scheduled', 'cancelling', 'started')
          OR cleanup_complete = 0
       ORDER BY process_id COLLATE BINARY ASC, version ASC,
         schedule_id COLLATE BINARY ASC
-    `).all(), decodeReference, reportUnreadable);
+    `);
+    // As a number, one integer beyond 2^53 would fail the read of every row.
+    open.setReadBigInts(true);
+    return readableItems(open.all(), (row) =>
+      decodeReference({ ...withExactTexts(row, "process_id", "schedule_id"), version: Number(row.version) }), reportUnreadable);
   }
 
   async compareAndSet(

@@ -229,9 +229,14 @@ test("a start of the local platform reports each open row whose identity cannot 
     }
     database.exec("UPDATE confirmed_process_instances SET process_instance_id = '' WHERE process_instance_id = 'a'");
     database.exec("UPDATE message_start_publications SET publication_id = '' WHERE publication_id = 'a'");
-    database.exec("UPDATE definition_schedules SET schedule_id = '' WHERE schedule_id = 'a'");
+    database.exec("UPDATE definition_schedules SET version = 9007199254740992 WHERE schedule_id = 'a'");
 
     const reported: unknown[] = [];
+    assert.deepEqual(await schedules.listForReconciliation((error) => reported.push(error)), [scheduleReference("b")]);
+    assert.match(String(reported), /^TypeError: SQLite schedule row has invalid version$/u);
+    database.exec("UPDATE definition_schedules SET version = 1, schedule_id = '' WHERE schedule_id = 'a'");
+
+    reported.length = 0;
     await publicationService(publications, []).reconcileAll({ reportFailure: (error) => reported.push(error) });
     assert.match(String(reported), /^TypeError: SQLite publication row has invalid publication_id$/u);
     assert.equal((await publications.get("b"))?.state, MessageStartPublicationState.Accepted);
@@ -243,6 +248,63 @@ test("a start of the local platform reports each open row whose identity cannot 
     reported.length = 0;
     assert.deepEqual(await instances.listForReconciliation((error) => reported.push(error)), ["b"]);
     assert.match(String(reported), /^TypeError: process_instance_id must be nonempty well-formed Unicode$/u);
+  } finally {
+    database.close();
+    publications.close();
+    schedules.close();
+    instances.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// SQLite's text answers a replacement character for a byte that is no UTF-8: a name that finds no row, or another row.
+test("a start of the local platform reports each open row whose identity is no UTF-8 and takes it for no other's", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-encoding-"));
+  const databaseFile = join(root, "definitions.sqlite");
+  const publications = new SqliteMessageStartPublicationRepository(databaseFile);
+  const schedules = new SqliteDefinitionScheduleRepository(databaseFile);
+  const instances = new SqliteConfirmedProcessInstanceRepository(databaseFile);
+  const database = new DatabaseSync(databaseFile);
+  const reported: unknown[] = [];
+  const report = (error: unknown) => reported.push(error);
+  const assertReported = (count: number) => {
+    assert.deepEqual(reported.map((error) => (error as Error).name), Array(count).fill("TypeError"));
+    reported.length = 0;
+  };
+  try {
+    for (const id of ["a", "b", "c", "c\uFFFD"]) {
+      await publications.reserve(publication(id));
+      await schedules.reserve(schedule(id));
+      await instances.reserveDirect(instance(id));
+    }
+    for (const [table, column] of [
+      ["message_start_publications", "publication_id"],
+      ["definition_schedules", "schedule_id"],
+      ["confirmed_process_instances", "process_instance_id"],
+    ]) {
+      database.exec(`UPDATE ${table} SET ${column} = CAST(X'61FF' AS TEXT) WHERE ${column} = 'a'`);
+      database.exec(`UPDATE ${table} SET ${column} = CAST(X'63FF' AS TEXT) WHERE ${column} = 'c'`);
+    }
+    const readable = ["b", "c\uFFFD"];
+
+    assert.deepEqual(await publications.listForReconciliation(report), readable);
+    assertReported(2);
+    const started: string[] = [];
+    await publicationService(publications, started).reconcileAll({ reportFailure: report });
+    assertReported(2);
+    assert.deepEqual(started.toSorted(), readable.map((id) => `workflow:instance:${id}`));
+
+    assert.deepEqual(await schedules.listForReconciliation(report), readable.map(scheduleReference));
+    assertReported(2);
+    database.exec("UPDATE definition_schedules SET process_id = CAST(X'50FF' AS TEXT) WHERE schedule_id = 'b'");
+    assert.deepEqual(await schedules.listForReconciliation(report), [scheduleReference("c\uFFFD")]);
+    assertReported(3);
+
+    assert.deepEqual(await instances.listForReconciliation(report), readable);
+    assertReported(2);
+    database.exec("UPDATE confirmed_process_instances SET state = 'confirmed', operate_pending = 1");
+    assert.deepEqual(await instances.listConfirmed(report), readable);
+    assertReported(2);
   } finally {
     database.close();
     publications.close();

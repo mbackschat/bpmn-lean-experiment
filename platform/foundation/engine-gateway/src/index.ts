@@ -221,12 +221,17 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
   }
 
   async registerDefinitionVersion(request: DefinitionVersionRegistrationRequest): Promise<DefinitionVersionRegistrationResult> {
+    const profile = resolveProfile(this.#context, request.semanticProfile);
+    if (profile === null) {
+      return { status: EngineDeploymentStatus.Undecided, failure: { code: unknownProfileCode,
+        evidence: `The profile catalog does not hold ${request.semanticProfile}.` } };
+    }
     const result = await registerEngineDeployment({
       host: this.#context.host,
       bytes: request.bytes,
       sourceId: request.sourceId,
       expectedSha256: request.expectedSha256,
-      profile: storedProfile(this.#context, request.semanticProfile),
+      profile,
       sourceOverlay: request.sourceOverlay ?? null,
       expectedProcessId: request.expectedProcessId,
       version: request.version,

@@ -41,7 +41,7 @@ interface Begun {
  * `registering`, `W` belongs to a population whose ingress answers a registration as it does.
  */
 async function chain(program: JsonValue, handle: (request: HandlerRequest, nth: number) => EffectResult | Promise<EffectResult>, pick: Scheduler["pick"] = inOrder.pick,
-  registering: (() => Promise<null>) | null = null) {
+  registering: (() => Promise<{ readonly kind: "current" }>) | null = null) {
   const held = { behind: 0, rolls: false };
   const begun: Begun[] = [];
   const temporal: TemporalStandIn = new TemporalStandIn({
@@ -258,7 +258,7 @@ test("an effect's failure for good waits its turn behind a Timer while a registr
     `<bpmn:intermediateCatchEvent id="Wait"><bpmn:messageEventDefinition messageRef="M"/></bpmn:intermediateCatchEvent>`,
     `<bpmn:boundaryEvent id="Deadline" attachedToRef="S">${timer("PT30S")}</bpmn:boundaryEvent>`,
     flows(["Start", "Split"], ["Split", "U"], ["U", "Wait"], ["Wait", "End"], ["Split", "S"], ["S", "E2"], ["Deadline", "Late"], ["Late", "E3"])].join(""));
-  const run = await chain(program, answers(unreadable, 40_000), inOrder.pick, () => new Promise((answer) => { setTimeout(() => { answer(null); }, 20_000); }));
+  const run = await chain(program, answers(unreadable, 40_000), inOrder.pick, () => new Promise((answer) => { setTimeout(() => { answer({ kind: "current" }); }, 20_000); }));
   await run.pass(25_000);
   run.complete("U");
   await run.pass(minute);

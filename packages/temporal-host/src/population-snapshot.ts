@@ -13,6 +13,8 @@
  */
 import { compareStrings } from "@bpmn-lean/kernel";
 
+import { canonicalBytes } from "./capacity.js";
+import { areRecords, askedTogether, isCount, isRecord, unhurried, type Attempt } from "./population-attempt.js";
 import { withLost, type AskedDeployments } from "./population-lost.js";
 import type { IdentityAfter, IdentityEntry } from "./population-registry.js";
 import { PageFill, type PackedChainSignals, type PackedScanAnswer } from "./population-scan.js";
@@ -39,8 +41,59 @@ export interface SnapshotReaders {
   readonly deployment: (deploymentId: number) => Promise<SnapshotStarts[number] | null>;
 }
 
-/** The chains a shard's lookup answers at a time, and the chains whose answers one step reads together. */
-export const snapshotLookahead = 16;
+/** The chains a shard's lookup answers at a time, and the shards asked and the chains whose answers one step reads together. */
+export const snapshotLookahead = askedTogether;
+
+/**
+ * The most canonical bytes of chains the merge holds, which an attempt leaves beside the page's own entries: together with
+ * `scanPageBytes` they stay below the 2 MB Temporal takes in a heartbeat. 256 chains of digest Workflow IDs and
+ * identities of 1,024 bytes fit twice.
+ */
+const mergeBytes = 524_288;
+
+/** A chain the merge holds, of `shard`. */
+interface Merged {
+  readonly shard: number;
+  readonly entry: IdentityEntry;
+}
+
+/**
+ * How far the shards' lookups are merged: the first `shards` of them were asked, those in `open` answered a full
+ * lookahead whose last chain is still held, so they have to be asked for what follows it, and `least` holds the chains
+ * that come first in the merged order. Once every shard was asked and none is open, no chain up to the last of them is
+ * missing; `cut` says that others follow.
+ *
+ * Invariant: nothing is held that comes after a chain that was dropped, else the page would pass the dropped one and
+ * never ask it. So from the first drop on the merge holds no more chains than it then did: those come before every
+ * dropped chain, so one that comes after a dropped chain comes after all of them and is not among the first so many. The
+ * bytes alone would let it in, since a narrow chain fits where a wide one did not.
+ */
+interface Merge {
+  readonly shards: number;
+  readonly open: readonly number[];
+  readonly least: readonly Merged[];
+  readonly cut: boolean;
+}
+
+const unmerged: Merge = { shards: 0, open: [], least: [], cut: false };
+
+/** Where an attempt of a page stood: the chains and starts it gathered, and the position after them. */
+export interface SnapshotPlace {
+  readonly at: SnapshotCursor | null;
+  readonly asked: number;
+  readonly answer: SnapshotPage["answer"];
+  readonly merge: Merge;
+}
+
+/** Whether `left` is such a place; one that is damaged, or that another version left, is none. */
+export function isSnapshotPlace(left: unknown): left is SnapshotPlace {
+  if (!isRecord(left) || !isCount(left["asked"])) return false;
+  const { at, answer, merge } = left;
+  return (at === null || (isRecord(at) && (at["kind"] === "chains" ? isCount(at["shard"]) : at["kind"] === "starts" && isCount(at["index"])))) &&
+    isRecord(answer) && answer["kind"] === "signalScan" && areRecords(answer["chains"]) && areRecords(answer["starts"]) &&
+    isRecord(merge) && isCount(merge["shards"]) && Array.isArray(merge["open"]) && merge["open"].every(isCount) && areRecords(merge["least"]) &&
+    typeof merge["cut"] === "boolean";
+}
 
 /** The position of `shard`'s entries past the merged read's `from`: equal identities follow by shard, then Workflow ID. */
 function shardAfter(from: Extract<SnapshotCursor, { kind: "chains" }> | null, shard: number): IdentityAfter | null {
@@ -50,95 +103,101 @@ function shardAfter(from: Extract<SnapshotCursor, { kind: "chains" }> | null, sh
   return { instanceId: from.instanceId, ties: { kind: "through", workflowId: from.workflowId } };
 }
 
-interface Head {
-  readonly shard: number;
-  entries: IdentityEntry[];
-  more: boolean;
+/** The merged order: by identity, equal ones by shard, and within a shard by Workflow ID. */
+const inOrder = (left: Merged, right: Merged): number => compareStrings(left.entry[1], right.entry[1]) || left.shard - right.shard ||
+  compareStrings(left.entry[0], right.entry[0]);
+
+/** The first of `chains`, which are in order, that the merge holds: at most `room`, and their bytes within `mergeBytes`, but one always. */
+function heldOf(chains: readonly Merged[], room: number): number {
+  let [held, bytes] = [0, 0];
+  while (held < chains.length && held < room) {
+    bytes += canonicalBytes(chains[held]!) + 1;
+    if (held > 0 && bytes > mergeBytes) break;
+    held += 1;
+  }
+  return held;
 }
 
-/** The shard whose next chain comes first in the merged order; `undefined` once every shard is read. */
-function first(heads: readonly Head[]): Head | undefined {
-  let least: Head | undefined;
-  for (const head of heads) {
-    const entry = head.entries[0];
-    if (entry === undefined) continue;
-    const held = least?.entries[0];
-    if (least === undefined || held === undefined || compareStrings(entry[1], held[1]) < 0) least = head;
-  }
-  return least;
-}
-
-/**
- * The next `count` chains in the merged order, each with its shard, refilling a shard's lookahead once it is used up.
- * Heads are scanned in shard order and a later shard replaces the least only on a lesser identity, so equal identities
- * come by shard, and within a shard by Workflow ID.
- */
-async function nextChains(read: SnapshotReaders, heads: readonly Head[], count: number): Promise<readonly (readonly [Head["shard"], IdentityEntry])[]> {
-  const taken: (readonly [number, IdentityEntry])[] = [];
-  while (taken.length < count) {
-    const head = first(heads);
-    const entry = head?.entries.shift();
-    if (head === undefined || entry === undefined) break;
-    taken.push([head.shard, entry]);
-    if (head.entries.length === 0 && head.more) {
-      const page = await read.lookup(head.shard, { instanceId: entry[1], ties: { kind: "through", workflowId: entry[0] } }, snapshotLookahead);
-      head.entries = [...page.chains];
-      head.more = page.more;
-    }
-  }
-  return taken;
+/** `merge` one step further, the shards asked for their chains past the position `at`, for a page that takes at most `room` more. */
+async function mergedOn(read: SnapshotReaders, at: Extract<SnapshotCursor, { kind: "chains" }> | null, merge: Merge, room: number): Promise<Merge> {
+  const again = merge.open.slice(0, snapshotLookahead);
+  const further = Math.min(snapshotLookahead - again.length, read.shards - merge.shards);
+  const questions = [
+    ...again.map((shard) => {
+      const [workflowId, instanceId] = merge.least.findLast((held) => held.shard === shard)!.entry;
+      return [shard, { instanceId, ties: { kind: "through", workflowId } }] as const;
+    }),
+    ...Array.from({ length: further }, (_, index) => [merge.shards + index, shardAfter(at, merge.shards + index)] as const),
+  ];
+  const found = await Promise.all(questions.map(async ([shard, after]) => ({ shard, ...await read.lookup(shard, after, snapshotLookahead) })));
+  const chains = [...merge.least, ...found.flatMap((page) => page.chains.map((entry) => ({ shard: page.shard, entry })))].sort(inOrder);
+  const held = heldOf(chains, merge.cut ? merge.least.length : room);
+  // A shard that lost its last chain here has nothing before those held.
+  const past = new Set(chains.slice(held).map(({ shard }) => shard));
+  const open = [...merge.open.slice(again.length), ...found.filter(({ more }) => more).map(({ shard }) => shard)].filter((shard) => !past.has(shard));
+  return { shards: merge.shards + further, open, least: chains.slice(0, held), cut: merge.cut || past.size > 0 };
 }
 
 /**
  * The page of the snapshot from `from` on, in the kernel's order, holding the chains and then the starts of `deployments`
  * (ascending, as `linearizeReceivers` orders them) until it holds `want` receivers, or its page is full or asked its
- * count of Workflows; `next` is `null` once it holds them or nothing is left.
+ * count of Workflows; `next` is `null` once it holds them or nothing is left. It ends at the same place however many
+ * attempts it took.
  */
 export async function snapshotPage(read: SnapshotReaders, deployments: readonly number[], from: SnapshotCursor | null,
-  want: number): Promise<SnapshotPage> {
-  const fill = new PageFill();
-  const chains: PackedChainSignals[] = [];
-  const starts: SnapshotStarts[number][] = [];
-  let receivers = 0;
-  let lost: AskedDeployments = {};
-  const page = (next: SnapshotCursor | null): SnapshotPage => ({ answer: { kind: "signalScan", chains, starts, ...lost }, next });
-  if (from === null || from.kind === "chains") {
-    const heads: Head[] = await Promise.all(Array.from({ length: read.shards }, async (_, shard) => {
-      const found = await read.lookup(shard, shardAfter(from, shard), snapshotLookahead);
-      return { shard, entries: [...found.chains], more: found.more };
-    }));
-    let position: SnapshotCursor | null = from;
-    for (;;) {
-      if (fill.spent) return page(position);
-      const batch = fill.ask(await nextChains(read, heads, snapshotLookahead));
-      if (batch.length === 0) break;
-      const answers = await Promise.all(batch.map(([, [workflowId]]) => read.chain(workflowId)));
-      for (const [index, answer] of answers.entries()) {
-        const [shard, [workflowId, instanceId]] = batch[index]!;
-        if (answer !== null) {
-          if (!fill.take(answer)) return page(position);
-          chains.push(answer);
-          receivers += answer.receivers.count;
-        }
-        position = { kind: "chains", instanceId, shard, workflowId };
-        if (receivers >= want) return page(null);
-      }
-    }
-  }
-  const ordered = [...deployments].sort((left, right) => left - right);
-  for (let index = from?.kind === "starts" ? from.index : 0; index < ordered.length; index += 1) {
-    if (fill.spent) return page({ kind: "starts", index });
-    const [deploymentId] = fill.ask([ordered[index]!]);
-    const answered = await read.deployment(deploymentId!);
-    if (answered === null) {
-      lost = withLost(lost, ordered[index]!);
+  want: number, { left, leave }: Attempt<SnapshotPlace> = unhurried()): Promise<SnapshotPage> {
+  const [chains, starts] = [[...left?.answer.chains ?? []], [...left?.answer.starts ?? []]];
+  const fill = new PageFill(left === null ? null : { asked: left.asked, chains, starts });
+  let at = left === null ? from : left.at;
+  let merge = left?.merge ?? unmerged;
+  let lost: AskedDeployments = left?.answer.lost === undefined ? {} : { lost: left.answer.lost };
+  let receivers = chains.reduce((total, chain) => total + chain.receivers.count, 0) + starts.reduce((total, start) => total + start.receivers.length, 0);
+  const answer = (): SnapshotPage["answer"] => ({ kind: "signalScan", chains: [...chains], starts: [...starts], ...lost });
+  const page = (next: SnapshotCursor | null): SnapshotPage => ({ answer: answer(), next });
+  const stand = (): void => { leave({ at, asked: fill.asked, answer: answer(), merge }); };
+  while (at?.kind !== "starts") {
+    if (fill.spent) return page(at);
+    if (merge.shards < read.shards || merge.open.length > 0) {
+      merge = await mergedOn(read, at, merge, fill.left);
+      stand();
       continue;
     }
-    if (answered.receivers.length === 0) continue;
-    if (!fill.take(answered)) return page({ kind: "starts", index });
-    starts.push(answered);
-    receivers += answered.receivers.length;
-    if (receivers >= want) return page(null);
+    const batch = fill.ask(merge.least.slice(0, snapshotLookahead));
+    if (batch.length === 0) {
+      // What follows a cut is merged anew from the last chain on.
+      if (merge.cut) merge = unmerged;
+      else at = { kind: "starts", index: 0 };
+      continue;
+    }
+    const answers = await Promise.all(batch.map(({ entry: [workflowId] }) => read.chain(workflowId)));
+    for (const [index, chain] of answers.entries()) {
+      const { shard, entry: [workflowId, instanceId] } = batch[index]!;
+      if (chain !== null) {
+        if (!fill.take(chain)) return page(at);
+        chains.push(chain);
+        receivers += chain.receivers.count;
+      }
+      at = { kind: "chains", instanceId, shard, workflowId };
+      if (receivers >= want) return page(null);
+    }
+    merge = { ...merge, least: merge.least.slice(batch.length) };
+    stand();
+  }
+  const ordered = [...deployments].sort((one, other) => one - other);
+  for (let { index } = at; index < ordered.length; index += 1) {
+    at = { kind: "starts", index };
+    if (fill.spent) return page(at);
+    const [deploymentId] = fill.ask([ordered[index]!]);
+    const answered = await read.deployment(deploymentId!);
+    if (answered === null) lost = withLost(lost, ordered[index]!);
+    else if (answered.receivers.length > 0) {
+      if (!fill.take(answered)) return page(at);
+      starts.push(answered);
+      receivers += answered.receivers.length;
+      if (receivers >= want) return page(null);
+    }
+    at = { kind: "starts", index: index + 1 };
+    stand();
   }
   return page(null);
 }
