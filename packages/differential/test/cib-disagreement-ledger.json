@@ -1956,6 +1956,20 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/juel-core-forms/double-reload-non-finite.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-core-forms/double-reload.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/juel-core-forms/functions.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
