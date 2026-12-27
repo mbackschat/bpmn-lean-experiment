@@ -97,8 +97,11 @@ import { conditionalStartVerdict, type ConditionalStartVerdict } from "./populat
 import type { Publication, Receiver } from "./population/contract.js";
 import { messageReceivers } from "./population/messages.js";
 import { reachOccurrence, signalStartReceivers, type OccurrenceReach } from "./population/signals.js";
-import { EvaluationTag } from "./hooks.js";
+import { EvaluationTag, evalContext, subscriptionOf } from "./hooks.js";
 import { hooks } from "./registry.js";
+import { issuerContext } from "./step/context.js";
+import { MessageCorrelation, ValueTag, triggerMessage } from "./il/types.js";
+import { breadthUnitKey, itemsInOrder, issueNotAfter, openKindView } from "./state.js";
 import {
   admit, admitAll, admitLocated, checkSequence, closureCost, footprint, heldReads, publishedNames, publishedReferences, type AdmissionRefusal, type NameSet,
 } from "./admission-registry.js";
@@ -373,6 +376,29 @@ export function runMessageReceivers(
   publication: Publication,
 ): Result<readonly (readonly [OccurrenceRef, MessageChannel])[]> {
   return messageReceivers(hooks, program, state, publication);
+}
+
+/**
+ * Probe branch only: for each of `hostView`'s addresses, in their order, what a publication must carry to reach the wait
+ * or be refused by it: the one modeled key with its value, `"never"` for a Message wait without a key under
+ * `MessageCorrelation.ModeledKey`, or `null` when nothing may be concluded (a Signal, an unset, empty or wrongly typed key).
+ */
+type AddressKeyRead = Readonly<{ key: string; value: string }> | "never" | null;
+export function runAddressKeys(program: Program, state: State): readonly AddressKeyRead[] {
+  const ctx = issuerContext(hooks, program, null, []);
+  return itemsInOrder((left, right) => issueNotAfter(breadthUnitKey, state.issued, left, right), state.openItems).flatMap((item): readonly AddressKeyRead[] => {
+    const view = openKindView(item.kind);
+    if (view.channel === null) return view.signal === null ? [] : [null];
+    const subscription = subscriptionOf(ctx, item.element);
+    if (subscription === null || program.options.messageCorrelation !== MessageCorrelation.ModeledKey) return [null];
+    const criteria = triggerMessage(subscription.trigger)?.correlation ?? [];
+    const [only, ...others] = criteria;
+    if (only === undefined) return ["never"];
+    if (others.length > 0) return [null];
+    const read = ctx.evaluate(evalContext(state, program, item.scope), only.value);
+    return [read.tag === EvaluationTag.Value && read.result.tag === ValueTag.String && read.result.value !== ""
+      ? { key: only.key, value: read.result.value } : null];
+  });
 }
 
 /** `reachOccurrence` under the registered hooks: a host reaches one broadcast receiver through the run layer. */

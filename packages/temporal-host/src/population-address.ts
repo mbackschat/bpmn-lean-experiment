@@ -89,11 +89,17 @@ export function registrationUpdateId(registration: KeyedRegistration): string {
  */
 const partKey = (part: JsonValue): string => sha256(canonicalJson(part)).slice(0, 32);
 
+/** Probe branch: one digest for the key and its value, so a channel's address stays within `addressKeyBytes`. */
+export function correlationKeyDigest({ key, value }: Readonly<{ key: string; value: string }>): string {
+  return partKey([key, value]);
+}
+
 /** A wait's address as the population holds it (`AddressKey`). */
 export function addressKey(address: WaitAddress): AddressKey {
   return {
     ...address.message === undefined ? {} : { message: {
       channel: partKey(address.message.channel), ...address.message.name === undefined ? {} : { name: partKey(address.message.name) },
+      ...address.message.only === undefined ? {} : { only: address.message.only === "never" ? "never" : correlationKeyDigest(address.message.only) },
     } },
     ...address.signal === undefined ? {} : { signal: partKey(address.signal) },
   };

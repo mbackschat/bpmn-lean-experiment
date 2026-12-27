@@ -5,6 +5,7 @@
 export {
   capabilitiesJson,
   hostViewJson,
+  runAddressKeys,
   observationJson,
   runFixture,
   runHostView,

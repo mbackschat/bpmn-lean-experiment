@@ -32,6 +32,7 @@ import {
   hostViewJson,
   firingStimulusFromJson,
   observationJson,
+  runAddressKeys,
   runStep,
   type EffectOutcome,
   type Input,
@@ -237,7 +238,16 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     return { committed: false, rejected: failure.tag === FailureTag.Rejected, outcome: failureName(failure), code: failureCode(failure) };
   },
   // The rendering is `Kernel.Run.hostViewJson`'s, which `HostView` types field by field.
-  hostView: (program, state) => hostViewJson(hostView(program, state)) as unknown as HostView,
+  hostView: (program, state) => {
+    const view = hostViewJson(hostView(program, state)) as unknown as HostView;
+    if (view.addresses === undefined) return view;
+    const keys = runAddressKeys(program, state);
+    if (keys.length !== view.addresses.length) throw new Error("the probe's keys do not match the addresses");
+    return { ...view, addresses: view.addresses.map((address, index) => {
+      const only = keys[index] ?? null;
+      return address.message === undefined || only === null ? address : { ...address, message: { ...address.message, only } };
+    }) };
+  },
   logicalTimeMs: (state) => state.logicalTimeMs,
   // Only a kernel defect fails an observation (an invariant failure); the host cannot publish such a state.
   observation: (program, state) => {

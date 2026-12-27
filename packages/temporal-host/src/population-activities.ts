@@ -15,6 +15,7 @@ import {
 
 import { RunKind, rejectionType, workflowType, type ProcessResult, type RunProcessArgs } from "./host-contract.js";
 import {
+  correlationKeyDigest,
   deliveryUpdateId,
   deploymentWorkflowId,
   emitUpdateId,
@@ -44,8 +45,8 @@ import {
 } from "./population-contract.js";
 import { emptyKeyShard, keyShardOf, keyShardRoom, noRecords } from "./population-keys.js";
 import { registryCapacity, type RegistryLookup, type WaitAddress } from "./population-registry.js";
-import { expandStrings } from "./wire-codec.js";
-import { PageFill, type PackedChainSignals, type ScanCursor, type ScanPage } from "./population-scan.js";
+import { expandStrings, fromWire } from "./wire-codec.js";
+import { PageFill, type PackedChainSignals, type PackedMessageScan, type ScanCursor, type ScanPage } from "./population-scan.js";
 import { snapshotPage, type SnapshotPage } from "./population-snapshot.js";
 import { readPages } from "./capacity.js";
 import type { JsonValue, ReachOutcome } from "./port.js";
@@ -166,6 +167,73 @@ async function deploymentPage<E>(deployments: readonly number[], from: number, f
     }
   }
   return [entries, null];
+}
+
+/**
+ * Probe branch: how a Message scan reads. `null` is today's scan. Otherwise the shards the ingress counts as holding
+ * somebody are read `shardsAtOnce` at a time, with the publication's key when `filter`, and then the chains found are
+ * asked `questionsAtOnce` at a time. Its answer names at most two receivers and one refusal, as the round of the design
+ * does: two receivers make the publication ambiguous whoever else answers.
+ */
+export interface MessageScanVariant {
+  readonly filter: boolean;
+  readonly shardsAtOnce: number;
+  readonly questionsAtOnce: number;
+}
+export const messageScan: { variant: MessageScanVariant | null } = { variant: null };
+
+/** `work` over `items`, `atOnce` of them under way at a time, the results in the items' order. */
+async function pooled<T, R>(items: readonly T[], atOnce: number, work: (item: T) => Promise<R>): Promise<readonly R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(atOnce, items.length) }, async () => {
+    while (next < items.length) {
+      const at = next++;
+      results[at] = await work(items[at]!);
+    }
+  }));
+  return results;
+}
+
+/** The digest of the one String a publication's only criterion expects of a process variable, `null` for any other form. */
+function carriedKey(publication: JsonValue): string | null {
+  const { criteria } = fromWire(publication) as Readonly<{ criteria: readonly Readonly<{
+    target: Readonly<{ tag: string; name?: string }>; expected: Readonly<{ tag: string; value?: unknown }> }>[] }>;
+  const [only, ...others] = criteria;
+  return only === undefined || others.length > 0 || only.target.tag !== "processVariable" || only.target.name === undefined ||
+    only.expected.tag !== "string" ? null : correlationKeyDigest({ key: only.target.name, value: String(only.expected.value) });
+}
+
+async function variantScan(client: Client, request: ScanRequest, action: Extract<ScanAction, { readonly kind: "scanMessage" }>,
+  variant: MessageScanVariant): Promise<ScanPage> {
+  const carries = variant.filter ? carriedKey(action.publication) : null;
+  const keyed = { ...keyedLookup(action.lookup), ...(carries === null ? {} : { carries }) };
+  const lists = await pooled(request.holding ?? [], variant.shardsAtOnce, async (shard) => {
+    const handle = shardHandle(client, request.population, shard);
+    const chains: string[] = [];
+    for (let more = true; more;) {
+      const page = await unlessGone(() => handle.query(registryLookupQuery, keyed, chains.at(-1) ?? null));
+      if (page === null) throw new Error(`shard ${String(shard)} is counted as holding somebody and does not exist`);
+      chains.push(...page.chains);
+      more = page.more;
+    }
+    return chains;
+  });
+  const answers = await pooled(lists.flat(), variant.questionsAtOnce, async (workflowId) =>
+    ({ workflowId, scan: await unlessGone(() => client.workflow.getHandle(workflowId).query(populationMessageQuery, action.publication)) }));
+  const chains: { readonly workflowId: string; readonly scan: PackedMessageScan }[] = [];
+  let receivers = 0;
+  let refusal: { readonly workflowId: string; readonly scan: Extract<PackedMessageScan, { readonly kind: "refused" }> } | null = null;
+  for (const { workflowId, scan: answered } of answers) {
+    if (answered === null) continue;
+    if (answered.kind === "refused") {
+      if (refusal === null || answered.refusal.code < refusal.scan.refusal.code) refusal = { workflowId, scan: answered };
+    } else if (answered.receivers.count > 0 && receivers < 2) {
+      receivers += answered.receivers.count;
+      chains.push({ workflowId, scan: answered });
+    }
+  }
+  return { answer: { kind: "messageScan", chains: refusal === null ? chains : [...chains, refusal] }, next: null };
 }
 
 type SignalScanAction = Extract<ScanAction, { readonly kind: "scanSignal" }> | SnapshotRequest["action"];
@@ -302,7 +370,9 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
 
 export function createPopulationActivities(): PopulationActivities {
   return settlingOnCancellation({
-    scanPopulation: async (request) => scan(Context.current().client, request.population, request.action, request.from),
+    scanPopulation: async (request) => request.action.kind === "scanMessage" && messageScan.variant !== null
+      ? variantScan(Context.current().client, request, request.action, messageScan.variant)
+      : scan(Context.current().client, request.population, request.action, request.from),
     scanSnapshot: async (request) => snapshot(Context.current().client, request),
     deliverPopulation: async (request) => {
       const { client } = Context.current();

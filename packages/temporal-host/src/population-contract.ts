@@ -160,6 +160,8 @@ export interface ScanRequest {
   readonly population: string;
   readonly action: Extract<Action, { readonly kind: "scanSignal" | "scanMessage" | "scanMessageStarts" | "scanConditionalStarts" }>;
   readonly from: ScanCursor | null;
+  /** Probe branch: the registry shards whose count the ingress holds as above zero, for a Message scan. */
+  readonly holding?: readonly number[];
 }
 
 /** A page of a cascade's snapshot from `from` on, its chains and starts in the kernel's order until they hold `want` receivers. */

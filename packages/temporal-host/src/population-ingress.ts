@@ -192,7 +192,7 @@ async function keysRoom(population: string, writes: KeyWrites | null): Promise<s
   return rooms.find((room) => room !== null) ?? null;
 }
 
-async function perform(population: PopulationIngressArgs, action: Action, run: ScanRun): Promise<Answer | null> {
+async function perform(population: PopulationIngressArgs, action: Action, run: ScanRun, holding: readonly number[]): Promise<Answer | null> {
   switch (action.kind) {
     case "readIntents": {
       const held = await activities.readPopulationIntents({ workflowId: action.workflowId, commandId: action.commandId });
@@ -207,7 +207,8 @@ async function perform(population: PopulationIngressArgs, action: Action, run: S
     case "scanMessageStarts":
     case "scanConditionalStarts":
       return budgetedScan(population.population, action, run, {
-        page: (scan, from) => activities.scanPopulation({ population: population.population, action: scan, from }),
+        page: (scan, from) => activities.scanPopulation({ population: population.population, action: scan, from,
+          ...(scan.kind === "scanMessage" ? { holding } : {}) }),
         snapshot: (scan, from, want) => activities.scanSnapshot({ population: population.population, action: scan, from, want }),
       });
     case "readDeployment":
@@ -551,7 +552,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       : action.kind === "start" ? { workflowId: null, instanceId: action.instanceId } : null;
     // A key record read waits for the deployment under way, which writes the records after the ingress holds it, so
     // the records read agree with the current deployments the ingress holds when it applies them.
-    const answered = await (action.kind === "readRegistry" ? serialized(() => perform(args, action, scanRun)) : perform(args, action, scanRun));
+    const holding = state.registered.flatMap(({ count }, shard) => count > 0 ? [shard] : []);
+    const answered = await (action.kind === "readRegistry" ? serialized(() => perform(args, action, scanRun, holding)) : perform(args, action, scanRun, holding));
     reaching = null;
     // The unanswered action leaves the state as `advance` left it, so the next Run's driver asks for it again.
     if (answered === null) {

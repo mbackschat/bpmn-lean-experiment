@@ -132,7 +132,8 @@ export interface TransitionView {
 /** One open wait's address (`Kernel.Run.addressJson`): its Message channel and literal name, or its Signal address. */
 export interface WaitAddressView {
   readonly occurrence: OccurrenceId;
-  readonly message?: { readonly channel: JsonValue; readonly name?: string };
+  /** `only` (probe branch): what a publication must carry to reach the wait (`runAddressKeys`), absent when unknown. */
+  readonly message?: { readonly channel: JsonValue; readonly name?: string; readonly only?: "never" | Readonly<{ key: string; value: string }> };
   readonly signal?: JsonValue;
 }
 

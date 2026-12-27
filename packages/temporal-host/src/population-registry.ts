@@ -63,7 +63,8 @@ export function distinctAddresses(addresses: readonly WaitAddress[]): readonly W
  * that then reaches nothing, which a scan leaves out. A match never needs the value back: the chain answers it.
  */
 export interface AddressKey {
-  readonly message?: { readonly channel: string; readonly name?: string };
+  /** `only` (probe branch): `"never"`, or the digest of the one key and value a publication must carry; absent when unknown. */
+  readonly message?: { readonly channel: string; readonly name?: string; readonly only?: string };
   readonly signal?: string;
 }
 
@@ -182,7 +183,9 @@ export type RegistryLookup =
 /** A lookup as a shard takes it: each part it matches as its key (`AddressKey`, `keyedLookup`). */
 export type KeyedLookup =
   | { readonly kind: "signal"; readonly address: string }
-  | { readonly kind: "message"; readonly name: string | null; readonly channel: string | null; readonly deployments: readonly number[] | null };
+  | { readonly kind: "message"; readonly name: string | null; readonly channel: string | null; readonly deployments: readonly number[] | null;
+      /** Probe branch: the digest of the one key and value the publication carries; absent asks for every wait. */
+      readonly carries?: string };
 
 /**
  * One page of a lookup: the Workflow IDs of the matching chains, in their order, and whether others follow the last. The
@@ -199,9 +202,10 @@ function matcher(lookup: KeyedLookup): (entry: ShardRegistration) => boolean {
     case "signal":
       return (entry) => entry.addresses.some((held) => held.signal === lookup.address);
     case "message": {
-      const { channel, name } = lookup;
+      const { channel, name, carries } = lookup;
       return (entry) => (lookup.deployments === null || lookup.deployments.includes(entry.deploymentId)) &&
         entry.addresses.some((held) => held.message !== undefined &&
+          (carries === undefined || held.message.only === undefined || held.message.only === carries) &&
           (channel === null ? held.message.name !== undefined && held.message.name === name : held.message.channel === channel));
     }
   }
