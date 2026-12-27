@@ -87,6 +87,7 @@ function hosted(sources: readonly unknown[], document: PopulationScenarioDocumen
       : { deploymentId, definitionRef, versions: answer.versions.map(([key, version]) => ({ key, version })), outcome: { kind: "deployed" } });
   };
   let commandIndex = 0;
+  let commits = 0;
   for (const stimulus of stimuli) {
     switch (stimulus.tag) {
       case StimulusTag.Deploy: {
@@ -123,10 +124,11 @@ function hosted(sources: readonly unknown[], document: PopulationScenarioDocumen
           break;
         }
         chains.set(stimulus.instanceId, { deploymentId: deployment.deploymentId, program: deployment.program, state: stepped.value });
-        population.committed(stimulus.instanceId, deployment.deploymentId, deployment.program, stepped.value, stimulus.commandId);
+        commits += 1;
+        population.committed(stimulus.instanceId, deployment.deploymentId, deployment.program, stepped.value, stimulus.commandId, commits);
         population.run(stepped.value.logicalTimeMs);
         const cascade = population.ingress.ledger.find((entry) =>
-          entry.kind === "emit" && entry.workflowId === stimulus.instanceId && entry.commandId === stimulus.commandId);
+          entry.kind === "emit" && entry.workflowId === stimulus.instanceId && entry.revision === commits);
         if (cascade?.kind === "emit" && Array.isArray(cascade.entries) && cascade.entries.length > 0) {
           inputCascades.push({ commandId: stimulus.commandId, entries: cascade.entries });
         }

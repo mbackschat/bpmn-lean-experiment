@@ -192,7 +192,7 @@ test("effect request: an Activity request of exactly 64 KiB is planned, one byte
     assert.equal((await host.command(workflowId, open)).outcome, "committed");
     const view = (await host.hostView(workflowId)).view;
     assert.ok(view !== null);
-    const [request] = planHost({ ...view, journal: [] }, { timers: new Set(), effects: new Set() }, () => null, true).startEffects;
+    const [request] = planHost({ ...view, journal: [] }, { timers: new Set(), effects: new Set() }, () => null, true, 0).startEffects;
     return canonicalBytes(request);
   }, 0);
   const fitting = await before(knob)();
@@ -267,7 +267,7 @@ test("caller stimulus, start stimulus and program: each exactly at its bound is 
     { outcome: "rejected", code: "host.capacity.program", revision: null });
 });
 
-test("continuation: a candidate whose successor would carry exactly 448 KiB commits, one byte more is refused", async () => {
+test("continuation: a candidate whose successor would carry exactly 448 KiB, its input ledger's reserve included, commits; one byte more is refused", async () => {
   const { program, inputs, last } = await fx.continuationCase();
   const before = async () => {
     const host = fresh();

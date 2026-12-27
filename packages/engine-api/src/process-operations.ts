@@ -10,7 +10,6 @@ import { requireWireString, type EngineOccurrenceId } from "./common.js";
 import type { EngineHost } from "./host.js";
 import {
   ObservedKind,
-  closed,
   observeProcess,
   requireOccurrence,
   submitCommand,
@@ -18,7 +17,7 @@ import {
   type EngineCommandResult,
   type EngineOpenWait,
 } from "./process-observation.js";
-import { engineProcessLocatorWorkflowId, parseEngineProcessLocator, type EngineProcessLocator } from "./process-locator.js";
+import { parseEngineProcessLocator, type EngineProcessLocator } from "./process-locator.js";
 
 /** The canonical result's detail form of an incident wait. */
 const incidentDetail = "incident";
@@ -81,11 +80,6 @@ export async function submitEngineIncidentOperation(request: EngineIncidentOpera
   const occurrence = requireOccurrence(request.operation.incident.occurrence, "incident.occurrence");
   const generation = request.operation.incident.generation;
   if (!Number.isSafeInteger(generation) || generation < 1) throw new RangeError("incident.generation must be a positive safe integer");
-  const observed = await observeProcess(request.host, locator, request.hostingProcessInstanceId);
-  if (observed.kind === ObservedKind.Closed) {
-    return closed(request.host, engineProcessLocatorWorkflowId(locator), commandId, request.hostingProcessInstanceId);
-  }
-  if (observed.kind !== ObservedKind.Running) throw new Error(`The process behind the locator is ${observed.kind}.`);
   return submitCommand(request.host, locator, request.hostingProcessInstanceId,
     { kind: "command", commandId, occurrence, action: { kind: request.operation.kind, generation } });
 }

@@ -162,9 +162,13 @@ export interface ChainRegistration {
   readonly addresses: readonly WaitAddress[];
 }
 
-/** The Signals one committed input of a chain left, which the ingress reads from the chain when it reaches them. */
+/**
+ * The Signals one committed input of a chain left, which the ingress reads from the chain when it reaches them. Its name is
+ * the chain and `revision`, the publication revision its commit reached: a caller may use `commandId` again.
+ */
 export interface EmitReference {
   readonly workflowId: string;
+  readonly revision: number;
   readonly commandId: string;
   readonly count: number;
   readonly digest: string;
@@ -197,7 +201,7 @@ export interface SettledCommand {
 
 export type Settled =
   | SettledCommand
-  | { readonly kind: "emit"; readonly workflowId: string; readonly commandId: string; readonly entries: JsonValue };
+  | { readonly kind: "emit"; readonly workflowId: string; readonly revision: number; readonly entries: JsonValue };
 
 /** The occurrence a Timer start firing consumes once its instance starts: `start` is `startEvent`'s ledger position. */
 export interface ConsumedTimer {
@@ -309,8 +313,8 @@ export const emptyIngress: IngressState<never> = {
  * by `lookup` or of deployments, a deployment's summary, or a start.
  */
 export type Action =
-  | { readonly kind: "readIntents"; readonly workflowId: string; readonly commandId: string }
-  | { readonly kind: "settleEmit"; readonly workflowId: string; readonly commandId: string }
+  | { readonly kind: "readIntents"; readonly workflowId: string; readonly revision: number }
+  | { readonly kind: "settleEmit"; readonly workflowId: string; readonly revision: number }
   /**
    * A broadcast's scan, refused past the receivers one command may reach, so it may stop once it passes them (`scanPages`),
    * as a Conditional evaluation's may.
@@ -654,8 +658,8 @@ export function enqueueEmit<M>(frame: IngressFrame, state: IngressState<M>, refe
 }
 
 /** Whether two emits are the hand-off of one committed input. */
-export function sameEmit(one: Pick<EmitReference, "workflowId" | "commandId">, other: Pick<EmitReference, "workflowId" | "commandId">): boolean {
-  return one.workflowId === other.workflowId && one.commandId === other.commandId;
+export function sameEmit(one: Pick<EmitReference, "workflowId" | "revision">, other: Pick<EmitReference, "workflowId" | "revision">): boolean {
+  return one.workflowId === other.workflowId && one.revision === other.revision;
 }
 
 function queuedEmit<M>(frame: IngressFrame, state: IngressState<M>, reference: EmitReference): IngressState<M> | null {
@@ -900,7 +904,7 @@ function messageLookup(view: Extract<CommandView, { kind: "publish" }>, deployme
 
 function deliveryId<M>(current: InFlight<M>): string {
   const item = current.item;
-  const owner = item.kind === "command" ? ["command", current.view?.commandId ?? ""] : ["emit", item.reference.workflowId, item.reference.commandId];
+  const owner = item.kind === "command" ? ["command", current.view?.commandId ?? ""] : ["emit", item.reference.workflowId, item.reference.revision];
   return canonicalJson(["populationDelivery", ...owner, current.reached]);
 }
 
@@ -988,11 +992,11 @@ export function advance<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFr
     switch (phase.kind) {
       case "intents": {
         if (current.item.kind !== "emit") throw new TypeError("only an emit reads intents");
-        return [state, { kind: "readIntents", workflowId: current.item.reference.workflowId, commandId: current.item.reference.commandId }];
+        return [state, { kind: "readIntents", workflowId: current.item.reference.workflowId, revision: current.item.reference.revision }];
       }
       case "settleEmit": {
         if (current.item.kind !== "emit") throw new TypeError("only an emit settles");
-        return [state, { kind: "settleEmit", workflowId: current.item.reference.workflowId, commandId: current.item.reference.commandId }];
+        return [state, { kind: "settleEmit", workflowId: current.item.reference.workflowId, revision: current.item.reference.revision }];
       }
       case "messageScan": {
         if (view?.kind !== "publish" || current.command === null) throw new TypeError("not a publication");
@@ -1120,8 +1124,8 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
     }
     case "settleEmit": {
       if (given.kind !== "settled" || current.item.kind !== "emit") break;
-      const { workflowId, commandId } = current.item.reference;
-      return settle(state, { kind: "emit", workflowId, commandId, entries: phase.entries });
+      const { workflowId, revision } = current.item.reference;
+      return settle(state, { kind: "emit", workflowId, revision, entries: phase.entries });
     }
     case "messageScan": {
       if (given.kind !== "messageScan" || view?.kind !== "publish") break;

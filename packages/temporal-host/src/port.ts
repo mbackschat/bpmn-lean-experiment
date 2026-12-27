@@ -226,6 +226,8 @@ export interface KernelPort<P, S, I> {
   readonly effectInput: (effect: OccurrenceId, result: EffectResult, atMs: number) => I;
   readonly step: (program: P, before: S | null, input: I) => StepResult<S>;
   readonly hostView: (program: P, state: S) => HostView;
+  /** The logical time `state` was committed at, before which the kernel takes no input. */
+  readonly logicalTimeMs: (state: S) => number;
   /** The canonical state observation (`Kernel.Run.observationJson`). */
   readonly observation: (program: P, state: S) => JsonValue;
   readonly encodeState: (state: S) => JsonValue;

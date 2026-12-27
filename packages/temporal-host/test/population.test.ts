@@ -117,10 +117,10 @@ test("a full queue refuses a command before acceptance, and an emit is not count
     state = next;
   }
   assert.equal(enqueueCommand(state, "over", "broadcast", {}, "d")[1], null);
-  const offered = enqueueEmit(frame, state, { workflowId: "W", commandId: "i1", count: 1, digest: "" }, []);
+  const offered = enqueueEmit(frame, state, { workflowId: "W", revision: 1, commandId: "i1", count: 1, digest: "" }, []);
   assert.ok("state" in offered);
   assert.equal(offered.state.queue.length, populationCapacity.queue + 1);
-  assert.deepEqual(enqueueEmit(frame, offered.state, { workflowId: "W", commandId: "i1", count: 1, digest: "" }, []), offered,
+  assert.deepEqual(enqueueEmit(frame, offered.state, { workflowId: "W", revision: 1, commandId: "i1", count: 1, digest: "" }, []), offered,
     "a repeated emit is one hand-off");
 });
 

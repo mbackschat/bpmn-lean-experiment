@@ -66,15 +66,16 @@ test("task detail carries the requested instance variables that exist, in the re
   assert.equal(other.status, EngineWorkDetailStatus.NotFound);
 });
 
-test("completion commits through the kernel; the ended process is closed to further work", async () => {
+test("a completion sent again is told the one commit, though it ended the process; another finds it closed", async () => {
   const host = await started();
   const completion = { commandId: "complete-1", taskId, values: [] };
-  assert.deepEqual(await completeWork({ host, locator, hostingProcessInstanceId: "work-instance", completion }),
-    { kind: "semantic", commandId: "complete-1", outcome: "committed", code: null });
+  const committed = { kind: "semantic", commandId: "complete-1", outcome: "committed", code: null };
+  assert.deepEqual(await completeWork({ host, locator, hostingProcessInstanceId: "work-instance", completion }), committed);
   assert.deepEqual(await observeOpenWork({ host, locator, hostingProcessInstanceId: "work-instance" }),
     { status: EngineOpenWorkStatus.Closed });
-  assert.deepEqual(await completeWork({ host, locator, hostingProcessInstanceId: "work-instance", completion }),
-    { kind: "processClosed", commandId: "complete-1", receipt: { processInstanceId: "work-instance", status: "completed" } });
+  assert.deepEqual(await completeWork({ host, locator, hostingProcessInstanceId: "work-instance", completion }), committed);
+  assert.deepEqual(await completeWork({ host, locator, hostingProcessInstanceId: "work-instance", completion: { ...completion, commandId: "complete-2" } }),
+    { kind: "processClosed", commandId: "complete-2", receipt: { processInstanceId: "work-instance", status: "completed" } });
 });
 
 test("a stale completion is the kernel's rejection with its code", async () => {
@@ -105,6 +106,8 @@ test("completion through a locator the host holds no chain for is processUnknown
   assert.deepEqual(await completeWork({
     host, locator: engineProcessLocatorForCanonicalProcess(testPopulation, "nobody"), hostingProcessInstanceId: "nobody", completion }),
     { kind: "processUnknown", commandId: "complete-1", processInstanceId: "nobody" });
+  assert.deepEqual(await completeWork({ host, locator, hostingProcessInstanceId: "nobody", completion: { ...completion, taskId } }),
+    { kind: "processUnknown", commandId: "complete-1", processInstanceId: "nobody" }, "a locator minted for another instance");
 });
 
 test("a completion the chain has no room for at that moment is not taken, and a lost answer is thrown", async () => {

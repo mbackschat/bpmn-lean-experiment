@@ -38,7 +38,7 @@ function port(answers: Partial<PopulationPort<never, never, Wire>>): PopulationP
 }
 const silent = port({});
 
-const reference = (commandId: string, workflowId = "W"): EmitReference => ({ workflowId, commandId, count: 1, digest: "" });
+const reference = (commandId: string, workflowId = "W"): EmitReference => ({ workflowId, revision: 1, commandId, count: 1, digest: "" });
 const hex = (index: number, length: number) => index.toString(16).padStart(length, "0");
 /** A process chain's Workflow ID as the population addresses it: a fixed-length digest of 84 characters. */
 const chainId = (index: number) => `bpmn-process-sha256:${hex(index, 64)}`;
@@ -52,11 +52,11 @@ function accepted(offer: import("../src/population.ts").EmitOffer<Wire>): Ingres
 
 /** The settled entries of `head` whose ledger entry grows the resting ingress by exactly the answer reserve, the most its fan-out may. */
 function largestEntries(head: EmitReference): JsonValue {
-  const shell = canonicalBytes({ kind: "emit", workflowId: head.workflowId, commandId: head.commandId, entries: "" }) -
-    canonicalBytes(head.workflowId) - canonicalBytes(head.commandId);
+  const shell = canonicalBytes({ kind: "emit", workflowId: head.workflowId, revision: head.revision, entries: "" }) -
+    canonicalBytes(head.workflowId) - canonicalBytes(head.revision);
   const entries = "e".repeat(reserve - shell);
-  assert.equal(canonicalBytes({ kind: "emit", workflowId: head.workflowId, commandId: head.commandId, entries }) -
-    canonicalBytes(head.workflowId) - canonicalBytes(head.commandId), reserve);
+  assert.equal(canonicalBytes({ kind: "emit", workflowId: head.workflowId, revision: head.revision, entries }) -
+    canonicalBytes(head.workflowId) - canonicalBytes(head.revision), reserve);
   return entries;
 }
 

@@ -107,7 +107,7 @@ test("a state that needs more receivers than the Run has Updates for is told, wh
   const fence = fenceOf(state);
   await accept(fence, updateBudget.perRun - updateBudget.margin - 3 * fence.needed(state));
   const longer: readonly State[] = [
-    { ...state, queue: [...state.queue, { kind: "emit", ticket: null, reference: { workflowId: "w".repeat(300), commandId: "c".repeat(300), count: 1, digest: "" } }] },
+    { ...state, queue: [...state.queue, { kind: "emit", ticket: null, reference: { workflowId: "w".repeat(300), revision: 1, commandId: "c".repeat(300), count: 1, digest: "" } }] },
     { ...state, currentIds: Array.from({ length: 200 }, (_, index) => index) },
   ];
   for (const candidate of longer) assert.equal(fence.lacks(candidate, 0, noLoad, "other"), fanOutCapacityCode);

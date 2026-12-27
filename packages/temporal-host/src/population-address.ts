@@ -9,9 +9,10 @@
 import { createHash } from "node:crypto";
 
 import { canonicalJson } from "./canonical-json.js";
+import { inputIdPrefix } from "./input-ledger.js";
 import type { ChainRegistration, EmitReference, PopulationCommandRequest } from "./population-contract.js";
 import type { AddressKey, KeyedLookup, KeyedRegistration, RegistryLookup, WaitAddress } from "./population-registry.js";
-import type { JsonValue } from "./port.js";
+import type { JsonValue, Route } from "./port.js";
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
@@ -41,6 +42,15 @@ export function timerFiringWorkflowId(population: string, deploymentId: number, 
   return `bpmn-timer-firing-sha256:${sha256(canonicalJson(["timerStartFiring", population, deploymentId, startEvent, dueMs]))}`;
 }
 
+/**
+ * The Update ID of a caller's input to an instance, `stimulus` sent by `route`: the digest of its content, its command
+ * identifier included. A sender that uses it says that equal content is one input, however often it is sent, and gets the
+ * first answer again (`input-ledger.ts`); an input meant to happen twice needs a command identifier of its own.
+ */
+export function inputUpdateId(route: `${Route}`, stimulus: JsonValue): string {
+  return `${inputIdPrefix}${sha256(canonicalJson([route, stimulus]))}`;
+}
+
 /** The digest of a population command's content, which a repeat must equal (population contract §7). */
 export function populationCommandDigest(kind: string, command: JsonValue): string {
   return sha256(canonicalJson([kind, command]));
@@ -68,7 +78,7 @@ export function deliveryUpdateId(deliveryId: string): string {
  * otherwise answer its own stale deferral instead of rejecting the offer to the next Run.
  */
 export function emitUpdateId(reference: EmitReference, handedBack: string | null): string {
-  return `emit:${sha256(canonicalJson([reference.workflowId, reference.commandId, handedBack]))}`;
+  return `emit:${sha256(canonicalJson([reference.workflowId, reference.revision, handedBack]))}`;
 }
 
 /**

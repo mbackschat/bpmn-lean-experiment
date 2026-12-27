@@ -13,39 +13,40 @@ const offers = await import(new URL("../dist/emit-offers.js", import.meta.url).h
 const { chainCapacity, chainRolloverDue } = await import(new URL("../dist/capacity.js", import.meta.url).href) as
   typeof import("../src/capacity.ts");
 
-const emit = (commandId: string, accepted = false): UnsettledEmit =>
-  ({ commandId, held: { instanceId: "I", intents: [] }, accepted });
-const ids = (emits: readonly UnsettledEmit[]) => emits.map((held) => held.commandId);
+/** The emit of the commit that reached `revision`; every input here carries one command identifier, which names none. */
+const emit = (revision: number, accepted = false): UnsettledEmit =>
+  ({ revision, commandId: "same", held: { instanceId: "I", intents: [] }, accepted });
+const revisions = (emits: readonly UnsettledEmit[]) => emits.map((held) => held.revision);
 
 test("a deferral answers the emit barrier, and every later emit is still offered, in commit order", () => {
-  const emits = [emit("a"), emit("b"), emit("c")];
+  const emits = [emit(1), emit(2), emit(3)];
   assert.equal(offers.allAnswered(emits, offers.noOffers), false);
-  const first = offers.offered(emits, offers.noOffers, "a", { kind: "deferred", run: "X" });
-  assert.deepEqual(ids(offers.dueOffers(first.emits, first.offers)), ["b", "c"], "the deferral holds back no later emit");
-  const second = offers.offered(first.emits, first.offers, "b", { kind: "accepted" });
-  const third = offers.offered(second.emits, second.offers, "c", { kind: "deferred", run: "X" });
+  const first = offers.offered(emits, offers.noOffers, 1, { kind: "deferred", run: "X" });
+  assert.deepEqual(revisions(offers.dueOffers(first.emits, first.offers)), [2, 3], "the deferral holds back no later emit");
+  const second = offers.offered(first.emits, first.offers, 2, { kind: "accepted" });
+  const third = offers.offered(second.emits, second.offers, 3, { kind: "deferred", run: "X" });
   assert.ok(offers.allAnswered(third.emits, third.offers), "every emit answered, one accepted and two deferred");
   assert.deepEqual(third.emits.map((held) => held.accepted), [false, true, false], "only acceptance is carried");
 });
 
 test("a hand-back names the emits it returns, and only those are offered again, to the next Run", () => {
-  const emits = [emit("a"), emit("b")];
-  let state = offers.offered(emits, offers.noOffers, "a", { kind: "deferred", run: "X" });
-  state = offers.offered(state.emits, state.offers, "b", { kind: "deferred", run: "X" });
-  // Run X accepted *a* before it rolled over, so it hands back *b* only.
-  const handed = offers.handedBack(state.offers, { run: "X", commandIds: ["b"] });
+  const emits = [emit(1), emit(2)];
+  let state = offers.offered(emits, offers.noOffers, 1, { kind: "deferred", run: "X" });
+  state = offers.offered(state.emits, state.offers, 2, { kind: "deferred", run: "X" });
+  // Run X accepted the first before it rolled over, so it hands back the second only.
+  const handed = offers.handedBack(state.offers, { run: "X", revisions: [2] });
   assert.deepEqual(handed.handedBack, "X");
-  assert.deepEqual(ids(offers.dueOffers(state.emits, handed)), ["b"]);
-  const stale = offers.offered(state.emits, handed, "b", { kind: "deferred", run: "X" });
-  assert.deepEqual(ids(offers.dueOffers(stale.emits, stale.offers)), ["b"], "a deferral by the Run that handed it back is void");
-  const next = offers.offered(stale.emits, stale.offers, "b", { kind: "deferred", run: "Y" });
+  assert.deepEqual(revisions(offers.dueOffers(state.emits, handed)), [2]);
+  const stale = offers.offered(state.emits, handed, 2, { kind: "deferred", run: "X" });
+  assert.deepEqual(revisions(offers.dueOffers(stale.emits, stale.offers)), [2], "a deferral by the Run that handed it back is void");
+  const next = offers.offered(stale.emits, stale.offers, 2, { kind: "deferred", run: "Y" });
   assert.ok(offers.allAnswered(next.emits, next.offers), "the next Run's deferral answers it");
 });
 
 test("a verdict for an emit that settled or was accepted meanwhile changes nothing", () => {
-  const emits = [emit("a", true)];
-  assert.deepEqual(offers.offered(emits, offers.noOffers, "a", { kind: "deferred", run: "X" }), { emits, offers: offers.noOffers });
-  assert.deepEqual(offers.offered([], offers.noOffers, "a", { kind: "accepted" }), { emits: [], offers: offers.noOffers });
+  const emits = [emit(1, true)];
+  assert.deepEqual(offers.offered(emits, offers.noOffers, 1, { kind: "deferred", run: "X" }), { emits, offers: offers.noOffers });
+  assert.deepEqual(offers.offered([], offers.noOffers, 1, { kind: "accepted" }), { emits: [], offers: offers.noOffers });
 });
 
 test("a chain Run continues as new by its Update count alone, so settlements and wakes never take it to Temporal's limit", () => {

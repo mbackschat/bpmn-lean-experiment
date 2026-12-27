@@ -75,7 +75,7 @@ export interface CommandResult {
   readonly revision: number | null;
 }
 
-/** A host-generated input the kernel would neither commit nor reject as stale: the schedule cannot go on. */
+/** A host-generated input the kernel did not commit although its wait is open: the schedule cannot go on. */
 export interface Halt {
   readonly commandId: string;
   readonly outcome: string;

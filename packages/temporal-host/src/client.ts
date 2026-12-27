@@ -3,8 +3,9 @@
  * addresses the Workflow ID, never a Run ID, so it reaches whichever Run of the chain is current.
  *
  * A refused Update comes back as the kernel's `rejected` outcome with the validator's code, unless the chain only had no
- * room for it at that moment, which is thrown (`NotTakenError`); an Update sent to a chain that has ended is `rejected` too, since no instance is running to take it, and one sent to an address that
- * holds no chain Temporal can describe is `rejected` as unknown.
+ * room for it at that moment, which is thrown (`NotTakenError`); an Update sent to a chain that has ended is `rejected`
+ * too, since no instance is running to take it, and one sent to an address that holds no chain Temporal can describe is
+ * `rejected` as unknown.
  */
 import {
   ApplicationFailure,
@@ -30,6 +31,7 @@ import {
   hostViewQuery,
   observationQuery,
   publicationQuery,
+  recordedAnswerQuery,
   rejectionType,
   settleUpdate,
   startNotCommitted,
@@ -63,14 +65,21 @@ export { NotTakenError } from "./not-taken.js";
 export { ScheduleClient } from "./schedule-client.js";
 export { PopulationClient } from "./population-client.js";
 export type { PopulationRefusal, PopulationResult } from "./population-contract.js";
-export { processInstanceWorkflowId, timerFiringWorkflowId } from "./population-address.js";
+export { inputUpdateId, processInstanceWorkflowId, timerFiringWorkflowId } from "./population-address.js";
 
 type ProcessWorkflow = (args: RunProcessArgs) => Promise<ProcessResult>;
 
 /**
  * Submits `stimulus` as `update` to the chain `workflowId`. `updateId`, when given, makes a repeated submission the
- * same Update, answered with its first result within a Run. The chain's fence refuses in its validator, which leaves no
- * trace, so a submission it did not take is judged anew when repeated.
+ * same Update: Temporal answers it with its first result within a Run, also the last one once the chain closed, and the
+ * chain's own ledger does for an earlier Run's, which a closed chain is asked for here.
+ *
+ * The chain's fence refuses in its validator, which leaves no trace, so a submission it did not take is judged anew when
+ * repeated. It refuses a repeat too, and the first submission may be one no caller knows of: SDK 1.27.0 sends a request
+ * whose answer was lost again by itself (`grpc-retry.js`). So a chain that refused a named input for the moment is asked
+ * whether it remembers it, and one that does still owes its answer. The recorded answer is not returned
+ * here, since a Query answers before the waits of that commit are registered, and the caller may send its next population
+ * command on it. An ordinary error, as for a lost answer, has the caller repeat the input, which waits for them.
  */
 export async function submitUpdate(
   client: Client,
@@ -85,14 +94,27 @@ export async function submitUpdate(
   } catch (error) {
     if (error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
         error.cause.type === rejectionType) {
-      if (endsByItself(Refuser.Chain, error.cause.message)) throw new NotTakenError(error.cause.message);
+      if (endsByItself(Refuser.Chain, error.cause.message)) {
+        if (updateId !== undefined && await recordedAnswerOf(client, workflowId, updateId) !== null) {
+          throw new Error(`the input committed and its answer is still owed: ${workflowId} has no room to give it (${error.cause.message})`);
+        }
+        throw new NotTakenError(error.cause.message);
+      }
       return { outcome: "rejected", code: error.cause.message, revision: null };
     }
     if (error instanceof WorkflowNotFoundError) {
-      return { outcome: "rejected", code: await notFoundVerdict(client, workflowId), revision: null };
+      const code = await notFoundVerdict(client, workflowId);
+      const recorded = code === workflowClosed && updateId !== undefined ? await recordedAnswerOf(client, workflowId, updateId) : null;
+      return recorded ?? { outcome: "rejected", code, revision: null };
     }
     throw error;
   }
+}
+
+/** The first answer of the committed input `updateId`, `null` when its chain does not remember it. */
+async function recordedAnswerOf(client: Client, workflowId: string, updateId: string): Promise<CommandResult | null> {
+  const handle = client.workflow.getHandle<ProcessWorkflow>(workflowId);
+  return await readPages((from) => handle.query(recordedAnswerQuery, updateId, from)) as CommandResult | null;
 }
 
 /**
@@ -180,22 +202,22 @@ export class ProcessClient implements ProcessHost {
     return assertNever(result);
   }
 
-  command(workflowId: string, stimulus: JsonValue): Promise<CommandResult> {
-    return this.submit(workflowId, commandUpdate, stimulus);
+  command(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult> {
+    return this.submit(workflowId, commandUpdate, stimulus, updateId);
   }
 
-  deliver(workflowId: string, stimulus: JsonValue): Promise<CommandResult> {
-    return this.submit(workflowId, deliverUpdate, stimulus);
-  }
-
-  /** Accepted only by a chain started with `Scheduling.External`. */
-  timerFire(workflowId: string, stimulus: JsonValue): Promise<CommandResult> {
-    return this.submit(workflowId, timerFireUpdate, stimulus);
+  deliver(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult> {
+    return this.submit(workflowId, deliverUpdate, stimulus, updateId);
   }
 
   /** Accepted only by a chain started with `Scheduling.External`. */
-  effectResult(workflowId: string, stimulus: JsonValue): Promise<CommandResult> {
-    return this.submit(workflowId, effectResultUpdate, stimulus);
+  timerFire(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult> {
+    return this.submit(workflowId, timerFireUpdate, stimulus, updateId);
+  }
+
+  /** Accepted only by a chain started with `Scheduling.External`. */
+  effectResult(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult> {
+    return this.submit(workflowId, effectResultUpdate, stimulus, updateId);
   }
 
   async observation(workflowId: string): Promise<JsonValue> {
@@ -241,7 +263,7 @@ export class ProcessClient implements ProcessHost {
     return this.client.workflow.getHandle<ProcessWorkflow>(workflowId);
   }
 
-  private submit(workflowId: string, update: typeof commandUpdate, stimulus: JsonValue): Promise<CommandResult> {
-    return submitUpdate(this.client, workflowId, update, stimulus);
+  private submit(workflowId: string, update: typeof commandUpdate, stimulus: JsonValue, updateId: string | undefined): Promise<CommandResult> {
+    return submitUpdate(this.client, workflowId, update, stimulus, updateId);
   }
 }

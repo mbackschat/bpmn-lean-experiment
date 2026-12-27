@@ -195,11 +195,11 @@ async function keysRoom(population: string, writes: KeyWrites | null): Promise<s
 async function perform(population: PopulationIngressArgs, action: Action, run: ScanRun): Promise<Answer | null> {
   switch (action.kind) {
     case "readIntents": {
-      const held = await activities.readPopulationIntents({ workflowId: action.workflowId, commandId: action.commandId });
+      const held = await activities.readPopulationIntents({ workflowId: action.workflowId, revision: action.revision });
       return held === null ? { kind: "intents", instanceId: null, intents: [] } : { kind: "intents", ...held };
     }
     case "settleEmit":
-      await activities.settlePopulationEmit({ workflowId: action.workflowId, commandId: action.commandId });
+      await activities.settlePopulationEmit({ workflowId: action.workflowId, revision: action.revision });
       return { kind: "settled" };
     case "scanSignal":
     case "scanSnapshot":
@@ -268,11 +268,11 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
    * chain's state, and no chain handler waits on this Run's room, so the wakes wait on no chain's main loop.
    */
   const handBack = async (): Promise<void> => {
-    const chains = new Map<string, string[]>();
-    for (const reference of waiting) chains.set(reference.workflowId, [...chains.get(reference.workflowId) ?? [], reference.commandId]);
+    const chains = new Map<string, number[]>();
+    for (const reference of waiting) chains.set(reference.workflowId, [...chains.get(reference.workflowId) ?? [], reference.revision]);
     waiting = [];
-    await Promise.all([...chains].map(([workflowId, commandIds]) =>
-      activities.wakePopulationEmit({ workflowId, wake: { run: workflowInfo().runId, commandIds } })));
+    await Promise.all([...chains].map(([workflowId, revisions]) =>
+      activities.wakePopulationEmit({ workflowId, wake: { run: workflowInfo().runId, revisions } })));
   };
 
   /** The judge of everything this Run takes (`population-fence.ts`). */

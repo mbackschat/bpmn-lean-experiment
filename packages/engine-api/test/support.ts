@@ -84,8 +84,8 @@ export function heldStart(host: TestHost): Readonly<{
       phase = await decided;
       return phase === "commits" ? result : { outcome: "rejected", code: "held-start-refused", revision: null };
     },
-    command: (workflowId, stimulus) => host.processes.command(workflowId, stimulus),
-    deliver: (workflowId, stimulus) => host.processes.deliver(workflowId, stimulus),
+    command: (...given) => host.processes.command(...given),
+    deliver: (...given) => host.processes.deliver(...given),
     observation: (workflowId) => host.processes.observation(workflowId),
     hostView: async (workflowId) => {
       const snapshot = await host.processes.hostView(workflowId);

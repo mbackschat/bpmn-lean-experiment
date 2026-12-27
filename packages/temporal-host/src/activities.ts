@@ -7,8 +7,10 @@
  */
 import { ApplicationFailure } from "@temporalio/activity";
 
-import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
+import { canonicalJson } from "./canonical-json.js";
+import { CapacityBound, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
 import type { EffectRequest } from "./host-machine.js";
+import { readEffectResult } from "./kernel-port.js";
 import type { EffectResult } from "./port.js";
 import type { HostActivities } from "./protocol.js";
 import { createPopulationActivities } from "./population-activities.js";
@@ -19,6 +21,7 @@ export interface EffectContext {
   readonly idempotencyKey: string;
 }
 
+/** Answers one run of an effect; its answer names each output once. */
 export type EffectHandler = (request: EffectRequest, context: EffectContext) => Promise<EffectResult>;
 
 export interface HostActivityOptions {
@@ -26,23 +29,41 @@ export interface HostActivityOptions {
   readonly scriptTimeoutMs: number;
 }
 
+const malformedEffectResult = "malformed-effect-result";
+
+/** `answer` as Temporal's JSON carries it to the Workflow; `null` when JSON has no form for it. */
+function jsonText(answer: unknown): string | null {
+  try {
+    return (canonicalJson(answer) as string | undefined) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * `result` once measured before the Activity returns it: one beyond the effect-result bound fails the Activity for good,
- * and the chain halts with the bound's code, rather than Temporal refusing an oversized payload after the fact.
+ * A handler's `answer` as the Workflow gets it, its outputs in name order. One beyond the effect-result bound fails the
+ * Activity for good, and the chain halts with the bound's code, rather than Temporal refusing an oversized payload after
+ * the fact; so does one the kernel cannot read, whose halt states the reason: the handler acted already, so a retry would
+ * only act again.
  */
-function bounded(result: EffectResult): EffectResult {
-  if (canonicalBytes(result) <= chainCapacity.effectResultBytes) return result;
-  const code = capacityCode(CapacityBound.EffectResult);
-  throw ApplicationFailure.nonRetryable(code, code);
+function accepted(answer: EffectResult): EffectResult {
+  const text = jsonText(answer);
+  if (text !== null && utf8Bytes(text) > chainCapacity.effectResultBytes) {
+    const code = capacityCode(CapacityBound.EffectResult);
+    throw ApplicationFailure.nonRetryable(code, code);
+  }
+  const read = text === null ? { refusal: "it is no JSON value" } : readEffectResult(JSON.parse(text));
+  if ("refusal" in read) throw ApplicationFailure.nonRetryable(`${malformedEffectResult}: ${read.refusal}`, malformedEffectResult);
+  return read.result;
 }
 
 export function createHostActivities(options: HostActivityOptions): HostActivities {
   return {
     ...createPopulationActivities(),
-    executeEffect: async (request) => bounded(await options.effects(request, { idempotencyKey: request.key })),
+    executeEffect: async (request) => accepted(await options.effects(request, { idempotencyKey: request.key })),
     evaluateScript: async (request) => {
       try {
-        return bounded(evaluateScript(request, { timeoutMs: options.scriptTimeoutMs }));
+        return accepted(evaluateScript(request, { timeoutMs: options.scriptTimeoutMs }));
       } catch (error) {
         // A retry cannot help a language the host does not run; the Workflow halts on it.
         if (error instanceof UnsupportedScriptFormat) throw ApplicationFailure.nonRetryable(error.message, error.name);

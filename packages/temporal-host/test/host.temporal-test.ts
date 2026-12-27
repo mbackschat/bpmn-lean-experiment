@@ -25,16 +25,19 @@ import {
   ResultKind,
   ScheduleClient,
   Scheduling,
+  inputUpdateId,
   processInstanceWorkflowId,
   type HostConfig,
   type HostSnapshot,
   type JsonValue,
 } from "@bpmn-lean/temporal-host/client";
 import { ScheduleCreation, timerFiringWorkflowType, type CommandAnswer } from "@bpmn-lean/temporal-host/host";
-import { createCachedLocalEnvironment, runScenario } from "@bpmn-lean/temporal-host/testing";
+import { chainHistories, createCachedLocalEnvironment, replayClosedRuns, runScenario } from "@bpmn-lean/temporal-host/testing";
 import { EffectResultKind, createHostWorker, replayHistory, type EffectRequest } from "@bpmn-lean/temporal-host/worker";
 
+import { boundarySequence } from "./fixtures/boundary-sequence.ts";
 import { completeTask, instanceId, scenarioProgram } from "./fixtures/capacity-journey.ts";
+import { retryBeside } from "./fixtures/service-tasks.ts";
 import { firstDisagreement } from "./large-values.ts";
 
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
@@ -114,6 +117,8 @@ let worker: Worker;
 let running: Promise<void>;
 let client: ProcessClient;
 const effectRequests: EffectRequest[] = [];
+/** The runs of the one effect that fails at first (`retryBeside`). */
+const slowRuns = (): readonly EffectRequest[] => effectRequests.filter((request) => request.occurrence.elementId === "Slow");
 const finished: string[] = [];
 const workflowId = (label: string): string => `temporal-host-${label}-${randomUUID()}`;
 
@@ -124,7 +129,8 @@ async function startWorker(): Promise<void> {
     scriptTimeoutMs: 1_000,
     effects: async (request) => {
       effectRequests.push(request);
-      return { kind: EffectResultKind.Success, outputs: [] };
+      const firstRunOfSlow = request.occurrence.elementId === "Slow" && slowRuns().length === 1;
+      return firstRunOfSlow ? { kind: EffectResultKind.TechnicalFailure } : { kind: EffectResultKind.Success, outputs: [] };
     },
   });
   running = worker.run();
@@ -224,6 +230,27 @@ test("chain handoff: a Run past its history budget continues as new with its sta
   finished.push(id);
 });
 
+test("chain handoff beside a waiting retry: Runs continue as new and start other effects before the retry is due", async () => {
+  const id = workflowId("waiting-retry");
+  const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: 5 };
+  const program = await retryBeside("PT8S");
+  await client.start({ workflowId: id, program, config, start: { kind: "start", commandId: "start", instanceId, variables: [] } });
+  const failed = await until("the failed run", () => client.hostView(id),
+    (snapshot) => snapshot.view?.openWaits.some(({ effect }) => effect?.dueMs != null) ?? false);
+  const dueMs = failed.view?.openWaits.find(({ effect }) => effect?.dueMs != null)?.effect?.dueMs ?? 0;
+  assert.equal((await client.command(id, completeTask("complete-u", "U", 1))).outcome, "committed");
+  await until("the effect beside the retry", () => client.hostView(id), hasUserTask("V"));
+  assert.equal(slowRuns().length, 1, "V waits while the retry is not due");
+  await until("the retry", () => client.hostView(id), (snapshot) => snapshot.view?.openWaits.every(({ id: { elementId } }) => elementId === "V") ?? false);
+  assert.ok(Date.now() >= dueMs, "the retry kept its due time");
+  assert.equal((await client.command(id, completeTask("complete-v", "V", 1))).outcome, "committed");
+  assert.equal((await client.result(id)).kind, ResultKind.Ended);
+  assert.equal(slowRuns().length, 2, "no run is lost and none made twice");
+  const histories = await chainHistories(environment.client, id);
+  assert.ok(histories.length > 2, "the retry's wait crossed Runs");
+  await replayClosedRuns(id, histories);
+});
+
 // The ingress repeats a delivery whose answer it never received with the same request, so running the Activity twice and
 // dropping the first answer is that case. The model catches *signal-one*, throws *signal-two* and waits at *Acknowledge*.
 for (const [run, historyEventBudget] of [["the Run that closed", null], ["an earlier Run than the one that closed", 5]] as const) {
@@ -251,6 +278,50 @@ for (const [run, historyEventBudget] of [["the Run that closed", null], ["an ear
     finished.push(id);
   });
 }
+
+/** How often the current Run of `id` accepted the Update `updateId`. */
+const acceptedByLastRun = async (id: string, updateId: string): Promise<number> => (await environment.client.workflow.getHandle(id).fetchHistory()).events
+  ?.filter((event) => event.workflowExecutionUpdateAcceptedEventAttributes?.protocolInstanceId === updateId).length ?? 0;
+
+for (const [runs, historyEventBudget] of [["one Run", null], ["a chain of Runs", 5]] as const) {
+  test(`an input sent again under its content's name is told the first answer by ${runs}, before and after the instance ended`, async () => {
+    const id = workflowId("answer-once");
+    const program = await boundarySequence("message", true, ["T1", []], ["T2", []]);
+    const started = await client.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget },
+      start: { kind: "start", commandId: "start", instanceId, variables: [] } });
+    assert.equal(started.outcome, "committed");
+    const send = (stimulus: JsonValue) => client.command(id, stimulus, inputUpdateId("command", stimulus));
+    const [first, second] = [completeTask("complete-1", "T1", 1), completeTask("complete-2", "T2", 1)];
+    const [one, other] = await Promise.all([send(first), send(first)]);
+    assert.equal(one.outcome, "committed");
+    assert.deepEqual(other, one, "two callers at once");
+    const taken = () => acceptedByLastRun(id, inputUpdateId("command", first));
+    if (historyEventBudget !== null) await until("the next Run", taken, (times) => times === 0);
+    assert.deepEqual(await send(first), one, "while the instance runs");
+    if (historyEventBudget === null) assert.equal(await taken(), 1, "the server joined every repeat to the first Update");
+    const last = await send(second);
+    assert.equal(last.outcome, "committed");
+    assert.equal((await client.result(id)).kind, ResultKind.Ended);
+    assert.deepEqual([await send(first), await send(second)], [one, last], "after the end");
+    const closed = { outcome: "rejected", code: "workflow-closed", revision: null };
+    assert.deepEqual([await client.command(id, first), await send(completeTask("complete-1", "T2", 1))], [closed, closed],
+      "an input without a name, and other content under the command identifier");
+    await replayClosedRuns(id, await chainHistories(environment.client, id));
+  });
+}
+
+test("Temporal forgets the Update ID of an input the validator refused, so the same input may commit later in the Run", async () => {
+  const id = workflowId("refused-then-committed");
+  const program = await boundarySequence("message", true, ["T1", []], ["T2", []]);
+  await client.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null },
+    start: { kind: "start", commandId: "start", instanceId, variables: [] } });
+  const send = (stimulus: JsonValue) => client.command(id, stimulus, inputUpdateId("command", stimulus));
+  const early = completeTask("complete-2", "T2", 1);
+  assert.equal((await send(early)).outcome, "rejected");
+  assert.equal((await send(completeTask("complete-1", "T1", 1))).outcome, "committed");
+  assert.equal((await send(early)).outcome, "committed");
+  finished.push(id);
+});
 
 test("chain handoff mid-population: Multi-Instance bodies continue as new with the kernel's canonical result", async () => {
   // PC-MI-04 and PC-MI-05: the body's slots, instance scopes and counters cross every handoff, and each Run replays.

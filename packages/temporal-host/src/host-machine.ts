@@ -2,8 +2,8 @@
  * The host's pure decisions, computed from the kernel's host view alone.
  *
  * Planning reads each wait's details, never its kind: a wait with a deadline gets one durable timer, a wait with an
- * effect gets one Activity (a Script Task's effect evaluates its Script instead), and every other wait is closed by a
- * client's update. Work is keyed by public occurrence identity, so a live timer or Activity whose wait left the view
+ * effect gets one Activity (a Script Task's effect evaluates its Script instead) once it is due, until when it is a
+ * timer like any other, and every other wait is closed by a client's update. Work is keyed by public occurrence identity, so a live timer or Activity whose wait left the view
  * is withdrawn, and a retried effect, which reopens with the same activation and one more recorded failure, is new
  * work. Nothing here touches Temporal, so replay recomputes the same plan from the same committed state.
  */
@@ -18,6 +18,7 @@ import {
   type ScriptSource,
   type WaitView,
 } from "./port.js";
+import type { Halt } from "./host-contract.js";
 
 /** One effect Activity's request; `key` is the idempotency key a handler with external writes must honour. */
 export interface EffectRequest {
@@ -43,20 +44,23 @@ export interface TimerArm {
   readonly deadlineMs: number;
 }
 
-/**
- * `notBeforeMs` names, by key, the started Activities whose run a retry cycle moved (`EffectView.dueMs`): the host starts
- * each no earlier than that time, so the Activity's request stays the run's identity alone.
- */
+/** The run of an effect a retry cycle moved (`EffectView.dueMs`), by its effect key: its Activity starts once it is due. */
+export interface DueRun {
+  readonly key: string;
+  readonly dueMs: number;
+}
+
+/** `cancelTimers` names the live timers of both kinds that no wait needs any more: a deadline's and a moved run's. */
 export interface HostPlan {
   readonly armTimers: readonly TimerArm[];
+  readonly awaitDue: readonly DueRun[];
   readonly cancelTimers: readonly string[];
   readonly startEffects: readonly EffectRequest[];
   readonly evaluateScripts: readonly ScriptRequest[];
   readonly cancelEffects: readonly string[];
-  readonly notBeforeMs: Readonly<Record<string, number>>;
 }
 
-/** The timers and Activities the host owns now, by key; an Activity whose result is queued is still live. */
+/** The timers, a moved run's among them, and the Activities the host owns now, by key; one whose arrival is queued is still live. */
 export interface LiveWork {
   readonly timers: ReadonlySet<string>;
   readonly effects: ReadonlySet<string>;
@@ -78,24 +82,30 @@ export function effectKey(id: OccurrenceId, failures: number, retries: number | 
 }
 
 /**
- * The work `view` needs beyond `live`, and the live work it no longer has. `startEffects = false` while the host
- * drains towards Continue-As-New: no Activity starts, so the Run quiesces, and the next Run starts the work afresh.
+ * The work `view` needs at `nowMs` beyond `live`, and the live work it no longer has. An effect whose run is due later is
+ * no Activity yet but a timer, so it neither holds a draining Run nor crosses into the next, which plans it again from the
+ * committed due time. `startEffects = false` while the host drains towards Continue-As-New: no Activity starts, nor a
+ * timer that would only start one, so the Run quiesces, and the next Run starts the work afresh.
  */
 export function planHost(
   view: HostView,
   live: LiveWork,
   scriptOf: (wait: WaitView) => ScriptSource | null,
   startEffects: boolean,
+  nowMs: number,
 ): HostPlan {
   const timers = view.openWaits.flatMap((wait): TimerArm[] =>
     wait.deadlineMs === undefined ? [] : [{ key: timerKey(wait.id, wait.deadlineMs), timer: wait.id, deadlineMs: wait.deadlineMs }]);
   const effects: EffectRequest[] = [];
   const scripts: ScriptRequest[] = [];
-  const due: Record<string, number> = {};
+  const moved: DueRun[] = [];
   for (const wait of view.openWaits) {
     if (wait.effect === undefined) continue;
     const key = effectKey(wait.id, wait.effect.failures, wait.effect.retries);
-    if (wait.effect.dueMs !== null) due[key] = wait.effect.dueMs;
+    if (wait.effect.dueMs !== null && wait.effect.dueMs > nowMs) {
+      moved.push({ key, dueMs: wait.effect.dueMs });
+      continue;
+    }
     const script = scriptOf(wait);
     if (script === null) {
       effects.push({
@@ -110,19 +120,27 @@ export function planHost(
       scripts.push({ key, occurrence: wait.id, script, context: wait.effect.arguments });
     }
   }
-  const timerKeys = new Set(timers.map((timer) => timer.key));
+  const timerKeys = new Set([...timers, ...moved].map((timer) => timer.key));
   const effectKeys = new Set([...effects, ...scripts].map((effect) => effect.key));
   const fresh = <T extends { readonly key: string }>(work: readonly T[]): T[] =>
     startEffects ? work.filter((entry) => !live.effects.has(entry.key)) : [];
-  const started = [...fresh(effects), ...fresh(scripts)].map((entry) => entry.key).filter((key) => key in due);
   return {
     armTimers: timers.filter((timer) => !live.timers.has(timer.key)),
+    awaitDue: startEffects ? moved.filter((run) => !live.timers.has(run.key)) : [],
     cancelTimers: [...live.timers].filter((key) => !timerKeys.has(key)),
     startEffects: fresh(effects),
     evaluateScripts: fresh(scripts),
     cancelEffects: [...live.effects].filter((key) => !effectKeys.has(key)),
-    notBeforeMs: Object.fromEntries(started.map((key) => [key, due[key]!])),
   };
+}
+
+/**
+ * The logical time of an input the host applies to `state` when its clock reads `nowMs`: never before the state's own. A
+ * Run's clock is the server host's that serves it, so it may lag the one its predecessor committed by, and the kernel
+ * refuses an input before its clock.
+ */
+export function hostInstant<P, S, I>(port: KernelPort<P, S, I>, state: S | null, nowMs: number): number {
+  return state === null ? nowMs : Math.max(nowMs, port.logicalTimeMs(state));
 }
 
 /** Logical time is Workflow time in epoch milliseconds; a deadline already passed fires at once. */
@@ -146,12 +164,20 @@ export function clockStimulus(stimulus: JsonValue, atMs: number): JsonValue | nu
 export enum ArrivalKind {
   Timer = "timer",
   Effect = "effect",
+  EffectFailure = "effectFailure",
 }
 
-/** A host event waiting to reach the kernel: a due timer, or an Activity's business result. */
+/**
+ * What the host's own work brought, waiting for its turn: a due timer, an Activity's business result, or the halt that an
+ * Activity's failure for good leaves, for which the kernel has no input.
+ */
 export type Arrival =
   | { readonly kind: ArrivalKind.Timer; readonly key: string; readonly timer: OccurrenceId; readonly deadlineMs: number }
-  | { readonly kind: ArrivalKind.Effect; readonly key: string; readonly effect: OccurrenceId; readonly result: EffectResult };
+  | { readonly kind: ArrivalKind.Effect; readonly key: string; readonly effect: OccurrenceId; readonly result: EffectResult }
+  | { readonly kind: ArrivalKind.EffectFailure; readonly key: string; readonly halt: Halt };
+
+/** An arrival the kernel has an input for. */
+export type InputArrival = Exclude<Arrival, { readonly kind: ArrivalKind.EffectFailure }>;
 
 /**
  * The index of the queued arrival to apply next. Arrival order is the recorded schedule, except that timers due
@@ -171,10 +197,25 @@ export function nextArrival(queue: readonly Arrival[]): number {
   return chosen;
 }
 
-/** The kernel input of `arrival`, applied at logical time `atMs`. */
-export function arrivalInput<P, S, I>(port: KernelPort<P, S, I>, arrival: Arrival, atMs: number): I {
+/**
+ * Whether `view` still has the wait `arrival` is for: the Timer at that deadline, or that run of the effect. An arrival
+ * whose wait is gone is stale, and only such a one is.
+ */
+export function awaits(view: HostView, arrival: Arrival): boolean {
   switch (arrival.kind) {
-    case ArrivalKind.Timer: return port.timerInput(arrival.timer, arrival.deadlineMs, atMs);
+    case ArrivalKind.Timer:
+      return view.openWaits.some(({ id, deadlineMs }) => deadlineMs !== undefined && timerKey(id, deadlineMs) === arrival.key);
+    case ArrivalKind.Effect:
+    case ArrivalKind.EffectFailure:
+      return view.openWaits.some(({ id, effect }) => effect !== undefined && effectKey(id, effect.failures, effect.retries) === arrival.key);
+  }
+  return assertNever(arrival);
+}
+
+/** The kernel input of `arrival`, applied at logical time `atMs`; a Timer that fired is due, whatever the clock reads. */
+export function arrivalInput<P, S, I>(port: KernelPort<P, S, I>, arrival: InputArrival, atMs: number): I {
+  switch (arrival.kind) {
+    case ArrivalKind.Timer: return port.timerInput(arrival.timer, arrival.deadlineMs, Math.max(arrival.deadlineMs, atMs));
     case ArrivalKind.Effect: return port.effectInput(arrival.effect, arrival.result, atMs);
   }
   return assertNever(arrival);

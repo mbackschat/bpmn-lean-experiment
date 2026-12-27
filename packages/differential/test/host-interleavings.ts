@@ -15,7 +15,7 @@ import type { PopulationScenarioDocument } from "./scenario-discovery.ts";
 // The host loads after the stand-in, whose hook gives its compiled modules their `@temporalio/workflow`.
 export const workflows = { ...await import("@bpmn-lean/temporal-host/workflow") } as unknown as Readonly<Record<string, (args: never) => Promise<unknown>>>;
 export const { createHostActivities } = await import("@bpmn-lean/temporal-host/worker");
-export const { ProcessClient, PopulationClient, processInstanceWorkflowId } = await import("@bpmn-lean/temporal-host/client");
+export const { ProcessClient, PopulationClient, inputUpdateId, processInstanceWorkflowId } = await import("@bpmn-lean/temporal-host/client");
 
 /** The registry's bounds of one run: few shards whose lookups answer a chain or two a page, as a large population has them. */
 export interface RegistryBounds {
@@ -68,6 +68,8 @@ export interface Answered {
   readonly refusal: string | null;
   /** Whether the one receiver a command found was gone when the command reached it, so it did nothing. */
   readonly gone?: boolean;
+  /** The publication revision an instance input was answered with: its commit's, a start's that or a later one. */
+  readonly revision?: number | null;
   /** A population command's place in the ingress's order, `null` when its client sent it more than once. */
   readonly ordinal: number | null;
 }
@@ -174,7 +176,22 @@ export async function run(workload: Workload, scheduler: Scheduler, atOnce: () =
   const deployed = new Map<string, number>();
   let deployments = 0;
 
-  /** Sends the step once and answers in the kernel runner's form. */
+  /**
+   * A start sent once and, when its Workflow ID is taken already, answered by what the chain there retains of it, as the
+   * engine API answers one sent again (`dispatchStart`); one that has no verdict yet is sent again.
+   */
+  const started = async (request: Parameters<typeof processes.start>[0]): Promise<Awaited<ReturnType<typeof processes.start>>> => {
+    const answer = await processes.start({ ...request, memo: { start: request.start } });
+    if (answer.code !== "workflow-already-started") return answer;
+    const retained = await processes.describe(request.workflowId);
+    if (retained === null || JSON.stringify(retained.memo?.["start"]) !== JSON.stringify(request.start)) return answer;
+    const { view, revision } = await processes.hostView(request.workflowId);
+    if (view !== null) return { outcome: "committed", code: null, revision };
+    if (retained.running) throw new Error("the start has no verdict yet");
+    return { outcome: "rejected", code: "host-start-not-committed", revision: null };
+  };
+
+  /** Sends the step once, an instance input under the name the engine API gives it, and answers in the kernel runner's form. */
   const send = async (step: Json, deploymentId: number): Promise<Answered> => {
     if (isDeploy(step)) {
       const program = workload.sources[deploymentId - 1] as JsonValue;
@@ -202,10 +219,10 @@ export async function run(workload: Workload, scheduler: Scheduler, atOnce: () =
     const workflowId = processInstanceWorkflowId(population, step["instanceId"] as string);
     const kind = stimulusOf(step)["kind"] as "start" | "command" | "deliver" | "timerFire" | "effectResult";
     const answer = kind === "start"
-      ? await processes.start({ workflowId, program: workload.sources[deploymentId - 1] as JsonValue, config,
+      ? await started({ workflowId, program: workload.sources[deploymentId - 1] as JsonValue, config,
         population: { population, deploymentId }, start: stimulus })
-      : await processes[kind](workflowId, stimulus);
-    return { ordinal: null, refusal: answer.code === "workflow-closed" ? answer.code : hostRefusal(answer.code),
+      : await processes[kind](workflowId, stimulus, inputUpdateId(kind, stimulus));
+    return { ordinal: null, revision: answer.revision, refusal: answer.code === "workflow-closed" ? answer.code : hostRefusal(answer.code),
       value: answer.code === null ? { outcome: answer.outcome } : { outcome: answer.outcome, code: answer.code } };
   };
 
@@ -233,11 +250,14 @@ export async function run(workload: Workload, scheduler: Scheduler, atOnce: () =
   };
 
   /** Whether something the answered step set going is still under way: the Signals it threw, until the ingress settled them. */
-  const goesOn = ({ step }: Operation): boolean => {
+  const goesOn = ({ step, answer }: Operation): boolean => {
     if (!isInstance(step)) return false;
+    const reached = answer?.revision ?? 0;
     const workflowId = processInstanceWorkflowId(population, step["instanceId"] as string);
-    const held = temporal.peek(workflowId, "pendingIntents", commandIdOf(step), 0) as { readonly text: string } | undefined;
-    if (held === undefined || held.text === "null") return false;
+    const holds = (revision: number): boolean =>
+      ((temporal.peek(workflowId, "pendingIntents", revision, 0) as { readonly text: string } | undefined)?.text ?? "null") !== "null";
+    // A start is answered with the chain's head, which a later input may have moved past the start's own commit.
+    if (!holds(reached) && !(stimulusOf(step)["kind"] === "start" && Array.from({ length: reached }, (_, revision) => revision).some(holds))) return false;
     // A closed chain is told of no settlement any more.
     return temporal.run(workflowId)?.status === "RUNNING" || workflowsOf(temporal, "runPopulationIngress").some((id) => temporal.peek(id, "populationBacklog") !== 0);
   };
@@ -406,7 +426,7 @@ const mostOfAKind = 6;
  * happens at every turn; and a few kinds have it for a habit, since some orders need it of several moves of one kind.
  * `plan` is what was decided so far.
  */
-export function exploring(random: () => number, spares: (move: Move) => boolean):
+export function exploring(random: () => number):
   { readonly scheduler: Scheduler; readonly atOnce: () => void; readonly plan: () => Plan } {
   const ranks = new Map<string, number>();
   const plan = { held: [] as string[], lost: [] as string[], repeated: [] as string[], suggested: [] as string[] };
@@ -447,9 +467,8 @@ export function exploring(random: () => number, spares: (move: Move) => boolean)
   return {
     scheduler: {
       pick: byRank(rankOf, () => false, falls),
-      loses: (move) => decided(plan.lost, move, chosen("loses", move, losing) && !spares(move)),
-      // A Run knows the ID of a repeated input only while it is the last, so the next one judges the input anew, as if sent anew.
-      repeats: (move) => decided(plan.repeated, move, chosen("repeats", move, repeating) && !spares(move)),
+      loses: (move) => decided(plan.lost, move, chosen("loses", move, losing)),
+      repeats: (move) => decided(plan.repeated, move, chosen("repeats", move, repeating)),
       suggests: (move) => decided(plan.suggested, move, chosen("suggests", move, suggesting)),
     },
     atOnce: () => { together = true; },

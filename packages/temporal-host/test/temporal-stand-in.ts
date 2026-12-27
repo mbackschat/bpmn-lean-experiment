@@ -179,6 +179,8 @@ interface Context {
   readonly run: Run | null;
   readonly actor: string;
   readonly scope: CancellationScope | null;
+  /** The Update whose validator or handler runs. */
+  readonly update?: Readonly<{ id: string; name: string }>;
 }
 const acting = new AsyncLocalStorage<Context>();
 const inWorkflow = (): Context & { readonly run: Run } => {
@@ -546,8 +548,9 @@ export class TemporalStandIn {
       if (error instanceof TemporalFailure) update.answer({ error: new WorkflowUpdateFailedError("Workflow Update failed", error) });
       else run.taskFailure = error;
     };
+    const within = <T>(call: () => T): T => acting.run({ ...inWorkflow(), update: { id: update.id, name: update.name } }, call);
     try {
-      handler.validator?.(...copy(update.args));
+      within(() => handler.validator?.(...copy(update.args)));
     } catch (error) {
       const failure = error instanceof TemporalFailure ? error : ApplicationFailure.create({ message: String(error), cause: error as Error });
       run.finished.push(() => {
@@ -559,7 +562,7 @@ export class TemporalStandIn {
     run.checks = true;
     run.running += 1;
     record(run, 2, sizeOf(update.args));
-    void (async () => handler.run(...copy(update.args)))().then((value) => (): void => {
+    void within(async () => handler.run(...copy(update.args))).then((value) => (): void => {
       record(run, 0, sizeOf(value));
       update.answer({ value: copy(value) });
     }, failed)
@@ -707,6 +710,7 @@ export const setHandler = (definition: Definition, handler: Handler, options?: R
   run.buffered = run.buffered.filter(({ name }) => name !== definition.name);
   for (const update of waiting) temporal.handle(run, update);
 };
+export const currentUpdateInfo = (): Context["update"] => inWorkflow().update;
 export const allHandlersFinished = (): boolean => inWorkflow().run.running === 0;
 export const condition = (holds: () => boolean, timeout?: unknown): Promise<void> => {
   if (timeout !== undefined) throw new Error("the stand-in has no condition with a timeout");

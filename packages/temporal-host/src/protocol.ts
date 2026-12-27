@@ -112,10 +112,10 @@ export const deploymentConditionalStartsQuery = defineQuery<readonly string[]>("
 
 export const populationSignalQuery = defineQuery<ChainSignalAnswer, [SignalQuestion]>("signalReceivers");
 export const populationMessageQuery = defineQuery<PackedMessageScan, [publication: Wire]>("messageReceivers");
-/** The `HeldIntents` of a command, `null` once settled or never held. */
-export const pendingIntentsQuery = defineQuery<TextPage, [commandId: string, from: number]>("pendingIntents");
+/** The `HeldIntents` of the commit that reached `revision`, `null` once settled or never held. */
+export const pendingIntentsQuery = defineQuery<TextPage, [revision: number, from: number]>("pendingIntents");
 export const populationDeliverUpdate = defineUpdate<ReachOutcome, [PopulationDelivery]>("populationDeliver");
-export const emitSettledUpdate = defineUpdate<void, [commandId: string]>("emitSettled");
+export const emitSettledUpdate = defineUpdate<void, [revision: number]>("emitSettled");
 /** The ingress Run's hand-back of a chain's deferred emits as it continues as new. */
 export const emitWakeUpdate = defineUpdate<void, [EmitWake]>("emitWake");
 /**
@@ -125,8 +125,12 @@ export const emitWakeUpdate = defineUpdate<void, [EmitWake]>("emitWake");
 export const populationStartedUpdate = defineUpdate<PopulationStartAnswer>("populationStart");
 /** The chain's population start outcome, a `ReachOutcome`, `null` for a chain no population start made. */
 export const populationStartOutcomeQuery = defineQuery<TextPage, [from: number]>("populationStartOutcome");
-/** The outcome the chain's delivery ledger holds for a delivery, a `ReachOutcome`, `null` for one it never applied. */
-export const populationDeliveryOutcomeQuery = defineQuery<TextPage, [deliveryId: string, from: number]>("populationDeliveryOutcome");
+/**
+ * The first answer the chain's ledgers hold for an input sent again: a `CommandResult` for a caller's, asked by its Update
+ * ID, a `ReachOutcome` for a population delivery, asked by its `deliveryId`; `null` for one they do not hold. A closed
+ * chain still answers it, where Temporal joins a repeat only to an Update of the Run that closed.
+ */
+export const recordedAnswerQuery = defineQuery<TextPage, [id: string, from: number]>("recordedAnswer");
 
 export interface HostActivities extends PopulationActivities {
   readonly executeEffect: (request: EffectRequest) => Promise<EffectResult>;

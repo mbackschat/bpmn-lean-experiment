@@ -21,7 +21,7 @@ const { createRunProcess } = await load("workflow-host") as typeof import("../sr
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
 const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
 const registry = await load("population-registry") as typeof import("../src/population-registry.ts");
-const { keyedLookup, keyedRegistration } = await load("population-address") as typeof import("../src/population-address.ts");
+const { inputUpdateId, keyedLookup, keyedRegistration } = await load("population-address") as typeof import("../src/population-address.ts");
 const { expandStrings } = await load("wire-codec") as typeof import("../src/wire-codec.ts");
 const { populationCapacity, registrationCapacityCode } = await load("population") as typeof import("../src/population.ts");
 
@@ -75,6 +75,12 @@ function hold(args: RunProcessArgs) {
   });
   const run = temporal.begin("runProcess", { workflowId, args: [args] }, null);
   const chain = temporal.client().workflow.getHandle(workflowId);
+  const sending = (name: string, given: readonly unknown[], updateId?: string): { answered: unknown } => {
+    const sent: { answered: unknown } = { answered: null };
+    const settled = (value: unknown): void => { sent.answered = value; };
+    void temporal.as(name, () => chain.executeUpdate(name, { args: given as [unknown], ...updateId === undefined ? {} : { updateId } })).then(settled, settled);
+    return sent;
+  };
   return {
     run, activities,
     settle: async (): Promise<void> => { await temporal.settle(); },
@@ -83,12 +89,9 @@ function hold(args: RunProcessArgs) {
     /** The argument the next Run started with, `null` before there is one. */
     continued: () => temporal.run(workflowId) === run ? null : temporal.run(workflowId)!.args as RunProcessArgs,
     /** Sends an Update; `answered` holds its answer, or the error it ended with. */
-    update: (name: string, ...given: unknown[]): { answered: unknown } => {
-      const sent: { answered: unknown } = { answered: null };
-      const settled = (value: unknown): void => { sent.answered = value; };
-      void temporal.as(name, () => chain.executeUpdate(name, { args: given as [unknown] })).then(settled, settled);
-      return sent;
-    },
+    update: (name: string, ...given: unknown[]): { answered: unknown } => sending(name, given),
+    /** Sends a command under the name of its content, as the engine API does. */
+    named: (stimulus: JsonValue): { answered: unknown } => sending("command", [stimulus], inputUpdateId("command", stimulus)),
   };
 }
 const completing = (elementId: string): JsonValue => ({ kind: "command", commandId: `complete-${elementId}`, at: 1,
@@ -247,10 +250,42 @@ test("callers woken by one job of an activation wait on when its next job opens 
   const { run, answersOnlyOnceRegistered } = await offering();
   // The ingress settles the hand-off before the offer's own answer arrives: nothing is owed until the next job commits.
   const offer = run.activities[0]!;
-  run.update("emitSettled", "complete-B");
+  run.update("emitSettled", (offer.request as import("../src/population-contract.ts").EmitRequest).reference.revision);
   const opening = run.update("command", completing("H1"));
   await run.settle();
   offer.answer({ kind: "accepted" });
   await run.settle();
   await answersOnlyOnceRegistered(opening);
+});
+
+test("an input sent again to the next Run waits like the first, and is answered so though the chain halted", async () => {
+  const run = hold(startOf(await boundarySequenceThrowing("Z", ["B", []], ["U", []], ["H1", []], ["H2", ["M"]])));
+  await run.settle();
+  run.run.info.continueAsNewSuggested = true;
+  const first = [run.named(completing("B"))];
+  await run.settle();
+  first.push(run.named(completing("U")));
+  await run.settle();
+  run.activities[0]!.answer({ kind: "deferred", run: "X" });
+  await run.settle();
+  assert.deepEqual(first.map(outcome), ["committed", "committed"]);
+  assert.equal(run.continued()?.kind, "continue");
+  const offered = run.activities[0]!;
+  assert.equal(offered.name, "emitPopulation", "the next Run offers the deferred Signals again");
+  const repeat = run.named(completing("B"));
+  await run.settle();
+  assert.equal(repeat.answered, null, "a population command sent after the answer would overtake them");
+  offered.answer({ kind: "deferred", run: "X" });
+  await run.settle();
+  assert.deepEqual(repeat.answered, first[0]!.answered);
+
+  const opening = run.named(completing("H1"));
+  await run.settle();
+  only(run).answer("host.population.refused");
+  await run.settle();
+  assert.equal(outcome(opening), "committed");
+  const [again, other] = [run.named(completing("U")), run.named(completing("H2"))];
+  await run.settle();
+  assert.deepEqual(again.answered, first[1]!.answered);
+  assert.match(String((other.answered as Error).cause), /host-halted/u, "any other input is refused");
 });

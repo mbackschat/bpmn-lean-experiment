@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { boundarySequence } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
 import { exploring, nothing, numbers, run, seedsOf } from "./host-interleavings.ts";
 import { cured } from "./interleaving-cured.ts";
-import { known, sparesA } from "./interleaving-known.ts";
+import { known } from "./interleaving-known.ts";
 import { Verdict, judge } from "./interleaving-oracle.ts";
 import { replay, shrink, told, type Failing } from "./interleaving-shrink.ts";
 import { anyWorkload, complete, corpusWorkloads, drawn, ownWorkload, start } from "./interleaving-workloads.ts";
@@ -26,7 +26,7 @@ const excused: ReadonlyMap<number, Verdict> = new Map([]);
 
 for (const { id, what, shows } of known) {
   test(`known ${id}: ${what}`, async () => {
-    assert.ok(await shows(), `${id} shows no more: take its entry out of interleaving-known.ts, with what it spares`);
+    assert.ok(await shows(), `${id} shows no more: take its entry out of interleaving-known.ts`);
   });
 }
 
@@ -71,7 +71,7 @@ test("some order of the steps explains what came of every interleaving", async (
   for (let seed = first; seed <= last; seed += 1) {
     const random = numbers(seed);
     const workload = await anyWorkload(corpus, random);
-    const { scheduler, atOnce, plan } = exploring(random, sparesA);
+    const { scheduler, atOnce, plan } = exploring(random);
     const outcome = await run(workload, scheduler, atOnce);
     const { verdict, why, kernelRuns } = judge(workload, outcome);
     counts.set(verdict, counts.get(verdict)! + 1);

@@ -28,8 +28,8 @@ export function fanningOut<P, S, M>(port: PopulationPort<P, S, M>, current: InFl
   const item = current.item;
   if (finish.kind === "emit") {
     if (item.kind !== "emit") throw new TypeError("only an emit cascades its hand-off");
-    const { workflowId, commandId } = item.reference;
-    const growth = canonicalBytes({ kind: "emit", workflowId, commandId, entries: [] }) - canonicalBytes(workflowId) - canonicalBytes(commandId);
+    const { workflowId, revision } = item.reference;
+    const growth = canonicalBytes({ kind: "emit", workflowId, revision, entries: [] }) - canonicalBytes(workflowId) - canonicalBytes(revision);
     return { kind: "fanOut", machine, budget, finish, stop: null, answer: { growth, entries: 0, listBytes: 0 } };
   }
   if (item.kind !== "command" || current.view === null) throw new TypeError("only a command resolves");

@@ -20,6 +20,7 @@ import {
   admit,
   bindingsFromJson,
   capabilitiesJson,
+  compareStrings,
   decodeProgram,
   definitionCapabilities,
   elementActivity,
@@ -87,6 +88,37 @@ function route(input: Input): Route {
   return assertNever(input);
 }
 
+/** A handler's field, whose declared type nothing held it to. */
+function textField(value: unknown, field: string): string {
+  if (typeof value !== "string") throw new TypeError(`${field} is not text`);
+  return value;
+}
+
+/** `outputs` by name in the kernel's order; anything else than a list of named entries stays, for the decoder to refuse. */
+function inNameOrder(outputs: unknown): unknown {
+  const named = (entry: unknown): entry is Binding =>
+    typeof entry === "object" && entry !== null && "name" in entry && typeof entry.name === "string";
+  return Array.isArray(outputs) && outputs.every(named)
+    ? outputs.toSorted((left, right) => compareStrings(left.name, right.name)) : outputs;
+}
+
+/**
+ * The effect result of `answer`, a handler's answer as JSON carries it, or why the kernel cannot read it. The Activity
+ * reads it, since a decoder that throws in the Workflow stops the whole instance. The kernel takes outputs in name order
+ * alone, each name once, so their order says nothing, and a handler need not know it.
+ */
+export function readEffectResult(answer: unknown): { readonly result: EffectResult } | { readonly refusal: string } {
+  if (typeof answer !== "object" || answer === null || !("kind" in answer) ||
+      !Object.values<unknown>(EffectResultKind).includes(answer.kind)) return { refusal: "it names no known kind of result" };
+  const result = ("outputs" in answer ? { ...answer, outputs: inNameOrder(answer.outputs) } : answer) as EffectResult;
+  try {
+    effectOutcome(result);
+    return { result };
+  } catch (error) {
+    return { refusal: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 function effectOutcome(result: EffectResult): EffectOutcome {
   switch (result.kind) {
     case EffectResultKind.Success:
@@ -94,11 +126,12 @@ function effectOutcome(result: EffectResult): EffectOutcome {
       // would carry them is PLAN:H3's.
       return { tag: EffectOutcomeTag.Success, outputs: bindings(result.outputs), locals: [], operations: [] };
     case EffectResultKind.BusinessFailure:
-      return { tag: EffectOutcomeTag.BusinessFailure, code: result.code, message: result.message, outputs: bindings(result.outputs) };
+      return { tag: EffectOutcomeTag.BusinessFailure, code: textField(result.code, "code"),
+        message: result.message == null ? null : textField(result.message, "message"), outputs: bindings(result.outputs) };
     case EffectResultKind.TechnicalFailure:
       return { tag: EffectOutcomeTag.TechnicalFailure, message: null, worker: null, cause: { tag: FailureCauseTag.Reported } };
     case EffectResultKind.Unsupported:
-      return { tag: EffectOutcomeTag.Unsupported, code: result.code };
+      return { tag: EffectOutcomeTag.Unsupported, code: textField(result.code, "code") };
   }
   return assertNever(result);
 }
@@ -205,6 +238,7 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   },
   // The rendering is `Kernel.Run.hostViewJson`'s, which `HostView` types field by field.
   hostView: (program, state) => hostViewJson(hostView(program, state)) as unknown as HostView,
+  logicalTimeMs: (state) => state.logicalTimeMs,
   // Only a kernel defect fails an observation (an invariant failure); the host cannot publish such a state.
   observation: (program, state) => {
     const observed = observationJson(program, state);

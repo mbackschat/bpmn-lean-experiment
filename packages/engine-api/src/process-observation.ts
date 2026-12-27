@@ -4,10 +4,16 @@
  * Every read distinguishes an ended chain (`closed`), a chain the host does not know (`unknown`) and a host it could
  * not reach (`unavailable`).
  */
-import { NotTakenError, workflowClosed, workflowUnknown, type ProcessDescription } from "@bpmn-lean/temporal-host/host";
+import {
+  NotTakenError,
+  inputUpdateId,
+  workflowClosed,
+  workflowUnknown,
+  type ProcessDescription,
+} from "@bpmn-lean/temporal-host/host";
 
 import { member, occurrenceRoleOf, requireWireString, type EngineBinding, type EngineOccurrenceId, type JsonValue } from "./common.js";
-import type { EngineHost } from "./host.js";
+import { engineProcessWorkflowId, type EngineHost } from "./host.js";
 import { engineProcessLocatorWorkflowId, type EngineProcessLocator } from "./process-locator.js";
 import { retainedInstanceId } from "./start-dispatch.js";
 
@@ -82,10 +88,13 @@ export function requireOccurrence(value: EngineOccurrenceId, name: string): Engi
 
 /**
  * A command's verdict as Product 2 records it: the kernel's outcome; the chain having ended before it arrived, with
- * the instance's final status (`null` when the ended chain's state could not be read); the address holding no chain
- * the host can describe (`processUnknown`), never started or no longer retained, which says nothing about the
- * instance's fate; or the chain having no room for the command at that moment (`notTaken`, `code` names what was
- * full). The last speaks of this submission alone: an earlier one of the same command may have been taken.
+ * the instance's final status (`null` when the ended chain's state could not be read, and still `running` after a halt,
+ * which the result does not name); no chain the host can describe holding the instance at that address
+ * (`processUnknown`), never started, no longer retained or the address of another one, which says nothing about the
+ * instance's fate; or the chain having no room for the command at that moment (`notTaken`, `code` names what was full)
+ * and remembering no commit of it. A full chain that does remember one is no verdict but an answer still owed, which is
+ * thrown as a lost one. `notTaken` speaks of this submission: an earlier one whose answer was lost may have committed in a
+ * chain whose memory of it yielded.
  */
 export type EngineCommandResult =
   | Readonly<{ kind: "semantic"; commandId: string; outcome: string; code: string | null }>
@@ -97,7 +106,13 @@ export type EngineCommandResult =
   | Readonly<{ kind: "processUnknown"; commandId: string; processInstanceId: string }>
   | Readonly<{ kind: "notTaken"; commandId: string; code: string }>;
 
-/** Submits one command stimulus to the chain behind `locator`; a lost answer is thrown. */
+/**
+ * Submits one command stimulus to the chain behind `locator`, under the name of its content: sent again, by a caller who
+ * never got the answer or by a second one, it is told the first answer, its instance ended since or not. So it is asked
+ * nothing beforehand, and every input the engine API sends an instance goes through here. A locator of another instance
+ * than `processInstanceId` sends nothing: an instance's address derives from its identity, so no chain need be asked. A
+ * lost answer is thrown, and so is one still owed; a command the chain had no room for is `notTaken`.
+ */
 export async function submitCommand(
   host: EngineHost,
   locator: EngineProcessLocator,
@@ -105,9 +120,11 @@ export async function submitCommand(
   stimulus: Readonly<{ commandId: string } & Record<string, JsonValue>>,
 ): Promise<EngineCommandResult> {
   const workflowId = engineProcessLocatorWorkflowId(locator);
+  const unknown = { kind: "processUnknown", commandId: stimulus.commandId, processInstanceId } as const;
+  if (workflowId !== engineProcessWorkflowId(host.population.population, processInstanceId)) return unknown;
   let result;
   try {
-    result = await host.processes.command(workflowId, stimulus);
+    result = await host.processes.command(workflowId, stimulus, inputUpdateId("command", stimulus));
   } catch (error) {
     if (error instanceof NotTakenError) return { kind: "notTaken", commandId: stimulus.commandId, code: error.code };
     throw error;
@@ -115,14 +132,12 @@ export async function submitCommand(
   if (result.outcome === "rejected" && result.code === workflowClosed) {
     return closed(host, workflowId, stimulus.commandId, processInstanceId);
   }
-  if (result.outcome === "rejected" && result.code === workflowUnknown) {
-    return { kind: "processUnknown", commandId: stimulus.commandId, processInstanceId };
-  }
+  if (result.outcome === "rejected" && result.code === workflowUnknown) return unknown;
   return { kind: "semantic", commandId: stimulus.commandId, outcome: result.outcome, code: result.code };
 }
 
 /** The receipt of a command that found the chain ended, with the final status its last state records. */
-export async function closed(host: EngineHost, workflowId: string, commandId: string, processInstanceId: string):
+async function closed(host: EngineHost, workflowId: string, commandId: string, processInstanceId: string):
   Promise<EngineCommandResult> {
   let observed: unknown = null;
   try {
