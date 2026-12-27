@@ -1735,7 +1735,7 @@
     "evidence": "scenarios/open-rows/human-task-field-expressions/priority-quotient.cibseven-evidence.json",
     "firstDifference": "trace[1].outcome",
     "owners": [
-      "CIB-LIM-0010"
+      "CIB-LIM-0093"
     ]
   },
   {

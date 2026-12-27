@@ -171,7 +171,7 @@ The kernel transcribes CIB's transformers for the values it can hold. Null is ne
 | `boolean` | a boolean; an ASCII string equal to `true` or `false` ignoring ASCII case | any other value | `decision-conversion-text`: a string with a non-ASCII character, which Java's `equalsIgnoreCase` folds (`ſ` as `s`). |
 | `string` | a string, unchanged; a boolean as `true`/`false`; an `int` as its decimal text | never | `decision-conversion-kind`: a `decimal`, list, map or `stringList`, whose Java text form the kernel does not decide. |
 
-An input whose value is a list, a map or a `stringList` is `unsupported` (`decision-input-kind`) before any test.
+An input whose value is a Double, a list, a map or a `stringList` is `unsupported` (`decision-input-kind`) before any test. For a Double this is a restriction: CIB's `integer` transformer takes a `Number` whose value is whole, by its source, which [double-input](../../../scenarios/open-rows/business-rule-hit-policies/README.md) asks CIB and no retained answer shows yet ([CIB-EXT-0032](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0032--a-business-rule-task-evaluates-a-dmn-13-decision-table)).
 
 ### 8. Failure
 
