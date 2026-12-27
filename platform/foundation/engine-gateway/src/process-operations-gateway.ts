@@ -9,6 +9,7 @@ import {
   type EngineOccurrenceId,
   type EngineOpenWait,
 } from "@bpmn-lean/engine-api";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type {
   PublicCancelIncidentProcessInteraction,
   PublicEffectIncident,
@@ -69,7 +70,7 @@ type IncidentDetail = Readonly<{
 export function processIncident(wait: EngineOpenWait, hostingProcessInstanceId: string): ProcessIncident {
   const detail = wait.detail as unknown as IncidentDetail;
   if (detail.effect.arguments.length > 0) {
-    throw new TypeError(`The incident at ${wait.id.elementId} has effect arguments, which Product 2 cannot present`);
+    throw new DiagnosedFailure(FailureDiagnosis.IncidentEffectArguments, { processInstanceId: hostingProcessInstanceId });
   }
   const incidentId = { effectId: occurrenceId(wait.id), generation: detail.generation };
   const retry: PublicRetryIncidentInteraction = { kind: "retryIncident", incidentId };

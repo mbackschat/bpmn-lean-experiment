@@ -14,6 +14,8 @@ import {
   decodeWorkAuditPage,
   decodeWorkTaskSnapshot,
   DefinitionDeployStatus,
+  DiagnosedFailure,
+  FailureDiagnosis,
   definitionVersionStartPath,
   messageStartPublicationPath,
   workAuditPath,
@@ -334,8 +336,10 @@ test("reports a task Product 2 cannot present as its own failure, never as the c
     });
     assert.deepEqual(reports.map(({ route, method, path }) => [route, method, path]), [["WorkHttpRoutes", "GET", workTasksPath()]]);
     const { error } = reports[0]!;
-    assert.ok(error instanceof Error && error.cause instanceof TypeError);
-    assert.match(error.cause.message, /Review carries an assignee/u);
+    assert.ok(error instanceof DiagnosedFailure && error.cause instanceof DiagnosedFailure);
+    assert.equal(error.diagnosis, FailureDiagnosis.OpenTasksUnreadable);
+    assert.equal(error.cause.diagnosis, FailureDiagnosis.TaskAssignee);
+    assert.notEqual(error.processInstanceId, undefined);
   } finally {
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });

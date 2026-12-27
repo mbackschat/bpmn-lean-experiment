@@ -18,6 +18,7 @@ export {
   decodePublicTimerStartCapability,
 } from "./deployed-definition-decoder.js";
 export * from "./definitions.js";
+export * from "./diagnosed-failure.js";
 export * from "./incident-audit-decoders.js";
 export * from "./incident-audit-routes.js";
 export * from "./execution-publications.js";

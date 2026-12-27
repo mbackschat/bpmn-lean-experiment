@@ -9,6 +9,7 @@ import {
   IncidentSnapshotUnavailableError,
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 test("fails the complete aggregate, retains indeterminate classification, and later recovers", async () => {
@@ -63,10 +64,11 @@ test("names the first instance that failed to be read and keeps its cause", asyn
 
     await assert.rejects(service.currentSnapshot(), (error: unknown) => {
       assert.ok(error instanceof IncidentSnapshotUnavailableError);
-      assert.ok(error.cause instanceof Error);
-      const [, name] = /^Process instance (first|second|third) /u.exec(error.cause.message) ?? [];
-      assert.ok(name !== undefined);
-      assert.equal(error.cause.cause, failures.get(name));
+      assert.ok(error.cause instanceof DiagnosedFailure);
+      assert.equal(error.cause.diagnosis, FailureDiagnosis.IncidentsUnreadable);
+      const { processInstanceId } = error.cause;
+      assert.ok(processInstanceId !== undefined && failures.has(processInstanceId));
+      assert.equal(error.cause.cause, failures.get(processInstanceId));
       return true;
     });
   });
