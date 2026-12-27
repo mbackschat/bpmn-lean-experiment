@@ -17,7 +17,7 @@ import {
   type JsonValue,
 } from "./common.js";
 import { atVersion, compileProgram, type CompiledDefinition } from "./definition.js";
-import { engineDeploymentScope } from "./definition-deployment.js";
+import { engineDeploymentScope, type EngineDeploymentScope } from "./definition-deployment.js";
 import { engineProcessWorkflowId, type EngineHost } from "./host.js";
 import { engineProcessLocatorForCanonicalProcess, type EngineProcessLocator } from "./process-locator.js";
 import {
@@ -62,7 +62,11 @@ export type EngineDefinitionStartPreparationRequest = Readonly<{
 
 export type EngineDefinitionStartRequest = EngineDefinitionStartPreparationRequest & Readonly<{ host: EngineHost }>;
 
-export type EnginePreparedDefinitionStartRequest = EngineDefinitionStartRequest & Readonly<{ expectedIntent: EngineIntent }>;
+export type EnginePreparedDefinitionStartRequest = EngineDefinitionStartRequest & Readonly<{
+  expectedIntent: EngineIntent;
+  /** The registered deployment of the definition version, as its preparation or `engineDeploymentScope` answered it. */
+  deployment: EngineDeploymentScope;
+}>;
 
 type Outcome<S extends EngineDefinitionStartStatus> = Readonly<{
   status: S;
@@ -74,6 +78,7 @@ export type EnginePreparedDefinitionStart = Outcome<EngineDefinitionStartStatus.
   processInstanceId: string;
   locator: EngineProcessLocator;
   intent: EngineIntent;
+  deployment: EngineDeploymentScope;
 }>;
 
 export type EngineStartedDefinition = Outcome<EngineDefinitionStartStatus.Started> & Readonly<{ processInstanceId: string }>;
@@ -93,7 +98,7 @@ export type EngineDefinitionStartDescriptionRequest = Readonly<{
 /**
  * Recompiles and binds one direct start, and starts nothing. A version no registration holds is refused here rather than
  * at its dispatch, because a caller stores the prepared start and may dispatch it once only: refused then, it could
- * never succeed after the version registers. A registration is never withdrawn, so a prepared start keeps its own.
+ * never succeed after the version registers.
  */
 export async function prepareBpmnDefinitionVersionStart(
   request: EngineDefinitionStartPreparationRequest & Readonly<{ host: EngineHost }>,
@@ -110,6 +115,7 @@ export async function prepareBpmnDefinitionVersionStart(
     processInstanceId: prepared.processInstanceId,
     locator: engineProcessLocatorForCanonicalProcess(request.host.population.population, prepared.processInstanceId),
     intent: prepared.intent,
+    deployment: scope,
   };
 }
 
@@ -132,7 +138,7 @@ export async function startPreparedBpmnDefinitionVersion(
       },
     };
   }
-  const dispatched = await dispatchStart(request.host, prepared);
+  const dispatched = await dispatchStart(request.host, prepared, request.deployment);
   switch (dispatched.kind) {
     case StartDispatchKind.Started:
       return { status: EngineDefinitionStartStatus.Started, source, definition, processInstanceId: prepared.processInstanceId };
@@ -147,7 +153,7 @@ export async function startPreparedBpmnDefinitionVersion(
 export async function startBpmnDefinitionVersion(request: EngineDefinitionStartRequest): Promise<EngineDefinitionStartResult> {
   const prepared = await prepareBpmnDefinitionVersionStart(request);
   if (prepared.status !== EngineDefinitionStartStatus.Admitted) return prepared;
-  return startPreparedBpmnDefinitionVersion({ ...request, expectedIntent: prepared.intent });
+  return startPreparedBpmnDefinitionVersion({ ...request, expectedIntent: prepared.intent, deployment: prepared.deployment });
 }
 
 /** Compares the intent the host retained for the instance with the expected one. */

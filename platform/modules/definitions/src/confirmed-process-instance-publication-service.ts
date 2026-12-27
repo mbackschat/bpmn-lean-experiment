@@ -11,6 +11,7 @@ import type {
   ConfirmedProcessInstanceRepository,
   ConfirmedProcessInstanceWorkSubscriber,
   DirectProcessInstanceHost,
+  DirectProcessInstanceReadiness,
   DirectProcessInstanceReservation,
 } from "./confirmed-process-instance-contracts.js";
 
@@ -41,31 +42,47 @@ export class ConfirmedProcessInstancePublicationService {
     return await this.#deliver(record);
   }
 
-  /** Dispatches only from a freshly won reserved-to-starting transition; a lost one is left to its winner. */
+  /**
+   * Dispatches only from a freshly won reserved-to-starting transition; a lost one is left to its winner. A host that
+   * cannot make the start ready leaves the row `reserved`, since nothing was sent.
+   */
   async startDirect(
     reservation: DirectProcessInstanceReservation,
     host: DirectProcessInstanceHost,
   ): Promise<ConfirmedProcessInstanceRecord> {
     const snapshot = snapshotDirectReservation(reservation);
     let record = (await this.#repository.reserveDirect(snapshot)).record;
-    let ownsDispatch = false;
+    let dispatch: Extract<DirectProcessInstanceReadiness, { status: "ready" }> | null = null;
     if (record.state === ConfirmedProcessInstanceState.Reserved) {
-      const starting = await this.#repository.compareAndSetState(
+      let readiness: DirectProcessInstanceReadiness;
+      try {
+        readiness = await host.ready(snapshot);
+      } catch {
+        return record;
+      }
+      const next = await this.#repository.compareAndSetState(
         record.instance.processInstanceId,
         ConfirmedProcessInstanceState.Reserved,
-        ConfirmedProcessInstanceState.Starting,
+        readiness.status === "ready"
+          ? ConfirmedProcessInstanceState.Starting
+          : ConfirmedProcessInstanceState.IntegrityFailure,
       );
-      if (starting !== null) {
-        record = starting;
-        ownsDispatch = true;
-      } else {
+      if (next === null) {
         record = await this.#requireRecord(record.instance.processInstanceId);
+      } else if (readiness.status === "ready") {
+        record = next;
+        dispatch = readiness;
+      } else {
+        throw new ConfirmedProcessInstanceIntegrityError(
+          record.instance.processInstanceId,
+          `the reserved start is ${readiness.status}: ${readiness.evidence}`,
+        );
       }
     }
 
-    if (ownsDispatch) {
+    if (dispatch !== null) {
       try {
-        const result = await host.start(snapshot);
+        const result = await dispatch.start();
         switch (result.status) {
           case "started":
             record = await this.#transitionToConfirmed(record);

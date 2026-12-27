@@ -93,6 +93,7 @@ switch (completionResult.state) {
         void completionResult.engineResult.outcome;
         break;
       case "processClosed":
+      case "notTaken":
         break;
     }
     break;

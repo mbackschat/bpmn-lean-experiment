@@ -50,5 +50,5 @@ export function testContext(host: MemoryEngineHost): GatewayContext {
 /** Registers a stored definition version with the engine, as Product 2 does when it deploys the version. */
 export async function register(registrar: DefinitionVersionRegistrar, request: DefinitionVersionRegistrationRequest): Promise<void> {
   const result = await registrar.registerDefinitionVersion(request);
-  if (result.status !== DefinitionRegistrationStatus.Registered) throw new Error(`registration refused: ${result.failure.code}`);
+  if (result.status !== DefinitionRegistrationStatus.Registered) throw new Error(`version not registered: ${JSON.stringify(result)}`);
 }

@@ -1,13 +1,16 @@
-import type { WorkAuditEvent } from "@bpmn-lean/platform-contracts";
+import type { WorkAuditEvent, WorkCompletionResult } from "@bpmn-lean/platform-contracts";
 
 import type {
   StoredWorkClaimReleaseAction,
+  StoredWorkCompletionAction,
   WorkClaimTransitionInput,
   WorkCompletionBinding,
+  WorkCompletionOutcomeInput,
   WorkReleaseTransitionInput,
   WorkTaskReference,
 } from "./work-contracts.js";
 import {
+  completionResult,
   requireAuditMatches,
   requireNonnegativeSafeInteger,
   requirePositiveSafeInteger,
@@ -73,4 +76,46 @@ export function requireCompletionAudit(
     kind: "completion",
     outcome,
   });
+}
+
+/** Checks an outcome's audit before any transaction. */
+export function validateCompletionOutcome(input: WorkCompletionOutcomeInput, binding: WorkCompletionBinding): void {
+  if ("eventId" in input.audit) {
+    if (input.outcome.kind === "notTaken") throw new TypeError("a completion not taken needs the audit event of either case");
+    requireCompletionAudit(input.audit, binding, completionResult(binding, input.outcome).state);
+    return;
+  }
+  requireCompletionAudit(input.audit.nothingTaken, binding, "rejected");
+  requireCompletionAudit(input.audit.answerLostBefore, binding, "indeterminate");
+}
+
+/**
+ * What an outcome makes of the action as it is stored now. A submission that was not taken proves that nothing was
+ * taken only while the action has no result yet: a result there is the mark of an earlier submission whose answer was
+ * lost and which may have committed.
+ */
+export function settledCompletion(
+  input: WorkCompletionOutcomeInput,
+  binding: WorkCompletionBinding,
+  current: StoredWorkCompletionAction,
+): Readonly<{ result: WorkCompletionResult; audit: WorkAuditEvent }> {
+  if ("eventId" in input.audit) {
+    return { result: completionResult(binding, input.outcome), audit: input.audit };
+  }
+  switch (current.state) {
+    case "committed":
+    case "rejected":
+      return { result: requireStoredResult(current), audit: input.audit.nothingTaken };
+    case "reserved":
+    case "submitting":
+    case "indeterminate":
+      return current.result === null
+        ? { result: completionResult(binding, input.outcome), audit: input.audit.nothingTaken }
+        : { result: completionResult(binding, { kind: "indeterminate" }), audit: input.audit.answerLostBefore };
+  }
+}
+
+function requireStoredResult(action: StoredWorkCompletionAction): WorkCompletionResult {
+  if (action.result === null) throw new TypeError("a settled completion has no result");
+  return action.result;
 }

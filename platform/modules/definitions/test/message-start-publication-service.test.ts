@@ -32,6 +32,7 @@ import type {
   MessageStartPublicationHost,
   MessageStartPublicationHostRequest,
 } from "@bpmn-lean/platform-definitions";
+import { testDeployment } from "./support/direct-start-host.ts";
 
 type GatewayHostIsLifecycleCompatible = DefinitionMessageStartHost extends
   MessageStartPublicationHost ? true : false;
@@ -368,8 +369,35 @@ test("a publication before its version is registered reserves nothing, and the s
   });
 });
 
+test("a reserved publication whose registration cannot be read is not dispatched, and a later reading starts it", async () => {
+  await withDatabase(async ({ databaseFile, artifacts, definitions }) => {
+    const repository = new CrashAfterReservationRepository(databaseFile);
+    const host = new RecordingHost();
+    const sut = service(repository, host, artifacts, definitions);
+    await assert.rejects(sut.put("unsent", request()), /simulated crash after the reservation/u);
+
+    host.registryReadable = false;
+    await assert.rejects(sut.get("unsent"), /the registry could not be read/u);
+    assert.equal((await repository.get("unsent"))?.state, MessageStartPublicationState.Reserved);
+    assert.equal(host.starts, 0);
+
+    host.registryReadable = true;
+    assert.equal((await sut.get("unsent"))?.status, "accepted");
+    assert.equal(host.starts, 1);
+    repository.close();
+  });
+});
+
+class CrashAfterReservationRepository extends SqliteMessageStartPublicationRepository {
+  override async reserve(...reservation: Parameters<SqliteMessageStartPublicationRepository["reserve"]>): Promise<never> {
+    await super.reserve(...reservation);
+    throw new Error("simulated crash after the reservation");
+  }
+}
+
 class RecordingHost implements MessageStartPublicationHost {
   versionRegistered = true;
+  registryReadable = true;
   prepares = 0;
   starts = 0;
   sdkStarts = 0;
@@ -400,8 +428,9 @@ class RecordingHost implements MessageStartPublicationHost {
     };
   }
 
-  async registered() {
-    return this.versionRegistered;
+  async deployment() {
+    if (!this.registryReadable) throw new Error("the registry could not be read");
+    return this.versionRegistered ? testDeployment : null;
   }
 
   async start(request: MessageStartPublicationHostRequest) {
@@ -486,7 +515,7 @@ function unavailableAcceptedRecoveryDependencies() {
       calls.prepare += 1;
       throw new Error("accepted recovery must not prepare through Product 1");
     },
-    registered: async () => {
+    deployment: async () => {
       throw new Error("accepted recovery must not ask Product 1 for the registration");
     },
     start: async () => {

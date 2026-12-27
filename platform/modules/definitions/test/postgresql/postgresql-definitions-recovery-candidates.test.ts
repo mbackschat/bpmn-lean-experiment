@@ -27,6 +27,7 @@ import {
 } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
+import { readyStart } from "../support/direct-start-host.ts";
 
 test("PostgreSQL recovery candidate discovery has a bounded typed source", async () => {
   const queries: string[] = [];
@@ -183,10 +184,10 @@ if (baseUrl === undefined) {
       operate: { recordConfirmedProcessInstance: async () => undefined },
       work: { recordConfirmedProcessInstance: async () => undefined },
     }).reconcileDirectProcessInstance("direct-A", {
-      start: async () => {
+      ready: readyStart(async () => {
         staleHostCalls += 1;
         return { status: "started" };
-      },
+      }),
       describe: async () => {
         staleHostCalls += 1;
         return { status: "matching" };
@@ -194,6 +195,27 @@ if (baseUrl === undefined) {
     });
     assert.equal(staleHostCalls, 0);
     assert.equal((await runtime.query({ text: "SELECT 1" })).rowCount, 1);
+  });
+
+  test("a page smaller than the pending items reaches each of them in turn", async () => {
+    await resetDatabase(runtime);
+    const stored = await seedDefinition(runtime, artifacts);
+    const confirmed = new PostgresqlConfirmedProcessInstanceRepository(runtime);
+    const schedules = new PostgresqlDefinitionScheduleRepository(runtime);
+    for (const id of ["a", "b", "c"]) {
+      await confirmed.reserveDirect(directReservation(id, stored));
+      await schedules.reserve(scheduleRecord(stored, id, `scheduled-${id}`));
+    }
+    const source = new PostgresqlDefinitionsRecoveryCandidateSource(runtime);
+    const starts = [];
+    const planned = [];
+    for (let round = 0; round < 3; round += 1) {
+      starts.push(await decoded(source, DefinitionsRecoveryFamily.DirectStart, 2));
+      planned.push((await decoded(source, DefinitionsRecoveryFamily.Schedule, 2)).map((reference) =>
+        (reference as Readonly<{ scheduleId: string }>).scheduleId));
+    }
+    assert.deepEqual(starts, [["a", "b"], ["a", "c"], ["b", "c"]]);
+    assert.deepEqual(planned, starts);
   });
 
   test("discovers a process once while any of its versions has no recorded engine answer", async () => {
@@ -215,8 +237,9 @@ if (baseUrl === undefined) {
 async function decoded(
   source: PostgresqlDefinitionsRecoveryCandidateSource,
   family: typeof DefinitionsRecoveryFamily[keyof typeof DefinitionsRecoveryFamily],
+  limit = 100,
 ) {
-  return (await source.listCandidateKeys(family, 100)).map((key) => {
+  return (await source.listCandidateKeys(family, limit)).map((key) => {
     const candidate = decodeDefinitionsRecoveryCandidateKey(family, key);
     switch (candidate.family) {
       case DefinitionsRecoveryFamily.EngineRegistration:

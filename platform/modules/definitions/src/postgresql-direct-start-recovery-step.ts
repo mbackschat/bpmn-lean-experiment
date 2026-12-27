@@ -3,7 +3,7 @@ import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import {
   ConfirmedProcessInstanceState,
 } from "./confirmed-process-instance-contracts.js";
-import type { DirectProcessInstanceHost } from "./confirmed-process-instance-contracts.js";
+import type { DirectProcessInstanceHost, DirectProcessInstanceReadiness } from "./confirmed-process-instance-contracts.js";
 import {
   decodeDefinitionsRecoveryCandidateKey,
   DefinitionsRecoveryFamily,
@@ -74,7 +74,7 @@ export class PostgresqlDirectStartRecoveryStep {
             PostgresqlDefinitionsRecoveryFailureEvidence.RetainedIntent,
           );
         }
-        return this.#dispatch(record);
+        return await this.#dispatch(record);
       case ConfirmedProcessInstanceState.Starting:
       case ConfirmedProcessInstanceState.Indeterminate:
         return await this.#observe(record);
@@ -86,10 +86,18 @@ export class PostgresqlDirectStartRecoveryStep {
     }
   }
 
-  #dispatch(
+  /** Whatever can fail without having sent the start runs before the fenced transition, which leaves the row `reserved`. */
+  async #dispatch(
     record: NonNullable<Awaited<ReturnType<typeof readConfirmedRecoveryRecord>>>,
-  ): PostgresqlDefinitionsRecoveryStepResult {
-    const reservation = directReservation(record);
+  ): Promise<PostgresqlDefinitionsRecoveryStepResult> {
+    let readiness: DirectProcessInstanceReadiness;
+    try {
+      readiness = await this.#options.host.ready(directReservation(record));
+    } catch {
+      return retryHostUnavailable();
+    }
+    if (readiness.status !== "ready") return transition(record, ConfirmedProcessInstanceState.IntegrityFailure);
+    const { start } = readiness;
     const starting = {
       ...structuredClone(record),
       state: ConfirmedProcessInstanceState.Starting,
@@ -107,7 +115,7 @@ export class PostgresqlDirectStartRecoveryStep {
       continue: async () => {
         let result;
         try {
-          result = await this.#options.host.start(reservation);
+          result = await start();
         } catch {
           return retryHostUnavailable();
         }

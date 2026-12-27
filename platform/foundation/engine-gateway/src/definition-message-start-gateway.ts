@@ -3,12 +3,13 @@ import {
   EngineDefinitionMessageStartStatus,
   EngineStartDescriptionStatus,
   describeBpmnDefinitionMessageStart,
-  engineDefinitionRegistered,
+  engineDeploymentScope,
   prepareBpmnDefinitionMessageStart,
   startBpmnDefinitionMessageStart,
   type EngineDefinitionMessageStartPreparationRequest,
   type EngineDefinitionMessageStartPreparationResult,
   type EngineDefinitionMessageStartResult,
+  type EngineDeploymentScope,
   type EngineIntent,
   type EngineSourceOverlaySelection,
 } from "@bpmn-lean/engine-api";
@@ -31,6 +32,7 @@ export type DefinitionMessageStartRequest = Readonly<{
 
 export type DefinitionMessageStartDispatchRequest = DefinitionMessageStartRequest & Readonly<{
   expectedIntent: DefinitionMessageStartIntent;
+  deployment: EngineDeploymentScope;
 }>;
 
 export type DefinitionMessageStartDescribeRequest = Readonly<{
@@ -60,8 +62,8 @@ export type DefinitionMessageStartDescriptionResult = Readonly<{ status: EngineS
 
 export interface DefinitionMessageStartHost {
   prepare(request: DefinitionMessageStartRequest): Promise<DefinitionMessageStartPreparationResult>;
-  /** Whether the engine holds the registration of the stored version, which every start of it needs. */
-  registered(request: Pick<DefinitionMessageStartRequest, "definition" | "sourceOverlay">): Promise<boolean>;
+  /** The deployment the engine registered the stored version under, which every start of it needs; `null` for none. */
+  deployment(request: Pick<DefinitionMessageStartRequest, "definition" | "sourceOverlay">): Promise<EngineDeploymentScope | null>;
   start(request: DefinitionMessageStartDispatchRequest): Promise<DefinitionMessageStartResult>;
   describe(request: DefinitionMessageStartDescribeRequest): Promise<DefinitionMessageStartDescriptionResult>;
 }
@@ -78,19 +80,24 @@ export class BpmnDefinitionMessageStartGateway implements DefinitionMessageStart
     return "evidence" in bound ? bound : mapPreparation(await prepareBpmnDefinitionMessageStart(bound));
   }
 
-  async registered(request: Pick<DefinitionMessageStartRequest, "definition" | "sourceOverlay">): Promise<boolean> {
+  async deployment(
+    request: Pick<DefinitionMessageStartRequest, "definition" | "sourceOverlay">,
+  ): Promise<EngineDeploymentScope | null> {
     const { processId, version, source, semanticProfile } = request.definition;
-    return engineDefinitionRegistered(this.#context.host, engineDefinitionIdentity({
+    const scope = await engineDeploymentScope(this.#context.host, engineDefinitionIdentity({
       ref: { definitionKey: processId, version, sha256: source.sha256 },
       profile: semanticProfile,
       sourceOverlay: request.sourceOverlay ?? null,
     }));
+    return "code" in scope ? null : scope;
   }
 
   async start(request: DefinitionMessageStartDispatchRequest): Promise<DefinitionMessageStartResult> {
     const bound = await this.#bound(request);
     if ("evidence" in bound) return bound;
-    return mapStart(await startBpmnDefinitionMessageStart({ ...bound, expectedIntent: request.expectedIntent }));
+    return mapStart(await startBpmnDefinitionMessageStart({
+      ...bound, expectedIntent: request.expectedIntent, deployment: request.deployment,
+    }));
   }
 
   async describe(request: DefinitionMessageStartDescribeRequest): Promise<DefinitionMessageStartDescriptionResult> {

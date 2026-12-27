@@ -6,7 +6,13 @@
 import { CapacityBound, capacityCode, passingRefuser, type Refuser } from "./capacity.js";
 import { drainingCodes } from "./population.js";
 
-/** The refuser did not take the request, which changed nothing; `code` names what it had no room for. */
+/**
+ * The refuser did not take the request: it ran nothing of it and recorded no answer, and `code` names what it had no
+ * room for. A refused command changed nothing. A refused registration may have used up a deploy ordinal, since the
+ * ingress asks for room again once the deployment's Workflow runs (`startedDeployment`, `population.ts`): its repeat then
+ * takes a further ordinal and starts a further Workflow. While no other deployment followed, the repeat should instead
+ * take up the ordinal already used, whose Workflow holds the same program.
+ */
 export class NotTakenError extends Error {
   override readonly name = "NotTakenError";
 

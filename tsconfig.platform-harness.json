@@ -98,6 +98,7 @@
     "platform/foundation/audit/test/*.ts",
     "platform/foundation/engine-gateway/test/*.ts",
     "platform/foundation/identity-policy/test/*.ts",
+    "platform/foundation/recovery-runtime/test/recovery-candidate-pager.test.ts",
     "platform/modules/definitions/test/*.ts",
     "platform/modules/operate/test/*.ts",
     "platform/modules/work/test/*.ts",

@@ -17,6 +17,7 @@ import {
   type JsonValue,
 } from "./common.js";
 import type { EngineMessageChannel, EngineStartCapability } from "./definition-capabilities.js";
+import type { EngineDeploymentScope } from "./definition-deployment.js";
 import { atVersion, compileProgram, type CompiledDefinition } from "./definition.js";
 import { engineProcessWorkflowId, type EngineHost } from "./host.js";
 import {
@@ -69,6 +70,8 @@ export type EngineDefinitionMessageStartPreparationRequest = Readonly<{
 
 export type EngineDefinitionMessageStartRequest = EngineDefinitionMessageStartPreparationRequest & Readonly<{
   expectedIntent: EngineIntent;
+  /** The registered deployment of the definition version, as `engineDeploymentScope` answered it. */
+  deployment: EngineDeploymentScope;
 }>;
 
 type Refusal = Readonly<{
@@ -112,7 +115,7 @@ export async function startBpmnDefinitionMessageStart(
     return integrityFailure(EngineDefinitionMessageStartFailureCode.ConstructorDrift,
       "The recomputed Message start differs from the prepared intent.");
   }
-  const dispatched = await dispatchStart(request.host, prepared);
+  const dispatched = await dispatchStart(request.host, prepared, request.deployment);
   switch (dispatched.kind) {
     case StartDispatchKind.Started:
       return { status: EngineDefinitionMessageStartStatus.Started };

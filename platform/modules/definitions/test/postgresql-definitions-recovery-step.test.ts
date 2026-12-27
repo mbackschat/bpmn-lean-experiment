@@ -10,6 +10,7 @@ import {
   PostgresqlDirectStartRecoveryStep,
   PostgresqlMessageStartRecoveryStep,
 } from "@bpmn-lean/platform-definitions";
+import { readyStart, testDeployment } from "./support/direct-start-host.ts";
 
 test("Definitions recovery exposes one erasable closed step result", () => {
   assert.deepEqual(Object.values(PostgresqlDefinitionsRecoveryStepKind), [
@@ -35,7 +36,7 @@ test("database driver failures remain infrastructure failures", async () => {
       },
     } as never,
     host: {
-      start: async () => ({ status: "started" }),
+      ready: readyStart(async () => ({ status: "started" })),
       describe: async () => ({ status: "matching" }),
     },
   });
@@ -89,10 +90,10 @@ test("a prepared direct dispatch transition changes nothing until its fence appl
       },
     } as never,
     host: {
-      start: async () => {
+      ready: readyStart(async () => {
         hostCalls += 1;
         return { status: "started" as const };
-      },
+      }),
       describe: async () => {
         hostCalls += 1;
         return { status: "matching" as const };
@@ -154,10 +155,10 @@ test("PostgreSQL direct recovery rejects missing, empty, and noncanonical comman
         }),
       } as never,
       host: {
-        start: async () => {
+        ready: readyStart(async () => {
           hostCalls += 1;
           return { status: "started" };
-        },
+        }),
         describe: async () => {
           hostCalls += 1;
           return { status: "matching" };
@@ -220,10 +221,10 @@ test("PostgreSQL recovery clones the driver bytea before deferred host dispatch"
       }),
     } as never,
     host: {
-      start: async (reservation) => {
+      ready: readyStart(async (reservation) => {
         dispatchedBytes = Uint8Array.from(reservation.startCommandBytes);
         return { status: "started" };
-      },
+      }),
       describe: async () => ({ status: "matching" }),
     },
   });
@@ -252,7 +253,7 @@ for (const [description, kind, written] of [
     const recovery = new PostgresqlDirectStartRecoveryStep({
       runtime: rows.runtime,
       host: {
-        start: async () => assert.fail("a dispatched start is described, never dispatched again"),
+        ready: readyStart(async () => assert.fail("a dispatched start is described, never dispatched again")),
         describe: async () => ({ status: description }),
       },
     });
@@ -269,6 +270,7 @@ for (const [description, kind, written] of [
       runtime: rows.runtime,
       artifacts: {} as never,
       host: {
+        deployment: async () => testDeployment,
         start: async () => assert.fail("a dispatched start is described, never dispatched again"),
         describe: async () => ({ status: description }),
       },

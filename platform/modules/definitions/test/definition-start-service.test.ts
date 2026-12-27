@@ -32,6 +32,7 @@ import type {
   ExactArtifactStore,
   NewDefinitionMetadata,
 } from "@bpmn-lean/platform-definitions";
+import { testDeployment } from "./support/direct-start-host.ts";
 
 const encoder = new TextEncoder();
 const emptyStartCommand = { initialVariables: [] } as const;
@@ -485,6 +486,7 @@ function createFixture(
               protocol: "bpmn-direct-start-v1",
               intentSha256: "a".repeat(64),
             },
+            deployment: testDeployment,
           };
         case EngineDefinitionStartStatus.Rejected:
           return {
@@ -500,6 +502,7 @@ function createFixture(
           };
       }
     },
+    definitionVersionDeployment: async () => testDeployment,
     startPreparedDefinitionVersion: async (request) => {
       markStartEntered();
       await options.startGate;
