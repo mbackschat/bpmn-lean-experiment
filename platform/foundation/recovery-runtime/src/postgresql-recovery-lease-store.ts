@@ -38,6 +38,31 @@ type LockedLeaseRow = PostgresqlRow & Readonly<{
   lease_token: string | null;
 }>;
 
+/**
+ * Deletes a family's rows that nobody has worked on for a day after they were due: an item decided elsewhere, as by its
+ * user, is no candidate any more, so no claim would ever reach its row. An item that is a candidate after all gets a new
+ * row and loses its count of attempts. The supplied candidates keep theirs, which are their places in the queue, and a
+ * row another claim holds is left alone. The limit keeps the statement short after a long outage; `now()` is stable, so
+ * the index bounds the search, which `clock_timestamp()` would not allow.
+ */
+const deleteAbandonedRows = `
+  WITH abandoned AS MATERIALIZED (
+    SELECT item_key
+    FROM bpmn_platform.recovery_leases
+    WHERE family = $1
+      AND (
+        (state = 'ready' AND next_attempt_at < now() - interval '1 day')
+        OR (state = 'leased' AND lease_expires_at < now() - interval '1 day')
+      )
+      AND item_key <> ALL($2::bytea[])
+    LIMIT 1000
+    FOR UPDATE SKIP LOCKED
+  )
+  DELETE FROM bpmn_platform.recovery_leases AS lease
+  USING abandoned
+  WHERE lease.family = $1 AND lease.item_key = abandoned.item_key
+`;
+
 /** PostgreSQL lease adapter over a caller-owned runtime. */
 export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
   readonly #runtime: PostgresqlRuntime;
@@ -50,6 +75,9 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
    * Claims a batch in one committed `READ COMMITTED` transaction: the items eligible longest come first, items eligible
    * alike in the supplied order. A completed item that is supplied again is eligible anew from then, so it waits behind
    * every item the batch size left out; in the supplied order alone the first items would take every batch.
+   *
+   * A claim is what adds rows, so it also deletes the family's abandoned ones. It does so last: another claim's insert may
+   * wait for a row deleted here, and this transaction must then wait for nothing itself.
    */
   async claimCandidates(
     input: ClaimCandidatesInput,
@@ -143,6 +171,7 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
           attempt: decodePositiveSafeInteger(result.attempt_count, "attempt_count"),
         });
       }
+      await session.query({ text: deleteAbandonedRows, values: [snapshot.family, candidateBuffers] });
       return leases;
     });
   }

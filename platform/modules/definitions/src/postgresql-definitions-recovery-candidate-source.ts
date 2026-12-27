@@ -73,6 +73,20 @@ export class PostgresqlDefinitionsRecoveryCandidateSource {
   }
 }
 
+/**
+ * A schedule the engine keeps and nobody cancels has nothing to report before it is due, so asking at every poll would
+ * only load the engine. It is a candidate again ten seconds early, for a database clock behind the engine's, so its
+ * instance is shown as soon as it starts. Both instants are canonical UTC text, whose order in "C" is that of time: a
+ * cast would let one corrupt row fail the page of them all.
+ */
+const waitingSchedule = `
+  schedule.state = 'scheduled'
+  AND schedule.due_at COLLATE "C" > to_char(
+    (clock_timestamp() + interval '10 seconds') AT TIME ZONE 'UTC',
+    'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
+  )
+`;
+
 function recoveryPopulation(
   family: DefinitionsRecoveryFamily,
 ): Pick<RecoveryCandidatePopulation, "text" | "key"> {
@@ -113,7 +127,8 @@ function recoveryPopulation(
         text: `
           SELECT schedule.process_id, schedule.version, schedule.schedule_id
           FROM bpmn_platform.definition_schedules AS schedule
-          WHERE schedule.state IN ('creating', 'creatingHost', 'scheduled', 'cancelling')
+          WHERE (
+            schedule.state IN ('creating', 'creatingHost', 'scheduled', 'cancelling')
             OR NOT schedule.cleanup_complete
             OR (
               schedule.state = 'started'
@@ -124,6 +139,8 @@ function recoveryPopulation(
                   AND confirmed.state = 'confirmed'
               )
             )
+          )
+          AND NOT (${waitingSchedule})
         `,
         key: {
           columns: "process_id, version, schedule_id",
