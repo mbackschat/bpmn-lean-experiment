@@ -1,0 +1,523 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "juel-core-forms-double-members-kept",
+    "sha256": "7e672087653f95d2645f91ea58a88a7bbcef3a723f23ff4e523423961dbe7517"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "f8d21e999bb7e0df3a8d3cee3fb6066b7f4bb9925a4f7c9132a1f4cc3264c44c"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "decimals",
+            "value": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "decimal",
+                  "coefficient": "15",
+                  "scale": 1
+                }
+              ]
+            }
+          },
+          {
+            "name": "integers",
+            "value": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "integer",
+                  "value": 1
+                },
+                {
+                  "kind": "integer",
+                  "value": 2
+                }
+              ]
+            }
+          },
+          {
+            "name": "one",
+            "value": {
+              "kind": "integer",
+              "value": 1
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "reload",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "decimals",
+            "value": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "decimal",
+                  "coefficient": "15",
+                  "scale": 1
+                }
+              ]
+            }
+          },
+          {
+            "name": "integers",
+            "value": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "integer",
+                  "value": 1
+                },
+                {
+                  "kind": "integer",
+                  "value": 2
+                }
+              ]
+            }
+          },
+          {
+            "name": "one",
+            "value": {
+              "kind": "integer",
+              "value": 1
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "start",
+        "tasks": [
+          {
+            "elementId": "UserTask_Written",
+            "name": "Observe in the transaction that writes"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "reload",
+        "tasks": [
+          {
+            "elementId": "UserTask_Reloaded",
+            "name": "Observe after the database gave them back"
+          }
+        ]
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "start",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "reload",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "reload",
+        "state": "ACTIVE"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Run_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "decimals",
+            "value": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "decimal",
+                  "coefficient": "15",
+                  "scale": 1
+                }
+              ]
+            }
+          },
+          {
+            "name": "integers",
+            "value": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "integer",
+                  "value": 1
+                },
+                {
+                  "kind": "integer",
+                  "value": 2
+                }
+              ]
+            }
+          },
+          {
+            "name": "one",
+            "value": {
+              "kind": "integer",
+              "value": 1
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Run_1",
+              "elementId": "UserTask_Written",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Observe in the transaction that writes",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": [
+                {
+                  "name": "decimalsContainDouble",
+                  "value": {
+                    "kind": "boolean",
+                    "value": false
+                  }
+                },
+                {
+                  "name": "entriesContainDouble",
+                  "value": {
+                    "kind": "boolean",
+                    "value": true
+                  }
+                },
+                {
+                  "name": "entriesContainInteger",
+                  "value": {
+                    "kind": "boolean",
+                    "value": false
+                  }
+                },
+                {
+                  "name": "firstMemberIsZero",
+                  "value": {
+                    "kind": "boolean",
+                    "value": true
+                  }
+                },
+                {
+                  "name": "firstMemberText",
+                  "value": {
+                    "kind": "string",
+                    "value": "first=0.0"
+                  }
+                },
+                {
+                  "name": "integersContainDouble",
+                  "value": {
+                    "kind": "boolean",
+                    "value": false
+                  }
+                },
+                {
+                  "name": "integersContainInteger",
+                  "value": {
+                    "kind": "boolean",
+                    "value": true
+                  }
+                },
+                {
+                  "name": "integersIndexOfDouble",
+                  "value": {
+                    "kind": "integer",
+                    "value": -1
+                  }
+                },
+                {
+                  "name": "listsEqual",
+                  "value": {
+                    "kind": "boolean",
+                    "value": true
+                  }
+                },
+                {
+                  "name": "membersContainNan",
+                  "value": {
+                    "kind": "boolean",
+                    "value": true
+                  }
+                },
+                {
+                  "name": "membersContainNegativeZero",
+                  "value": {
+                    "kind": "boolean",
+                    "value": false
+                  }
+                },
+                {
+                  "name": "membersContainText",
+                  "value": {
+                    "kind": "boolean",
+                    "value": false
+                  }
+                },
+                {
+                  "name": "membersContainZero",
+                  "value": {
+                    "kind": "boolean",
+                    "value": true
+                  }
+                },
+                {
+                  "name": "membersIndexOfNan",
+                  "value": {
+                    "kind": "integer",
+                    "value": 1
+                  }
+                },
+                {
+                  "name": "nestedContainsEqualList",
+                  "value": {
+                    "kind": "boolean",
+                    "value": true
+                  }
+                }
+              ]
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "reload",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Run_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "decimals",
+            "value": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "decimal",
+                  "coefficient": "15",
+                  "scale": 1
+                }
+              ]
+            }
+          },
+          {
+            "name": "integers",
+            "value": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "integer",
+                  "value": 1
+                },
+                {
+                  "kind": "integer",
+                  "value": 2
+                }
+              ]
+            }
+          },
+          {
+            "name": "one",
+            "value": {
+              "kind": "integer",
+              "value": 1
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Run_1",
+              "elementId": "UserTask_Reloaded",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Observe after the database gave them back",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": [
+                {
+                  "name": "decimalsContainDouble",
+                  "value": {
+                    "kind": "boolean",
+                    "value": false
+                  }
+                },
+                {
+                  "name": "entriesContainDouble",
+                  "value": {
+                    "kind": "boolean",
+                    "value": true
+                  }
+                },
+                {
+                  "name": "entriesContainInteger",
+                  "value": {
+                    "kind": "boolean",
+                    "value": false
+                  }
+                },
+                {
+                  "name": "firstMemberIsZero",
+                  "value": {
+                    "kind": "boolean",
+                    "value": true
+                  }
+                },
+                {
+                  "name": "firstMemberText",
+                  "value": {
+                    "kind": "string",
+                    "value": "first=0.0"
+                  }
+                },
+                {
+                  "name": "integersContainDouble",
+                  "value": {
+                    "kind": "boolean",
+                    "value": false
+                  }
+                },
+                {
+                  "name": "integersContainInteger",
+                  "value": {
+                    "kind": "boolean",
+                    "value": true
+                  }
+                },
+                {
+                  "name": "integersIndexOfDouble",
+                  "value": {
+                    "kind": "integer",
+                    "value": -1
+                  }
+                },
+                {
+                  "name": "listsEqual",
+                  "value": {
+                    "kind": "boolean",
+                    "value": true
+                  }
+                },
+                {
+                  "name": "membersContainNan",
+                  "value": {
+                    "kind": "boolean",
+                    "value": true
+                  }
+                },
+                {
+                  "name": "membersContainNegativeZero",
+                  "value": {
+                    "kind": "boolean",
+                    "value": false
+                  }
+                },
+                {
+                  "name": "membersContainText",
+                  "value": {
+                    "kind": "boolean",
+                    "value": false
+                  }
+                },
+                {
+                  "name": "membersContainZero",
+                  "value": {
+                    "kind": "boolean",
+                    "value": true
+                  }
+                },
+                {
+                  "name": "membersIndexOfNan",
+                  "value": {
+                    "kind": "integer",
+                    "value": 1
+                  }
+                },
+                {
+                  "name": "nestedContainsEqualList",
+                  "value": {
+                    "kind": "boolean",
+                    "value": true
+                  }
+                }
+              ]
+            },
+            "input": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,403 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "juel-core-forms-double-values",
+    "sha256": "96009bf7b949cd0877987d81073ea2e186c1e16a2e7157e2368d85dbee427e24"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "f8d21e999bb7e0df3a8d3cee3fb6066b7f4bb9925a4f7c9132a1f4cc3264c44c"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "amount",
+            "value": {
+              "kind": "double",
+              "bits": "4591870180066957722"
+            }
+          },
+          {
+            "name": "rates",
+            "value": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "double",
+                  "bits": "0"
+                },
+                {
+                  "kind": "double",
+                  "bits": "13836183955189006336"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "enter-rate",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "amount",
+            "value": {
+              "kind": "double",
+              "bits": "4591870180066957722"
+            }
+          },
+          {
+            "name": "rate",
+            "value": {
+              "kind": "double",
+              "bits": "4614500768194494464"
+            }
+          },
+          {
+            "name": "rates",
+            "value": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "double",
+                  "bits": "0"
+                },
+                {
+                  "kind": "double",
+                  "bits": "13836183955189006336"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "start",
+        "tasks": [
+          {
+            "elementId": "UserTask_Enter",
+            "name": "Enter the rate"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "enter-rate",
+        "tasks": [
+          {
+            "elementId": "UserTask_Check",
+            "name": "Check the rate"
+          }
+        ]
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "start",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "enter-rate",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "enter-rate",
+        "state": "ACTIVE"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Run_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "amount",
+            "value": {
+              "kind": "double",
+              "bits": "4591870180066957722"
+            }
+          },
+          {
+            "name": "rates",
+            "value": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "double",
+                  "bits": "0"
+                },
+                {
+                  "kind": "double",
+                  "bits": "13836183955189006336"
+                }
+              ]
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Run_1",
+              "elementId": "UserTask_Enter",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Enter the rate",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": [
+                {
+                  "name": "computedRates",
+                  "value": {
+                    "kind": "list",
+                    "value": [
+                      {
+                        "kind": "double",
+                        "bits": "4596373779694328218"
+                      },
+                      {
+                        "kind": "double",
+                        "bits": "9221120237041090560"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "name": "exactQuotient",
+                  "value": {
+                    "kind": "double",
+                    "bits": "4613937818241073152"
+                  }
+                },
+                {
+                  "name": "held",
+                  "value": {
+                    "kind": "double",
+                    "bits": "4591870180066957722"
+                  }
+                },
+                {
+                  "name": "infinite",
+                  "value": {
+                    "kind": "double",
+                    "bits": "9218868437227405312"
+                  }
+                },
+                {
+                  "name": "largest",
+                  "value": {
+                    "kind": "double",
+                    "bits": "9218868437227405311"
+                  }
+                },
+                {
+                  "name": "literal",
+                  "value": {
+                    "kind": "double",
+                    "bits": "4609434218613702656"
+                  }
+                },
+                {
+                  "name": "member",
+                  "value": {
+                    "kind": "double",
+                    "bits": "13836183955189006336"
+                  }
+                },
+                {
+                  "name": "nan",
+                  "value": {
+                    "kind": "double",
+                    "bits": "9221120237041090560"
+                  }
+                },
+                {
+                  "name": "negativeInfinite",
+                  "value": {
+                    "kind": "double",
+                    "bits": "18442240474082181120"
+                  }
+                },
+                {
+                  "name": "smallest",
+                  "value": {
+                    "kind": "double",
+                    "bits": "1"
+                  }
+                },
+                {
+                  "name": "sumOfTenths",
+                  "value": {
+                    "kind": "double",
+                    "bits": "4599075939470750516"
+                  }
+                },
+                {
+                  "name": "third",
+                  "value": {
+                    "kind": "double",
+                    "bits": "4599676419421066581"
+                  }
+                },
+                {
+                  "name": "zero",
+                  "value": {
+                    "kind": "double",
+                    "bits": "0"
+                  }
+                }
+              ]
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "enter-rate",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Run_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "amount",
+            "value": {
+              "kind": "double",
+              "bits": "4591870180066957722"
+            }
+          },
+          {
+            "name": "rate",
+            "value": {
+              "kind": "double",
+              "bits": "4614500768194494464"
+            }
+          },
+          {
+            "name": "rates",
+            "value": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "double",
+                  "bits": "0"
+                },
+                {
+                  "kind": "double",
+                  "bits": "13836183955189006336"
+                }
+              ]
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Run_1",
+              "elementId": "UserTask_Check",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Check the rate",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": [
+                {
+                  "name": "amountIsStillEqual",
+                  "value": {
+                    "kind": "boolean",
+                    "value": true
+                  }
+                },
+                {
+                  "name": "doubled",
+                  "value": {
+                    "kind": "double",
+                    "bits": "4619004367821864960"
+                  }
+                },
+                {
+                  "name": "entered",
+                  "value": {
+                    "kind": "double",
+                    "bits": "4614500768194494464"
+                  }
+                },
+                {
+                  "name": "enteredText",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=3.25"
+                  }
+                }
+              ]
+            },
+            "input": "command"
+          }
+        ]
+      }
+    ]
+  }
+}
