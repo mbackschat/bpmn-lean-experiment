@@ -50,10 +50,10 @@ const witnesses = [
   "scenarios/open-rows/conditional-start-population/two-definitions-one-request.population-scenario.json",
   "scenarios/message-key-correlation/unique.population-scenario.json",
   // The issuer: `camunda:initiator` variables hold the user each start was made as, whichever Workflow handed it on.
-  "scenarios/open-rows/signal-broadcast-population/kernel-issuer-broadcast.population-scenario.json",
-  "scenarios/open-rows/signal-broadcast-population/kernel-issuer-thrown-signal.population-scenario.json",
-  "scenarios/open-rows/message-start-population/kernel-issuer-publication.population-scenario.json",
-  "scenarios/open-rows/conditional-start-population/kernel-issuer-evaluation.population-scenario.json",
+  "scenarios/open-rows/signal-broadcast-population/issuer-broadcast.population-scenario.json",
+  "scenarios/open-rows/signal-broadcast-population/issuer-thrown-signal.population-scenario.json",
+  "scenarios/open-rows/message-start-population/issuer-publication.population-scenario.json",
+  "scenarios/open-rows/conditional-start-population/issuer-evaluation.population-scenario.json",
 ];
 
 type Step = Readonly<Record<string, JsonValue>>;
@@ -190,7 +190,7 @@ test("each population mechanism answers through the hosted ingress as through th
 
 test("commands settle with the runner's resolutions while the ingress continues as new between their receivers", async () => {
   const fanOuts = witnesses.filter((witness) =>
-    witness.includes("broadcast-two-definitions") || witness.includes("one-start-fails") || witness.includes("kernel-issuer-broadcast"));
+    witness.includes("broadcast-two-definitions") || witness.includes("one-start-fails") || witness.includes("/issuer-broadcast"));
   assert.equal(await witnessed(12, fanOuts), fanOuts.length);
 });
 
