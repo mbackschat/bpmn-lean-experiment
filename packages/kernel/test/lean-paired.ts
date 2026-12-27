@@ -295,6 +295,13 @@ export function evaluate(expression: unknown, variables: readonly unknown[], now
   return kernelTesting.runBatchCase(batchCase);
 }
 
+/** One rule of Java's `double` over text operands, as `kernelRun --batch` answers `double`: a `BigDecimal` as a pair. */
+export function double(operation: string, operands: readonly string[]): string | readonly string[] | null {
+  const batchCase = { entry: "double", operation, operands };
+  record(batchCase);
+  return kernelTesting.runBatchCase(batchCase) as string | readonly string[] | null;
+}
+
 /** A name set as the IL's accounts give it: the names, or every name. */
 export type Reads = Readonly<{ names: readonly string[]; all: boolean }>;
 

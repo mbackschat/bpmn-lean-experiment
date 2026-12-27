@@ -118,70 +118,22 @@ def computedText {α : Type} (length : Nat) (build : Unit → Eval α) : Eval α
 def joinText (left right : String) : Eval String :=
   computedText ((utf16 left).length + (utf16 right).length) fun _ => .ok (left ++ right)
 
-/-- Java `String.trim`: strip characters up to U+0020 at both ends. -/
-def javaTrim (chars : List Char) : List Char :=
-  let blank (char : Char) : Bool := char.toNat ≤ 0x20
-  ((chars.dropWhile blank).reverse.dropWhile blank).reverse
-
 /-! ## Numeric text -/
-
-/-- Digits, then the rest. -/
-def digitRun (chars : List Char) (digit : Char → Bool) : List Char × List Char :=
-  (chars.takeWhile digit, chars.dropWhile digit)
-
-/-- An optional point and its digits, then the rest. -/
-def fractionRun (chars : List Char) (digit : Char → Bool) : List Char × List Char :=
-  match chars with
-  | '.' :: rest => digitRun rest digit
-  | rest => ([], rest)
-
-def isHex (char : Char) : Bool := char.isDigit || ('a' ≤ char && char ≤ 'f') || ('A' ≤ char && char ≤ 'F')
-
-/-- An exponent marker in `markers`, an optional sign and digits, and nothing else. -/
-def exponentOnly (markers : List Char) : List Char → Bool
-  | marker :: rest => markers.contains marker && (signedDigits? rest).isSome
-  | [] => false
-
-def decimalFloat (chars : List Char) : Bool :=
-  let (whole, afterWhole) := digitRun chars Char.isDigit
-  let (fraction, rest) := fractionRun afterWhole Char.isDigit
-  (!whole.isEmpty || !fraction.isEmpty) && (rest.isEmpty || exponentOnly ['e', 'E'] rest)
-
-def hexFloat : List Char → Bool
-  | '0' :: marker :: chars =>
-    let (whole, afterWhole) := digitRun chars isHex
-    let (fraction, rest) := fractionRun afterWhole isHex
-    (marker == 'x' || marker == 'X') && (!whole.isEmpty || !fraction.isEmpty) && exponentOnly ['p', 'P'] rest
-  | _ => false
-
-/-- `Double.valueOf` acceptance after `String.trim`; the Double itself is never built. -/
-def doubleText (text : String) : Bool :=
-  let (_, body) := unsign (javaTrim text.toList)
-  let numeral := match body.getLast? with
-    | some suffix => if ['f', 'F', 'd', 'D'].contains suffix then body.dropLast else body
-    | none => body
-  body == "NaN".toList || body == "Infinity".toList || decimalFloat numeral || hexFloat numeral
 
 /-- `new BigDecimal(String)`: sign, digits with at most one point and at least one digit, an optional exponent. -/
 def decimalText (text : String) : Eval (Int × Int) :=
   let (negative, body) := unsign text.toList
-  let (whole, afterWhole) := digitRun body Char.isDigit
-  let (fraction, rest) := fractionRun afterWhole Char.isDigit
-  let exponent? : Option Int := match rest with
-    | [] => some 0
-    | marker :: tail => if marker == 'e' || marker == 'E' then signedDigits? tail else none
-  match exponent? with
+  match decimalNumeral? body with
   | none => fail elError
-  | some exponent =>
-    let scale : Int := fraction.length - exponent
-    if whole.isEmpty && fraction.isEmpty then fail elError
+  | some (digits, exponent) =>
+    let scale := -exponent
     -- dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them.
-    else if whole.length + fraction.length > decimalBound then limit "juel.decimalRange"
+    if digits.length > decimalBound then limit "juel.decimalRange"
     else if scale < -2147483648 || scale > 2147483647 then fail elError
     -- dynamic-only(capacity CIB-LIM-0010): a scale this large is exact in Java but unbounded work here.
     else if scale > decimalBound || scale < -decimalBound then limit "juel.decimalRange"
     else
-      let magnitude : Int := (whole ++ fraction).foldl (fun total char => total * 10 + (char.toNat - '0'.toNat)) 0
+      let magnitude : Int := decimalNumber digits
       .ok (if negative then -magnitude else magnitude, scale)
 
 /-! ## Values -/
@@ -293,17 +245,25 @@ def toDecimal (value : JVal) : Eval (Int × Int) :=
       if !isAscii text then limit "juel.nonAsciiText" else decimalText text
     | .null | .bool _ | .list _ | .map _ => fail elError
 
-def convertsToDouble (value : JVal) : Bool :=
-  if isBlank value then true
+/-- Whether `value` converts to a Double, which no evaluation holds: the conversion fails as Java's does. -/
+def convertsToDouble (value : JVal) : Eval Unit :=
+  if isBlank value then .ok ()
   else match value with
-    | .int _ _ | .decimal _ _ => true
-    | .string text => doubleText text
-    | .null | .bool _ | .list _ | .map _ => false
+    | .int _ _ | .decimal _ _ => .ok ()
+    | .string text =>
+      match Double.doubleNumeral? text with
+      | none => fail elError
+      -- dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them.
+      | some numeral => if numeral.digitCount > decimalBound then limit "juel.decimalRange" else .ok ()
+    | .null | .bool _ | .list _ | .map _ => fail elError
 
-/-- A rule whose result is a Double: either conversion fails as Java's does, or the Double is a kernel limit. -/
-def double (left right : JVal) : Eval JVal :=
+/-- A rule whose result is a Double: a conversion fails as Java's does, the left one first, or the Double is a kernel
+limit. -/
+def double (left right : JVal) : Eval JVal := do
+  convertsToDouble left
+  convertsToDouble right
   -- dynamic-only(mechanism PLAN:A3): whether an operand converts to a Double depends on the run's data.
-  if convertsToDouble left && convertsToDouble right then limit "juel.double" else fail elError
+  limit "juel.double"
 
 /-- `BigDecimal.toString`: plain notation unless the scale is negative or the adjusted exponent is below −6. -/
 def decimalString (coefficient scale : Int) : String :=

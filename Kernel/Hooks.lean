@@ -1,5 +1,6 @@
 module
 
+public import Kernel.IL.Double
 public import Kernel.State
 public import Kernel.State.Crossing
 public import Kernel.State.Removal

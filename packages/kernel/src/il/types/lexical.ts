@@ -46,6 +46,39 @@ export function integerLexeme(digits: string): bigint | null {
   return value <= 9223372036854775807n ? value : null;
 }
 
+/** Java `String.trim`: strip characters up to U+0020 at both ends. */
+export function javaTrim(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) <= 0x20) start += 1;
+  while (end > start && value.charCodeAt(end - 1) <= 0x20) end -= 1;
+  return value.slice(start, end);
+}
+
+/**
+ * The exponent a number's text writes, an optional sign and digits, or ±10^10 for a greater one, so that no long exponent
+ * is converted: a million digits took 65 ms (Node 26.14, 2026-12-27). Every reader answers alike for either value. It is
+ * outside a `BigDecimal`'s scale, and a Double's zero or infinity, by more than any digits a JavaScript string can hold
+ * before it could move the point back, which is why Lean states the reading without this step.
+ */
+export function numeralExponent(text: string): bigint {
+  const [, sign = "", digits = ""] = /^([+-]?)0*([0-9]*)$/u.exec(text) ?? [];
+  const magnitude = digits.length > 10 ? 10n ** 10n : BigInt(digits);
+  return sign === "-" ? -magnitude : magnitude;
+}
+
+/**
+ * The unsigned number `new BigDecimal(String)` and `Double.valueOf` share, as its digits and a power of ten: ASCII digits
+ * with at most one point and at least one digit, then an optional exponent. The digits are as written, every zero
+ * included, so that a caller can refuse a long text before it computes their number.
+ */
+export function decimalNumeral(text: string): readonly [digits: string, exponent: bigint] | null {
+  const match = /^([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/u.exec(text);
+  if (match === null) return null;
+  const [, whole = "", fraction = "", exponent = "0"] = match;
+  return whole.length + fraction.length === 0 ? null : [whole + fraction, numeralExponent(exponent) - BigInt(fraction.length)];
+}
+
 /** The number the `count` ASCII digits of `chars` from `start` spell, when they are all digits. */
 function digitsAt(chars: readonly string[], start: number, count: number): number | null {
   const part = chars.slice(start, start + count);

@@ -537,7 +537,7 @@ Sixteen calibration probes (P01–P16, 11:10–17:08, about 9.7 agent hours of a
 
 **AD4. The value domain widens inside the ceiling (T2).**
 - `Value` gains Double, negative Integer and Date.
-  - **Double** is IEEE binary64, carried as its bit pattern so that equality stays lawful, and computed through the platform double in both kernels.
+  - **Double** is IEEE binary64, carried as its bit pattern so that equality stays lawful, and computed exactly over integers with one rounding rule in both kernels ([`Kernel/IL/Double.lean`](../Kernel/IL/Double.lean)). Until 2026-12-27 this said “through the platform double”, which spike T2 built and measured to agree byte for byte. The results are the same, since IEEE 754 fixes them; but Lean's `Float` is opaque, so the agreement would rest on an assumption and no proof could evaluate a result, and reading a text and writing one need the rounding rule anyway.
   - **Negative Integer** is a domain widening, not a new arm. `Value.int` is already `Int` (`Expression.lean:19`), but the domain is `0..9007199254740991` and the wire grammar is unsigned, `0|[1-9][0-9]*` ([DATA-SEMANTICS-SPEC](kernel/semantics/DATA-SEMANTICS-SPEC.md) lines 14 and 16). Both widen to the symmetric range, and the codecs follow. `Decimal` already carries a signed coefficient.
   - **Date** is an instant in epoch milliseconds, as CIB's `java.util.Date` holds it.
 - EL coercion follows the EL specification, and the pinned `cibseven-juel` stays the oracle.
@@ -559,7 +559,7 @@ Sixteen calibration probes (P01–P16, 11:10–17:08, about 9.7 agent hours of a
   - **NaN:** results are canonicalized to `0x7ff8000000000000`, because x86-64 and ARM64 produce different NaNs and Java's `Double.equals` canonicalizes. `0.0 == -0.0` is false in JUEL (`BooleanOperations.java:148-149`), which bit equality reproduces. `NaN <= 1` is true in Java (`:116-134`), which the existing `relational` reproduces when an unordered pair reads as equal.
   - **Placement:** Double numerics serve JUEL, Decision, Multi-Instance and Correlation, and features never import each other (`Feature.Data.evaluate` calls the JUEL evaluator, so splitting `Feature/Data` cannot work), so they live in `Kernel/IL/Double.lean`, after the `Kernel/IL/Timer.lean` precedent, with a module-table row (T2b).
   - **JVM version:** `Double.toString` differs between JDK 17 and JDK 21 on 0.31% of doubles. The oracle runs JDK 21 (`verify.yml:283`), and the profile does not record the JVM, so the profile's environment gains a JVM item and a register entry.
-  - **Proof risk:** Lean's `Float` is opaque, so a law cannot state a Double result. The proof tax is low today only because JUEL has no laws (a KD6 scope risk).
+  - **Proof risk:** none from the numbers since the arithmetic runs over integers (2026-12-27): a law can state a Double result, which Lean's opaque `Float` would not allow. The proof tax is low today also because JUEL has no laws (a KD6 scope risk).
 
 **AD5. Every runtime `unsupported` code is classified (T9).**
 - Guard 20 already pairs each runtime `unsupported` code with an admission refusal, or marks it dynamic-only.

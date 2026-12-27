@@ -12,13 +12,14 @@ import { projectRoot } from "./pipeline-target-support.ts";
 
 type Coercion = Readonly<{
   double: (left: unknown, right: unknown) => unknown;
+  toDecimal: (value: unknown) => unknown;
   text: (value: string) => unknown;
   firstIndex: (needle: string, haystack: string) => number;
   lastIndex: (needle: string, haystack: string) => number;
   replaceUnits: (target: string, replacement: string, value: string) => string;
 }>;
 
-const { double, firstIndex, lastIndex, replaceUnits, text } =
+const { double, firstIndex, lastIndex, replaceUnits, text, toDecimal } =
   // guard-exception(16): lean-law Kernel.Feature.Data.Juel.replaceUnits: the module that holds the internal searches.
   await import(path.join(projectRoot, "packages/kernel/dist/feature/data/juel/coercion.js")) as Coercion;
 const { significantDigits } =
@@ -39,6 +40,13 @@ const readings: readonly (readonly [string, () => void])[] = [
   ["the reading as a Double of digits before another letter", () => {
     const failed = double(text("nine"), text("1.0"));
     assert.deepEqual(double(text(`${"9".repeat(100_000)}x`), text("1.0")), failed);
+  }],
+  ["the reading as a Double and as a Decimal of an exponent of a million digits, a hundred times each", () => {
+    const exponent = `1.0e${"9".repeat(1_000_000)}`;
+    for (let operand = 0; operand < 100; operand += 1) {
+      double(text(exponent), text("1.0"));
+      toDecimal(text(exponent));
+    }
   }],
   ["the count of significant digits around a run of zeros", () => { assert.equal(significantDigits(10n ** 100_000n + 1n), 100_001); }],
 ];
