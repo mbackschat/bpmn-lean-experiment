@@ -401,7 +401,7 @@ class MemoryScheduleRepository implements DefinitionScheduleRepository {
     return this.record === null ? [] : [structuredClone(this.record)];
   }
   async listForReconciliation() {
-    return this.record === null ? [] : [structuredClone(this.record)];
+    return this.record === null ? [] : [{ ...this.record.reference }];
   }
   async compareAndSet(
     _reference: DefinitionScheduleReference,
@@ -469,7 +469,7 @@ class MemoryPublicationRepository implements MessageStartPublicationRepository {
     return structuredClone(this.record);
   }
   async listForReconciliation() {
-    return this.record === null ? [] : [structuredClone(this.record)];
+    return this.record === null ? [] : [this.record.publicationId];
   }
   async compareAndSet(
     _publicationId: string,
@@ -533,7 +533,8 @@ function scheduleHost(
       phase: DefinitionScheduleHostPhase.Pending,
       paused: true,
     }),
-    delete: async () => undefined,
+    hold: async () => { throw new Error("an answered creation is paused, not held"); },
+    delete: async () => true,
   };
 }
 

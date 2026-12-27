@@ -45,9 +45,11 @@ export {
 export { PageKind, type Batch, type ExecutionTransition, type OccurrenceTransition, type PublicationPage } from "./publication.js";
 export {
   ScheduleCreation,
+  ScheduleHold,
   SchedulePhase,
   assessSchedule,
   scheduleActionAtMs,
+  scheduleHold,
   scheduleCatchupWindowMs,
   type ExpectedSchedule,
   type OneShotScheduleRequest,

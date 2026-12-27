@@ -10,6 +10,7 @@ import {
   PostgresqlDirectStartRecoveryStep,
   PostgresqlMessageStartRecoveryStep,
 } from "@bpmn-lean/platform-definitions";
+import type { DefinitionMetadata } from "@bpmn-lean/platform-definitions";
 import { readyStart, testDeployment } from "./support/direct-start-host.ts";
 
 test("Definitions recovery exposes one erasable closed step result", () => {
@@ -273,6 +274,12 @@ for (const [state, description, kind, written] of [
     const recovery = new PostgresqlMessageStartRecoveryStep({
       runtime: rows.runtime,
       artifacts: {} as never,
+      identities: {
+        processInstanceId: () => "message-instance",
+        commandId: (id) => `command:${id}`,
+        workflowId: () => "workflow:described-publication",
+      },
+      definitions: { get: async () => describedDefinition },
       host: {
         deployment: async () => testDeployment,
         start: async () => assert.fail("a dispatched start is described, never dispatched again"),
@@ -322,6 +329,21 @@ const definitionColumns = {
   start_capabilities_json: JSON.stringify({ messageStarts: [], timerStarts: [] }),
 };
 
+const describedDefinition: DefinitionMetadata = {
+  processId: "process",
+  version: 1,
+  source: { kind: "bpmnSource", id: "process.bpmn", sha256: "a".repeat(64), byteLength: 42, declaredEncoding: null, decodedAs: "UTF-8" },
+  semanticProfile: "profile-1",
+  startCapabilities: {
+    messageStarts: [{
+      startEventId: "MessageStart",
+      channel: { kind: "operationMessage", interfaceId: "Interface", interfaceOperationId: "Operation", messageId: "Message" },
+    }],
+    timerStarts: [],
+  },
+  sourceOverlay: null,
+};
+
 function directRow() {
   return {
     process_instance_id: text("described-instance"),
@@ -355,6 +377,7 @@ function messageRow() {
   return {
     publication_id: text("described-publication"),
     ...definitionColumns,
+    start_capabilities_json: JSON.stringify(describedDefinition.startCapabilities),
     message_start_event_id: text("MessageStart"),
     message_interface_id: text("Interface"),
     message_interface_operation_id: text("Operation"),

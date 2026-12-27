@@ -40,7 +40,7 @@ import {
 export type PostgresqlDefinitionScheduleRecoveryStepOptions = Readonly<{
   runtime: PostgresqlRuntime;
   artifacts: ExactArtifactStore;
-  host: Pick<DefinitionScheduleHost, "createOrCompare" | "inspect" | "pause" | "delete">;
+  host: Pick<DefinitionScheduleHost, "createOrCompare" | "inspect" | "pause" | "hold" | "delete">;
 }>;
 
 /** Prepares one bounded Schedule lifecycle step and defers every write to its fence. */
@@ -80,11 +80,20 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
       case DefinitionScheduleState.Creating:
         return apply(record, { state: DefinitionScheduleState.CreatingHost });
       case DefinitionScheduleState.CreatingHost:
-        return await this.#observe(record, "createOrCompare");
+        return await this.#observe(record, "createOrCompare", false);
       case DefinitionScheduleState.Scheduled:
-        return await this.#observe(record, "inspect");
+        return await this.#observe(record, "inspect", false);
       case DefinitionScheduleState.Cancelling:
-        return await this.#cancel(record);
+        return record.cancellationOrigin === null
+          ? failRecovery(
+              PostgresqlDefinitionsRecoveryFailureCode.StoredCorruption,
+              PostgresqlDefinitionsRecoveryFailureEvidence.Lifecycle,
+            )
+          : await this.#observe(
+              record,
+              record.cancellationOrigin === DefinitionScheduleState.CreatingHost ? "hold" : "pause",
+              true,
+            );
       case DefinitionScheduleState.Started:
         return await this.#finish(record, true);
       case DefinitionScheduleState.Refused:
@@ -98,7 +107,8 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
 
   async #observe(
     record: DefinitionScheduleRecord,
-    operation: "createOrCompare" | "inspect",
+    operation: "createOrCompare" | "inspect" | "pause" | "hold",
+    expectPaused: boolean,
   ): Promise<PostgresqlDefinitionsRecoveryStepResult> {
     const request = await this.#request(record);
     if (isFailure(request)) return request;
@@ -108,43 +118,17 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
     } catch {
       return retryHostUnavailable();
     }
-    return applyHostResult(record, result, false);
+    const step = applyHostResult(record, result, expectPaused);
+    // A failure is recorded for good, unlike a change, which its fence compares with the row: a request may have moved the
+    // row on during the call, and the answer then says nothing against it.
+    return step.kind !== PostgresqlDefinitionsRecoveryStepKind.Complete && !await this.#isCurrent(record)
+      ? completeWithoutDatabaseChange()
+      : step;
   }
 
-  async #cancel(
-    record: DefinitionScheduleRecord,
-  ): Promise<PostgresqlDefinitionsRecoveryStepResult> {
-    const request = await this.#request(record);
-    if (isFailure(request)) return request;
-    if (record.cancellationOrigin === DefinitionScheduleState.CreatingHost) {
-      let created;
-      try {
-        created = await this.#options.host.createOrCompare(request);
-      } catch {
-        return retryHostUnavailable();
-      }
-      if (created.phase !== DefinitionScheduleHostPhase.Pending) {
-        return applyHostResult(record, created, false);
-      }
-      if (created.paused) {
-        return failRecovery(
-          PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
-          PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
-        );
-      }
-    } else if (record.cancellationOrigin !== DefinitionScheduleState.Scheduled) {
-      return failRecovery(
-        PostgresqlDefinitionsRecoveryFailureCode.StoredCorruption,
-        PostgresqlDefinitionsRecoveryFailureEvidence.Lifecycle,
-      );
-    }
-    let paused;
-    try {
-      paused = await this.#options.host.pause(request);
-    } catch {
-      return retryHostUnavailable();
-    }
-    return applyHostResult(record, paused, true);
+  async #isCurrent(record: DefinitionScheduleRecord): Promise<boolean> {
+    const current = await readDefinitionScheduleRecoveryRecord(this.#options.runtime, record.reference, false);
+    return current !== null && current.state === record.state;
   }
 
   async #finish(
@@ -160,7 +144,8 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
     const request = await this.#request(record);
     if (isFailure(request)) return request;
     try {
-      await this.#options.host.delete(request);
+      // A stopped Schedule stays until no create still under way could make one that fires; a later step asks again.
+      if (!await this.#options.host.delete(request)) return completeWithoutDatabaseChange();
     } catch {
       return retryHostUnavailable();
     }

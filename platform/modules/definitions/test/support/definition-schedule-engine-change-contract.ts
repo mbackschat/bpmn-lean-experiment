@@ -20,16 +20,22 @@ import {
   DefinitionScheduleIntegrityError,
   DefinitionScheduleService,
   DefinitionScheduleState,
+  DefinitionsRecoveryFamily,
   InMemoryConfirmedProcessInstanceRepository,
+  PostgresqlDefinitionScheduleRecoveryStep,
+  PostgresqlDefinitionsRecoveryStepKind,
+  encodeDefinitionsRecoveryCandidateKey,
 } from "@bpmn-lean/platform-definitions";
 import type {
   DefinitionMetadata,
   DefinitionRepository,
   DefinitionScheduleHost,
+  DefinitionScheduleReference,
   DefinitionScheduleRepository,
   ExactArtifactStore,
   NewDefinitionMetadata,
 } from "@bpmn-lean/platform-definitions";
+import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 type Schedules = EngineHostRuntime["host"]["schedules"];
 
@@ -43,6 +49,24 @@ export type EngineChangeScheduleStore = Readonly<{
   recover: (service: DefinitionScheduleService, host: DefinitionScheduleHost) => Promise<readonly unknown[]>;
   close: () => Promise<void>;
 }>;
+
+/** Recovers one row as the shared platform's worker does, step by step, and returns the step that failed. */
+export async function recoverScheduleThroughWorker(
+  runtime: PostgresqlRuntime,
+  artifacts: ExactArtifactStore,
+  host: DefinitionScheduleHost,
+  reference: DefinitionScheduleReference,
+): Promise<readonly unknown[]> {
+  const recovery = new PostgresqlDefinitionScheduleRecoveryStep({ runtime, artifacts, host });
+  const key = encodeDefinitionsRecoveryCandidateKey({ family: DefinitionsRecoveryFamily.Schedule, reference });
+  // Each step settles one transition; no row of the contracts needs more than these.
+  for (let step = 0; step < 4; step += 1) {
+    const prepared = await recovery.prepare(key);
+    if (prepared.kind !== PostgresqlDefinitionsRecoveryStepKind.Complete) return [prepared];
+    await runtime.transaction(prepared.apply);
+  }
+  return [];
+}
 
 const profile = "schedule-engine-change";
 const dueAt = new Date(2_000).toISOString();
@@ -64,7 +88,7 @@ export function registerScheduleEngineChangeContract(
           assert.deepEqual(await fixture.recover(), []);
           assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Scheduled, "running"]);
           await fixture.service().delete(fixture.reference);
-          assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "absent"]);
+          assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "paused"]);
         } finally {
           await fixture.close();
         }
@@ -75,7 +99,7 @@ export function registerScheduleEngineChangeContract(
         try {
           await fixture.schedules.requestCancellation(fixture.reference);
           assert.deepEqual(await fixture.recover(), []);
-          assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "absent"]);
+          assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "paused"]);
         } finally {
           await fixture.close();
         }
@@ -175,6 +199,7 @@ async function scheduleFixture(
     },
     inspect: (request) => gateway.inspect(request),
     pause: (request) => gateway.pause(request),
+    hold: (request) => gateway.hold(request),
     delete: (request) => gateway.delete(request),
   };
   const put = service(interrupted).put({ ...reference, dueAt });

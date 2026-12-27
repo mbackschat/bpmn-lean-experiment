@@ -19,11 +19,14 @@ import {
   deleteBpmnDefinitionSchedule,
   engineDefinitionScheduleId,
   engineProcessLocatorForCanonicalProcess,
+  holdBpmnDefinitionSchedule,
   inspectBpmnDefinitionSchedule,
   listEngineTimerStartOccurrences,
   observeOpenWork,
+  recoverBpmnDefinitionSchedule,
   pauseBpmnDefinitionSchedule,
   type EngineDefinitionScheduleBindingRequest,
+  type EngineReservedDefinitionScheduleRequest,
 } from "@bpmn-lean/engine-api";
 
 import { deployed, limits, pendingSchedule, scenarioBytes, sha256, standardProfile, testHost, testPopulation, type TestHost } from "./support.ts";
@@ -32,14 +35,16 @@ import { deployed, limits, pendingSchedule, scenarioBytes, sha256, standardProfi
 const due = 2_000;
 const startEvent = "TimerStart_PT1S";
 
+type ScheduleRequest = EngineDefinitionScheduleBindingRequest & EngineReservedDefinitionScheduleRequest;
+
 async function request(host: TestHost, path = "timer-start-event/process.bpmn", version = 1, register = true):
-  Promise<EngineDefinitionScheduleBindingRequest> {
+  Promise<ScheduleRequest> {
   const bytes = await scenarioBytes(path);
   const compiled = await compileBpmnDefinition({ bytes, sourceId: "t", profile: standardProfile, limits });
   if (compiled.status !== EngineDefinitionCompilationStatus.Accepted) throw new Error("not admitted");
   const [start] = compiled.capabilities.starts;
   if (start?.schedule == null) throw new Error("no Timer start");
-  const built: EngineDefinitionScheduleBindingRequest = {
+  const built: ScheduleRequest = {
     host,
     bytes,
     sourceId: "t",
@@ -52,6 +57,7 @@ async function request(host: TestHost, path = "timer-start-event/process.bpmn", 
     timerStart: { startEventId: start.startEventId, schedule: start.schedule },
     scheduleId: engineDefinitionScheduleId({ processId: compiled.definition.ref.definitionKey, version, scheduleId: "s" }),
     dueAtEpochMs: due,
+    processInstanceId: timerInstanceId(version, start.startEventId, due),
     limits,
   };
   return register ? deployed(built) : built;
@@ -193,13 +199,66 @@ test("a stored Schedule whose action no longer matches the definition is drift; 
   }
 });
 
-test("pause expects the Schedule paused afterwards; delete removes it by identifier", async () => {
+test("a reservation of another instance identity is neither read, stopped nor created", async () => {
+  const host = testHost();
+  const selected = await request(host);
+  await createBpmnDefinitionSchedule(selected);
+  const foreign = { ...selected, processInstanceId: "timer:another" };
+  for (const operation of [inspectBpmnDefinitionSchedule, pauseBpmnDefinitionSchedule, holdBpmnDefinitionSchedule, recoverBpmnDefinitionSchedule]) {
+    const answer = await operation(foreign);
+    assert.equal("failure" in answer && answer.failure.code, EngineDefinitionScheduleIntegrityCode.OccurrenceDrift);
+  }
+  assert.deepEqual([host.schedules.created.length, host.schedules.paused], [1, []]);
+});
+
+test("a stopped Schedule stays until the service passed its instant, and one created after that has nothing to fire", async () => {
+  let now = 1_000;
+  const host = testHost(undefined, () => now);
+  const selected = await request(host);
+  const { scheduleId } = selected;
+  assert.deepEqual(await holdBpmnDefinitionSchedule(selected), { status: EngineDefinitionScheduleStatus.Pending, paused: true });
+  assert.deepEqual(await holdBpmnDefinitionSchedule(selected), { status: EngineDefinitionScheduleStatus.Pending, paused: true });
+  assert.deepEqual([host.schedules.created.length, host.schedules.paused], [1, []], "created paused, so it never could fire");
+  now = due + 120_000;
+  assert.equal(await deleteBpmnDefinitionSchedule({ host, scheduleId }), false);
+  now += 1;
+  assert.equal(await deleteBpmnDefinitionSchedule({ host, scheduleId }), true);
+  assert.deepEqual(host.schedules.paused, [scheduleId], "woken once, to process the time it spent paused");
+  assert.deepEqual(await createBpmnDefinitionSchedule(selected), { status: EngineDefinitionScheduleStatus.Missed, paused: false });
+  assert.deepEqual(await pauseBpmnDefinitionSchedule(selected), { status: EngineDefinitionScheduleStatus.Pending, paused: true });
+});
+
+test("a stopped Schedule whose instant the service has not passed is kept, whatever the reader's clock says", async () => {
+  let now = 1_000;
+  const host = testHost(undefined, () => now);
+  const selected = await request(host);
+  await holdBpmnDefinitionSchedule(selected);
+  now = due + 600_000;
+  host.schedules.stored = (created) => pendingSchedule(created, host.taskQueue, true);
+  assert.equal(await deleteBpmnDefinitionSchedule({ host, scheduleId: selected.scheduleId }), false);
+  assert.deepEqual(host.schedules.deleted, []);
+});
+
+test("a missing Schedule is created only while the deployment serves the registered program", async () => {
+  const host = testHost();
+  const reduced = { ...host, served: { ...host.served, timers: false } };
+  const selected = await request(host);
+  const missing = await recoverBpmnDefinitionSchedule({ ...selected, host: reduced });
+  assert.equal(missing.status === EngineDefinitionScheduleStatus.Rejected && missing.failure.code, "host.timers");
+  assert.deepEqual(host.schedules.created, []);
+  await createBpmnDefinitionSchedule(selected);
+  assert.deepEqual(await recoverBpmnDefinitionSchedule({ ...selected, host: reduced }), { status: EngineDefinitionScheduleStatus.Pending, paused: false });
+  assert.deepEqual(await pauseBpmnDefinitionSchedule({ ...selected, host: reduced }), { status: EngineDefinitionScheduleStatus.Pending, paused: true });
+});
+
+test("pause expects the Schedule paused afterwards; delete removes one that is not held", async () => {
   const host = testHost();
   await createBpmnDefinitionSchedule(await request(host));
   assert.deepEqual(await pauseBpmnDefinitionSchedule(await request(host)), { status: EngineDefinitionScheduleStatus.Pending, paused: true });
-  const scheduleId = (await request(host)).scheduleId;
-  await deleteBpmnDefinitionSchedule({ host, scheduleId });
-  assert.deepEqual(host.schedules.deleted, [scheduleId]);
+  const other = { ...await request(host), scheduleId: "running" };
+  await createBpmnDefinitionSchedule(other);
+  assert.equal(await deleteBpmnDefinitionSchedule({ host, scheduleId: other.scheduleId }), true);
+  assert.deepEqual(host.schedules.deleted, [other.scheduleId]);
 });
 
 test("a selected Timer start the definition does not publish is capability drift", async () => {

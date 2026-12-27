@@ -9,7 +9,7 @@ import type { ExpectedSchedule, StoredSchedule } from "../src/schedules.ts";
 
 const schedules = await import(new URL("../dist/schedules.js", import.meta.url).href) as
   typeof import("../src/schedules.ts");
-const { SchedulePhase, assessSchedule, scheduleActionAtMs, scheduleCatchupWindowMs } = schedules;
+const { ScheduleHold, SchedulePhase, assessSchedule, scheduleActionAtMs, scheduleCatchupWindowMs, scheduleHold } = schedules;
 
 const due = Date.UTC(2026, 10, 9, 12, 0, 0);
 
@@ -93,6 +93,24 @@ test("two different started Workflows are an invalid phase, never a choice", () 
 test("an action that missed the catch-up window is missed", () => {
   const missed = { ...pending, actionsMissed: 1, nextActionEpochMs: [] };
   assert.deepEqual(assessSchedule(missed, expected), { phase: SchedulePhase.Missed, paused: false });
+});
+
+test("an instant the service passed without taking or missing the action has lapsed", () => {
+  const lapsed = { ...pending, nextActionEpochMs: [] };
+  assert.deepEqual(assessSchedule(lapsed, expected), { phase: SchedulePhase.Lapsed, paused: false });
+  assert.deepEqual(assessSchedule({ ...lapsed, paused: true }, expected), { phase: SchedulePhase.Lapsed, paused: true });
+  assert.equal(assessSchedule({ ...lapsed, actionsMissed: 2 }, expected).phase, SchedulePhase.InvalidPhase);
+});
+
+test("a stopped Schedule holds its identifier until the service passed the instant by its own account", () => {
+  const stopped = { ...pending, paused: true };
+  const released = due + 2 * scheduleCatchupWindowMs + 1;
+  assert.equal(scheduleHold(stopped), ScheduleHold.Unreached);
+  assert.equal(scheduleHold({ ...stopped, nextActionEpochMs: [], observedAtEpochMs: released - 1 }), ScheduleHold.Unreached);
+  assert.equal(scheduleHold({ ...stopped, observedAtEpochMs: released }), ScheduleHold.Unprocessed);
+  assert.equal(scheduleHold({ ...stopped, nextActionEpochMs: [], observedAtEpochMs: released }), ScheduleHold.None);
+  assert.equal(scheduleHold({ ...started, paused: true }), ScheduleHold.None, "paused by its failed firing, not by a cancellation");
+  assert.equal(scheduleHold(pending), ScheduleHold.None);
 });
 
 test("a stored action, occurrence or policy other than expected is drift, whatever the phase", () => {

@@ -139,16 +139,16 @@ export class PostgresqlDefinitionScheduleRepository
     return result.rows.map(decodeRecord);
   }
 
-  async listForReconciliation(): Promise<ReadonlyArray<DefinitionScheduleRecord>> {
+  async listForReconciliation(): Promise<ReadonlyArray<DefinitionScheduleReference>> {
     const result = await this.#runtime.query({
       text: `
-        SELECT * FROM bpmn_platform.definition_schedules
+        SELECT process_id, version, schedule_id FROM bpmn_platform.definition_schedules
         WHERE state IN ('creating', 'creatingHost', 'scheduled', 'cancelling', 'started')
           OR NOT cleanup_complete
         ORDER BY process_id ASC, version ASC, schedule_id ASC
       `,
     });
-    return result.rows.map(decodeRecord);
+    return result.rows.map(decodeReference);
   }
 
   async compareAndSet(
@@ -286,6 +286,14 @@ function snapshotNewRecord(
   };
 }
 
+function decodeReference(row: PostgresqlRow): DefinitionScheduleReference {
+  return {
+    processId: requireNonemptyByteText(row, "process_id"),
+    version: requirePositiveSafeInteger(row, "version"),
+    scheduleId: requireNonemptyByteText(row, "schedule_id"),
+  };
+}
+
 export function decodePostgresqlDefinitionScheduleRecord(
   row: PostgresqlRow,
 ): DefinitionScheduleRecord {
@@ -314,11 +322,7 @@ export function decodePostgresqlDefinitionScheduleRecord(
     throw new TypeError("PostgreSQL schedule cleaned a nonterminal Schedule");
   }
   return {
-    reference: {
-      processId: definition.processId,
-      version: definition.version,
-      scheduleId: requireNonemptyByteText(row, "schedule_id"),
-    },
+    reference: decodeReference(row),
     definition,
     timerStart,
     dueAt,

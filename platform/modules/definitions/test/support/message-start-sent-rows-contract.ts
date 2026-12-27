@@ -1,0 +1,368 @@
+/**
+ * What may end a stored Message Start publication. Run against every publication store, through the service every request
+ * and the local start use and through the recovery that store runs on its own, so both judge one row alike.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+
+import {
+  ConfirmedProcessInstancePublicationService,
+  DefinitionsRecoveryFamily,
+  InMemoryConfirmedProcessInstanceRepository,
+  MessageStartPublicationIntegrityError,
+  MessageStartPublicationService,
+  MessageStartPublicationState,
+  PostgresqlDefinitionsRecoveryIntermediateResult,
+  PostgresqlDefinitionsRecoveryStepKind,
+  PostgresqlMessageStartRecoveryStep,
+  encodeDefinitionsRecoveryCandidateKey,
+} from "@bpmn-lean/platform-definitions";
+import type {
+  DefinitionMetadata,
+  DefinitionRepository,
+  ExactArtifactStore,
+  MessageStartPublicationDescriptionResult,
+  MessageStartPublicationHost,
+  MessageStartPublicationIdentityPolicy,
+  MessageStartPublicationRepository,
+} from "@bpmn-lean/platform-definitions";
+
+import { testDeployment } from "./direct-start-host.ts";
+
+export type MessageStartRowReader = Readonly<{
+  definitions: Pick<DefinitionRepository, "get">;
+  host: MessageStartPublicationHost;
+  identities: MessageStartPublicationIdentityPolicy;
+}>;
+
+/** One publication store holding the deployed version `definition`, whose `recover` takes one row a step on its own. */
+export type MessageStartRowStore = Readonly<{
+  definition: DefinitionMetadata;
+  definitions: DefinitionRepository;
+  artifacts: ExactArtifactStore;
+  publications: MessageStartPublicationRepository;
+  recover: (publicationId: string, reader: MessageStartRowReader, service: MessageStartPublicationService) => Promise<void>;
+  close: () => Promise<void>;
+}>;
+
+/** One pass of the shared recovery worker over the row, its writes applied under its lease. */
+export async function recoverThroughWorker(
+  runtime: PostgresqlRuntime,
+  artifacts: ExactArtifactStore,
+  id: string,
+  reader: MessageStartRowReader,
+): Promise<void> {
+  const recovery = new PostgresqlMessageStartRecoveryStep({
+    runtime, artifacts, ...reader, locators: { canonicalLocator: (instance) => `locator:${instance}` },
+  });
+  let step = await recovery.prepare(
+    encodeDefinitionsRecoveryCandidateKey({ family: DefinitionsRecoveryFamily.MessageStart, publicationId: id }));
+  if (step.kind === PostgresqlDefinitionsRecoveryStepKind.Intermediate) {
+    const { applyWhileOwned } = step;
+    const fenced = await runtime.transaction(async (session) => await applyWhileOwned(session));
+    if (fenced === PostgresqlDefinitionsRecoveryIntermediateResult.LeaseLost) return;
+    step = await step.continue();
+  }
+  if ("apply" in step) {
+    const { apply } = step;
+    await runtime.transaction(async (session) => await apply(session));
+  }
+}
+
+const { Reserved, Starting, Accepted, Indeterminate, IntegrityFailure } = MessageStartPublicationState;
+const publicationId = "publication";
+
+const identities: MessageStartPublicationIdentityPolicy = {
+  processInstanceId: (id) => `instance:${id}`,
+  commandId: (id) => `command:${id}`,
+  workflowId: (id) => `workflow:${id}`,
+};
+
+/** An engine whose every answer a test sets, counting what it is asked. */
+class ScriptedHost implements MessageStartPublicationHost {
+  readonly calls: string[] = [];
+  digest = "1";
+  description: MessageStartPublicationDescriptionResult["status"] = "matching";
+  answers: { -readonly [Call in keyof MessageStartPublicationHost]?: MessageStartPublicationHost[Call] } = {};
+
+  prepare: MessageStartPublicationHost["prepare"] = async (request) => {
+    this.calls.push("prepare");
+    return await this.answers.prepare?.(request) ??
+      { status: "admitted", intent: { protocol: "message-start-v1", intentSha256: this.digest.repeat(64) } };
+  };
+
+  deployment: MessageStartPublicationHost["deployment"] = async (request) => {
+    this.calls.push("deployment");
+    return await this.answers.deployment?.(request) ?? testDeployment;
+  };
+
+  start: MessageStartPublicationHost["start"] = async (request) => {
+    this.calls.push("start");
+    return await this.answers.start?.(request) ?? { status: "started" };
+  };
+
+  describe: MessageStartPublicationHost["describe"] = async (request) => {
+    this.calls.push("describe");
+    return await this.answers.describe?.(request) ?? { status: this.description };
+  };
+}
+
+type Fixture = Readonly<{
+  store: MessageStartRowStore;
+  host: ScriptedHost;
+  /** A platform process over the store; its reads and identities may differ from the first one's. */
+  reader: (changed?: Partial<MessageStartRowReader>) => MessageStartRowReader;
+  put: (reader?: MessageStartRowReader) => Promise<unknown>;
+  get: (reader?: MessageStartRowReader) => Promise<Awaited<ReturnType<MessageStartPublicationService["get"]>>>;
+  recover: (reader?: MessageStartRowReader) => Promise<void>;
+  state: () => Promise<MessageStartPublicationState | undefined>;
+  /** Stores the publication and leaves it in `state`, sent at most once. */
+  leaveIn: (state: MessageStartPublicationState) => Promise<void>;
+  /** Another process moves the row along `states`. */
+  move: (...states: MessageStartPublicationState[]) => Promise<void>;
+}>;
+
+export function registerMessageStartSentRowsContract(name: string, open: () => Promise<MessageStartRowStore>): void {
+  const scenario = (title: string, run: (fixture: Fixture) => Promise<void>) => {
+    test(`${name}: ${title}`, async () => {
+      const store = await open();
+      try {
+        await run(fixtureOver(store));
+      } finally {
+        await store.close();
+      }
+    });
+  };
+
+  const readings: ReadonlyArray<readonly [string, (fixture: Fixture) => MessageStartRowReader]> = [
+    ["the catalog cannot be read", ({ reader }) => reader({ definitions: { get: async () => { throw new Error("temporary read failure"); } } })],
+    ["the catalog no longer holds the version", ({ reader }) => reader({ definitions: { get: async () => null } })],
+    ["the engine compiles the version differently", ({ reader, host }) => { host.digest = "2"; return reader(); }],
+    ["the engine refuses the version", ({ reader, host }) => {
+      host.answers.prepare = async () => ({ status: "rejected", evidence: "the compiler changed" });
+      host.answers.deployment = async () => ({ refused: "programChanged", evidence: "the compiler changed" });
+      return reader();
+    }],
+  ];
+  for (const [reading, read] of readings) {
+    scenario(`an accepted start keeps its receipt when ${reading}`, async (fixture) => {
+      await fixture.leaveIn(Accepted);
+      const reader = read(fixture);
+      fixture.host.calls.length = 0;
+      assert.equal((await fixture.get(reader))?.instance?.processInstanceId, `instance:${publicationId}`);
+      await fixture.put(reader);
+      await fixture.recover(reader);
+      assert.equal(await fixture.state(), Accepted);
+      assert.deepEqual(fixture.host.calls, [], "an accepted row asks the engine nothing");
+    });
+
+    for (const state of [Starting, Indeterminate] as const) {
+      scenario(`a start left ${state} is accepted or stays open, never ended, when ${reading}`, async (fixture) => {
+        await fixture.leaveIn(state);
+        const reader = read(fixture);
+        fixture.host.calls.length = 0;
+        fixture.host.description = "pending";
+        for (const step of [fixture.get, fixture.put, fixture.recover]) await step(reader).catch(() => undefined);
+        assert.equal(await fixture.state(), state);
+        assert.ok(!fixture.host.calls.includes("start"));
+        fixture.host.description = "matching";
+        await fixture.get(fixture.reader());
+        assert.equal(await fixture.state(), Accepted);
+      });
+    }
+  }
+
+  for (const late of ["notCommitted", "divergent", "missing"] as const) {
+    scenario(`a late ${late} description does not end the start another process saw accepted`, async (fixture) => {
+      await fixture.leaveIn(Starting);
+      fixture.host.answers.describe = async () => {
+        if (await fixture.state() === Starting) await fixture.move(Starting, Accepted);
+        return { status: late };
+      };
+      assert.equal((await fixture.get())?.status, "accepted");
+      assert.equal(await fixture.state(), Accepted);
+    });
+
+    scenario(`recovery's late ${late} description does not end the start another process saw accepted`, async (fixture) => {
+      await fixture.leaveIn(Starting);
+      fixture.host.answers.describe = async () => {
+        if (await fixture.state() === Starting) await fixture.move(Starting, Accepted);
+        return { status: late };
+      };
+      await fixture.recover();
+      assert.equal(await fixture.state(), Accepted);
+    });
+  }
+
+  scenario("a negative description is asked again once the row it judged moved", async (fixture) => {
+    await fixture.leaveIn(Starting);
+    let first = true;
+    fixture.host.answers.describe = async () => {
+      if (!first) return { status: "matching" };
+      first = false;
+      await fixture.move(Starting, Indeterminate);
+      return { status: "notCommitted" };
+    };
+    assert.equal((await fixture.get())?.status, "accepted");
+  });
+
+  const refusals: ReadonlyArray<readonly [string, (host: ScriptedHost, first: () => Promise<void>) => void]> = [
+    ["a refused preparation", (host, first) => {
+      host.answers.prepare = async () => { await first(); return { status: "rejected", evidence: "refused" }; };
+    }],
+    ["another prepared start", (host, first) => {
+      host.answers.prepare = async () => {
+        await first();
+        return { status: "admitted", intent: { protocol: "message-start-v1", intentSha256: "2".repeat(64) } };
+      };
+    }],
+    ["a refused deployment", (host, first) => {
+      host.answers.deployment = async () => { await first(); return { refused: "programChanged", evidence: "refused" }; };
+    }],
+  ];
+  for (const [refusal, answer] of refusals) {
+    scenario(`${refusal} ends a reserved row, and not one sent meanwhile`, async (fixture) => {
+      await fixture.leaveIn(Reserved);
+      answer(fixture.host, async () => {
+        if (await fixture.state() === Reserved) await fixture.move(Reserved, Starting, Accepted);
+      });
+      assert.equal((await fixture.get())?.status, "accepted");
+      await fixture.recover();
+      assert.equal(await fixture.state(), Accepted);
+    });
+
+    scenario(`${refusal} ends a row nobody sent`, async (fixture) => {
+      await fixture.leaveIn(Reserved);
+      answer(fixture.host, async () => undefined);
+      await assert.rejects(fixture.get(), MessageStartPublicationIntegrityError);
+      assert.equal(await fixture.state(), IntegrityFailure);
+      assert.ok(!fixture.host.calls.includes("start"));
+    });
+  }
+
+  scenario("a fresh publication that loses its reservation to an accepted one answers with that receipt", async (fixture) => {
+    const { publications } = fixture.store;
+    let raced = false;
+    fixture.host.answers.deployment = async () => {
+      if (!raced) {
+        raced = true;
+        fixture.host.digest = "2";
+        await fixture.put();
+        fixture.host.digest = "1";
+      }
+      return testDeployment;
+    };
+    const lost = await fixture.put() as Awaited<ReturnType<MessageStartPublicationService["put"]>>;
+    assert.equal(lost.created, false);
+    assert.equal(lost.publication.status, "accepted");
+    assert.equal((await publications.get(publicationId))?.intent.intentSha256, "2".repeat(64));
+    assert.equal(fixture.host.calls.filter((call) => call === "start").length, 1);
+  });
+
+  scenario("a start the engine refuses to build after the row was taken ends the row, unlike a later preparation", async (fixture) => {
+    await fixture.leaveIn(Reserved);
+    fixture.host.answers.start = async () => ({ status: "integrityFailure", evidence: "the constructor drifted" });
+    await assert.rejects(fixture.get(), MessageStartPublicationIntegrityError);
+    assert.equal(await fixture.state(), IntegrityFailure);
+  });
+
+  scenario("a reserved row whose version the engine does not hold waits for its registration", async (fixture) => {
+    await fixture.leaveIn(Reserved);
+    fixture.host.answers.deployment = async () => ({ refused: "unregistered", evidence: "not registered" });
+    await assert.rejects(fixture.get());
+    await fixture.recover().catch(() => undefined);
+    assert.equal(await fixture.state(), Reserved);
+    delete fixture.host.answers.deployment;
+    await fixture.recover();
+    assert.equal(await fixture.state(), Accepted);
+    assert.equal(fixture.host.calls.filter((call) => call === "start").length, 1);
+  });
+
+  for (const state of [Starting, Indeterminate, Accepted] as const) {
+    for (const [step, judge] of [["a request", "get"], ["recovery", "recover"]] as const) {
+      scenario(`${step} ends a row left ${state} whose stored command identity is not its publication's`, async (fixture) => {
+        await fixture.leaveIn(state);
+        const reader = fixture.reader({ identities: { ...identities, commandId: (id) => `other:${id}` } });
+        await fixture[judge](reader).catch(() => undefined);
+        assert.equal(await fixture.state(), IntegrityFailure);
+      });
+
+      scenario(`${step} refuses, and leaves ${state}, a row addressed in another population`, async (fixture) => {
+        await fixture.leaveIn(state);
+        const reader = fixture.reader({ identities: { ...identities, workflowId: (id) => `elsewhere:${id}` } });
+        fixture.host.calls.length = 0;
+        fixture.host.description = "divergent";
+        await fixture[judge](reader).catch(() => undefined);
+        assert.equal(await fixture.state(), state);
+        assert.deepEqual(fixture.host.calls, []);
+      });
+    }
+  }
+
+  for (const [step, judge] of [["a request", "get"], ["recovery", "recover"]] as const) {
+    scenario(`${step} ends an open row whose stored definition is not the catalog's`, async (fixture) => {
+      await fixture.leaveIn(Starting);
+      const { definition } = fixture.store;
+      const reader = fixture.reader({
+        definitions: { get: async () => ({ ...definition, source: { ...definition.source, sha256: "e".repeat(64) } }) },
+      });
+      await fixture[judge](reader).catch(() => undefined);
+      assert.equal(await fixture.state(), IntegrityFailure);
+    });
+  }
+}
+
+function fixtureOver(store: MessageStartRowStore): Fixture {
+  const host = new ScriptedHost();
+  const { publications, definition } = store;
+  const messageStart = definition.startCapabilities.messageStarts[0];
+  assert(messageStart !== undefined);
+  const request = { definition: { processId: definition.processId, version: definition.version }, messageStart };
+  const reader = (changed: Partial<MessageStartRowReader> = {}): MessageStartRowReader =>
+    ({ definitions: store.definitions, host, identities, ...changed });
+  const service = (own: MessageStartRowReader) => new MessageStartPublicationService({
+    artifacts: store.artifacts,
+    definitions: { ...unusedCatalog, get: (reference) => own.definitions.get(reference) },
+    publications,
+    host: own.host,
+    identities: own.identities,
+    confirmedInstances: new ConfirmedProcessInstancePublicationService({
+      repository: new InMemoryConfirmedProcessInstanceRepository(),
+      operate: { recordConfirmedProcessInstance: async () => undefined },
+      work: { recordConfirmedProcessInstance: async () => undefined },
+    }),
+    locators: { canonicalLocator: (id) => `locator:${id}` },
+  });
+  const state = async () => (await publications.get(publicationId))?.state;
+  const move = async (...states: MessageStartPublicationState[]) => {
+    for (const [index, next] of states.slice(1).entries()) {
+      assert.notEqual(await publications.compareAndSet(publicationId, states[index]!, next), null);
+    }
+  };
+  return {
+    store, host, reader, state, move,
+    put: async (own = reader()) => await service(own).put(publicationId, request),
+    get: async (own = reader()) => await service(own).get(publicationId),
+    recover: async (own = reader()) => await store.recover(publicationId, own, service(own)),
+    leaveIn: async (wanted) => {
+      await publications.reserve({
+        publicationId, definition, messageStart,
+        identity: {
+          processInstanceId: identities.processInstanceId(publicationId),
+          commandId: identities.commandId(publicationId),
+          workflowId: identities.workflowId(identities.processInstanceId(publicationId)),
+        },
+        intent: { protocol: "message-start-v1", intentSha256: "1".repeat(64) },
+      });
+      if (wanted !== Reserved) await move(Reserved, Starting, ...wanted === Starting ? [] : [wanted]);
+    },
+  };
+}
+
+const unusedCatalog: Omit<DefinitionRepository, "get"> = {
+  allocateNext: async () => { throw new Error("deployment is outside this contract"); },
+  listLatest: async () => [],
+  listVersions: async () => [],
+};

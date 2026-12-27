@@ -92,6 +92,8 @@ export function firingWorkflowId(request: OneShotScheduleRequest): string {
 }
 
 function memoryScheduleHost(taskQueue: string, population: PopulationHost, now: () => number): MemoryScheduleHost {
+  /** `processedAtMs` is Temporal's `LastProcessedTime`: a Schedule has no action at or before it. */
+  const live = new Map<string, { readonly request: OneShotScheduleRequest; paused: boolean; processedAtMs: number }>();
   const created: OneShotScheduleRequest[] = [];
   const paused: string[] = [];
   const deleted: string[] = [];
@@ -101,20 +103,22 @@ function memoryScheduleHost(taskQueue: string, population: PopulationHost, now: 
     paused,
     deleted,
     stored: (request) => {
-      const pending = pendingSchedule(request, taskQueue, paused.includes(request.scheduleId));
+      const held = live.get(request.scheduleId);
+      const pending = pendingSchedule(request, taskQueue, held?.paused);
       const workflowId = firingWorkflowId(request);
       return answers.has(workflowId)
         ? { ...pending, remainingActions: 0, actionsTaken: 1, nextActionEpochMs: [], recentWorkflowIds: [workflowId] }
-        : pending;
+        : (held?.processedAtMs ?? 0) >= scheduleActionAtMs(request.firing.dueMs) ? { ...pending, nextActionEpochMs: [] } : pending;
     },
     async create(request) {
-      const exists = created.some((entry) => entry.scheduleId === request.scheduleId);
-      if (!exists) created.push(request);
-      return exists ? ScheduleCreation.AlreadyExists : ScheduleCreation.Created;
+      if (live.has(request.scheduleId)) return ScheduleCreation.AlreadyExists;
+      created.push(request);
+      live.set(request.scheduleId, { request, paused: request.paused ?? false, processedAtMs: now() });
+      return ScheduleCreation.Created;
     },
     async describe(scheduleId) {
-      const request = created.find((entry) => entry.scheduleId === scheduleId);
-      const stored = request === undefined || deleted.includes(scheduleId) ? null : host.stored(request);
+      const held = live.get(scheduleId);
+      const stored = held === undefined ? null : host.stored(held.request);
       return stored === null ? null : { ...stored, observedAtEpochMs: now() };
     },
     async firing(workflowId) {
@@ -122,10 +126,9 @@ function memoryScheduleHost(taskQueue: string, population: PopulationHost, now: 
       return answer === undefined ? null : { kind: "answered", answer };
     },
     async fire(scheduleId) {
-      const request = created.find((entry) => entry.scheduleId === scheduleId);
-      if (request === undefined || deleted.includes(scheduleId) || paused.includes(scheduleId)) {
-        throw new Error(`no active Schedule ${scheduleId}`);
-      }
+      const held = live.get(scheduleId);
+      if (held === undefined || held.paused) throw new Error(`no active Schedule ${scheduleId}`);
+      const { request } = held;
       const { firing } = request;
       if (now() < scheduleActionAtMs(firing.dueMs)) throw new Error(`the action of ${scheduleId} is not due yet`);
       const workflowId = firingWorkflowId(request);
@@ -137,9 +140,15 @@ function memoryScheduleHost(taskQueue: string, population: PopulationHost, now: 
     },
     async pause(scheduleId) {
       paused.push(scheduleId);
+      const held = live.get(scheduleId);
+      if (held === undefined) return;
+      // The time a Schedule spends paused is processed when a signal wakes it; an action due before the pause is not lost.
+      if (held.paused) held.processedAtMs = now();
+      held.paused = true;
     },
     async delete(scheduleId) {
       deleted.push(scheduleId);
+      live.delete(scheduleId);
     },
   };
   return host;

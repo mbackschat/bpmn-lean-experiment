@@ -122,6 +122,21 @@ test("restart completes terminal cleanup after a successful delete response is l
   assert.equal(fixture.host.deleteCalls.length, 2);
 });
 
+test("a start recovers every schedule but the one whose row does not decode, which it reports", async () => {
+  const fixture = createFixture();
+  await fixture.service.put({ ...reference(), dueAt });
+  fixture.host.failNextPause = true;
+  await assert.rejects(fixture.service.delete(reference()), /pause crash/u);
+  const undecodable = new TypeError("the row does not decode");
+  fixture.schedules.undecodable = { reference: { ...reference(), scheduleId: "broken" }, error: undecodable };
+
+  const reported: unknown[] = [];
+  await fixture.restartedService().reconcileAll({ reportFailure: (error) => reported.push(error) });
+
+  assert.deepEqual(reported, [undecodable]);
+  assert.equal((await fixture.schedules.get(reference()))?.state, DefinitionScheduleState.Cancelled);
+});
+
 test("a changed occurrence under one public key conflicts without a Schedule host call", async () => {
   const fixture = createFixture();
   await fixture.service.put({ ...reference(), dueAt });
@@ -514,6 +529,7 @@ class MemoryDefinitionRepository implements DefinitionRepository {
 class MemoryScheduleRepository implements DefinitionScheduleRepository {
   readonly records = new Map<string, DefinitionScheduleRecord>();
   beforeFirstCreatingHost: (() => Promise<void>) | null = null;
+  undecodable: Readonly<{ reference: DefinitionScheduleReference; error: Error }> | null = null;
 
   async reserve(
     value: NewDefinitionScheduleRecord,
@@ -541,6 +557,7 @@ class MemoryScheduleRepository implements DefinitionScheduleRepository {
   async get(
     selected: DefinitionScheduleReference,
   ): Promise<DefinitionScheduleRecord | null> {
+    if (this.undecodable !== null && scheduleKey(this.undecodable.reference) === scheduleKey(selected)) throw this.undecodable.error;
     return structuredClone(this.records.get(scheduleKey(selected)) ?? null);
   }
 
@@ -557,8 +574,8 @@ class MemoryScheduleRepository implements DefinitionScheduleRepository {
       .map((record) => structuredClone(record));
   }
 
-  async listForReconciliation(): Promise<ReadonlyArray<DefinitionScheduleRecord>> {
-    return [...this.records.values()].map((record) => structuredClone(record));
+  async listForReconciliation(): Promise<ReadonlyArray<DefinitionScheduleReference>> {
+    return [this.undecodable, ...this.records.values()].flatMap((held) => held === null ? [] : [{ ...held.reference }]);
   }
 
   async compareAndSet(
@@ -713,13 +730,18 @@ class MemoryHost implements DefinitionScheduleHost {
     };
   }
 
-  async delete(request: DefinitionScheduleHostRequest): Promise<void> {
+  async hold(): Promise<DefinitionScheduleHostResult> {
+    throw new Error("an answered creation is paused, not held");
+  }
+
+  async delete(request: DefinitionScheduleHostRequest): Promise<boolean> {
     this.scheduleCalls.push("delete");
     this.deleteCalls.push(structuredClone(request));
     if (this.failNextDeleteAfterSuccess) {
       this.failNextDeleteAfterSuccess = false;
       throw new Error("delete response lost");
     }
+    return true;
   }
 }
 

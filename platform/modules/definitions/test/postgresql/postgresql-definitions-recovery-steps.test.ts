@@ -44,6 +44,7 @@ import {
   createRetainedOverlayRecoveryFixture,
   directKey,
   directReservation,
+  messageIdentities,
   messageKey,
   messageRecord,
   registered,
@@ -55,7 +56,9 @@ import {
   subscriber,
 } from "./support/definitions-recovery-step-fixture.ts";
 import { overlayBytes, overlayIdentity, registerRetainedOverlayRecoveryContract } from "../support/definitions-repository-contract.ts";
-import { registerScheduleEngineChangeContract } from "../support/definition-schedule-engine-change-contract.ts";
+import { recoverThroughWorker, registerMessageStartSentRowsContract } from "../support/message-start-sent-rows-contract.ts";
+import { registerScheduleCancellationContract } from "../support/definition-schedule-cancellation-contract.ts";
+import { recoverScheduleThroughWorker, registerScheduleEngineChangeContract } from "../support/definition-schedule-engine-change-contract.ts";
 import { readyStart, testDeployment } from "../support/direct-start-host.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -205,8 +208,10 @@ if (baseUrl === undefined) {
         },
         inspect: async () => ({ phase: "pending", paused: false }),
         pause: async () => ({ phase: "pending", paused: true }),
+        hold: async () => { assert.fail("nobody cancels the schedule"); },
         delete: async () => {
           deleteCalls += 1;
+          return true;
         },
       },
     });
@@ -259,8 +264,10 @@ if (baseUrl === undefined) {
         createOrCompare: async () => ({ phase: DefinitionScheduleHostPhase.Firing, paused: false }),
         inspect: async () => inspected,
         pause: async () => { assert.fail("a firing schedule is not paused"); },
+        hold: async () => { assert.fail("a firing schedule is not held"); },
         delete: async () => {
           deleteCalls += 1;
+          return true;
         },
       },
     });
@@ -284,7 +291,7 @@ if (baseUrl === undefined) {
     assert.equal(await confirmed.get(record.identity.processInstanceId), null);
   });
 
-  registerScheduleEngineChangeContract("the shared platform", async (metadata, bytes) => {
+  const openSchedules: Parameters<typeof registerScheduleEngineChangeContract>[1] = async (metadata, bytes) => {
     await resetDatabase(runtime);
     await artifacts.put({ sha256: metadata.source.sha256, bytes });
     const definitions = new PostgresqlDefinitionRepository(runtime);
@@ -293,20 +300,15 @@ if (baseUrl === undefined) {
     return {
       definition, definitions, artifacts, schedules,
       recover: async (_service, host) => {
-        const recovery = new PostgresqlDefinitionScheduleRecoveryStep({ runtime, artifacts, host });
         const [row] = await schedules.listForDefinition(definition);
         assert.ok(row !== undefined);
-        // Each step settles one transition; no row of the contract needs more than these.
-        for (let step = 0; step < 4; step += 1) {
-          const prepared = await recovery.prepare(scheduleKey(row));
-          if (prepared.kind !== PostgresqlDefinitionsRecoveryStepKind.Complete) return [prepared];
-          await apply(runtime, prepared);
-        }
-        return [];
+        return await recoverScheduleThroughWorker(runtime, artifacts, host, row.reference);
       },
       close: async () => undefined,
     };
-  });
+  };
+  registerScheduleEngineChangeContract("the shared platform", openSchedules);
+  registerScheduleCancellationContract("the shared platform", openSchedules);
 
   async function retainedSchedule(operation: "createOrCompare" | "inspect") {
     await resetDatabase(runtime);
@@ -330,6 +332,7 @@ if (baseUrl === undefined) {
         return { phase: DefinitionScheduleHostPhase.Pending, paused: false };
       },
       pause: async () => { assert.fail("observation must not pause a schedule"); },
+      hold: async () => { assert.fail("observation must not hold a schedule"); },
       delete: async () => { assert.fail("observation must not delete a schedule"); },
     };
     return { definition, schedules, record, before, calls, host };
@@ -446,12 +449,24 @@ if (baseUrl === undefined) {
     assert.deepEqual(calls, [1, 2, 1, 2]);
   });
 
+  registerMessageStartSentRowsContract("the shared platform", async () => {
+    await resetDatabase(runtime);
+    return {
+      definition: await seedDefinition(runtime, artifacts),
+      definitions: new PostgresqlDefinitionRepository(runtime),
+      artifacts,
+      publications: new PostgresqlMessageStartPublicationRepository(runtime),
+      recover: async (publicationId, reader) => await recoverThroughWorker(runtime, artifacts, publicationId, reader),
+      close: async () => undefined,
+    };
+  });
+
   test("Message Start recovery never redispatches and accepted repair performs zero host calls", async () => {
     await resetDatabase(runtime);
     const definition = await seedDefinition(runtime, artifacts);
     const publications = new PostgresqlMessageStartPublicationRepository(runtime);
     const confirmed = new PostgresqlConfirmedProcessInstanceRepository(runtime);
-    const record = messageRecord(definition, "message\u0000😀", "message-instance");
+    const record = messageRecord(definition, "message\u0000😀");
     await publications.reserve(record);
     let hostCalls = 0;
     let registryReadable = false;
@@ -479,6 +494,8 @@ if (baseUrl === undefined) {
           return { status: "matching" };
         },
       },
+      definitions: new PostgresqlDefinitionRepository(runtime),
+      identities: messageIdentities,
       locators: { canonicalLocator: (id) => `message:${id}` },
     });
 
@@ -528,6 +545,8 @@ if (baseUrl === undefined) {
           throw new Error("accepted recovery must not describe Product 1");
         },
       },
+      definitions: new PostgresqlDefinitionRepository(runtime),
+      identities: messageIdentities,
       locators: { canonicalLocator: (id) => `message:${id}` },
     });
     const acceptedRepair = await acceptedRecovery.prepare(
@@ -539,11 +558,7 @@ if (baseUrl === undefined) {
     await apply(runtime, acceptedRepair);
     assert.equal((await confirmed.get(record.identity.processInstanceId))?.state, "confirmed");
 
-    const lostRecord = messageRecord(
-      definition,
-      "message-response-lost",
-      "message-response-lost-instance",
-    );
+    const lostRecord = messageRecord(definition, "message-response-lost");
     await publications.reserve(lostRecord);
     let lostStarts = 0;
     let lostDescribes = 0;
@@ -561,6 +576,8 @@ if (baseUrl === undefined) {
           return { status: "matching" };
         },
       },
+      definitions: new PostgresqlDefinitionRepository(runtime),
+      identities: messageIdentities,
       locators: { canonicalLocator: (id) => `message:${id}` },
     });
     const lostDispatch = await lostRecovery.prepare(

@@ -11,6 +11,7 @@ import {
   EngineTimerStartOccurrencesStatus,
   compileBpmnDefinition,
   deleteBpmnDefinitionSchedule,
+  holdBpmnDefinitionSchedule,
   inspectBpmnDefinitionSchedule,
   listEngineTimerStartOccurrences,
   pauseBpmnDefinitionSchedule,
@@ -106,11 +107,21 @@ export type DefinitionScheduleHostResult =
 export interface DefinitionScheduleHost {
   validateDefinition(request: DefinitionScheduleValidationRequest): Promise<DefinitionScheduleValidationResult>;
   occurrences(request: DefinitionTimerOccurrencesRequest): Promise<DefinitionTimerOccurrencesResult>;
-  /** Creates the Schedule of a reserved occurrence, or finds it already created. */
+  /**
+   * Creates the Schedule of a reserved occurrence, or finds it already created. A Schedule another process stopped in the
+   * meantime is found paused, so the caller reads its row again before it judges the answer.
+   */
   createOrCompare(request: DefinitionScheduleHostRequest): Promise<DefinitionScheduleHostResult>;
   inspect(request: DefinitionScheduleHostRequest): Promise<DefinitionScheduleHostResult>;
+  /** Stops an existing Schedule. */
   pause(request: DefinitionScheduleHostRequest): Promise<DefinitionScheduleHostResult>;
-  delete(request: DefinitionScheduleHostRequest): Promise<void>;
+  /** Stops the Schedule of a creation nobody answered: a missing one is created paused, so a late create finds it. */
+  hold(request: DefinitionScheduleHostRequest): Promise<DefinitionScheduleHostResult>;
+  /**
+   * Deletes the Schedule and answers `true` once it is gone, or `false` while a stopped one must stay: until its instant
+   * has passed, only the identifier it holds keeps a create still under way from making a Schedule that fires.
+   */
+  delete(request: DefinitionScheduleHostRequest): Promise<boolean>;
 }
 
 type ScheduleOperation = (request: EngineReservedDefinitionScheduleRequest) => Promise<EngineDefinitionScheduleResult>;
@@ -182,7 +193,11 @@ export class BpmnDefinitionScheduleGateway implements DefinitionScheduleHost {
     return this.#bound(request, pauseBpmnDefinitionSchedule);
   }
 
-  delete(request: DefinitionScheduleHostRequest): Promise<void> {
+  hold(request: DefinitionScheduleHostRequest): Promise<DefinitionScheduleHostResult> {
+    return this.#bound(request, holdBpmnDefinitionSchedule);
+  }
+
+  delete(request: DefinitionScheduleHostRequest): Promise<boolean> {
     return deleteBpmnDefinitionSchedule({ host: this.#context.host, scheduleId: request.hostScheduleId });
   }
 

@@ -104,14 +104,14 @@ implements DefinitionScheduleRepository {
     `).all(reference.processId, reference.version).map(decodeRecord);
   }
 
-  async listForReconciliation(): Promise<ReadonlyArray<DefinitionScheduleRecord>> {
+  async listForReconciliation(): Promise<ReadonlyArray<DefinitionScheduleReference>> {
     return this.#database.prepare(`
-      ${selectColumns}
+      SELECT process_id, version, schedule_id FROM definition_schedules
       WHERE state IN ('creating', 'creatingHost', 'scheduled', 'cancelling', 'started')
          OR cleanup_complete = 0
       ORDER BY process_id COLLATE BINARY ASC, version ASC,
         schedule_id COLLATE BINARY ASC
-    `).all().map(decodeRecord);
+    `).all().map(decodeReference);
   }
 
   async compareAndSet(
@@ -293,6 +293,14 @@ function initializeSchema(database: DatabaseSync): void {
   database.exec(definitionSchedulesTableSql);
 }
 
+function decodeReference(row: Record<string, SQLOutputValue>): DefinitionScheduleReference {
+  return {
+    processId: requireNonemptyString(row, "process_id"),
+    version: requirePositiveSafeInteger(row, "version"),
+    scheduleId: requireNonemptyString(row, "schedule_id"),
+  };
+}
+
 function decodeRecord(row: Record<string, SQLOutputValue>): DefinitionScheduleRecord {
   const sourceKind = requireString(row, "source_kind");
   const decodedAs = requireNullableString(row, "source_decoded_as");
@@ -327,11 +335,7 @@ function decodeRecord(row: Record<string, SQLOutputValue>): DefinitionScheduleRe
     throw new TypeError("SQLite schedule row cleaned a nonterminal Schedule");
   }
   return {
-    reference: {
-      processId: requireNonemptyString(row, "process_id"),
-      version: requirePositiveSafeInteger(row, "version"),
-      scheduleId: requireNonemptyString(row, "schedule_id"),
-    },
+    reference: decodeReference(row),
     definition,
     timerStart,
     dueAt,

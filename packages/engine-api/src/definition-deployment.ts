@@ -15,6 +15,7 @@ import {
   capacityCode,
   chainCapacity,
   type DeploymentAnswer,
+  type PopulationHost,
   type PopulationScope,
 } from "@bpmn-lean/temporal-host/host";
 
@@ -213,17 +214,31 @@ export async function registeredDeployment(host: EngineHost, compiled: CompiledD
  * The registered deployment a start runs under, with the registration it was read from (`engineDeploymentRequestId`) and
  * the digest of the program that registered. The dispatch compares both with the start it sends: two versions of the same
  * bytes register the same digest, so the digest alone does not name the version. A registration is never withdrawn or
- * replaced, so one read before a start is stored or dispatched serves that start whenever it is sent.
+ * replaced, so one read before a start is stored or dispatched serves that start whenever it is sent, by the process and
+ * the host that read it: a scope is not stored, copied or handed to another host.
  */
 export type EngineDeploymentScope = PopulationScope & Readonly<{ deploymentRequestId: string; programSha256: string }>;
 
+/**
+ * The population each scope was read from. Deployment numbers count within one population, and two of them may have the
+ * same name in different stores, so nothing a scope says of itself tells whether its number means the same in another.
+ */
+const scopeIssuers = new WeakMap<EngineDeploymentScope, PopulationHost>();
+
 export function deploymentScope(host: EngineHost, deployment: EngineRegisteredDeployment): EngineDeploymentScope {
-  return {
+  const scope = Object.freeze({
     population: host.population.population,
     deploymentId: deployment.deploymentId,
     deploymentRequestId: deployment.deploymentRequestId,
     programSha256: deployment.programSha256,
-  };
+  });
+  scopeIssuers.set(scope, host.population);
+  return scope;
+}
+
+/** Whether `scope` is the very object this process read from `host`'s population; a copy of one is not. */
+export function scopeIssuedBy(host: EngineHost, scope: EngineDeploymentScope): boolean {
+  return scopeIssuers.get(scope) === host.population;
 }
 
 /** The deployment a stored start of `definition` runs under, or `definition-not-deployed`; its dispatch compares the program. */

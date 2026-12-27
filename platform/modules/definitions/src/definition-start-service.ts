@@ -275,7 +275,7 @@ export class DefinitionStartService {
         bytes: Uint8Array.from(request.bytes),
         ...(request.sourceOverlay === undefined || request.sourceOverlay === null ? {} : { sourceOverlay: { ...request.sourceOverlay, bytes: Uint8Array.from(request.sourceOverlay.bytes) } }),
         expectedIntent: { ...expectedIntent },
-        deployment: { ...deployment },
+        deployment,
       });
       try {
         requireExactDefinitionBinding(

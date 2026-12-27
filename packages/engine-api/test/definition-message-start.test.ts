@@ -65,13 +65,33 @@ async function deploymentOf(host: EngineHost): Promise<EngineDeploymentScope> {
   return scope;
 }
 
+test("a deployment read from another store is refused, though its population has the same name", async () => {
+  const [host, other] = [testHost(), testHost()];
+  assert.equal(host.population.population, other.population.population);
+  const prepared = await prepareBpmnDefinitionMessageStart(await request(host));
+  if (prepared.status !== EngineDefinitionMessageStartStatus.Admitted) throw new Error("not admitted");
+  const start = { ...await request(host), expectedIntent: prepared.intent };
+  const own = await deploymentOf(host);
+  for (const deployment of [await deploymentOf(other), { ...own }]) {
+    const answer = await startBpmnDefinitionMessageStart({ ...start, deployment });
+    assert.equal("failure" in answer && answer.failure.code, "startDeploymentMismatch");
+  }
+  assert.equal(await host.processes.describe(start.workflowId), null);
+  assert.deepEqual(await startBpmnDefinitionMessageStart({ ...start, deployment: own }), { status: EngineDefinitionMessageStartStatus.Started });
+});
+
 test("a Message start is sent under the deployment it is given, without reading the registry again", async () => {
-  const host = testHost();
+  const memory = testHost();
+  let readable = true;
+  const population = { ...memory.population, deployment: (id: string) => readable
+    ? memory.population.deployment(id)
+    : Promise.reject(new Error("the registry could not be read")) };
+  const host = { ...memory, population };
   const prepared = await prepareBpmnDefinitionMessageStart(await request(host));
   if (prepared.status !== EngineDefinitionMessageStartStatus.Admitted) throw new Error("not admitted");
   const start = { ...await request(host), expectedIntent: prepared.intent, deployment: await deploymentOf(host) };
-  const unreadable = { ...host.population, deployment: () => Promise.reject(new Error("the registry could not be read")) };
-  assert.deepEqual(await startBpmnDefinitionMessageStart({ ...start, host: { ...host, population: unreadable } }),
+  readable = false;
+  assert.deepEqual(await startBpmnDefinitionMessageStart(start),
     { status: EngineDefinitionMessageStartStatus.Started });
 });
 
@@ -94,6 +114,24 @@ test("the selected Message start runs once under its address, opening the model'
   assert.equal(await describeBpmnDefinitionMessageStart({
     host, workflowId: engineDefinitionMessageStartWorkflowId(testPopulation, "message-instance"), expectedIntent: prepared.intent }),
     EngineStartDescriptionStatus.Matching);
+});
+
+test("a start another constructor's protocol marked is never established by the memo it retains", async () => {
+  const host = testHost();
+  const prepared = await prepareBpmnDefinitionMessageStart(await request(host));
+  if (prepared.status !== EngineDefinitionMessageStartStatus.Admitted) throw new Error("not admitted");
+  await startBpmnDefinitionMessageStart({
+    ...await request(host), expectedIntent: prepared.intent, deployment: await deploymentOf(host) });
+  const older = { ...prepared.intent, protocol: "message-start-v0" };
+  const processes: EngineHost["processes"] = Object.assign(Object.create(host.processes), {
+    describe: async (workflowId: string) => {
+      const retained = await host.processes.describe(workflowId);
+      return retained === null ? null : { ...retained, memo: { ...retained.memo, intent: older } };
+    },
+  });
+  assert.equal(await describeBpmnDefinitionMessageStart({
+    host: { ...host, processes }, workflowId: engineDefinitionMessageStartWorkflowId(testPopulation, "message-instance"),
+    expectedIntent: older }), EngineStartDescriptionStatus.Missing);
 });
 
 for (const verdict of ["commits", "refuses"] as const) {

@@ -346,7 +346,14 @@ async function createLocalPlatformServer(
       confirmedInstances,
       locators: engineRuntime.processWork,
     });
-    await publicationService.reconcileAll();
+    await publicationService.reconcileAll({
+      reportFailure: (error) => reportInternalFailure({
+        route: "messageStartPublicationRecovery",
+        method: "START",
+        path: "/api/v1/message-start-publications",
+        error,
+      }),
+    });
     const correlatedMessageService = new DefinitionCorrelatedMessageService({
       repository,
       artifacts,

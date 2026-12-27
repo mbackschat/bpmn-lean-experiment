@@ -26,7 +26,7 @@ import {
   dispatchStart,
   prepareStart,
   sameIntent,
-  type EngineStartDescriptionStatus,
+  EngineStartDescriptionStatus,
   type PreparedStart,
 } from "./start-dispatch.js";
 
@@ -110,7 +110,7 @@ export async function startBpmnDefinitionMessageStart(
 ): Promise<EngineDefinitionMessageStartResult> {
   const expected = { protocol: request.expectedIntent.protocol, intentSha256: request.expectedIntent.intentSha256 };
   const { host } = request;
-  const deployment = { ...request.deployment };
+  const { deployment } = request;
   const prepared = await prepare(snapshot(request), host);
   if ("failure" in prepared) return prepared;
   if (!sameIntent(prepared.intent, expected)) {
@@ -128,10 +128,15 @@ export async function startBpmnDefinitionMessageStart(
   }
 }
 
-export function describeBpmnDefinitionMessageStart(
+/**
+ * What the host retains of the start. A matching memo establishes the start only because this constructor writes it, so
+ * an intent of another protocol, which another constructor wrote, is `missing` whatever its address retains.
+ */
+export async function describeBpmnDefinitionMessageStart(
   request: EngineDefinitionMessageStartDescriptionRequest,
 ): Promise<EngineStartDescriptionStatus> {
-  return describeStart(request.host, requireWireString(request.workflowId, "workflowId"), {
+  if (request.expectedIntent.protocol !== engineMessageStartProtocol) return EngineStartDescriptionStatus.Missing;
+  return await describeStart(request.host, requireWireString(request.workflowId, "workflowId"), {
     protocol: request.expectedIntent.protocol,
     intentSha256: request.expectedIntent.intentSha256,
   });
