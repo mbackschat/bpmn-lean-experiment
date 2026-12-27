@@ -54,7 +54,7 @@ export { MemoryPopulation, heldChains, type PopulationChain, type PopulationChai
 export { populationPort } from "./population-port.js";
 import { Route, type HostView, type JsonValue, type KernelPort, type PopulationPort } from "./port.js";
 import { initialCursor, openLog, readPage, type PublicationLog, type PublicationPage } from "./publication.js";
-import type { PopulationHost, ProcessDescription, ProcessHost, StartRequest } from "./process-port.js";
+import { populationStartMemo, type PopulationHost, type ProcessDescription, type ProcessHost, type StartRequest } from "./process-port.js";
 
 /** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
 const running = "running";
@@ -311,7 +311,10 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       set: (workflowId, entry: PopulationChain<P, S>, commandId) => {
         const chain = this.#chains.get(workflowId) ?? {
           program: entry.program, programBytes: canonicalBytes(this.#population(name, config).programs.get(entry.deploymentId) ?? null),
-          config, population: { population: name, deploymentId: entry.deploymentId }, memo: null,
+          config, population: { population: name, deploymentId: entry.deploymentId },
+          memo: populationStartMemo({
+            population: name, deploymentId: entry.deploymentId, processInstanceId: this.populationPort.instanceIdOf(entry.state),
+          }),
           instance: null, log: openLog(initialCursor), halt: null,
         };
         const judged = this.#judge(workflowId, chain, commandId, entry.state, this.port.hostView(chain.program, entry.state));

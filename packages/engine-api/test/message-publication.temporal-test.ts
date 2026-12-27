@@ -164,6 +164,7 @@ test("hosted Message publication by name with criteria, variables and payload, i
   assert.equal(entry?.kind, "started");
   if (entry?.kind !== "started") return;
   assert.equal(entry.startEventId, "StartConfirmation");
+  await assert.doesNotReject(variablesOf(intake, entry.processInstanceId), "an instance the population started publishes its execution");
   const work = await observeOpenWork({ host: runtime.host, locator: entry.locator, hostingProcessInstanceId: entry.processInstanceId });
   assert.deepEqual(work.status === EngineOpenWorkStatus.Open && work.openUserTasks.map((task) => task.id.elementId),
     ["RecordConfirmation"]);

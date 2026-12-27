@@ -111,6 +111,25 @@ test("a registration names the same Update ID at the ingress and at its shard on
   assert.notEqual(later[0], first[0]);
 });
 
+// A reader compares the memo with what it expects the chain to run; without one the platform's History of such an instance
+// stayed a gap for good.
+test("a population start retains the deployment and the instance it runs", async () => {
+  const started: { readonly startWorkflowOperation: { readonly options: { readonly memo?: Record<string, unknown> } } }[] = [];
+  const client = {
+    withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
+    workflow: {
+      getHandle: () => ({ query: async () => ({}) }),
+      executeUpdateWithStart: async (_update: unknown, options: (typeof started)[number]) => {
+        started.push(options);
+        return { kind: "gone" };
+      },
+    },
+  } as unknown as Client;
+  await new MockActivityEnvironment(undefined, { client }).run(createPopulationActivities().startPopulation, requests.startPopulation);
+  assert.deepEqual(started[0]?.startWorkflowOperation.options.memo,
+    { populationStart: { population: "p", deploymentId: 1, processInstanceId: "instance" } });
+});
+
 /**
  * A closed chain as Temporal answers for it: an Update by its ID only when the last Run completed it (Server 1.31.2,
  * `service/history/api/updateworkflow/api.go` 118-125), any other as not found, and Queries from the last Run's state,

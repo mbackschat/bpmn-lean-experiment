@@ -27,8 +27,33 @@ export interface StartRequest {
    * population's commands reach them. Absent, only an addressed delivery reaches them.
    */
   readonly population?: PopulationScope;
-  /** Caller-owned facts about the start, returned verbatim by `describe`; the host never reads them. */
+  /**
+   * Caller-owned facts about the start, returned verbatim by `describe`; the host never reads them. A start the
+   * population makes has no caller and retains `populationStartMemo`.
+   */
   readonly memo?: Readonly<Record<string, JsonValue>>;
+}
+
+/**
+ * What a chain the population started retains of its start, as a caller's start retains its own memo: such a start has
+ * no caller to say what it runs. `null` for a memo of another form.
+ */
+export interface PopulationStarted extends PopulationScope {
+  readonly processInstanceId: string;
+}
+
+export function populationStartMemo(started: PopulationStarted): Readonly<Record<string, JsonValue>> {
+  const { population, deploymentId, processInstanceId } = started;
+  return { populationStart: { population, deploymentId, processInstanceId } };
+}
+
+export function populationStarted(memo: Readonly<Record<string, JsonValue>> | null): PopulationStarted | null {
+  const started = memo?.["populationStart"] as Partial<Record<keyof PopulationStarted, JsonValue>> | null | undefined;
+  if (started === null || typeof started !== "object") return null;
+  const { population, deploymentId, processInstanceId } = started;
+  return typeof population === "string" && typeof deploymentId === "number" && typeof processInstanceId === "string"
+    ? { population, deploymentId, processInstanceId }
+    : null;
 }
 
 /** A chain as Temporal retains it; `running` is false once the chain has ended, however it ended. */

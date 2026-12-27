@@ -10,6 +10,7 @@ import {
   canonicalJson,
   capacityCode,
   chainCapacity,
+  populationStarted,
   workflowType,
   type ProcessDescription,
 } from "@bpmn-lean/temporal-host/host";
@@ -228,10 +229,23 @@ export async function describeStart(
   }
 }
 
-/** Whether the chain under `workflowId` runs `identity`; `null` when the host retains no engine memo for it. */
-export function retainedIdentityMatches(memo: Readonly<Record<string, JsonValue>> | null, identity: EngineDefinitionIdentity,
-  processInstanceId: string): boolean | null {
+/** The instance the chain with `memo` hosts, whoever started it; `null` for a chain neither the engine nor its population started. */
+export function retainedInstanceId(memo: Readonly<Record<string, JsonValue>> | null): string | null {
+  return retainedMemo(memo)?.processInstanceId ?? populationStarted(memo)?.processInstanceId ?? null;
+}
+
+/**
+ * Whether the chain with `memo` hosts `processInstanceId` as an instance of `definition`. A caller's start retains the
+ * definition itself. A start the population made retains the deployment it runs, which is compared with the one
+ * `definition` registered as.
+ */
+export async function retainedStartRuns(host: EngineHost, memo: Readonly<Record<string, JsonValue>> | null,
+  definition: EngineDefinitionIdentity, processInstanceId: string): Promise<boolean> {
+  if (retainedInstanceId(memo) !== processInstanceId) return false;
   const retained = retainedMemo(memo);
-  if (retained === null) return null;
-  return sameIdentity(retained.definition, identity) && retained.processInstanceId === processInstanceId;
+  if (retained !== null) return sameIdentity(retained.definition, definition);
+  const started = populationStarted(memo);
+  const registered = await engineDeploymentScope(host, definition);
+  return started !== null && !("code" in registered) &&
+    started.population === registered.population && started.deploymentId === registered.deploymentId;
 }

@@ -9,7 +9,7 @@ import { workflowClosed, workflowUnknown, type ProcessDescription } from "@bpmn-
 import { member, occurrenceRoleOf, requireWireString, type EngineBinding, type EngineOccurrenceId, type JsonValue } from "./common.js";
 import type { EngineHost } from "./host.js";
 import { engineProcessLocatorWorkflowId, type EngineProcessLocator } from "./process-locator.js";
-import { retainedMemo } from "./start-dispatch.js";
+import { retainedInstanceId } from "./start-dispatch.js";
 
 /** One open wait of the canonical observation; `detail.kind` names the wait's detail form. */
 export type EngineOpenWait = Readonly<{
@@ -39,10 +39,8 @@ export type Observed =
   | Readonly<{ kind: ObservedKind.Closed | ObservedKind.Unknown | ObservedKind.Unavailable }>;
 
 /**
- * The running chain's description and state. A chain the engine did not start for `processInstanceId`, or whose
- * instance never committed a start, is unknown. A chain the population started, as a Timer-start firing does, carries
- * no start memo; its running kernel state names the instance it hosts, and its address is already derived from that
- * instance's identity (`processInstanceWorkflowId`).
+ * The running chain's description and state. A chain neither the engine nor its population started for
+ * `processInstanceId`, or whose instance never committed a start, is unknown.
  */
 export async function observeProcess(host: EngineHost, locator: EngineProcessLocator, processInstanceId: string): Promise<Observed> {
   const workflowId = engineProcessLocatorWorkflowId(locator);
@@ -50,13 +48,11 @@ export async function observeProcess(host: EngineHost, locator: EngineProcessLoc
   try {
     const description = await host.processes.describe(workflowId);
     if (description === null) return { kind: ObservedKind.Unknown };
-    const memo = retainedMemo(description.memo);
-    if (memo !== null && memo.processInstanceId !== processInstanceId) return { kind: ObservedKind.Unknown };
+    if (retainedInstanceId(description.memo) !== processInstanceId) return { kind: ObservedKind.Unknown };
     if (!description.running) return { kind: ObservedKind.Closed };
     const state = await host.processes.observation(workflowId);
     if (state === null) return { kind: ObservedKind.Unknown };
     const observation = state as unknown as EngineStateObservation;
-    if (memo === null && observation.instanceId !== processInstanceId) return { kind: ObservedKind.Unknown };
     return { kind: ObservedKind.Running, workflowId, description, state: observation };
   } catch {
     return { kind: ObservedKind.Unavailable };

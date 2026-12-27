@@ -197,6 +197,24 @@ test("outside executions-only a publication no wait takes starts the one Message
   if (entry?.kind !== "started") return;
   assert.deepEqual({ ...entry, processInstanceId: null, locator: null },
     { kind: "started", processInstanceId: null, locator: null, deploymentId: 1, version: 1, startEventId: "StartConfirmation" });
+
+  // The started instance publishes like one a caller started, and only as the definition and instance it runs.
+  const definition = await identity(intake);
+  const observed = (expected: EngineDefinitionIdentity, processInstanceId: string) => observeEngineProcessExecution({
+    host, locator: entry.locator, definition: expected, processInstanceId, afterRevision: 0 });
+  const execution = await observed(definition, entry.processInstanceId);
+  assert.equal(execution.status, EnginePublicationStatus.Available);
+  if (execution.status === EnginePublicationStatus.Available) {
+    assert.equal(execution.current?.state.instanceId, entry.processInstanceId);
+  }
+  await deploy(host, orders);
+  for (const other of [
+    await observed(definition, "another"),
+    await observed(await identity(orders), entry.processInstanceId),
+    await observed({ ...definition, ref: { ...definition.ref, version: 2 } }, entry.processInstanceId),
+  ]) {
+    assert.equal(other.status, EnginePublicationStatus.IntegrityFailure);
+  }
   assert.equal(entry.locator, locatorOf(entry.processInstanceId));
   const unknownKey = await publishEngineMessage(request(host, {
     commandId: "unknown-key", mode: EngineMessagePublicationMode.StartOnly, definition: { kind: "currentVersion", definitionKey: "Process_Unknown" },

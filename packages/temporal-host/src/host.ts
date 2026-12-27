@@ -39,7 +39,9 @@ export { historyBudget } from "./population-history.js";
 export { processInstanceWorkflowId, timerFiringWorkflowId } from "./population-address.js";
 export { createHostClientRuntime, type HostClientOptions, type HostClientRuntime } from "./host-runtime.js";
 export type { HostView, JsonValue, OccurrenceId, Requirements, WaitView } from "./port.js";
-export type { PopulationHost, ProcessDescription, ProcessHost, StartRequest } from "./process-port.js";
+export {
+  populationStarted, type PopulationHost, type PopulationStarted, type ProcessDescription, type ProcessHost, type StartRequest,
+} from "./process-port.js";
 export { PageKind, type Batch, type ExecutionTransition, type OccurrenceTransition, type PublicationPage } from "./publication.js";
 export {
   ScheduleCreation,

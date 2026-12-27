@@ -48,6 +48,7 @@ import { PageFill, type PackedChainSignals, type ScanCursor, type ScanPage } fro
 import { snapshotPage, type SnapshotPage } from "./population-snapshot.js";
 import { readPages } from "./capacity.js";
 import type { JsonValue, ReachOutcome } from "./port.js";
+import { populationStartMemo } from "./process-port.js";
 import {
   deploymentConditionalStartsQuery,
   deploymentMessageStartsQuery,
@@ -321,6 +322,9 @@ export function createPopulationActivities(): PopulationActivities {
           kind: RunKind.PopulationStart, program, config: request.config,
           population: { population: request.population, deploymentId: request.deploymentId }, request: request.request,
         }],
+        memo: populationStartMemo({
+          population: request.population, deploymentId: request.deploymentId, processInstanceId: request.instanceId,
+        }),
       });
       try {
         return await client.workflow.executeUpdateWithStart(populationStartedUpdate, { startWorkflowOperation: start });
