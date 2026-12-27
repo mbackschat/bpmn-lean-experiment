@@ -380,6 +380,37 @@ test("a command the ingress had no room for is taken when it is made again", asy
   assert.deepEqual((await settled([call((client) => client.command("publish", wide(refused, 60_000)))])).map(inAWord), ["noMatch"]);
 });
 
+test("a command sent again while its first sending waits in the queue takes no other place and gets that one's answer, room or none", async () => {
+  for (const full of [false, true]) {
+    const { temporal, call, publish, settled, until, run, backlog, hold, calls } = await ingress(2);
+    const wideOne = () => call((client) => client.command("publish", wide("wide-0", 60_000)));
+    const open = hold();
+    const queued: Promise<unknown>[] = [publish(0), publish(1), wideOne()];
+    await until("the queue behind the first delivery", () => backlog() === 3 && calls.deliveries === 1);
+    for (let refused = !full; !refused;) {
+      const command = call((client) => client.command("publish", wide(`wide-${String(queued.length)}`, 60_000)));
+      command.catch(() => { refused = true; });
+      await until("the queue or a refusal", () => refused || backlog() === queued.length + 1);
+      if (!refused) queued.push(command);
+    }
+    run().info.continueAsNewSuggested = true;
+    const openNext = hold();
+    open();
+    await until("the next Run's first delivery", () => run().ordinal === 2 && calls.deliveries === 2);
+    const again = wideOne();
+    let failure: unknown = null;
+    again.catch((error: unknown) => { failure = error; });
+    const other = call((client) => client.command("publish", wide("other", 60_000)));
+    const told = full ? assert.rejects(other, NotTakenError, "there is no room for another command") : other;
+    await temporal.settle(() => false, { patient: false });
+    assert.equal(failure, null);
+    assert.equal(backlog(), queued.length - 1 + (full ? 0 : 1));
+    openNext();
+    await settled([...queued, again, told]);
+    assert.deepEqual(await again, await queued[2]);
+  }
+});
+
 test("a Run ends though deployers who never pause keep registering, and each request is answered", async () => {
   const { call, settled, until, run, program } = await ingress(1);
   let stop = false;
