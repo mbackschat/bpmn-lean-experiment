@@ -3,7 +3,7 @@ import type {
   PostgresqlRuntime,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
-import { noRecoveryCandidates, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+import { columnKey, noRecoveryCandidates, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
 
 import { OperateIncidentIntegrityError } from "./incident-contracts.js";
@@ -45,7 +45,7 @@ export class PostgresqlIncidentSnapshotGeneration {
             ON item.generation = control.building_generation
           WHERE control.singleton = true AND item.state = 'pending'
         `,
-        keyColumns: ["candidate_key"],
+        key: columnKey("candidate_key"),
       }, limit);
     });
   }

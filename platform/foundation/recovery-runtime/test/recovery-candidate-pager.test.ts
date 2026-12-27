@@ -4,7 +4,7 @@ import type { SQLInputValue } from "node:sqlite";
 import { test } from "node:test";
 
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+import { columnKey, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
 import type {
   RecoveryCandidatePage,
   RecoveryCandidatePopulation,
@@ -14,7 +14,7 @@ import type {
 const items: RecoveryCandidatePopulation = {
   family: "test.items",
   text: "SELECT id FROM items WHERE state = 'open'",
-  keyColumns: ["id"],
+  key: columnKey("id"),
 };
 
 test("a page smaller than the population reaches every member in turn", async () => {
@@ -53,7 +53,7 @@ test("a key of several columns is walked in the order of the columns", async () 
   const population: RecoveryCandidatePopulation = {
     family: "test.schedules",
     text: "SELECT process, version, id FROM schedules",
-    keyColumns: ["process", "version", "id"],
+    key: { columns: "process, version, id", place: "$2, $3, $4", of: (row) => [row.process, row.version, row.id] },
     itemKey: (row) => Buffer.from(`${text(row.process)}/${row.version}/${text(row.id)}`),
   };
 

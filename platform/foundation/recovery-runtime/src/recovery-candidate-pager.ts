@@ -7,14 +7,28 @@ import { recoveryBounds } from "./recovery-contracts.js";
 import type { RecoveryCandidatePage } from "./recovery-contracts.js";
 import { validateBoundedInteger } from "./recovery-values.js";
 
+/** What identifies one member, never null, in the order the pages follow, as SQL and as values. */
+export type RecoveryCandidateKey = Readonly<{
+  /** The key's columns, listed as a SELECT lists them. */
+  columns: string;
+  /** As many parameters, from `$2` on, since `$1` is the page's limit. */
+  place: string;
+  /** The key's values in a row. */
+  of: (row: PostgresqlRow) => readonly unknown[];
+}>;
+
+/** The key that is one column alone. */
+export function columnKey(column: string): RecoveryCandidateKey {
+  return { columns: column, place: "$2", of: (row) => [row[column]] };
+}
+
 /** Everything one family could recover now, described without an order or a limit. */
 export type RecoveryCandidatePopulation = Readonly<{
   family: string;
   /** A SELECT without parameters that returns at least the key columns. */
   text: string;
-  /** The columns that together identify one member, never null, in the order the pages follow. */
-  keyColumns: readonly [string, ...string[]];
-  /** The lease key of one member; by default the bytes of its only key column. */
+  key: RecoveryCandidateKey;
+  /** The lease key of one member; by default the bytes of its key, which is then one column. */
   itemKey?: (row: PostgresqlRow) => Uint8Array;
 }>;
 
@@ -37,7 +51,7 @@ export class RecoveryCandidatePager {
     limit: number,
   ): Promise<RecoveryCandidatePage> {
     validateBoundedInteger(limit, "candidateLimit", recoveryBounds.candidateCount);
-    const { family, keyColumns, itemKey = onlyColumnKey(keyColumns) } = population;
+    const { family, key, itemKey = onlyColumn(key) } = population;
     const place = this.#places.get(family);
     const result = await session.query<CyclicRow>({
       text: pageStatement(population, place !== undefined),
@@ -45,7 +59,7 @@ export class RecoveryCandidatePager {
     });
     const last = result.rows.filter((row) => row.wrapped).at(-1) ?? result.rows.at(-1);
     const keys = result.rows.map((row) => detachedKey(itemKey(row)));
-    if (last !== undefined) this.#places.set(family, keyColumns.map((column) => last[column]));
+    if (last !== undefined) this.#places.set(family, key.of(last));
     return asPage(keys);
   }
 
@@ -66,12 +80,10 @@ export const noRecoveryCandidates: RecoveryCandidatePage = asPage([]);
 type CyclicRow = PostgresqlRow & Readonly<{ wrapped: boolean }>;
 
 /** Both halves stop at the limit by themselves, so an index on the key spares reading the population. */
-function pageStatement({ text, keyColumns }: RecoveryCandidatePopulation, continued: boolean): string {
-  const columns = keyColumns.join(", ");
+function pageStatement({ text, key: { columns, place } }: RecoveryCandidatePopulation, continued: boolean): string {
   if (!continued) {
     return `SELECT ${columns}, false AS wrapped FROM (${text}) AS population ORDER BY ${columns} LIMIT $1`;
   }
-  const place = keyColumns.map((_column, index) => `$${index + 2}`).join(", ");
   return `
     WITH population AS NOT MATERIALIZED (${text}),
     ahead AS (
@@ -91,10 +103,12 @@ function pageStatement({ text, keyColumns }: RecoveryCandidatePopulation, contin
   `;
 }
 
-function onlyColumnKey(keyColumns: readonly [string, ...string[]]): (row: PostgresqlRow) => Uint8Array {
-  const [column, ...others] = keyColumns;
-  if (others.length > 0) throw new TypeError("a recovery population with several key columns must encode its item key");
-  return (row) => row[column] as Uint8Array;
+function onlyColumn(key: RecoveryCandidateKey): (row: PostgresqlRow) => unknown {
+  return (row) => {
+    const [value, ...others] = key.of(row);
+    if (others.length > 0) throw new TypeError("a recovery population with several key columns must encode its item key");
+    return value;
+  };
 }
 
 function detachedKey(value: unknown): Uint8Array {
