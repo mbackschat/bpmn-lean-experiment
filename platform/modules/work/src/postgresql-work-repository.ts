@@ -356,8 +356,8 @@ export class PostgresqlWorkRepository {
             INSERT INTO bpmn_platform.work_completions (
               action_id, actor_id, hosting_process_instance_id,
               task_process_instance_id, element_id, activation,
-              claim_generation, binding_json, state, result_json
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'reserved', NULL)
+              claim_generation, binding_json, state, result_json, submission_started_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'reserved', NULL, clock_timestamp())
           `,
           values: [
             text(binding.actionId, "actionId"),
@@ -414,7 +414,7 @@ export class PostgresqlWorkRepository {
           await session.query({
             text: `
               UPDATE bpmn_platform.work_completions
-              SET state = 'submitting'
+              SET state = 'submitting', submission_started_at = clock_timestamp()
               WHERE action_id = $1
             `,
             values: [text(actionId, "actionId")],
@@ -426,7 +426,7 @@ export class PostgresqlWorkRepository {
           await session.query({
             text: `
               UPDATE bpmn_platform.work_completions
-              SET result_json = $1
+              SET result_json = $1, submission_started_at = clock_timestamp()
               WHERE action_id = $2
             `,
             values: [JSON.stringify(result), text(actionId, "actionId")],

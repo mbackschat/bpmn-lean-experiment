@@ -113,19 +113,19 @@ if (baseUrl === undefined) {
   test("offers the open completions whose own submission nobody waits for any more", async () => {
     await resetDatabase(runtime);
     const old = 3_600;
-    await insertCompletion(runtime, "a-lost", { state: "indeterminate", marked: true, reservedSecondsAgo: 0 });
-    await insertCompletion(runtime, "b-taken-over", { state: "submitting", marked: true, reservedSecondsAgo: 0 });
-    await insertCompletion(runtime, "c-on-its-way", { state: "submitting", reservedSecondsAgo: 0 });
-    await insertCompletion(runtime, "d-interrupted\u0000", { state: "submitting", reservedSecondsAgo: old });
-    await insertCompletion(runtime, "e-reserved-now", { state: "reserved", reservedSecondsAgo: 0 });
-    await insertCompletion(runtime, "f-reserved", { state: "reserved", reservedSecondsAgo: old });
-    await insertCompletion(runtime, "g-given-back", { state: "reserved", reservedSecondsAgo: old, holder: null });
-    await insertCompletion(runtime, "h-another-user", { state: "reserved", reservedSecondsAgo: old, holder: "other" });
-    await insertCompletion(runtime, "i-claimed-again", { state: "reserved", reservedSecondsAgo: old, holderGeneration: 3 });
-    await insertCompletion(runtime, "j-committed", { state: "committed", marked: true, reservedSecondsAgo: old });
-    await insertCompletion(runtime, "k-rejected", { state: "rejected", marked: true, reservedSecondsAgo: old });
+    await insertCompletion(runtime, "a-lost", { state: "indeterminate", marked: true, startedSecondsAgo: 0 });
+    await insertCompletion(runtime, "b-taken-over", { state: "submitting", marked: true, startedSecondsAgo: 0 });
+    await insertCompletion(runtime, "c-on-its-way", { state: "submitting", startedSecondsAgo: 0 });
+    await insertCompletion(runtime, "d-interrupted\u0000", { state: "submitting", startedSecondsAgo: old });
+    await insertCompletion(runtime, "e-reserved-now", { state: "reserved", startedSecondsAgo: 0 });
+    await insertCompletion(runtime, "f-reserved", { state: "reserved", startedSecondsAgo: old });
+    await insertCompletion(runtime, "g-given-back", { state: "reserved", startedSecondsAgo: old, holder: null });
+    await insertCompletion(runtime, "h-another-user", { state: "reserved", startedSecondsAgo: old, holder: "other" });
+    await insertCompletion(runtime, "i-claimed-again", { state: "reserved", startedSecondsAgo: old, holderGeneration: 3 });
+    await insertCompletion(runtime, "j-committed", { state: "committed", marked: true, startedSecondsAgo: old });
+    await insertCompletion(runtime, "k-rejected", { state: "rejected", marked: true, startedSecondsAgo: old });
 
-    const open = ["a-lost", "b-taken-over", "d-interrupted\u0000", "f-reserved"];
+    const open = ["a-lost", "d-interrupted\u0000", "f-reserved"];
     const source = new PostgresqlWorkRecoveryCandidateSource(runtime);
     const pages = [];
     for (let round = 0; round < 2; round += 1) {
@@ -274,10 +274,10 @@ async function insertAudit(
 async function insertCompletion(
   runtime: PostgresqlRuntime,
   actionId: string,
-  { state, marked = false, reservedSecondsAgo, holder = "actor", holderGeneration = 1 }: Readonly<{
+  { state, marked = false, startedSecondsAgo, holder = "actor", holderGeneration = 1 }: Readonly<{
     state: "reserved" | "submitting" | "committed" | "rejected" | "indeterminate";
     marked?: boolean;
-    reservedSecondsAgo: number;
+    startedSecondsAgo: number;
     holder?: string | null;
     holderGeneration?: number;
   }>,
@@ -297,22 +297,10 @@ async function insertCompletion(
     text: `
       INSERT INTO bpmn_platform.work_completions (
         action_id, actor_id, hosting_process_instance_id, task_process_instance_id,
-        element_id, activation, claim_generation, binding_json, state, result_json
-      ) VALUES ($1, $2, $3, $4, $5, 1, 1, '{}', $6, $7)
+        element_id, activation, claim_generation, binding_json, state, result_json, submission_started_at
+      ) VALUES ($1, $2, $3, $4, $5, 1, 1, '{}', $6, $7, clock_timestamp() - make_interval(secs => $8))
     `,
-    values: [key, Buffer.from("actor", "utf8"), hosting, instance, element, state, marked ? "{}" : null],
-  });
-  await runtime.query({
-    text: `
-      INSERT INTO bpmn_platform.work_audit_outbox (
-        ordinal, event_id, action_id, action_outcome, event_json, delivered
-      ) SELECT coalesce(max(ordinal), 0) + 1, $1, $1, 'reserved', $2, false
-        FROM bpmn_platform.work_audit_outbox
-    `,
-    values: [key, JSON.stringify({
-      eventId: actionId,
-      recordedAt: new Date(await runtime.databaseClockEpochMs() - reservedSecondsAgo * 1_000).toISOString(),
-    })],
+    values: [key, Buffer.from("actor", "utf8"), hosting, instance, element, state, marked ? "{}" : null, startedSecondsAgo],
   });
 }
 

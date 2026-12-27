@@ -174,6 +174,7 @@ if (baseUrl === undefined) {
       binding, outcome: { kind: "committed" }, audit: completionAudit(binding, "committed"),
     })).kind;
     const recorded: Promise<string>[] = [];
+    await agePastGrace(runtime);
     const loop = completionLoop(runtime, async (commandId) => {
       assert.equal((await work.resumeCompletionSubmission("complete-1", binding)).kind, "acquired");
       recorded.push(answer(), answer());
@@ -189,10 +190,25 @@ if (baseUrl === undefined) {
     assert.equal((await loop.runOnce()).claimed, 0);
   });
 
+  test("recovery leaves every submission a minute to the process that began it, however old the action is", async () => {
+    await resetDatabase(runtime);
+    const work = new PostgresqlWorkRepository(runtime);
+    const binding = await reserveCompletion(work, "complete-1");
+    const loop = completionLoop(runtime, async () => assert.fail("the submission belongs to another process"));
+    assert.equal((await loop.runOnce()).claimed, 0);
+    await agePastGrace(runtime);
+    assert.equal((await work.beginCompletionSubmission("complete-1", binding)).kind, "acquired");
+    assert.equal((await loop.runOnce()).claimed, 0);
+    await agePastGrace(runtime);
+    assert.equal((await work.resumeCompletionSubmission("complete-1", binding)).kind, "acquired");
+    assert.equal((await loop.runOnce()).claimed, 0);
+  });
+
   test("a completion of an instance nobody knows waits for its next turn and keeps its claim", async () => {
     await resetDatabase(runtime);
     const work = new PostgresqlWorkRepository(runtime);
     await reserveCompletion(work, "complete-1");
+    await agePastGrace(runtime);
     let asked = 0;
     const loop = completionLoop(runtime, async (commandId) => {
       asked += 1;
@@ -204,6 +220,13 @@ if (baseUrl === undefined) {
     assert.equal((await work.getCompletionAction("complete-1"))?.state, "indeterminate");
     assert.equal((await work.getClaim(task)).claim?.generation, 1);
     assert.deepEqual(await outcomesOf(work), ["claimed", "reserved", "indeterminate"]);
+  });
+}
+
+/** Lets the minute pass that a submission's own process has for itself. */
+async function agePastGrace(runtime: PostgresqlRuntime): Promise<void> {
+  await runtime.query({
+    text: "UPDATE bpmn_platform.work_completions SET submission_started_at = submission_started_at - interval '61 seconds'",
   });
 }
 
