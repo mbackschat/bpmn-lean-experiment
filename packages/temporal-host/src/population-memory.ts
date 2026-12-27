@@ -64,6 +64,8 @@ export interface PopulationChains<P, S> {
   set(workflowId: string, chain: PopulationChain<P, S>, commandId: string, origin: PopulationOrigin): string | null;
   /** The answer of an `input` of `origin` over a bound of the holder, which the kernel then never sees; `null` for none. */
   refused(deploymentId: number, program: P, origin: PopulationOrigin, input: Wire): ReachOutcome | null;
+  /** Notes that a population start of the Workflow ID committed nothing, which uses the ID all the same. */
+  unstarted(workflowId: string, deploymentId: number, instanceId: string): void;
   /** Notes that the delivery `deliveryId` to the chain was answered with `outcome`, which committed nothing. */
   answered(workflowId: string, deliveryId: string, outcome: ReachOutcome): void;
 }
@@ -81,6 +83,7 @@ export function heldChains<P, S>(chains: Map<string, PopulationChain<P, S>>): Po
       return null;
     },
     refused: () => null,
+    unstarted: () => undefined,
     answered: () => undefined,
   };
 }
@@ -410,6 +413,7 @@ export class MemoryPopulation<P, S, M> {
         const outcome = this.chains.refused(action.deploymentId, program, origin, action.request)
           ?? this.reached(workflowId, `population:${workflowId}`, origin, action.deploymentId, program, port.populationStart(program, action.request, atMs));
         this.starts.set(workflowId, outcome);
+        if (outcome.kind !== "committed") this.chains.unstarted(workflowId, action.deploymentId, action.instanceId);
         return { kind: "reached", outcome };
       }
     }

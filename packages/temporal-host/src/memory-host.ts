@@ -11,7 +11,10 @@
  * a chain's committed input gives it work, so a thrown Signal reaches its receivers before the input's caller resumes,
  * unless the ingress deferred its hand-off: the chain then carries it, as the Workflow does, and it is delivered once a
  * later input frees room. The caller resumes without waiting for that acceptance, where the Workflow's Update waits. It
- * drives no timers or Activities; a test that needs them uses the hosted witnesses.
+ * drives no timers or Activities; a test that needs them uses the hosted witnesses. It has no Runs and answers every call
+ * before the next, so it never refuses one for the Updates or the Event History of a Run (`host.capacity.updates`,
+ * `host.capacity.updatesInFlight`, `host.capacity.history`), and `arrive` does not refuse a stimulus over 64 KiB, which
+ * the Workflow does where its caller submits arrivals (`Scheduling.External`).
  */
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
@@ -107,8 +110,11 @@ export class UnknownWorkflow extends Error {
 
 class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   readonly #chains = new Map<string, Chain<P, S>>();
-  /** The memo of each start whose program the codec could not read: its Workflow ID stays taken, as a closed Run holds it. */
-  readonly #unread = new Map<string, Chain<P, S>["memo"]>();
+  /**
+   * The memo of each start that left no chain here, whose program the codec could not read or which the population made
+   * and nothing committed: its Workflow ID stays taken, as a closed Run holds it.
+   */
+  readonly #unstarted = new Map<string, Chain<P, S>["memo"]>();
   readonly #populations = new Map<string, HeldPopulation<P, S, M>>();
 
   constructor(
@@ -123,7 +129,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     if (this.#taken(request.workflowId)) return { outcome: "rejected", code: "workflow-already-started", revision: null };
     const received = readOrRefusal("malformed-program", () => this.port.decodeProgram(request.program));
     if ("refused" in received) {
-      this.#unread.set(request.workflowId, request.memo ?? null);
+      this.#unstarted.set(request.workflowId, request.memo ?? null);
       return { outcome: "unsupported", code: received.refused, revision: null };
     }
     const program = received.read;
@@ -251,12 +257,12 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     return { workflowId, workflowType, taskQueue: this.taskQueue,
       // As on Temporal, a chain whose instance is over still runs while the ingress has Signals of it to take.
       running: chain !== undefined && (this.#open(workflowId, chain) || this.#held(workflowId, chain).length > 0),
-      memo: chain?.memo ?? this.#unread.get(workflowId) ?? null };
+      memo: chain?.memo ?? this.#unstarted.get(workflowId) ?? null };
   }
 
   /** Whether a start used the Workflow ID, a refused one included: it names one instance for good. */
   #taken(workflowId: string): boolean {
-    return this.#chains.has(workflowId) || this.#unread.has(workflowId);
+    return this.#chains.has(workflowId) || this.#unstarted.has(workflowId);
   }
 
   #chain(workflowId: string): Chain<P, S> {
@@ -338,6 +344,9 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         return null;
       },
       refused: (deploymentId, program, origin, input) => derivedRefusal(this.#frame(made(deploymentId, program)), origin, input),
+      unstarted: (workflowId, deploymentId, processInstanceId) => {
+        this.#unstarted.set(workflowId, populationStartMemo({ population: name, deploymentId, processInstanceId }));
+      },
       answered: (workflowId, deliveryId, outcome) => {
         const chain = this.#chain(workflowId);
         chain.carry = withDelivery(chain.carry, deliveryId, outcome);

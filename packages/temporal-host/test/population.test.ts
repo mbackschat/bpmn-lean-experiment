@@ -480,6 +480,7 @@ function refusingAfter(commits: number) {
         return null;
       },
       refused: () => null,
+      unstarted: () => undefined,
       answered: () => undefined,
     };
   };

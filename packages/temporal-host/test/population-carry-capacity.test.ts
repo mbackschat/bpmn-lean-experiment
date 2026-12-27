@@ -215,7 +215,12 @@ test("a start the population derived past its own bound is refused at the same b
   const knob = await continuationKnob(async (characters) => await started(inMemory(), program, wide(characters)) !== over, widest);
   for (const host of [inMemory, overTemporal]) {
     assert.match(await started(host(), program, wide(knob)), /^start:/u);
-    assert.equal(await started(host(), program, wide(knob + 1)), over);
+    const hosts = host();
+    assert.equal(await started(hosts, program, wide(knob + 1)), over);
+    const workflowId = processInstanceWorkflowId("P", populationPort.startedInstanceId("m", 1, `Start${"t".repeat(200)}`));
+    const again = await hosts.ask(() => hosts.processes.start({ workflowId, program, config, start: { kind: "start", commandId: "s", instanceId: "I", variables: [] } }));
+    assert.deepEqual(again, { outcome: "rejected", code: "workflow-already-started", revision: null }, "a start that committed nothing used its Workflow ID");
+    assert.equal((await hosts.ask(() => hosts.processes.describe(workflowId)))?.running, false);
   }
 });
 
