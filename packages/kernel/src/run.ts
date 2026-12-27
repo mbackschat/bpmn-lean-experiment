@@ -1073,8 +1073,8 @@ function doubleAnswer(batchCase: unknown): JsonValue {
     return value;
   };
   const bits = (text: string): bigint => {
-    const value = number(text);
-    if (BigInt.asUintN(64, value) !== value) throw new Error(`double-operand: ${text}`);
+    const value = /^[0-9]+$/u.test(text) ? BigInt(text) : null;
+    if (value === null || BigInt.asUintN(64, value) !== value) throw new Error(`double-operand: ${text}`);
     return value;
   };
   const answers: Readonly<Record<string, readonly [operands: number, answer: () => string | readonly string[] | null]>> = {

@@ -34,6 +34,23 @@ for (const [group, asked] of Object.entries(questions)) {
   });
 }
 
+test("an exponent of any length is read: past ten digits it gives a zero or an infinity, whatever the digits before it", () => {
+  const long = "9".repeat(5_000);
+  const read = (text: string): unknown => double("read", [text]);
+  for (const [text, value] of [
+    [`1e${long}`, Infinity], [`-1e${long}`, -Infinity], [`1e-${long}`, 0], [`-0.1e-${long}`, -0], [`0e${long}`, 0],
+    [`0x1p${long}`, Infinity], [`0x.8p-${long}`, 0], [`1e+${"0".repeat(5_000)}2`, 100], [`5e-${"0".repeat(5_000)}1`, 0.5],
+    [`1e-${"0".repeat(5_000)}`, 1], ["1e9999999999", Infinity], ["1e10000000000", Infinity], ["1e-10000000000", 0],
+  ] as const) assert.equal(read(text), bitsOf(value), `${text.slice(0, 12)} to ${text.slice(-4)}`);
+});
+
+test("a double is named by the unsigned number of its bits alone", () => {
+  for (const operand of ["-0", "+0", "-1", "", " 1", "1_0", "18446744073709551616"]) {
+    assert.throws(() => double("write", [operand]), new RegExp(`^Error: double-operand: ${operand.replace("+", "\\+")}$`, "u"));
+  }
+  assert.equal(double("write", ["0"]), "0.0");
+});
+
 const cell = new DataView(new ArrayBuffer(8));
 const bitsOf = (value: number): string => {
   if (Number.isNaN(value)) return "9221120237041090560";

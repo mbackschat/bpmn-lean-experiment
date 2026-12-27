@@ -718,9 +718,9 @@ def evaluationAnswer (case : Json) : Except String Json := do
 throws `NumberFormatException`. -/
 def doubleAnswer (case : Json) : Except String Json := do
   let bits (text : String) : Except String UInt64 :=
-    match text.toNat? with
-    | some value => if value < 2 ^ 64 then .ok value.toUInt64 else .error s!"double-operand: {text}"
-    | none => .error s!"double-operand: {text}"
+    let value := decimalNumber text.toList
+    if !text.isEmpty && text.all Char.isDigit && value < 2 ^ 64 then .ok value.toUInt64
+    else .error s!"double-operand: {text}"
   let number (text : String) : Except String Int := (signedDigits? text.toList).elim (.error s!"decimal-operand: {text}") .ok
   let result (value : UInt64) : Json := Json.str (toString value)
   match ← case.getObjValAs? String "operation", ← case.getObjValAs? (List String) "operands" with
