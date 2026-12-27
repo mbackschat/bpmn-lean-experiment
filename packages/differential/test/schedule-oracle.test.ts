@@ -35,6 +35,7 @@ import { atBounds, checkModel, commandsFor, declaringAll, everyOrder, kindOf, ou
 import { chainShapes, undoing } from "./schedule-oracle-chains.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
 import { recordShapes } from "./schedule-oracle-records.ts";
+import { cancelledHostWaits, resultShapes } from "./schedule-oracle-results.ts";
 import { runShapes } from "./schedule-oracle-runs.ts";
 import { contestedShapes, openedBounds, openedShapes, roundShapes, shapes, standingShapes, undoneShapes, type Shape } from "./schedule-oracle-shapes.ts";
 
@@ -483,8 +484,12 @@ test("schedule oracle: which of two failing branches runs first decides an admit
   assert.deepEqual(ends("rolledBack", null), [JSON.stringify(rolledBack), unrepresentable]);
 });
 
-/** Holds `drawn` to the gate policy: no admitted race, and at least `least` of them checked, some racing, each of `codes` met. */
-function holdNoAdmittedRace(t: TestContext, drawn: readonly Shape[], least: number, expected: readonly string[], bounds: Bounds = generatedBounds): void {
+/** One generated model the oracle checked, with admission's code. */
+type Judged<S extends Shape> = Readonly<{ shape: S; code: string | null; verdict: ModelVerdict }>;
+
+/** Holds `drawn` to the gate policy: no admitted race, and at least `least` of them checked, some racing, each of `codes` met. Returns what it checked. */
+function holdNoAdmittedRace<S extends Shape>(t: TestContext, drawn: readonly S[], least: number, expected: readonly string[], bounds: Bounds = generatedBounds): Judged<S>[] {
+  const all: Judged<S>[] = [];
   const tally = new Map<string, number>();
   const failures: string[] = [];
   const codes = new Map<string | null, number>();
@@ -497,10 +502,11 @@ function holdNoAdmittedRace(t: TestContext, drawn: readonly Shape[], least: numb
     const verdict = checkModel(shape.json, bounds, shape.scripted);
     const { action, allowlisted } = classify(shape.json, admission, verdict);
     checked += 1;
+    all.push({ shape, code, verdict });
     codes.set(code, (codes.get(code) ?? 0) + 1);
     if (verdict.tier === RaceTier.Data || verdict.tier === RaceTier.Journal) races += 1;
     tally.set(action, (tally.get(action) ?? 0) + 1);
-    if (action === Action.Fail) failures.push(`${shape.tag}: ${verdict.tier} race on ${verdict.racing ?? ""}`);
+    if (action === Action.Fail) failures.push(`${shape.tag}: ${verdict.apart === null ? `${verdict.tier} race on ${verdict.racing ?? ""}` : `own order apart on ${verdict.apart}`}`);
     if (action === Action.Report) t.diagnostic(`report: ${code ?? ""} refuses ${shape.tag}, no race in ${String(verdict.orders)} orders`);
     if (action === Action.Allowlisted) t.diagnostic(`allowlisted: ${shape.tag}: ${allowlisted.join(", ")}`);
   }
@@ -510,7 +516,12 @@ function holdNoAdmittedRace(t: TestContext, drawn: readonly Shape[], least: numb
   assert.ok(races > 0, "no generated shape raced in any order");
   for (const code of expected) assert.ok((codes.get(code) ?? 0) > 0, `no generated shape was refused with ${code}`);
   assert.deepEqual(failures, []);
+  return all;
 }
+
+/** How many of `of`, admitted or refused as `admitted` says, `holds` of. */
+const counted = <S extends Shape>(of: readonly Judged<S>[], admitted: boolean, holds: (one: Judged<S>) => boolean): number =>
+  of.filter((one) => (one.code === null) === admitted && holds(one)).length;
 
 /**
  * The fast lane's generated rows: a fixed seed, so a failure replays. One seed in four draws no shape refused with
@@ -767,4 +778,23 @@ test(`schedule oracle: the rounds of ${String(roundCount)} shapes of seed ${Stri
   assert.deepEqual(races, []);
   // Shapes whose joins never stand ready together would pass vacuously.
   assert.ok(drawn >= 10, `only ${String(drawn)} shapes drew a round of two joins`);
+});
+
+/**
+ * The fast lane's shapes whose closures an effect's result or a Timer begins: a fixed seed, so a failure replays, which draws refused
+ * models that race on a business Error, on a success and on a Timer, the controls of the three, beside admitted ones that take each.
+ */
+const resultSeed = 2;
+const resultCount = 40;
+
+test(`schedule oracle: ${String(resultCount)} shapes of seed ${String(resultSeed)} whose closures an effect result or a Timer begins hold no admitted race`, (t) => {
+  const all = holdNoAdmittedRace(t, resultShapes(resultSeed, resultCount), resultCount / 2, checkedCodes, { depth: 0, cap: 100, total: 400 });
+  for (const kind of ["businessFailure", "success", "timer"]) {
+    const chooses = ({ verdict }: Judged<Shape>): boolean => (verdict.chosen.get(kind) ?? 0) > 0;
+    const cancels = ({ shape }: Judged<Shape>): boolean => (shape.scripted ?? []).some((stimuli) => kindOf(stimuli.at(-1)!) === kind && cancelledHostWaits(shape.json, stimuli).length > 0);
+    // An admitted model has a choice in a closure the input begins, and one in which it cancels another Timer or effect.
+    assert.ok(counted(all, true, chooses) >= 2, `no choice after a ${kind}`);
+    assert.ok(counted(all, true, cancels) >= 2, `no ${kind} cancels a Timer or an effect`);
+    assert.ok(counted(all, false, ({ verdict }) => verdict.tier === RaceTier.Data && new RegExp(`${kind}\\([^;]*\\), picks`, "u").test(verdict.racing ?? "")) >= 1, `no refused model races on a ${kind}`);
+  }
 });
