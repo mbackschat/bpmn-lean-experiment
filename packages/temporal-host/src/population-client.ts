@@ -13,6 +13,10 @@
  * closed before it settled the command, or the answer was a refusal of other content. The client never submits it again
  * by itself, since without a record the command would act a second time.
  *
+ * A refusal speaks of one sending only: an earlier one of the same content may wait in the queue or have settled, its
+ * caller's connection lost since. So before a caller is told that a command or a registration was refused, the client
+ * asks for that one, waits for its answer while it is pending, and fails otherwise than by the refusal if it cannot tell.
+ *
  * The server's refusal of an Update past the ingress's unfinished ones is no such answer but transport's, which the SDK's
  * client retries (RESOURCE_EXHAUSTED, ten attempts over about forty seconds) before it throws; a call that threw may be
  * made again, since a command's Update ID and a deployment's request identifier name it. An ingress Run that is ending
@@ -124,6 +128,9 @@ export class AnswerLostError extends Error {
   override readonly name = "AnswerLostError";
 }
 
+const answerGone = (command: PopulationCommand): AnswerLostError =>
+  new AnswerLostError(`neither the ingress nor a record holds the answer of population command ${command.commandId}`);
+
 /**
  * The first answer recorded for the command `commandId` of `population`, `null` when none is, or no longer. It is the
  * input of the record's Workflow, read from the first Event of its history, which takes no Worker and stands for one that
@@ -192,10 +199,17 @@ export class PopulationClient implements PopulationHost {
     }
   }
 
-  registerDeployment(request: Omit<DeploymentRequest, "config">): Promise<DeploymentAnswer> {
-    return this.taken(() => this.client.workflow.executeUpdateWithStart(registerDeploymentUpdate, {
-      args: [{ ...request, config: this.config }], startWorkflowOperation: this.start(),
-    }));
+  async registerDeployment(request: Omit<DeploymentRequest, "config">): Promise<DeploymentAnswer> {
+    try {
+      return await this.taken(() => this.client.workflow.executeUpdateWithStart(registerDeploymentUpdate, {
+        args: [{ ...request, config: this.config }], startWorkflowOperation: this.start(),
+      }));
+    } catch (error) {
+      if (!(error instanceof NotTakenError)) throw error;
+      const recorded = await this.deployment(request.deploymentRequestId);
+      if (recorded?.digest !== request.digest) throw error;
+      return recorded.answer;
+    }
   }
 
   /** What a deployment request's key shard records of it, `null` when it was never registered or its shard never started. */
@@ -229,15 +243,15 @@ export class PopulationClient implements PopulationHost {
 
   /**
    * Submit a command in the population scenario contract's form, `kind` its step kind; its answer once it settled. An
-   * ingress that ends fails the Updates that wait, a command's too whose record it wrote before, so any failure but that
-   * it took nothing is judged by the record first.
+   * ingress that ends fails the Updates that wait, a command's too whose record it wrote before, so any failure is judged
+   * by the record first, and a refusal by what the ingress holds as well.
    */
   async command(kind: string, command: PopulationCommand): Promise<CommandAnswer | PopulationRefusal> {
     try {
       return await this.settled(kind, command);
     } catch (error) {
-      if (error instanceof NotTakenError) throw error;
-      const answer = await this.recordedAnswer(kind, command).catch(() => null);
+      const answer = error instanceof NotTakenError ? await this.earlierAnswer(kind, command)
+        : await this.recordedAnswer(kind, command).catch(() => null);
       if (answer === null) throw error;
       return answer;
     }
@@ -246,11 +260,19 @@ export class PopulationClient implements PopulationHost {
   /** The command's answer from the ingress, by its Update or by reading it once it settled. */
   private async settled(kind: string, command: PopulationCommand): Promise<CommandAnswer | PopulationRefusal> {
     const outcome = await this.taken(() => this.update(kind, command));
-    if ("refused" in outcome) return outcome;
+    if ("refused" in outcome) return await this.earlierAnswer(kind, command) ?? outcome;
     if (outcome.kind === "answered") return outcome.answer;
+    const answer = await this.earlierAnswer(kind, command);
+    if (answer === null) throw answerGone(command);
+    return answer;
+  }
+
+  /** The answer of the command an ingress took, read until it settled, `null` when neither the ingress nor a record holds it. */
+  private async earlierAnswer(kind: string, command: PopulationCommand): Promise<CommandAnswer | null> {
     for (let pauseMs = this.pollMs, reads = 1; ; pauseMs = Math.min(longestPollMs, pauseMs * 1.5), reads += 1) {
-      const answer = await this.answered(kind, command, reads);
-      if (answer !== null) return answer;
+      const held = await this.look(kind, command, reads);
+      if (held.kind === "settled") return held.answer;
+      if (held.kind === "unknown") return null;
       // The commands of one burst turn pending together, so each spreads its reads over the second half of its pause.
       await new Promise((resolve) => setTimeout(resolve, pauseMs * (1 + Math.random()) / 2));
     }
@@ -262,26 +284,35 @@ export class PopulationClient implements PopulationHost {
   }
 
   /**
-   * Read number `reads`, from 1, of the answer of a command that was `pending`; `null` while it still is. A closed
-   * ingress answers Queries as it stood, `pending` for ever, so every `readsPerCheck`th read asks whether it runs.
+   * Read number `reads`, from 1, of the answer of a command that was `pending`; `null` while it still is.
    */
   async answered(kind: string, command: PopulationCommand, reads: number): Promise<CommandAnswer | null> {
+    const held = await this.look(kind, command, reads);
+    if (held.kind === "unknown") throw answerGone(command);
+    return held.kind === "settled" ? held.answer : null;
+  }
+
+  /**
+   * Read number `reads`, from 1, of what became of a command: `unknown` when neither the ingress nor a record holds it. A
+   * closed ingress answers Queries as it stood, `pending` for ever, so every `readsPerCheck`th read asks whether it runs.
+   */
+  private async look(kind: string, command: PopulationCommand, reads: number): Promise<PopulationResult> {
     const read = () => this.recorded(command.commandId, populationCommandDigest(kind, command)).catch((error: unknown): PopulationResult => {
       if (queryRefused(error)) return { kind: "pending" };
       throw error;
     });
     let held = await read();
     if (held.kind === "pending") {
-      if (reads % readsPerCheck !== 0 || !await this.closed()) return null;
+      if (reads % readsPerCheck !== 0 || !await this.closed()) return held;
       // It may have settled the command and closed since that read.
       held = await read();
     }
-    if (held.kind === "settled") return held.answer;
+    if (held.kind === "settled") return held;
     // The record is written before the ingress settles the command, so an ingress that holds it no longer left it.
     const answer = await this.recordedAnswer(kind, command);
-    if (answer !== null) return answer;
-    throw new AnswerLostError(held.kind === "pending" ? `the population ingress closed before it answered command ${command.commandId}`
-      : `neither the ingress nor a record holds the answer of population command ${command.commandId}`);
+    if (answer !== null) return { kind: "settled", answer };
+    if (held.kind === "pending") throw new AnswerLostError(`the population ingress closed before it answered command ${command.commandId}`);
+    return held;
   }
 
   /** The answer the command's record holds for its content, `null` without a record or with other content's. */
