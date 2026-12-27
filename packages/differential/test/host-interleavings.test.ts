@@ -22,7 +22,10 @@ const failingVerdicts: ReadonlySet<Verdict> = new Set([Verdict.Unexplained, Verd
 const chosen = process.env["BPMN_INTERLEAVING_SEEDS"];
 const [first, last] = seedsOf(chosen ?? "1-300");
 /** The seeds of a push whose run needs an excuse, each looked at and its verdict found right. */
-const excused: ReadonlyMap<number, Verdict> = new Map([]);
+const excused: ReadonlyMap<number, Verdict> = new Map([
+  // In each a receiver took its caller's input after the scan had found it and before its delivery came.
+  [9, Verdict.WithinFanOut], [27, Verdict.ReceiverGone], [87, Verdict.ReceiverGone],
+]);
 
 for (const { id, what, shows } of known) {
   test(`known ${id}: ${what}`, async () => {
