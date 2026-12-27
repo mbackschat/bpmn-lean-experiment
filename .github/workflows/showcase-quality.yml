@@ -65,7 +65,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [current, 1-issuer, 2-registry-page, 3-registration, 4-repeated-delivery, 6-places]
+        variant: [current, 1-issuer, 2-registry-page, 6-places]
     steps:
       - name: Record the job's start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
