@@ -136,6 +136,18 @@ for (const [where, host] of hosts) {
   });
 }
 
+for (const [where, host] of hosts) {
+  test(`a population refuses a deployment and a command the codec cannot read, and serves on, ${where}`, async () => {
+    const { population, ask } = host();
+    const refusal = async (call: () => Promise<unknown>) => (await ask(call) as { readonly refused?: string }).refused ?? "";
+    assert.match(await refusal(() => population.registerDeployment({ deploymentRequestId: "bad", digest: "bad", program: unreadable })), /^malformed-program: program: codec\.malformed/u);
+    assert.deepEqual(await ask(() => population.registerDeployment({ deploymentRequestId: "D", digest: "digest", program: readable })).then((answer) =>
+      "deploymentId" in answer ? answer.deploymentId : answer), 1, "the refused request took no ordinal");
+    assert.match(await refusal(() => population.command("publish", { ...publication("bad"), variables: [{ name: "x", value: unreadableValue }] })), /^malformed-command: .*Integer expected/u);
+    assert.match(JSON.stringify(await ask(() => population.command("publish", publication("next")))), new RegExp(await startedBy("next"), "u"));
+  });
+}
+
 for (const [what, program, failure] of [["cannot read", unreadable, /malformed-program: .*codec\.malformed/u], ["refuses", unadmitted, /work\.call\.calledProcessMissing/u]] as const) {
   test(`a continued Run whose program this version ${what} keeps its instance: the Workflow Task fails until a version takes it`, async () => {
     const { temporal } = overTemporal();

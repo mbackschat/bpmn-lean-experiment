@@ -188,7 +188,9 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         const held = checked();
         if ("refused" in held) return held;
         if (canonicalBytes(request.program) > chainCapacity.programBytes) return { refused: capacityCode(CapacityBound.Program) };
-        const program = this.port.decodeProgram(request.program);
+        const received = readOrRefusal("malformed-program", () => this.port.decodeProgram(request.program));
+        if ("refused" in received) return received;
+        const program = received.read;
         if (!this.populationPort.publishedWithinBound(program)) {
           return { refused: capacityCode(CapacityBound.ElementIdentifier) };
         }
@@ -209,12 +211,9 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       command: async (kind, command): Promise<CommandAnswer | PopulationRefusal> => {
         const held = checked();
         if ("refused" in held) return held;
-        try {
-          this.populationPort.decodeCommand(kind, command);
-        } catch (error) {
-          // The ingress's validator: a command the kernel's codec cannot read is refused before acceptance.
-          return { refused: `malformed-command: ${error instanceof Error ? error.message : String(error)}` };
-        }
+        // The ingress's validator: a command the kernel's codec cannot read is refused before acceptance.
+        const received = readOrRefusal("malformed-command", () => this.populationPort.decodeCommand(kind, command));
+        if ("refused" in received) return received;
         const answered = held.driver.command(command.commandId, kind, command, populationCommandDigest(kind, command), this.now());
         return unlessNotTaken(Refuser.Ingress,
           "refused" in answered ? { refused: answered.refused } : answered.answer as unknown as CommandAnswer);

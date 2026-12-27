@@ -167,7 +167,7 @@ export function clockStimulus(stimulus: JsonValue, atMs: number): JsonValue | nu
 export type ReadOrRefused<T> = { readonly read: T } | { readonly refused: string };
 
 /** `read`'s answer, or `<what>: <the codec's reason>`. */
-export function readOrRefusal<T>(what: "malformed-program" | "malformed-stimulus", read: () => T): ReadOrRefused<T> {
+export function readOrRefusal<T>(what: "malformed-command" | "malformed-program" | "malformed-stimulus", read: () => T): ReadOrRefused<T> {
   try {
     return { read: read() };
   } catch (error) {
