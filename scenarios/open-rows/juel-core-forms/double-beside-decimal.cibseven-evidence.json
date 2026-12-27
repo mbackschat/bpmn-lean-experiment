@@ -1,0 +1,200 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "juel-core-forms-double-beside-decimal",
+    "sha256": "9a3688564876f259fdd0429c484f121ac0f3e827dc0c242894a971456875897c"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "f8d21e999bb7e0df3a8d3cee3fb6066b7f4bb9925a4f7c9132a1f4cc3264c44c"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "tenth",
+            "value": {
+              "kind": "decimal",
+              "coefficient": "1",
+              "scale": 1
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "start",
+        "tasks": [
+          {
+            "elementId": "UserTask_Observe",
+            "name": "Observe the results"
+          }
+        ]
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "start",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "start",
+        "state": "ACTIVE"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Run_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "tenth",
+            "value": {
+              "kind": "decimal",
+              "coefficient": "1",
+              "scale": 1
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Run_1",
+              "elementId": "UserTask_Observe",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Observe the results",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": [
+                {
+                  "name": "decimalBelowDouble",
+                  "value": {
+                    "kind": "boolean",
+                    "value": true
+                  }
+                },
+                {
+                  "name": "decimalEqualsDouble",
+                  "value": {
+                    "kind": "boolean",
+                    "value": false
+                  }
+                },
+                {
+                  "name": "decimalEqualsText",
+                  "value": {
+                    "kind": "boolean",
+                    "value": true
+                  }
+                },
+                {
+                  "name": "differenceText",
+                  "value": {
+                    "kind": "string",
+                    "value": "difference=5.5511151231257827021181583404541015625E-18"
+                  }
+                },
+                {
+                  "name": "doubleAboveDecimal",
+                  "value": {
+                    "kind": "boolean",
+                    "value": true
+                  }
+                },
+                {
+                  "name": "doubleEqualsDecimal",
+                  "value": {
+                    "kind": "boolean",
+                    "value": false
+                  }
+                },
+                {
+                  "name": "negativeZeroProductText",
+                  "value": {
+                    "kind": "string",
+                    "value": "product=0.0"
+                  }
+                },
+                {
+                  "name": "productText",
+                  "value": {
+                    "kind": "string",
+                    "value": "product=0.01000000000000000055511151231257827021181583404541015625"
+                  }
+                },
+                {
+                  "name": "remainderOfIntegerText",
+                  "value": {
+                    "kind": "string",
+                    "value": "remainder=0.09999999999999962"
+                  }
+                },
+                {
+                  "name": "remainderText",
+                  "value": {
+                    "kind": "string",
+                    "value": "remainder=0.010000000000000009"
+                  }
+                },
+                {
+                  "name": "sumText",
+                  "value": {
+                    "kind": "string",
+                    "value": "sum=0.2000000000000000055511151231257827021181583404541015625"
+                  }
+                }
+              ]
+            },
+            "input": "command"
+          }
+        ]
+      }
+    ]
+  }
+}
