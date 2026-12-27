@@ -22,6 +22,8 @@ To resume: read the findings ledger, then the branches below. The newest proof l
 
 **Result of the hub tests (2026-12-27, about 6.05 of 7 agent hours).** Forced work that branches passed within limits (PF62, PF63). The lineage of merging lines of work did not: four conditions of its statement fell one after another, each at a model admission accepts and whose orders agree, and no statement replaces it (PF61). A second route, "a run whose unordered units share no conflicting state cell speaks for every order", is refuted as stated (PF64). A hosted search found no accepted model with two results (PF65). Every other entry of the list below is as open as before, so the owner's condition for going on with the proof is not met. The owner decides how K5b continues.
 
+**The first step after the owner's decision to go on (2026-12-27, 0.67 of at most 8 agent hours).** A new statement about merging lines of work, over the order of units instead of recorded lineage, was searched for counterexamples on the TypeScript kernel before any Lean. A condition of it fell twice, which was the agreed end of the step (PF66). No model with two results was found. The cause is understood and one repair is proposed; whether it is tried is the owner's decision, and no entry below changes its state.
+
 ## Branches
 
 The spike branches up to 2026-12-24 are calibrations; each one's report is `spikes/k5b-<name>/REPORT.md` on its branch. The pilot's Lean files lie in `spikes/k5b-footprint/`, those of steps 7 and 13 in `spikes/k5b-order/`. The branches of steps 7 and 13 start at `5766f4d28`, the others at the older `ecbcabc98`. Step 10 is the branch `calibrate/landing-2`, and step 14 has no commit.
@@ -82,6 +84,7 @@ The spike branches up to 2026-12-24 are calibrations; each one's report is `spik
 | `spike/k5b-square` | archive only, `6fcade9213b09f64ea52abf26c9753f4c0a3d5d5` | one exchange theorem for two units and the work they force (PF58) | test, not for landing |
 | `spike/k5b-branching` | archive only, `57f03e5b3251c888f52113b4b264d553412209e0` | on `spike/k5b-square`: forced work of any branching, then an interrupting beside a non-interrupting boundary (PF62, PF63) | test, not for landing; the newest line |
 | `spike/k5b-merge` | archive only, `d650e8c98e5698cc3064d0ed041f630f285a60b5` | the merge lemma over a statement since refuted (PF61); its three files compile together only at `25c09cbc75828154de46b5efb5b03d736562e938` | test, not for landing |
+| `spike/k5b-merge-2` | archive only, `53bd0c0fe6f3d32e0270b96311c1f33cc378a41d` | the statement over the order of units, its search on the TypeScript kernel and the models at which it fell (PF66); no Lean | test, not for landing |
 
 ## Potential hubs
 
