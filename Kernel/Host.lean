@@ -64,12 +64,12 @@ def declaresListeners (program : Program) : Bool :=
 them (`Program.stagesInstances`), a start Event's `asyncBefore`, an Event Sub-Process's, and its instances' `asyncAfter`
 job. The one list of these positions, which the job definitions and the host's requirements read. Beside each stands
 whether a job can open there, as the run decides it: an arrival's only where a flow arrives (`Step.arrive`), a leave's only
-where the leave asks the mark (`Element.leavesByJobs`), so neither of a compensation handler's own marks (CIB-LIM-0042),
+where the leave asks the mark (`Element.asksAsyncAfter`), so neither of a compensation handler's own marks (CIB-LIM-0042),
 whose definitions are published all the same; every other position's always. -/
 def continuationJobs (program : Program) (element : Element) : List (JobDefinitionRef × Bool) :=
   let job (kind : JobDefinitionKind) (inner : Bool := false) : JobDefinitionRef := { element := element.header.id, kind, inner }
   (if element.jobBefore then [(job .asyncBefore, !element.incoming.isEmpty)] else []) ++
-    (if element.jobAfter then [(job .asyncAfter, element.leavesByJobs)] else []) ++
+    (if element.jobAfter then [(job .asyncAfter, element.asksAsyncAfter)] else []) ++
     (if program.stagesInstances element.header.id then [(job .asyncBefore true, true)] else []) ++
     (if program.startStands element.header.id then [(job .asyncBefore, true)] else []) ++
     -- A Compensation Event Sub-Process's `asyncBefore` job (R-07, `Element.standsHandler`).

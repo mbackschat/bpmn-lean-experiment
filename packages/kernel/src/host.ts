@@ -16,7 +16,7 @@ import {
   elementIncoming,
   elementJobAfter,
   elementJobBefore,
-  elementLeavesByJobs,
+  elementAsksAsyncAfter,
   elementScope,
   elementStandsHandler,
   elementStandsParent,
@@ -171,7 +171,7 @@ function declaresListeners(program: Program): boolean {
  * them (`programStagesInstances`), a start Event's `asyncBefore`, an Event Sub-Process's, and its instances' `asyncAfter`
  * job. The one list of these positions, which the job definitions and the host's requirements read. Beside each stands
  * whether a job can open there, as the run decides it: an arrival's only where a flow arrives (`arrive` in `step.ts`), a
- * leave's only where the leave asks the mark (`elementLeavesByJobs`), so neither of a compensation handler's own marks
+ * leave's only where the leave asks the mark (`elementAsksAsyncAfter`), so neither of a compensation handler's own marks
  * (CIB-LIM-0042), whose definitions are published all the same; every other position's always.
  */
 function continuationJobs(program: Program, element: Element): readonly (readonly [JobDefinitionRef, boolean])[] {
@@ -179,7 +179,7 @@ function continuationJobs(program: Program, element: Element): readonly (readonl
   const job = (kind: JobDefinitionKind, opens = true, inner = false) => [{ element: id, kind, inner }, opens] as const;
   return [
     ...(elementJobBefore(element) ? [job(JobDefinitionKind.AsyncBefore, elementIncoming(element).length > 0)] : []),
-    ...(elementJobAfter(element) ? [job(JobDefinitionKind.AsyncAfter, elementLeavesByJobs(element))] : []),
+    ...(elementJobAfter(element) ? [job(JobDefinitionKind.AsyncAfter, elementAsksAsyncAfter(element))] : []),
     ...(programStagesInstances(program, id) ? [job(JobDefinitionKind.AsyncBefore, true, true)] : []),
     ...(programStartStands(program, id) ? [job(JobDefinitionKind.AsyncBefore)] : []),
     // A Compensation Event Sub-Process's `asyncBefore` job (R-07, `elementStandsHandler`).

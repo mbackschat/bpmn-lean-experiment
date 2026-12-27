@@ -1103,11 +1103,11 @@ export function elementJobAfter(element: Element): boolean {
 }
 
 /**
- * Lean's `Element.leavesByJobs`: whether the element's `asyncAfter` mark is asked as it completes (`elementJobAfter`): not
+ * Lean's `Element.asksAsyncAfter`: whether the element's `asyncAfter` mark is asked as it completes (`elementJobAfter`): not
  * a Compensation Activity's, as CIB ends a handler without asking its marks (CIB-LIM-0042). The one decision the leave
  * (`leavesByJobs` in `feature/flow.ts`) and the host's requirements (`host.ts`) read.
  */
-export function elementLeavesByJobs(element: Element): boolean {
+export function elementAsksAsyncAfter(element: Element): boolean {
   return elementJobAfter(element) && !elementIsCompensationActivity(element);
 }
 
