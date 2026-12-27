@@ -3,6 +3,7 @@
  * whatever characters they hold, never one that is too long for Temporal, and what a Worker refuses to register.
  */
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { test } from "node:test";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
@@ -42,6 +43,22 @@ test("an engine queue that is empty, too long, no text or a handler's own is ref
   for (const [queue, reason] of [["", /nonempty/u], ["\ud800", /well-formed/u], ["q".repeat(256), /at most 255/u],
     [handlerQueue("q", { protocol: "p", operation: "o" }), /handler's own/u]] as const) {
     assert.match(engineQueueRefusal(queue) ?? "", reason, JSON.stringify(queue));
+  }
+});
+
+test("an engine queue whose name the SDK reserves is refused, by the names the SDK itself reserves", () => {
+  // `@temporalio/common` is no dependency of the host, so its names are read where the SDK's Worker reads them.
+  const sdk = createRequire(createRequire(import.meta.url).resolve("@temporalio/worker"))("@temporalio/common/internal/internal-workflow") as {
+    readonly throwIfReservedName: (type: "task queue", name: string) => void;
+  } & Readonly<Record<"TEMPORAL_RESERVED_PREFIX" | "STACK_TRACE_QUERY_NAME" | "ENHANCED_STACK_TRACE_QUERY_NAME", string>>;
+  const reserved = [`${sdk.TEMPORAL_RESERVED_PREFIX}engine`, sdk.TEMPORAL_RESERVED_PREFIX, sdk.STACK_TRACE_QUERY_NAME, sdk.ENHANCED_STACK_TRACE_QUERY_NAME];
+  for (const name of reserved) {
+    assert.throws(() => { sdk.throwIfReservedName("task queue", name); }, TypeError, name);
+    assert.match(engineQueueRefusal(name) ?? "", /reserved by Temporal/u, name);
+  }
+  for (const name of ["__stack_trace_", "_temporal_engine", "engine__temporal_"]) {
+    assert.doesNotThrow(() => { sdk.throwIfReservedName("task queue", name); }, name);
+    assert.equal(engineQueueRefusal(name), null, name);
   }
 });
 

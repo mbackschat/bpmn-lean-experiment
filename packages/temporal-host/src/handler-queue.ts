@@ -28,6 +28,14 @@ export function handlerQueue(engineQueue: string, { protocol, operation }: Handl
   return canonicalJson([mark, engineQueue, protocol, operation]);
 }
 
+/**
+ * The names `Worker.create` refuses as a Task Queue, while the SDK's client takes them, so that work would wait there for
+ * good. The SDK keeps them in `@temporalio/common`, which is no dependency of the host, so `handler-queue.test.ts` holds
+ * these to its own.
+ */
+const reservedPrefix = "__temporal_";
+const reservedNames: readonly string[] = ["__stack_trace", "__enhanced_stack_trace"];
+
 /** Why `text` can be no part of a queue's name, `null` when it can. */
 function textRefusal(text: string): string | null {
   return text.length === 0 ? "must be nonempty" : text.isWellFormed() ? null : "must be well-formed Unicode";
@@ -39,6 +47,9 @@ export function engineQueueRefusal(engineQueue: string): string | null {
   if (text !== null) return `the engine's Task Queue ${text}`;
   if (canonicalBytes(engineQueue) - canonicalBytes("") > engineQueueBytes) {
     return `the engine's Task Queue must take at most ${String(engineQueueBytes)} bytes`;
+  }
+  if (engineQueue.startsWith(reservedPrefix) || reservedNames.includes(engineQueue)) {
+    return `the engine's Task Queue must not have a name reserved by Temporal: ${engineQueue}`;
   }
   return engineQueue.startsWith(`["${mark}",`) ? "the engine's Task Queue must not be a handler's own" : null;
 }
