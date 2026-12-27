@@ -1,4 +1,4 @@
-const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
 export function encodeAuditText(value: unknown, label: string): Buffer {
   if (
@@ -15,7 +15,7 @@ export function decodeAuditText(value: unknown, label: string): string {
   if (!(value instanceof Uint8Array) || value.byteLength === 0) {
     throw new TypeError(`${label} must be nonempty bytea`);
   }
-  const decoded = utf8Decoder.decode(value);
+  const decoded = decodeExactText(value);
   if (!decoded.isWellFormed()) {
     throw new TypeError(`${label} must contain well-formed UTF-8`);
   }

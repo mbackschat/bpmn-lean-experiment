@@ -22,6 +22,7 @@ import type {
   MessageStartPublicationReservation,
   NewMessageStartPublicationRecord,
 } from "./message-start-publication-contracts.js";
+import { requireOwnPublication } from "./message-start-publication-values.js";
 
 const defaultBusyTimeoutMs = 5_000;
 
@@ -100,7 +101,7 @@ implements MessageStartPublicationRepository {
       WHERE publication_id = ? AND state = ?
       RETURNING *
     `).get(next, publicationId, expected);
-    return row === undefined ? null : decodeRecord(row);
+    return row === undefined ? null : requireOwnPublication(publicationId, decodeRecord(row));
   }
 
   close(): void {
@@ -114,7 +115,7 @@ implements MessageStartPublicationRepository {
       ${selectColumns}
       WHERE publication_id = ?
     `).get(publicationId);
-    return row === undefined ? null : decodeRecord(row);
+    return row === undefined ? null : requireOwnPublication(publicationId, decodeRecord(row));
   }
 
   #require(publicationId: string): MessageStartPublicationRecord {

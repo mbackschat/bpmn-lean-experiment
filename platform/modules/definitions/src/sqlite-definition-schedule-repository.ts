@@ -16,7 +16,7 @@ import {
   DefinitionScheduleIntegrityError,
   DefinitionScheduleState,
 } from "./definition-schedule-contracts.js";
-import { requireCanonicalDueAt } from "./definition-schedule-values.js";
+import { requireCanonicalDueAt, requireOwnSchedule } from "./definition-schedule-values.js";
 import { requireDefinitionDatabaseSchemaEpoch } from "./database-schema-epoch.js";
 import type {
   DefinitionScheduleCancellationOrigin,
@@ -101,7 +101,10 @@ implements DefinitionScheduleRepository {
       ${selectColumns}
       WHERE process_id = ? AND version = ?
       ORDER BY schedule_id COLLATE BINARY ASC
-    `).all(reference.processId, reference.version).map(decodeRecord);
+    `).all(reference.processId, reference.version).map((row) => {
+      const record = decodeRecord(row);
+      return requireOwnSchedule({ ...reference, scheduleId: record.reference.scheduleId }, record);
+    });
   }
 
   async listForReconciliation(): Promise<ReadonlyArray<DefinitionScheduleReference>> {
@@ -142,7 +145,7 @@ implements DefinitionScheduleRepository {
       reference.scheduleId,
       expected,
     );
-    return row === undefined ? null : decodeRecord(row);
+    return row === undefined ? null : requireOwnSchedule(reference, decodeRecord(row));
   }
 
   async requestCancellation(
@@ -236,7 +239,7 @@ implements DefinitionScheduleRepository {
       ${selectColumns}
       WHERE process_id = ? AND version = ? AND schedule_id = ?
     `).get(reference.processId, reference.version, reference.scheduleId);
-    return row === undefined ? null : decodeRecord(row);
+    return row === undefined ? null : requireOwnSchedule(reference, decodeRecord(row));
   }
 
   #require(reference: DefinitionScheduleReference): DefinitionScheduleRecord {

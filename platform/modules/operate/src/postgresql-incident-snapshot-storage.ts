@@ -4,6 +4,7 @@ import type {
   PostgresqlRow,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { sameJson } from "./incident-values.js";
@@ -327,7 +328,7 @@ function decodeByteText(value: unknown): string {
   if (!(value instanceof Uint8Array) || value.byteLength === 0) {
     throw new PostgresqlIncidentSnapshotStoredValueError();
   }
-  return new TextDecoder("utf-8", { fatal: true }).decode(value);
+  return decodeExactText(value);
 }
 
 function text(value: string): Buffer {

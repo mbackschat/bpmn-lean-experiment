@@ -19,7 +19,7 @@ import type {
   DefinitionScheduleTransition,
   NewDefinitionScheduleRecord,
 } from "./definition-schedule-contracts.js";
-import { requireCanonicalDueAt } from "./definition-schedule-values.js";
+import { requireCanonicalDueAt, requireOwnSchedule } from "./definition-schedule-values.js";
 import {
   decodeNonemptyDefinitionMetadata,
   encodeNullablePostgresqlText,
@@ -77,7 +77,7 @@ export class PostgresqlDefinitionScheduleRepository
       });
       const inserted = result.rows[0];
       if (inserted !== undefined) {
-        return { inserted: true, record: decodeRecord(inserted) };
+        return { inserted: true, record: requireOwnSchedule(exact.reference, decodeRecord(inserted)) };
       }
       const existing = await this.get(exact.reference);
       if (existing === null) {
@@ -136,7 +136,10 @@ export class PostgresqlDefinitionScheduleRepository
       `,
       values: [encodePostgresqlText(reference.processId), reference.version],
     });
-    return result.rows.map(decodeRecord);
+    return result.rows.map((row) => {
+      const record = decodeRecord(row);
+      return requireOwnSchedule({ ...reference, scheduleId: record.reference.scheduleId }, record);
+    });
   }
 
   async listForReconciliation(): Promise<ReadonlyArray<DefinitionScheduleReference>> {
@@ -182,7 +185,7 @@ export class PostgresqlDefinitionScheduleRepository
       ],
     });
     const row = result.rows[0];
-    return row === undefined ? null : decodeRecord(row);
+    return row === undefined ? null : requireOwnSchedule(reference, decodeRecord(row));
   }
 
   async requestCancellation(
@@ -219,7 +222,7 @@ export class PostgresqlDefinitionScheduleRepository
           "locked schedule changed inside its cancellation transaction",
         );
       }
-      return decodeRecord(row);
+      return requireOwnSchedule(reference, decodeRecord(row));
     });
   }
 
@@ -255,7 +258,7 @@ async function getRecord(
     ],
   });
   const row = result.rows[0];
-  return row === undefined ? null : decodeRecord(row);
+  return row === undefined ? null : requireOwnSchedule(reference, decodeRecord(row));
 }
 
 function snapshotNewRecord(

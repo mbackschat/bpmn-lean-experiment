@@ -9,6 +9,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./exact-text": {
+      "types": "./dist/exact-text.d.ts",
+      "import": "./dist/exact-text.js"
+    },
     "./migrations": {
       "types": "./dist/postgresql-migrations.d.ts",
       "import": "./dist/postgresql-migrations.js"

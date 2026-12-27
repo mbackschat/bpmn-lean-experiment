@@ -3,8 +3,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
-
-const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
 /** Produces the closed defensive public value used at every Operate boundary. */
 export function snapshotProcessInstanceIdentity(
@@ -52,7 +51,7 @@ export function requirePostgresqlByteText(
   }
   let decoded: string;
   try {
-    decoded = utf8Decoder.decode(value);
+    decoded = decodeExactText(value);
   } catch (error: unknown) {
     throw new TypeError(`PostgreSQL stored value has invalid ${field}`, {
       cause: error,

@@ -13,6 +13,7 @@ import type {
   PostgresqlRow,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
 import {
   ExecutionPublicationProjectionStatus,
@@ -41,8 +42,6 @@ import type {
   ProjectedFlowNodeOccurrence,
 } from "./flow-node-occurrence-projection.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
-
-const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
 export type PostgresqlOccurrenceSnapshot = Readonly<{
   registration: OperateProcessRegistration;
@@ -449,7 +448,7 @@ function requireByteText(row: PostgresqlRow, field: string): string {
     throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
   }
   try {
-    return requireInputText(utf8Decoder.decode(value), field);
+    return requireInputText(decodeExactText(value), field);
   } catch (error: unknown) {
     throw new TypeError(`PostgreSQL stored value has invalid ${field}`, { cause: error });
   }
@@ -461,7 +460,7 @@ function requireHexByteText(row: PostgresqlRow, field: string): string {
     throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
   }
   try {
-    return requireInputText(utf8Decoder.decode(Buffer.from(value, "hex")), field);
+    return requireInputText(decodeExactText(Buffer.from(value, "hex")), field);
   } catch (error: unknown) {
     throw new TypeError(`PostgreSQL stored value has invalid ${field}`, { cause: error });
   }

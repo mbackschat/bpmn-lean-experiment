@@ -8,6 +8,7 @@ import type {
 import {
   confirmProcessInstanceForRecovery,
 } from "./postgresql-confirmed-process-instance-recovery-storage.js";
+import { requireOwnPublication } from "./message-start-publication-values.js";
 import { encodePostgresqlText } from "./postgresql-definition-values.js";
 import {
   decodePostgresqlMessageStartPublicationRecord,
@@ -31,7 +32,7 @@ export async function readMessageStartRecoveryRecord(
   const row = result.rows[0];
   if (row === undefined) return null;
   try {
-    return decodePostgresqlMessageStartPublicationRecord(row);
+    return requireOwnPublication(publicationId, decodePostgresqlMessageStartPublicationRecord(row));
   } catch {
     throw new PostgresqlDefinitionsRecoveryStoredValueError();
   }

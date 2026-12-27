@@ -14,6 +14,7 @@ import type {
   MessageStartPublicationReservation,
   NewMessageStartPublicationRecord,
 } from "./message-start-publication-contracts.js";
+import { requireOwnPublication } from "./message-start-publication-values.js";
 import {
   decodeNonemptyDefinitionMetadata,
   encodePostgresqlText,
@@ -70,7 +71,7 @@ export class PostgresqlMessageStartPublicationRepository
       });
       const inserted = result.rows[0];
       if (inserted !== undefined) {
-        return { inserted: true, record: decodeRecord(inserted) };
+        return { inserted: true, record: requireOwnPublication(exact.publicationId, decodeRecord(inserted)) };
       }
       const existing = await this.get(exact.publicationId);
       if (existing === null) {
@@ -98,7 +99,7 @@ export class PostgresqlMessageStartPublicationRepository
       values: [encodePostgresqlText(publicationId)],
     });
     const row = result.rows[0];
-    return row === undefined ? null : decodeRecord(row);
+    return row === undefined ? null : requireOwnPublication(publicationId, decodeRecord(row));
   }
 
   async listForReconciliation(): Promise<ReadonlyArray<string>> {
@@ -128,7 +129,7 @@ export class PostgresqlMessageStartPublicationRepository
       values: [next, encodePostgresqlText(publicationId), expected],
     });
     const row = result.rows[0];
-    return row === undefined ? null : decodeRecord(row);
+    return row === undefined ? null : requireOwnPublication(publicationId, decodeRecord(row));
   }
 }
 

@@ -1,4 +1,5 @@
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 import { columnKey, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -126,7 +127,7 @@ export function decodeOperateRecoveryCandidateKey(value: Uint8Array): string {
   }
   let decoded: string;
   try {
-    decoded = new TextDecoder("utf-8", { fatal: true }).decode(value);
+    decoded = decodeExactText(value);
   } catch {
     throw new TypeError("Operate PostgreSQL recovery candidate key must be exact UTF-8");
   }

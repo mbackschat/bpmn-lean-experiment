@@ -53,6 +53,9 @@
       "@bpmn-lean/platform-postgresql-runtime": [
         "./platform/foundation/postgresql-runtime/src/index.ts"
       ],
+      "@bpmn-lean/platform-postgresql-runtime/exact-text": [
+        "./platform/foundation/postgresql-runtime/src/exact-text.ts"
+      ],
       "@bpmn-lean/platform-postgresql-runtime/migrations": [
         "./platform/foundation/postgresql-runtime/src/postgresql-migrations.ts"
       ],
