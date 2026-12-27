@@ -109,7 +109,7 @@ import {
   updateFence,
   type RunUsage,
 } from "./capacity.js";
-import { InputOrigin, committedOutcome, heldOf, judgeCommitted, noCarry, successorCarry, withDelivery, type ChainFrame, type HeldCarry, type Judged, type Origin } from "./chain-candidate.js";
+import { InputOrigin, committedOutcome, derivedRefusal, heldOf, judgeCommitted, noCarry, startBound, successorCarry, withDelivery, type ChainFrame, type HeldCarry, type Judged, type PopulationOrigin } from "./chain-candidate.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
 import { allAnswered, dueOffers, handedBack, noOffers, offered } from "./emit-offers.js";
 import type {
@@ -436,25 +436,23 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
    * A population step's committed state, its intents returned to the fan-out; a candidate over a bound fails with the
    * bound's code and commits nothing.
    */
-  const reached = (commandId: string, step: ReturnType<PopulationPort<P, S, M>["populationStart"]>, origin: Origin): ReachOutcome => {
+  const reached = (commandId: string, step: ReturnType<PopulationPort<P, S, M>["populationStart"]>, origin: PopulationOrigin): ReachOutcome => {
     if (step.kind !== "committed") return step;
     const judged = judgeCommitted(frame, log, held, origin, commandId, step.state, port.hostView(program, step.state));
     if (!judged.committed) return { kind: "failed", failure: populationPort.capacityFailure(judged.code) };
     commitJudged(judged);
     return committedOutcome(frame, judged.state);
   };
-  /** A stimulus the population derived, refused whole when it exceeds the bound a caller's input has. */
-  const derivedRefusal = (bound: CapacityBound, stimulus: JsonValue, limit: number): ReachOutcome | null =>
-    canonicalBytes(stimulus) > limit ? { kind: "failed", failure: populationPort.capacityFailure(capacityCode(bound)) } : null;
   setHandler(populationDeliverUpdate, counted(async ({ deliveryId, delivery }: PopulationDelivery) => {
     // One that is there before the start's verdict waits for it; a start that committed nothing leaves nobody to reach.
     if (instance === null && !notStarted) await condition(() => instance !== null || notStarted);
     const known = delivered(deliveryId);
     if (known !== undefined) return known;
     if (instance === null || over()) return { kind: "skipped" } as const;
-    const outcome = derivedRefusal(CapacityBound.Stimulus, delivery, chainCapacity.stimulusBytes) ?? (() => {
+    const origin = { kind: InputOrigin.Delivery, deliveryId } as const;
+    const outcome = derivedRefusal(frame, origin, delivery) ?? (() => {
       const step = populationPort.populationReach(program, instance.state, delivery, instant());
-      return step.kind === "skipped" ? step : reached(deliveryId, step, { kind: InputOrigin.Delivery, deliveryId });
+      return step.kind === "skipped" ? step : reached(deliveryId, step, origin);
     })();
     if (outcome.kind !== "committed") held = withDelivery(held, deliveryId, outcome);
     return answeredOnce(populationOwed, () => outcome);
@@ -469,12 +467,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     });
   }));
 
-  /** The program's and the start stimulus's own bounds, measured again at their Workflow consumer. */
-  const startRefusal = (start: JsonValue): CapacityBound | null =>
-    frame.programBytes > chainCapacity.programBytes ? CapacityBound.Program
-      : !populationPort.publishedWithinBound(program) ? CapacityBound.ElementIdentifier
-      : canonicalBytes(start) > chainCapacity.startBytes ? CapacityBound.Start : null;
-
   /** The Run's result when its start committed nothing, once every handler, a waiting `settle` included, finished. */
   const startFailed = async (outcome: string, code: string): Promise<ProcessResult> => {
     notStarted = true;
@@ -482,15 +474,14 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return { kind: ResultKind.NotStarted, outcome, code };
   };
   if (args.kind === RunKind.PopulationStart) {
-    const refused = startRefusal(args.request);
-    startOutcome = refused !== null
-      ? { kind: "failed", failure: populationPort.capacityFailure(capacityCode(refused)) }
-      : reached(`population:${workflowInfo().workflowId}`, populationPort.populationStart(program, args.request, Date.now()), { kind: InputOrigin.PopulationStart });
+    const origin = { kind: InputOrigin.PopulationStart } as const;
+    startOutcome = derivedRefusal(frame, origin, args.request)
+      ?? reached(`population:${workflowInfo().workflowId}`, populationPort.populationStart(program, args.request, Date.now()), origin);
     if (startOutcome.kind !== "committed") {
       return startFailed(startOutcome.kind, startOutcome.kind === "failed" ? populationPort.failureCode(startOutcome.failure) : conditionNotHeldCode);
     }
   } else if (args.kind === RunKind.Start) {
-    const refused = startRefusal(args.start);
+    const refused = startBound(frame, args.start);
     if (refused !== null) return startFailed("rejected", capacityCode(refused));
     const start = timed(args.start);
     if (start === null) return startFailed("rejected", hostOwnsLogicalTime);

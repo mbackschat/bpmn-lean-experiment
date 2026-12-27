@@ -21,6 +21,9 @@ const { createHostActivities } = await load("activities") as typeof import("../s
 const { PopulationClient, ProcessClient, processInstanceWorkflowId } = await load("client") as typeof import("../src/client.ts");
 const { createMemoryProcessHost } = await load("memory-host") as typeof import("../src/memory-host.ts");
 const { canonicalBytes, chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
+const { InputOrigin, derivedRefusal } = await load("chain-candidate") as typeof import("../src/chain-candidate.ts");
+const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
+const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
 const { EffectResultKind } = await load("port") as typeof import("../src/port.ts");
 const { Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
 
@@ -183,6 +186,61 @@ for (const [what, thrown] of [["throws nothing", []], ["throws a Signal", ["Thro
     assert.equal(await answered(overTemporal(), knob + 1), refusal);
   });
 }
+
+/** Four variables of 15,000 characters and one of `knob`: a command near its own bound, whose derived input is longer. */
+const wide = (knob: number): readonly JsonValue[] => [...sizingVariables(["a", "b", "c", "d"], 15_000), ...lastOf(knob)];
+/** The longest last variable with which the Message `m` of `wide` is within the bound of a population command. */
+const widest = (() => {
+  const command = (knob: number) => ({ commandId: "m", address: { name: "M" }, criteria: [], variables: wide(knob), mode: "any" });
+  return 1_000 + chainCapacity.stimulusBytes - canonicalBytes(command(1_000));
+})();
+
+test("a delivery the population derived past its own bound is refused at the same byte, over Temporal as in memory", async () => {
+  const program = await wireProgram("message", ["M"], user("Held") + catching + flows(["Start", "Catch"], ["Catch", "Held"], ["Held", "End"]));
+  const answered = async (hosts: Hosts, knob: number): Promise<string> => await (await own(hosts, program)).publish("m", wide(knob));
+  assert.equal(await answered(overTemporal(), widest), "host.capacity.stimulus", "a command within its bound may derive one past it");
+  const knob = await continuationKnob(async (characters) => await answered(inMemory(), characters) === "committed", widest);
+  for (const host of [inMemory, overTemporal]) {
+    assert.equal(await answered(host(), knob), "committed");
+    assert.equal(await answered(host(), knob + 1), "host.capacity.stimulus");
+  }
+});
+
+test("a start the population derived past its own bound is refused at the same byte, over Temporal as in memory", async () => {
+  // The start Event's name is in the start twice, on its own and in the instance's identity, and not in the command.
+  const program = JSON.parse(JSON.stringify(await wireProgram("message", ["M"], user("Held") + flows(["Start", "Held"], ["Held", "End"]), null,
+    { starting: `<bpmn:messageEventDefinition id="StartD" messageRef="M"/>` })).replaceAll('"Start"', `"Start${"t".repeat(200)}"`)) as JsonValue;
+  const over = "host.capacity.start";
+  assert.equal(await started(overTemporal(), program, wide(widest)), over, "a command within its bound may derive one past it");
+  const knob = await continuationKnob(async (characters) => await started(inMemory(), program, wide(characters)) !== over, widest);
+  for (const host of [inMemory, overTemporal]) {
+    assert.match(await started(host(), program, wide(knob)), /^start:/u);
+    assert.equal(await started(host(), program, wide(knob + 1)), over);
+  }
+});
+
+test("a population start is refused at each bound of its own, by the function both hosts ask", async () => {
+  const program = await wireProgram("message", [], user("Held") + flows(["Start", "Held"], ["Held", "End"]));
+  const named = (bytes: number) => JSON.parse(JSON.stringify(program).replaceAll('"Held"', `"${"H".repeat(bytes)}"`)) as JsonValue;
+  const request = (bytes: number): JsonValue => ({ padded: "x".repeat(bytes - canonicalBytes({ padded: "" })) });
+  const refused = (wire: JsonValue, programBytes: number, input: JsonValue): string | null => {
+    const outcome = derivedRefusal({ port: kernelPort, populationPort, program: kernelPort.decodeProgram(wire), programBytes, config, population: null },
+      { kind: InputOrigin.PopulationStart }, input);
+    return outcome === null ? null : outcome.kind === "failed" ? populationPort.failureCode(outcome.failure) : assert.fail(outcome.kind);
+  };
+  const { programBytes, elementIdentifierBytes, startBytes } = chainCapacity;
+  assert.equal(refused(named(elementIdentifierBytes), programBytes, request(startBytes)), null);
+  assert.equal(refused(program, programBytes + 1, request(startBytes + 1)), "host.capacity.program");
+  assert.equal(refused(named(elementIdentifierBytes + 1), programBytes, request(startBytes + 1)), "host.capacity.elementIdentifier");
+  assert.equal(refused(program, programBytes, request(startBytes + 1)), "host.capacity.start");
+
+  // No deployment holds such a program, so the Workflow is started as the ingress would start it.
+  const temporal = new TemporalStandIn({ workflows, activities: {} });
+  temporal.begin("runProcess", { workflowId: "W", args: [{ kind: "populationStart", program: named(elementIdentifierBytes + 1), config,
+    population: { population: "P", deploymentId: 1 }, request: populationPort.timerStartRequest("I", "Start") }] }, null);
+  await temporal.settle(undefined, { patient: false });
+  assert.deepEqual(temporal.run("W")!.closed, { value: { kind: "notStarted", outcome: "failed", code: "host.capacity.elementIdentifier" } });
+});
 
 // In memory alone: the ledger's bound is one function of both hosts (`withDelivery`), and the Workflow takes 18 seconds
 // over the stand-in to fill it (2026-12-27, when both agreed on the exact byte).

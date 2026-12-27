@@ -17,7 +17,7 @@ import { appendJournal, lastBatchBytes, type PublicationCursor, type Publication
 /** What every candidate of one Run shares; `programBytes` is the wire program's, measured once. */
 export interface ChainFrame<P, S, I> {
   readonly port: KernelPort<P, S, I>;
-  readonly populationPort: Pick<PopulationPort<P, S, never>, "intentsOf" | "instanceIdOf">;
+  readonly populationPort: Pick<PopulationPort<P, S, never>, "intentsOf" | "instanceIdOf" | "publishedWithinBound" | "capacityFailure">;
   readonly program: P;
   readonly programBytes: number;
   readonly config: HostConfig;
@@ -55,9 +55,11 @@ export enum InputOrigin {
   /** The population's delivery `deliveryId`, told likewise; the chain's ledger keeps the answer. */
   Delivery = "delivery",
 }
-export type Origin =
-  | { readonly kind: InputOrigin.Chain | InputOrigin.PopulationStart }
+/** An input the population derived. */
+export type PopulationOrigin =
+  | { readonly kind: InputOrigin.PopulationStart }
   | { readonly kind: InputOrigin.Delivery; readonly deliveryId: string };
+export type Origin = { readonly kind: InputOrigin.Chain } | PopulationOrigin;
 
 /** A candidate the host may commit with its view, appended log and carry, or why not; `capacity` marks a host refusal. */
 export type Judged<S> =
@@ -107,6 +109,23 @@ function carryAfter<P, S, I>(frame: ChainFrame<P, S, I>, held: HeldCarry, origin
     case InputOrigin.Delivery:
       return withDelivery(held, origin.deliveryId, committedOutcome(frame, state));
   }
+}
+
+/** The bound that `start` or the program it starts breaks, before the kernel sees either; `null` for none. */
+export function startBound<P, S, I>(frame: ChainFrame<P, S, I>, start: JsonValue): CapacityBound | null {
+  return frame.programBytes > chainCapacity.programBytes ? CapacityBound.Program
+    : !frame.populationPort.publishedWithinBound(frame.program) ? CapacityBound.ElementIdentifier
+    : canonicalBytes(start) > chainCapacity.startBytes ? CapacityBound.Start : null;
+}
+
+/**
+ * The answer of an input of `origin` that breaks a bound before the kernel sees it, `null` for none. The population derived
+ * it from a command within the command's own bound, but adds a target or an identity, so it can still be too long.
+ */
+export function derivedRefusal<P, S, I>(frame: ChainFrame<P, S, I>, origin: PopulationOrigin, input: JsonValue): ReachOutcome | null {
+  const bound = origin.kind === InputOrigin.PopulationStart ? startBound(frame, input)
+    : canonicalBytes(input) > chainCapacity.stimulusBytes ? CapacityBound.Stimulus : null;
+  return bound === null ? null : { kind: "failed", failure: frame.populationPort.capacityFailure(capacityCode(bound)) };
 }
 
 /** What admission counts of `carry`: a delivery that committed nothing was never judged, so its answer takes only room that is left. */
