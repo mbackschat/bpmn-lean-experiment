@@ -55,7 +55,6 @@ for (const page of ["shown", "hidden"] as const) {
     early.resolve(detail("answered after the refusal"));
     await task.settled();
     assert.equal(task.currentness(), "unconfirmed");
-    assert.equal(task.shown(), "first");
 
     if (page === "hidden") task.open();
     await task.settled();
@@ -69,6 +68,25 @@ for (const page of ["shown", "hidden"] as const) {
   });
 }
 
+// The library cannot drop an answer that has settled its request and is not in the cache yet.
+test("a reading answered just before the refusal never makes the details current, however far the library has taken it", async (context) => {
+  const inbox = openInbox(context);
+  for (let turns = 0; turns <= 8; turns += 1) {
+    const task = inbox.task(`A${String(turns)}`, 1);
+    task.answerWith("first");
+    task.open();
+    await task.settled();
+    const early = task.answerLater();
+    task.readAgain();
+    task.failNext();
+    early.resolve(detail("answered before the refusal"));
+    for (let turn = 0; turn < turns; turn += 1) await Promise.resolve();
+    task.refuse();
+    await task.settled();
+    assert.equal(task.currentness(), "unconfirmed", `${String(turns)} turns`);
+  }
+});
+
 test("a failed reading without a refusal leaves the details current", async (context) => {
   const task = openInbox(context).task("A", 1);
   task.answerWith("first");
@@ -80,7 +98,7 @@ test("a failed reading without a refusal leaves the details current", async (con
   assert.equal(task.currentness(), "current");
 });
 
-test("another claim of the same task is judged by its own reading", async (context) => {
+test("a refusal outdates every kept reading of the task, whichever claim it was asked under, until each is read again", async (context) => {
   const inbox = openInbox(context);
   const [first, second] = [inbox.task("A", 1), inbox.task("A", 3)];
   for (const each of [first, second]) {
@@ -91,6 +109,10 @@ test("another claim of the same task is judged by its own reading", async (conte
   first.failNext();
   first.refuse();
   await first.settled();
+  assert.deepEqual([first.currentness(), second.currentness()], ["unconfirmed", "unconfirmed"]);
+  second.answerWith("read after the refusal");
+  second.readAgain();
+  await second.settled();
   assert.deepEqual([first.currentness(), second.currentness()], ["unconfirmed", "current"]);
 });
 
@@ -102,7 +124,8 @@ function openInbox(context: TestContext) {
   context.after(() => { leaving.forEach((leave) => { leave(); }); client.clear(); });
   const task = (elementId: string, claimGeneration: number) => {
     const answers: Promise<PublicTaskDetail>[] = [];
-    const query = taskDetailQuery({ getTask: () => answers.shift() ?? Promise.reject(new Error("Unexpected reading")) }, workTask(elementId, claimGeneration));
+    const chosen = workTask(elementId, claimGeneration);
+    const query = taskDetailQuery({ getTask: () => answers.shift() ?? Promise.reject(new Error("Unexpected reading")) }, chosen);
     const state = () => client.getQueryState<TaskDetailReading>(query.queryKey)!;
     let observer: QueryObserver | null = null;
     return {
@@ -126,14 +149,14 @@ function openInbox(context: TestContext) {
       },
       readAgain: () => { void observer!.refetch(); },
       refuse: () => {
-        outdateTaskDetail(client, query.queryKey);
+        outdateTaskDetail(client, chosen);
         void client.invalidateQueries({ queryKey: query.queryKey });
       },
       settled: async () => {
         do await new Promise((resolve) => { setImmediate(resolve); });
         while (state().fetchStatus === "fetching");
       },
-      currentness: () => taskDetailCurrentness(state().data!, state().fetchStatus === "fetching"),
+      currentness: () => taskDetailCurrentness(client, chosen, state().data!, state().fetchStatus === "fetching"),
       shown: () => (state().data!.detail as unknown as { value: string }).value,
     };
   };

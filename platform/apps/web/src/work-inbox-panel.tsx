@@ -113,8 +113,7 @@ export function WorkInboxPanel({
     }
     returnFocusRef.current = null;
   }, [selected]);
-  const detailQuery = taskDetailQuery(api, selected);
-  const reading = useQuery(detailQuery);
+  const reading = useQuery(taskDetailQuery(api, selected));
   const detail = reading.data?.detail;
   const refresh = async (): Promise<void> => {
     await Promise.all([
@@ -142,7 +141,7 @@ export function WorkInboxPanel({
     setCompletionOperation(resolution.operation);
     setCompletionView(resolution.view);
     if (!outdatesTaskDetail(resolution)) return;
-    outdateTaskDetail(queryClient, detailQuery.queryKey);
+    if (selected !== null) outdateTaskDetail(queryClient, selected);
     void refresh();
   };
   const complete = useMutation({
@@ -276,7 +275,7 @@ export function WorkInboxPanel({
               task={detail.workTask}
               detail={detail}
               completionView={completionView}
-              currentness={taskDetailCurrentness(reading.data, reading.isFetching)}
+              currentness={taskDetailCurrentness(queryClient, selected, reading.data, reading.isFetching)}
               {...(definitionApi === undefined ? {} : { definitionApi })}
               {...(navigation === undefined ? {} : { navigation })}
               onComplete={(value) => {
