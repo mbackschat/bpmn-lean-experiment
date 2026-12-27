@@ -15,7 +15,7 @@ import { after, before, test } from "node:test";
 
 import { assembleProgram, kernelProfileOptions, readKernelProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
 import { admit, decodeProgram, runScenario as runKernelScenario, timerInstanceId } from "@bpmn-lean/kernel";
-import type { TestWorkflowEnvironment } from "@temporalio/testing";
+import { MockActivityEnvironment, type TestWorkflowEnvironment } from "@temporalio/testing";
 import type { Worker } from "@temporalio/worker";
 
 import {
@@ -34,7 +34,13 @@ import { ScheduleCreation, timerFiringWorkflowType, type CommandAnswer } from "@
 import { createCachedLocalEnvironment, runScenario } from "@bpmn-lean/temporal-host/testing";
 import { EffectResultKind, createHostWorker, replayHistory, type EffectRequest } from "@bpmn-lean/temporal-host/worker";
 
+import { completeTask, instanceId, scenarioProgram } from "./fixtures/capacity-journey.ts";
 import { firstDisagreement } from "./large-values.ts";
+
+const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
+  typeof import("../src/population-activities.ts");
+const { deliveryUpdateId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
+  typeof import("../src/population-address.ts");
 
 const projectRoot = new URL("../../../", import.meta.url);
 const taskQueue = "bpmn-lean-temporal-host-test";
@@ -217,6 +223,34 @@ test("chain handoff: a Run past its history budget continues as new with its sta
   await replayHistory(await environment.client.workflow.getHandle(id, previousRun).fetchHistory(), id);
   finished.push(id);
 });
+
+// The ingress repeats a delivery whose answer it never received with the same request, so running the Activity twice and
+// dropping the first answer is that case. The model catches *signal-one*, throws *signal-two* and waits at *Acknowledge*.
+for (const [run, historyEventBudget] of [["the Run that closed", null], ["an earlier Run than the one that closed", 5]] as const) {
+  test(`repeated delivery: a chain closed since answers the delivery ${run} took, with the Signals it threw`, async () => {
+    const program = await scenarioProgram("scenarios/open-rows/signal-broadcast-population/cascade-relay.bpmn");
+    const id = workflowId("repeated-delivery");
+    const started = await client.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget },
+      start: { kind: "start", commandId: "start", instanceId, variables: [] } });
+    assert.equal(started.outcome, "committed");
+    const deliveryId = `${id}#1`;
+    const deliver = () => new MockActivityEnvironment(undefined, { client: environment.client }).run(createPopulationActivities().deliverPopulation, {
+      workflowId: id, deliveryId,
+      delivery: { signal: { address: { tag: "named", name: "signal-one" }, variables: [], issuer: null,
+        target: { processInstanceId: instanceId, element: "CatchRelaySignalOne", activation: 1 } } },
+    });
+    const lost = await deliver();
+    assert.ok(lost.kind === "committed" && lost.intents.length === 1, JSON.stringify(lost));
+    const lastRunTookIt = async (): Promise<boolean> => (await environment.client.workflow.getHandle(id).fetchHistory()).events
+      ?.some((event) => event.workflowExecutionUpdateAcceptedEventAttributes?.protocolInstanceId === deliveryUpdateId(deliveryId)) ?? false;
+    if (historyEventBudget !== null) await until("the next Run", lastRunTookIt, (took) => !took);
+    assert.equal((await client.command(id, completeTask("acknowledge", "Acknowledge", 1))).outcome, "committed");
+    assert.equal((await client.result(id)).kind, ResultKind.Ended);
+    assert.equal(await lastRunTookIt(), historyEventBudget === null, "the Run that took the delivery");
+    assert.deepEqual(await deliver(), lost);
+    finished.push(id);
+  });
+}
 
 test("chain handoff mid-population: Multi-Instance bodies continue as new with the kernel's canonical result", async () => {
   // PC-MI-04 and PC-MI-05: the body's slots, instance scopes and counters cross every handoff, and each Run replays.

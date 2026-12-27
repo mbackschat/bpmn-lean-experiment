@@ -125,6 +125,8 @@ export const emitWakeUpdate = defineUpdate<void, [EmitWake]>("emitWake");
 export const populationStartedUpdate = defineUpdate<PopulationStartAnswer>("populationStart");
 /** The chain's population start outcome, a `ReachOutcome`, `null` for a chain no population start made. */
 export const populationStartOutcomeQuery = defineQuery<TextPage, [from: number]>("populationStartOutcome");
+/** The outcome the chain's delivery ledger holds for a delivery, a `ReachOutcome`, `null` for one it never applied. */
+export const populationDeliveryOutcomeQuery = defineQuery<TextPage, [deliveryId: string, from: number]>("populationDeliveryOutcome");
 
 export interface HostActivities extends PopulationActivities {
   readonly executeEffect: (request: EffectRequest) => Promise<EffectResult>;
