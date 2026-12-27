@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
@@ -24,6 +25,10 @@ import {
   DefinitionDeploymentService,
   DefinitionEngineRegistrationError,
   DefinitionRegistrationUndecidedError,
+  DefinitionsRecoveryFamily,
+  encodeDefinitionsRecoveryCandidateKey,
+  PostgresqlDefinitionsRecoveryStepKind,
+  PostgresqlEngineRegistrationRecoveryStep,
   SqliteDefinitionRepository,
 } from "@bpmn-lean/platform-definitions";
 import type { ExactArtifactStore } from "@bpmn-lean/platform-definitions";
@@ -99,15 +104,24 @@ class MemoryArtifacts implements ExactArtifactStore {
 
 /** Runs `run` over a service whose reconciliation waits no time; `waits` holds the waits it asked for, in milliseconds. */
 async function withService(
-  run: (service: DefinitionDeploymentService, engine: ScriptedEngine, waits: number[]) => Promise<void>,
+  run: (service: DefinitionDeploymentService, engine: ScriptedEngine, waits: number[], damage: (sql: string) => void) => Promise<void>,
 ): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-registration-"));
-  const repository = new SqliteDefinitionRepository(join(root, "definitions.sqlite"));
+  const databaseFile = join(root, "definitions.sqlite");
+  const repository = new SqliteDefinitionRepository(databaseFile);
+  const damage = (sql: string): void => {
+    const database = new DatabaseSync(databaseFile);
+    try {
+      database.exec(sql);
+    } finally {
+      database.close();
+    }
+  };
   const engine = new ScriptedEngine();
   const waits: number[] = [];
   const wait = async (delayMs: number): Promise<void> => { waits.push(delayMs); };
   try {
-    await run(new DefinitionDeploymentService(engine, new MemoryArtifacts(), repository, null, wait), engine, waits);
+    await run(new DefinitionDeploymentService(engine, new MemoryArtifacts(), repository, null, wait), engine, waits, damage);
   } finally {
     repository.close();
     await rm(root, { recursive: true, force: true });
@@ -239,6 +253,75 @@ test("recovery registers every pending version, each process's in version order"
     await service.reconcileAll(unreported);
     assert.deepEqual(engine.requests, ["A/1", "A/2", "B/1"]);
   });
+});
+
+/** Leaves `P/1`, `P/2`, `P/3` and `Q/1` stored, and none of them answered by the engine. */
+async function pendingVersions(service: DefinitionDeploymentService, engine: ScriptedEngine): Promise<void> {
+  engine.answer("P/1", "unavailable", "unavailable", "unavailable");
+  for (const text of ["1", "2", "3"]) await assert.rejects(deploy(service, "P", text), /engine unavailable/u);
+  engine.answer("Q/1", "unavailable", "busy");
+  await assert.rejects(deploy(service, "Q", "1"), /engine unavailable/u);
+  engine.requests.length = 0;
+}
+
+for (const [damaged, sql] of [
+  ["row", "UPDATE definition_versions SET start_capabilities_json = '{}' WHERE process_id = 'P' AND version = 2"],
+  ["retained source", `UPDATE definition_versions SET source_sha256 = '${"0".repeat(64)}' WHERE process_id = 'P' AND version = 2`],
+] as const) {
+  test(`recovery reports a version whose ${damaged} cannot be read once, registers no later one of its process and every other process`, async () => {
+    await withService(async (service, engine, waits, damage) => {
+      await pendingVersions(service, engine);
+      damage(sql);
+      const reported: unknown[] = [];
+      await service.reconcileAll({ reportFailure: (error) => reported.push(error) });
+      assert.deepEqual(engine.requests, ["P/1", "Q/1", "Q/1"]);
+      assert.deepEqual([reported.length, waits.length], [1, 1]);
+      await assert.rejects(deploy(service, "P", "4"));
+      assert.deepEqual(engine.requests, ["P/1", "Q/1", "Q/1"], "nor does a deploy register past it");
+    });
+  });
+}
+
+// Whose version it is nobody can tell, and one registered past it could not be put back behind it.
+test("recovery registers nothing while a pending version does not tell its process, and reports it once", async () => {
+  await withService(async (service, engine, waits, damage) => {
+    await pendingVersions(service, engine);
+    damage("UPDATE definition_versions SET process_id = CAST(X'50FF' AS TEXT) WHERE process_id = 'P' AND version = 2");
+    const reported: unknown[] = [];
+    await service.reconcileAll({ reportFailure: (error) => reported.push(error) });
+    assert.deepEqual([engine.requests, reported.length, waits], [[], 1, []]);
+  });
+});
+
+test("the shared worker registers no version past one it cannot read, whose process may be another's", async () => {
+  const bytes = encoder.encode("P:1");
+  const row = (processId: Uint8Array, version: number, capabilities = '{"messageStarts":[],"timerStarts":[]}') => ({
+    process_id: processId, version: String(version), source_kind: "bpmnSource", source_id: Buffer.from("P:1"),
+    source_sha256: createHash("sha256").update(bytes).digest("hex"), source_byte_length: String(bytes.byteLength),
+    source_declared_encoding: null, source_decoded_as: "UTF-8", source_overlay_id: null, source_overlay_sha256: null,
+    semantic_profile: Buffer.from("profile"), start_capabilities_json: capabilities, human_task_catalog_json: null,
+  });
+  const P = Buffer.from("P");
+  const recover = async (rows: ReadonlyArray<ReturnType<typeof row>>): Promise<Readonly<{ requests: string[]; kind: string }>> => {
+    const engine = new ScriptedEngine();
+    const artifacts = new MemoryArtifacts();
+    await artifacts.put({ sha256: rows[0]!.source_sha256, bytes });
+    const runtime = { query: async ({ text, values }: Readonly<{ text: string; values?: readonly unknown[] }>) => {
+      const [processId, version] = values ?? [];
+      const found = text.includes("NOT EXISTS")
+        ? rows.filter((each) => processId == null || Buffer.from(processId as Uint8Array).equals(each.process_id))
+        : rows.filter((each) => Buffer.from(processId as Uint8Array).equals(each.process_id) && String(version) === each.version);
+      return { rowCount: found.length, rows: found };
+    } };
+    const step = new PostgresqlEngineRegistrationRecoveryStep({ runtime: runtime as never, artifacts, registrar: engine });
+    const key = encodeDefinitionsRecoveryCandidateKey({ family: DefinitionsRecoveryFamily.EngineRegistration, processId: "P" });
+    // The recovery loop takes a rejection as a retry.
+    const kind = await step.prepare(key).then((result) => result.kind, () => "rejected");
+    return { requests: engine.requests, kind };
+  };
+  assert.deepEqual(await recover([row(P, 1), row(P, 2)]), { requests: ["P/1", "P/2"], kind: PostgresqlDefinitionsRecoveryStepKind.Complete });
+  assert.deepEqual(await recover([row(P, 1), row(P, 2, "{}"), row(P, 3)]), { requests: ["P/1"], kind: "rejected" });
+  assert.deepEqual(await recover([row(P, 1), row(Buffer.from([0x50, 0xff]), 2), row(P, 3)]), { requests: [], kind: "rejected" });
 });
 
 test("recovery stops at a version the engine cannot reach, so no later version registers before it", async () => {

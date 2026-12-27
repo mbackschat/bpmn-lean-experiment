@@ -190,8 +190,12 @@ export type DefinitionEngineRegistration =
  * `listLatest` and `listVersions` omit a refused version, so it is never offered for a start.
  */
 export interface DefinitionEngineRegistrationRepository {
-  /** The pending versions, of every process or of `processId` only, by process identifier and then version. */
-  listPendingEngineRegistrations(processId?: string): Promise<ReadonlyArray<DefinitionMetadata>>;
+  /**
+   * The pending versions, of every process or of `processId` only, by process identifier and then version, by identity
+   * alone, so that one that does not decode holds up its own process only. It rejects when an identity itself cannot be
+   * read: that version may be of any process, and the engine takes no version of a process back behind a later one.
+   */
+  listPendingEngineRegistrations(processId?: string): Promise<ReadonlyArray<DefinitionReference>>;
   /** Records the engine's answer for a stored version; an answer once recorded is kept. */
   recordEngineRegistration(reference: DefinitionReference, registration: DefinitionEngineRegistration): Promise<void>;
 }

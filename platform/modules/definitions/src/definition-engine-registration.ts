@@ -4,7 +4,7 @@ import type { DefinitionVersionRegistrar } from "@bpmn-lean/platform-engine-gate
 
 import { DefinitionRegistrationNotTakenError, DefinitionRegistrationUndecidedError } from "./contracts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
-import type { DefinitionEngineRegistration, DefinitionMetadata } from "./contracts.js";
+import type { DefinitionEngineRegistration, DefinitionMetadata, DefinitionReference, DefinitionRepository } from "./contracts.js";
 
 /** What becomes of a version the engine makes no registrable program of, while no record tells that it was registered. */
 export enum UnproducibleVersion {
@@ -12,6 +12,16 @@ export enum UnproducibleVersion {
   Refuse,
   /** It stays pending, since an engine before an update may have sent it, and that sending may still arrive. */
   LeavePending,
+}
+
+/** The pending version as it is stored; one that cannot be read throws, and no later version of its process may register. */
+export async function readPendingVersion(
+  definitions: Pick<DefinitionRepository, "get">,
+  pending: DefinitionReference,
+): Promise<DefinitionMetadata> {
+  const definition = await definitions.get(pending);
+  if (definition === null) throw new TypeError("a pending definition version is not stored under its identity");
+  return definition;
 }
 
 /**

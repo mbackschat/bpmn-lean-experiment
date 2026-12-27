@@ -19,6 +19,7 @@ import {
   encodePostgresqlText,
   encodeBoundHumanTaskCatalog,
   metadataSqlValues,
+  requireNonemptyByteText,
   requirePositiveSafeInteger,
   snapshotNewDefinitionMetadata,
 } from "./postgresql-definition-values.js";
@@ -110,10 +111,10 @@ export class PostgresqlDefinitionRepository implements
 
   async listPendingEngineRegistrations(
     processId?: string,
-  ): Promise<ReadonlyArray<DefinitionMetadata>> {
+  ): Promise<ReadonlyArray<DefinitionReference>> {
     const result = await this.#runtime.query({
       text: `
-        SELECT definition.* FROM bpmn_platform.definition_versions AS definition
+        SELECT definition.process_id, definition.version FROM bpmn_platform.definition_versions AS definition
         WHERE ($1::bytea IS NULL OR definition.process_id = $1)
           AND NOT EXISTS (
             SELECT 1 FROM bpmn_platform.definition_engine_registrations AS registration
@@ -124,7 +125,10 @@ export class PostgresqlDefinitionRepository implements
       `,
       values: [processId === undefined ? null : encodePostgresqlText(processId)],
     });
-    return result.rows.map(decodeDefinitionMetadata);
+    return result.rows.map((row) => ({
+      processId: requireNonemptyByteText(row, "process_id"),
+      version: requirePositiveSafeInteger(row, "version"),
+    }));
   }
 
   async recordEngineRegistration(

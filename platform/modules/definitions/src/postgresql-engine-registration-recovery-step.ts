@@ -4,7 +4,7 @@ import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { DefinitionArtifactIntegrityError } from "./contracts.js";
 import type { DefinitionEngineRegistration, DefinitionMetadata, ExactArtifactStore } from "./contracts.js";
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
-import { UnproducibleVersion, registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
+import { UnproducibleVersion, readPendingVersion, registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
 import {
   PostgresqlDefinitionRepository,
   recordPostgresqlEngineRegistration,
@@ -33,7 +33,8 @@ export type PostgresqlEngineRegistrationRecoveryStepOptions = Readonly<{
  * Registers one process's versions that have no recorded engine answer, in version order, as a deploy whose replica
  * stopped before the answer was recorded would have. Every answer, a refusal included, is recorded in the fenced
  * transaction; a host failure, or a refusal that decides nothing about the version, records nothing and retries the whole
- * process, which the engine answers as before.
+ * process, which the engine answers as before. So does a version that cannot be read, past which no later one of its
+ * process is sent; one that does not even tell its process holds up every process, as at a local start.
  */
 export class PostgresqlEngineRegistrationRecoveryStep {
   readonly #options: PostgresqlEngineRegistrationRecoveryStepOptions;
@@ -49,10 +50,12 @@ export class PostgresqlEngineRegistrationRecoveryStep {
     if (candidate.family !== DefinitionsRecoveryFamily.EngineRegistration) {
       throw new TypeError("engine-registration candidate family drifted");
     }
-    const pending = await this.#definitions.listPendingEngineRegistrations(candidate.processId);
+    const pending = (await this.#definitions.listPendingEngineRegistrations())
+      .filter(({ processId }) => processId === candidate.processId);
     if (pending.length === 0) return completeWithoutDatabaseChange();
     const answers: Array<Readonly<{ definition: DefinitionMetadata; registration: DefinitionEngineRegistration }>> = [];
-    for (const definition of pending) {
+    for (const reference of pending) {
+      const definition = await readPendingVersion(this.#definitions, reference);
       let retained;
       try {
         retained = await readRetainedDefinitionArtifacts(this.#options.artifacts, definition);

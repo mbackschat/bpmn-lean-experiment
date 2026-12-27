@@ -171,9 +171,9 @@ export class SqliteDefinitionRepository implements
 
   async listPendingEngineRegistrations(
     processId?: string,
-  ): Promise<ReadonlyArray<DefinitionMetadata>> {
+  ): Promise<ReadonlyArray<DefinitionReference>> {
     return this.#database.prepare(`
-      SELECT ${metadataColumns}
+      SELECT CAST(definition.process_id AS BLOB) AS process_id, definition.version
       FROM definition_versions AS definition
       WHERE (? IS NULL OR definition.process_id = ?)
         AND NOT EXISTS (
@@ -182,7 +182,7 @@ export class SqliteDefinitionRepository implements
             AND registration.version = definition.version
         )
       ORDER BY definition.process_id ASC, definition.version ASC
-    `).all(processId ?? null, processId ?? null).map(decodeMetadata);
+    `).all(processId ?? null, processId ?? null).map(decodePendingReference);
   }
 
   async recordEngineRegistration(
@@ -327,6 +327,18 @@ function encodeBoundCatalog(
   return new TextDecoder("utf-8", { fatal: true }).decode(
     serializeHumanTaskCatalogV1(catalog),
   );
+}
+
+/** Read as bytes, since SQLite's text answers a replacement character for each byte that is no UTF-8. */
+function decodePendingReference(row: Record<string, SQLOutputValue>): DefinitionReference {
+  const { process_id: processId } = row;
+  if (!(processId instanceof Uint8Array) || processId.byteLength === 0) {
+    throw new TypeError("SQLite definition row has invalid process_id");
+  }
+  return {
+    processId: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(processId),
+    version: requirePositiveSafeIntegerField(row, "version"),
+  };
 }
 
 function decodeMetadata(

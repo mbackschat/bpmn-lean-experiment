@@ -579,7 +579,7 @@ test("a server starts after the engine compiles a scheduled version otherwise, a
   }
 });
 
-test("stored starts that cannot be read, open or confirmed, are reported once each, and every other row is recovered", async () => {
+test("stored starts and a pending version that cannot be read are reported once each, and every other row is recovered", async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-unreadable-start-"));
   const port = await allocatePort();
   const origin = `http://127.0.0.1:${port}`;
@@ -621,6 +621,7 @@ test("stored starts that cannot be read, open or confirmed, are reported once ea
     const timer = await deploy(timerStartSourcePath);
     const { occurrences } = await request("GET", definitionScheduleOccurrencesPath(timer.processId, 1));
     await request("PUT", definitionSchedulePath(timer.processId, 1, "one"), { dueAt: occurrences[0].dueAt });
+    await deploy(timerStartSourcePath);
     const message = await deploy(messageStartSourcePath);
     await request("PUT", messageStartPublicationPath("one"), {
       definition: { processId: message.processId, version: 1 },
@@ -640,12 +641,23 @@ test("stored starts that cannot be read, open or confirmed, are reported once ea
       database.exec("UPDATE definition_schedules SET state = 'creatingHost'; UPDATE message_start_publications SET state = 'reserved'");
       operate.prepare("DELETE FROM process_instances WHERE process_instance_id = ?").run(unknownToOperate);
       assert.ok(!inOperate().includes(unknownToOperate));
+      database.exec("DELETE FROM definition_engine_registrations");
+      database.prepare("UPDATE definition_versions SET start_capabilities_json = '{}' WHERE process_id = ? AND version = 2").run(timer.processId);
       const damaged = [unreadable, unreadableConfirmed].map(stored);
 
       runtime = await createPlatformServer(platformConfig(origin, port, dataDirectory), overrides);
       await runtime.listen();
       assert.deepEqual(reports.map(({ route, error }) => [route, (error as Error).name]),
-        ["confirmedInstanceBootstrap", "directStartRecovery"].map((route) => [route, "ConfirmedProcessInstanceStoredValueError"]));
+        [
+          ["confirmedInstanceBootstrap", "ConfirmedProcessInstanceStoredValueError"],
+          ["definitionRegistrationRecovery", "TypeError"],
+          ["directStartRecovery", "ConfirmedProcessInstanceStoredValueError"],
+        ]);
+      assert.deepEqual(
+        database.prepare("SELECT process_id, version, state FROM definition_engine_registrations ORDER BY process_id").all()
+          .map((row) => [row.process_id, row.version, row.state]),
+        [processId, timer.processId, message.processId].toSorted().map((id) => [id, 1, "registered"]),
+      );
       assert.deepEqual([unreadable, unreadableConfirmed].map(stored), damaged);
       assert.ok(inOperate().includes(unknownToOperate));
       for (const recovered of [reserved, undelivered]) {

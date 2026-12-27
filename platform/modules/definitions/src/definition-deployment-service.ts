@@ -40,7 +40,7 @@ import {
 } from "./definition-values.js";
 import { cloneDefinitionStartCapabilities } from "./definition-capabilities.js";
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
-import { UnproducibleVersion, registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
+import { UnproducibleVersion, readPendingVersion, registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
 
 // guard-exception(7): PLAN P1: the platform selects the human-work catalog by profile identity until the catalog property lands
 const structuredHumanWorkProfile = "bpmn-2.0.2";
@@ -182,11 +182,12 @@ export class DefinitionDeploymentService {
    * own process: it is asked for again after each of `registrationRetryDelaysMs`, and one still not taken stays pending
    * without failing the caller. One the engine refused without deciding about the version, as for a wrong setting, holds
    * up its own process too, but no wait ends that: `reportFailure` is told of it once, and the next recovery asks again.
-   * A transport failure ends the reconciliation.
+   * The same holds for a version whose row or retained source cannot be read; while one does not even tell its process,
+   * no version registers. A transport failure ends the reconciliation.
    */
   async reconcileAll({ reportFailure }: Readonly<{ reportFailure: (error: unknown) => void }>): Promise<void> {
-    const undecided = new Set<string>();
-    const registerPending = async (): Promise<boolean> => await this.#registerPending(undecided, reportFailure);
+    const held = new Set<string>();
+    const registerPending = async (): Promise<boolean> => await this.#registerPending(held, reportFailure);
     let complete = await registerPending();
     for (const delayMs of registrationRetryDelaysMs) {
       if (complete) return;
@@ -196,19 +197,34 @@ export class DefinitionDeploymentService {
   }
 
   /**
-   * One round over the pending versions of every process but the `undecided` ones, to which it adds; whether the engine
-   * had room for each.
+   * One round over the pending versions of every process but the `held` ones, to which it adds; `false` when the engine
+   * had no room for one, so that another round may register it.
    */
-  async #registerPending(undecided: Set<string>, reportFailure: (error: unknown) => void): Promise<boolean> {
+  async #registerPending(held: Set<string>, reportFailure: (error: unknown) => void): Promise<boolean> {
     const notTaken = new Set<string>();
-    for (const pending of await this.#repository.listPendingEngineRegistrations()) {
-      if (notTaken.has(pending.processId) || undecided.has(pending.processId)) continue;
+    let versions: ReadonlyArray<DefinitionReference>;
+    try {
+      versions = await this.#repository.listPendingEngineRegistrations();
+    } catch (error: unknown) {
+      reportFailure(error);
+      return true;
+    }
+    for (const pending of versions) {
+      if (notTaken.has(pending.processId) || held.has(pending.processId)) continue;
+      let definition: DefinitionMetadata;
       try {
-        await this.#register(pending, UnproducibleVersion.LeavePending);
+        definition = await readPendingVersion(this.#repository, pending);
+      } catch (error: unknown) {
+        held.add(pending.processId);
+        reportFailure(error);
+        continue;
+      }
+      try {
+        await this.#register(definition, UnproducibleVersion.LeavePending);
       } catch (error: unknown) {
         if (error instanceof DefinitionRegistrationNotTakenError) notTaken.add(pending.processId);
-        else if (error instanceof DefinitionRegistrationUndecidedError) {
-          undecided.add(pending.processId);
+        else if (error instanceof DefinitionRegistrationUndecidedError || error instanceof DefinitionArtifactIntegrityError) {
+          held.add(pending.processId);
           reportFailure(error);
         } else throw error;
       }
@@ -260,7 +276,7 @@ export class DefinitionDeploymentService {
   async #registerThrough(definition: DefinitionMetadata): Promise<DefinitionEngineRegistration> {
     for (const pending of await this.#repository.listPendingEngineRegistrations(definition.processId)) {
       if (pending.version >= definition.version) break;
-      await this.#register(pending, UnproducibleVersion.Refuse);
+      await this.#register(await readPendingVersion(this.#repository, pending), UnproducibleVersion.Refuse);
     }
     return await this.#register(definition, UnproducibleVersion.Refuse);
   }
