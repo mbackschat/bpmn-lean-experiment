@@ -261,7 +261,8 @@ async function readChains(client: Client, population: string, lookup: RegistryLo
         }
         // Fewer than a step holds where the page's count ends.
         start += asked.length;
-        page.stand({ shard, after, deployment: 0 });
+        // The lookup told whether the shard holds more, and the next attempt has no Workflow left to ask it once the count is reached.
+        if (start < found.chains.length || found.more) page.stand({ shard, after, deployment: 0 });
       }
       more = found.more;
     }
@@ -465,7 +466,7 @@ async function continued<Place, Answer>(clock: () => number, readable: (left: un
         type: pageContinues, category: "BENIGN", nextRetryDelay: "100ms" });
     } });
   } catch (error) {
-    // A place that reads as one and is damaged within would end every later attempt the same way.
+    // A place of the right shape that this version cannot go on from would end every later attempt the same way.
     if (left !== null && error instanceof TypeError) context.heartbeat(null);
     throw error;
   }

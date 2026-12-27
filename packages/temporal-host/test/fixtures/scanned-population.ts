@@ -23,16 +23,17 @@ export const identity = (index: number) => `${String(index)}-`.padEnd(defaultBou
 export const receiver = (index: number) => ({ processInstanceId: identity(index), elementId: "e".repeat(255), activation: 1 });
 
 /**
- * A client over registry shards holding every chain, each chain answering one Signal receiver, and `deployments`
+ * A client over registry shards holding every chain `registered` names, each chain answering one Signal receiver, and `deployments`
  * deployment Workflows that start nothing on the Signal, but those `starting` names, which start one instance each.
  * The chains `silent` names reach no receiver, Temporal holds the deployments `lost` names no more, and `asked` lists the
  * chains and deployments a scan's question reached.
  */
 export function populationClient(chains: number, deployments: number, starting: ReadonlySet<number> = new Set(),
-  { silent = () => false, lost = () => false, asked = [] }: { readonly silent?: (index: number) => boolean;
+  { registered: holds = () => true, silent = () => false, lost = () => false, asked = [] }: { readonly registered?: (index: number) => boolean; readonly silent?: (index: number) => boolean;
     readonly lost?: (deploymentId: number) => boolean; readonly asked?: string[] } = {}): Client {
   const shards = Array.from({ length: registry.registryCapacity.shards }, () => registry.emptyShard);
   for (let index = 0; index < chains; index += 1) {
+    if (!holds(index)) continue;
     const workflowId = chainId(index);
     const shard = address.registryShardOf(workflowId, registry.registryCapacity.shards);
     const [state, registered] = registry.shardRegister({ population, shard }, shards[shard]!, address.keyedRegistration({

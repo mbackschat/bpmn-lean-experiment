@@ -48,7 +48,7 @@ export interface ClosingPlace {
   readonly page: SnapshotPlace | null;
 }
 
-/** Whether `left` is such a place of `request`; one that is damaged, or that another version left, is none. */
+/** Whether `left` has the shape of such a place of `request` (`isSnapshotPlace`). */
 export const isClosingPlace = ({ signals }: ClosingRequest) => (left: unknown): left is ClosingPlace =>
   isRecord(left) && isCount(left["passed"]) && left["passed"] <= signals.length && isRecord(left["asked"]) &&
   (left["from"] === null || isRecord(left["from"])) && (left["lost"] === null || isRecord(left["lost"])) && (left["page"] === null || isSnapshotPlace(left["page"]));
