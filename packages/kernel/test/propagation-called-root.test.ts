@@ -17,7 +17,7 @@ import { decodeProgram, rootScope, step, stimulusFromJson, valuesOf, variablesOf
 import type { State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, boundary, callWork, compensationTrigger, definitionRef, end, errorTrigger, escalationTrigger, eventSubProcess, flow,
+  activity, append, base, boundary, callWork, compensationTrigger, definitionRef, end, errorTrigger, escalationTrigger, eventSubProcess, externalWork, flow,
   gateway, literalValue, loop, mapping, scope, serviceWork, start, task, userWork, withFlows, withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -97,12 +97,12 @@ test("the same throw caught at an idle called root's own Event Sub-Process passe
 });
 
 /**
- * The called process forks into the User Task `CW` and the Service Task `CT`, whose IL facts are `env`; `CT` fails with
+ * The called process forks into the User Task `CW` and the Service Task `CT`, whose IL facts are `env` and `work`; `CT` fails with
  * `PART_FAILED`, which the root's interrupting Error Event Sub-Process `CH` catches. `T` maps `slot` out.
  */
-function failingAtBusyRoot(env: Json, extra: Json[] = []): Json {
+function failingAtBusyRoot(env: Json, extra: Json[] = [], work: Json = serviceWork()): Json {
   const caller = task(activity("T", callWork({ outputs: slot })))(base());
-  const called = append(caller, start("CS"), gateway("CG", "parallel"), activity("CT", serviceWork(), env), activity("CW", userWork()),
+  const called = append(caller, start("CS"), gateway("CG", "parallel"), activity("CT", work, env), activity("CW", userWork()),
     end("CE"), end("CE2"), scope("CH", eventSubProcess(errorTrigger({ code: "PART_FAILED" }), true)),
     start("CHS", errorTrigger({ code: "PART_FAILED" }), [], "CH"), activity("CHU", userWork(), {}, "CH"), end("CHE", "none", "CH"), ...extra);
   const children = ["CS", "CG", "CT", "CW", "CE", "CE2", "CH", ...extra.map((element) => ((Object.values(element)[0] as Json).header as Json).id as string)];
@@ -151,6 +151,11 @@ test("a raising Service Task whose only boundary is a compensation one passes no
 test("a raising Multi-Instance Service Task at a busy called root passes the Call's outputs", () => {
   const one = loop({ count: { cardinality: { count: literalValue({ kind: "integer", value: 1 }) } }, inputDataItem: null, outputDataItem: null });
   assert.deepEqual(callerVariables(failCT(failingAtBusyRoot({ multiInstance: one }))), [["slot", { tag: "string", value: "x" }]]);
+});
+
+// CIB parses an external task as a scope for its work alone (`BpmnParse.java:2556`).
+test("a raising external Service Task without parameters or boundaries passes the Call's outputs at a busy called root", () => {
+  assert.deepEqual(callerVariables(failCT(failingAtBusyRoot({}, [], externalWork()))), [["slot", { tag: "string", value: "x" }]]);
 });
 
 test("a raising Service Task without parameters or boundaries passes nothing at a busy called root", () => {
