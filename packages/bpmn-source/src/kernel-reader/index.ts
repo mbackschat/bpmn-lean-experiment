@@ -360,9 +360,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     const deploymentFacts: DeploymentFactJson[] = [];
     const extensionNamespaces = extensionNamespacesOf(options.relations);
     const scriptResourceNames = new Set<string>();
-    const drawn = drawnData({
-      definitions: parsed.definitions, processes, nodes: scan.nodes, ...createExtensionTracker(parsed.definitions, extensionNamespaces),
-    }, options.relations);
+    const drawn = drawnData({ definitions: parsed.definitions, processes, nodes: scan.nodes }, options.relations);
     const ctx = createContext(parsed.definitions, parsed, scan, processes, extensionNamespaces, deploymentFacts,
       options.relations.includes(EmptyCodeReading), scriptResourceNames, drawn);
     rootDeploymentFacts(rootElements, ctx.noteDeploymentFact);

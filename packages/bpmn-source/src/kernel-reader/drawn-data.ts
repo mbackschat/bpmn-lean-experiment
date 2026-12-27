@@ -18,7 +18,7 @@ import { asElement } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { carriesOnly, referrersOf } from "./containment.js";
 import { FlowElementKind, containerItems, isUnboundReference, itemName, list, namesElement, optionalId, requireId } from "./model.js";
-import type { ModelNode, ReadContext, ReaderNotice } from "./model.js";
+import type { ModelNode, ReaderNotice } from "./model.js";
 import { assertNever } from "./wire.js";
 import { calledQName, correspondingData } from "./work.js";
 
@@ -40,12 +40,12 @@ export interface DrawnData {
   readonly notices: readonly ReaderNotice[];
 }
 
-/** What the search needs of the source; `attribute` and `extensions` consume nothing a reading of the source counts. */
+/** What the search needs of the source. */
 export type DrawnSource = Readonly<{
   definitions: ElementRecord;
   processes: ReadonlyArray<ElementRecord>;
   nodes: ReadonlyMap<string, ModelNode>;
-}> & Pick<ReadContext, "attribute" | "extensions">;
+}>;
 
 const propertyKeys: ReadonlySet<string> = new Set(["id", "name"]);
 const inputKeys: ReadonlySet<string> = new Set(["id", "sourceRef", "targetRef"]);
@@ -143,35 +143,29 @@ function arrowsOutOf(nodes: ReadonlyMap<string, ModelNode>, node: ModelNode): re
 }
 
 /**
- * The items something the kernel executes reads, or a loop names: a Data Association still read, at any element, a loop's data
- * references and its `camunda:collection`, a Call's `camunda:in` and `camunda:out`, and a called Process's Data Output
- * where a Call's output association names its counterpart (BPMN 2.0.2 §10.3.6). An arrow into such an item is kept, and
- * the model refused: a reader waits for a write only the arrow announced, so without the arrow the model would be admitted
- * and wait for ever. An expression reads the variable of that name and no item: it finds what a completion submitted, or
- * fails as it does in CIB.
+ * The items a Data Association still read takes a value from, at any element, and a called Process's Data Output where a
+ * Call's output association names its counterpart (BPMN 2.0.2 §10.3.6). An arrow into such an item is kept, and the model
+ * refused: a Data Association waits for its source (§10.4.2), so without the arrow that announced the write the model
+ * would be admitted and wait for ever. Nothing else waits, so nothing else keeps an arrow: a loop's data references, its
+ * `camunda:collection`, a Call's `camunda:in` and `camunda:out` and an expression read the variable of that name, which a
+ * completion submitted or which is missing, as in CIB.
  */
-function itemsRead(source: DrawnSource, ignored: ReadonlySet<ElementRecord>): ReadonlySet<string> {
-  const read = new Set<string>();
+function itemsAwaited(source: DrawnSource, ignored: ReadonlySet<ElementRecord>): ReadonlySet<string> {
+  const awaited = new Set<string>();
   for (const { element, kind } of source.nodes.values()) {
-    const kept = (key: string): ElementRecord[] => list(element, key).filter((association) => !ignored.has(association));
-    const sources = kept("dataOutputAssociations").flatMap((association) => list(association, "sourceRef"));
-    for (const item of [...kept("dataInputAssociations").flatMap((association) => list(association, "sourceRef")), ...sources]) read.add(itemName(item));
-    const loop = asElement(element.loopCharacteristics);
-    for (const item of [asElement(loop?.loopDataInputRef), asElement(loop?.loopDataOutputRef)]) if (item !== undefined) read.add(itemName(item));
-    const collection = loop === undefined ? null : source.attribute(loop, "collection");
-    if (collection !== null) read.add(collection);
+    const sources = (key: string): ElementRecord[] => list(element, key)
+      .filter((association) => !ignored.has(association)).flatMap((association) => list(association, "sourceRef"));
+    const outputs = sources("dataOutputAssociations");
+    for (const item of [...sources("dataInputAssociations"), ...outputs]) awaited.add(itemName(item));
     if (kind !== FlowElementKind.CallActivity) continue;
-    for (const copy of [...source.extensions(element, "in"), ...source.extensions(element, "out")]) {
-      if (typeof copy.source === "string") read.add(copy.source);
-    }
     const name = calledQName(source.definitions, element);
     const called = source.processes.find((process) => namesElement(name, source.definitions, process));
-    for (const item of sources) {
+    for (const item of outputs) {
       const counterpart = correspondingData(element, called, "dataOutputs", optionalId(item));
-      if (counterpart !== null) read.add(counterpart);
+      if (counterpart !== null) awaited.add(counterpart);
     }
   }
-  return read;
+  return awaited;
 }
 
 const noDrawnData: DrawnData = { properties: new Map(), dropped: new Set(), ignored: new Set(), notices: [] };
@@ -207,11 +201,11 @@ export function drawnData(source: DrawnSource, relations: readonly string[]): Dr
     }
   }
   if (outOf.length > 0) {
-    // An arrow out has no source, so an ignored one reads nothing and the items read need no second look.
-    const read = itemsRead(source, ignored);
+    // An arrow out has no source, so an ignored one awaits nothing and the items awaited need no second look.
+    const awaited = itemsAwaited(source, ignored);
     for (const [node, arrows] of outOf) for (const arrow of arrows) {
       const target = asElement(arrow.targetRef)!;
-      if (!read.has(itemName(target))) ignore(node.element, arrow, "reader.outputArrowIgnored", target);
+      if (!awaited.has(itemName(target))) ignore(node.element, arrow, "reader.outputArrowIgnored", target);
     }
   }
   return { properties, dropped, ignored, notices: nodes.flatMap((node) => notices.get(node.element) ?? []) };
