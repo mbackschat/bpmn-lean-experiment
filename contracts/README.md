@@ -32,7 +32,7 @@ Schema validation is a boundary guard, not correspondence evidence. The Ajv Draf
 
 ## Exact scalar and JSON boundary
 
-Every wire integer represented as a JavaScript `number` is an integer in `0..9007199254740991`, with stricter bounds where the field requires them; only an Integer value's own `value`, beside `"kind":"integer"`, may go down to `-9007199254740991`, and the strict readers refuse a number below zero anywhere else, so no other field states a sign rule. Its raw JSON token must match `0|-?[1-9][0-9]*`; negative zero, fractions and exponent spellings are refused even when conversion would produce an in-range integer. A closed wire document has no other numeric spelling, so a noncanonical numeral is a transport refusal.
+Every wire integer represented as a JavaScript `number` is an integer in `0..9007199254740991`, with stricter bounds where the field requires them; only an Integer value's own `value`, beside `"kind":"integer"`, and in Product 2's documents an integer form field's `minimum`, `maximum` and `defaultValue` and the untagged `fields` of a structured completion request may go down to `-9007199254740991`, and the strict readers refuse a number below zero anywhere else, so no other field states a sign rule. Its raw JSON token must match `0|-?[1-9][0-9]*`; negative zero, fractions and exponent spellings are refused even when conversion would produce an in-range integer. A closed wire document has no other numeric spelling, so a noncanonical numeral is a transport refusal.
 
 Canonical identifiers are exact, non-normalized strings of Unicode scalar values, ordered lexicographically by scalar value, not by UTF-16 code units, locale, UTF-8 bytes or normalized text; canonically ordered arrays use this order.
 

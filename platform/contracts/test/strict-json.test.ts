@@ -64,14 +64,19 @@ test("selected wire numbers retain canonical safe integers and reject aliases be
   assert.deepEqual(parseWireJson(encode('[0,1,10,9007199254740991]')), [0, 1, 10, Number.MAX_SAFE_INTEGER]);
 });
 
-test("a wire integer below zero stands only as the value of a tagged Integer", () => {
+test("a wire integer below zero stands only in a tagged Integer, an integer form field and a structured completion's fields", () => {
   assert.deepEqual(
     parseWireJson(encode('{"initialVariables":[{"name":"n","value":{"value":-9007199254740991,"kind":"integer"}}]}')),
     { initialVariables: [{ name: "n", value: { value: -Number.MAX_SAFE_INTEGER, kind: "integer" } }] },
   );
-  for (const source of ["-1", "[-1]", '{"value":-1}', '{"kind":"integer","value":[-1]}', '{"kind":"integer","value":1,"minimum":-1}',
-    '{"activation":-1}', '{"fields":{"amount":-1}}']) {
-    assert.throws(() => parseWireJson(encode(source)), /negative integer outside an Integer value/u, source);
+  const field = { kind: "integer", defaultValue: -3, minimum: -Number.MAX_SAFE_INTEGER, maximum: -1 };
+  assert.deepEqual(parseWireJson(encode(JSON.stringify([field]))), [field]);
+  const completion = { schemaVersion: "bpmn-lean-structured-work-completion/v1", fields: { amount: -3, value: "x" } };
+  assert.deepEqual(parseWireJson(encode(JSON.stringify(completion))), completion);
+  for (const source of ["-1", "[-1]", '{"value":-1}', '{"kind":"integer","value":[-1]}', '{"kind":"integer","value":1,"maxItems":-1}',
+    '{"kind":"text","minimum":-1}', '{"activation":-1}', '{"fields":{"amount":-1}}',
+    JSON.stringify({ ...completion, expectedClaimGeneration: -1 }), JSON.stringify({ ...completion, fields: { nested: [-1] } })]) {
+    assert.throws(() => parseWireJson(encode(source)), /negative integer where no Integer value stands/u, source);
   }
 });
 

@@ -261,7 +261,7 @@ test("rejects noncanonical integers in the completion envelope and in structured
     submitted = value;
     return { kind: "notFound" };
   } });
-  for (const token of ["1.0000000000000001", "9007199254740991.1", "1e-400", "1e400", "1.0", "1e1", "1.25e+2", "-0", "9007199254740992", "9007199254740993"]) {
+  for (const token of ["1.0000000000000001", "9007199254740991.1", "1e-400", "1e400", "1.0", "1e1", "1.25e+2", "-0", "9007199254740992", "9007199254740993", "-9007199254740992"]) {
     const request = structuredCompletionRequest('{"count":125}');
     const body = (await request.text()).replace('"expectedClaimGeneration":1', `"expectedClaimGeneration":${token}`);
     const envelope = await routes.handle(new Request(request.url, { method: "PUT", headers: request.headers, body }));
@@ -269,9 +269,9 @@ test("rejects noncanonical integers in the completion envelope and in structured
     assert.equal((await routes.handle(structuredCompletionRequest(`{"count":${token}}`)))?.status, 400, token);
   }
   assert.equal(calls, 0);
-  assert.equal((await routes.handle(structuredCompletionRequest('{"count":125,"zero":0,"maximum":9007199254740991}')))?.status, 404);
+  assert.equal((await routes.handle(structuredCompletionRequest('{"count":125,"zero":0,"maximum":9007199254740991,"debt":-3}')))?.status, 404);
   assert.equal(calls, 1);
-  assert.deepEqual((submitted as { fields: Record<string, unknown> }).fields, { count: 125, zero: 0, maximum: 9007199254740991 });
+  assert.deepEqual((submitted as { fields: Record<string, unknown> }).fields, { count: 125, zero: 0, maximum: 9007199254740991, debt: -3 });
 });
 
 test("raw Work integer admission preserves canonical controls and strict encoding refusal", async () => {

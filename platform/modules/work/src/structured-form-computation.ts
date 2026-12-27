@@ -184,11 +184,16 @@ export function readStructuredCurrentFieldValues(
   });
 }
 
+/**
+ * Whether the form can show `value` in `field`. An Integer outside the field's range is compatible: unless the request
+ * replaces it, the completion refuses that field with `valueOutOfRange`.
+ */
 export function isCurrentValueCompatible(
   field: StructuredFieldV1,
   value: PublicFormValue,
 ): boolean {
   if (value.kind === "absent" || value.kind === "null") return true;
+  if (field.kind === "integer") return value.kind === "integer";
   const raw = untagValue(value);
   const parsed = schemaFor(field).safeParse(raw);
   if (!parsed.success) return false;

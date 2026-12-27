@@ -63,6 +63,11 @@ const boundedNonnegativeInteger = z.number().refine(
   "must be a nonnegative safe integer other than negative zero",
 );
 
+const formInteger = z.number().refine(
+  (value) => Number.isSafeInteger(value) && !Object.is(value, -0),
+  "must be a safe integer other than negative zero",
+);
+
 const calendarDateString = processString.refine(
   isCalendarDate,
   "must be an exact YYYY-MM-DD calendar date",
@@ -105,9 +110,9 @@ const booleanFieldSchema = z.object({
 const integerFieldSchema = z.object({
   ...fieldBase,
   kind: z.literal("integer"),
-  defaultValue: boundedNonnegativeInteger.nullable(),
-  minimum: boundedNonnegativeInteger,
-  maximum: boundedNonnegativeInteger,
+  defaultValue: formInteger.nullable(),
+  minimum: formInteger,
+  maximum: formInteger,
 }).strict();
 
 const dateFieldSchema = z.object({

@@ -148,6 +148,33 @@ test("answers an integer below the field's minimum as out of range, as the serve
   }
 });
 
+test("a field whose minimum lies below zero shows, takes and submits a negative Integer", () => {
+  const signed = withAmount({ minimum: -10 }, -3);
+  const draft = { ...module.initialStructuredFormDraft(signed), requestReference: "EXP-17", expenseDate: "2026-08-16", costCenter: "engineering" };
+  for (const [approvedAmount, value] of [[-3, -3], ["-10", -10]] as const) {
+    const result = module.prepareStructuredFormSubmission(signed, "approve", { ...draft, approvedAmount });
+    assert.equal(result.kind === "accepted" ? result.submission.fields.approvedAmount : result, value);
+  }
+  const input = (of: PublicStructuredTaskFormV1) => renderToStaticMarkup(createElement(module.StructuredWorkForm, {
+    form: of, issues: [], onSubmit: () => undefined,
+  })).match(/<input[^>]*name="approvedAmount"[^>]*>/u)?.[0] ?? "";
+  assert.match(input(signed), /value="-3"/u);
+  assert.match(input(signed), /min="-10"/u);
+  assert.doesNotMatch(input(signed), /inputMode="numeric"/iu, "the numeric keypad of a telephone may have no minus sign");
+  assert.match(input(form), /inputMode="numeric"/iu);
+});
+
+test("a current Integer below the field's minimum leaves the form open and the field says its range", () => {
+  const outside = withAmount({}, -3);
+  const issue = { code: "valueOutOfRange", target: { kind: "field", key: "approvedAmount" } } as const;
+  assert.deepEqual(module.prepareStructuredFormSubmission(outside, "approve", {
+    ...module.initialStructuredFormDraft(outside), requestReference: "EXP-17", expenseDate: "2026-08-16", costCenter: "engineering",
+  }), { kind: "rejected", issues: [issue] });
+  const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, { form: outside, issues: [issue], onSubmit: () => undefined }));
+  assert.match(html, /Enter a whole number from 0 to 1000000\./u);
+  assert.doesNotMatch(html, /unavailable/u);
+});
+
 test("renders every field kind and ordered action without leaking server details", () => {
   const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, {
     form,
@@ -219,6 +246,22 @@ test("changes the state key when exact task or catalog identity changes", () => 
     catalogIdentity: { ...form.catalogIdentity, sourceSha256: "b".repeat(64) },
   }));
 });
+
+/** The form with `bounds` on its *Approved amount* field and `value` as the field's current value. */
+function withAmount(bounds: Readonly<{ minimum?: number }>, value: number): PublicStructuredTaskFormV1 {
+  const { taskDefinition } = form;
+  return {
+    ...form,
+    taskDefinition: {
+      ...taskDefinition,
+      form: {
+        ...taskDefinition.form,
+        fields: taskDefinition.form.fields.map((field) => field.kind === "integer" ? { ...field, ...bounds } : field),
+      },
+    },
+    fields: form.fields.map((field) => field.key === "approvedAmount" ? current("approvedAmount", { kind: "integer", value }) : field),
+  };
+}
 
 function structuredForm(): PublicStructuredTaskFormV1 {
   return {

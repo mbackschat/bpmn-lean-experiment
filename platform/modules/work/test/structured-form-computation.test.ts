@@ -9,6 +9,7 @@ import type {
 
 import {
   computeStructuredFormCompletion,
+  projectStructuredCurrentFieldValues,
 } from "@bpmn-lean/platform-work";
 
 const taskId = {
@@ -200,10 +201,9 @@ test("validates every selected kind and canonicalizes multiple-choice permutatio
 
 test("incompatible current values reject even when the request supplies a replacement", () => {
   const task = definition([integerField("amount", null)]);
-  // A form field's declared minimum is 0 or more, so an engine Integer below zero is one its field does not take.
-  for (const value of [101, -1]) assert.deepEqual(computeStructuredFormCompletion(
+  assert.deepEqual(computeStructuredFormCompletion(
     task,
-    [{ key: "amount", currentValue: { kind: "integer", value }, compatibility: "incompatible" }],
+    [{ key: "amount", currentValue: { kind: "string", value: "5" }, compatibility: "incompatible" }],
     request("approve", { amount: 5 }),
   ), {
     kind: "formValidationFailed",
@@ -212,6 +212,33 @@ test("incompatible current values reject even when the request supplies a replac
       target: { kind: "field", key: "amount" },
     }],
   });
+});
+
+test("a current Integer outside its field's range fails that field until the request supplies one inside it", () => {
+  const task = definition([integerField("amount", null)]);
+  for (const value of [101, -3]) {
+    const current = projectStructuredCurrentFieldValues(task, [{ name: "amount", value: { kind: "integer", value } }])!;
+    assert.deepEqual(current, [{ key: "amount", currentValue: { kind: "integer", value }, compatibility: "compatible" }]);
+    for (const fields of [{}, { amount: value }]) {
+      assert.deepEqual(computeStructuredFormCompletion(task, current, request("approve", fields)), {
+        kind: "formValidationFailed",
+        issues: [{ code: "valueOutOfRange", target: { kind: "field", key: "amount" } }],
+      });
+    }
+    assert.equal(computeStructuredFormCompletion(task, current, request("approve", { amount: 5 })).kind, "accepted");
+  }
+});
+
+test("a field whose minimum lies below zero takes a negative Integer, kept, submitted or by default", () => {
+  const amount = { ...integerField("amount", -7), minimum: -10 };
+  const task = definition([amount]);
+  const held = projectStructuredCurrentFieldValues(task, [{ name: "amount", value: { kind: "integer", value: -3 } }])!;
+  for (const [current, fields, value] of [[held, {}, -3], [held, { amount: -10 }, -10], [currentFields(task, {}), {}, -7]] as const) {
+    const result = computeStructuredFormCompletion(task, current, request("approve", fields));
+    assert.deepEqual(result.kind === "accepted" ? result.submittedValues.find(({ key }) => key === "amount") : result,
+      { key: "amount", value: { kind: "integer", value } });
+  }
+  assert.equal(computeStructuredFormCompletion(task, held, request("approve", { amount: -11 })).kind, "formValidationFailed");
 });
 
 test("reports every canonical value, binding, patch, and request overflow as a whole-form issue", () => {
