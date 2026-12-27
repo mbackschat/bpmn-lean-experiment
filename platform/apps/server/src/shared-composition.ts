@@ -95,6 +95,7 @@ import type {
 import {
   createPlatformHttpServerFromValidatedOrigin,
 } from "./http-adapter.js";
+import { PlatformConfigurationError } from "./configuration-error.js";
 import {
   createStderrInternalFailureReporter,
 } from "./internal-failure-stderr-reporter.js";
@@ -145,7 +146,7 @@ export async function createSharedPlatformServer(
   overrides: SharedPlatformServerCompositionOverrides = {},
 ): Promise<PlatformServerRuntime> {
   if (config.postgresqlRuntimeUrl === null || config.projectionMaxAgeMs === null) {
-    throw new TypeError("shared platform server requires PostgreSQL and freshness configuration");
+    throw new PlatformConfigurationError("shared platform server requires PostgreSQL and freshness configuration");
   }
   const createDatabase = overrides.createPostgresqlRuntime ?? createDatabaseRuntime;
   const database = createDatabase(config);

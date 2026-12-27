@@ -3,6 +3,8 @@ import { pathToFileURL } from "node:url";
 
 import { createPlatformServer } from "./composition.js";
 import { readPlatformServerConfig } from "./config.js";
+import { PlatformConfigurationError } from "./configuration-error.js";
+import { writeFailureLine, writeToStderr } from "./internal-failure-stderr-reporter.js";
 import type { PlatformServerRuntime } from "./runtime.js";
 
 export type PlatformServerLifecycle = Readonly<{
@@ -15,6 +17,14 @@ export type PlatformServerMainOverrides = Readonly<{
   lifecycle?: PlatformServerLifecycle;
   writeOrigin?: (origin: string) => void;
 }>;
+
+/** The server was asked to stop and could not close; `cause` says why. */
+class PlatformServerCloseError extends Error {
+  constructor(cause: unknown) {
+    super("The platform server could not close", { cause });
+    this.name = "PlatformServerCloseError";
+  }
+}
 
 /** Runs one server until a termination signal or fatal lifecycle failure. */
 export async function runPlatformServer(
@@ -49,7 +59,7 @@ export async function runPlatformServer(
       (overrides.writeOrigin ?? writeOrigin)(origin);
       await stopped;
     } catch (error: unknown) {
-      if (shutdown !== null) throw error;
+      if (shutdown !== null) throw new PlatformServerCloseError(error);
       return await closeAfterFailure(runtime, error);
     }
   } finally {
@@ -73,6 +83,25 @@ async function closeAfterFailure(
   throw error;
 }
 
+/** Tells the operator once why the server ended: a wrong setting in its own words, anything else as the HTTP log does. */
+export function reportPlatformServerFailure(
+  error: unknown,
+  writeLine: (line: string) => void = writeToStderr,
+): void {
+  if (error instanceof PlatformConfigurationError) {
+    try {
+      writeLine(`${error.message}\n`);
+    } catch {
+      // Nothing left to tell: the process ends with this line.
+    }
+    return;
+  }
+  const [message, cause] = error instanceof PlatformServerCloseError
+    ? [error.message, error.cause]
+    : ["The platform server could not start", error];
+  writeFailureLine({ event: "serverFailure", message }, cause, writeLine);
+}
+
 function writeOrigin(origin: string): void {
   process.stdout.write(`${origin}\n`);
 }
@@ -84,8 +113,7 @@ function isEntryPoint(moduleUrl: string, argvEntry: string | undefined): boolean
 
 if (isEntryPoint(import.meta.url, process.argv[1])) {
   void runPlatformServer().catch((error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`${message}\n`);
     process.exitCode = 1;
+    reportPlatformServerFailure(error);
   });
 }

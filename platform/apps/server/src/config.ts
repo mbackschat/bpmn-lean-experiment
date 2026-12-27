@@ -4,6 +4,7 @@ import {
   type EngineDeployment,
 } from "@bpmn-lean/platform-engine-gateway";
 
+import { PlatformConfigurationError } from "./configuration-error.js";
 import {
   validatePublicOrigin,
 } from "./public-origin.js";
@@ -150,7 +151,7 @@ export function readPlatformServerConfig(
       defaultMaxWorkTasks,
     ),
     // Read last, so a malformed ordinary setting is reported before a missing deployment.
-    engineDeployment: readEngineDeploymentEnvironment(environment),
+    engineDeployment: readDeployment(() => readEngineDeploymentEnvironment(environment)),
   };
 }
 
@@ -181,13 +182,23 @@ export function snapshotPlatformServerConfig(
     config.temporalConnectTimeoutMs,
     "temporalConnectTimeoutMs",
   );
-  const engineDeployment = decodeEngineDeployment(structuredClone(config.engineDeployment));
+  const engineDeployment = readDeployment(() => decodeEngineDeployment(structuredClone(config.engineDeployment)));
   requireNonempty(config.fakeActorId, "fakeActorId");
   const fakeActorGroups = snapshotFakeActorGroups(config.fakeActorGroups);
   requireIdentifier(config.operationsGroupId, "operationsGroupId");
   requirePositiveSafeInteger(config.maxWorkProcesses, "maxWorkProcesses");
   requirePositiveSafeInteger(config.maxWorkTasks, "maxWorkTasks");
   return { ...normalized, publicOrigin, engineDeployment, fakeActorGroups };
+}
+
+/** The gateway refuses a deployment with a `TypeError` that names the member at fault or its profile, never the member's value. */
+function readDeployment(read: () => EngineDeployment): EngineDeployment {
+  try {
+    return read();
+  } catch (error: unknown) {
+    if (!(error instanceof TypeError)) throw error;
+    throw new PlatformConfigurationError(error.message, { cause: error });
+  }
 }
 
 function readStorageConfig(environment: NodeJS.ProcessEnv): Pick<
@@ -213,7 +224,7 @@ function readStorageConfig(environment: NodeJS.ProcessEnv): Pick<
         ),
       };
     default:
-      throw new TypeError("PLATFORM_STORAGE_MODE must be local or shared");
+      throw new PlatformConfigurationError("PLATFORM_STORAGE_MODE must be local or shared");
   }
 }
 
@@ -225,12 +236,12 @@ function validateStorageConfig(config: Readonly<{
   switch (config.storageMode) {
     case PlatformStorageMode.Local:
       if (config.postgresqlRuntimeUrl !== null || config.projectionMaxAgeMs !== null) {
-        throw new TypeError("local storage mode cannot carry shared storage configuration");
+        throw new PlatformConfigurationError("local storage mode cannot carry shared storage configuration");
       }
       return;
     case PlatformStorageMode.Shared:
       if (config.postgresqlRuntimeUrl === null || config.projectionMaxAgeMs === null) {
-        throw new TypeError("shared storage mode requires PostgreSQL and freshness configuration");
+        throw new PlatformConfigurationError("shared storage mode requires PostgreSQL and freshness configuration");
       }
       requireNonempty(config.postgresqlRuntimeUrl, "postgresqlRuntimeUrl");
       requirePositiveSafeInteger(config.projectionMaxAgeMs, "projectionMaxAgeMs");
@@ -245,27 +256,27 @@ function readFakeActorGroups(environment: NodeJS.ProcessEnv): readonly string[] 
   try {
     parsed = JSON.parse(encoded);
   } catch {
-    throw new TypeError("PLATFORM_FAKE_ACTOR_GROUPS_JSON must be a strict JSON array");
+    throw new PlatformConfigurationError("PLATFORM_FAKE_ACTOR_GROUPS_JSON must be a strict JSON array");
   }
   try {
     return snapshotFakeActorGroups(parsed);
   } catch (error: unknown) {
-    throw new TypeError("PLATFORM_FAKE_ACTOR_GROUPS_JSON is invalid", { cause: error });
+    throw new PlatformConfigurationError("PLATFORM_FAKE_ACTOR_GROUPS_JSON is invalid", { cause: error });
   }
 }
 
 function snapshotFakeActorGroups(value: unknown): readonly string[] {
   if (!Array.isArray(value) || value.length === 0) {
-    throw new TypeError("fake actor groups must be a nonempty array");
+    throw new PlatformConfigurationError("fake actor groups must be a nonempty array");
   }
   const groups = value.map((group) => {
     if (typeof group !== "string" || group.length === 0 || !group.isWellFormed()) {
-      throw new TypeError("fake actor group must be nonempty well-formed Unicode");
+      throw new PlatformConfigurationError("fake actor group must be nonempty well-formed Unicode");
     }
     return group;
   });
   if (new Set(groups).size !== groups.length) {
-    throw new TypeError("fake actor groups must be unique");
+    throw new PlatformConfigurationError("fake actor groups must be unique");
   }
   return Object.freeze(groups);
 }
@@ -288,7 +299,7 @@ function readRequiredNonemptyString(
   name: string,
 ): string {
   const value = environment[name];
-  if (value === undefined) throw new TypeError(`${name} is required`);
+  if (value === undefined) throw new PlatformConfigurationError(`${name} is required`);
   requireNonempty(value, name);
   return value;
 }
@@ -323,7 +334,7 @@ function readPort(
     return defaultValue;
   }
   if (!/^(?:0*[1-9][0-9]*)$/u.test(value)) {
-    throw new RangeError(`${name} must be a positive safe integer`);
+    throw new PlatformConfigurationError(`${name} must be a positive safe integer`);
   }
   const decoded = Number(value);
   requirePort(decoded, name);
@@ -340,7 +351,7 @@ function readPositiveSafeInteger(
     return defaultValue;
   }
   if (!/^(?:0*[1-9][0-9]*)$/u.test(value)) {
-    throw new RangeError(`${name} must be a positive safe integer`);
+    throw new PlatformConfigurationError(`${name} must be a positive safe integer`);
   }
   const decoded = Number(value);
   requirePositiveSafeInteger(decoded, name);
@@ -352,9 +363,9 @@ function readRequiredPositiveSafeInteger(
   name: string,
 ): number {
   const value = environment[name];
-  if (value === undefined) throw new TypeError(`${name} is required`);
+  if (value === undefined) throw new PlatformConfigurationError(`${name} is required`);
   if (!/^(?:0*[1-9][0-9]*)$/u.test(value)) {
-    throw new RangeError(`${name} must be a positive safe integer`);
+    throw new PlatformConfigurationError(`${name} must be a positive safe integer`);
   }
   const decoded = Number(value);
   requirePositiveSafeInteger(decoded, name);
@@ -363,13 +374,13 @@ function readRequiredPositiveSafeInteger(
 
 function requireAbsent(environment: NodeJS.ProcessEnv, name: string): void {
   if (environment[name] !== undefined) {
-    throw new TypeError(`${name} is available only in shared storage mode`);
+    throw new PlatformConfigurationError(`${name} is available only in shared storage mode`);
   }
 }
 
 function requireNonempty(value: string, name: string): void {
   if (typeof value !== "string" || value.length === 0) {
-    throw new TypeError(`${name} must be a nonempty string`);
+    throw new PlatformConfigurationError(`${name} must be a nonempty string`);
   }
 }
 
@@ -379,19 +390,19 @@ function requireIdentifier(value: string, name: string): void {
     value.length === 0 ||
     !value.isWellFormed()
   ) {
-    throw new TypeError(`${name} must be nonempty well-formed Unicode`);
+    throw new PlatformConfigurationError(`${name} must be nonempty well-formed Unicode`);
   }
 }
 
 function requirePort(value: number, name: string): void {
   requirePositiveSafeInteger(value, name);
   if (value > 65_535) {
-    throw new RangeError(`${name} must not exceed 65535`);
+    throw new PlatformConfigurationError(`${name} must not exceed 65535`);
   }
 }
 
 function requirePositiveSafeInteger(value: number, name: string): void {
   if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new RangeError(`${name} must be a positive safe integer`);
+    throw new PlatformConfigurationError(`${name} must be a positive safe integer`);
   }
 }

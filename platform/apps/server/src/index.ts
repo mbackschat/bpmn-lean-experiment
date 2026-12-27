@@ -39,6 +39,7 @@ export {
   createStaticAssetsRoute,
 } from "./static-assets.js";
 export {
+  reportPlatformServerFailure,
   runPlatformServer,
 } from "./main.js";
 export type {
