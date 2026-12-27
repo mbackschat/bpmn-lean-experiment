@@ -70,15 +70,18 @@ const startsOf = (count: number) => Array.from({ length: count }, (_, index) => 
   return { deploymentId: index + 1, refusesVariables: false, summary: registered.summary, receivers: [port.startReceiver(index + 1, "Start")] };
 });
 
-/** The ingress once the broadcast's first receiver, of `identityLength` bytes, threw a Signal that starts an instance of each of `deployments`, before `behind`. */
-function cascading(identityLength: number, deployments: number, behind: readonly ReturnType<typeof waiting>[] = []): State {
+const snapshotOf = (deployments: number) => ({ kind: "signalScan", chains: [], starts: startsOf(deployments) }) as const;
+
+/** The ingress once the broadcast's first receiver, of `identityLength` bytes, threw a Signal, before `behind`, and `snapshot` answered it. */
+function cascading(identityLength: number, snapshot: ReturnType<typeof snapshotOf> | { readonly kind: "historyBudget"; readonly least: ReturnType<typeof snapshotOf> },
+  behind: readonly ReturnType<typeof waiting>[] = []): State {
   const thrower = "A".repeat(identityLength);
   const thrown = { address: { tag: SignalAddressTag.Named, name: "orders-recalled" }, variables: [], businessKey: null,
     origin: { processInstanceId: thrower, element: "Throw", activation: 1 }, issuer: null } as unknown as Wire;
   return [
     { kind: "signalScan", chains: [waiting(thrower, "w"), ...behind], starts: [] } as const,
     { kind: "reached", outcome: { kind: "committed", instanceId: thrower, intents: [thrown] } } as const,
-    { kind: "signalScan", chains: [], starts: startsOf(deployments) } as const,
+    snapshot,
   ].reduce<State>((state, given) => {
     const [next, action] = population.advance(port, frame, state, 1);
     assert.ok(action !== null);
@@ -121,13 +124,13 @@ const heldBytes = (state: State) => canonicalBytes(carry.carriedState(port, stat
 
 for (const [name, begin] of [
   ["instances that wait", () => scanned(36, 85)],
-  ["starts a thrower of 36 bytes cascades to", () => cascading(36, 900)],
-  ["starts a thrower of 700 bytes cascades to", () => cascading(700, 900)],
+  ["starts a thrower of 36 bytes cascades to", () => cascading(36, snapshotOf(900))],
+  ["starts a thrower of 700 bytes cascades to", () => cascading(700, snapshotOf(900))],
 ] as const) {
   test(`${name}: the walk tells what the fan-out weighs once each receiver was reached, and at no need the ingress can carry it`, () => {
     let state = begin();
     const fence = fenceOf(state);
-    const walk = carry.fanOutWalk(port, frame, state, state.current!);
+    const walk = carry.fanOutWalk(port, frame, state.current!);
     const needed = fence.needed(state);
     assert.ok(needed > 100 && walk.freed.length >= needed, String([needed, walk.freed.length]));
     let carried = 0;
@@ -146,7 +149,7 @@ for (const [name, begin] of [
 }
 
 test("a cascade that outgrows what the ingress can carry needs the receivers until it shrank again, those behind it included", () => {
-  let state = cascading(700, 100, Array.from({ length: 100 }, (_, index) => waiting(String(index).padStart(36, "I"), String(index).padEnd(1_200, "w"))));
+  let state = cascading(700, snapshotOf(100), Array.from({ length: 100 }, (_, index) => waiting(String(index).padStart(36, "I"), String(index).padEnd(1_200, "w"))));
   const fence = fenceOf(state);
   const needs = [fence.needed(state)];
   while (needs.length <= 200) {
@@ -158,6 +161,16 @@ test("a cascade that outgrows what the ingress can carry needs the receivers unt
   const most = needs[outgrown]!;
   assert.ok(outgrown + most > 100, "it shrinks only behind the starts");
   assert.deepEqual(needs.slice(outgrown), Array.from({ length: needs.length - outgrown }, (_, index) => Math.max(0, most - index)));
+});
+
+test("a cascade stopped for its Run's history at a start needs no receiver more", () => {
+  const state = cascading(36, { kind: "historyBudget", least: snapshotOf(1) });
+  assert.ok(fenceOf(state).needed(state) <= 1);
+  assert.notEqual(carry.carriedState(port, state).current, null);
+  const [, action] = population.advance(port, frame, state, 1);
+  assert.ok(action?.kind === "writeRecord");
+  const { entries } = action.record.answer.resolution as unknown as { readonly entries: readonly { readonly code?: string }[] };
+  assert.deepEqual(entries.map((entry) => entry.code), [undefined, historyBudgetCode]);
 });
 
 test("the Run holds a fan-out exactly while its Updates last for the receivers still needed, and others leave one more for each", async () => {

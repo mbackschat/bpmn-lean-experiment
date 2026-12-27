@@ -134,7 +134,7 @@ export class RunFence<P, S, M> {
   needed(state: IngressState<M>, frame = this.frame): number {
     const { current } = state;
     if (current === null) return 0;
-    if (this.walked?.current !== current) this.walked = { current, walk: fanOutWalk(this.port, this.frame, state, current), reached: 0 };
+    if (this.walked?.current !== current) this.walked = { current, walk: fanOutWalk(this.port, this.frame, current), reached: 0 };
     const { walk: { bytes, freed }, reached } = this.walked;
     const excess = besideFanOutBytes(frame, state, this.registered) + bytes + countedDigits - frame.continuationBytes;
     if (excess <= (freed[reached - 1] ?? 0)) return 0;

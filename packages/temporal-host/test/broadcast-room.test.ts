@@ -118,6 +118,13 @@ test("starts whose identities pass the bound take the room of the failure each r
   assert.deepEqual(resolution.entries?.map((entry) => entry.code), Array.from({ length: 300 }, () => population.instanceIdentityBoundCode));
 });
 
+test("a start is judged by the identity bound of its scan, though a deployment of a wider one registers meanwhile", () => {
+  const scan: Scan = { ...starts(300), chains: waiting(["A"]).chains };
+  const { resolution, reached } = broadcast(scan, "c".repeat(1_015), (state) => ({ ...state, identityBytes: 4_096 }));
+  assert.equal(reached, 1);
+  assert.deepEqual(resolution.entries?.map((entry) => entry.code), [undefined, ...Array.from({ length: 300 }, () => population.instanceIdentityBoundCode)]);
+});
+
 test("the widest broadcast taken reaches all of its receivers though a deployment of longer identifiers registers meanwhile", () => {
   /** 160 receivers whose identities take 160,000 bytes and `bytes` more, spread evenly. */
   const padded = (bytes: number) =>
