@@ -620,6 +620,7 @@ async function createHarness(options: HarnessOptions = {}) {
       operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
       catalogs: { readHumanTaskCatalog: async () => null },
       limits: { maxProcesses: 10, maxTasks: 10 },
+      reportUnread: (failure) => assert.fail(failure),
     });
     const details = new WorkTaskDetailService({ work, gateway });
     return new WorkMutationService({

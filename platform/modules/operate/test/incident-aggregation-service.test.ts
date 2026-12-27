@@ -9,10 +9,15 @@ import {
   IncidentSnapshotUnavailableError,
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
+import type { IncidentAggregationServiceOptions } from "@bpmn-lean/platform-operate";
 import { decodePublicIncidentSnapshot, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
-test("fails the complete aggregate, retains indeterminate classification, and later recovers", async () => {
+function aggregation(options: Omit<IncidentAggregationServiceOptions, "reportUnread">, reported: DiagnosedFailure[] = []) {
+  return new IncidentAggregationService({ ...options, reportUnread: (failure) => { reported.push(failure); } });
+}
+
+test("tells an instance that does not answer beside the incidents of the others until it answers", async () => {
   await withRepository(async (repository) => {
     await repository.recordConfirmed(publication("first"));
     await repository.recordConfirmed(publication("second"));
@@ -20,7 +25,7 @@ test("fails the complete aggregate, retains indeterminate classification, and la
       ["first", { status: "observed", incidents: [operationsIncident("first", "Task_A")], unsupportedIncidents: [] }],
       ["second", { status: "unavailable" }],
     ]);
-    const service = new IncidentAggregationService({
+    const service = aggregation({
       repository,
       gateway: {
         observeIncidents: async ({ hostingProcessInstanceId }) =>
@@ -30,15 +35,15 @@ test("fails the complete aggregate, retains indeterminate classification, and la
       maxIncidents: 10,
     });
 
-    await assert.rejects(
-      service.currentSnapshot(),
-      (error: unknown) => error instanceof IncidentSnapshotUnavailableError,
-    );
+    const { incidents, unread } = await service.currentSnapshot();
+    assert.deepEqual(incidents.map(({ incident }) => incident.id.effectId.elementId), ["Task_A"]);
+    assert.deepEqual(unread?.instances?.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]), [["second", "unanswered"]]);
     assert.equal((await repository.getRegistration("first"))?.observation, "active");
     assert.equal((await repository.getRegistration("second"))?.observation, "indeterminate");
 
     outcomes.set("second", { status: "observed", incidents: [], unsupportedIncidents: [] });
     const recovered = await service.currentSnapshot();
+    assert.equal(recovered.unread, undefined);
     assert.deepEqual(
       recovered.incidents.map(({ incident }) => incident.id.effectId.elementId),
       ["Task_A"],
@@ -47,11 +52,12 @@ test("fails the complete aggregate, retains indeterminate classification, and la
   });
 });
 
-test("names the first instance that failed to be read and keeps its cause", async () => {
+test("reports each instance that failed to be read once, by its name and with its cause", async () => {
   await withRepository(async (repository) => {
     for (const id of ["first", "second", "third"]) await repository.recordConfirmed(publication(id));
     const failures = new Map([["second", new TypeError("no effect")], ["third", new TypeError("later")]]);
-    const service = new IncidentAggregationService({
+    const reported: DiagnosedFailure[] = [];
+    const service = aggregation({
       repository,
       gateway: {
         observeIncidents: async ({ hostingProcessInstanceId }) => {
@@ -60,17 +66,13 @@ test("names the first instance that failed to be read and keeps its cause", asyn
           return { status: "observed", incidents: [], unsupportedIncidents: [] };
         },
       },
-    });
+    }, reported);
 
-    await assert.rejects(service.currentSnapshot(), (error: unknown) => {
-      assert.ok(error instanceof IncidentSnapshotUnavailableError);
-      assert.ok(error.cause instanceof DiagnosedFailure);
-      assert.equal(error.cause.diagnosis, FailureDiagnosis.IncidentsUnreadable);
-      const { processInstanceId } = error.cause;
-      assert.ok(processInstanceId !== undefined && failures.has(processInstanceId));
-      assert.equal(error.cause.cause, failures.get(processInstanceId));
-      return true;
-    });
+    for (let read = 0; read < 2; read += 1) {
+      assert.deepEqual((await service.currentSnapshot()).unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), [["unanswered", 2]]);
+    }
+    assert.deepEqual(new Map(reported.map(({ processInstanceId, cause }) => [processInstanceId, cause])), failures);
+    assert.deepEqual(reported.map(({ diagnosis }) => diagnosis), [FailureDiagnosis.IncidentsUnreadable, FailureDiagnosis.IncidentsUnreadable]);
   });
 });
 
@@ -79,10 +81,12 @@ test("tells damage in what the engine published apart from an engine that does n
     await repository.recordConfirmed(publication("only"));
     const cause = new TypeError("damaged");
     let answer: object = { status: "unreadable", cause };
-    const service = new IncidentAggregationService({ repository, gateway: { observeIncidents: async () => answer } });
-    await assert.rejects(service.currentSnapshot(), (error: unknown) =>
-      error instanceof IncidentSnapshotUnavailableError && error.cause instanceof DiagnosedFailure &&
-        error.cause.diagnosis === FailureDiagnosis.IncidentsUnreadable && error.cause.cause === cause);
+    const reported: DiagnosedFailure[] = [];
+    const service = aggregation({ repository, gateway: { observeIncidents: async () => answer } }, reported);
+    const snapshot = await service.currentSnapshot();
+    assert.deepEqual([snapshot.incidents, snapshot.unread?.causes.map(({ cause: told }) => told)], [[], ["unreadable"]]);
+    assert.deepEqual(reported.map((failure) => [failure.diagnosis, failure.cause]), [[FailureDiagnosis.IncidentsUnreadable, cause]]);
+    assert.ok(!JSON.stringify(snapshot).includes("damaged"));
     assert.equal((await repository.getRegistration("only"))?.observation, "indeterminate");
     answer = { status: "unavailable" };
     await assert.rejects(service.currentSnapshot(), (error: unknown) =>
@@ -94,7 +98,7 @@ test("sorts by exact scalar identity and enforces both positive ceilings", async
   await withRepository(async (repository) => {
     await repository.recordConfirmed(publication("\u{1f300}"));
     await repository.recordConfirmed(publication("\ue000"));
-    const service = new IncidentAggregationService({
+    const service = aggregation({
       repository,
       gateway: {
         observeIncidents: async ({ hostingProcessInstanceId }) => ({
@@ -113,7 +117,7 @@ test("sorts by exact scalar identity and enforces both positive ceilings", async
       ["\ue000", "\u{1f300}"],
     );
     await assert.rejects(
-      new IncidentAggregationService({
+      aggregation({
         repository,
         gateway: { observeIncidents: async () => ({ status: "observed", incidents: [], unsupportedIncidents: [] }) },
         maxRegistrations: 1,
@@ -122,7 +126,7 @@ test("sorts by exact scalar identity and enforces both positive ceilings", async
       IncidentSnapshotUnavailableError,
     );
     await assert.rejects(
-      new IncidentAggregationService({
+      aggregation({
         repository,
         gateway: {
           observeIncidents: async ({ hostingProcessInstanceId }) => ({
@@ -138,7 +142,7 @@ test("sorts by exact scalar identity and enforces both positive ceilings", async
     );
   });
   assert.throws(
-    () => new IncidentAggregationService({
+    () => aggregation({
       repository: {} as never,
       gateway: {} as never,
       maxRegistrations: 0,
@@ -153,7 +157,7 @@ test("registrations over the ceiling recover by themselves once enough instances
     for (const id of ["a", "b", "c"]) await repository.recordConfirmed(publication(id));
     const ended = new Set<string>();
     let asked: string[] = [];
-    const service = new IncidentAggregationService({
+    const service = aggregation({
       repository,
       gateway: {
         observeIncidents: async ({ hostingProcessInstanceId }) => {
@@ -180,7 +184,7 @@ test("an incident list above its ceiling keeps the cause of a state nobody can r
   await withRepository(async (repository) => {
     for (const id of ["a", "b"]) await repository.recordConfirmed(publication(id));
     const cause = new TypeError("damaged state");
-    const service = new IncidentAggregationService({
+    const service = aggregation({
       repository, gateway: { observeIncidents: async () => ({ status: "unreadable", cause }) }, maxRegistrations: 1,
     });
     await assert.rejects(service.currentSnapshot(), (error: unknown) => error instanceof IncidentSnapshotUnavailableError &&
@@ -191,7 +195,7 @@ test("an incident list above its ceiling keeps the cause of a state nobody can r
 test("accepts any positive engine generation and orders by it after the effect occurrence", async () => {
   await withRepository(async (repository) => {
     await repository.recordConfirmed(publication("instance"));
-    const service = new IncidentAggregationService({
+    const service = aggregation({
       repository,
       gateway: {
         observeIncidents: async () => ({
@@ -205,7 +209,7 @@ test("accepts any positive engine generation and orders by it after the effect o
       (await service.currentSnapshot()).incidents.map(({ incident }) => incident.id.generation),
       [2, 3],
     );
-    const unordered = new IncidentAggregationService({
+    const unordered = aggregation({
       repository,
       gateway: {
         observeIncidents: async () => ({
@@ -215,9 +219,9 @@ test("accepts any positive engine generation and orders by it after the effect o
         }),
       },
     });
-    await assert.rejects(unordered.currentSnapshot(), IncidentSnapshotUnavailableError);
+    assert.equal((await unordered.currentSnapshot()).unread?.causes[0].cause, "unreadable");
     for (const generation of [0, 1.5]) {
-      const malformed = new IncidentAggregationService({
+      const malformed = aggregation({
         repository,
         gateway: {
           observeIncidents: async () => ({
@@ -227,7 +231,7 @@ test("accepts any positive engine generation and orders by it after the effect o
           }),
         },
       });
-      await assert.rejects(malformed.currentSnapshot(), IncidentSnapshotUnavailableError);
+      assert.equal((await malformed.currentSnapshot()).unread?.causes[0].cause, "unreadable");
     }
   });
 });
@@ -244,13 +248,13 @@ test("keeps the readable incidents beside the ones it cannot present, under one 
         unsupportedIncidents: hostingProcessInstanceId === "second" ? [notice, { ...notice, elementId: "Job", reason: "job" }] : [notice],
       }),
     };
-    const snapshot = await new IncidentAggregationService({ repository, gateway }).currentSnapshot();
+    const snapshot = await aggregation({ repository, gateway }).currentSnapshot();
     assert.deepEqual(snapshot.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), ["first", "second"]);
     assert.deepEqual(snapshot.unsupportedIncidents?.map(({ hostingInstance, entry }) => [
       hostingInstance.processInstanceId, entry.elementId, entry.reason,
     ]), [["first", "Timer", "timer"], ["second", "Job", "job"], ["second", "Timer", "timer"]]);
     assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
-    const limited = new IncidentAggregationService({ repository, gateway, maxIncidents: 4 });
+    const limited = aggregation({ repository, gateway, maxIncidents: 4 });
     await assert.rejects(limited.currentSnapshot(), IncidentSnapshotUnavailableError);
   });
 });
@@ -258,7 +262,7 @@ test("keeps the readable incidents beside the ones it cannot present, under one 
 test("classifies exact closed results and rejects malformed Product 1 incident bytes", async () => {
   await withRepository(async (repository) => {
     await repository.recordConfirmed(publication("closed"));
-    const closed = new IncidentAggregationService({
+    const closed = aggregation({
       repository,
       gateway: { observeIncidents: async () => ({ status: "closed" }) },
     });
@@ -266,7 +270,7 @@ test("classifies exact closed results and rejects malformed Product 1 incident b
     assert.equal((await repository.getRegistration("closed"))?.observation, "closed");
 
     await repository.recordConfirmed(publication("malformed"));
-    const malformed = new IncidentAggregationService({
+    const malformed = aggregation({
       repository,
       gateway: {
         observeIncidents: async ({ hostingProcessInstanceId }) =>
@@ -282,7 +286,9 @@ test("classifies exact closed results and rejects malformed Product 1 incident b
             : { status: "closed" },
       },
     });
-    await assert.rejects(malformed.currentSnapshot(), IncidentSnapshotUnavailableError);
+    const snapshot = await malformed.currentSnapshot();
+    assert.equal(snapshot.unread?.causes[0].cause, "unreadable");
+    assert.ok(!JSON.stringify(snapshot).includes("must-not-cross"));
     assert.equal((await repository.getRegistration("malformed"))?.observation, "indeterminate");
   });
 });

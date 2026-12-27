@@ -205,6 +205,7 @@ test("projects exact catalog-ordered structured current values without applying 
     operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     catalogs: { readHumanTaskCatalog: async () => catalog },
     limits: { maxProcesses: 10, maxTasks: 10 },
+    reportUnread: (failure) => assert.fail(failure),
   });
   const service = new WorkTaskDetailService({
     work,
@@ -329,6 +330,7 @@ function createDetailService(
     operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     catalogs: { readHumanTaskCatalog: async () => null },
     limits: { maxProcesses: 10, maxTasks: 10 },
+    reportUnread: (failure) => assert.fail(failure),
   });
   return {
     service: new WorkTaskDetailService({
