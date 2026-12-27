@@ -183,6 +183,7 @@ export class ConfirmedProcessInstancePublicationService {
       let current: ConfirmedProcessInstanceRecord | null;
       try {
         current = await this.#repository.get(processInstanceId);
+        if (current === null) throw new ConfirmedProcessInstanceIntegrityError(processInstanceId, "the listed row is not stored under its identity");
       } catch (error: unknown) {
         if (!reported.has(processInstanceId)) options.reportFailure(error);
         continue;

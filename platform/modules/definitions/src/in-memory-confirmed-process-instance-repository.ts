@@ -75,7 +75,7 @@ export class InMemoryConfirmedProcessInstanceRepository
       .map(({ instance }) => instance.processInstanceId);
   }
 
-  async listConfirmed(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>> {
+  async listConfirmed(): Promise<ReadonlyArray<string>> {
     return [...this.#records.values()]
       .filter((record) => record.state === ConfirmedProcessInstanceState.Confirmed)
       .sort((left, right) => {
@@ -83,7 +83,7 @@ export class InMemoryConfirmedProcessInstanceRepository
         const rightId = right.instance.processInstanceId;
         return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
       })
-      .map(snapshotRecord);
+      .map(({ instance }) => instance.processInstanceId);
   }
 
   async compareAndSetState(

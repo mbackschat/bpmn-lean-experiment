@@ -283,7 +283,7 @@ export function registerDefinitionsRepositoryContract(
         ["A", "confirmed-instance", "\ue000", "😀"],
       );
       assert.deepEqual(
-        (await confirmed.listConfirmed()).map(({ instance }) => instance.processInstanceId),
+        await confirmed.listConfirmed((error) => { throw error; }),
         ["A", "confirmed-instance", "\ue000", "😀"],
       );
       const fullyAcknowledged = await confirmed.acknowledge(

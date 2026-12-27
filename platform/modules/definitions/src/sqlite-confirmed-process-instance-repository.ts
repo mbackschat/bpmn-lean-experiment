@@ -111,12 +111,12 @@ export class SqliteConfirmedProcessInstanceRepository
     `).all(), (row) => requireStringField(row, "process_instance_id"), reportUnreadable);
   }
 
-  async listConfirmed(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>> {
-    return this.#database.prepare(`
-      SELECT * FROM confirmed_process_instances
+  async listConfirmed(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>> {
+    return readableItems(this.#database.prepare(`
+      SELECT process_instance_id FROM confirmed_process_instances
       WHERE state = 'confirmed'
       ORDER BY process_instance_id COLLATE BINARY ASC
-    `).all().map(decodeRow);
+    `).all(), (row) => requireStringField(row, "process_instance_id"), reportUnreadable);
   }
 
   async compareAndSetState(

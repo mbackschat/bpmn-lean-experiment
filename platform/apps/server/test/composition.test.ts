@@ -579,7 +579,7 @@ test("a server starts after the engine compiles a scheduled version otherwise, a
   }
 });
 
-test("one stored direct start that cannot be read is reported once, and every other open row is recovered", async () => {
+test("stored starts that cannot be read, open or confirmed, are reported once each, and every other row is recovered", async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-unreadable-start-"));
   const port = await allocatePort();
   const origin = `http://127.0.0.1:${port}`;
@@ -614,10 +614,10 @@ test("one stored direct start that cannot be read is reported once, and every ot
     await runtime.listen();
     const { processId } = await deploy(metadataSourcePath);
     const started: string[] = [];
-    for (let start = 0; start < 3; start += 1) {
+    for (let start = 0; start < 5; start += 1) {
       started.push((await request("POST", definitionVersionStartPath(processId, 1), { initialVariables: [] })).instance.processInstanceId);
     }
-    const [unreadable = "", reserved = "", undelivered = ""] = started.toSorted();
+    const [unreadable = "", unreadableConfirmed = "", reserved = "", undelivered = "", unknownToOperate = ""] = started.toSorted();
     const timer = await deploy(timerStartSourcePath);
     const { occurrences } = await request("GET", definitionScheduleOccurrencesPath(timer.processId, 1));
     await request("PUT", definitionSchedulePath(timer.processId, 1, "one"), { dueAt: occurrences[0].dueAt });
@@ -628,21 +628,26 @@ test("one stored direct start that cannot be read is reported once, and every ot
     });
     await runtime.close();
 
+    const operate = new DatabaseSync(join(dataDirectory, "process-instances.sqlite"));
+    const inOperate = () => operate.prepare("SELECT process_instance_id FROM process_instances").all().map((row) => row.process_instance_id);
     const database = new DatabaseSync(join(dataDirectory, "definitions.sqlite"));
     const stored = (processInstanceId: string) =>
       ({ ...database.prepare("SELECT * FROM confirmed_process_instances WHERE process_instance_id = ?").get(processInstanceId) });
     try {
       database.prepare("UPDATE confirmed_process_instances SET state = 'reserved' WHERE process_instance_id IN (?, ?)").run(unreadable, reserved);
-      database.prepare("UPDATE confirmed_process_instances SET direct_intent_json = '{}' WHERE process_instance_id = ?").run(unreadable);
+      database.prepare("UPDATE confirmed_process_instances SET direct_intent_json = '{}' WHERE process_instance_id IN (?, ?)").run(unreadable, unreadableConfirmed);
       database.prepare("UPDATE confirmed_process_instances SET operate_pending = 1, work_pending = 1 WHERE process_instance_id = ?").run(undelivered);
       database.exec("UPDATE definition_schedules SET state = 'creatingHost'; UPDATE message_start_publications SET state = 'reserved'");
-      const damaged = stored(unreadable);
+      operate.prepare("DELETE FROM process_instances WHERE process_instance_id = ?").run(unknownToOperate);
+      assert.ok(!inOperate().includes(unknownToOperate));
+      const damaged = [unreadable, unreadableConfirmed].map(stored);
 
       runtime = await createPlatformServer(platformConfig(origin, port, dataDirectory), overrides);
       await runtime.listen();
       assert.deepEqual(reports.map(({ route, error }) => [route, (error as Error).name]),
-        [["directStartRecovery", "ConfirmedProcessInstanceStoredValueError"]]);
-      assert.deepEqual(stored(unreadable), damaged);
+        ["confirmedInstanceBootstrap", "directStartRecovery"].map((route) => [route, "ConfirmedProcessInstanceStoredValueError"]));
+      assert.deepEqual([unreadable, unreadableConfirmed].map(stored), damaged);
+      assert.ok(inOperate().includes(unknownToOperate));
       for (const recovered of [reserved, undelivered]) {
         const { state, operate_pending: operate, work_pending: work } = stored(recovered);
         assert.deepEqual([state, operate, work], ["confirmed", 0, 0]);
@@ -651,6 +656,7 @@ test("one stored direct start that cannot be read is reported once, and every ot
       assert.equal(database.prepare("SELECT state FROM message_start_publications").get()?.state, "accepted");
     } finally {
       database.close();
+      operate.close();
     }
   } finally {
     await runtime.close();

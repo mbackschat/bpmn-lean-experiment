@@ -14,6 +14,8 @@ import type {
 import { judgedIn } from "./support/judged-row.ts";
 
 const publication = confirmedPublication("instance-1", "direct-locator");
+/** A bootstrap that is to report nothing. */
+const unreported = { reportFailure: (error: unknown): never => { throw error; } };
 const emptyStartCommandBytes = new TextEncoder().encode('{"initialVariables":[]}');
 
 test("bootstraps every acknowledged confirmed publication without changing delivery markers", async () => {
@@ -36,8 +38,8 @@ test("bootstraps every acknowledged confirmed publication without changing deliv
   });
 
   assert.deepEqual(await repository.listForReconciliation(), []);
-  await bootstrap.bootstrap();
-  await bootstrap.bootstrap();
+  await bootstrap.bootstrap(unreported);
+  await bootstrap.bootstrap(unreported);
 
   assert.deepEqual(attempts, [publication, publication]);
   assert.deepEqual(
@@ -71,16 +73,7 @@ test("enumerates only confirmed rows for retrospective Operate delivery", async 
     ConfirmedProcessInstanceState.IntegrityFailure,
   );
 
-  assert.deepEqual(await repository.listConfirmed(), [
-    {
-      ...confirmed,
-      intent: null,
-      startCommandBytes: null,
-      state: ConfirmedProcessInstanceState.Confirmed,
-      operatePending: true,
-      workPending: true,
-    },
-  ]);
+  assert.deepEqual(await repository.listConfirmed(), [confirmed.instance.processInstanceId]);
 });
 
 test("aborts on partial failure and converges from the full enumeration after restart", async () => {
@@ -95,11 +88,11 @@ test("aborts on partial failure and converges from the full enumeration after re
     operate,
   });
 
-  await assert.rejects(bootstrap.bootstrap(), /delivery unavailable/u);
+  await assert.rejects(bootstrap.bootstrap(unreported), /delivery unavailable/u);
   assert.deepEqual(operate.attempts, [first, second]);
   assert.deepEqual(operate.retained(), [first]);
 
-  await bootstrap.bootstrap();
+  await bootstrap.bootstrap(unreported);
 
   assert.deepEqual(operate.attempts, [first, second, first, second]);
   assert.deepEqual(operate.retained(), [first, second]);
@@ -131,7 +124,7 @@ test("propagates locator and identity drift without overwriting retained data", 
     });
 
     await assert.rejects(
-      bootstrap.bootstrap(),
+      bootstrap.bootstrap(unreported),
       (error: unknown) => error instanceof ConfirmedProcessInstanceIntegrityError,
     );
     assert.deepEqual(operate.retained(), [divergent]);

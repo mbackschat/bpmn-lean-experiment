@@ -62,8 +62,8 @@ export interface ConfirmedProcessInstanceRepository {
    * an identity that itself cannot be read goes to `reportUnreadable`.
    */
   listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>>;
-  /** Every confirmed row, decoded: one that cannot be read refuses the whole list. */
-  listConfirmed(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>>;
+  /** Every confirmed row, by identity alone for the same reason. */
+  listConfirmed(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>>;
   /** Moves the row only while it is exactly `judged`, whose every field its caller may have relied on; `null` when it is another. */
   compareAndSetState(
     judged: ConfirmedProcessInstanceRecord,

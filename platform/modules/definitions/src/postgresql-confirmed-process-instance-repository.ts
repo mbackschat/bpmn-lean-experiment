@@ -91,15 +91,15 @@ export class PostgresqlConfirmedProcessInstanceRepository
     return readableItems(result.rows, (row) => requireNonemptyByteText(row, "process_instance_id"), reportUnreadable);
   }
 
-  async listConfirmed(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>> {
+  async listConfirmed(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>> {
     const result = await this.#runtime.query({
       text: `
-        SELECT * FROM bpmn_platform.confirmed_process_instances
+        SELECT process_instance_id FROM bpmn_platform.confirmed_process_instances
         WHERE state = 'confirmed'
         ORDER BY process_instance_id ASC
       `,
     });
-    return result.rows.map(decodeRow);
+    return readableItems(result.rows, (row) => requireNonemptyByteText(row, "process_instance_id"), reportUnreadable);
   }
 
   async compareAndSetState(

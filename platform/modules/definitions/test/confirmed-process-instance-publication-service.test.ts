@@ -278,7 +278,7 @@ test("startup reconciliation describes direct uncertain state without dispatch",
   });
 });
 
-test("startup reconciliation reports a pending delivery that cannot be read once and delivers its sibling", async () => {
+test("startup reconciliation reports each pending delivery that cannot be read once and delivers their sibling", async () => {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-unreadable-delivery-"));
   const databaseFile = join(root, "definitions.sqlite");
   const repository = new SqliteConfirmedProcessInstanceRepository(databaseFile);
@@ -296,10 +296,12 @@ test("startup reconciliation reports a pending delivery that cannot be read once
   const reported: unknown[] = [];
   const recover = () => service.reconcileAll(host, { reportFailure: (error) => reported.push(error) });
   try {
-    for (const processInstanceId of ["a", "b"]) {
+    for (const processInstanceId of ["a", "b", "c"]) {
       await repository.confirm({ ...publication, instance: { ...publication.instance, processInstanceId } });
     }
     database.exec("UPDATE confirmed_process_instances SET public_instance_json = '{}' WHERE process_instance_id = 'a'");
+    // Not UTF-8, so SQLite answers a replacement character, under which no row is found.
+    database.exec("UPDATE confirmed_process_instances SET process_instance_id = CAST(X'FF' AS TEXT) WHERE process_instance_id = 'c'");
 
     refuses = true;
     await assert.rejects(recover(), /the subscriber refused/u);
@@ -307,7 +309,7 @@ test("startup reconciliation reports a pending delivery that cannot be read once
     reported.length = 0;
     await recover();
 
-    assert.deepEqual(reported.map((error) => (error as Error).name), ["ConfirmedProcessInstanceStoredValueError"]);
+    assert.deepEqual(reported.map((error) => (error as Error).name), ["ConfirmedProcessInstanceStoredValueError", "ConfirmedProcessInstanceIntegrityError"]);
     assert.deepEqual(delivered, ["b", "b"]);
     assert.equal((await repository.get("b"))?.workPending, false);
   } finally {

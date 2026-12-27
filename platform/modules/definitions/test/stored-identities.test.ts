@@ -272,7 +272,8 @@ test("the shared store reports each open row whose identity cannot be read and l
   assert.deepEqual(await publications.listForReconciliation(report), ["b"]);
   assert.deepEqual(await schedules.listForReconciliation(report), [scheduleReference("b")]);
   assert.deepEqual(await instances.listForReconciliation(report), ["b"]);
-  assert.equal(reported.length, 3);
+  assert.deepEqual(await instances.listConfirmed(report), ["b"]);
+  assert.equal(reported.length, 4);
 });
 
 for (const state of ["starting", "indeterminate"]) {
