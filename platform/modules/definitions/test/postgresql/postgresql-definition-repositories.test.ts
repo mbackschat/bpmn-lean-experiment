@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import {
   PostgresqlExactArtifactStore,
 } from "@bpmn-lean/platform-artifact-store";
+import { DefinitionCompilationStatus } from "@bpmn-lean/platform-engine-gateway";
 import {
   createPostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
@@ -17,6 +18,7 @@ import {
 } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 
 import {
+  DefinitionDeploymentService,
   DefinitionPresentationIntegrityError,
   PostgresqlConfirmedProcessInstanceRepository,
   PostgresqlDefinitionPresentationRepository,
@@ -38,6 +40,7 @@ import {
   laterOverlayIdentity,
 } from "../support/definitions-repository-contract.ts";
 import { registerDefinitionScheduleRepositoryContract } from "../support/definition-schedule-repository-contract.ts";
+import { registeringEngine } from "../support/engine-registration.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -200,6 +203,55 @@ if (baseUrl === undefined) {
       releaseLock?.();
       await lockOwner;
     }
+  });
+
+  // The number of a deploy comes from `definition_version_heads`, which the damage does not reach, so only the pending list tells.
+  test("a deploy registers neither its own version nor one of no usable number beside it, and another process's deploy registers", async () => {
+    await resetDatabase(runtime);
+    await artifacts.put({ sha256: sourceSha256, bytes: sourceBytes });
+    const repository = new PostgresqlDefinitionRepository(runtime);
+    assert.equal((await repository.allocateNext(metadata("Damaged_Process"))).version, 1);
+    const allocate = repository.allocateNext.bind(repository);
+    const allocated: string[] = [];
+    repository.allocateNext = async (given, catalog) => {
+      const definition = await allocate(given, catalog);
+      allocated.push(`${definition.processId}/${definition.version}`);
+      await runtime.query({
+        text: `
+          UPDATE bpmn_platform.definition_versions SET version = 9007199254740993
+          WHERE process_id = $1 AND version = 1
+        `,
+        values: [Buffer.from("Damaged_Process", "utf8")],
+      });
+      return definition;
+    };
+    const engine = registeringEngine();
+    const registered = () => engine.registered.map(({ expectedProcessId, version }) => `${expectedProcessId}/${version}`);
+    const service = new DefinitionDeploymentService({
+      ...engine,
+      compileDefinition: async ({ sourceId, semanticProfile }) => ({
+        status: DefinitionCompilationStatus.Accepted,
+        source: { ...metadata(sourceId).source, id: sourceId },
+        diagnostics: [],
+        notices: [],
+        definition: { processId: sourceId, semanticProfile, sourceOverlay: null },
+        startCapabilities: { messageStarts: [], timerStarts: [] },
+      }),
+    }, artifacts, repository);
+    const deploy = (processId: string) =>
+      service.deploy({ bytes: sourceBytes, sourceId: processId, semanticProfile: "profile-v1", expectedSha256: undefined });
+
+    await assert.rejects(deploy("Damaged_Process"), /a number no version can have/u);
+    await assert.rejects(deploy("Damaged_Process"), /a number no version can have/u);
+    assert.deepEqual([allocated, registered()], [["Damaged_Process/2", "Damaged_Process/3"], []]);
+
+    await deploy("Sound_Process");
+    assert.deepEqual(registered(), ["Sound_Process/1"]);
+    assert.deepEqual(await repository.listPendingEngineRegistrations(), [
+      { processId: "Damaged_Process", version: null },
+      { processId: "Damaged_Process", version: 2 },
+      { processId: "Damaged_Process", version: 3 },
+    ]);
   });
 
   test("privileged retained-value corruption fails closed", async () => {
