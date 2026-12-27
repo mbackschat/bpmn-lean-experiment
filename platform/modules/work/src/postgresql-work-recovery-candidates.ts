@@ -3,6 +3,7 @@ import { columnKey, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-
 import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
 
 import { PostgresqlWorkSnapshotGeneration } from "./postgresql-work-snapshot-generation.js";
+import { submissionOwnedMs } from "./work-contracts.js";
 
 const maximumCandidateLimit = 1_000;
 const auditStreamKey = new TextEncoder().encode("stream");
@@ -10,7 +11,7 @@ const auditStreamKey = new TextEncoder().encode("stream");
 /**
  * The actions recovery may send, with an engine's answer known to be lost or with nobody left to wait for it.
  *
- * A submission belongs for a minute to the process that began it: a recovery that joined earlier would answer the waiting
+ * A submission belongs to the process that began it at first (`submissionOwnedMs`): a recovery that joined earlier would answer the waiting
  * user `indeterminate` and turn the engine's plain refusal to take the input into an open question. A `reserved` action
  * whose claim has passed on is never sent, so offering it would only repeat that answer without end.
  */
@@ -19,7 +20,7 @@ const openCompletions = `
   FROM bpmn_platform.work_completions AS completion
   WHERE completion.state = 'indeterminate'
     OR (completion.state IN ('reserved', 'submitting')
-        AND completion.submission_started_at <= clock_timestamp() - interval '60 seconds'
+        AND completion.submission_started_at <= clock_timestamp() - interval '${String(submissionOwnedMs)} milliseconds'
         AND (completion.state = 'submitting' OR EXISTS (
           SELECT 1 FROM bpmn_platform.work_claims AS claim
           WHERE claim.hosting_process_instance_id = completion.hosting_process_instance_id

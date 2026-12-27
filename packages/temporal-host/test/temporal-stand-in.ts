@@ -14,8 +14,9 @@
  *   (UNAVAILABLE), which it sends again as it was, the Update ID the client gave it included (`@temporalio/client`
  *   `grpc-retry.js`, `savedSendMessage`; an Activity's connection `sdk-core/crates/client/src/retry.rs`). A start sent
  *   again so is answered with the Run it began, by its request ID (`service/history/api/startworkflow/api.go`).
- * - A repeated Update is known by its ID only to the Run that took it, a closed one included while it is the last; the next
- *   Run takes it anew (`service/history/api/updateworkflow/api.go`, `multioperation/api.go`). A rejected one is forgotten.
+ * - A repeated Update is known by its ID only to the Run that took it, a closed one included while it is the last or when
+ *   the caller names it; the next Run takes it anew (`service/history/api/updateworkflow/api.go`,
+ *   `multioperation/api.go`). A rejected one is forgotten.
  * - Everything that reached the server before a Workflow Task is in that task, and a Query is answered after it
  *   (`service/history/api/queryworkflow/api.go`: "The events are treated as coming before the query in time"). So a task
  *   is one move here, and what arrives while it runs is what arrives after it.
@@ -57,6 +58,8 @@ import {
 } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 import { DefaultLogger } from "@temporalio/worker";
+
+import { currentTransmissions } from "@bpmn-lean/temporal-host/transmissions";
 
 import { overQueryService, type QueryAnswer, type ServedQuery } from "./fixtures/query-service.ts";
 
@@ -105,6 +108,8 @@ export interface Scheduler {
   readonly loses: (move: Move) => boolean;
   /** Whether that answer does not arrive but its client is there still and makes the same call again; without it, never. */
   readonly repeats?: (move: Move) => boolean;
+  /** Whether that request is held up on its way while its client hears an error and makes the same call again (`arrive`); without it, never. */
+  readonly delays?: (move: Move) => boolean;
   /** Whether the Workflow Task `task` tells its Run that Continue-As-New is suggested, as it stays told. */
   readonly suggests: (task: Move) => boolean;
 }
@@ -286,6 +291,8 @@ export class TemporalStandIn {
   readonly history: string[] = [];
   private readonly moves: (Move & { readonly make: () => void | Promise<void> })[] = [];
   private timers: { readonly at: number; readonly move: Move; readonly make: () => void }[] = [];
+  /** The requests `delays` holds up. */
+  private onTheWay: { readonly actor: string; readonly label: string; readonly make: () => Promise<void> }[] = [];
   private readonly counted = new Map<string, number>();
   private readonly names = new Map<string, string>();
   /** What the Worker fails every activation of a chain with that it cannot run, by Workflow ID. */
@@ -322,6 +329,11 @@ export class TemporalStandIn {
   /** Whether the move `label` can be made and was not yet. */
   waits(label: string): boolean {
     return this.moves.some((move) => move.label === label);
+  }
+
+  /** Lets the requests held up on their way arrive, whose answers nobody waits for. */
+  arrive(): void {
+    for (const { actor, label, make } of this.onTheWay.splice(0)) this.move(actor, label, make);
   }
 
   /** The acting client's turn to begin something: a move of its own. */
@@ -386,6 +398,17 @@ export class TemporalStandIn {
         this.exchange(`${nameOf(definition)} ${this.name(workflowId)}`, () => {
           return { outcome: this.admit(this.known(workflowId, runId), nameOf(definition), args, updateId) };
         }),
+      /** As `startUpdateWithStart` below, one call with the wait for the outcome. */
+      startUpdate: async (definition: Named, { args = [], updateId = this.fresh("update") }: { readonly args?: readonly unknown[]; readonly updateId?: string }) => {
+        const settled = await this.exchange(`${nameOf(definition)} ${this.name(workflowId)}`, () =>
+          ({ outcome: this.admit(this.known(workflowId, runId), nameOf(definition), args, updateId) }))
+          .then((value) => ({ value }), (error: unknown) => ({ error }));
+        if ("error" in settled && !(settled.error instanceof WorkflowUpdateFailedError)) throw settled.error;
+        return { updateId, workflowId, result: async () => {
+          if ("error" in settled) throw settled.error;
+          return settled.value;
+        } };
+      },
       getUpdateHandle: (updateId: string) => ({ result: () => this.exchange(`outcome of an Update of ${this.name(workflowId)}`, () => {
         const update = this.known(workflowId, runId).updates.get(updateId);
         if (update === undefined) throw new WorkflowNotFoundError(`update "${updateId}" not found`, workflowId, runId);
@@ -548,13 +571,21 @@ export class TemporalStandIn {
 
   /**
    * A request `label` of the acting client, applied by `apply` when it arrives, and its answer, which may be lost. An
-   * Update's outcome may still be open when its request was applied; other moves go on meanwhile.
+   * Update's outcome may still be open when its request was applied; other moves go on meanwhile. The client's connection
+   * records the transmissions of its call as a deployment's does (`transmissions.ts`).
    */
   private async exchange<T>(label: string, apply: () => Applied<T> | Promise<Applied<T>>): Promise<T> {
     const actor = this.actor();
+    const transmissions = currentTransmissions();
+    transmissions?.seen();
     for (let attempt = 1; ; attempt += 1) {
-      const applied = await new Promise<{ readonly settled: Promise<Settled> }>((resolve) => {
-        this.move(actor, label, async () => {
+      const applied = await new Promise<{ readonly settled: Promise<Settled> } | null>((resolve) => {
+        this.move(actor, label, async (move) => {
+          if (attempt < clientAttempts && this.scheduler.delays?.(move) === true) {
+            this.history.push(`  held up: ${move.label}`);
+            this.onTheWay.push({ actor, label: `late ${move.label}`, make: async () => { await apply(); } });
+            return resolve(null);
+          }
           try {
             const { outcome } = await apply();
             resolve({ settled: Promise.resolve(outcome).then((value) => ({ value }), (error: unknown) => ({ error })) });
@@ -563,8 +594,14 @@ export class TemporalStandIn {
           }
         });
       });
+      if (applied === null) {
+        transmissions?.unanswered();
+        await this.backoff(actor, clientWaits.unanswered, attempt);
+        continue;
+      }
       const settled = await applied.settled;
       if ("error" in settled && settled.error instanceof ServiceError && !isFinal(settled.error) && attempt < clientAttempts) {
+        if (codeOf(settled.error) !== grpc.resourceExhausted) transmissions?.unanswered();
         await this.backoff(actor, clientWaits.refused, attempt);
         continue;
       }
@@ -582,6 +619,7 @@ export class TemporalStandIn {
         });
       });
       if (!arrives) {
+        transmissions?.unanswered();
         await this.backoff(actor, clientWaits.unanswered, attempt);
         continue;
       }

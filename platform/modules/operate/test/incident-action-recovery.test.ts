@@ -223,6 +223,23 @@ test("an action the engine cannot decide, or answers too late, stays undecided u
   });
 });
 
+test("the engine is told to send nothing once the attempt stops waiting", async (context) => {
+  await withStore(async ({ processes, incidents }) => {
+    await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+    const binding = incidentBinding("bounded-action");
+    await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+    await incidents.acknowledgeAuditEvent(incidentAudit(binding, "reserved").eventId);
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+    const told: (number | undefined)[] = [];
+    const fixture = recoveryFixture(processes, incidents, async (_commandId, sendBeforeEpochMs) => { told.push(sendBeforeEpochMs); });
+    const submission = await fixture.reconciliation.reconcileAction(binding.actionId, { deadlineEpochMs: 1_000 });
+    if (submission.kind !== "submission") assert.fail("submission was not prepared");
+    await submission.apply(unusedSession);
+    await submission.continue();
+    assert.deepEqual(told, [750]);
+  });
+});
+
 test("a start asks for every open incident action at once and waits for no silent engine", async (context) => {
   await withStore(async ({ processes, incidents }) => {
     await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
@@ -289,6 +306,34 @@ test("a start reports each open incident action that cannot be read once and dec
   });
 });
 
+test("a start reports each open incident action whose own columns say otherwise than its binding and decides the others", async () => {
+  await withStore(async ({ databaseFile, processes, incidents }) => {
+    await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+    const damages = {
+      action_id: "'action_id-moved'", actor_id: "'somebody-else'", hosting_process_instance_id: "'elsewhere'", incident_process_instance_id: "'elsewhere'",
+      incident_element_id: "CAST(X'63FF' AS TEXT)", incident_activation: "incident_activation + 1", incident_generation: "incident_generation + 1",
+      action_kind: "CASE action_kind WHEN 'retryIncident' THEN 'cancelIncidentProcess' ELSE 'retryIncident' END",
+    };
+    for (const actionId of [...Object.keys(damages), "sound"]) {
+      const binding = incidentBinding(actionId);
+      await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+      await incidents.beginSubmission(actionId, binding);
+    }
+    const database = new DatabaseSync(databaseFile);
+    try {
+      for (const [column, value] of Object.entries(damages)) database.exec(`UPDATE incident_actions SET ${column} = ${value} WHERE action_id = '${column}'`);
+    } finally {
+      database.close();
+    }
+    const fixture = recoveryFixture(processes, incidents);
+    const reported: unknown[] = [];
+    await fixture.reconciliation.reconcileAll({ reportFailure: (error) => reported.push(error) });
+    assert.deepEqual(reported.map((error) => (error as Error).name), Object.keys(damages).map(() => "OperateIncidentStoredValueError"));
+    assert.equal(fixture.gatewayCalls.length, 1);
+    assert.equal((await incidents.get("sound"))?.state, "committed");
+  });
+});
+
 // SQLite's text answers a replacement character for a byte that is no UTF-8, which here is another action's name.
 test("a start reports an open incident action whose identity is no UTF-8 and asks once for the one it reads like", async () => {
   await withStore(async ({ databaseFile, processes, incidents }) => {
@@ -321,6 +366,30 @@ test("the shared store lists the open incident actions beside one whose identity
   assert.equal(reported.length, 1);
 });
 
+for (const [first, answer] of [
+  ["had no room for", async (commandId: string) => ({ kind: "notTaken", commandId, code: "host.capacity.updatesInFlight" })],
+  // As the engine answers a refusal that came while an earlier transmission was still on its way.
+  ["could not decide", async () => { throw new Error("a repeat of the request was refused"); }],
+] as const) test(`a repair the engine ${first} is recorded as committed once a copy of it was taken after all`, async () => {
+  await withStore(async ({ processes, incidents }) => {
+    await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+    const binding = incidentBinding("late-action");
+    await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+    await incidents.beginSubmission(binding.actionId, binding);
+    let room = false;
+    const fixture = recoveryFixture(processes, incidents, async (commandId) => room
+      ? { kind: "semantic", commandId, outcome: "committed", code: null }
+      : answer(commandId));
+    const reportFailure = (error: unknown): void => assert.fail(error as Error);
+    await fixture.reconciliation.reconcileAll({ reportFailure });
+    assert.equal((await incidents.get(binding.actionId))?.state, "indeterminate", "nothing is decided");
+    // The copy that was on its way passed the fence, unheard; the engine tells the next submission what it did.
+    room = true;
+    await fixture.reconciliation.reconcileAll({ reportFailure });
+    assert.equal((await incidents.get(binding.actionId))?.state, "committed");
+  });
+});
+
 test("a stale terminal candidate is complete without touching another action", async () => {
   await withStore(async ({ processes, incidents }) => {
     await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
@@ -348,7 +417,7 @@ test("a stale terminal candidate is complete without touching another action", a
 function recoveryFixture(
   processes: SqliteProcessInstanceRepository,
   incidents: SqliteIncidentActionRepository,
-  answer?: (commandId: string) => Promise<unknown>,
+  answer?: (commandId: string, sendBeforeEpochMs?: number) => Promise<unknown>,
 ) {
   const delivered: IncidentAuditOutboxItem[] = [];
   const gatewayCalls: unknown[] = [];
@@ -360,10 +429,10 @@ function recoveryFixture(
   });
   const gateway = {
     observeIncidents: async () => ({ status: "observed", incidents: [], unsupportedIncidents: [] }),
-    submitIncidentOperation: async (request: unknown) => {
+    submitIncidentOperation: async (request: unknown, sendBeforeEpochMs?: number) => {
       gatewayCalls.push(structuredClone(request));
       const commandId = (request as { stimulus: { commandId: string } }).stimulus.commandId;
-      if (answer !== undefined) return answer(commandId);
+      if (answer !== undefined) return answer(commandId, sendBeforeEpochMs);
       return { kind: "semantic", commandId, outcome: "committed", code: null };
     },
   };

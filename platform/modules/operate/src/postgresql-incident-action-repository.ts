@@ -29,6 +29,7 @@ import {
 import {
   decodeStoredAction,
   outcomeEffect,
+  requireActionColumns,
   requireNonemptyString,
   sameJson,
   snapshotActionBinding,
@@ -349,24 +350,16 @@ function classifyReservation(
 function decodeActionRow(row: PostgresqlRow): StoredIncidentAction {
   try {
     const action = decodeStoredAction(row.binding_json, row.state, row.result_json);
-    if (
-      requirePostgresqlByteText(row, "action_id") !== action.binding.actionId ||
-      requirePostgresqlByteText(row, "actor_id") !== action.binding.actorId ||
-      requirePostgresqlByteText(row, "hosting_process_instance_id") !==
-        action.binding.hostingInstance.processInstanceId ||
-      requirePostgresqlByteText(row, "incident_process_instance_id") !==
-        action.binding.incident.id.effectId.processInstanceId ||
-      requirePostgresqlByteText(row, "incident_element_id") !==
-        action.binding.incident.id.effectId.elementId ||
-      requirePostgresqlSafeInteger(row, "incident_activation", 1) !==
-        action.binding.incident.id.effectId.activation ||
-      requirePostgresqlSafeInteger(row, "incident_generation", 1) !==
-        action.binding.incident.id.generation ||
-      requirePostgresqlString(row, "action_kind") !==
-        action.binding.interaction.kind
-    ) {
-      throw new TypeError("stored incident-action columns disagree");
-    }
+    requireActionColumns(action.binding, {
+      action_id: requirePostgresqlByteText(row, "action_id"),
+      actor_id: requirePostgresqlByteText(row, "actor_id"),
+      hosting_process_instance_id: requirePostgresqlByteText(row, "hosting_process_instance_id"),
+      incident_process_instance_id: requirePostgresqlByteText(row, "incident_process_instance_id"),
+      incident_element_id: requirePostgresqlByteText(row, "incident_element_id"),
+      incident_activation: requirePostgresqlSafeInteger(row, "incident_activation", 1),
+      incident_generation: requirePostgresqlSafeInteger(row, "incident_generation", 1),
+      action_kind: requirePostgresqlString(row, "action_kind"),
+    });
     return action;
   } catch (error: unknown) {
     if (error instanceof OperateIncidentStoredValueError) throw error;

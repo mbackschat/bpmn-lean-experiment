@@ -22,7 +22,7 @@ test("one place of the engine API sends an instance its inputs, and names them b
     // The port under another name, which the search above would not follow.
     for (const [held] of source.matchAll(/\bhost\.processes\b(?!\s*\.)|\{[^{}]*\bprocesses\b[^{}]*\}\s*=|\bsubmitUpdate\b/gu)) holds.push(`${file}: ${held}`);
   }
-  assert.deepEqual(sends, ['process-observation.ts: .command(workflowId, stimulus, inputUpdateId("command", stimulus));']);
+  assert.deepEqual(sends, ['process-observation.ts: .command(workflowId, stimulus, inputUpdateId("command", stimulus), sendBeforeEpochMs);']);
   assert.deepEqual(holds, []);
 });
 

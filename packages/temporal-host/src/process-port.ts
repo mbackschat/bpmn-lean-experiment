@@ -104,10 +104,13 @@ export interface ProcessHost {
    * Submits an input. Under the `updateId` of its content (`inputUpdateId`) it is one input however often it is sent: one
    * that committed is answered as the first time, its instance ended since or not, for as long as the chain remembers it
    * (`input-ledger.ts`). Without one every call is judged on its own.
+   *
+   * A caller that stops waiting at some moment names it as `sendBeforeEpochMs`. From then on the call sends nothing any
+   * more, so it does not take effect behind the back of whoever took the matter over. What it sent before may still arrive.
    */
-  command(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult>;
+  command(workflowId: string, stimulus: JsonValue, updateId?: string, sendBeforeEpochMs?: number): Promise<CommandResult>;
   /** As `command`. */
-  deliver(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult>;
+  deliver(workflowId: string, stimulus: JsonValue, updateId?: string, sendBeforeEpochMs?: number): Promise<CommandResult>;
   observation(workflowId: string): Promise<JsonValue>;
   hostView(workflowId: string): Promise<HostSnapshot>;
   /** Throws `EndedUnreadableError` for a chain that was terminated and answers no more. */

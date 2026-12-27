@@ -15,6 +15,7 @@ import type {
   WorkCompletionResult,
 } from "@bpmn-lean/platform-contracts";
 import {
+  WorkRepositoryIntegrityError,
   WorkRepositoryStoredValueError,
 } from "./work-contracts.js";
 import type {
@@ -309,6 +310,37 @@ export function decodeStoredCompletionAction(
   } catch (error: unknown) {
     if (error instanceof WorkRepositoryStoredValueError) throw error;
     throw new WorkRepositoryStoredValueError(error);
+  }
+}
+
+/**
+ * Requires the identity columns a stored completion was read with to be those of its binding. The stores select and
+ * constrain completions by the columns and submit by the binding, so one of which the two disagree is damaged.
+ */
+export function requireCompletionColumns(
+  binding: WorkCompletionBinding,
+  stored: Readonly<Record<
+    | "action_id"
+    | "actor_id"
+    | "hosting_process_instance_id"
+    | "task_process_instance_id"
+    | "element_id"
+    | "activation"
+    | "claim_generation",
+    unknown
+  >>,
+): void {
+  const { hostingProcessInstanceId, taskId } = binding.task;
+  if (
+    stored.action_id !== binding.actionId ||
+    stored.actor_id !== binding.actorId ||
+    stored.hosting_process_instance_id !== hostingProcessInstanceId ||
+    stored.task_process_instance_id !== taskId.processInstanceId ||
+    stored.element_id !== taskId.elementId ||
+    stored.activation !== taskId.activation ||
+    stored.claim_generation !== binding.claimGeneration
+  ) {
+    throw new WorkRepositoryIntegrityError("stored completion binding disagrees with redundant columns");
   }
 }
 

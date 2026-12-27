@@ -1,12 +1,15 @@
 /**
- * Starts a process instance as one Workflow chain, submits its inputs as Updates, and reads its queries. Every call
- * addresses the Workflow ID, never a Run ID, so it reaches whichever Run of the chain is current.
+ * Starts a process instance as one Workflow chain, submits its inputs as Updates, and reads its queries. A read
+ * addresses the Workflow ID, never a Run ID, so it reaches whichever Run of the chain is current; an input is sent to one
+ * Run by its ID (`submitUpdate`).
  *
  * A refused Update comes back as the kernel's `rejected` outcome with the validator's code, unless the chain only had no
  * room for it at that moment, which is thrown (`NotTakenError`); an Update sent to a chain that has ended is `rejected`
  * too, since no instance is running to take it, and one sent to an address that holds no chain Temporal can describe is
  * `rejected` as unknown.
  */
+import { randomUUID } from "node:crypto";
+
 import {
   ApplicationFailure,
   WithStartWorkflowOperation,
@@ -18,12 +21,13 @@ import {
 } from "@temporalio/client";
 
 import { Refuser, readPages } from "./capacity.js";
-import { askChain, closedForGood, committedBy } from "./closed-chain.js";
-import { answeredInput } from "./input-ledger.js";
-import { NotTakenError, endsByItself } from "./not-taken.js";
+import { askChain, closedForGood, committedBy, missedBy } from "./closed-chain.js";
+import { answeredInput, inputIdPrefix } from "./input-ledger.js";
+import { NotTakenError, chainMovedOnCode, endsByItself } from "./not-taken.js";
 import type { PublicationPage } from "./publication.js";
 import type { JsonValue } from "./port.js";
 import { ChainState, type ProcessDescription, type ProcessHost, type StartRequest } from "./process-port.js";
+import { Transmissions } from "./transmissions.js";
 import {
   ResultKind,
   RunKind,
@@ -71,17 +75,35 @@ export { inputUpdateId, processInstanceWorkflowId, timerFiringWorkflowId } from 
 
 type ProcessWorkflow = (args: RunProcessArgs) => Promise<ProcessResult>;
 
+/** How many Runs one call sends an input to, each of them once the one before it closed without it. */
+const runsAsked = 3;
+
 /**
  * Submits `stimulus` as `update` to the chain `workflowId`. `updateId`, when given, makes a repeated submission the
  * same Update: Temporal answers it with its first result within a Run, also the last one once the chain closed, and the
  * chain's own ledger does for an earlier Run's, which a closed chain is asked for here.
  *
- * The chain's fence refuses in its validator, which leaves no trace, so a submission it did not take is judged anew when
- * repeated. It refuses a repeat too, and the first submission may be one no caller knows of: SDK 1.27.0 sends a request
- * whose answer was lost again by itself (`grpc-retry.js`). So a chain that refused a named input for the moment is asked
- * whether it remembers it, and one that does still owes its answer. The recorded answer is not returned
- * here, since a Query answers before the waits of that commit are registered, and the caller may send its next population
- * command on it. An ordinary error, as for a lost answer, has the caller repeat the input, which waits for them.
+ * One call is not one transmission: SDK 1.27.0 sends a request whose answer was lost again by itself (`grpc-retry.js`),
+ * and only the Run that accepted an Update knows its ID (Server 1.31.2, `service/history/api/updateworkflow/api.go`
+ * 109-125). So a call names the Run it asks. Were each transmission to reach the Run that is current by then, one that
+ * comes after a rollover would be judged against what the first one left, once the ledger holds that one no longer. The
+ * call goes on to the next Run only when the one it asked closed and shows, on being asked anew, that it never accepted
+ * the input (`missedBy`); whatever else hides the answer is thrown, as a lost answer is.
+ *
+ * A validator's refusal leaves no trace, so an earlier transmission that is still on its way may be taken after its repeat
+ * was refused. A refusal is therefore an answer only for a request that was sent once, or whose earlier transmissions the
+ * server is known not to have taken (`transmissions.ts`), and is thrown like a lost answer otherwise. Copies that the
+ * server or a proxy makes stay unseen.
+ *
+ * A caller that waits only until `sendBeforeEpochMs` has the call send nothing from then on, whatever it still waits for:
+ * whoever took the matter over may have settled it. What was sent before is not taken back.
+ *
+ * A submission the chain's fence did not take is judged anew when repeated. The fence refuses a repeat too, whose first
+ * submission may have committed in an earlier Run, and an input whose Runs all closed before it came may be such a repeat as
+ * well. So a chain that did not take a named input is asked whether it remembers it, and one that does still owes its
+ * answer. The recorded answer is not returned here, since a Query answers before the waits of that commit are registered,
+ * and the caller may send its next population command on it. An ordinary error, as for a lost answer, has the caller
+ * repeat the input, which waits for them.
  */
 export async function submitUpdate(
   client: Client,
@@ -89,32 +111,102 @@ export async function submitUpdate(
   update: typeof commandUpdate,
   stimulus: JsonValue,
   updateId?: string,
+  sendBeforeEpochMs?: number,
 ): Promise<CommandResult> {
-  try {
-    return await client.workflow.getHandle<ProcessWorkflow>(workflowId)
-      .executeUpdate(update, { args: [stimulus], ...(updateId === undefined ? {} : { updateId }) });
-  } catch (error) {
-    if (error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
-        error.cause.type === rejectionType) {
-      if (endsByItself(Refuser.Chain, error.cause.message)) {
-        if (updateId !== undefined && await recordedAnswerOf(client, workflowId, updateId) !== null) {
-          throw new Error(`the input committed and its answer is still owed: ${workflowId} has no room to give it (${error.cause.message})`);
+  // One name for each Run the call asks: the SDK's own would be another one each time.
+  const name = updateId ?? randomUUID();
+  let firstRunId: string | null = null;
+  for (let asked = 0; asked < runsAsked; asked += 1) {
+    const current = await currentRun(client, workflowId);
+    if (current === null) {
+      if (firstRunId === null) return { outcome: "rejected", code: workflowUnknown, revision: null };
+      throw new Error(`Temporal removed the chain ${workflowId} while an input was sent to it`);
+    }
+    if (firstRunId !== null && current.firstRunId !== firstRunId) {
+      throw new Error(`the chain ${workflowId} gave way to another one while an input was sent to it`);
+    }
+    firstRunId = current.firstRunId;
+    const answer = await answerOfRun(client, workflowId, current, update, stimulus, name, new Transmissions(sendBeforeEpochMs));
+    if (answer !== null) return answer;
+    const missed = await missedBy(client, workflowId, current.runId, name);
+    switch (missed.kind) {
+      case "answered": return missed.answer as CommandResult;
+      case "closed": {
+        const { recorded, last } = await rememberedBy(client, workflowId, firstRunId, name);
+        if (recorded !== null) return recorded;
+        // A Reset closes the Run too, and the chain runs on in another one.
+        if (last !== current.runId) {
+          throw new Error(`the Run ${current.runId} of ${workflowId} closed, and is not the last one`);
         }
-        throw new NotTakenError(error.cause.message);
+        return { outcome: "rejected", code: workflowClosed, revision: null };
       }
-      return { outcome: "rejected", code: error.cause.message, revision: null };
+      case "continued": break;
     }
-    if (error instanceof WorkflowNotFoundError) {
-      const code = await notFoundVerdict(client, workflowId);
-      const recorded = code === workflowClosed && updateId !== undefined ? await recordedAnswerOf(client, workflowId, updateId) : null;
-      return recorded ?? { outcome: "rejected", code, revision: null };
-    }
+  }
+  return await notTaken(client, workflowId, firstRunId, name, chainMovedOnCode);
+}
+
+/** One Run of a chain, which its first Run names for good: another chain may hold the Workflow ID later. */
+interface ChainRun {
+  readonly runId: string;
+  readonly firstRunId: string;
+}
+
+/** What the chain that began with `firstRunId` remembers of the input `name`, and its last Run after that was read. */
+async function rememberedBy(client: Client, workflowId: string, firstRunId: string | null, name: string):
+  Promise<{ readonly recorded: CommandResult | null; readonly last: string }> {
+  const recorded = await recordedAnswerOf(client, workflowId, name);
+  const last = await currentRun(client, workflowId);
+  if (last === null || last.firstRunId !== firstRunId) {
+    throw new Error(`the chain ${workflowId} gave way to another one while it was asked whether it remembers an input`);
+  }
+  return { recorded, last: last.runId };
+}
+
+/** Throws that the chain did not take the input `name`, as `code` says, or that it remembers its commit and owes the answer. */
+async function notTaken(client: Client, workflowId: string, firstRunId: string | null, name: string, code: string): Promise<never> {
+  if ((await rememberedBy(client, workflowId, firstRunId, name)).recorded !== null) {
+    throw new Error(`the input committed and its answer is still owed: ${workflowId} did not take it again (${code})`);
+  }
+  throw new NotTakenError(code);
+}
+
+/** The Run of the chain `workflowId` that is current now, a closed one included, `null` when Temporal holds none. */
+async function currentRun(client: Client, workflowId: string): Promise<ChainRun | null> {
+  try {
+    const { runId, raw } = await client.workflow.getHandle(workflowId).describe();
+    return { runId, firstRunId: raw.workflowExecutionInfo?.firstRunId || runId };
+  } catch (error) {
+    if (error instanceof WorkflowNotFoundError) return null;
     throw error;
   }
 }
 
-/** The first answer of the committed input `updateId`, `null` when its chain does not remember it. */
-function recordedAnswerOf(client: Client, workflowId: string, updateId: string): Promise<CommandResult | null> {
+/** What the Run `runId` answers the Update `name`, `null` when it does not find it, which alone says nothing of it. */
+async function answerOfRun(client: Client, workflowId: string, { runId, firstRunId }: ChainRun, update: typeof commandUpdate, stimulus: JsonValue,
+  name: string, transmissions: Transmissions): Promise<CommandResult | null> {
+  let accepted = false;
+  try {
+    const taken = await transmissions.run(() => client.workflow.getHandle<ProcessWorkflow>(workflowId, runId)
+      .startUpdate(update, { args: [stimulus], updateId: name, waitForStage: "ACCEPTED" }));
+    accepted = true;
+    return await taken.result();
+  } catch (error) {
+    if (error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
+        error.cause.type === rejectionType) {
+      transmissions.requireWholeAnswer(error.cause.message);
+      if (endsByItself(Refuser.Chain, error.cause.message)) return await notTaken(client, workflowId, firstRunId, name, error.cause.message);
+      return { outcome: "rejected", code: error.cause.message, revision: null };
+    }
+    if (!(error instanceof WorkflowNotFoundError)) throw error;
+    if (accepted) throw new Error(`the Run ${runId} of ${workflowId} accepted the input, and its answer cannot be read`, { cause: error });
+    return null;
+  }
+}
+
+/** The first answer of the committed input `updateId`, `null` when its chain does not remember it, as none without a content's name. */
+async function recordedAnswerOf(client: Client, workflowId: string, updateId: string): Promise<CommandResult | null> {
+  if (!updateId.startsWith(inputIdPrefix)) return null;
   const handle = client.workflow.getHandle<ProcessWorkflow>(workflowId);
   return committedBy(client, workflowId, async () => await readPages((from) => handle.query(recordedAnswerQuery, updateId, from)) as CommandResult | null,
     async ({ args, taken }) => {
@@ -127,23 +219,6 @@ function recordedAnswerOf(client: Client, workflowId: string, updateId: string):
         case "never": return null;
       }
     });
-}
-
-/**
- * Why an Update found no Workflow at `workflowId`. SDK 1.27.0 raises `WorkflowNotFoundError` both for a closed
- * Workflow and for an address Temporal never held or no longer retains; a closed execution is still described within
- * its retention period, an unknown one is not. A running description contradicts the Update's answer and propagates.
- */
-async function notFoundVerdict(client: Client, workflowId: string): Promise<string> {
-  let status: string;
-  try {
-    status = (await client.workflow.getHandle(workflowId).describe()).status.name;
-  } catch (error) {
-    if (error instanceof WorkflowNotFoundError) return workflowUnknown;
-    throw error;
-  }
-  if (status === "RUNNING") throw new Error(`Workflow ${workflowId} is running, yet an Update found no Workflow to take it`);
-  return workflowClosed;
 }
 
 /**
@@ -234,12 +309,12 @@ export class ProcessClient implements ProcessHost {
     return this.client.workflow.getHandle<ProcessWorkflow>(workflowId, runId);
   }
 
-  command(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult> {
-    return this.submit(workflowId, commandUpdate, stimulus, updateId);
+  command(workflowId: string, stimulus: JsonValue, updateId?: string, sendBeforeEpochMs?: number): Promise<CommandResult> {
+    return this.submit(workflowId, commandUpdate, stimulus, updateId, sendBeforeEpochMs);
   }
 
-  deliver(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult> {
-    return this.submit(workflowId, deliverUpdate, stimulus, updateId);
+  deliver(workflowId: string, stimulus: JsonValue, updateId?: string, sendBeforeEpochMs?: number): Promise<CommandResult> {
+    return this.submit(workflowId, deliverUpdate, stimulus, updateId, sendBeforeEpochMs);
   }
 
   /** Accepted only by a chain started with `Scheduling.External`. */
@@ -296,7 +371,7 @@ export class ProcessClient implements ProcessHost {
     return this.client.workflow.getHandle<ProcessWorkflow>(workflowId);
   }
 
-  private submit(workflowId: string, update: typeof commandUpdate, stimulus: JsonValue, updateId: string | undefined): Promise<CommandResult> {
-    return submitUpdate(this.client, workflowId, update, stimulus, updateId);
+  private submit(workflowId: string, update: typeof commandUpdate, stimulus: JsonValue, updateId?: string, sendBeforeEpochMs?: number): Promise<CommandResult> {
+    return submitUpdate(this.client, workflowId, update, stimulus, updateId, sendBeforeEpochMs);
   }
 }

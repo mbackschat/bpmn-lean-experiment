@@ -229,6 +229,39 @@ export function decodeStoredAction(
 }
 
 /**
+ * Requires the identity columns a stored action was read with to be those of its binding. The stores select and constrain
+ * actions by the columns and submit by the binding, so an action of which the two disagree is damaged.
+ */
+export function requireActionColumns(
+  binding: IncidentActionBinding,
+  stored: Readonly<Record<
+    | "action_id"
+    | "actor_id"
+    | "hosting_process_instance_id"
+    | "incident_process_instance_id"
+    | "incident_element_id"
+    | "incident_activation"
+    | "incident_generation"
+    | "action_kind",
+    unknown
+  >>,
+): void {
+  const { effectId, generation } = binding.incident.id;
+  if (
+    stored.action_id !== binding.actionId ||
+    stored.actor_id !== binding.actorId ||
+    stored.hosting_process_instance_id !== binding.hostingInstance.processInstanceId ||
+    stored.incident_process_instance_id !== effectId.processInstanceId ||
+    stored.incident_element_id !== effectId.elementId ||
+    stored.incident_activation !== effectId.activation ||
+    stored.incident_generation !== generation ||
+    stored.action_kind !== binding.interaction.kind
+  ) {
+    throw new TypeError("stored incident-action columns disagree");
+  }
+}
+
+/**
  * What an answer does to the action it is for. Two servers may send one action, so an answer can meet the end another
  * sender recorded, or its uncertainty. A success tells what happened whoever recorded the uncertainty first; a refusal
  * then does not, as the other submission may have committed; and an answer that knows less never undoes one that knows.

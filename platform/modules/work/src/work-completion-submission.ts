@@ -6,6 +6,7 @@ import type {
 import { guardedFailureReport } from "@bpmn-lean/platform-recovery-runtime";
 import type { FailureReport } from "@bpmn-lean/platform-recovery-runtime";
 
+import { submissionOwnedMs } from "./work-contracts.js";
 import type {
   StoredWorkCompletionAction,
   WorkAuditEventFactory,
@@ -32,6 +33,7 @@ export type WorkCompletionSubmissionRepository = Readonly<{
 }>;
 
 export type WorkCompletionGateway = Readonly<{
+  /** Sends nothing any more from `sendBeforeEpochMs` on: somebody else may have settled the action by then. */
   completeWork(request: Readonly<{
     locator: string;
     hostingProcessInstanceId: string;
@@ -49,7 +51,7 @@ export type WorkCompletionGateway = Readonly<{
           | Readonly<{ kind: "stringList"; value: readonly string[] }>;
       }>[];
     }>;
-  }>): Promise<EngineCompletionResult>;
+  }>, sendBeforeEpochMs: number): Promise<EngineCompletionResult>;
   /** Asked only whether the task is still open, so every answer but `found` is alike. */
   readWorkDetail(request: Readonly<{
     locator: string;
@@ -112,6 +114,8 @@ export class WorkCompletionSubmission {
   ): Promise<WorkCompletionResult | null> {
     const { repository } = this.options;
     const { actionId } = action.binding;
+    // Read before the transition, whose own clock then allows at least as long.
+    const sendBeforeEpochMs = Date.now() + submissionOwnedMs;
     let submission: WorkCompletionSubmissionResult;
     switch (action.state) {
       case "committed":
@@ -134,7 +138,7 @@ export class WorkCompletionSubmission {
       case "retained":
         return retainedSubmissionResult(submission.action);
       case "acquired":
-        return this.#submit(submission.action, locator);
+        return this.#submit(submission.action, locator, sendBeforeEpochMs);
     }
   }
 
@@ -151,6 +155,7 @@ export class WorkCompletionSubmission {
   async #submit(
     { binding, result: lostBefore }: StoredWorkCompletionAction,
     locator: string,
+    sendBeforeEpochMs: number,
   ): Promise<WorkCompletionResult> {
     try {
       this.#active.add(binding.actionId);
@@ -168,7 +173,7 @@ export class WorkCompletionSubmission {
               value,
             })),
           },
-        });
+        }, sendBeforeEpochMs);
         outcome = classifyEngineResult(result, binding);
       } catch (error: unknown) {
         this.#reportFailure(error);

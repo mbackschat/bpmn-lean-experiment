@@ -504,7 +504,7 @@ async function refreshAuditUntilActionsCommitted(
       text.includes("Cancel process") &&
       text.includes("Completed successfully")
     ) {
-      await expect(status).toContainText(/recorded incident actions shown/u);
+      await expect(status).toContainText(/recorded events? shown/u);
       return;
     }
     await page.waitForTimeout(200);

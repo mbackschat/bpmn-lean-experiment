@@ -27,6 +27,7 @@ import type {
   ResolvedAuditFocus,
 } from "./incident-audit-load.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
+import { recordedEventCountText } from "./recorded-event-count.ts";
 import styles from "./incident-audit-panel.module.css";
 
 export type IncidentAuditPanelProps = Readonly<{
@@ -132,7 +133,7 @@ export function IncidentAuditPanel({
       ) : null}
 
       <p ref={status} tabIndex={-1} className={styles.status} role="status">
-        {loading ? "Loading incident action audit…" : searched ? `${events.length} recorded actions shown.` : "Incident action audit is ready."}
+        {loading ? "Loading incident action audit…" : searched ? recordedEventCountText(events.length) : "Incident action audit is ready."}
       </p>
       {error === null ? null : <p role="alert" ref={errorAlert} tabIndex={-1} className={styles.error}>{error}</p>}
       {!loading && error === null && searched && events.length === 0

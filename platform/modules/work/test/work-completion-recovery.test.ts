@@ -226,6 +226,31 @@ for (const [identity, sql] of [
   });
 });
 
+for (const [column, value] of [
+  ["action_id", "'moved'"],
+  ["actor_id", "'somebody-else'"],
+  ["hosting_process_instance_id", "'elsewhere'"],
+  ["task_process_instance_id", "'elsewhere'"],
+  ["element_id", "CAST(X'63FF' AS TEXT)"],
+  ["activation", "activation + 1"],
+  ["claim_generation", "claim_generation + 1"],
+] as const) test(`an action whose ${column} says otherwise than its binding is reported and keeps neither the start nor another one`, async () => {
+  await withPlatform(async ({ databaseFile, claim, reserve, start, repository, reported }) => {
+    await claim();
+    await reserve("complete-1");
+    await reserve("complete-damaged", 1, "other-task");
+    const database = new DatabaseSync(databaseFile);
+    try {
+      database.exec(`UPDATE work_completions SET ${column} = ${value} WHERE action_id = 'complete-damaged'`);
+    } finally {
+      database.close();
+    }
+    assert.deepEqual((await start(committed)).requests.map(({ stimulus }) => stimulus.commandId), ["complete-1"]);
+    assert.equal((await repository.getCompletionAction("complete-1"))?.state, "committed");
+    assert.equal(reported.length, 1);
+  });
+});
+
 async function withPlatform(
   run: (platform: Readonly<{
     databaseFile: string;

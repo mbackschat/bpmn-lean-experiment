@@ -25,6 +25,12 @@ export class NotTakenError extends Error {
 }
 
 /**
+ * Of a `NotTakenError` no refuser threw: each Run the client asked in turn continued as new without ever accepting the
+ * input, and showed so when it was asked again after it had closed; and the chain remembers no commit of it.
+ */
+export const chainMovedOnCode = "host.chain.movedOn";
+
+/**
  * The host refused this sending for good, as `code` says, and whether it took an earlier sending of the same request could
  * not be read: `cause` is that read's failure. So the refusal is no word on the request, and a caller records none; the
  * request may be made again.

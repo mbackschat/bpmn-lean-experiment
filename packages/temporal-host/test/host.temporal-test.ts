@@ -898,6 +898,33 @@ for (const [runs, historyEventBudget] of [["one Run", null], ["a chain of Runs",
   });
 }
 
+test("a Run that continued as new answers the input it took when that is sent to it again, and finds no other", async () => {
+  const id = workflowId("answered-by-its-run");
+  const program = await boundarySequence("message", true, ["T1", []], ["T2", []]);
+  await client.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: 5 },
+    start: { kind: "start", commandId: "start", instanceId, variables: [] } });
+  const [first, second] = [completeTask("complete-1", "T1", 1), completeTask("complete-2", "T2", 1)];
+  const chain = environment.client.workflow.getHandle(id);
+  // The Run that takes the input is the current one of the call, which a rollover due since the start may have replaced already.
+  const answer = await client.command(id, first, inputUpdateId("command", first));
+  assert.equal(answer.outcome, "committed");
+  let took: string | undefined;
+  for (let runId: string | undefined = (await until("the next Run", () => chain.describe(), ({ raw, runId: current }) =>
+    raw.workflowExecutionInfo?.firstRunId !== current)).raw.workflowExecutionInfo?.firstRunId ?? undefined; took === undefined && runId;) {
+    const { events } = await environment.client.workflow.getHandle(id, runId).fetchHistory();
+    if (events?.some((event) => event.workflowExecutionUpdateAcceptedEventAttributes?.protocolInstanceId === inputUpdateId("command", first))) took = runId;
+    runId = events?.at(-1)?.workflowExecutionContinuedAsNewEventAttributes?.newExecutionRunId ?? undefined;
+  }
+  await until("the end of the Run that took the input", () => environment.client.workflow.getHandle(id, took).describe(), ({ status }) => status.name === "CONTINUED_AS_NEW");
+  const run = environment.client.workflow.getHandle(id, took);
+  const again = await run.startUpdate("command", { args: [first], updateId: inputUpdateId("command", first), waitForStage: "ACCEPTED" });
+  assert.deepEqual(await again.result(), answer);
+  await assert.rejects(run.startUpdate("command", { args: [second], updateId: inputUpdateId("command", second), waitForStage: "ACCEPTED" }), WorkflowNotFoundError);
+  await assert.rejects(run.getUpdateHandle(inputUpdateId("command", second)).result(), WorkflowNotFoundError);
+  assert.equal((await client.command(id, second, inputUpdateId("command", second))).outcome, "committed", "the client goes on to the Run that is current");
+  finished.push(id);
+});
+
 test("Temporal forgets the Update ID of an input the validator refused, so the same input may commit later in the Run", async () => {
   const id = workflowId("refused-then-committed");
   const program = await boundarySequence("message", true, ["T1", []], ["T2", []]);

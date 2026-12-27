@@ -73,13 +73,14 @@ export async function observeEngineProcessIncidents(
   }
 }
 
-/** Submits Retry or Cancel for the named incident generation; the kernel decides whether it is still open. */
-export async function submitEngineIncidentOperation(request: EngineIncidentOperationRequest): Promise<EngineCommandResult> {
+/** Submits Retry or Cancel for the named incident generation; the kernel decides whether it is still open (`submitCommand`). */
+export async function submitEngineIncidentOperation(request: EngineIncidentOperationRequest, sendBeforeEpochMs?: number):
+  Promise<EngineCommandResult> {
   const locator = parseEngineProcessLocator(request.locator);
   const commandId = requireWireString(request.operation.commandId, "commandId");
   const occurrence = requireOccurrence(request.operation.incident.occurrence, "incident.occurrence");
   const generation = request.operation.incident.generation;
   if (!Number.isSafeInteger(generation) || generation < 1) throw new RangeError("incident.generation must be a positive safe integer");
   return submitCommand(request.host, locator, request.hostingProcessInstanceId,
-    { kind: "command", commandId, occurrence, action: { kind: request.operation.kind, generation } });
+    { kind: "command", commandId, occurrence, action: { kind: request.operation.kind, generation } }, sendBeforeEpochMs);
 }

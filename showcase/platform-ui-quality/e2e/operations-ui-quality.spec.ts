@@ -300,7 +300,7 @@ test("top history filtering and paging preserve incident context @responsive", a
   await audit.getByRole("button", { name: "Apply filters" }).click();
   await incidents.getByRole("button", { name: "Load more incident actions" }).click();
   await expect(incidents.getByRole("status")).toBeFocused();
-  await expect(incidents.getByRole("status")).toHaveText("2 recorded incident actions shown.");
+  await expect(incidents.getByRole("status")).toHaveText("2 recorded events shown.");
   await assertNoOverflow(audit, "top history");
   await assertNoOverflow(audit.locator("form"), "history filters");
   const rows = incidents.getByRole("table").getByRole("row");

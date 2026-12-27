@@ -198,6 +198,34 @@ async function requestedBy<T>(client: Client, workflowId: string, runId: string,
   return undefined;
 }
 
+/** What a Run that closed has of an Update it did not find when it was sent. */
+export type Missed =
+  | { readonly kind: "answered"; readonly answer: unknown }
+  /** It never accepted it, and the chain closed for good, or went on in another Run. */
+  | { readonly kind: "closed" }
+  | { readonly kind: "continued" };
+
+/**
+ * What the Run `runId` has of the Update `updateId`, which it did not find when it was sent. That answer alone proves
+ * nothing: whoever waited while the Run closed is told so as well, and so is who asks for a Run Temporal removed. A Run
+ * that is closed takes nothing any more, so it is asked anew once it is seen closed, and must still stand afterwards
+ * (`takenBy`). Anything else is thrown: a Run that runs, one that accepted the Update and never answered it, and a read
+ * that failed.
+ */
+export async function missedBy(client: Client, workflowId: string, runId: string, updateId: string): Promise<Missed> {
+  const { status } = await client.workflow.getHandle(workflowId, runId).describe();
+  const continued = status.name === "CONTINUED_AS_NEW";
+  if (!continued && !closedForGood[status.code]) {
+    throw new Error(`the Run ${runId} of ${workflowId} is ${status.name}, yet an Update found no Workflow to take it`);
+  }
+  const taken = await takenBy(client, workflowId, runId, updateId);
+  switch (taken.kind) {
+    case "answered": return taken;
+    case "never": return { kind: continued ? "continued" : "closed" };
+    case "unanswered": throw new Error(`the Run ${runId} of ${workflowId} accepted an Update and closed without its answer`);
+  }
+}
+
 /**
  * What the closed Run `runId` did with the Update `updateId`. The server finds an Update a closed Run accepted, and no other
  * (Server 1.31.2, `service/history/api/pollupdate/api.go`, `update/registry.go` 205-220 and 455-481). It answers alike

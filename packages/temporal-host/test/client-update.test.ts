@@ -1,8 +1,8 @@
 /**
- * The client's verdict when Temporal answers an Update with `WorkflowNotFoundError`, which SDK 1.27.0 raises both for
- * an address it never held or no longer retains and for a Workflow that has closed. The client tells them apart by
- * describing the address. The Temporal client here is a stub of exactly those two calls, so this runs without a server;
- * the hosted witness in `host.temporal-test.ts` holds the same verdicts against a real server.
+ * What the client makes of a Run that does not find an Update (`WorkflowNotFoundError`), which SDK 1.27.0 raises for an
+ * address it never held or no longer retains, for a Run that closed without the Update and for whoever waited while a Run
+ * closed. The Temporal client here is a stub of the calls that tell them apart, so this runs without a server; the hosted
+ * witnesses in `host.temporal-test.ts` hold the same verdicts against a real server.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -17,6 +17,10 @@ const { rejectionType } = await import(new URL("../dist/protocol.js", import.met
   typeof import("../src/protocol.ts");
 const { CapacityBound, capacityCode } = await import(new URL("../dist/capacity.js", import.meta.url).href) as
   typeof import("../src/capacity.ts");
+const { currentTransmissions } = await import(new URL("../dist/transmissions.js", import.meta.url).href) as
+  typeof import("../src/transmissions.ts");
+const { inputUpdateId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
+  typeof import("../src/population-address.ts");
 const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as
   typeof import("../src/not-taken.ts");
 
@@ -26,7 +30,8 @@ type Description = Readonly<{ status: Readonly<{ name: string; code?: number }> 
 function clientDescribing(description: Description): Client {
   const notFound = (workflowId: string) => new WorkflowNotFoundError("workflow not found", workflowId, undefined);
   const handle = (workflowId: string) => ({
-    executeUpdate: () => Promise.reject(notFound(workflowId)),
+    startUpdate: () => Promise.reject(notFound(workflowId)),
+    getUpdateHandle: () => ({ result: () => Promise.reject(notFound(workflowId)) }),
     describe: () => description === "not found" ? Promise.reject(notFound(workflowId))
       : description instanceof Error ? Promise.reject(description)
       : Promise.resolve({ workflowId, type: "process", taskQueue: "queue", memo: undefined, runId: "W-run", raw: {}, ...description }),
@@ -52,27 +57,34 @@ test("a chain is described as ended outside only when Temporal says it was termi
 });
 
 test("an Update to a Workflow Temporal still describes as closed is workflow-closed", async () => {
-  const client = new ProcessClient(clientDescribing({ status: { name: "COMPLETED" } }), "queue");
+  const client = new ProcessClient(clientDescribing({ status: { name: "COMPLETED", code: 2 } }), "queue");
   assert.deepEqual(await client.command("W", stimulus), { outcome: "rejected", code: "workflow-closed", revision: null });
 });
 
 test("a describe that fails otherwise, or finds the address running, propagates instead of choosing a verdict", async () => {
   const unavailable = new Error("connection refused");
   await assert.rejects(new ProcessClient(clientDescribing(unavailable), "queue").command("W", stimulus), unavailable);
-  await assert.rejects(new ProcessClient(clientDescribing({ status: { name: "RUNNING" } }), "queue").command("W", stimulus),
-    /running/u);
+  await assert.rejects(new ProcessClient(clientDescribing({ status: { name: "RUNNING", code: 1 } }), "queue").command("W", stimulus),
+    /is RUNNING/u);
 });
+
+type Transmissions = NonNullable<ReturnType<typeof currentTransmissions>>;
+const codes = Object.values(CapacityBound).map(capacityCode);
+/** A client whose Run refuses every Update with `code`; `transmitted` is what its connection records of the call. */
+const refusing = (code: string, transmitted: (call: Transmissions) => void): Client => ({ workflow: { getHandle: () => ({
+  describe: () => Promise.resolve({ runId: "W-run", raw: {} }),
+  startUpdate: () => {
+    transmitted(currentTransmissions()!);
+    return Promise.reject(new WorkflowUpdateFailedError("Workflow Update failed",
+      ApplicationFailure.create({ message: code, type: rejectionType, nonRetryable: true })));
+  },
+}) } }) as unknown as Client;
 
 // A full fence opens again by itself, so its refusal says nothing about the command and no caller may record it.
 test("a chain that could not take the Update at that moment is a not-taken error, and every other refusal a verdict", async () => {
-  const refusing = (code: string): Client => ({ workflow: { getHandle: () => ({
-    executeUpdate: () => Promise.reject(new WorkflowUpdateFailedError("Workflow Update failed",
-      ApplicationFailure.create({ message: code, type: rejectionType, nonRetryable: true }))),
-  }) } }) as unknown as Client;
-  const codes = Object.values(CapacityBound).map(capacityCode);
   const thrown: string[] = [];
   for (const code of [...codes, "unknown-user-task"]) {
-    const client = new ProcessClient(refusing(code), "queue");
+    const client = new ProcessClient(refusing(code, (call) => { call.seen(); }), "queue");
     for (const submit of ["command", "deliver", "timerFire", "effectResult"] as const) {
       const answer = await client[submit]("W", stimulus).catch((error: unknown) => error);
       if (answer instanceof NotTakenError) {
@@ -82,4 +94,160 @@ test("a chain that could not take the Update at that moment is a not-taken error
     }
   }
   assert.deepEqual(thrown, ["host.capacity.history", "host.capacity.updates", "host.capacity.updatesInFlight"]);
+});
+
+test("no refusal is a verdict once a transmission before it went unanswered, or where the connection records none", async () => {
+  for (const code of [...codes, "unknown-user-task", "workflow-closed"]) {
+    for (const [transmitted, told] of [
+      [(call: Transmissions) => { call.seen(); call.unanswered(); }, /may still be taken/u],
+      [() => undefined, /records no transmissions/u],
+    ] as const) {
+      await assert.rejects(new ProcessClient(refusing(code, transmitted), "queue").command("W", stimulus, "a name"),
+        (error: Error) => !(error instanceof NotTakenError) && error.message.includes(code) && told.test(error.message));
+    }
+  }
+});
+
+const answered = { outcome: "committed", code: null, revision: 7 };
+const notFound = (): WorkflowNotFoundError => new WorkflowNotFoundError("workflow execution already completed", "W", undefined);
+const statusCodes = { RUNNING: 1, COMPLETED: 2, TERMINATED: 5, CONTINUED_AS_NEW: 6 } as const;
+/** One Run of a chain: `sent` is what the call that sends the Update meets, `asked` what a later read of its outcome does. */
+interface StubRun {
+  readonly status: keyof typeof statusCodes;
+  readonly first?: string;
+  readonly sent?: () => Promise<unknown>;
+  readonly asked?: () => Promise<unknown>;
+  /** How often the Run is still described by its ID; without it, always. */
+  readonly described?: number;
+}
+
+type Reads = Readonly<{
+  /** What the chain's ledger answers for an input, as the one page of its text. */
+  remembered?: () => Promise<unknown>;
+  /** Met by each reading of the chain's current Run, before it is answered. */
+  describing?: () => Promise<void>;
+}>;
+
+/** A client over the Runs of one chain, each of which is current until a call sent it an Update, and the Updates it was sent. */
+const chainOf = (...runs: readonly StubRun[]) => chainRead({}, ...runs);
+function chainRead({ remembered = () => Promise.reject(new Error("no Worker answers")), describing = () => Promise.resolve() }: Reads, ...runs: readonly StubRun[]) {
+  const sent: string[] = [];
+  const described = new Map<number, number>();
+  let current = 0;
+  const description = (index: number) => {
+    const { status, first = "run-0" } = runs[index]!;
+    return Promise.resolve({ runId: `run-${String(index)}`, status: { name: status, code: statusCodes[status] }, raw: { workflowExecutionInfo: { firstRunId: first } } });
+  };
+  const missing = () => Promise.reject(notFound());
+  const client = { workflow: { getHandle: (_workflowId: string, runId?: string) => {
+    const index = runId === undefined ? current : Number(runId.slice("run-".length));
+    const run = runs[index]!;
+    return {
+      describe: async () => {
+        if (runId === undefined) {
+          await describing();
+          return description(current);
+        }
+        const times = (described.get(index) ?? 0) + 1;
+        described.set(index, times);
+        return times > (run.described ?? Infinity) ? missing() : description(index);
+      },
+      startUpdate: async (_update: unknown, { updateId, waitForStage }: { readonly updateId: string; readonly waitForStage: string }) => {
+        assert.equal(waitForStage, "ACCEPTED");
+        assert.notEqual(runId, undefined, "an input names the Run it is sent to");
+        sent.push(`${runId!} ${updateId}`);
+        current = Math.min(index + 1, runs.length - 1);
+        return (run.sent ?? missing)();
+      },
+      getUpdateHandle: () => ({ result: run.asked ?? missing }),
+      query: async () => {
+        const text = JSON.stringify(await remembered());
+        return { text, length: text.length, digest: "one page", from: 0 };
+      },
+    };
+  } } } as unknown as Client;
+  return { sent, command: (updateId?: string, sendBeforeEpochMs?: number) =>
+    new ProcessClient(client, "queue").command("W", stimulus, updateId, sendBeforeEpochMs) };
+}
+const taking = () => Promise.resolve({ result: () => Promise.resolve(answered) });
+
+test("an input goes on to the next Run, under one Update ID, once the Run it was sent to closed without ever accepting it", async () => {
+  for (const updateId of ["a name", undefined]) {
+    const chain = chainOf({ status: "CONTINUED_AS_NEW" }, { status: "RUNNING", sent: taking });
+    assert.deepEqual(await chain.command(updateId), answered);
+    const [first, second, ...more] = chain.sent.map((line) => line.split(" ", 2) as [string, string]);
+    assert.deepEqual([first![0], second![0], more], ["run-0", "run-1", []]);
+    assert.equal(first![1], second![1]);
+  }
+});
+
+test("a Run that did not find an input it had accepted is the one that answers it", async () => {
+  const chain = chainOf({ status: "CONTINUED_AS_NEW", asked: () => Promise.resolve(answered) }, { status: "RUNNING", sent: taking });
+  assert.deepEqual(await chain.command("a name"), answered);
+  assert.equal(chain.sent.length, 1);
+});
+
+for (const [what, runs, told] of [
+  ["accepted the input and closed without an answer", [{ status: "CONTINUED_AS_NEW", asked: () => Promise.reject(new WorkflowUpdateFailedError("closed", undefined)) }], /accepted an Update/u],
+  ["accepted the input, whose outcome is found no more", [{ status: "RUNNING", sent: () => Promise.resolve({ result: () => Promise.reject(notFound()) }) }], /accepted the input/u],
+  ["is removed before it is seen closed", [{ status: "CONTINUED_AS_NEW", described: 0 }], /already completed/u],
+  ["is removed while it is asked again", [{ status: "CONTINUED_AS_NEW", described: 1 }], /removed the Run/u],
+  ["cannot be asked again", [{ status: "CONTINUED_AS_NEW", asked: () => Promise.reject(new Error("connection refused")) }], /connection refused/u],
+  ["was closed by a Reset", [{ status: "TERMINATED" }], /not the last one/u],
+  ["belongs to a chain that gave way to another", [{ status: "CONTINUED_AS_NEW" }, { status: "RUNNING", first: "run-1", sent: taking }], /gave way/u],
+] as const satisfies readonly (readonly [string, readonly StubRun[], RegExp])[]) {
+  test(`an input whose Run ${what} has no verdict and is sent to no other Run`, async () => {
+    const chain = chainOf(...runs, { status: "RUNNING", sent: taking });
+    await assert.rejects(chain.command("a name"), (error: Error) => !(error instanceof NotTakenError) && told.test(error.message));
+    assert.equal(chain.sent.length, 1);
+  });
+}
+
+test("an input three Runs closed without is not taken, by a code no refuser gives", async () => {
+  const chain = chainOf(...Array.from({ length: 4 }, () => ({ status: "CONTINUED_AS_NEW" }) as const));
+  await assert.rejects(chain.command("a name"), (error: Error) => error instanceof NotTakenError && error.code === "host.chain.movedOn");
+  assert.equal(chain.sent.length, 3);
+});
+
+const contentName = inputUpdateId("command", stimulus);
+const moving = (count: number, last: Partial<StubRun> = {}): readonly StubRun[] =>
+  [...Array.from({ length: count }, () => ({ status: "CONTINUED_AS_NEW" }) as const), { status: "RUNNING", ...last }];
+
+for (const [what, reads, last, holds] of [
+  ["remembers its commit is an answer still owed", { remembered: () => Promise.resolve(answered) }, {},
+    (error: Error) => !(error instanceof NotTakenError) && /committed and its answer is still owed/u.test(error.message)],
+  ["remembers no commit is not taken", { remembered: () => Promise.resolve(null) }, {},
+    (error: Error) => error instanceof NotTakenError && error.code === "host.chain.movedOn"],
+  ["cannot be asked for its commit is in doubt", {}, {},
+    (error: Error) => !(error instanceof NotTakenError) && /no Worker answers/u.test(error.message)],
+  ["gave way to another one, which remembers no commit, is in doubt", { remembered: () => Promise.resolve(null) }, { first: "run-3" },
+    (error: Error) => !(error instanceof NotTakenError) && /gave way/u.test(error.message)],
+] as const satisfies readonly (readonly [string, Reads, Partial<StubRun>, (error: Error) => boolean])[]) {
+  test(`an input three Runs closed without, whose chain ${what}`, async () => {
+    const chain = chainRead(reads, ...moving(3, last));
+    await assert.rejects(chain.command(contentName), holds);
+    assert.equal(chain.sent.length, 3);
+  });
+}
+
+test("a closed chain's remembered answer is told only while the same chain holds the address", async () => {
+  const reads = { remembered: () => Promise.resolve(answered) };
+  assert.deepEqual(await chainRead(reads, { status: "COMPLETED" }).command(contentName), answered);
+  await assert.rejects(chainRead(reads, { status: "COMPLETED" }, { status: "RUNNING", first: "run-1" }).command(contentName), /gave way/u);
+});
+
+test("a call its caller gave up while the Run was looked up sends nothing, at first and between two Runs", async (context) => {
+  for (const answeredLate of [1, 2]) {
+    context.mock.timers.enable({ apis: ["Date"], now: 0 });
+    let read = 0;
+    const describing = () => {
+      read += 1;
+      if (read === answeredLate) context.mock.timers.setTime(100);
+      return Promise.resolve();
+    };
+    const chain = chainRead({ describing }, ...moving(1, { sent: taking }));
+    await assert.rejects(chain.command(contentName, 100), /no longer waits/u);
+    assert.equal(chain.sent.length, answeredLate - 1);
+    context.mock.timers.reset();
+  }
 });
