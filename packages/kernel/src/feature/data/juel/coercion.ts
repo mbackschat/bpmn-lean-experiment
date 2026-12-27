@@ -350,6 +350,71 @@ export function javaTrim(value: string): string {
   return value.slice(start, end);
 }
 
+// UTF-16
+//
+// The searches Java's `String` methods make, by code unit, in time linear in both texts (Knuth, Morris, Pratt). The
+// built-in `replaceAll`, `includes`, `indexOf` and `lastIndexOf` are not used: V8 compares again from every place where a
+// long part of the needle matched. With a needle of one letter but for its middle, in 1,050,624 of that letter, a
+// `replaceAll` took 214 ms for 1,024 letters, 985 ms for 4,096 and more than 18 s for 525,312 (Node 26.14, 2026-12-27),
+// and a Workflow activation has 5 s.
+
+/**
+ * Calls `found` with the start of each match of the nonempty `needle`, ascending, until it answers `false`. The match after
+ * one begins behind it, or, where `overlapping`, at any later unit.
+ */
+function eachMatch(needle: string, haystack: string, overlapping: boolean, found: (start: number) => boolean): void {
+  if (needle.length > haystack.length) return;
+  // Per unit of the needle, the length of the longest proper prefix of it that ends there: a typed array, as a needle can
+  // be as long as any computed text.
+  const borders = new Int32Array(needle.length);
+  const extended = (matched: number, unit: number): number => {
+    let length = matched;
+    while (length > 0 && needle.charCodeAt(length) !== unit) length = borders[length - 1] as number;
+    return needle.charCodeAt(length) === unit ? length + 1 : length;
+  };
+  for (let at = 1, border = 0; at < needle.length; at += 1) {
+    border = extended(border, needle.charCodeAt(at));
+    borders[at] = border;
+  }
+  for (let at = 0, matched = 0; at < haystack.length; at += 1) {
+    matched = extended(matched, haystack.charCodeAt(at));
+    if (matched < needle.length) continue;
+    if (!found(at + 1 - needle.length)) return;
+    matched = overlapping ? borders[needle.length - 1] as number : 0;
+  }
+}
+
+/** Java `String.indexOf`: the first start of `needle`, or -1; an empty one starts at 0. */
+export function firstIndex(needle: string, haystack: string): number {
+  let first = needle.length === 0 ? 0 : -1;
+  if (first < 0) eachMatch(needle, haystack, false, (start) => { first = start; return false; });
+  return first;
+}
+
+/** Java `String.lastIndexOf`: the last start of `needle`, or -1; an empty one starts at the end. */
+export function lastIndex(needle: string, haystack: string): number {
+  let last = needle.length === 0 ? haystack.length : -1;
+  if (last < 0) eachMatch(needle, haystack, true, (start) => { last = start; return true; });
+  return last;
+}
+
+/**
+ * Java `String.replace(CharSequence, CharSequence)`: every match of `target`, left to right, becomes `replacement`, taken
+ * literally; an empty target matches before each unit and at the end.
+ */
+export function replaceUnits(target: string, replacement: string, value: string): string {
+  let out = "";
+  let from = 0;
+  const replace = (start: number): boolean => {
+    out += value.slice(from, start) + replacement;
+    from = start + target.length;
+    return true;
+  };
+  if (target.length === 0) for (let start = 0; start <= value.length; start += 1) replace(start);
+  else eachMatch(target, value, false, replace);
+  return out + value.slice(from);
+}
+
 // Operand classes (NumberOperations, BooleanOperations; EL §1.7 to §1.11)
 //
 // Java's binary operators test their operands' classes in a fixed order, and the first class either operand has decides
