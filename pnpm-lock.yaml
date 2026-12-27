@@ -201,9 +201,6 @@ importers:
         specifier: 10.3.1
         version: 10.3.1
     devDependencies:
-      ajv:
-        specifier: 8.20.0
-        version: 8.20.0
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -233,6 +230,10 @@ importers:
       '@bpmn-lean/temporal-host':
         specifier: workspace:*
         version: link:../temporal-host
+    devDependencies:
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
 
   packages/kernel: {}
 

@@ -26,5 +26,8 @@
     "@bpmn-lean/bpmn-source": "workspace:*",
     "@bpmn-lean/kernel": "workspace:*",
     "@bpmn-lean/temporal-host": "workspace:*"
+  },
+  "devDependencies": {
+    "ajv": "8.20.0"
   }
 }
