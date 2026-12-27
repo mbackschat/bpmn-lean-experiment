@@ -7,6 +7,7 @@
  */
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, chainRefusal, objectBytes, textWithin } from "./capacity.js";
 import { RunKind, Scheduling, type CommandResult, type Halt, type HostConfig } from "./host-contract.js";
+import { handlerKeyBytes } from "./handler-queue.js";
 import { planHost } from "./host-machine.js";
 import { answeredInput, carriedInputs, inputLedgerReserveBytes, type RecordedInput } from "./input-ledger.js";
 import type { PopulationCarry, PopulationScope } from "./population-contract.js";
@@ -213,6 +214,7 @@ export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: Publica
     stateBytes,
     batchBytes: lastBatchBytes(log, next),
     activityRequestBytes: plan === null ? [] : [...plan.startEffects, ...plan.evaluateScripts].map(canonicalBytes),
+    handlerKeyBytes: (plan?.startEffects ?? []).map(handlerKeyBytes),
     timers: plan?.armTimers.length ?? 0,
     continuationBytes: continuationBytes(frame, stateBytes, next.cursor, judgedPart({ ...carry, registeredAddresses })) +
       inputLedgerReserveBytes + haltReserveBytes,

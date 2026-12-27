@@ -20,12 +20,12 @@ const { CapacityBound, chainCapacity } = capacity;
 
 const KiB = 1_024;
 
-test("the table holds the approved values with the two raises of 2026-11-13, the element identifier row of 2026-12-09 and the callers' history of 2026-12-27", () => {
+test("the table holds the approved values with the two raises of 2026-11-13, the element identifier row of 2026-12-09 and the callers' history and handler key of 2026-12-27", () => {
   assert.deepEqual(chainCapacity, {
     historyEvents: 8_000, historyBytes: 8 * KiB * KiB, callerHistoryEvents: 16_000, callerHistoryBytes: 16 * KiB * KiB, retainedPublicationBytes: 2 * KiB * KiB, updatesPerRun: 1_500,
     updatesInFlight: 8, pendingActivities: 32, pendingTimers: 64, programBytes: 192 * KiB, elementIdentifierBytes: 255, startBytes: 64 * KiB,
     stimulusBytes: 64 * KiB, stateBytes: 256 * KiB, publicationBatchBytes: 64 * KiB, queryBytes: 192 * KiB,
-    effectRequestBytes: 64 * KiB, effectResultBytes: 64 * KiB, effectFailureBytes: 16 * KiB, continuationBytes: 448 * KiB,
+    effectRequestBytes: 64 * KiB, handlerKeyBytes: 720, effectResultBytes: 64 * KiB, effectFailureBytes: 16 * KiB, continuationBytes: 448 * KiB,
   });
   assert.equal(capacity.capacityCode(CapacityBound.PublicationBatch), "host.capacity.publicationBatch");
 });
@@ -44,6 +44,7 @@ const fitting: import("../src/capacity.ts").ChainMeasures = {
   stateBytes: chainCapacity.stateBytes,
   batchBytes: chainCapacity.publicationBatchBytes,
   activityRequestBytes: Array.from({ length: chainCapacity.pendingActivities }, () => chainCapacity.effectRequestBytes),
+  handlerKeyBytes: [chainCapacity.handlerKeyBytes],
   timers: chainCapacity.pendingTimers,
   continuationBytes: chainCapacity.continuationBytes,
 };
@@ -55,6 +56,7 @@ test("a candidate exactly at every chain bound fits, and one unit past any bound
   assert.equal(over({ batchBytes: chainCapacity.publicationBatchBytes + 1 }), CapacityBound.PublicationBatch);
   assert.equal(over({ activityRequestBytes: [...fitting.activityRequestBytes, 1] }), CapacityBound.PendingActivities);
   assert.equal(over({ activityRequestBytes: [chainCapacity.effectRequestBytes + 1] }), CapacityBound.EffectRequest);
+  assert.equal(over({ handlerKeyBytes: [1, chainCapacity.handlerKeyBytes + 1] }), CapacityBound.HandlerKey);
   assert.equal(over({ timers: chainCapacity.pendingTimers + 1 }), CapacityBound.PendingTimers);
   assert.equal(over({ continuationBytes: chainCapacity.continuationBytes + 1 }), CapacityBound.Continuation);
   assert.equal(over({ stateBytes: chainCapacity.stateBytes + 1, continuationBytes: chainCapacity.continuationBytes + 1 }),

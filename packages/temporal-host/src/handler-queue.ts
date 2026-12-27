@@ -1,0 +1,65 @@
+/**
+ * The Task Queue of an effect's handler. Each handler key, a protocol and an operation, has a queue of its own, so an
+ * effect waits for a Worker that serves its handler and no other Worker takes it. The name follows from the engine queue
+ * the Workflow runs on, which Continue-As-New keeps, and the key, which the committed state holds; so nothing stores or
+ * configures it, and an effect that runs again goes where it went before. This is the only place that forms the name:
+ * the Workflow sends to it and the Worker serves it.
+ */
+import { canonicalJson } from "./canonical-json.js";
+import { canonicalBytes, chainCapacity } from "./capacity.js";
+
+/** What names a handler, exactly as the program's binding states it. */
+export interface HandlerKey {
+  readonly protocol: string;
+  readonly operation: string;
+}
+
+const mark = "bpmn-lean-effect";
+
+/**
+ * The bound on an engine queue's name, as JSON writes it without its quotes. With the longest key
+ * (`chainCapacity.handlerKeyBytes`) a handler queue's name takes 997 bytes, within the 1,000 Temporal Server 1.31.2
+ * takes by default (`limit.maxIDLength`). A server on MySQL stores 255 (`schema/mysql/v8/temporal/schema.sql`,
+ * `task_queue_id`), which this does not check, since neither the Workflow nor a Worker can see the server's store.
+ */
+export const engineQueueBytes = 255;
+
+export function handlerQueue(engineQueue: string, { protocol, operation }: HandlerKey): string {
+  return canonicalJson([mark, engineQueue, protocol, operation]);
+}
+
+/** The bytes a key takes in its queue's name, brackets included. */
+export function handlerKeyBytes({ protocol, operation }: HandlerKey): number {
+  return canonicalBytes([protocol, operation]);
+}
+
+/** Why `text` can be no part of a queue's name, `null` when it can. */
+function textRefusal(text: string): string | null {
+  return text.length === 0 ? "must be nonempty" : text.isWellFormed() ? null : "must be well-formed Unicode";
+}
+
+/** Why a Worker cannot serve `engineQueue` as the engine's own, `null` when it can. */
+export function engineQueueRefusal(engineQueue: string): string | null {
+  const text = textRefusal(engineQueue);
+  if (text !== null) return `the engine's Task Queue ${text}`;
+  if (canonicalBytes(engineQueue) - canonicalBytes("") > engineQueueBytes) {
+    return `the engine's Task Queue must take at most ${String(engineQueueBytes)} bytes`;
+  }
+  return engineQueue.startsWith(`["${mark}",`) ? "the engine's Task Queue must not be a handler's own" : null;
+}
+
+/** Why a Worker cannot serve `keys` together, `null` when it can; none at all is a Worker without handlers. */
+export function handlerKeysRefusal(keys: readonly HandlerKey[]): string | null {
+  const seen = new Set<string>();
+  for (const key of keys) {
+    const name = canonicalJson([key.protocol, key.operation]);
+    const text = textRefusal(key.protocol) ?? textRefusal(key.operation);
+    if (text !== null) return `the protocol and operation of a handler ${text}: ${name}`;
+    if (handlerKeyBytes(key) > chainCapacity.handlerKeyBytes) {
+      return `the protocol and operation of a handler must take at most ${String(chainCapacity.handlerKeyBytes)} bytes: ${name}`;
+    }
+    if (seen.has(name)) return `a handler is registered twice: ${name}`;
+    seen.add(name);
+  }
+  return null;
+}

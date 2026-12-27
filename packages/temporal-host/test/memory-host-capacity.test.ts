@@ -14,7 +14,7 @@ import type { JsonValue } from "../src/port.ts";
 import type { MemoryProcessHost } from "../src/memory-host.ts";
 import type { PopulationHost } from "../src/process-port.ts";
 import * as fx from "./fixtures/capacity-journey.ts";
-import { asyncBefore, flows, model, user } from "./fixtures/service-tasks.ts";
+import { asyncBefore, flows, model, service, user } from "./fixtures/service-tasks.ts";
 import { firstDisagreement } from "./large-values.ts";
 
 const { createMemoryProcessHost } = await import(new URL("../dist/memory-host.js", import.meta.url).href) as
@@ -232,6 +232,25 @@ test("effect request: an Activity request of exactly 64 KiB is planned, one byte
   const unchanged = await observed(over.host);
   assert.deepEqual(await over.host.command(workflowId, open), { outcome: "rejected", code: "host.capacity.effectRequest", revision: null });
   assert.equal(firstDisagreement(await observed(over.host), unchanged), null);
+});
+
+test("handler key: an effect whose protocol and operation take exactly 720 bytes is planned, one byte more refuses the step that reaches it", async () => {
+  const probe = "urn:bpmn-lean:effect-operation:probe-v1";
+  const text = JSON.stringify(await model(user("U"), service("S"), flows(["Start", "U"], ["U", "S"], ["S", "End"])));
+  const reach = async (extra: number) => {
+    const protocol = "urn:bpmn-lean:effect-protocol:activity-v1";
+    const operation = "o".repeat(chainCapacity.handlerKeyBytes - canonicalBytes([protocol, ""]) + extra);
+    const host = fresh();
+    await drive(host, JSON.parse(text.replaceAll(probe, operation)) as JsonValue, durable,
+      [{ kind: "start", commandId: "s", instanceId: fx.instanceId, variables: [] }]);
+    return { host, answer: await host.command(workflowId, fx.completeTask("open", "U", 1)) };
+  };
+  assert.ok(text.includes(probe), "the model's Service Task has the operation that is replaced");
+  const fitting = await reach(0);
+  assert.equal(fitting.answer.outcome, "committed", JSON.stringify(fitting.answer));
+  const over = await reach(1);
+  assert.deepEqual(over.answer, { outcome: "rejected", code: "host.capacity.handlerKey", revision: null });
+  assert.deepEqual((await over.host.hostView(workflowId)).view?.openWaits.map(({ id }) => id.elementId), ["U"], "the User Task stays open");
 });
 
 test("effect result: a result of exactly 64 KiB is applied, one byte more halts the chain without applying it", async () => {

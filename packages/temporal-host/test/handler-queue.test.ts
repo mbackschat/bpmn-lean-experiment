@@ -1,0 +1,56 @@
+/**
+ * The name of a handler's own Task Queue (`handler-queue.ts`): one name per engine queue, protocol and operation
+ * whatever characters they hold, never one that is too long for Temporal, and what a Worker refuses to register.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
+const { engineQueueRefusal, handlerKeyBytes, handlerKeysRefusal, handlerQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
+const { chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
+
+/** The server's default bound on a Task Queue's name, in bytes (`limit.maxIDLength`, Temporal Server 1.31.2). */
+const temporalNameLimit = 1_000;
+const bytes = (text: string): number => new TextEncoder().encode(text).length;
+
+test("the queue's name keeps the engine queue, the protocol and the operation apart, whatever characters they hold", () => {
+  assert.equal(handlerQueue("bpmn-semantic", { protocol: "urn:p", operation: "ship/order:1" }), '["bpmn-lean-effect","bpmn-semantic","urn:p","ship/order:1"]');
+  const parts = ["a", "b", "a,b", 'a","b', "a\"", "\\", "ü"];
+  const names = parts.flatMap((queue) => parts.flatMap((protocol) => parts.map((operation) => handlerQueue(queue, { protocol, operation }))));
+  assert.equal(new Set(names).size, parts.length ** 3);
+});
+
+test("the longest admitted engine queue and handler key give a name Temporal takes", () => {
+  const engineQueue = "q".repeat(255);
+  assert.equal(engineQueueRefusal(engineQueue), null);
+  const key = { protocol: "p".repeat(100), operation: "" };
+  const longest = { ...key, operation: "o".repeat(chainCapacity.handlerKeyBytes - handlerKeyBytes(key)) };
+  assert.equal(handlerKeyBytes(longest), chainCapacity.handlerKeyBytes);
+  assert.equal(handlerKeysRefusal([longest]), null);
+  assert.ok(bytes(handlerQueue(engineQueue, longest)) <= temporalNameLimit);
+  // Characters JSON escapes count as they are written.
+  const escaped = { protocol: "p", operation: '"'.repeat((chainCapacity.handlerKeyBytes - 8) / 2) };
+  assert.equal(handlerKeyBytes(escaped), chainCapacity.handlerKeyBytes);
+  assert.ok(bytes(handlerQueue(engineQueue, escaped)) <= temporalNameLimit);
+  assert.match(engineQueueRefusal('"'.repeat(200)) ?? "", /at most 255/u, "200 quotes are written as 400 bytes");
+});
+
+test("an engine queue that is empty, too long, no text or a handler's own is refused", () => {
+  for (const [queue, reason] of [["", /nonempty/u], ["\ud800", /well-formed/u], ["q".repeat(256), /at most 255/u],
+    [handlerQueue("q", { protocol: "p", operation: "o" }), /handler's own/u]] as const) {
+    assert.match(engineQueueRefusal(queue) ?? "", reason, JSON.stringify(queue));
+  }
+});
+
+test("a handler list with an empty part, a key that is too long or one named twice is refused, and an empty list is not", () => {
+  const key = { protocol: "p", operation: "o" };
+  assert.equal(handlerKeysRefusal([]), null);
+  assert.equal(handlerKeysRefusal([key, { ...key, operation: "o2" }, { ...key, protocol: "p2" }]), null);
+  for (const [keys, reason] of [
+    [[{ ...key, protocol: "" }], /nonempty/u],
+    [[{ ...key, operation: "" }], /nonempty/u],
+    [[{ ...key, operation: "\udc00" }], /well-formed/u],
+    [[{ ...key, operation: "o".repeat(chainCapacity.handlerKeyBytes) }], /at most 720/u],
+    [[key, { ...key, operation: "o2" }, { ...key }], /twice/u],
+  ] as const) assert.match(handlerKeysRefusal(keys) ?? "", reason);
+});

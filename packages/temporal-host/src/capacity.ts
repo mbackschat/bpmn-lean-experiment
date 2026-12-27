@@ -57,6 +57,8 @@ export const chainCapacity = {
   publicationBatchBytes: 64 * KiB,
   queryBytes: 192 * KiB,
   effectRequestBytes: 64 * KiB,
+  /** An effect's protocol and operation together, as they stand in the name of its handler's Task Queue (`handler-queue.ts`). */
+  handlerKeyBytes: 720,
   effectResultBytes: 64 * KiB,
   effectFailureBytes: 16 * KiB,
   /** The whole Continue-As-New argument of a process chain or of the population ingress. */
@@ -73,6 +75,7 @@ export enum CapacityBound {
   PublicationBatch = "publicationBatch",
   PendingActivities = "pendingActivities",
   EffectRequest = "effectRequest",
+  HandlerKey = "handlerKey",
   PendingTimers = "pendingTimers",
   EffectResult = "effectResult",
   EffectFailure = "effectFailure",
@@ -111,6 +114,7 @@ export const passingRefuser: Readonly<Record<CapacityBound, Refuser | null>> = {
   [CapacityBound.PublicationBatch]: null,
   [CapacityBound.PendingActivities]: null,
   [CapacityBound.EffectRequest]: null,
+  [CapacityBound.HandlerKey]: null,
   [CapacityBound.PendingTimers]: null,
   [CapacityBound.EffectResult]: null,
   [CapacityBound.EffectFailure]: null,
@@ -157,6 +161,8 @@ export interface ChainMeasures {
   readonly batchBytes: number;
   /** The Activities the candidate's open waits need, under durable scheduling; empty otherwise. */
   readonly activityRequestBytes: readonly number[];
+  /** The handler key of each effect among them that a handler answers (`handlerKeyBytes`). */
+  readonly handlerKeyBytes: readonly number[];
   /** The durable Timers its open waits need, under durable scheduling; 0 otherwise. */
   readonly timers: number;
   readonly continuationBytes: number;
@@ -168,6 +174,7 @@ export function chainRefusal(measures: ChainMeasures): CapacityBound | null {
   if (measures.batchBytes > chainCapacity.publicationBatchBytes) return CapacityBound.PublicationBatch;
   if (measures.activityRequestBytes.length > chainCapacity.pendingActivities) return CapacityBound.PendingActivities;
   if (measures.activityRequestBytes.some((bytes) => bytes > chainCapacity.effectRequestBytes)) return CapacityBound.EffectRequest;
+  if (measures.handlerKeyBytes.some((bytes) => bytes > chainCapacity.handlerKeyBytes)) return CapacityBound.HandlerKey;
   if (measures.timers > chainCapacity.pendingTimers) return CapacityBound.PendingTimers;
   if (measures.continuationBytes > chainCapacity.continuationBytes) return CapacityBound.Continuation;
   return null;
