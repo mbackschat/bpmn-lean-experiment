@@ -182,8 +182,42 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify Product 2 M1 through M4 and MUE Preview Alpha release acceptance
-        run: ./scripts/pnpm.sh run test:release:product2
+      - name: Build the release graph
+        id: release_build
+        run: ./scripts/pnpm.sh run build:release-product2
+
+      # One step per showcase, each run although another failed: a chain hid every showcase behind the first red one.
+      - name: Verify M1 definition deployment
+        if: ${{ !cancelled() && steps.release_build.outcome == 'success' }}
+        run: ./scripts/pnpm.sh run test:showcase:m1:built
+
+      - name: Verify M2 definition scheduling
+        if: ${{ !cancelled() && steps.release_build.outcome == 'success' }}
+        run: ./scripts/pnpm.sh run test:showcase:m2-definition-scheduling:built
+
+      - name: Verify M2 message start
+        if: ${{ !cancelled() && steps.release_build.outcome == 'success' }}
+        run: ./scripts/pnpm.sh run test:showcase:m2-message-start-ingress:built
+
+      - name: Verify M2 process instance search
+        if: ${{ !cancelled() && steps.release_build.outcome == 'success' }}
+        run: ./scripts/pnpm.sh run test:showcase:m2-process-instance-search:built
+
+      - name: Verify M2 correlated message
+        if: ${{ !cancelled() && steps.release_build.outcome == 'success' }}
+        run: ./scripts/pnpm.sh run test:showcase:m2-correlated-message-ingress:built
+
+      - name: Verify M3 human work
+        if: ${{ !cancelled() && steps.release_build.outcome == 'success' }}
+        run: ./scripts/pnpm.sh run test:showcase:m3-human-work:built
+
+      - name: Verify M4 incident operations
+        if: ${{ !cancelled() && steps.release_build.outcome == 'success' }}
+        run: ./scripts/pnpm.sh run test:showcase:m4-incident-operations:built
+
+      - name: Verify MUE Preview Alpha
+        if: ${{ !cancelled() && steps.release_build.outcome == 'success' }}
+        run: ./scripts/pnpm.sh run test:showcase:mue-preview-alpha:built
 
       - name: Upload release showcase failure evidence
         if: failure()

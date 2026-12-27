@@ -152,11 +152,9 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
     assert.match(root[name] ?? "", /^pnpm build:release-product2 && pnpm test:showcase:[^ ]+:built$/u);
     assert.equal(matches(root[name] ?? "", /\bbuild:/gu), 1, `${name} must prepare the union Product 2 graph once`);
   }
-  assert.equal(root["test:release:product2"], "pnpm build:release-product2 && pnpm test:showcase:m1:built && pnpm test:showcase:m2:built && pnpm test:showcase:m3-human-work:built && pnpm test:showcase:m4-incident-operations:built && pnpm test:showcase:mue-preview-alpha:built");
-  assert.equal(matches(root["test:release:product2"] ?? "", /\bbuild:/gu), 1);
   const prebuiltShowcaseCommands = new Map([
     ["test:showcase:m1:built", 1],
-    ["test:showcase:m2:built", 4],
+    ["test:showcase:m2-definition-scheduling:built", 1],
     ["test:showcase:m2-correlated-message-ingress:built", 1],
     ["test:showcase:m2-message-start-ingress:built", 1],
     ["test:showcase:m2-process-instance-search:built", 1],
