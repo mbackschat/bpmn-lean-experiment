@@ -617,7 +617,8 @@ async function slowPages(clock: () => number, wait: (name: PageName, attempt: nu
   };
   const collector = await deploy("collector");
   const chains = await Promise.all(Array.from({ length: collectors }, (_, index) => start("collector", collector, `Collector_${String(index)}`)));
-  const emitter = await start("emitter", await deploy("emitter"), "Emitter_1");
+  // The identity `fx.completeTask` names.
+  const emitter = await start("emitter", await deploy("emitter"), fx.instanceId);
   // A broadcast and a thrown Signal make the ingress ask for a page of either kind, and every collector waits again after each.
   assert.ok(!("refused" in await within("the broadcast", ingress.command("broadcast", { kind: "broadcast", commandId: "go", address: { name: "go" }, variables: [] }))));
   await committed(emitter, [fx.completeTask("throw", "Task", 1)]);
