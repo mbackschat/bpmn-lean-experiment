@@ -43,7 +43,8 @@ test("a stored SQLite value never reaches the log line of the request it fails",
     });
     first.close();
     const database = new DatabaseSync(databaseFile);
-    database.prepare("UPDATE work_audit_events SET event_json = ?").run(`{"${marker}":?}`);
+    // It names the actor the search filters by, so the search gets as far as reading it.
+    database.prepare("UPDATE work_audit_events SET event_json = ?").run(`{"actorId":"actor-1","${marker}":?}`);
     database.close();
     const repository = new SqliteAuditRepository(databaseFile);
     try {
