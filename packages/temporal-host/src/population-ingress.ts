@@ -478,6 +478,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   const scanRun: ScanRun = { room: historyHolds, mayRoll: () => acted && carriable() };
   /** The action under way needs more than this Run has left, and runs again in the next Run. */
   let rollsFirst = false;
+  /** Whether the next Run would hold more than this one, which then is not as good as fresh. */
+  const worthRolling = (): boolean => acted || accepted > updateBudget.resumed;
   /**
    * The state once the scan `action` answered as `next`. A fan-out the ingress cannot carry yet must find in this Run
    * what it needs until then, or it would wait in the end for a registration the Run can no longer take. If a fresh Run
@@ -489,7 +491,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     const receivers = receiversUntilCarried(port, frame, next);
     const lacking = receivers === 0 ? null : runLacks(accepted, receivers, canonicalBytes(next.current.item), historyHolds);
     if (lacking !== null) {
-      rollsFirst = (acted || accepted > updateBudget.resumed) && carriable();
+      rollsFirst = worthRolling() && carriable();
       if (rollsFirst) return state;
       if (action.kind !== "scanSnapshot") return refuseUnreached(port, frame, state, lacking);
     }
@@ -549,7 +551,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
         // The Run holds no further receiver. What the receivers threw may have made the fan-out need more of them than its
         // scan told; if it still cannot be carried it ends here, since a receiver reached now might never be answered.
         ahead = 0;
-        rollsFirst = carriable();
+        rollsFirst = worthRolling() && carriable();
         if (!rollsFirst) state = stopFanOut(port, state, lacking);
         continue;
       }
