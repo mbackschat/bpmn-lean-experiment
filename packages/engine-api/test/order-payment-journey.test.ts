@@ -13,7 +13,7 @@ import {
   EngineDefinitionCompilationStatus,
   EngineDefinitionStartStatus,
   EngineMessagePublicationMode,
-  EngineMessagePublicationStatus,
+  EnginePopulationCommandStatus,
   EngineOpenWorkStatus,
   EnginePopulationResolutionKind,
   EnginePopulationResultStatus,
@@ -115,7 +115,7 @@ async function publish(
     payload: payload === undefined ? null : text(payload), variables: [], businessKey: null,
     mode: EngineMessagePublicationMode.ExecutionsOnly,
   });
-  if (answer.status !== EngineMessagePublicationStatus.Resolved) throw new Error(`publication ${answer.status}`);
+  if (answer.status !== EnginePopulationCommandStatus.Resolved) throw new Error(`publication ${answer.status}`);
   assert.deepEqual(await observeEnginePopulationResult({ host, commandId }),
     { status: EnginePopulationResultStatus.Settled, result: answer.result });
   return answer.result.resolution;

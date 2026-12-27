@@ -13,7 +13,7 @@ import {
   EngineDefinitionCompilationStatus,
   EngineDefinitionStartStatus,
   EngineMessagePublicationMode,
-  EngineMessagePublicationStatus,
+  EnginePopulationCommandStatus,
   EngineOpenWorkStatus,
   EnginePopulationResolutionKind,
   EnginePopulationResultStatus,
@@ -134,7 +134,7 @@ const publication = (overrides: Partial<EngineMessagePublicationRequest>): Engin
 /** The publication's settled result, which must also be what its command identifier reads back. */
 async function published(request: EngineMessagePublicationRequest) {
   const answer = await publishEngineMessage(request);
-  if (answer.status !== EngineMessagePublicationStatus.Resolved) throw new Error(`publication ${answer.status}`);
+  if (answer.status !== EnginePopulationCommandStatus.Resolved) throw new Error(`publication ${answer.status}`);
   assert.deepEqual(await observeEnginePopulationResult({ host: runtime.host, commandId: request.commandId }),
     { status: EnginePopulationResultStatus.Settled, result: answer.result });
   return answer.result.resolution;
