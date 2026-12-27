@@ -22,6 +22,7 @@ import type {
   PostgresqlRow,
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
 import {
   ExecutionPublicationCursorError,
@@ -488,11 +489,7 @@ function exactByteText(value: unknown): string {
   if (!(value instanceof Uint8Array) || value.byteLength === 0) {
     throw new TypeError("stored byte text is invalid");
   }
-  const decoded = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(value);
-  if (!Buffer.from(decoded, "utf8").equals(Buffer.from(value))) {
-    throw new TypeError("stored byte text is not exact UTF-8");
-  }
-  return decoded;
+  return decodeExactText(value);
 }
 
 function nonnegative(value: unknown, label: string): number {
