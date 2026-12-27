@@ -1,0 +1,306 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "error-catch-reported-names-handler-boundary-code",
+    "sha256": "5231f62377a41c65066ba1e8fc20716cf0f2e5cbe49d2a0cd50e044362a5bbf8"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "f8d21e999bb7e0df3a8d3cee3fb6066b7f4bb9925a4f7c9132a1f4cc3264c44c"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "s01-start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": []
+      },
+      {
+        "afterCommandId": "s02-charge-fails",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "failMessage",
+            "value": {
+              "kind": "string",
+              "value": "Card declined"
+            }
+          },
+          {
+            "name": "taskSawCode",
+            "value": {
+              "kind": "string",
+              "value": "CHARGE_FAILED"
+            }
+          },
+          {
+            "name": "taskSawMessage",
+            "value": {
+              "kind": "string",
+              "value": "Card declined"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-recover",
+        "processInstanceCount": 0,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "failMessage",
+            "value": {
+              "kind": "string",
+              "value": "Card declined"
+            }
+          },
+          {
+            "name": "taskSawCode",
+            "value": {
+              "kind": "string",
+              "value": "CHARGE_FAILED"
+            }
+          },
+          {
+            "name": "taskSawMessage",
+            "value": {
+              "kind": "string",
+              "value": "Card declined"
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "s01-start",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "s02-charge-fails",
+        "tasks": [
+          {
+            "elementId": "UserTask_Recover",
+            "name": "Recover the order"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-recover",
+        "tasks": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "s01-start",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s02-charge-fails",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s03-recover",
+        "jobs": []
+      }
+    ],
+    "effectJobs": [
+      {
+        "afterCommandId": "s01-start",
+        "jobs": [
+          {
+            "elementId": "ServiceTask_Charge",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-charge-fails",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s03-recover",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "s01-start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s02-charge-fails",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s03-recover",
+        "state": "COMPLETED"
+      }
+    ],
+    "effectExecutions": [
+      {
+        "afterCommandId": "s02-charge-fails",
+        "schedule": "plainSuccess",
+        "invocations": 1,
+        "mutations": 1,
+        "initialRetries": 3,
+        "retriesAfterFirstFailure": null
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "s01-start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "ServiceTask_Charge",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s02-charge-fails",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "failMessage",
+            "value": {
+              "kind": "string",
+              "value": "Card declined"
+            }
+          },
+          {
+            "name": "taskSawCode",
+            "value": {
+              "kind": "string",
+              "value": "CHARGE_FAILED"
+            }
+          },
+          {
+            "name": "taskSawMessage",
+            "value": {
+              "kind": "string",
+              "value": "Card declined"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "UserTask_Recover",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Recover the order",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s03-recover",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "completed",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "failMessage",
+            "value": {
+              "kind": "string",
+              "value": "Card declined"
+            }
+          },
+          {
+            "name": "taskSawCode",
+            "value": {
+              "kind": "string",
+              "value": "CHARGE_FAILED"
+            }
+          },
+          {
+            "name": "taskSawMessage",
+            "value": {
+              "kind": "string",
+              "value": "Card declined"
+            }
+          }
+        ],
+        "openWaits": []
+      }
+    ]
+  }
+}
