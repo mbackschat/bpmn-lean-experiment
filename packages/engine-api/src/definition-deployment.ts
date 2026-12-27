@@ -23,6 +23,8 @@ import {
 } from "@bpmn-lean/temporal-host/host";
 
 import {
+  overlayIdentity,
+  requireBytes,
   requireWireString,
   sha256Hex,
   snapshotOverlay,
@@ -90,7 +92,7 @@ export enum EngineDeploymentStatus {
   Unproducible = "unproducible",
   /** The population had no room for the registration at that moment; the same registration may be made again. */
   NotTaken = "notTaken",
-  /** The bytes are not those the version was stored with. */
+  /** The bytes of the source or of its overlay are not those the version was stored with. */
   IntegrityFailure = "integrityFailure",
 }
 
@@ -134,13 +136,16 @@ export type EngineDeploymentResult =
  */
 export async function registerEngineDeployment(request: EngineDeploymentRequest): Promise<EngineDeploymentResult> {
   const { host } = request;
-  const compiled = await compileStored(request);
+  const stored = snapshot(request);
+  // Before the compiler or a record may answer: a record names the artifacts by their digests alone.
+  const damaged = damagedArtifact(stored);
+  if (damaged !== null) return damaged;
+  const compiled = await compileStored(stored);
   if ("status" in compiled) {
-    if (compiled.status === EngineDeploymentStatus.IntegrityFailure) return compiled;
-    const { profile, sourceOverlay: overlay } = request;
+    const { profile, sourceOverlay } = stored;
     const record = await host.population.deployment(engineDeploymentRequestId({
-      ref: { definitionKey: request.expectedProcessId, version: request.version, sha256: request.expectedSha256 },
-      profile: profile.id, sourceOverlay: overlay == null ? null : { id: overlay.id, sha256: overlay.sha256 } }));
+      ref: { definitionKey: stored.expectedProcessId, version: stored.version, sha256: stored.expectedSha256 },
+      profile: profile.id, sourceOverlay: overlayIdentity(sourceOverlay) }));
     return record === null ? compiled : decided(record.answer);
   }
   const deploymentRequestId = engineDeploymentRequestId(compiled.compilation.definition);
@@ -186,11 +191,12 @@ function decided(answer: DeploymentAnswer): EngineDeploymentResult {
 export async function compileDefinitionForDeployment(
   request: EngineDefinitionCompilationRequest & Readonly<{ host: EngineHost }>,
 ): Promise<EngineDefinitionCompilationResult> {
+  const { host } = request;
   const read = await readDefinition(request);
   if (!("decoded" in read)) return read;
   const admitted = admitDefinition(read);
   if ("program" in admitted) return admitted.compilation;
-  if (admitted.diagnostics[0].code !== calledProcessMissingCode || !await admittedWithRegistered(request.host, read.program)) {
+  if (admitted.diagnostics[0].code !== calledProcessMissingCode || !await admittedWithRegistered(host, read.program)) {
     return admitted;
   }
   return rejected(read.source, engineCrossDeploymentCallCode, null,
@@ -290,21 +296,42 @@ export async function engineDeploymentScope(host: EngineHost, definition: Engine
 
 type Failed = Extract<EngineDeploymentResult, { readonly failure: EngineFailure }>;
 
-async function compileStored(request: EngineDeploymentRequest): Promise<CompiledDefinition | Failed> {
-  if (!(request.bytes instanceof Uint8Array)) throw new TypeError("bytes must be a Uint8Array");
-  const sourceId = requireWireString(request.sourceId, "sourceId");
-  const expectedSha256 = requireWireString(request.expectedSha256, "expectedSha256");
-  const profile = snapshotProfile(request.profile);
-  const expectedProcessId = requireWireString(request.expectedProcessId, "expectedProcessId");
-  const { version } = request;
-  const read = await compileProgram({
-    bytes: Uint8Array.from(request.bytes), sourceId, expectedSha256, profile, sourceOverlay: snapshotOverlay(request.sourceOverlay),
+type StoredVersion = Omit<EngineDeploymentRequest, "host" | "sourceOverlay"> & Readonly<{ sourceOverlay: EngineSourceOverlaySelection | null }>;
+
+/** The request's own copy, taken before anything is awaited, since the caller may use its objects and buffers again. */
+function snapshot(request: EngineDeploymentRequest): StoredVersion {
+  return {
+    bytes: requireBytes(request.bytes, "bytes"),
+    sourceOverlay: snapshotOverlay(request.sourceOverlay),
+    sourceId: requireWireString(request.sourceId, "sourceId"),
+    expectedSha256: requireWireString(request.expectedSha256, "expectedSha256"),
+    profile: snapshotProfile(request.profile),
+    expectedProcessId: requireWireString(request.expectedProcessId, "expectedProcessId"),
+    version: request.version,
     limits: { maxBytes: request.limits.maxBytes, parserDeadlineMs: request.limits.parserDeadlineMs },
-  });
+  };
+}
+
+/** The failure of a source or an overlay whose bytes do not have the digest it was stored with, or `null`. */
+function damagedArtifact({ bytes, expectedSha256, sourceOverlay }: StoredVersion): Failed | null {
+  const artifacts = [["source", bytes, expectedSha256] as const,
+    ...sourceOverlay === null ? [] : [["source overlay", sourceOverlay.bytes, sourceOverlay.sha256] as const]];
+  for (const [name, content, expected] of artifacts) {
+    const actual = sha256Hex(content);
+    if (actual !== expected) {
+      return { status: EngineDeploymentStatus.IntegrityFailure, failure: { code: EngineDeploymentIntegrityCode.CompilationRejected,
+        evidence: `The bytes of the stored ${name} have the digest ${actual}, not the ${expected} they were stored with.` } };
+    }
+  }
+  return null;
+}
+
+async function compileStored(stored: StoredVersion): Promise<CompiledDefinition | Failed> {
+  const { sourceId, expectedSha256, profile, expectedProcessId, version } = stored;
+  const read = await compileProgram(stored);
   if (!("program" in read)) {
     const failure = storedCompilationFailure(read, EngineDeploymentIntegrityCode.CompilationRejected);
-    return { status: sha256Hex(request.bytes) !== expectedSha256 ? EngineDeploymentStatus.IntegrityFailure
-      : readingLimitCodes.has(failure.code) ? EngineDeploymentStatus.Undecided : EngineDeploymentStatus.Unproducible, failure };
+    return { status: readingLimitCodes.has(failure.code) ? EngineDeploymentStatus.Undecided : EngineDeploymentStatus.Unproducible, failure };
   }
   const compiled = atVersion(read, version);
   const { source, definition } = compiled.compilation;

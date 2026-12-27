@@ -158,10 +158,11 @@ async function createServed(host: EngineHost, schedule: PreparedSchedule): Promi
 export async function holdBpmnDefinitionSchedule(
   request: EngineReservedDefinitionScheduleRequest,
 ): Promise<EngineDefinitionScheduleResult> {
+  const { host } = request;
   const reserved = await storedSchedule(request);
   if ("status" in reserved) return reserved;
-  await create(request.host, reserved, true);
-  return pause(request.host, reserved);
+  await create(host, reserved, true);
+  return pause(host, reserved);
 }
 
 export async function inspectBpmnDefinitionSchedule(
@@ -179,8 +180,9 @@ export async function inspectBpmnDefinitionSchedule(
 export async function pauseBpmnDefinitionSchedule(
   request: EngineReservedDefinitionScheduleRequest,
 ): Promise<EngineDefinitionScheduleResult> {
+  const { host } = request;
   const stored = await storedSchedule(request);
-  return "status" in stored ? stored : pause(request.host, stored);
+  return "status" in stored ? stored : pause(host, stored);
 }
 
 async function pause(host: EngineHost, stored: PreparedSchedule): Promise<EngineDefinitionScheduleResult> {
