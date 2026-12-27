@@ -1,7 +1,6 @@
 import {
   BooleanChoice,
   Button,
-  ButtonVariant,
   TextField,
   WorkspaceTabs,
 } from "@bpmn-lean/platform-ui-kit";
@@ -13,7 +12,6 @@ import type {
   PublicFormValue,
   PublicTaskDetail,
   PublicWorkTask,
-  WorkCompletionResult,
 } from "@bpmn-lean/platform-contracts";
 
 import type { DefinitionApiClient } from "./definitions-api";
@@ -21,7 +19,7 @@ import type { WorkSearch, WorkspaceNavigation } from "./navigation/route-search.
 import { BpmnDiagramMarkerKind } from "./bpmn-viewer-contract.ts";
 import type { WorkCompletionView } from "./work-completion-operation";
 import type { WorkCompletionSubmission } from "./work-completion-operation";
-import { WorkCompletionViewKind } from "./work-completion-operation";
+import { isCompletionUnresolved, TaskDetailCurrentness, WorkCompletionViewKind } from "./work-completion-operation";
 import { structuredFormStateKey } from "./structured-form-state-key.ts";
 import styles from "./work-inbox.module.css";
 
@@ -36,31 +34,28 @@ const DefinitionDiagram = lazy(async () => {
 
 export type WorkTaskDetailWorkspaceProps = Readonly<{
   completionView: WorkCompletionView;
+  currentness: TaskDetailCurrentness;
   definitionApi?: Pick<DefinitionApiClient, "getPresentation">;
   detail: PublicTaskDetail;
   navigation?: WorkspaceNavigation<WorkSearch>;
-  onBack: () => void;
   onComplete: WorkTaskFormProps["onComplete"];
-  onRetry: () => void;
+  onReadAgain: () => void;
   task: PublicWorkTask;
 }>;
 
 export function WorkTaskDetailWorkspace({
   completionView,
+  currentness,
   definitionApi,
   detail,
   navigation,
-  onBack,
   onComplete,
-  onRetry,
+  onReadAgain,
   task,
 }: WorkTaskDetailWorkspaceProps) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => { headingRef.current?.focus(); }, []);
   const name = task.task.name ?? task.task.id.elementId;
-  const completionUnresolved = completionView.kind === WorkCompletionViewKind.Submitting ||
-    completionView.kind === WorkCompletionViewKind.TransportFailed ||
-    completionView.kind === WorkCompletionViewKind.Indeterminate;
   const tabs = useMemo(() => [{
     id: "form",
     label: "Form",
@@ -69,8 +64,9 @@ export function WorkTaskDetailWorkspace({
       <WorkTaskForm
         detail={detail}
         completionView={completionView}
+        currentness={currentness}
         onComplete={onComplete}
-        onRetry={onRetry}
+        onReadAgain={onReadAgain}
       />
     ),
   }, {
@@ -81,13 +77,9 @@ export function WorkTaskDetailWorkspace({
     id: "details",
     label: "Details",
     content: <WorkTaskFacts task={task} />,
-  }], [completionView, definitionApi, detail, onComplete, onRetry, task]);
+  }], [completionView, currentness, definitionApi, detail, onComplete, onReadAgain, task]);
   return (
     <div className={styles.detail}>
-      <Button className={styles.back!} variant={ButtonVariant.Plain} isDisabled={completionUnresolved} onPress={onBack}>
-        ← Back to tasks
-      </Button>
-      {completionUnresolved ? <p>Resolve the pending or uncertain completion before returning to tasks.</p> : null}
       <div className={styles.detailHeading}>
         <div>
           <p className={styles.eyebrow}>Active User Task</p>
@@ -167,28 +159,30 @@ export function WorkTaskFacts({ task }: Readonly<{ task: PublicWorkTask }>) {
 export type WorkTaskFormProps = Readonly<{
   detail: PublicTaskDetail;
   completionView: WorkCompletionView;
+  /** Whether the shown details may still be submitted: an ended completion outdates them until they are read again. */
+  currentness: TaskDetailCurrentness;
   onComplete: (submission: WorkCompletionSubmission) => void;
-  onRetry: () => void;
+  onReadAgain: () => void;
 }>;
 
 export function WorkTaskForm({
   detail,
   completionView,
+  currentness,
   onComplete,
-  onRetry,
+  onReadAgain,
 }: WorkTaskFormProps) {
   if (detail.workTask.claim === null) {
     return <p role="alert">Claim this task before completing it.</p>;
   }
+  const outdated = currentness !== TaskDetailCurrentness.Current;
+  const refused = refusedForGood(completionView);
+  const blocked = isCompletionUnresolved(completionView) || refused || outdated;
+  const outdatedNotice = refused ? null : <OutdatedNotice currentness={currentness} onReadAgain={onReadAgain} />;
   if (detail.form !== null && "schemaVersion" in detail.form) {
-    const pending = completionView.kind === WorkCompletionViewKind.Submitting;
-    const blocked = pending ||
-      completionView.kind === WorkCompletionViewKind.TransportFailed ||
-      completionView.kind === WorkCompletionViewKind.Indeterminate ||
-      refusedForGood(completionView);
     return (
       <>
-        <CompletionState view={completionView} onRetry={onRetry} />
+        {outdatedNotice}
         <Suspense fallback={<p role="status">Loading structured form…</p>}>
           <StructuredWorkForm
             key={structuredFormStateKey(detail.form)}
@@ -211,10 +205,6 @@ export function WorkTaskForm({
   const initial = initialFormValue(field);
   const exactField = field;
   const pending = completionView.kind === WorkCompletionViewKind.Submitting;
-  const retryable =
-    completionView.kind === WorkCompletionViewKind.TransportFailed ||
-    completionView.kind === WorkCompletionViewKind.Indeterminate;
-  const refused = refusedForGood(completionView);
   function submit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -235,24 +225,24 @@ export function WorkTaskForm({
   }
   return (
     <>
-      <CompletionState view={completionView} onRetry={onRetry} />
+      {outdatedNotice}
       <form className={styles.form} onSubmit={submit}>
         {field.type === "string" ? (
           <TextField
             label={field.key}
             name={field.key}
             defaultValue={initial.kind === "string" ? initial.value : ""}
-            isDisabled={pending || retryable || refused}
+            isDisabled={blocked}
           />
         ) : (
           <BooleanChoice
             label={field.key}
             name={field.key}
             {...(initial.kind === "boolean" ? { defaultValue: initial.value } : {})}
-            isDisabled={pending || retryable || refused}
+            isDisabled={blocked}
           />
         )}
-        {retryable || refused ? null : (
+        {blocked && !pending ? null : (
           <Button type="submit" isPending={pending}>Complete task</Button>
         )}
       </form>
@@ -260,65 +250,27 @@ export function WorkTaskForm({
   );
 }
 
-function refusedForGood(view: WorkCompletionView): boolean {
-  return view.kind === WorkCompletionViewKind.NotAccepted && !view.submitAgain;
+function OutdatedNotice({
+  currentness,
+  onReadAgain,
+}: Pick<WorkTaskFormProps, "currentness" | "onReadAgain">) {
+  switch (currentness) {
+    case TaskDetailCurrentness.Current:
+      return null;
+    case TaskDetailCurrentness.Checking:
+      return <p role="status">The task is being read again. The form can be submitted once it is current.</p>;
+    case TaskDetailCurrentness.Unconfirmed:
+      return (
+        <div className={styles.completionState} role="status">
+          <p>The task could not be read again, so this form may be outdated.</p>
+          <Button onPress={onReadAgain}>Read the task again</Button>
+        </div>
+      );
+  }
 }
 
-function CompletionState({
-  view,
-  onRetry,
-}: Readonly<{ view: WorkCompletionView; onRetry: () => void }>) {
-  const retryRef = useRef<HTMLButtonElement>(null);
-  const statusRef = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
-    switch (view.kind) {
-      case WorkCompletionViewKind.TransportFailed:
-      case WorkCompletionViewKind.Indeterminate:
-        retryRef.current?.focus();
-        return;
-      case WorkCompletionViewKind.NotAccepted:
-      case WorkCompletionViewKind.Rejected:
-        statusRef.current?.focus();
-        return;
-      case WorkCompletionViewKind.ValidationFailed:
-      case WorkCompletionViewKind.Idle:
-      case WorkCompletionViewKind.Submitting:
-        return;
-    }
-  }, [view]);
-  switch (view.kind) {
-    case WorkCompletionViewKind.Idle:
-    case WorkCompletionViewKind.Submitting:
-      return null;
-    case WorkCompletionViewKind.TransportFailed:
-      return (
-        <div className={styles.completionState} role="status">
-          <p>Completion delivery is unknown. Retry the exact completion request.</p>
-          <Button ref={retryRef} onPress={onRetry}>Retry completion</Button>
-        </div>
-      );
-    case WorkCompletionViewKind.Indeterminate:
-      return (
-        <div className={styles.completionState} role="status">
-          <p>Completion is indeterminate. Retry the exact completion request.</p>
-          <Button ref={retryRef} onPress={onRetry}>Retry completion</Button>
-        </div>
-      );
-    case WorkCompletionViewKind.Rejected:
-      return (
-        <p ref={statusRef} tabIndex={-1} className={styles.completionState} role="alert">
-          {rejectedCompletionMessage(view.result)}
-        </p>
-      );
-    case WorkCompletionViewKind.NotAccepted:
-      return (
-        <p ref={statusRef} tabIndex={-1} className={styles.completionState} role="alert">
-          {view.message}
-        </p>
-      );
-    case WorkCompletionViewKind.ValidationFailed:
-      return null;
-  }
+function refusedForGood(view: WorkCompletionView): boolean {
+  return view.kind === WorkCompletionViewKind.NotAccepted && !view.submitAgain;
 }
 
 export function initialFormValue(field: PublicFormField): PublicFormValue {
@@ -333,18 +285,5 @@ export function selectedBooleanFormValue(value: FormDataEntryValue | null): bool
       return false;
     default:
       throw new Error("Choose true or false.");
-  }
-}
-
-function rejectedCompletionMessage(
-  result: Extract<WorkCompletionResult, { state: "rejected" }>,
-): string {
-  switch (result.engineResult.kind) {
-    case "processClosed":
-      return "Completion was rejected because the Process is closed.";
-    case "notTaken":
-      return "The Process instance is busy and did not take the completion. Nothing was changed; you can complete the task again.";
-    case "semantic":
-      return `Completion was rejected with semantic outcome ${result.engineResult.outcome}.`;
   }
 }

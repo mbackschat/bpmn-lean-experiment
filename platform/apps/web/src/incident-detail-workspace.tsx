@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { RefObject } from "react";
 
 import type {
   IncidentActionRequest,
@@ -45,6 +46,8 @@ export type IncidentDetailWorkspaceProps = Readonly<{
 type ActionNotice = Readonly<{
   message: string;
   retryable: boolean;
+  /** Whether the incident is being read again, so that what is shown of it may be over. */
+  checking: boolean;
   view: IncidentActionView | "pending" | "refused" | "transportFailure" | "verificationUnavailable";
 }>;
 
@@ -81,9 +84,6 @@ export function IncidentDetailWorkspace({
 
   const retry = current.availableInteractions.find(({ kind }) => kind === "retryIncident");
   const cancel = current.availableInteractions.find(({ kind }) => kind === "cancelIncidentProcess");
-  const noLongerCurrent = actionNotice?.view === IncidentActionView.RejectedNoLongerCurrent ||
-    actionNotice?.view === "verificationUnavailable";
-  const presentation = incidentDetailPresentation(noLongerCurrent);
 
   function start(interaction: IncidentActionRequest): void {
     operation.begin(crypto.randomUUID(), interaction);
@@ -97,6 +97,7 @@ export function IncidentDetailWorkspace({
     setActionNotice({
       message: `${incidentActionLabel(kind)} pending.`,
       retryable: false,
+      checking: false,
       view: "pending",
     });
     try {
@@ -106,6 +107,7 @@ export function IncidentDetailWorkspace({
       setActionNotice({
         message: `${incidentActionLabel(kind)} outcome is unknown after a transport failure. Submit the exact action again. ${errorMessage(cause)}`,
         retryable: true,
+        checking: false,
         view: "transportFailure",
       });
     } finally {
@@ -126,6 +128,7 @@ export function IncidentDetailWorkspace({
         setActionNotice({
           message: `${incidentActionLabel(result.interaction.kind)} outcome is indeterminate. Submit the exact action again.`,
           retryable: true,
+          checking: false,
           view: IncidentActionView.Indeterminate,
         });
         return;
@@ -149,6 +152,7 @@ export function IncidentDetailWorkspace({
       setActionNotice({
         message: `Rejected, no longer current. The root Process is ${result.engineResult.status}.`,
         retryable: false,
+        checking: false,
         view: incidentActionView(result, false),
       });
       return;
@@ -159,91 +163,45 @@ export function IncidentDetailWorkspace({
     );
   }
 
-  /** Shows an ended action at once; `busy` withholds new actions until the incident has been read afresh. */
+  /** Shows an ended action at once; the old interactions stay withheld until the incident has been read afresh. */
   async function showCurrentIncident(ended: string, view: ActionNotice["view"]): Promise<void> {
     for await (const notice of endedIncidentActionNotices(ended, () => api.getIncident(current.incident.id))) {
       if (notice.currentness === "current") setCurrent(notice.incident);
       setActionNotice({
         message: notice.message,
         retryable: false,
+        checking: notice.currentness === "checking",
         view: notice.currentness === "unavailable" ? "verificationUnavailable" : view,
       });
     }
   }
 
   return (
-    <section className={styles.workspace} data-ui="incident-detail" aria-labelledby="incident-detail-heading">
-      <div className={styles.header}>
-        <div>
-          <p className={styles.eyebrow}>{presentation.eyebrow}</p>
-          <h2 id="incident-detail-heading" ref={heading} tabIndex={-1}>
-            Incident {current.incident.id.effectId.elementId}
-          </h2>
-          <p><code>{incidentIdentityLabel(current)}</code></p>
-        </div>
-        <Button variant={ButtonVariant.Secondary} isDisabled={retainedKind !== null} onPress={onBack}>{presentation.backLabel}</Button>
-      </div>
-
-      {retainedKind === null ? null : (
-        <p>Resolve the pending or uncertain action before returning to incidents.</p>
-      )}
-
-      <WorkspaceTabs
-        aria-label="Incident detail"
-        selectedKey={tab}
-        onSelectionChange={(next) => {
+    <>
+      <IncidentDetailPage
+        actionNotice={actionNotice}
+        api={api}
+        busy={busy}
+        definitionApi={definitionApi}
+        headingRef={heading}
+        incident={current}
+        onBack={onBack}
+        onCancel={() => { setConfirmationOpen(true); }}
+        onRetry={() => {
+          if (retry !== undefined) start(retry);
+        }}
+        onResubmit={() => {
+          if (retainedKind !== null) void submitRetained(retainedKind);
+        }}
+        onTabChange={(next) => {
           if (navigation === undefined) setTab(next);
           else if (next === "overview" || next === "diagram" || next === "audit") {
             navigation.navigate({ ...navigation.search, view: next });
           }
         }}
-        tabs={[{
-          id: "overview",
-          label: "Overview",
-          content: (
-            <IncidentOverview
-              actionNotice={actionNotice}
-              busy={busy}
-              incident={current}
-              noLongerCurrent={noLongerCurrent}
-              overviewLabel={presentation.overviewLabel}
-              onCancel={() => { setConfirmationOpen(true); }}
-              onRetry={() => {
-                if (retry !== undefined) start(retry);
-              }}
-              onResubmit={() => {
-                if (retainedKind !== null) void submitRetained(retainedKind);
-              }}
-              retainedKind={retainedKind}
-              retryAvailable={retry !== undefined}
-              cancelAvailable={cancel !== undefined}
-              statusRef={status}
-            />
-          ),
-        }, {
-          id: "diagram",
-          label: "Diagram",
-          content: (
-            <DefinitionDiagram
-              api={definitionApi}
-              definition={current.hostingInstance.definition}
-              highlight={{
-                elementId: current.incident.effect.id.elementId,
-                markerKind: BpmnDiagramMarkerKind.Incident,
-              }}
-            />
-          ),
-        }, {
-          id: "audit",
-          label: "Audit",
-          content: (
-            <IncidentAuditPanel
-              api={api}
-              fixedIncident={current}
-              isActive={tab === "audit"}
-            />
-          ),
-        }]}
+        retainedKind={retainedKind}
+        statusRef={status}
+        tab={tab}
       />
 
       <ConfirmationDialog
@@ -260,81 +218,181 @@ export function IncidentDetailWorkspace({
         <p>Cancelling stops the root Process and removes all remaining live work in that Process tree.</p>
         <p>Already committed data is preserved. This operation does not roll committed work back.</p>
       </ConfirmationDialog>
-    </section>
+    </>
   );
 }
 
-type IncidentOverviewProps = Readonly<{
+export type IncidentDetailPageProps = Readonly<{
   actionNotice: ActionNotice | null;
+  api: IncidentOperationsApi;
   busy: boolean;
-  cancelAvailable: boolean;
+  definitionApi: Pick<DefinitionApiClient, "getPresentation">;
+  headingRef?: RefObject<HTMLHeadingElement | null>;
   incident: PublicIncident;
-  noLongerCurrent: boolean;
-  overviewLabel: string;
+  onBack: () => void;
   onCancel: () => void;
   onResubmit: () => void;
   onRetry: () => void;
+  onTabChange: (tab: string) => void;
   retainedKind: IncidentActionRequest["kind"] | null;
-  retryAvailable: boolean;
-  statusRef: React.RefObject<HTMLParagraphElement | null>;
+  statusRef?: RefObject<HTMLParagraphElement | null>;
+  tab: string;
 }>;
 
-function IncidentOverview({
+/** One incident's page. How its action stands is told above the tabs, so that no tab hides it. */
+export function IncidentDetailPage({
   actionNotice,
+  api,
   busy,
-  cancelAvailable,
+  definitionApi,
+  headingRef,
   incident,
-  noLongerCurrent,
-  overviewLabel,
+  onBack,
   onCancel,
   onResubmit,
   onRetry,
+  onTabChange,
   retainedKind,
-  retryAvailable,
   statusRef,
-}: IncidentOverviewProps) {
-  const { effectId } = incident.incident.id;
+  tab,
+}: IncidentDetailPageProps) {
+  const noLongerCurrent = isNoLongerCurrent(actionNotice);
+  const presentation = incidentDetailPresentation(noLongerCurrent);
   return (
-    <section className={styles.overview} data-ui="incident-overview" aria-label={overviewLabel}>
-      {noLongerCurrent ? null : (
-        <dl className={styles.facts}>
-          <div><dt>Process instance</dt><dd><code>{effectId.processInstanceId}</code></dd></div>
-          <div><dt>Hosting Process instance</dt><dd><code>{incident.hostingInstance.processInstanceId}</code></dd></div>
-          <div><dt>Service Task element</dt><dd><code>{effectId.elementId}</code></dd></div>
-          <div><dt>Activation</dt><dd>{effectId.activation}</dd></div>
-          <div><dt>Generation</dt><dd>{incident.incident.id.generation}</dd></div>
-          <div><dt>Effect protocol</dt><dd><code>{incident.incident.effect.descriptor.protocol}</code></dd></div>
-          <div><dt>Effect operation</dt><dd><code>{incident.incident.effect.descriptor.operation}</code></dd></div>
-          <div><dt>Current interactions</dt><dd><InteractionLabels interactions={incident.availableInteractions} /></dd></div>
-        </dl>
+    <section className={styles.workspace} data-ui="incident-detail" aria-labelledby="incident-detail-heading">
+      <div className={styles.header}>
+        <div>
+          <p className={styles.eyebrow}>{presentation.eyebrow}</p>
+          <h2 id="incident-detail-heading" ref={headingRef} tabIndex={-1}>
+            Incident {incident.incident.id.effectId.elementId}
+          </h2>
+          <p><code>{incidentIdentityLabel(incident)}</code></p>
+        </div>
+        <Button variant={ButtonVariant.Secondary} isDisabled={retainedKind !== null} onPress={onBack}>{presentation.backLabel}</Button>
+      </div>
+
+      {retainedKind === null ? null : (
+        <p>Resolve the pending or uncertain action before returning to incidents.</p>
       )}
       {actionNotice === null ? null : (
         <p className={noticeClass(actionNotice)} role="status" ref={statusRef} tabIndex={-1}>
           {actionNotice.message}
         </p>
       )}
+      {operationNeedsRetry(actionNotice) && retainedKind !== null ? (
+        <div className={styles.actions}>
+          <Button isDisabled={busy} onPress={onResubmit}>
+            {retainedIncidentActionLabel(retainedKind)}
+          </Button>
+        </div>
+      ) : null}
+
+      <WorkspaceTabs
+        aria-label="Incident detail"
+        selectedKey={tab}
+        onSelectionChange={onTabChange}
+        tabs={[{
+          id: "overview",
+          label: "Overview",
+          content: (
+            <IncidentOverview
+              actionsOffered={!operationNeedsRetry(actionNotice)}
+              busy={busy}
+              checking={actionNotice?.checking === true}
+              incident={incident}
+              noLongerCurrent={noLongerCurrent}
+              overviewLabel={presentation.overviewLabel}
+              onCancel={onCancel}
+              onRetry={onRetry}
+            />
+          ),
+        }, {
+          id: "diagram",
+          label: "Diagram",
+          content: (
+            <DefinitionDiagram
+              api={definitionApi}
+              definition={incident.hostingInstance.definition}
+              highlight={{
+                elementId: incident.incident.effect.id.elementId,
+                markerKind: BpmnDiagramMarkerKind.Incident,
+              }}
+            />
+          ),
+        }, {
+          id: "audit",
+          label: "Audit",
+          content: (
+            <IncidentAuditPanel
+              api={api}
+              fixedIncident={incident}
+              isActive={tab === "audit"}
+            />
+          ),
+        }]}
+      />
+    </section>
+  );
+}
+
+type IncidentOverviewProps = Readonly<{
+  /** False while an uncertain action must be submitted again before a new one. */
+  actionsOffered: boolean;
+  busy: boolean;
+  checking: boolean;
+  incident: PublicIncident;
+  noLongerCurrent: boolean;
+  overviewLabel: string;
+  onCancel: () => void;
+  onRetry: () => void;
+}>;
+
+function IncidentOverview({
+  actionsOffered,
+  busy,
+  checking,
+  incident,
+  noLongerCurrent,
+  overviewLabel,
+  onCancel,
+  onRetry,
+}: IncidentOverviewProps) {
+  const { effectId } = incident.incident.id;
+  const offers = (kind: IncidentActionRequest["kind"]): boolean =>
+    actionsOffered && !checking && incident.availableInteractions.some((interaction) => interaction.kind === kind);
+  return (
+    <section className={styles.overview} data-ui="incident-overview" aria-label={overviewLabel}>
       {noLongerCurrent ? (
         <p className={styles.noLongerCurrent}>Return to Incidents to refresh the complete current snapshot.</p>
       ) : (
-        <div className={styles.actions}>
-          {operationNeedsRetry(actionNotice) && retainedKind !== null ? (
-            <Button isDisabled={busy} onPress={onResubmit}>
-              {retainedIncidentActionLabel(retainedKind)}
-            </Button>
-          ) : retryAvailable ? (
-            <Button isDisabled={busy} onPress={onRetry}>
-              Retry
-            </Button>
-          ) : null}
-          {cancelAvailable && !operationNeedsRetry(actionNotice) ? (
-            <Button isDisabled={busy} variant={ButtonVariant.Danger} onPress={onCancel}>
-              Cancel Process
-            </Button>
-          ) : null}
-        </div>
+        <>
+          <dl className={styles.facts}>
+            <div><dt>Process instance</dt><dd><code>{effectId.processInstanceId}</code></dd></div>
+            <div><dt>Hosting Process instance</dt><dd><code>{incident.hostingInstance.processInstanceId}</code></dd></div>
+            <div><dt>Service Task element</dt><dd><code>{effectId.elementId}</code></dd></div>
+            <div><dt>Activation</dt><dd>{effectId.activation}</dd></div>
+            <div><dt>Generation</dt><dd>{incident.incident.id.generation}</dd></div>
+            <div><dt>Effect protocol</dt><dd><code>{incident.incident.effect.descriptor.protocol}</code></dd></div>
+            <div><dt>Effect operation</dt><dd><code>{incident.incident.effect.descriptor.operation}</code></dd></div>
+            <div>
+              <dt>Current interactions</dt>
+              <dd>{checking ? "Being checked" : <InteractionLabels interactions={incident.availableInteractions} />}</dd>
+            </div>
+          </dl>
+          <div className={styles.actions}>
+            {offers("retryIncident") ? <Button isDisabled={busy} onPress={onRetry}>Retry</Button> : null}
+            {offers("cancelIncidentProcess") ? (
+              <Button isDisabled={busy} variant={ButtonVariant.Danger} onPress={onCancel}>Cancel Process</Button>
+            ) : null}
+          </div>
+        </>
       )}
     </section>
   );
+}
+
+function isNoLongerCurrent(notice: ActionNotice | null): boolean {
+  return notice?.view === IncidentActionView.RejectedNoLongerCurrent || notice?.view === "verificationUnavailable";
 }
 
 function operationNeedsRetry(notice: ActionNotice | null): boolean {

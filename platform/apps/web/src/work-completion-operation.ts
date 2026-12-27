@@ -42,6 +42,49 @@ export type WorkCompletionView =
       result: Extract<WorkCompletionResult, { state: "rejected" }>;
     }>;
 
+/** Whether the outcome is still open. The task cannot be left then, so the page must show what resolves it. */
+export function isCompletionUnresolved(view: WorkCompletionView): boolean {
+  switch (view.kind) {
+    case WorkCompletionViewKind.Submitting:
+    case WorkCompletionViewKind.TransportFailed:
+    case WorkCompletionViewKind.Indeterminate:
+      return true;
+    case WorkCompletionViewKind.Idle:
+    case WorkCompletionViewKind.NotAccepted:
+    case WorkCompletionViewKind.ValidationFailed:
+    case WorkCompletionViewKind.Rejected:
+      return false;
+  }
+}
+
+/** Whether the completion ended without success for a reason the task's shown details may no longer tell. */
+export function outdatesTaskDetail(view: WorkCompletionView): boolean {
+  return view.kind === WorkCompletionViewKind.NotAccepted || view.kind === WorkCompletionViewKind.Rejected;
+}
+
+/** One reading of a task's details, named by when it arrived. */
+export type TaskDetailReading = Readonly<{ taskId: string; readAt: number }>;
+
+export const TaskDetailCurrentness = {
+  Current: "current",
+  Checking: "checking",
+  Unconfirmed: "unconfirmed",
+} as const;
+
+export type TaskDetailCurrentness = typeof TaskDetailCurrentness[keyof typeof TaskDetailCurrentness];
+
+/** Judges the shown reading against the one a completion outdated: only a later reading of the task is current again. */
+export function taskDetailCurrentness(
+  shown: TaskDetailReading,
+  outdated: TaskDetailReading | null,
+  isReading: boolean,
+): TaskDetailCurrentness {
+  if (outdated === null || outdated.taskId !== shown.taskId || outdated.readAt !== shown.readAt) {
+    return TaskDetailCurrentness.Current;
+  }
+  return isReading ? TaskDetailCurrentness.Checking : TaskDetailCurrentness.Unconfirmed;
+}
+
 export type RetainedCompletionOperation = Readonly<{
   actionId: string;
   request: WorkCompletionRequest;

@@ -22,16 +22,20 @@ import type { DefinitionApiClient } from "./definitions-api";
 import type { WorkSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import {
   createRetainedCompletionOperation,
+  outdatesTaskDetail,
   resolveCompletionError,
   resolveCompletionResult,
   submitRetainedCompletionOperation,
+  taskDetailCurrentness,
   WorkCompletionViewKind,
 } from "./work-completion-operation";
 import type {
   RetainedCompletionOperation,
+  TaskDetailReading,
   WorkCompletionResolution,
   WorkCompletionView,
 } from "./work-completion-operation";
+import { WorkTaskPage } from "./work-task-page.tsx";
 import styles from "./work-inbox.module.css";
 
 const tasksQueryKey = ["work", "tasks"] as const;
@@ -70,6 +74,7 @@ export function WorkInboxPanel({
   const [completionView, setCompletionView] = useState<WorkCompletionView>({
     kind: WorkCompletionViewKind.Idle,
   });
+  const [outdatedReading, setOutdatedReading] = useState<TaskDetailReading | null>(null);
   const tasks = useQuery({
     queryKey: tasksQueryKey,
     queryFn: () => api.listTasks(),
@@ -89,7 +94,7 @@ export function WorkInboxPanel({
       lastSelectedTaskIdRef.current = workTaskRowId(selected);
     }
     setSelected(selected);
-    setCompletionView({ kind: WorkCompletionViewKind.Idle });
+    if (completionOperationRef.current === null) setCompletionView({ kind: WorkCompletionViewKind.Idle });
   }, [selected, localSelected]);
   useEffect(() => {
     if (selected !== null) return;
@@ -110,18 +115,17 @@ export function WorkInboxPanel({
     }
     returnFocusRef.current = null;
   }, [selected]);
+  const detailQueryKey = ["work", "task", selected === null ? "none" : workTaskRowId(selected), selected?.claimGeneration ?? null] as const;
   const detail = useQuery({
-    queryKey: ["work", "task", selected === null ? "none" : workTaskRowId(selected), selected?.claimGeneration ?? null],
+    queryKey: detailQueryKey,
     queryFn: () => api.getTask(selected!.task.id),
     enabled: selected !== null,
   });
   const refresh = async (): Promise<void> => {
-    await queryClient.invalidateQueries({ queryKey: tasksQueryKey });
-    if (selected !== null) {
-      await queryClient.invalidateQueries({
-        queryKey: ["work", "task", workTaskRowId(selected)],
-      });
-    }
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: tasksQueryKey }),
+      selected === null ? undefined : queryClient.invalidateQueries({ queryKey: ["work", "task", workTaskRowId(selected)] }),
+    ]);
   };
   const claim = useMutation({
     mutationFn: (task: PublicWorkTask) => api.claim(task.task.id, {
@@ -142,6 +146,14 @@ export function WorkInboxPanel({
     if (resolution.operation === null) navigation?.retainSelection(null);
     setCompletionOperation(resolution.operation);
     setCompletionView(resolution.view);
+    if (!outdatesTaskDetail(resolution.view)) return;
+    if (selected !== null) {
+      setOutdatedReading({
+        taskId: workTaskRowId(selected),
+        readAt: queryClient.getQueryState(detailQueryKey)?.dataUpdatedAt ?? 0,
+      });
+    }
+    void refresh();
   };
   const complete = useMutation({
     mutationFn: (operation: RetainedCompletionOperation) =>
@@ -152,9 +164,7 @@ export function WorkInboxPanel({
       setCompletionView({ kind: WorkCompletionViewKind.Submitting });
     },
     onError: (error, operation) => {
-      const resolution = resolveCompletionError(operation, error);
-      applyResolution(resolution);
-      if (resolution.view.kind === WorkCompletionViewKind.NotAccepted) void refresh();
+      applyResolution(resolveCompletionError(operation, error));
     },
     onSuccess: async (result, operation) => {
       const resolution = resolveCompletionResult(operation, result);
@@ -164,8 +174,6 @@ export function WorkInboxPanel({
         if (navigation === undefined) setSelected(null);
         else navigation.navigate({}, true);
         await queryClient.invalidateQueries({ queryKey: tasksQueryKey });
-      } else if (result.state === "rejected") {
-        await refresh();
       }
     },
   });
@@ -250,21 +258,26 @@ export function WorkInboxPanel({
     setCompletionView({ kind: WorkCompletionViewKind.Idle });
     complete.reset();
   };
+  const retryCompletion = () => {
+    const operation = completionOperationRef.current;
+    if (operation === null) {
+      throw new Error("No retained completion operation is available.");
+    }
+    complete.mutate(operation);
+  };
   if (routeTask !== undefined && selected === null) {
     return (
-      <section className={styles.panel} aria-label="Tasks">
-        <Button variant={ButtonVariant.Plain} onPress={backToTasks}>← Back to tasks</Button>
+      <WorkTaskPage completionView={completionView} onBack={backToTasks} onRetry={retryCompletion}>
         <p role="status">{tasks.isPending ? "Loading current tasks…" : "This task is unavailable. Return to tasks to see current claimed work."}</p>
         {error === null ? null : <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
-      </section>
+      </WorkTaskPage>
     );
   }
   if (selected !== null) {
     return (
-      <section className={styles.panel} aria-label="Tasks">
+      <WorkTaskPage completionView={completionView} onBack={backToTasks} onRetry={retryCompletion}>
         {error === null ? null : <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
         {detail.isPending ? <p role="status">Loading task detail…</p> : null}
-        {detail.isError || detailMismatch ? <Button variant={ButtonVariant.Plain} isDisabled={completionOperation !== null} onPress={backToTasks}>← Back to tasks</Button> : null}
         {detailMismatch ? <p role="status">This task detail is unavailable because its published identity changed.</p> : null}
         {detail.data === undefined || detailMismatch ? null : (
           <Suspense fallback={<p role="status">Loading task detail…</p>}>
@@ -273,9 +286,13 @@ export function WorkInboxPanel({
               task={detail.data.workTask}
               detail={detail.data}
               completionView={completionView}
+              currentness={taskDetailCurrentness(
+                { taskId: workTaskRowId(selected), readAt: detail.dataUpdatedAt },
+                outdatedReading,
+                detail.isFetching,
+              )}
               {...(definitionApi === undefined ? {} : { definitionApi })}
               {...(navigation === undefined ? {} : { navigation })}
-              onBack={backToTasks}
               onComplete={(value) => {
                 const operation = completionOperationRef.current ??
                   createRetainedCompletionOperation(
@@ -287,17 +304,11 @@ export function WorkInboxPanel({
                 navigation?.retainSelection(workTaskRowId(selected));
                 complete.mutate(operation);
               }}
-              onRetry={() => {
-                const operation = completionOperationRef.current;
-                if (operation === null) {
-                  throw new Error("No retained completion operation is available.");
-                }
-                complete.mutate(operation);
-              }}
+              onReadAgain={() => { void detail.refetch(); }}
             />
           </Suspense>
         )}
-      </section>
+      </WorkTaskPage>
     );
   }
   return (
