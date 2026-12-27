@@ -9,12 +9,14 @@ import {
   PostgresqlDefinitionsRecoveryIntermediateResult,
   PostgresqlDefinitionsRecoveryStepKind,
 } from "@bpmn-lean/platform-definitions";
+import type { PostgresqlDefinitionsRecoveryStepResult } from "@bpmn-lean/platform-definitions";
 
 import {
   createRecoveryLoops,
   handleDefinitionsRecoveryStep,
   handleIncidentActionRecovery,
   mapOperateRecoveryStep,
+  mapWorkSnapshotRecoveryStep,
   RecoveryWorkerFamily,
   recoveryWorkerFamilies,
 } from "../dist/family-loops.js";
@@ -147,6 +149,35 @@ test("an incident action goes to the engine only under its lease, and an undecid
   );
   assert.equal(lost.kind, RecoveryHandlerOutcomeKind.Complete);
   assert.deepEqual(applied, []);
+});
+
+test("every outcome of a family's step reaches the loop as the same outcome with its apply", async () => {
+  const applied: string[] = [];
+  const session = { query: async () => ({ rows: [], rowCount: 0 }) };
+  const context = handlerContext(async () => assert.fail("no step here has an intermediate"));
+  const complete = { kind: "complete", apply: async () => { applied.push("complete"); } } as const;
+  const undecided = { kind: "undecided", apply: async () => { applied.push("undecided"); } } as const;
+  const definitions = (step: PostgresqlDefinitionsRecoveryStepResult) =>
+    handleDefinitionsRecoveryStep(async () => step, encoder.encode("candidate"), context);
+  const incident = (step: typeof complete | typeof undecided) =>
+    handleIncidentActionRecovery({ reconcileAction: async () => step }, encoder.encode("action"), context);
+  for (const [family, outcome, expected] of [
+    ["Definitions", await definitions(complete), "complete"],
+    ["Definitions", await definitions(undecided), "undecided"],
+    ["Definitions", await definitions({ kind: "retry", reason: "hostUnavailable" }), "retry"],
+    ["Definitions", await definitions({ kind: "fail", code: "storedCorruption", evidence: "storedRow" }), "fail"],
+    ["incident", await incident(complete), "complete"],
+    ["incident", await incident(undecided), "undecided"],
+    ["Operate", mapOperateRecoveryStep(complete), "complete"],
+    ["Operate", mapOperateRecoveryStep({ kind: "retry", reason: "gatewayUnavailable" }), "retry"],
+    ["Work snapshot", mapWorkSnapshotRecoveryStep(complete), "complete"],
+    ["Work snapshot", mapWorkSnapshotRecoveryStep({ kind: "retry", reason: "producerUnknown" }), "retry"],
+    ["Work snapshot", mapWorkSnapshotRecoveryStep({ kind: "fail", code: "producerDivergence", evidence: "producerResult" }), "fail"],
+  ] as const) {
+    assert.equal(outcome.kind, expected, family);
+    if ("apply" in outcome) await outcome.apply?.(session);
+    assert.deepEqual(applied.splice(0), "apply" in outcome ? [expected] : [], `${family} ${expected}`);
+  }
 });
 
 test("closed domain failure evidence is deterministic bounded data and handler infrastructure escapes", async () => {
