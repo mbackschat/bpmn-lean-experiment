@@ -43,7 +43,8 @@ export class PostgresqlWorkCompletionRecoveryStep {
     const submission = new WorkCompletionSubmission({
       repository,
       gateway: {
-        completeWork: (request) => answerWithinAttempt(() => gateway.completeWork(request), context),
+        completeWork: (request, sendBeforeEpochMs) => answerWithinAttempt(
+          (waitsUntilEpochMs) => gateway.completeWork(request, Math.min(waitsUntilEpochMs, sendBeforeEpochMs)), context),
         readWorkDetail: (request) => answerWithinAttempt(() => gateway.readWorkDetail(request), context),
       },
       auditEvents,

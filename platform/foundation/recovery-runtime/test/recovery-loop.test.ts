@@ -234,6 +234,13 @@ test("an answer is awaited for a share of the attempt, which leaves time to writ
   await assert.rejects(answerWithinAttempt(async () => { throw new Error("refused"); }, attempt), /refused/u);
 });
 
+test("an engine is told until when its answer is awaited, and is not asked once the attempt is over", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  assert.equal(await answerWithinAttempt(async (waitsUntilEpochMs) => waitsUntilEpochMs, { deadlineEpochMs: 1_000 }), 750);
+  context.mock.timers.setTime(1_000);
+  await assert.rejects(answerWithinAttempt(async () => assert.fail("asked too late"), { deadlineEpochMs: 1_000 }), /no time left/u);
+});
+
 test("binds guarded intermediate applies to the current lease without spanning external work", async () => {
   const store = new FakeLeaseStore([lease(1)]);
   const events: string[] = [];

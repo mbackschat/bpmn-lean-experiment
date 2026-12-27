@@ -94,6 +94,23 @@ test("a technical failure shows as an incident that a Retry stimulus resolves", 
   assert.deepEqual(retried, { kind: "semantic", commandId: "retry-1", outcome: "committed", code: null });
 });
 
+test("a completion and an incident operation hand the engine the moment from which nothing may be sent any more", async () => {
+  const told: (number | undefined)[] = [];
+  const host = testHost();
+  const bounded = { ...host, processes: { command: (...[, , , sendBeforeEpochMs]: Parameters<typeof host.processes.command>) => {
+    told.push(sendBeforeEpochMs);
+    return Promise.reject(new Error("not sent"));
+  } } } as unknown as MemoryEngineHost;
+  const work = new BpmnProcessWorkGateway(bounded);
+  const at = { locator: work.canonicalLocator("I"), hostingProcessInstanceId: "I" };
+  const occurrence = { processInstanceId: "I", elementId: "E", activation: 1 };
+  await assert.rejects(work.completeWork({ ...at,
+    stimulus: { kind: "completeUserTaskInstance", commandId: "c", taskId: occurrence, submittedValues: [] } }, 750), /not sent/u);
+  await assert.rejects(new BpmnProcessOperationsGateway(bounded).submitIncidentOperation({ ...at,
+    stimulus: { kind: "retryIncident", commandId: "r", incidentId: { effectId: occurrence, generation: 1 } } }, 751), /not sent/u);
+  assert.deepEqual(told, [750, 751]);
+});
+
 // Product 2 compares engine-observed identities with stored ones by their JSON text, so the gateway must hand them over
 // in the contract decoders' form; the memory host, like the Temporal client, delivers paged Query answers with sorted keys.
 test("observed task and incident identities arrive in the platform contract's decoded form", async () => {

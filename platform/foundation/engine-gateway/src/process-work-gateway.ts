@@ -142,7 +142,8 @@ export class BpmnProcessWorkGateway {
     return { status: result.status, detail: { task, inputVariables: result.detail.inputVariables } };
   }
 
-  async completeWork(request: ProcessWorkCompletionRequest): Promise<ProcessCommandResult> {
+  /** A caller that stops waiting names the moment, from which on nothing is sent any more. */
+  async completeWork(request: ProcessWorkCompletionRequest, sendBeforeEpochMs?: number): Promise<ProcessCommandResult> {
     return processCommandResult(await completeWork({
       host: this.#host,
       locator: parseEngineProcessLocator(request.locator),
@@ -152,6 +153,6 @@ export class BpmnProcessWorkGateway {
         taskId: request.stimulus.taskId,
         values: engineBindings(request.stimulus.submittedValues),
       },
-    }));
+    }, sendBeforeEpochMs));
   }
 }

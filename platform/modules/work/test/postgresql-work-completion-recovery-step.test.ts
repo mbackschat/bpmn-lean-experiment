@@ -90,6 +90,20 @@ test("a silent engine counts as a lost answer before the attempt itself runs out
   });
 });
 
+test("the engine is told to send nothing once the attempt stops waiting, or once the action passes to somebody else", async (context) => {
+  await withStep(async ({ handle }) => {
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+    const told: number[] = [];
+    const engine = async (commandId: string, sendBeforeEpochMs: number): Promise<EngineAnswer> => {
+      told.push(sendBeforeEpochMs);
+      return unknown(commandId);
+    };
+    await handle(engine, { deadlineMs: 200 });
+    await handle(engine, { deadlineMs: 600_000 });
+    assert.deepEqual(told, [150, 60_000]);
+  });
+});
+
 test("an attempt that lost its lease writes nothing more", async () => {
   await withStep(async ({ repository, handle, lose }) => {
     const outcome = await handle(async (commandId) => {
@@ -119,7 +133,7 @@ test("an action whose hosting registration is gone fails for good with its reaso
 });
 
 type Handle = (
-  engine: (commandId: string) => Promise<EngineAnswer>,
+  engine: (commandId: string, sendBeforeEpochMs: number) => Promise<EngineAnswer>,
   options?: Readonly<{ deadlineMs?: number; registered?: boolean; read?: Gateway["readWorkDetail"] }>,
 ) => ReturnType<PostgresqlWorkCompletionRecoveryStep["handle"]>;
 
@@ -146,7 +160,7 @@ async function withStep(run: (harness: Readonly<{
       handle: (engine, { deadlineMs = 5_000, registered = true, read = async () => ({ status: "notFound" as const }) } = {}) => {
         const step = new PostgresqlWorkCompletionRecoveryStep({
           runtime: { query: () => assert.fail("unused"), transaction: () => assert.fail("unfenced") } as unknown as RecoveryDatabase,
-          gateway: { completeWork: ({ stimulus }) => engine(stimulus.commandId), readWorkDetail: read },
+          gateway: { completeWork: ({ stimulus }, sendBeforeEpochMs) => engine(stimulus.commandId, sendBeforeEpochMs), readWorkDetail: read },
           auditEvents: {
             create: (seed) => ({ ...structuredClone(seed), eventId: `recovered-${events += 1}`, recordedAt: "2026-12-27T10:00:00.000Z" }),
           },

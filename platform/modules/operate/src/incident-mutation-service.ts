@@ -346,11 +346,11 @@ export class IncidentMutationService {
     earlier: EarlierSubmission,
     attempt?: IncidentActionRecoveryAttempt,
   ): Promise<IncidentActionResult> {
-    const ask = () => this.#options.gateway.submitIncidentOperation({
+    const ask = (sendBeforeEpochMs?: number) => this.#options.gateway.submitIncidentOperation({
       locator: binding.locator,
       hostingProcessInstanceId: binding.hostingInstance.processInstanceId,
       stimulus: stimulusFor(binding),
-    });
+    }, sendBeforeEpochMs);
     try {
       const result = classifyEngineResult(
         attempt === undefined ? await ask() : await answerWithinAttempt(ask, attempt),

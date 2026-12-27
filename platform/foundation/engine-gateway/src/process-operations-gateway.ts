@@ -111,7 +111,8 @@ export class BpmnProcessOperationsGateway {
     return { status: result.status, incidents, unsupportedIncidents };
   }
 
-  async submitIncidentOperation(request: ProcessIncidentOperationRequest): Promise<ProcessIncidentOperationResult> {
+  /** A caller that stops waiting names the moment, from which on nothing is sent any more. */
+  async submitIncidentOperation(request: ProcessIncidentOperationRequest, sendBeforeEpochMs?: number): Promise<ProcessIncidentOperationResult> {
     const stimulus = request.stimulus;
     return processCommandResult(await submitEngineIncidentOperation({
       host: this.#host,
@@ -122,7 +123,7 @@ export class BpmnProcessOperationsGateway {
         commandId: stimulus.commandId,
         incident: { occurrence: stimulus.incidentId.effectId, generation: stimulus.incidentId.generation },
       },
-    }));
+    }, sendBeforeEpochMs));
   }
 }
 

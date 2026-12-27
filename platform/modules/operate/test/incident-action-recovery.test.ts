@@ -221,6 +221,23 @@ test("an action the engine cannot decide, or answers too late, stays undecided u
   });
 });
 
+test("the engine is told to send nothing once the attempt stops waiting", async (context) => {
+  await withStore(async ({ processes, incidents }) => {
+    await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+    const binding = incidentBinding("bounded-action");
+    await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+    await incidents.acknowledgeAuditEvent(incidentAudit(binding, "reserved").eventId);
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+    const told: (number | undefined)[] = [];
+    const fixture = recoveryFixture(processes, incidents, async (_commandId, sendBeforeEpochMs) => { told.push(sendBeforeEpochMs); });
+    const submission = await fixture.reconciliation.reconcileAction(binding.actionId, { deadlineEpochMs: 1_000 });
+    if (submission.kind !== "submission") assert.fail("submission was not prepared");
+    await submission.apply(unusedSession);
+    await submission.continue();
+    assert.deepEqual(told, [750]);
+  });
+});
+
 test("a start asks for every open incident action at once and waits for no silent engine", async (context) => {
   await withStore(async ({ processes, incidents }) => {
     await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
@@ -398,7 +415,7 @@ test("a stale terminal candidate is complete without touching another action", a
 function recoveryFixture(
   processes: SqliteProcessInstanceRepository,
   incidents: SqliteIncidentActionRepository,
-  answer?: (commandId: string) => Promise<unknown>,
+  answer?: (commandId: string, sendBeforeEpochMs?: number) => Promise<unknown>,
 ) {
   const delivered: IncidentAuditOutboxItem[] = [];
   const gatewayCalls: unknown[] = [];
@@ -410,10 +427,10 @@ function recoveryFixture(
   });
   const gateway = {
     observeIncidents: async () => ({ status: "observed", incidents: [], unsupportedIncidents: [] }),
-    submitIncidentOperation: async (request: unknown) => {
+    submitIncidentOperation: async (request: unknown, sendBeforeEpochMs?: number) => {
       gatewayCalls.push(structuredClone(request));
       const commandId = (request as { stimulus: { commandId: string } }).stimulus.commandId;
-      if (answer !== undefined) return answer(commandId);
+      if (answer !== undefined) return answer(commandId, sendBeforeEpochMs);
       return { kind: "semantic", commandId, outcome: "committed", code: null };
     },
   };

@@ -143,6 +143,12 @@ export type WorkCompletionState =
   | "rejected"
   | "indeterminate";
 
+/**
+ * How long a submission belongs to the process that began it. Recovery takes the action over afterwards and may settle it,
+ * so that process sends nothing any more by then.
+ */
+export const submissionOwnedMs = 60_000;
+
 export type StoredWorkCompletionAction = DeepReadonly<{
   binding: WorkCompletionBinding;
   state: WorkCompletionState;
