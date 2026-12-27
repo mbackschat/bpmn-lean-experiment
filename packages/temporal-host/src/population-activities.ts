@@ -338,12 +338,12 @@ export function createPopulationActivities(): PopulationActivities {
       const { client } = Context.current();
       const handle = client.workflow.getHandle(request.workflowId);
       return unlessGone(async () =>
-        await readPages((from) => handle.query(pendingIntentsQuery, request.commandId, from)) as HeldIntents | null);
+        await readPages((from) => handle.query(pendingIntentsQuery, request.revision, from)) as HeldIntents | null);
     },
     settlePopulationEmit: async (request) => {
       const { client } = Context.current();
       await unlessGone(() => client.workflow.getHandle(request.workflowId)
-        .executeUpdate(emitSettledUpdate, { args: [request.commandId] }));
+        .executeUpdate(emitSettledUpdate, { args: [request.revision] }));
     },
     registerPopulation: async (request) => {
       const registration = keyedRegistration({ ...request.registration,

@@ -55,6 +55,8 @@ export interface Answered {
   readonly refusal: string | null;
   /** Whether the one receiver a command found was gone when the command reached it, so it did nothing. */
   readonly gone?: boolean;
+  /** The publication revision an instance input was answered with: its commit's, a start's that or a later one. */
+  readonly revision?: number | null;
   /** A population command's place in the ingress's order, `null` when its client sent it more than once. */
   readonly ordinal: number | null;
 }
@@ -155,7 +157,7 @@ export async function run(workload: Workload, scheduler: Scheduler): Promise<Out
       ? await processes.start({ workflowId, program: workload.sources[deploymentId - 1] as JsonValue, config,
         population: { population, deploymentId }, start: stimulus })
       : await processes[kind](workflowId, stimulus);
-    return { ordinal: null, refusal: answer.code === "workflow-closed" ? answer.code : hostRefusal(answer.code),
+    return { ordinal: null, revision: answer.revision, refusal: answer.code === "workflow-closed" ? answer.code : hostRefusal(answer.code),
       value: answer.code === null ? { outcome: answer.outcome } : { outcome: answer.outcome, code: answer.code } };
   };
 
@@ -183,11 +185,14 @@ export async function run(workload: Workload, scheduler: Scheduler): Promise<Out
   };
 
   /** Whether something the answered step set going is still under way: the Signals it threw, until the ingress settled them. */
-  const goesOn = ({ step }: Operation): boolean => {
+  const goesOn = ({ step, answer }: Operation): boolean => {
     if (!isInstance(step)) return false;
+    const reached = answer?.revision ?? 0;
     const workflowId = processInstanceWorkflowId(population, step["instanceId"] as string);
-    const held = temporal.peek(workflowId, "pendingIntents", commandIdOf(step), 0) as { readonly text: string } | undefined;
-    if (held === undefined || held.text === "null") return false;
+    const holds = (revision: number): boolean =>
+      ((temporal.peek(workflowId, "pendingIntents", revision, 0) as { readonly text: string } | undefined)?.text ?? "null") !== "null";
+    // A start is answered with the chain's head, which a later input may have moved past the start's own commit.
+    if (!holds(reached) && !(stimulusOf(step)["kind"] === "start" && Array.from({ length: reached }, (_, revision) => revision).some(holds))) return false;
     // A closed chain is told of no settlement any more.
     return temporal.run(workflowId)?.status === "RUNNING" || workflowsOf(temporal, "runPopulationIngress").some((id) => temporal.peek(id, "populationBacklog") !== 0);
   };

@@ -409,9 +409,9 @@ test("hand-back: an ingress continuing as new while a hand-off is deferred hands
   const ingress = new PopulationClient(environment.client, taskQueue, population, config, 1, bound);
   assert.ok(await fx.handoffPopulation(client, ingress, config, chains, "emitter", "collector"));
   const completions = [fx.emitterCompletion(1, 20_000), fx.emitterCompletion(2, 20_000)];
-  for (const completion of completions) {
-    assert.equal((await within("a completion", client.command(chains.emitter, completion))).outcome, "committed");
-  }
+  const answers: Awaited<ReturnType<typeof client.command>>[] = [];
+  for (const completion of completions) answers.push(await within("a completion", client.command(chains.emitter, completion)));
+  assert.deepEqual(answers.map(({ outcome }) => outcome), ["committed", "committed"]);
   assert.equal(await ingress.backlog(), 2, "the full ingress deferred both hand-offs");
   // The freeable deployments' new versions free room for one 20 KB hand-off, not two: the second waits until the first
   // settles.
@@ -427,7 +427,7 @@ test("hand-back: an ingress continuing as new while a hand-off is deferred hands
   assert.ok(runs.length >= 2, `the ingress continued as new (${String(runs.length)} Runs)`);
   assert.deepEqual(scheduled(runs, "deliverPopulation").map((request) => request.workflowId), [chains.receiver, chains.receiver],
     "each hand-off reached the collector once");
-  assert.deepEqual(scheduled(runs, "settlePopulationEmit").map((request) => request.commandId), [first, second],
+  assert.deepEqual(scheduled(runs, "settlePopulationEmit").map((request) => request.revision), answers.map(({ revision }) => revision),
     "each hand-off settled once, in arrival order");
   // Each Run's start names the Run it continued, so these are the closed Runs, newest first. The second hand-off left the
   // ingress with its hand-back, so only the emitter's offer to a later Run brought it to the collector.
@@ -438,7 +438,7 @@ test("hand-back: an ingress continuing as new while a hand-off is deferred hands
   assert.ok(holder !== undefined && deferred.get(first!)?.[0] === holder, "one Run deferred both hand-offs");
   assert.ok(closed.includes(holder), "the Run that deferred both continued as new");
   assert.equal(handBacks[0]?.wake.run, holder, "the Run that deferred both handed one back as it continued as new");
-  assert.deepEqual(handBacks.map(({ workflowId, wake }) => [workflowId, wake.commandIds]), handBacks.map(() => [chains.emitter, [second]]),
+  assert.deepEqual(handBacks.map(({ workflowId, wake }) => [workflowId, wake.revisions]), handBacks.map(() => [chains.emitter, [answers[1]!.revision]]),
     "only the hand-off still deferred was handed back, to its emitter");
   assert.ok(handBacks.every(({ wake }) => closed.includes(wake.run)), "only a Run that continued as new hands back");
   assert.equal(new Set(handBacks.map(({ wake }) => wake.run)).size, handBacks.length, "no Run hands one back twice");

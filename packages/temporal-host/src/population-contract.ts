@@ -207,13 +207,13 @@ export interface EmitRequest {
 export type EmitVerdict = { readonly kind: "accepted" } | { readonly kind: "deferred"; readonly run: string };
 
 /**
- * What the ingress tells a chain whose emits it deferred: Run `run` is handing back the deferred emits `commandIds` as it
+ * What the ingress tells a chain whose emits it deferred: Run `run` is handing back the deferred emits of `revisions` as it
  * continues as new, so the chain offers them to the next Run. A deferred emit the ingress accepts needs no word: the
  * chain learns of it when the emit settles.
  */
 export interface EmitWake {
   readonly run: string;
-  readonly commandIds: readonly string[];
+  readonly revisions: readonly number[];
 }
 
 export interface WakeRequest {
@@ -223,7 +223,7 @@ export interface WakeRequest {
 
 export interface IntentsRequest {
   readonly workflowId: string;
-  readonly commandId: string;
+  readonly revision: number;
 }
 
 export interface StartDeploymentRequest {
@@ -329,6 +329,8 @@ export type PopulationStartAnswer = ReachOutcome | { readonly kind: "identityInU
 
 /** The Signals one committed non-population input threw, with whether the ingress accepted their emit (`EmitVerdict`). */
 export interface UnsettledEmit {
+  /** The publication revision the commit reached, the emit's name within its chain (`EmitReference`). */
+  readonly revision: number;
   readonly commandId: string;
   readonly held: HeldIntents;
   readonly accepted: boolean;

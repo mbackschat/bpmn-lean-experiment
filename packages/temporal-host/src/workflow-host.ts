@@ -305,8 +305,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       });
   setHandler(populationMessageQuery, (publication) => packMessageScan(instance === null || halt !== null ? { kind: "receivers", receivers: [] }
     : populationPort.messageReceivers(program, instance.state, publication)));
-  setHandler(pendingIntentsQuery, (commandId, from) =>
-    textPage(emits.find((emit) => emit.commandId === commandId)?.held ?? null, from));
+  setHandler(pendingIntentsQuery, (revision, from) =>
+    textPage(emits.find((emit) => emit.revision === revision)?.held ?? null, from));
   setHandler(populationStartOutcomeQuery, (from) => textPage(startOutcome, from));
   const delivered = (deliveryId: string): ReachOutcome | undefined => deliveries.find(([held]) => held === deliveryId)?.[1];
   setHandler(populationDeliveryOutcomeQuery, (deliveryId, from) => textPage(delivered(deliveryId) ?? null, from));
@@ -330,8 +330,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const refused = updateFence(accepted, inFlight);
     if (refused !== null) throw rejection(capacityCode(refused));
   };
-  setHandler(emitSettledUpdate, counted((commandId: string) => {
-    emits = emits.filter((emit) => emit.commandId !== commandId);
+  setHandler(emitSettledUpdate, counted((revision: number) => {
+    emits = emits.filter((emit) => emit.revision !== revision);
   }));
   setHandler(emitWakeUpdate, counted((wake: EmitWake) => {
     offers = handedBack(offers, wake);
@@ -356,18 +356,18 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     emits: emit === null ? emits : [...emits, emit],
     startOutcome,
   });
-  /** The emit a committed non-population input leaves, `null` when it threw no Signal or the chain has no population. */
-  const emitOf = (commandId: string, state: S): UnsettledEmit | null => {
+  /** The emit a non-population input leaves whose commit reaches `revision`, `null` when it threw no Signal or the chain has no population. */
+  const emitOf = (commandId: string, state: S, revision: number): UnsettledEmit | null => {
     if (scope === null) return null;
     const intents = populationPort.intentsOf(program, state);
-    return intents.length === 0 ? null : { commandId, held: { instanceId: populationPort.instanceIdOf(state), intents }, accepted: false };
+    return intents.length === 0 ? null : { revision, commandId, held: { instanceId: populationPort.instanceIdOf(state), intents }, accepted: false };
   };
   /** One input through the kernel, judged against the chain's bounds; nothing is committed. */
   const judge = (commandId: string, input: I): Judged<S> => {
     const applied = applyInput(port, program, instance?.state ?? null, input);
     if (!applied.committed) return { ...applied, capacity: false };
-    const emit = emitOf(commandId, applied.state);
-    return judgeCommitted(frame, log, commandId, applied.state, applied.view, (view) => carryOf(view, null, emit));
+    return judgeCommitted(frame, log, commandId, applied.state, applied.view,
+      (view, revision) => carryOf(view, null, emitOf(commandId, applied.state, revision)));
   };
   const commitJudged = (judged: Extract<Judged<S>, { committed: true }>): void => {
     instance = { state: judged.state, view: judged.view };
@@ -382,7 +382,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const judged = judge(commandId, input);
     if (judged.committed) {
       commitJudged(judged);
-      const emit = emitOf(commandId, judged.state);
+      const emit = emitOf(commandId, judged.state, judged.log.cursor.revision);
       if (emit !== null) emits = [...emits, emit];
     }
     return judged;
@@ -538,10 +538,10 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     for (const emit of dueOffers(emits, offers)) {
       const verdict = await populationActivities().emitPopulation({
         population: scope.population,
-        reference: { workflowId: workflowInfo().workflowId, commandId: emit.commandId, count: emit.held.intents.length, digest: "" },
+        reference: { workflowId: workflowInfo().workflowId, revision: emit.revision, commandId: emit.commandId, count: emit.held.intents.length, digest: "" },
         handedBack: offers.handedBack,
       });
-      ({ emits, offers } = offered(emits, offers, emit.commandId, verdict));
+      ({ emits, offers } = offered(emits, offers, emit.revision, verdict));
     }
   };
   const timers = new Map<string, CancellationScope>();

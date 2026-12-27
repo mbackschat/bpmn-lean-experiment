@@ -269,13 +269,13 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   #judge(workflowId: string, chain: Chain<P, S>, commandId: string, state: S, view: HostView): Judged<S> {
     const scope = chain.population;
     const held = scope === null ? [] : this.#populations.get(scope.population)?.driver.held(workflowId) ?? [];
-    return judgeCommitted(this.#frame(chain), chain.log, commandId, state, view, (view) => {
+    return judgeCommitted(this.#frame(chain), chain.log, commandId, state, view, (view, revision) => {
       const intents = scope === null ? [] : this.populationPort.intentsOf(chain.program, state);
       return {
         registeredAddresses: scope === null || view.status !== running ? [] : (view.addresses ?? []) as unknown as JsonValue,
         deliveries: [],
         emits: intents.length === 0 ? held
-          : [...held, { commandId, held: { instanceId: this.populationPort.instanceIdOf(state), intents }, accepted: false }],
+          : [...held, { revision, commandId, held: { instanceId: this.populationPort.instanceIdOf(state), intents }, accepted: false }],
         startOutcome: null,
       };
     });
@@ -372,7 +372,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     const scope = chain.population;
     if (scope !== null) {
       const population = this.#population(scope.population, chain.config).driver;
-      population.committed(workflowId, scope.deploymentId, chain.program, applied.state, commandId);
+      population.committed(workflowId, scope.deploymentId, chain.program, applied.state, commandId, revision);
       population.run(this.now());
     }
     return { outcome: "committed", code: null, revision };

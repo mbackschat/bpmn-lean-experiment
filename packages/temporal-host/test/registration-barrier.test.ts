@@ -247,7 +247,7 @@ test("callers woken by one job of an activation wait on when its next job opens 
   const { run, answersOnlyOnceRegistered } = await offering();
   // The ingress settles the hand-off before the offer's own answer arrives: nothing is owed until the next job commits.
   const offer = run.activities[0]!;
-  run.update("emitSettled", "complete-B");
+  run.update("emitSettled", (offer.request as import("../src/population-contract.ts").EmitRequest).reference.revision);
   const opening = run.update("command", completing("H1"));
   await run.settle();
   offer.answer({ kind: "accepted" });

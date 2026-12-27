@@ -94,8 +94,8 @@ export class MemoryPopulation<P, S, M> {
   private readonly revisions = new Map<string, number>();
   /** Each population start's outcome by its chain, which a repeated start of the identity answers again. */
   private readonly starts = new Map<string, ReachOutcome>();
-  /** The intents a committed chain input left, until the ingress settles their emit. */
-  private readonly unsettled = new Map<string, Readonly<{ instanceId: string; intents: readonly Wire[] }>>();
+  /** What each committed chain input that threw a Signal left, by its chain and revision, until the ingress settles its emit. */
+  private readonly unsettled = new Map<string, Omit<UnsettledEmit, "accepted">>();
   /** The emits the ingress deferred, in arrival order, as the Workflow's Run holds them until room frees. */
   private waiting: readonly EmitReference[] = [];
   /** The chains whose registration the ingress refused, with its code: as on Temporal, they halt after that commit. */
@@ -177,13 +177,16 @@ export class MemoryPopulation<P, S, M> {
    * A chain's own committed input `commandId` with its new `state`, which its holder stored: its registration follows
    * the state, and the Signals the input threw are handed to the ingress, which reaches them when the driver next runs,
    * or defers them until a later run frees room (`enqueueEmit`). The chain holds them until their emit settles (`held`).
+   * `revision` is the publication revision the commit reached; a holder without a publication names none, and the chain's
+   * registrations count its commits instead.
    */
-  committed(workflowId: string, deploymentId: number, program: P, state: S, commandId: string): void {
+  committed(workflowId: string, deploymentId: number, program: P, state: S, commandId: string,
+    revision: number = (this.revisions.get(workflowId) ?? 0) + 1): void {
     this.settle(workflowId, deploymentId, program, state);
     const intents = this.port.intentsOf(program, state);
     if (intents.length === 0) return;
-    this.unsettled.set(JSON.stringify([workflowId, commandId]), { instanceId: this.port.instanceIdOf(state), intents });
-    const reference = { workflowId, commandId, count: intents.length, digest: "" };
+    this.unsettled.set(JSON.stringify([workflowId, revision]), { revision, commandId, held: { instanceId: this.port.instanceIdOf(state), intents } });
+    const reference = { workflowId, revision, commandId, count: intents.length, digest: "" };
     const offered = enqueueEmit(this.frame, this.ingress, reference, this.waiting);
     if ("state" in offered) this.ingress = offered.state;
     else if (!this.waiting.some((held) => sameEmit(held, reference))) this.waiting = [...this.waiting, reference];
@@ -194,11 +197,8 @@ export class MemoryPopulation<P, S, M> {
    * what the Workflow carries beside its state (`PopulationCarry.emits`).
    */
   held(workflowId: string): readonly UnsettledEmit[] {
-    return [...this.unsettled].flatMap(([key, held]) => {
-      const [chain, commandId] = JSON.parse(key) as [string, string];
-      if (chain !== workflowId) return [];
-      return [{ commandId, held, accepted: !this.waiting.some((waiting) => sameEmit(waiting, { workflowId, commandId })) }];
-    });
+    return [...this.unsettled].flatMap(([key, emit]) => (JSON.parse(key) as [string, number])[0] !== workflowId ? []
+      : [{ ...emit, accepted: !this.waiting.some((waiting) => sameEmit(waiting, { workflowId, revision: emit.revision })) }]);
   }
 
   /** Submit a population command; its answer once the driver ran it at `atMs`, or the code the ingress refused it with. */
@@ -306,11 +306,11 @@ export class MemoryPopulation<P, S, M> {
     const port = this.port;
     switch (action.kind) {
       case "readIntents": {
-        const held = this.unsettled.get(JSON.stringify([action.workflowId, action.commandId]));
-        return held === undefined ? { kind: "intents", instanceId: null, intents: [] } : { kind: "intents", ...held };
+        const emit = this.unsettled.get(JSON.stringify([action.workflowId, action.revision]));
+        return emit === undefined ? { kind: "intents", instanceId: null, intents: [] } : { kind: "intents", ...emit.held };
       }
       case "settleEmit":
-        this.unsettled.delete(JSON.stringify([action.workflowId, action.commandId]));
+        this.unsettled.delete(JSON.stringify([action.workflowId, action.revision]));
         return { kind: "settled" };
       // The memory population records no Event History, so it reads a cascade's snapshot whole; read whole, a snapshot
       // reaches the receivers its kernel-ordered prefix reaches (`population-snapshot.ts`).

@@ -234,7 +234,7 @@ function settling(entries: JsonValue, ledger: IngressState["ledger"]): IngressSt
   return {
     ...population.emptyIngress, ledger, ordinal: 1,
     current: {
-      item: { kind: "emit", ticket: null, reference: { workflowId: "W", commandId: "i", count: 1, digest: "" } },
+      item: { kind: "emit", ticket: null, reference: { workflowId: "W", revision: 9, commandId: "i", count: 1, digest: "" } },
       ordinal: 0, atMs: 0, command: null, view: null, phase: { kind: "settleEmit", entries }, routes: [], reached: 0,
     },
   } as unknown as IngressState;
@@ -242,10 +242,10 @@ function settling(entries: JsonValue, ledger: IngressState["ledger"]): IngressSt
 
 test("an item that settles past the continuation bound evicts the ledger, and fails the ingress closed when that cannot fit it", () => {
   const old = (index: number): IngressState["ledger"][number] =>
-    ({ kind: "emit", workflowId: "W", commandId: `old${String(index)}`, entries: "e".repeat(100_000) });
+    ({ kind: "emit", workflowId: "W", revision: index, entries: "e".repeat(100_000) });
   const answerSettled = (state: IngressState) => population.answer(silent, frame, state, { kind: "settled" }, 1_000);
   const fitted = answerSettled(settling("n".repeat(100_000), [0, 1, 2, 3].map(old)));
-  assert.deepEqual(fitted.ledger.map((entry) => entry.commandId), ["old1", "old2", "old3", "i"], "the oldest answer yields");
+  assert.deepEqual(fitted.ledger.map((entry) => entry.kind === "emit" ? entry.revision : null), [1, 2, 3, 9], "the oldest answer yields");
   assert.ok(ingressBytes(fitted) <= chainCapacity.continuationBytes);
   // Hand-built past anything admission lets settle (`handoff-capacity.test.ts`): the guard of a broken invariant.
   assert.throws(() => answerSettled(settling("n".repeat(chainCapacity.continuationBytes), [old(0)])),

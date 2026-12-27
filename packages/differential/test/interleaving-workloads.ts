@@ -5,7 +5,7 @@
  */
 import type { JsonValue } from "@bpmn-lean/temporal-host/host";
 
-import { boundarySequence, wireProgram } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
+import { boundarySequence } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
 import { Order, orderInstances, orderProgram, orderPublication, recall } from "../../temporal-host/test/fixtures/order-burst.ts";
 import { grouped, isDeploy, isInstance, type Json, type Workload } from "./host-interleavings.ts";
 import { populationPrograms } from "./population-programs.ts";
@@ -114,14 +114,4 @@ export async function anyWorkload(corpus: readonly Workload[], random: () => num
     const workload = overlapping(corpus[Math.floor(random() * corpus.length)]!, random);
     if (workload !== null) return workload;
   }
-}
-
-/** A Process that throws the Signal `Z` after each of its User Tasks `T1` and `T2`, and one `Z` starts. */
-export async function throwingTwice(): Promise<Readonly<Record<string, JsonValue>>> {
-  const flow = (id: string, source: string, target: string): string => `<bpmn:sequenceFlow id="${id}" sourceRef="${source}" targetRef="${target}"/>`;
-  const throws = (id: string): string =>
-    `<bpmn:intermediateThrowEvent id="${id}"><bpmn:signalEventDefinition id="${id}D" signalRef="Z"/></bpmn:intermediateThrowEvent>`;
-  const twice = await wireProgram("signal", ["Z"], `<bpmn:userTask id="T1"/><bpmn:userTask id="T2"/>${throws("Z1")}${throws("Z2")}${
-    [["Start", "T1"], ["T1", "Z1"], ["Z1", "T2"], ["T2", "Z2"], ["Z2", "End"]].map(([from, to], index) => flow(`F${String(index)}`, from!, to!)).join("")}`);
-  return { twice, waits: await boundarySequence("signal", false, ["W", ["Z"]]) };
 }

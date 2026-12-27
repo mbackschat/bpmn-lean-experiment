@@ -68,7 +68,7 @@ export function deliveryUpdateId(deliveryId: string): string {
  * otherwise answer its own stale deferral instead of rejecting the offer to the next Run.
  */
 export function emitUpdateId(reference: EmitReference, handedBack: string | null): string {
-  return `emit:${sha256(canonicalJson([reference.workflowId, reference.commandId, handedBack]))}`;
+  return `emit:${sha256(canonicalJson([reference.workflowId, reference.revision, handedBack]))}`;
 }
 
 /**

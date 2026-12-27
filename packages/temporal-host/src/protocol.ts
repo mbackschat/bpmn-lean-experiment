@@ -112,10 +112,10 @@ export const deploymentConditionalStartsQuery = defineQuery<readonly string[]>("
 
 export const populationSignalQuery = defineQuery<ChainSignalAnswer, [SignalQuestion]>("signalReceivers");
 export const populationMessageQuery = defineQuery<PackedMessageScan, [publication: Wire]>("messageReceivers");
-/** The `HeldIntents` of a command, `null` once settled or never held. */
-export const pendingIntentsQuery = defineQuery<TextPage, [commandId: string, from: number]>("pendingIntents");
+/** The `HeldIntents` of the commit that reached `revision`, `null` once settled or never held. */
+export const pendingIntentsQuery = defineQuery<TextPage, [revision: number, from: number]>("pendingIntents");
 export const populationDeliverUpdate = defineUpdate<ReachOutcome, [PopulationDelivery]>("populationDeliver");
-export const emitSettledUpdate = defineUpdate<void, [commandId: string]>("emitSettled");
+export const emitSettledUpdate = defineUpdate<void, [revision: number]>("emitSettled");
 /** The ingress Run's hand-back of a chain's deferred emits as it continues as new. */
 export const emitWakeUpdate = defineUpdate<void, [EmitWake]>("emitWake");
 /**

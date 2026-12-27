@@ -57,3 +57,11 @@ const throwEvent = (name: string): string =>
 export function signalThrower(name: string): Promise<JsonValue> {
   return wireProgram("signal", [name], `<bpmn:userTask id="Before"/>${throwEvent(name)}${flow("F0", "Start", "Before")}${flow("F1", "Before", "Throw")}${flow("F2", "Throw", "End")}`);
 }
+
+/** A Process that throws the Signal `name` after each of its User Tasks `T1` and `T2`. */
+export function signalThrowerTwice(name: string): Promise<JsonValue> {
+  const nodes = ["Start", "T1", "Z1", "T2", "Z2", "End"];
+  const throws = (id: string): string => `<bpmn:intermediateThrowEvent id="${id}">${definition("signal", `${id}D`, name)}</bpmn:intermediateThrowEvent>`;
+  return wireProgram("signal", [name], `<bpmn:userTask id="T1"/><bpmn:userTask id="T2"/>${throws("Z1")}${throws("Z2")}${
+    nodes.slice(1).map((target, index) => flow(`F${String(index)}`, nodes[index]!, target)).join("")}`);
+}

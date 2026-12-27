@@ -7,7 +7,7 @@ import type { Workload as Runnable } from "./host-interleavings.ts";
 import { ProcessClient, createHostActivities, nothing, workflows, type Json, type Plan } from "./host-interleavings.ts";
 import { Verdict } from "./interleaving-oracle.ts";
 import { replay } from "./interleaving-shrink.ts";
-import { complete, ownWorkload, publish, start, throwingTwice } from "./interleaving-workloads.ts";
+import { complete, ownWorkload, publish, start } from "./interleaving-workloads.ts";
 import { TemporalStandIn, inOrder, type Move } from "../../temporal-host/test/temporal-stand-in.ts";
 import { boundarySequence } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
 import type { JsonValue } from "@bpmn-lean/temporal-host/host";
@@ -51,11 +51,6 @@ export const known: readonly Known[] = [
     id: "A", what: "an input to an instance whose answer was lost is judged again when sent again, and a committed one rejected",
     shows: judged(Verdict.Unexplained, async () => ownWorkload("A", { moving: await moving("message") }, [start("moving", "One"), complete("moving", "One", "H1")], 0, 0),
       { lost: ["answer of command Process One"] }),
-  },
-  {
-    id: "E", what: "two inputs of one instance under one command identifier hand their thrown Signals on once",
-    shows: judged(Verdict.Unexplained, async () => ownWorkload("E", await throwingTwice(),
-      [start("waits", "Waits"), start("twice", "Twice"), complete("twice", "Twice", "T1", "same"), complete("twice", "Twice", "T2", "same")], 0, 0)),
   },
   {
     id: "I", what: "a command sent again after the ledger yielded its answer and the ingress continued as new acts twice",
