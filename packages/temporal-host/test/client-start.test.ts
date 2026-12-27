@@ -2,7 +2,9 @@
  * `ProcessClient.start`'s verdict and barrier. A committed start answers only once the chain's `settle` Update answered,
  * which waits for the start's registration and for the ingress's answer to the Signals it threw, so the caller's next
  * population command never overtakes them; and a committed start is reported committed even when that Update fails,
- * never as an error. The Temporal client here is a stub of the calls a start makes, so this runs without a server.
+ * never as an error. A start the chain says did not commit answers the Run's result without a Query, which would replay
+ * the whole refused step on the closed Run (TD-008). The Temporal client here is a stub of the calls a start makes, so
+ * this runs without a server.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -20,9 +22,12 @@ const committedView = { status: "running", openWaits: [], addresses: [] };
  * A Temporal client over one chain whose start committed (`view`, `null` when it did not), its registration done unless
  * `registering`; its `settle` Update answers with `settle`, sent with the start or after it alike.
  */
-function chainClient(view: object | null, settle: () => Promise<number>, { result = null as unknown, registering = false } = {}): Client {
+function chainClient(view: object | null, settle: () => Promise<number>, { result = null as unknown, registering = false, queries = [] as number[] } = {}): Client {
   const handle = {
-    query: async (_query: unknown, from: number) => textPage({ revision: 1, view, halt: null, registering }, from),
+    query: async (_query: unknown, from: number) => {
+      queries.push(from);
+      return textPage({ revision: 1, view, halt: null, registering }, from);
+    },
     executeUpdate: () => settle(),
     result: async () => result,
   };
@@ -54,10 +59,12 @@ test("a committed start whose settle Update is refused is reported committed, ne
     { outcome: "committed", code: null, revision: 1 });
 });
 
-test("a start that did not commit answers the chain's own verdict once its settle Update fails", async () => {
+test("a start that did not commit answers the chain's own verdict without a Query", async () => {
   const failed = () => Promise.reject(new WorkflowUpdateFailedError("Workflow Update failed",
     ApplicationFailure.create({ message: "start-not-committed", type: rejectionType, nonRetryable: true })));
   const result = { kind: ResultKind.NotStarted, outcome: "rejected", code: "kernel-refusal" };
-  assert.deepEqual(await new ProcessClient(chainClient(null, failed, { result }), "queue").start(request),
+  const queries: number[] = [];
+  assert.deepEqual(await new ProcessClient(chainClient(null, failed, { result, queries }), "queue").start(request),
     { outcome: "rejected", code: "kernel-refusal", revision: null });
+  assert.deepEqual(queries, []);
 });

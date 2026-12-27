@@ -114,6 +114,9 @@ export interface HostSnapshot {
 /** The failure type a validator refuses with; the message is the kernel's or the host's refusal code. */
 export const rejectionType = "rejected";
 
+/** The refusal a `settle` answers when the Run's start committed nothing; the caller then reads the Run's result. */
+export const startNotCommitted = "start-not-committed";
+
 /** The host's verdict for an input sent to a chain that has ended: there is no Workflow left to judge it. */
 export const workflowClosed = "workflow-closed";
 

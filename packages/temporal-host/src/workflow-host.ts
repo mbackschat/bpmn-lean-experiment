@@ -131,6 +131,7 @@ import {
   publicationQuery,
   rejectionType,
   settleUpdate,
+  startNotCommitted,
   snapshotView,
   timerFireUpdate,
   type CommandResult,
@@ -194,9 +195,6 @@ function commandResult(applied: Judged<unknown>, revision: number): CommandResul
     ? { outcome: "committed", code: null, revision }
     : { outcome: applied.outcome, code: applied.code, revision };
 }
-
-/** The refusal a `settle` answers when the Run's start committed nothing; the caller then reads the Run's result. */
-const startNotCommitted = "start-not-committed";
 
 /** The code of a population start whose Conditional predicate did not hold, so that no instance started. */
 const conditionNotHeldCode = "conditional-start-not-held";

@@ -31,6 +31,7 @@ import {
   publicationQuery,
   rejectionType,
   settleUpdate,
+  startNotCommitted,
   stateQuery,
   timerFireUpdate,
   workflowClosed,
@@ -151,17 +152,26 @@ export class ProcessClient implements ProcessHost {
       }
       // A settle that failed, or found the Run already closed, says nothing about the start itself; the chain does.
       if (!(error instanceof WorkflowUpdateFailedError) && !(error instanceof WorkflowNotFoundError)) throw error;
+      // Except that the start committed nothing. A Query would replay its whole step on the closed Run (TD-008).
+      if (error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
+          error.cause.type === rejectionType && error.cause.message === startNotCommitted) {
+        return await this.refusedStart(request.workflowId);
+      }
     }
     const snapshot = await this.hostView(request.workflowId);
     if (snapshot.view !== null) return { outcome: "committed", code: null, revision: snapshot.revision };
-    const handle: WorkflowHandle<ProcessWorkflow> = this.handle(request.workflowId);
-    const result = await handle.result();
+    return await this.refusedStart(request.workflowId);
+  }
+
+  /** The verdict of a Run whose start committed nothing, which its result holds. */
+  private async refusedStart(workflowId: string): Promise<CommandResult> {
+    const result = await this.handle(workflowId).result();
     switch (result.kind) {
       case ResultKind.NotStarted: return { outcome: result.outcome, code: result.code, revision: null };
       case ResultKind.Refused: return { outcome: "unsupported", code: result.code, revision: null };
       case ResultKind.Ended:
       case ResultKind.Halted:
-        throw new Error(`Workflow ${request.workflowId} ended as ${result.kind} without a committed start`);
+        throw new Error(`Workflow ${workflowId} ended as ${result.kind} without a committed start`);
     }
     return assertNever(result);
   }

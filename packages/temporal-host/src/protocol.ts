@@ -38,6 +38,7 @@ export {
   Scheduling,
   rejectionType,
   snapshotView,
+  startNotCommitted,
   workflowClosed,
   workflowType,
   workflowUnknown,
