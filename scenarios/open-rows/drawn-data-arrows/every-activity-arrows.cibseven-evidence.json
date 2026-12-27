@@ -1,0 +1,449 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "drawn-data-arrows-every-activity-arrows",
+    "sha256": "605df16b580a06ab561f8539d771f8427e7a9d5fdc5c6c89381b291b34fea08a"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "f8d21e999bb7e0df3a8d3cee3fb6066b7f4bb9925a4f7c9132a1f4cc3264c44c"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "subject",
+            "value": {
+              "kind": "string",
+              "value": "order"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "service",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "served"
+            }
+          },
+          {
+            "name": "subject",
+            "value": {
+              "kind": "string",
+              "value": "order"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "rule",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "served"
+            }
+          },
+          {
+            "name": "subject",
+            "value": {
+              "kind": "string",
+              "value": "order"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "receive",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "served"
+            }
+          },
+          {
+            "name": "subject",
+            "value": {
+              "kind": "string",
+              "value": "order"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "conclude",
+        "processInstanceCount": 0,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "served"
+            }
+          },
+          {
+            "name": "subject",
+            "value": {
+              "kind": "string",
+              "value": "order"
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "start",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "service",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "rule",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "receive",
+        "tasks": [
+          {
+            "elementId": "Conclude",
+            "name": "Conclude"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "conclude",
+        "tasks": []
+      }
+    ],
+    "messageSubscriptions": [
+      {
+        "afterCommandId": "start",
+        "subscriptions": []
+      },
+      {
+        "afterCommandId": "service",
+        "subscriptions": []
+      },
+      {
+        "afterCommandId": "rule",
+        "subscriptions": [
+          {
+            "elementId": "Receive",
+            "eventName": "arrived",
+            "messageId": "Message_Arrived",
+            "processInstanceIdMatches": true,
+            "executionIdPresent": true
+          }
+        ]
+      },
+      {
+        "afterCommandId": "receive",
+        "subscriptions": []
+      },
+      {
+        "afterCommandId": "conclude",
+        "subscriptions": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "start",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "service",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "rule",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "receive",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "conclude",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "service",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "rule",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "receive",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "conclude",
+        "state": "COMPLETED"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "subject",
+            "value": {
+              "kind": "string",
+              "value": "order"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Service",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:camunda-external-task-v1",
+              "operation": "service",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "service",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "served"
+            }
+          },
+          {
+            "name": "subject",
+            "value": {
+              "kind": "string",
+              "value": "order"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Rule",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:camunda-external-task-v1",
+              "operation": "rule",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "rule",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "served"
+            }
+          },
+          {
+            "name": "subject",
+            "value": {
+              "kind": "string",
+              "value": "order"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Receive",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_Arrived"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "receive",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "served"
+            }
+          },
+          {
+            "name": "subject",
+            "value": {
+              "kind": "string",
+              "value": "order"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Conclude",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Conclude",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "conclude",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "completed",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "served"
+            }
+          },
+          {
+            "name": "subject",
+            "value": {
+              "kind": "string",
+              "value": "order"
+            }
+          }
+        ],
+        "openWaits": []
+      }
+    ]
+  }
+}
