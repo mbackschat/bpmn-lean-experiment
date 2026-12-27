@@ -20,11 +20,11 @@
  * The Run continues as new once a rollover trigger fires (`capacity.ts`, `rolloverDue`: Event History against the budget
  * derived from the program's requirements and the table's trigger, history bytes, accepted Updates, retained
  * publication): it stops starting Activities, waits until none is in flight, no arrival is queued and every Update
- * handler has finished, and carries `{program, state, publication cursor, run ordinal}`. Durable timers do not cross
+ * handler has finished, and carries `{program, state, publication cursor}` and what it owes. Durable timers do not cross
  * Runs; the next Run re-arms them from the carried state at their remaining logical delay. The wait of a failed effect
  * for its next run's due time is such a timer, not an Activity in flight, so it holds no draining Run. An Activity whose
- * transport fails is in flight for as long as Temporal retries it. A chain needing a Run beyond the table's count, or a
- * carried argument beyond its bound, halts instead.
+ * transport fails is in flight for as long as Temporal retries it. A chain has as many Runs as it needs; each continues as
+ * new only once it took something (`chainRolloverDue`), and everything it must carry was judged beforehand.
  *
  * Every committed candidate is first judged against the chain's capacity bounds (`chain-candidate.ts`), so an overflow
  * commits, publishes and starts nothing: a caller's Update is refused in its validator, a population delivery or start
@@ -51,7 +51,11 @@
  * registration, never waits on room the fan-out itself must free. Temporal's per-execution Update limits hold too: at
  * most `updatesInFlight` caller Updates and `settle`s run at once and the ingress sends one Update at a time, so a
  * hand-back's wake finds one of the ten in-flight slots; and a Run continues as new by its Update count whether or not it
- * committed (`chainRolloverDue`), an ended chain waiting on its emits included.
+ * committed (`chainRolloverDue`).
+ *
+ * An ended or halted instance keeps its Workflow until the ingress settled every Signal it threw: the ingress accepts a
+ * hand-off by reference and reads the Signals from the chain, so the chain alone holds them. Until then it continues as
+ * new like any other, its halt carried.
  */
 import {
   ActivityFailure,
@@ -99,12 +103,11 @@ import {
   eventBudget,
   failureProjection,
   chainRolloverDue,
-  successorRun,
   textPage,
   updateFence,
 } from "./capacity.js";
-import { continuationBytes, judgeCommitted, type ChainFrame, type Judged } from "./chain-candidate.js";
-import { answeredInput, carriedInputs, remembered, type RecordedInput } from "./input-ledger.js";
+import { judgeCommitted, successorCarry, type ChainFrame, type Judged } from "./chain-candidate.js";
+import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
 import { allAnswered, dueOffers, handedBack, noOffers, offered } from "./emit-offers.js";
 import type {
   EmitVerdict,
@@ -150,10 +153,13 @@ import {
   startNotCommitted,
   snapshotView,
   timerFireUpdate,
+  owedSignals,
+  workflowClosed,
   type CommandResult,
   type Halt,
   type HostActivities,
   type HostConfig,
+  type HostSnapshot,
   type ProcessResult,
   type RunProcessArgs,
 } from "./protocol.js";
@@ -277,7 +283,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const budget = eventBudget(historyBudget(port.requirements(program)), config.historyEventBudget);
   const frame: ChainFrame<P, S, I> = {
     port, program, programBytes: canonicalBytes(args.program), config, population: args.population,
-    run: args.kind === RunKind.Continue ? args.run : 1,
   };
   const durable = config.scheduling === Scheduling.Durable;
   /** The stimulus as the kernel receives it, `null` when it states a time the host owns. */
@@ -288,18 +293,24 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   /** The logical time of an input the host applies now. */
   const instant = (): number => hostInstant(port, instance?.state ?? null, Date.now());
   let log = openLog(args.kind === RunKind.Continue ? args.cursor : initialCursor);
-  let halt: Halt | null = null;
+  let halt: Halt | null = args.kind === RunKind.Continue ? args.halt : null;
   let commits = 0;
+  /** What the Run took from outside, the progress a rollover needs (`chainRolloverDue`). */
+  let taken = 0;
   const scope: PopulationScope | null = args.population;
   /** A chain the registry never held holds no address there; a carried value was acknowledged (`successor`). */
   let registry: Registry = { kind: "acknowledged", addresses: canonicalJson(carried === null ? [] : carried.registeredAddresses) };
   let emits: readonly UnsettledEmit[] = carried?.emits ?? [];
   let startOutcome: ReachOutcome | null = carried?.startOutcome ?? null;
   const ended = (): boolean => instance === null || instance.view.status !== running;
+  /**
+   * Whether the instance took its last input. Its Workflow may run on for the Signals it owes, which changes no answer:
+   * a new input is told that the instance is closed, and a scan or a delivery finds nobody.
+   */
+  const over = (): boolean => instance !== null && (halt !== null || ended());
   /** The open waits' distinct addresses the population ingress should hold: none once the instance ended or halted. */
   const addressesDue = (): readonly WaitAddress[] => {
-    const view = instance?.view;
-    return view === undefined || halt !== null || view.status !== running ? [] : distinctAddresses(view.addresses ?? []);
+    return instance === null || over() ? [] : distinctAddresses(instance.view.addresses ?? []);
   };
   /** Whether the registry has yet to acknowledge exactly the addresses due, a registration under way included. */
   const populationOwed = (): boolean => scope !== null &&
@@ -332,15 +343,16 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   setHandler(stateQuery, (from) => textPage(instance === null ? null : port.encodeState(instance.state), from));
   setHandler(hostViewQuery, (from) => textPage({
     revision: log.cursor.revision, view: instance === null ? null : snapshotView(instance.view), halt,
-  }, from));
-  setHandler(populationSignalQuery, (question) => instance === null || halt !== null
+    owed: over() ? owedSignals(emits) : null,
+  } satisfies HostSnapshot, from));
+  setHandler(populationSignalQuery, (question) => instance === null || over()
     ? { instanceId: null, receivers: packReceivers([]), refusesVariables: false }
     : {
         instanceId: populationPort.instanceIdOf(instance.state),
         receivers: packReceivers(populationPort.signalReceivers(program, instance.state, question.address, question.emitter)),
         refusesVariables: populationPort.refusesSignalVariables(program),
       });
-  setHandler(populationMessageQuery, (publication) => packMessageScan(instance === null || halt !== null ? { kind: "receivers", receivers: [] }
+  setHandler(populationMessageQuery, (publication) => packMessageScan(instance === null || over() ? { kind: "receivers", receivers: [] }
     : populationPort.messageReceivers(program, instance.state, publication)));
   setHandler(pendingIntentsQuery, (revision, from) =>
     textPage(emits.find((emit) => emit.revision === revision)?.held ?? null, from));
@@ -350,6 +362,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   let inFlight = 0;
   const counted = <A extends unknown[], R>(handler: (...args: A) => Promise<R> | R) => async (...given: A): Promise<R> => {
     accepted += 1;
+    taken += 1;
     return handler(...given);
   };
   /** `handler` as one of the caller Updates the in-flight fence bounds. */
@@ -424,14 +437,15 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   };
   /**
    * A population step's committed state, its intents returned to the fan-out; a candidate over a bound fails with the
-   * bound's code and commits nothing. `entry` makes the outcome the delivery ledger's entry under that identifier.
+   * bound's code and commits nothing. `entry` makes the outcome the delivery ledger's entry under that identifier; without
+   * one it is the start's, which the chain carries for as long as it lasts.
    */
   const reached = (commandId: string, step: ReturnType<PopulationPort<P, S, M>["populationStart"]>, entry: string | null): ReachOutcome => {
     if (step.kind !== "committed") return step;
     const intents = populationPort.intentsOf(program, step.state);
     const outcome: ReachOutcome = { kind: "committed", instanceId: populationPort.instanceIdOf(step.state), intents };
     const judged = judgeCommitted(frame, log, commandId, step.state, port.hostView(program, step.state),
-      (view) => carryOf(view, entry === null ? null : [entry, outcome], null));
+      (view) => entry === null ? { ...carryOf(view, null, null), startOutcome: outcome } : carryOf(view, [entry, outcome], null));
     if (!judged.committed) return { kind: "failed", failure: populationPort.capacityFailure(judged.code) };
     commitJudged(judged);
     return outcome;
@@ -442,7 +456,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   setHandler(populationDeliverUpdate, counted(async ({ deliveryId, delivery }: PopulationDelivery) => {
     const known = delivered(deliveryId);
     if (known !== undefined) return known;
-    if (instance === null || halt !== null) return { kind: "skipped" } as const;
+    if (instance === null || over()) return { kind: "skipped" } as const;
     const outcome = derivedRefusal(CapacityBound.Stimulus, delivery, chainCapacity.stimulusBytes) ?? (() => {
       const step = populationPort.populationReach(program, instance.state, delivery, instant());
       return step.kind === "skipped" ? step : reached(deliveryId, step, deliveryId);
@@ -496,7 +510,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
 
   /** The decoded input an Update may carry, or the refusal its validator throws. */
   const admitted = (route: Route, stimulus: JsonValue): DecodedStimulus<I> => {
-    if (halt !== null) throw rejection("host-halted");
+    if (over()) throw rejection(workflowClosed);
     if (hostScheduled(route, config.scheduling)) throw rejection("host-scheduled-input");
     if (canonicalBytes(stimulus) > chainCapacity.stimulusBytes) throw rejection(capacityCode(CapacityBound.Stimulus));
     const clocked = timed(stimulus);
@@ -527,8 +541,11 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       return answeredOnce(answerOwed, () => result);
     }), {
       validator: (stimulus) => {
+        const known = answeredBefore() !== null;
+        // Before the fence, which says that the instance would take the input later.
+        if (!known && over()) throw rejection(workflowClosed);
         fence();
-        if (answeredBefore() !== null) return;
+        if (known) return;
         const { commandId, input } = admitted(route, stimulus);
         const verdict = judge(commandId, input);
         if (!verdict.committed && (verdict.rejected || verdict.capacity)) throw rejection(verdict.code);
@@ -648,33 +665,30 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return applied.committed ? null : { commandId, outcome: applied.outcome, code: applied.code };
   };
 
-  const rolloverDue = (): boolean => chainRolloverDue(commits, {
+  const rolloverDue = (): boolean => chainRolloverDue(taken, {
     historyEvents: workflowInfo().historyLength,
     historyBytes: workflowInfo().historySize,
     continueAsNewSuggested: workflowInfo().continueAsNewSuggested,
     updates: accepted,
     retainedPublicationBytes: log.retainedBytes,
   }, budget);
-  /** The successor's argument, or the halt of a chain that needs a Run or a carried argument beyond its bound. */
-  const successor = (current: { readonly state: S }): RunProcessArgs | Halt => {
+  const successor = (current: { readonly state: S }): RunProcessArgs => {
     // Only the main loop registers, and it calls this between registrations, so none crosses into the next Run.
     if (registry.kind === "outstanding") throw new TypeError("a Run cannot continue as new while a registration is outstanding");
-    const run = successorRun(frame.run);
-    if (run === null) return { commandId: "host:continue", outcome: "unsupported", code: capacityCode(CapacityBound.Runs) };
-    const carry: PopulationCarry = {
-      registeredAddresses: JSON.parse(registry.addresses) as JsonValue, deliveries, emits, inputs: [], startOutcome,
-    };
     const state = port.encodeState(current.state);
-    const room = chainCapacity.continuationBytes - continuationBytes(frame, canonicalBytes(state), log.cursor, carry);
-    if (room < 0) {
-      return { commandId: "host:continue", outcome: "unsupported", code: capacityCode(CapacityBound.Continuation) };
-    }
+    const registeredAddresses = JSON.parse(registry.addresses) as JsonValue;
     return { kind: RunKind.Continue, program: args.program, config, population: scope, state, cursor: log.cursor,
-      carry: { ...carry, inputs: carriedInputs(inputs, room) }, run };
+      ...successorCarry(frame, canonicalBytes(state), log.cursor, { registeredAddresses, deliveries, emits, startOutcome }, halt, inputs) };
   };
+  // The input that began the first Run is its progress; its work starts in the next one should a trigger have fired.
+  if (args.kind !== RunKind.Continue) taken += 1;
+  // A continued Run starts the work its state waits for before it may drain, or Updates that reach each Run first would
+  // keep that work from ever starting.
+  let planned = args.kind !== RunKind.Continue;
   for (;;) {
     if (ended() || halt !== null) break;
-    const draining = rolloverDue();
+    const draining = planned && rolloverDue();
+    planned = true;
     if (reconciled !== commits || draining) {
       reconcile(draining);
       reconciled = commits;
@@ -688,10 +702,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       await condition(() => allHandlersFinished() || owed());
       if (owed()) continue;
       if (arrivals.length === 0 && halt === null && instance !== null && !ended()) {
-        const next = successor(instance);
-        if ("kind" in next) return continueAsNew<(next: RunProcessArgs) => Promise<ProcessResult>>(next);
-        halt = next;
-        continue;
+        return continueAsNew<(next: RunProcessArgs) => Promise<ProcessResult>>(successor(instance));
       }
     }
     await condition(() => arrivals.length > 0 || commits !== reconciled || halt !== null || offerDue() ||
@@ -699,6 +710,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     while (arrivals.length > 0 && halt === null && !ended()) {
       const [arrival] = arrivals.splice(nextArrival(arrivals), 1);
       if (arrival === undefined || instance === null) break;
+      taken += 1;
       ownerOf(arrival).delete(arrival.key);
       if (awaits(instance.view, arrival)) halt = apply(arrival);
     }
@@ -706,20 +718,13 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
 
   for (const scope of [...timers.values(), ...effects.values()]) scope.cancel();
   await reportPopulation();
-  // An ended or halted chain still owes the Signals it committed: it stays until the ingress accepted or settled every
-  // one, since a deferred one may be handed back. The settlements and wakes it receives meanwhile count against the
-  // Run's Updates, so an ended chain continues as new by that count; the next Run finds it ended and waits on.
-  // A halted chain cannot continue as new, since its halt is not carried.
-  const endRolloverDue = (): boolean => halt === null && accepted >= chainCapacity.updatesPerRun;
-  while (scope !== null && emits.some((emit) => !emit.accepted)) {
-    await condition(() => offerDue() || emits.every((emit) => emit.accepted) || endRolloverDue());
-    if (!offerDue() && endRolloverDue() && instance !== null) {
+  while (scope !== null && instance !== null && emits.length > 0) {
+    await condition(() => offerDue() || emits.length === 0 || rolloverDue());
+    if (!offerDue() && emits.length > 0) {
       // As in the drain, a handler may wait on an offer only this loop makes.
-      await condition(() => allHandlersFinished() || offerDue());
-      if (!offerDue()) {
-        const next = successor(instance);
-        if ("kind" in next) return continueAsNew<(next: RunProcessArgs) => Promise<ProcessResult>>(next);
-        halt = next;
+      await condition(() => allHandlersFinished() || offerDue() || emits.length === 0);
+      if (!offerDue() && emits.length > 0) {
+        return continueAsNew<(next: RunProcessArgs) => Promise<ProcessResult>>(successor(instance));
       }
     }
     await reportPopulation();

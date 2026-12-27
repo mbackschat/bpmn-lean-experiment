@@ -287,5 +287,5 @@ test("an input sent again to the next Run waits like the first, and is answered 
   const [again, other] = [run.named(completing("U")), run.named(completing("H2"))];
   await run.settle();
   assert.deepEqual(again.answered, first[1]!.answered);
-  assert.match(String((other.answered as Error).cause), /host-halted/u, "any other input is refused");
+  assert.match(String((other.answered as Error).cause), /workflow-closed/u, "any other input is refused");
 });

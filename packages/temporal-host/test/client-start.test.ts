@@ -26,7 +26,7 @@ function chainClient(view: object | null, settle: () => Promise<number>, { resul
   const handle = {
     query: async (_query: unknown, from: number) => {
       queries.push(from);
-      return textPage({ revision: 1, view, halt: null, registering }, from);
+      return textPage({ revision: 1, view, halt: null, owed: null, registering }, from);
     },
     executeUpdate: () => settle(),
     result: async () => result,

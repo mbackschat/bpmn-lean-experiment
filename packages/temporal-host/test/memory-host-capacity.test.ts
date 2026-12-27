@@ -225,7 +225,8 @@ test("effect result: a result of exactly 64 KiB is applied, one byte more halts 
   assert.equal(firstDisagreement([after.state, after.page, after.view.view], [unchanged.state, unchanged.page, unchanged.view.view]), null);
   assert.equal(after.view.halt.code, "host.capacity.effectResult");
   assert.deepEqual(await over.command(workflowId, fx.completeTask("final", "Final", 1)),
-    { outcome: "rejected", code: "host-halted", revision: null }, "a halted chain takes no input");
+    { outcome: "rejected", code: "workflow-closed", revision: null }, "a halted chain takes no input");
+  assert.deepEqual([(await over.describe(workflowId))?.running, (await over.hostView(workflowId)).owed], [false, null]);
 });
 
 test("caller stimulus, start stimulus and program: each exactly at its bound is taken, one byte more refused", async () => {
@@ -465,6 +466,10 @@ test("a host arrival whose Signal throw the deferred hand-offs leave no room for
   assert.equal(refused?.outcome, "unsupported");
   assert.equal(refused?.code, "host.capacity.continuation");
   assert.ok(held > 10, `the emitter held ${String(held)} deferred hand-offs`);
-  assert.equal((await host.hostView(workflowId)).halt?.code, "host.capacity.continuation", "the arrival halted the emitter");
+  const halted = await host.hostView(workflowId);
+  assert.equal(halted.halt?.code, "host.capacity.continuation", "the arrival halted the emitter");
+  assert.equal(halted.owed?.signals, held, "it owes every Signal the ingress deferred");
+  assert.equal((await host.describe(workflowId))?.running, true, "its chain runs on for them");
+  assert.equal((await host.arrive(workflowId, fx.tickerFiring(held + 1, 1))).code, "workflow-closed", "and takes no input");
   assert.ok((await host.hostView("R")).view?.openWaits.some((wait) => wait.id.elementId === "Catch"), "no hand-off was delivered");
 });

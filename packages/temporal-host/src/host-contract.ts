@@ -4,7 +4,7 @@
  * without the SDK's declarations; `protocol.ts` adds the SDK definitions of the Updates, queries and Activities.
  */
 import type { PublicationCursor } from "./publication.js";
-import type { PopulationCarry, PopulationScope } from "./population-contract.js";
+import type { PopulationCarry, PopulationScope, UnsettledEmit } from "./population-contract.js";
 import type { HostView, JsonValue, Wire } from "./port.js";
 
 /** The Workflow type every process instance runs. */
@@ -63,8 +63,8 @@ export type RunProcessArgs =
       readonly state: JsonValue;
       readonly cursor: PublicationCursor;
       readonly carry: PopulationCarry;
-      /** The ordinal of this Run in its chain; the first Run is 1. */
-      readonly run: number;
+      /** What the chain halted on, its texts cut to the room there was (`successorCarry`); it then lasts only for the Signals it owes. */
+      readonly halt: Halt | null;
     };
 
 /** The kernel's verdict on one input as a client sees it. A rejection reaches the client as a refused Update. */
@@ -109,6 +109,18 @@ export interface HostSnapshot {
   /** `null` before a committed start. */
   readonly view: SnapshotView | null;
   readonly halt: Halt | null;
+  /**
+   * What keeps the Workflow of an instance that ended or halted, `null` when nothing does or the instance is still open:
+   * how many Signals it threw that the population ingress has not settled, and the earliest revision that threw one.
+   */
+  readonly owed: { readonly signals: number; readonly sinceRevision: number } | null;
+}
+
+/** What `emits`, in commit order, leave an instance that is over to owe. */
+export function owedSignals(emits: readonly UnsettledEmit[]): HostSnapshot["owed"] {
+  const [first] = emits;
+  return first === undefined ? null
+    : { signals: emits.reduce((sum, { held }) => sum + held.intents.length, 0), sinceRevision: first.revision };
 }
 
 /** The failure type a validator refuses with; the message is the kernel's or the host's refusal code. */
@@ -117,7 +129,10 @@ export const rejectionType = "rejected";
 /** The refusal a `settle` answers when the Run's start committed nothing; the caller then reads the Run's result. */
 export const startNotCommitted = "start-not-committed";
 
-/** The host's verdict for an input sent to a chain that has ended: there is no Workflow left to judge it. */
+/**
+ * The host's verdict for an input sent to an instance that ended or halted: nothing is left to judge it. It says nothing
+ * of the Workflow, which may still run for the Signals the instance owes (`HostSnapshot.owed`).
+ */
 export const workflowClosed = "workflow-closed";
 
 /**

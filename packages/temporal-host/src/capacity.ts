@@ -47,7 +47,6 @@ export const chainCapacity = {
   effectFailureBytes: 16 * KiB,
   /** The whole Continue-As-New argument of a process chain or of the population ingress. */
   continuationBytes: 448 * KiB,
-  runs: 128,
 } as const;
 
 /** The refused bounds; each value is its refusal code's last segment. */
@@ -64,7 +63,6 @@ export enum CapacityBound {
   EffectResult = "effectResult",
   EffectFailure = "effectFailure",
   Continuation = "continuation",
-  Runs = "runs",
   Updates = "updates",
   UpdatesInFlight = "updatesInFlight",
 }
@@ -101,7 +99,6 @@ export const passingRefuser: Readonly<Record<CapacityBound, Refuser | null>> = {
   [CapacityBound.EffectResult]: null,
   [CapacityBound.EffectFailure]: null,
   [CapacityBound.Continuation]: Refuser.Ingress,
-  [CapacityBound.Runs]: null,
   [CapacityBound.Updates]: Refuser.Chain,
   [CapacityBound.UpdatesInFlight]: Refuser.Chain,
 };
@@ -183,13 +180,14 @@ export function rolloverDue(usage: RunUsage, eventBudget: number): boolean {
 }
 
 /**
- * Whether a chain's Run continues as new: a trigger fired (`rolloverDue`) after the Run committed an input, so a budget
- * below a fresh Run's own history cannot chain Runs that make no progress; or it accepted `updatesPerRun` Updates, which
- * a fresh Run never has, so the settlements and wakes a Run receives without committing never take it to Temporal's
- * per-execution Update limit.
+ * Whether a chain's Run continues as new: a trigger fired (`rolloverDue`) after the Run took something from outside.
+ * `taken` counts the start it committed, the Updates it accepted and the arrivals it handled, whatever came of them,
+ * since each fills its history. A fresh Run has taken nothing, so a trigger it meets at once, such as a budget below its
+ * own history, cannot chain Runs without end: nothing bounds how many Runs a chain has. What a Run does by itself is not
+ * counted, an offer to the ingress included, since every Run offers what it carries again.
  */
-export function chainRolloverDue(commits: number, usage: RunUsage, eventBudget: number): boolean {
-  return (commits > 0 || usage.updates >= chainCapacity.updatesPerRun) && rolloverDue(usage, eventBudget);
+export function chainRolloverDue(taken: number, usage: RunUsage, eventBudget: number): boolean {
+  return taken > 0 && rolloverDue(usage, eventBudget);
 }
 
 /** The event budget of a program whose own budget is `derived`: the table's trigger caps it unless a test overrides it. */
@@ -205,11 +203,6 @@ export function updateFence(accepted: number, inFlight: number): CapacityBound |
   if (accepted >= chainCapacity.updatesPerRun) return CapacityBound.Updates;
   if (inFlight >= chainCapacity.updatesInFlight) return CapacityBound.UpdatesInFlight;
   return null;
-}
-
-/** The ordinal of the Run after `run`, or `null` when the chain would need a Run beyond its bound. */
-export function successorRun(run: number): number | null {
-  return run + 1 > chainCapacity.runs ? null : run + 1;
 }
 
 /**
@@ -241,6 +234,19 @@ function escaped(text: string, at: number): readonly [number, number] {
   return [utf8Bytes(text[at] ?? ""), 1];
 }
 
+/** The longest prefix of `text` in whole code points that takes at most `bytes` inside a JSON string. */
+export function textWithin(text: string, bytes: number): string {
+  let room = bytes;
+  let end = 0;
+  while (end < text.length) {
+    const [taken, units] = escaped(text, end);
+    if (taken > room) break;
+    room -= taken;
+    end += units;
+  }
+  return text.slice(0, end);
+}
+
 /** A 32-bit FNV-1a digest of `text`'s code units: it tells two answers apart for a reader, never for security. */
 function digestOf(text: string): string {
   let hash = 0x811c9dc5;
@@ -258,15 +264,7 @@ function digestOf(text: string): string {
 export function textPage(value: unknown, from: number): TextPage {
   const whole = canonicalJson(value) ?? "null";
   const page = { length: whole.length, digest: digestOf(whole), from, text: "" };
-  let budget = chainCapacity.queryBytes - canonicalBytes(page);
-  let end = Math.max(0, Math.min(from, whole.length));
-  while (end < whole.length) {
-    const [bytes, units] = escaped(whole, end);
-    if (bytes > budget) break;
-    budget -= bytes;
-    end += units;
-  }
-  return { ...page, text: whole.slice(from, end) };
+  return { ...page, text: textWithin(whole.slice(from), chainCapacity.queryBytes - canonicalBytes(page)) };
 }
 
 /**
