@@ -105,6 +105,8 @@ export function snapshotView(view: HostView): SnapshotView {
 }
 
 export interface HostSnapshot {
+  /** The first Run of the chain that answers: the instance, whose Workflow ID another may have after the retention period. */
+  readonly firstRunId: string;
   readonly revision: number;
   /** `null` before a committed start. */
   readonly view: SnapshotView | null;
@@ -114,6 +116,12 @@ export interface HostSnapshot {
    * how many Signals it threw that the population ingress has not settled, and the earliest revision that threw one.
    */
   readonly owed: { readonly signals: number; readonly sinceRevision: number } | null;
+  /**
+   * Whether the committed start was answered for: a registry holds the waits it opened and the ingress answered the Signals
+   * it threw. Only then is it confirmed to anyone, since whoever is told so may send a population command at once. Once it
+   * holds, no later step takes it back; a Workflow closed before it held says `false` for good.
+   */
+  readonly startAnswered: boolean;
 }
 
 /** What `emits`, in commit order, leave an instance that is over to owe. */

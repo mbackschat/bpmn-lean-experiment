@@ -380,6 +380,26 @@ for (const verdict of ["commits", "refuses"] as const) {
   });
 }
 
+// The instance is there and waits, yet a broadcast would miss it: nobody may read the start as confirmed.
+test("an engine start its chain has not answered for is confirmed by neither the service nor the recovery worker", async () => {
+  const engine = await engineStartFixture();
+  const held = unansweredStart(engine.processes);
+  const service = engine.service(held.processes, () => "unanswered-engine-start");
+  const step = new PostgresqlDirectStartRecoveryStep({ runtime: recoveryRuntime(engine.repository), host: service.directStartRecoveryHost() });
+  const state = async () => (await engine.repository.get("unanswered-engine-start"))?.state;
+
+  await assert.rejects(service.start(engine.reference, { initialVariables: [] }), (error: unknown) => error instanceof DefinitionStartIntegrityError);
+  assert.equal(await state(), ConfirmedProcessInstanceState.Indeterminate);
+  await service.reconcileProcessInstance("unanswered-engine-start");
+  assert.equal(await state(), ConfirmedProcessInstanceState.Indeterminate);
+  await runRecoveryStep(step, engine.repository, "unanswered-engine-start", PostgresqlDefinitionsRecoveryStepKind.Retry);
+  assert.equal(await state(), ConfirmedProcessInstanceState.Indeterminate);
+
+  held.answer();
+  await runRecoveryStep(step, engine.repository, "unanswered-engine-start");
+  assert.equal(await state(), ConfirmedProcessInstanceState.Confirmed);
+});
+
 test("a lost response over an engine start the kernel refused is an integrity failure, never a confirmed start", async () => {
   const engine = await engineStartFixture();
   const held = undecidedStart(engine.processes);
@@ -702,6 +722,24 @@ function undecidedStart(processes: EngineProcesses) {
     release: (verdict: "commits" | "refuses", response: "answered" | "lost" | "withheld" = "answered") =>
       decide({ verdict, response }),
   };
+}
+
+/** A start whose answer is lost while its committed chain still registers its waits, until `answer` says it did. */
+function unansweredStart(processes: EngineProcesses) {
+  let startAnswered = false;
+  const held: EngineProcesses = {
+    start: async (request) => {
+      await processes.start(request);
+      throw new Error("the start's response was lost");
+    },
+    command: (...given) => processes.command(...given),
+    deliver: (...given) => processes.deliver(...given),
+    observation: (workflowId) => processes.observation(workflowId),
+    hostView: async (workflowId) => ({ ...await processes.hostView(workflowId), startAnswered }),
+    publication: (...given) => processes.publication(...given),
+    describe: (workflowId) => processes.describe(workflowId),
+  };
+  return { processes: held, answer: () => { startAnswered = true; } };
 }
 
 /**

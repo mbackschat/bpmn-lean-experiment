@@ -349,7 +349,13 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   setHandler(observationQuery, (from) =>
     textPage(instance === null ? null : port.observation(program, instance.state), from));
   setHandler(stateQuery, (from) => textPage(instance === null ? null : port.encodeState(instance.state), from));
+  /**
+   * Whether the barrier held once since the start committed (`HostSnapshot.startAnswered`). A Run continues as new only
+   * where nothing is owed, so every later one begins with it.
+   */
+  let startAnswered = args.kind === RunKind.Continue;
   setHandler(hostViewQuery, (from) => textPage({
+    firstRunId: workflowInfo().firstExecutionRunId, startAnswered: instance !== null && (startAnswered || !answerOwed()),
     revision: log.cursor.revision, view: instance === null ? null : snapshotView(instance.view), halt,
     owed: over() ? owedSignals(emits) : null,
   } satisfies HostSnapshot, from));
@@ -614,6 +620,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       });
       ({ emits, offers } = offered(emits, offers, emit.revision, verdict));
     }
+    startAnswered ||= !answerOwed();
   };
   const timers = new Map<string, CancellationScope>();
   const effects = new Map<string, CancellationScope>();

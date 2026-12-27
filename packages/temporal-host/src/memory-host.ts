@@ -241,7 +241,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     const chain = this.#chain(workflowId);
     const code = this.#halt(workflowId, chain);
     const halt = chain.halt ?? (code === null ? null : { commandId: "host:population", outcome: "unsupported", code });
-    return pagedAnswer({ revision: chain.log.cursor.revision, view: chain.instance === null ? null : snapshotView(chain.instance.view), halt,
+    // One start holds a Workflow ID here for good, so the ID names the life, and the population answers within the start.
+    return pagedAnswer({ firstRunId: workflowId, startAnswered: chain.instance !== null, revision: chain.log.cursor.revision, view: chain.instance === null ? null : snapshotView(chain.instance.view), halt,
       owed: chain.instance === null || this.#open(workflowId, chain) ? null : owedSignals(this.#held(workflowId, chain)) });
   }
 
@@ -252,7 +253,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   async describe(workflowId: string): Promise<ProcessDescription | null> {
     const chain = this.#chains.get(workflowId);
     if (!this.#taken(workflowId)) return null;
-    return { workflowId, workflowType, taskQueue: this.taskQueue,
+    return { workflowId, firstRunId: workflowId, workflowType, taskQueue: this.taskQueue,
       // As on Temporal, a chain whose instance is over still runs while the ingress has Signals of it to take.
       running: chain !== undefined && (this.#open(workflowId, chain) || this.#held(workflowId, chain).length > 0),
       memo: chain?.memo ?? this.#unread.get(workflowId) ?? null };

@@ -138,7 +138,7 @@ export type StartDispatch =
  * tell a reading that failed here from a lost start, so it reads the deployment beforehand. A Workflow ID already taken
  * by a chain with the same intent is this start, retried, answering that start's own verdict; with another intent it is
  * a different start holding the address. A start the kernel did not commit is rejected with the kernel's code. A retry
- * racing a start that has no verdict yet throws, as a lost response does, for a later description to settle.
+ * racing a start that is not confirmed yet throws, as a lost response does, for a later description to settle.
  */
 export async function dispatchStart(host: EngineHost, prepared: PreparedStart, deployment: EngineDeploymentScope):
   Promise<StartDispatch> {
@@ -158,27 +158,27 @@ export async function dispatchStart(host: EngineHost, prepared: PreparedStart, d
     };
   }
   const described = await host.processes.describe(prepared.workflowId);
-  const retained = described === null ? null : retainedMemo(described.memo);
-  if (described === null || retained === null || !sameIntent(retained.intent, prepared.intent)) {
+  if (described === null || !holdsStart(host, described, prepared.intent)) {
     return {
       kind: StartDispatchKind.IntegrityFailure,
       failure: { code: "startAddressTaken", evidence: "Another start already holds this process instance's host address." },
     };
   }
-  const verdict = await retainedStartVerdict(host, prepared.workflowId, described);
+  const verdict = await retainedStartVerdict(host, described);
   switch (verdict) {
     case EngineStartDescriptionStatus.Matching:
       return { kind: StartDispatchKind.Started };
     case EngineStartDescriptionStatus.NotCommitted:
       return { kind: StartDispatchKind.Rejected, failure: { code: "startNotCommitted", evidence: "The retained start did not commit." } };
     case EngineStartDescriptionStatus.Pending:
-      throw new Error(`The start retained under ${prepared.workflowId} has no verdict yet.`);
+      throw new Error(`The start retained under ${prepared.workflowId} is not confirmed yet.`);
   }
 }
 
 /**
  * What the host retains of a start under its Workflow ID. A retained start with the expected intent is `matching` only
- * once it committed; before its verdict it is `pending`, and `notCommitted` once its chain ended without committing.
+ * once it committed and its chain answered for it (`HostSnapshot.startAnswered`); before that it is `pending`, for good if
+ * its Workflow failed or was terminated in between, and `notCommitted` once its chain ended without committing.
  */
 export enum EngineStartDescriptionStatus {
   Matching = "matching",
@@ -189,18 +189,27 @@ export enum EngineStartDescriptionStatus {
   Unavailable = "unavailable",
 }
 
+/** Whether the chain `described` is one the engine runs for the start `expected`. */
+function holdsStart(host: EngineHost, described: ProcessDescription, expected: EngineIntent): boolean {
+  const retained = retainedMemo(described.memo);
+  return described.workflowType === workflowType && described.taskQueue === host.taskQueue && retained !== null &&
+    sameIntent(retained.intent, expected);
+}
+
 /**
  * The verdict on a retained start, read from its chain rather than from the chain's presence: a committed start leaves
- * a committed view; without one, a running chain's start has no verdict yet (its first Workflow task may still run) and
- * an ended chain's start did not commit.
+ * a committed view and is confirmed once the chain answered for it; without a view, a running chain's start has no
+ * verdict yet (its first Workflow task may still run) and an ended chain's start did not commit. It is a Query, which
+ * writes nothing, so a caller may ask as often as it likes; a closed chain answers it from its whole history.
  */
 async function retainedStartVerdict(
   host: EngineHost,
-  workflowId: string,
   described: ProcessDescription,
 ): Promise<EngineStartDescriptionStatus.Matching | EngineStartDescriptionStatus.Pending | EngineStartDescriptionStatus.NotCommitted> {
+  const { workflowId, firstRunId } = described;
   const snapshot = await host.processes.hostView(workflowId);
-  if (snapshot.view !== null) return EngineStartDescriptionStatus.Matching;
+  if (snapshot.firstRunId !== firstRunId) throw new Error(`another instance took ${workflowId} while its start was checked`);
+  if (snapshot.view !== null) return snapshot.startAnswered ? EngineStartDescriptionStatus.Matching : EngineStartDescriptionStatus.Pending;
   return described.running ? EngineStartDescriptionStatus.Pending : EngineStartDescriptionStatus.NotCommitted;
 }
 
@@ -217,13 +226,9 @@ export async function describeStart(
     return EngineStartDescriptionStatus.Unavailable;
   }
   if (described === null) return EngineStartDescriptionStatus.Missing;
-  const retained = retainedMemo(described.memo);
-  if (described.workflowType !== workflowType || described.taskQueue !== host.taskQueue || retained === null ||
-      !sameIntent(retained.intent, expected)) {
-    return EngineStartDescriptionStatus.Divergent;
-  }
+  if (!holdsStart(host, described, expected)) return EngineStartDescriptionStatus.Divergent;
   try {
-    return await retainedStartVerdict(host, workflowId, described);
+    return await retainedStartVerdict(host, described);
   } catch {
     return EngineStartDescriptionStatus.Unavailable;
   }
