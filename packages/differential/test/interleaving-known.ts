@@ -6,7 +6,7 @@
 import type { Workload as Runnable } from "./host-interleavings.ts";
 import { ProcessClient, createHostActivities, nothing, workflows, type Json, type Plan } from "./host-interleavings.ts";
 import { Verdict } from "./interleaving-oracle.ts";
-import { replay } from "./interleaving-shrink.ts";
+import { replay, type Failing } from "./interleaving-shrink.ts";
 import { complete, ownWorkload, publish, relaying, start, throwingTwice } from "./interleaving-workloads.ts";
 import { TemporalStandIn, inOrder, type Move } from "../../temporal-host/test/temporal-stand-in.ts";
 import { boundarySequence, wireProgram } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
@@ -16,12 +16,15 @@ export interface Known {
   readonly id: string;
   readonly what: string;
   /** Whether the host still shows it. */
-  readonly shows: () => Promise<boolean>;
+  readonly shows: (() => Promise<boolean>) & { readonly failing?: () => Promise<Failing> };
 }
 
 const moving = (event: "message" | "signal"): Promise<JsonValue> => boundarySequence(event, true, ["H1", ["M"]], ["H2", []], ["H3", ["M"]], ["H4", []]);
-const judged = (verdict: Verdict, workload: () => Promise<Runnable>, plan: Partial<Plan> = {}) => async (): Promise<boolean> =>
-  (await replay({ workload: await workload(), plan: { ...nothing, ...plan } })).verdict === verdict;
+/** Whether a run still gets `verdict`; `failing` is that run. */
+const judged = (verdict: Verdict, workload: () => Promise<Runnable>, plan: Partial<Plan> = {}): Known["shows"] => {
+  const failing = async (): Promise<Failing> => ({ workload: await workload(), plan: { ...nothing, ...plan } });
+  return Object.assign(async () => (await replay(await failing())).verdict === verdict, { failing });
+};
 const signal: Json = { kind: "broadcast", commandId: "send", address: { name: "M" }, variables: [] };
 
 /** The lost answers that show entry A: a caller's input to an instance, sent again, the instance named by its Workflow ID until it started. */
@@ -120,7 +123,7 @@ export const known: readonly Known[] = [
     { ranks: [["registerPopulation of Process One", 0.3]] }),
   },
   {
-    id: "within a fan-out", what: "an input falls between two receivers of one broadcast, as the engine contract allows; the judge, whose commands are one step each, cannot order it",
+    id: "within a fan-out", what: "an input falls between two receivers of one broadcast, as the engine contract allows and the kernel's runner, whose commands are one step each, cannot order",
     shows: judged(Verdict.WithinFanOut, async () => ownWorkload("within a fan-out", await relaying(),
       [start("relay", "One"), start("relay", "Two"), signal, start("waits", "Late")], 2, 4),
     { ranks: [["client of start Late", 0.3]], held: ["deliverPopulation of Ingress #2 begins"] }),
