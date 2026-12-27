@@ -67,9 +67,9 @@ import {
   populationMessageQuery,
   populationRegisterUpdate,
   populationSignalQuery,
-  populationDeliveryOutcomeQuery,
   populationStartOutcomeQuery,
   populationStartedUpdate,
+  recordedAnswerQuery,
   registryIdentityLookupQuery,
   registryLookupQuery,
   registryRegisterUpdate,
@@ -305,7 +305,7 @@ export function createPopulationActivities(): PopulationActivities {
       // `service/history/api/updateworkflow/api.go` 118-125; Verify 52050907871); a chain that continued as new since
       // holds the outcome in the ledger it carried.
       const recorded = await unlessGone(async () =>
-        await readPages((from) => handle.query(populationDeliveryOutcomeQuery, request.deliveryId, from)) as ReachOutcome | null);
+        await readPages((from) => handle.query(recordedAnswerQuery, request.deliveryId, from)) as ReachOutcome | null);
       return recorded ?? { kind: "gone" };
     },
     startPopulation: async (request) => {

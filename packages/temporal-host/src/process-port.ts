@@ -42,8 +42,14 @@ export interface ProcessDescription {
 
 export interface ProcessHost {
   start(request: StartRequest): Promise<CommandResult>;
-  command(workflowId: string, stimulus: JsonValue): Promise<CommandResult>;
-  deliver(workflowId: string, stimulus: JsonValue): Promise<CommandResult>;
+  /**
+   * Submits an input. Under the `updateId` of its content (`inputUpdateId`) it is one input however often it is sent: one
+   * that committed is answered as the first time, its instance ended since or not, for as long as the chain remembers it
+   * (`input-ledger.ts`). Without one every call is judged on its own.
+   */
+  command(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult>;
+  /** As `command`. */
+  deliver(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult>;
   observation(workflowId: string): Promise<JsonValue>;
   hostView(workflowId: string): Promise<HostSnapshot>;
   publication(workflowId: string, afterRevision: number, limit?: number): Promise<PublicationPage>;

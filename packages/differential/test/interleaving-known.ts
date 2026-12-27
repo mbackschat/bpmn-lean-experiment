@@ -1,14 +1,14 @@
 /**
  * What the host is known to do otherwise than the kernel would in any order of its inputs, each with a short run that
- * shows it. A cure makes its entry's run right, which fails the test until the entry is gone; entry A's takes `sparesA`
- * with it, all that a random run avoids. F changes neither an answer nor a final state, so no random run finds it.
+ * shows it. A cure makes its entry's run right, which fails the test until the entry is gone. F changes neither an answer
+ * nor a final state, so no random run finds it.
  */
 import type { Workload as Runnable } from "./host-interleavings.ts";
 import { ProcessClient, createHostActivities, nothing, workflows, type Json, type Plan } from "./host-interleavings.ts";
 import { Verdict } from "./interleaving-oracle.ts";
 import { replay } from "./interleaving-shrink.ts";
 import { complete, ownWorkload, publish, start } from "./interleaving-workloads.ts";
-import { TemporalStandIn, inOrder, type Move } from "../../temporal-host/test/temporal-stand-in.ts";
+import { TemporalStandIn, inOrder } from "../../temporal-host/test/temporal-stand-in.ts";
 import { boundarySequence } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
 import type { JsonValue } from "@bpmn-lean/temporal-host/host";
 
@@ -23,9 +23,6 @@ const moving = (event: "message" | "signal"): Promise<JsonValue> => boundarySequ
 const judged = (verdict: Verdict, workload: () => Promise<Runnable>, plan: Partial<Plan> = {}) => async (): Promise<boolean> =>
   (await replay({ workload: await workload(), plan: { ...nothing, ...plan } })).verdict === verdict;
 const signal: Json = { kind: "broadcast", commandId: "send", address: { name: "M" }, variables: [] };
-
-/** The lost answers that show entry A: a caller's input to an instance, sent again. */
-export const sparesA = ({ actor, label }: Move): boolean => actor.startsWith("client of ") && label.includes(" Process ");
 
 const startOf = (instanceId: string): JsonValue => ({ kind: "start", commandId: "start", instanceId, variables: [] });
 const completing = (instanceId: string, elementId: string): JsonValue => complete("", instanceId, elementId)["stimulus"] as JsonValue;
@@ -47,11 +44,6 @@ function alone(program: JsonValue) {
 }
 
 export const known: readonly Known[] = [
-  {
-    id: "A", what: "an input to an instance whose answer was lost is judged again when sent again, and a committed one rejected",
-    shows: judged(Verdict.Unexplained, async () => ownWorkload("A", { moving: await moving("message") }, [start("moving", "One"), complete("moving", "One", "H1")], 0, 0),
-      { lost: ["answer of command Process One"] }),
-  },
   {
     id: "I", what: "a command sent again after the ledger yielded its answer and the ingress continued as new acts twice",
     // The bound leaves the ledger about 20,000 bytes beside the room every admission keeps for an answer.

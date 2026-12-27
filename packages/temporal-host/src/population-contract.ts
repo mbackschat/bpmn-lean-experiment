@@ -4,6 +4,7 @@
  * nothing from the Temporal SDK; `protocol.ts` adds the SDK definitions.
  */
 import type { HostConfig } from "./host-contract.js";
+import type { RecordedInput } from "./input-ledger.js";
 import type {
   Action,
   Answer,
@@ -336,10 +337,11 @@ export interface UnsettledEmit {
   readonly accepted: boolean;
 }
 
-/** What a population chain carries across Continue-As-New beside its state. */
+/** What a chain carries across Continue-As-New beside its state; without a population only `inputs` holds anything. */
 export interface PopulationCarry {
   readonly registeredAddresses: JsonValue;
   readonly deliveries: readonly (readonly [string, ReachOutcome])[];
   readonly emits: readonly UnsettledEmit[];
+  readonly inputs: readonly RecordedInput[];
   readonly startOutcome: PopulationStartOutcome | null;
 }

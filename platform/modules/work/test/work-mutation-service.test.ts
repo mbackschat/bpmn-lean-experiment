@@ -287,6 +287,8 @@ test("indeterminate exact retry resubmits the same command and can converge", as
     assert.equal(first.kind === "result" ? first.result.state : first.kind, "indeterminate");
     assert.equal(second.kind === "result" ? second.result.state : second.kind, "committed");
     assert.equal(harness.completionCalls, 2);
+    // The engine takes a repeat for the first input by its content alone.
+    assert.equal(new Set(harness.completions).size, 1);
     assert.deepEqual(
       harness.audit.map((event) => event.action.outcome),
       ["claimed", "reserved", "indeterminate", "committed"],
@@ -424,6 +426,7 @@ async function createHarness(options: HarnessOptions = {}) {
   ]);
   const audit: WorkAuditEvent[] = [];
   let completionCalls = 0;
+  const completions: string[] = [];
   let eventOrdinal = 0;
   const outbox = new WorkAuditOutboxService(repository, {
     record: async ({ event }) => {
@@ -443,8 +446,9 @@ async function createHarness(options: HarnessOptions = {}) {
         inputVariables: structuredClone(options.detailVariables ?? []),
       },
     }),
-    completeWork: async () => {
+    completeWork: async (request: unknown) => {
       completionCalls += 1;
+      completions.push(JSON.stringify(request));
       return options.complete?.() ?? {
         kind: "semantic" as const,
         commandId: "complete-1",
@@ -484,6 +488,7 @@ async function createHarness(options: HarnessOptions = {}) {
     repository,
     openTasks,
     audit,
+    completions,
     serviceFor,
     service: serviceFor("demo-user", ["reviewers"]),
     moveTaskToHost: async (hostingProcessInstanceId: string) => {

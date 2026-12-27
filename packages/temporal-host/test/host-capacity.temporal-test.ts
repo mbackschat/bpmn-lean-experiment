@@ -1,6 +1,6 @@
 /**
  * Hosted witnesses of the capacity table (PC-QUALIFY-10), run in hosted CI only: a real Continue-As-New carrying exactly
- * the continuation bound and the candidate one byte past it refused before Event History; the rollover at the server's
+ * the most an admission lets it carry and the candidate one byte past it refused before Event History; the rollover at the server's
  * history-size suggestion; the 128th Run and the refused 129th; one byte pair through an Update validator; one byte
  * pair of effect results returned by a real Activity, whose refusal halts the chain; an effect Activity of an instance
  * whose identity exceeds Temporal's identifier limit; the
@@ -39,6 +39,9 @@ import { Order, inAWord, orderInstances, orderProgram, orderPublication, reached
 
 const { populationIngressWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
+
+const { inputLedgerReserveBytes } = await import(new URL("../dist/input-ledger.js", import.meta.url).href) as
+  typeof import("../src/input-ledger.ts");
 
 const projectRoot = new URL("../../../", import.meta.url);
 const taskQueue = "bpmn-lean-temporal-host-capacity-test";
@@ -107,7 +110,7 @@ async function committed(id: string, stimuli: readonly JsonValue[]): Promise<voi
   }
 }
 
-test("continuation: a Run continues as new carrying exactly 448 KiB, and the candidate one byte more is refused", async () => {
+test("continuation: a Run continues as new carrying exactly 448 KiB less the room kept for its input ledger, and the candidate one byte more is refused", async () => {
   const { program, inputs, last } = await fx.continuationCase();
   // A one-Event budget rolls the chain over after every commit, so the fitting candidate is carried at once. The
   // configuration travels in the carried argument, so the memory host measures under the same one.
@@ -126,7 +129,8 @@ test("continuation: a Run continues as new carrying exactly 448 KiB, and the can
   // *Send* open with the carried state: on external scheduling it waits for the caller's effect result.
   const chain = await until("the Run after the exact fit", () => chainHistories(environment.client, fits), (runs) => runs.length >= inputs.length + 2);
   assert.equal(chain.length, inputs.length + 2);
-  assert.equal(carriedBytes(chain[1]), chainCapacity.continuationBytes);
+  // The inputs were sent without the name the engine API gives them, so the ledger is empty.
+  assert.equal(carriedBytes(chain[1]), chainCapacity.continuationBytes - inputLedgerReserveBytes);
   await replayClosedRuns(fits, chain.slice(1));
   assert.ok((await client.hostView(fits)).view?.openWaits.some((wait) => wait.id.elementId === "Send"));
 

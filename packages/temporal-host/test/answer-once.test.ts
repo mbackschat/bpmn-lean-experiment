@@ -1,0 +1,148 @@
+/**
+ * An input sent under the name of its content (`inputUpdateId`), as the engine API sends every one, takes effect once and
+ * is answered as the first time however often it is sent: while its Run lasts by Temporal, after a rollover by what the
+ * chain carries (`input-ledger.ts`), after the end by the closed chain's Query. The compiled Workflow and client run on the
+ * stand-in for Temporal (`temporal-stand-in.ts`).
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { CommandResult } from "../src/host-contract.ts";
+import type { RecordedInput } from "../src/input-ledger.ts";
+import type { JsonValue } from "../src/port.ts";
+import type { StartRequest } from "../src/process-port.ts";
+import { boundarySequence } from "./fixtures/boundary-sequence.ts";
+import * as fx from "./fixtures/capacity-journey.ts";
+import { TemporalStandIn, inOrder, type Scheduler } from "./temporal-stand-in.ts";
+
+const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
+const workflows = { ...await load("workflows") as object } as ConstructorParameters<typeof TemporalStandIn>[0]["workflows"];
+const { ProcessClient } = await load("client") as typeof import("../src/client.ts");
+const { inputUpdateId } = await load("population-address") as typeof import("../src/population-address.ts");
+const { createMemoryProcessHost } = await load("memory-host") as typeof import("../src/memory-host.ts");
+const { canonicalBytes, chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
+const ledger = await load("input-ledger") as typeof import("../src/input-ledger.ts");
+
+const program = await boundarySequence("message", true, ["T1", []], ["T2", []], ["T3", []]);
+const completing = (elementId: string, commandId = `complete-${elementId}`): JsonValue => ({ kind: "command", commandId,
+  occurrence: { processInstanceId: "W", elementId, activation: 1 }, action: { kind: "completeUserTask", values: [] } });
+
+const waiting: Omit<StartRequest, "workflowId"> = { program,
+  config: { scheduling: "external" as StartRequest["config"]["scheduling"], effectStartToCloseMs: 60_000, historyEventBudget: null },
+  start: { kind: "start", commandId: "start", instanceId: "W", variables: [] } };
+
+/**
+ * One instance, which waits at `T1` unless `request` starts another, reached by clients of their own; `scheduler` decides
+ * the order of events. Given `resumed`, its Run is the one that continued as new with that argument.
+ */
+async function begun(scheduler: Partial<Scheduler> = {}, request = waiting, resumed: unknown = null) {
+  const temporal = new TemporalStandIn({ workflows, activities: {}, scheduler: { ...inOrder, ...scheduler } });
+  const client = new ProcessClient(temporal.client(), "q");
+  /** What the calls answer, all made at once and everything they set going over. */
+  const answers = async <T>(...calls: readonly (() => Promise<T>)[]): Promise<readonly T[]> => {
+    const answered = Promise.all(calls.map((call, index) => temporal.as(`client ${String(index)}`, call)));
+    let done = false;
+    void answered.then(() => { done = true; }, () => { done = true; });
+    await temporal.settle(() => done);
+    return answered;
+  };
+  if (resumed === null) await answers(() => client.start({ workflowId: "W", ...request }));
+  else temporal.begin("runProcess", { workflowId: "W", args: [resumed] }, null);
+  const send = (stimulus: JsonValue) => (): Promise<CommandResult> => client.command("W", stimulus, inputUpdateId("command", stimulus));
+  return { temporal, answers, send, once: async (stimulus: JsonValue) => (await answers(send(stimulus)))[0]! };
+}
+const rolling: Partial<Scheduler> = { suggests: () => true };
+const committed = (result: CommandResult): CommandResult => {
+  assert.deepEqual([result.outcome, result.code], ["committed", null]);
+  return result;
+};
+
+test("an input whose answer was lost is answered as the first time when sent again", async () => {
+  const { once } = await begun({ loses: ({ label }) => label === "answer of command W" });
+  await assert.rejects(once(completing("T1")), "the answer is lost");
+  committed(await once(completing("T1")));
+});
+
+test("two callers who send one input at once are told the one commit", async () => {
+  const { answers, send } = await begun();
+  const [first, second] = await answers(send(completing("T1")), send(completing("T1")));
+  assert.deepEqual(committed(first!), second);
+});
+
+test("an input sent again after its chain continued as new is answered as the first time, later commits aside", async () => {
+  const { temporal, once } = await begun(rolling);
+  const first = committed(await once(completing("T1")));
+  committed(await once(completing("T2")));
+  await temporal.settle();
+  assert.ok(temporal.run("W")!.ordinal > 2, "Runs lie between");
+  assert.deepEqual(await once(completing("T1")), first);
+});
+
+test("an input sent again after its instance ended is answered as the first time, whichever Run took it", async () => {
+  const { temporal, once } = await begun(rolling);
+  const answers = [];
+  for (const elementId of ["T1", "T2", "T3"]) answers.push(committed(await once(completing(elementId))));
+  await temporal.settle();
+  assert.equal(temporal.run("W")!.status, "COMPLETED");
+  for (const [index, elementId] of ["T1", "T2", "T3"].entries()) assert.deepEqual(await once(completing(elementId)), answers[index]);
+});
+
+test("other content under a command identifier is another input, judged on its own", async () => {
+  const { temporal, once } = await begun(rolling);
+  committed(await once(completing("T1", "same")));
+  committed(await once(completing("T2", "same")));
+  await temporal.settle();
+  const other = { ...completing("T1", "same") as Record<string, JsonValue>, action: { kind: "completeUserTask", values: [{ name: "x", value: { kind: "string", value: "other" } }] } };
+  assert.equal((await once(other)).outcome, "rejected");
+  committed(await once(completing("T3", "same")));
+  await temporal.settle();
+  assert.equal((await once(other)).code, "workflow-closed");
+});
+
+test("a refused input is judged anew when sent again", async () => {
+  const { once } = await begun();
+  assert.equal((await once(completing("T2"))).outcome, "rejected", "T2 is not open yet");
+  committed(await once(completing("T1")));
+  committed(await once(completing("T2")));
+});
+
+const nameOf = (index: number): string => `${ledger.inputIdPrefix}${String(index).padStart(64, "0")}`;
+const recorded = (count: number, revision = 1): readonly RecordedInput[] => Array.from({ length: count }, (_, index) => [nameOf(index), revision] as const);
+
+test("the ledger holds commits under a content's name alone, the oldest yielding first", () => {
+  assert.deepEqual(ledger.remembered([], "an identifier of the SDK's own", 1), []);
+  assert.deepEqual(ledger.remembered([], undefined, 1), []);
+  const full = ledger.remembered(recorded(ledger.inputLedgerCapacity), nameOf(9_999), 2);
+  assert.equal(full.length, ledger.inputLedgerCapacity);
+  assert.deepEqual([ledger.answeredInput(full, nameOf(0)), ledger.answeredInput(full, nameOf(9_999))], [null, { outcome: "committed", code: null, revision: 2 }]);
+  // At their widest, as admission counts them, and one byte short of one more.
+  const widest = recorded(100, Number.MAX_SAFE_INTEGER);
+  assert.deepEqual(ledger.carriedInputs(widest, ledger.inputLedgerReserveBytes), widest.slice(-ledger.inputLedgerReserve));
+  assert.equal(ledger.carriedInputs(widest, ledger.inputLedgerReserveBytes * 65 / 64 - 1).length, ledger.inputLedgerReserve);
+});
+
+test("a chain that fills its continuation argument still takes its input and rolls over with the newest names", async () => {
+  const { program: large, inputs, last } = await fx.continuationCase();
+  const filling = { program: large, config: { ...waiting.config, historyEventBudget: 1 }, start: inputs[0]! };
+  const knob = await fx.continuationKnob(async (candidate) => {
+    const host = createMemoryProcessHost({ taskQueue: "q" });
+    await host.start({ workflowId: "W", ...filling });
+    for (const stimulus of inputs.slice(1)) await host.command("W", stimulus);
+    return (await host.command("W", last(candidate))).outcome === "committed";
+  });
+  const { temporal, once } = await begun({}, filling);
+  for (const stimulus of inputs.slice(1)) committed(await once(stimulus));
+  await temporal.settle();
+  // The same chain, had it taken as many inputs as it remembers.
+  const args = temporal.run("W")!.args as { readonly carry: { inputs: readonly RecordedInput[] } };
+  args.carry.inputs = recorded(ledger.inputLedgerCapacity);
+  const resumed = await begun({}, filling, args);
+  const exact = committed(await resumed.once(last(knob)));
+  await resumed.temporal.settle();
+  const carried = resumed.temporal.run("W")!.args as typeof args;
+  assert.ok(canonicalBytes(carried) <= chainCapacity.continuationBytes);
+  const names = carried.carry.inputs;
+  assert.ok(names.length >= ledger.inputLedgerReserve && names.length < ledger.inputLedgerCapacity, `${String(names.length)} names carried`);
+  assert.deepEqual(names.at(-1), [inputUpdateId("command", last(knob)), exact.revision]);
+  assert.deepEqual(names.at(-2), recorded(ledger.inputLedgerCapacity).at(-1), "the newest are kept");
+});

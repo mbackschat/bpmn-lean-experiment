@@ -60,6 +60,7 @@ import {
   allHandlersFinished,
   condition,
   continueAsNew,
+  currentUpdateInfo,
   isCancellation,
   scheduleActivity,
   setHandler,
@@ -100,6 +101,7 @@ import {
   updateFence,
 } from "./capacity.js";
 import { continuationBytes, judgeCommitted, type ChainFrame, type Judged } from "./chain-candidate.js";
+import { answeredInput, carriedInputs, remembered, type RecordedInput } from "./input-ledger.js";
 import { allAnswered, dueOffers, handedBack, noOffers, offered } from "./emit-offers.js";
 import type {
   EmitVerdict,
@@ -134,12 +136,12 @@ import {
   populationDeliverUpdate,
   populationMessageQuery,
   populationSignalQuery,
-  populationDeliveryOutcomeQuery,
   populationStartOutcomeQuery,
   populationStartedUpdate,
   observationQuery,
   stateQuery,
   publicationQuery,
+  recordedAnswerQuery,
   rejectionType,
   settleUpdate,
   startNotCommitted,
@@ -257,6 +259,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   let registry: Registry = { kind: "acknowledged", addresses: canonicalJson(carried === null ? [] : carried.registeredAddresses) };
   let deliveries: (readonly [string, ReachOutcome])[] = [...(carried?.deliveries ?? [])];
   let emits: readonly UnsettledEmit[] = carried?.emits ?? [];
+  /** The callers' inputs that committed, in commit order (`input-ledger.ts`). */
+  let inputs: readonly RecordedInput[] = carried?.inputs ?? [];
   let startOutcome: ReachOutcome | null = carried?.startOutcome ?? null;
   const ended = (): boolean => instance === null || instance.view.status !== running;
   /** The open waits' distinct addresses the population ingress should hold: none once the instance ended or halted. */
@@ -309,7 +313,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     textPage(emits.find((emit) => emit.revision === revision)?.held ?? null, from));
   setHandler(populationStartOutcomeQuery, (from) => textPage(startOutcome, from));
   const delivered = (deliveryId: string): ReachOutcome | undefined => deliveries.find(([held]) => held === deliveryId)?.[1];
-  setHandler(populationDeliveryOutcomeQuery, (deliveryId, from) => textPage(delivered(deliveryId) ?? null, from));
+  setHandler(recordedAnswerQuery, (id, from) => textPage(delivered(id) ?? answeredInput(inputs, id), from));
   /** Every Update this Run accepted, which the table bounds per Run, and the caller inputs running now, `settle` included. */
   let accepted = 0;
   let inFlight = 0;
@@ -350,7 +354,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   }), { validator: fence });
 
   /** What the chain carries beside its state once a candidate with `view` commits, with its ledger and emit entries. */
-  const carryOf = (view: HostView, delivery: readonly [string, ReachOutcome] | null, emit: UnsettledEmit | null): PopulationCarry => ({
+  const carryOf = (view: HostView, delivery: readonly [string, ReachOutcome] | null, emit: UnsettledEmit | null): Omit<PopulationCarry, "inputs"> => ({
     registeredAddresses: scope === null || view.status !== running ? [] : distinctAddresses(view.addresses ?? []) as unknown as JsonValue,
     deliveries: delivery === null ? deliveries : [...deliveries, delivery].slice(-deliveryLedgerCapacity),
     emits: emit === null ? emits : [...emits, emit],
@@ -484,14 +488,23 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     [timerFireUpdate, Route.TimerFire],
     [effectResultUpdate, Route.EffectResult],
   ] as const;
+  /** The first answer of the input Temporal now hands the Run, when it committed before. */
+  const answeredBefore = (): CommandResult | null => answeredInput(inputs, currentUpdateInfo()?.id);
+  const submitted = (route: Route, stimulus: JsonValue): CommandResult => {
+    const { commandId, input } = admitted(route, stimulus);
+    const judged = commit(commandId, input);
+    if (judged.committed) inputs = remembered(inputs, currentUpdateInfo()?.id, log.cursor.revision);
+    return commandResult(judged, log.cursor.revision);
+  };
   for (const [update, route] of updates) {
+    // A repeat waits like the first: whoever sent it may never have had an answer, and will send a population command next.
     setHandler(update, fenced(async (stimulus: JsonValue) => {
-      const { commandId, input } = admitted(route, stimulus);
-      const result = commandResult(commit(commandId, input), log.cursor.revision);
+      const result = answeredBefore() ?? submitted(route, stimulus);
       return answeredOnce(answerOwed, () => result);
     }), {
       validator: (stimulus) => {
         fence();
+        if (answeredBefore() !== null) return;
         const { commandId, input } = admitted(route, stimulus);
         const verdict = judge(commandId, input);
         if (!verdict.committed && (verdict.rejected || verdict.capacity)) throw rejection(verdict.code);
@@ -625,13 +638,15 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const run = successorRun(frame.run);
     if (run === null) return { commandId: "host:continue", outcome: "unsupported", code: capacityCode(CapacityBound.Runs) };
     const carry: PopulationCarry = {
-      registeredAddresses: JSON.parse(registry.addresses) as JsonValue, deliveries, emits, startOutcome,
+      registeredAddresses: JSON.parse(registry.addresses) as JsonValue, deliveries, emits, inputs: [], startOutcome,
     };
     const state = port.encodeState(current.state);
-    if (continuationBytes(frame, canonicalBytes(state), log.cursor, carry) > chainCapacity.continuationBytes) {
+    const room = chainCapacity.continuationBytes - continuationBytes(frame, canonicalBytes(state), log.cursor, carry);
+    if (room < 0) {
       return { commandId: "host:continue", outcome: "unsupported", code: capacityCode(CapacityBound.Continuation) };
     }
-    return { kind: RunKind.Continue, program: args.program, config, population: scope, state, cursor: log.cursor, carry, run };
+    return { kind: RunKind.Continue, program: args.program, config, population: scope, state, cursor: log.cursor,
+      carry: { ...carry, inputs: carriedInputs(inputs, room) }, run };
   };
   for (;;) {
     if (ended() || halt !== null) break;

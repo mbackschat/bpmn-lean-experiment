@@ -553,8 +553,8 @@ function holdStart(processes: EngineProcesses, hold: "beforeHostStart" | "afterH
       await released;
       return result;
     },
-    command: (workflowId, stimulus) => processes.command(workflowId, stimulus),
-    deliver: (workflowId, stimulus) => processes.deliver(workflowId, stimulus),
+    command: (...given) => processes.command(...given),
+    deliver: (...given) => processes.deliver(...given),
     observation: (workflowId) => processes.observation(workflowId),
     hostView: (workflowId) => processes.hostView(workflowId),
     publication: (workflowId, afterRevision, limit) => processes.publication(workflowId, afterRevision, limit),
@@ -591,8 +591,8 @@ function undecidedStart(processes: EngineProcesses) {
       if (response === "withheld") return await new Promise<never>(() => undefined);
       return verdict === "commits" ? result : { outcome: "rejected", code: "undecided-start-refused", revision: null };
     },
-    command: (workflowId, stimulus) => processes.command(workflowId, stimulus),
-    deliver: (workflowId, stimulus) => processes.deliver(workflowId, stimulus),
+    command: (...given) => processes.command(...given),
+    deliver: (...given) => processes.deliver(...given),
     observation: (workflowId) => processes.observation(workflowId),
     hostView: async (workflowId) => {
       const snapshot = await processes.hostView(workflowId);

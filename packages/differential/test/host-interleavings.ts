@@ -15,7 +15,7 @@ import type { PopulationScenarioDocument } from "./scenario-discovery.ts";
 // The host loads after the stand-in, whose hook gives its compiled modules their `@temporalio/workflow`.
 export const workflows = { ...await import("@bpmn-lean/temporal-host/workflow") } as unknown as Readonly<Record<string, (args: never) => Promise<unknown>>>;
 export const { createHostActivities } = await import("@bpmn-lean/temporal-host/worker");
-export const { ProcessClient, PopulationClient, processInstanceWorkflowId } = await import("@bpmn-lean/temporal-host/client");
+export const { ProcessClient, PopulationClient, inputUpdateId, processInstanceWorkflowId } = await import("@bpmn-lean/temporal-host/client");
 
 // Two registry shards whose lookups answer one chain a page: the shards and pages a large population has, in a small one.
 Object.assign(registryCapacity, { shards: 2, pageEntries: 1 });
@@ -126,7 +126,22 @@ export async function run(workload: Workload, scheduler: Scheduler): Promise<Out
   const deployed = new Map<string, number>();
   let deployments = 0;
 
-  /** Sends the step once and answers in the kernel runner's form. */
+  /**
+   * A start sent once and, when its Workflow ID is taken already, answered by what the chain there retains of it, as the
+   * engine API answers one sent again (`dispatchStart`); one that has no verdict yet is sent again.
+   */
+  const started = async (request: Parameters<typeof processes.start>[0]): Promise<Awaited<ReturnType<typeof processes.start>>> => {
+    const answer = await processes.start({ ...request, memo: { start: request.start } });
+    if (answer.code !== "workflow-already-started") return answer;
+    const retained = await processes.describe(request.workflowId);
+    if (retained === null || JSON.stringify(retained.memo?.["start"]) !== JSON.stringify(request.start)) return answer;
+    const { view, revision } = await processes.hostView(request.workflowId);
+    if (view !== null) return { outcome: "committed", code: null, revision };
+    if (retained.running) throw new Error("the start has no verdict yet");
+    return { outcome: "rejected", code: "host-start-not-committed", revision: null };
+  };
+
+  /** Sends the step once, an instance input under the name the engine API gives it, and answers in the kernel runner's form. */
   const send = async (step: Json, deploymentId: number): Promise<Answered> => {
     if (isDeploy(step)) {
       const program = workload.sources[deploymentId - 1] as JsonValue;
@@ -154,9 +169,9 @@ export async function run(workload: Workload, scheduler: Scheduler): Promise<Out
     const workflowId = processInstanceWorkflowId(population, step["instanceId"] as string);
     const kind = stimulusOf(step)["kind"] as "start" | "command" | "deliver" | "timerFire" | "effectResult";
     const answer = kind === "start"
-      ? await processes.start({ workflowId, program: workload.sources[deploymentId - 1] as JsonValue, config,
+      ? await started({ workflowId, program: workload.sources[deploymentId - 1] as JsonValue, config,
         population: { population, deploymentId }, start: stimulus })
-      : await processes[kind](workflowId, stimulus);
+      : await processes[kind](workflowId, stimulus, inputUpdateId(kind, stimulus));
     return { ordinal: null, revision: answer.revision, refusal: answer.code === "workflow-closed" ? answer.code : hostRefusal(answer.code),
       value: answer.code === null ? { outcome: answer.outcome } : { outcome: answer.outcome, code: answer.code } };
   };
@@ -325,7 +340,7 @@ export function numbers(seed: number): () => number {
  * that one actor be slow at one or two places, which a uniform choice at every move almost never gives. In half of the
  * runs each, answers are lost and Runs told to continue as new. `plan` is what was decided so far.
  */
-export function exploring(random: () => number, moves: number, spares: (move: Move) => boolean): { readonly scheduler: Scheduler; readonly plan: () => Plan } {
+export function exploring(random: () => number, moves: number): { readonly scheduler: Scheduler; readonly plan: () => Plan } {
   const ranks = new Map<string, number>();
   const plan = { held: [] as string[], lost: [] as string[], suggested: [] as string[] };
   const falls = new Set(Array.from({ length: Math.floor(random() * 4) }, () => Math.floor(random() * moves)));
@@ -349,7 +364,7 @@ export function exploring(random: () => number, moves: number, spares: (move: Mo
         made += 1;
         return decided(plan.held, move, falls.delete(made));
       }),
-      loses: (move) => decided(plan.lost, move, random() < losing && !spares(move)),
+      loses: (move) => decided(plan.lost, move, random() < losing),
       suggests: (move) => decided(plan.suggested, move, random() < suggesting),
     },
     plan: () => ({ ranks: [...ranks], ...plan }),

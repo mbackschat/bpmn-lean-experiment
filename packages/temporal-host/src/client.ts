@@ -29,6 +29,7 @@ import {
   hostViewQuery,
   observationQuery,
   publicationQuery,
+  recordedAnswerQuery,
   rejectionType,
   settleUpdate,
   startNotCommitted,
@@ -61,13 +62,14 @@ export type { PopulationHost, ProcessDescription, ProcessHost, StartRequest } fr
 export { ScheduleClient } from "./schedule-client.js";
 export { PopulationClient } from "./population-client.js";
 export type { PopulationRefusal, PopulationResult } from "./population-contract.js";
-export { processInstanceWorkflowId, timerFiringWorkflowId } from "./population-address.js";
+export { inputUpdateId, processInstanceWorkflowId, timerFiringWorkflowId } from "./population-address.js";
 
 type ProcessWorkflow = (args: RunProcessArgs) => Promise<ProcessResult>;
 
 /**
  * Submits `stimulus` as `update` to the chain `workflowId`. `updateId`, when given, makes a repeated submission the
- * same Update, answered with its first result within a Run.
+ * same Update: Temporal answers it with its first result within a Run, also the last one once the chain closed, and the
+ * chain's own ledger does for an earlier Run's, which a closed chain is asked for here.
  */
 export async function submitUpdate(
   client: Client,
@@ -85,10 +87,18 @@ export async function submitUpdate(
       return { outcome: "rejected", code: error.cause.message, revision: null };
     }
     if (error instanceof WorkflowNotFoundError) {
-      return { outcome: "rejected", code: await notFoundVerdict(client, workflowId), revision: null };
+      const code = await notFoundVerdict(client, workflowId);
+      const recorded = code === workflowClosed && updateId !== undefined ? await recordedAnswerOf(client, workflowId, updateId) : null;
+      return recorded ?? { outcome: "rejected", code, revision: null };
     }
     throw error;
   }
+}
+
+/** The first answer of the committed input `updateId`, `null` when its chain does not remember it. */
+async function recordedAnswerOf(client: Client, workflowId: string, updateId: string): Promise<CommandResult | null> {
+  const handle = client.workflow.getHandle<ProcessWorkflow>(workflowId);
+  return await readPages((from) => handle.query(recordedAnswerQuery, updateId, from)) as CommandResult | null;
 }
 
 /**
@@ -176,22 +186,22 @@ export class ProcessClient implements ProcessHost {
     return assertNever(result);
   }
 
-  command(workflowId: string, stimulus: JsonValue): Promise<CommandResult> {
-    return this.submit(workflowId, commandUpdate, stimulus);
+  command(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult> {
+    return this.submit(workflowId, commandUpdate, stimulus, updateId);
   }
 
-  deliver(workflowId: string, stimulus: JsonValue): Promise<CommandResult> {
-    return this.submit(workflowId, deliverUpdate, stimulus);
-  }
-
-  /** Accepted only by a chain started with `Scheduling.External`. */
-  timerFire(workflowId: string, stimulus: JsonValue): Promise<CommandResult> {
-    return this.submit(workflowId, timerFireUpdate, stimulus);
+  deliver(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult> {
+    return this.submit(workflowId, deliverUpdate, stimulus, updateId);
   }
 
   /** Accepted only by a chain started with `Scheduling.External`. */
-  effectResult(workflowId: string, stimulus: JsonValue): Promise<CommandResult> {
-    return this.submit(workflowId, effectResultUpdate, stimulus);
+  timerFire(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult> {
+    return this.submit(workflowId, timerFireUpdate, stimulus, updateId);
+  }
+
+  /** Accepted only by a chain started with `Scheduling.External`. */
+  effectResult(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult> {
+    return this.submit(workflowId, effectResultUpdate, stimulus, updateId);
   }
 
   async observation(workflowId: string): Promise<JsonValue> {
@@ -237,7 +247,7 @@ export class ProcessClient implements ProcessHost {
     return this.client.workflow.getHandle<ProcessWorkflow>(workflowId);
   }
 
-  private submit(workflowId: string, update: typeof commandUpdate, stimulus: JsonValue): Promise<CommandResult> {
-    return submitUpdate(this.client, workflowId, update, stimulus);
+  private submit(workflowId: string, update: typeof commandUpdate, stimulus: JsonValue, updateId: string | undefined): Promise<CommandResult> {
+    return submitUpdate(this.client, workflowId, update, stimulus, updateId);
   }
 }

@@ -29,6 +29,7 @@ import {
   workflowUnknown,
 } from "./host-contract.js";
 import { applyInput, assertNever, clockStimulus, hostInstant, hostOwnsLogicalTime } from "./host-machine.js";
+import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
 import { kernelPort } from "./kernel-port.js";
 import { populationCommandDigest, processInstanceWorkflowId } from "./population-address.js";
 import type {
@@ -68,6 +69,8 @@ interface Chain<P, S> {
   instance: { readonly state: S; readonly view: HostView } | null;
   log: PublicationLog;
   halt: Halt | null;
+  /** The callers' inputs that committed under a content's name, which the Workflow remembers the same way. */
+  inputs: readonly RecordedInput[];
 }
 
 /** One population of the memory host: its chain configuration, its driver and each registered deployment's wire program. */
@@ -123,6 +126,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       instance: null,
       log: openLog(initialCursor),
       halt: null,
+      inputs: [],
     };
     this.#chains.set(request.workflowId, chain);
     const refusal = this.port.admit(program);
@@ -135,12 +139,12 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     return started.outcome === "committed" ? started : { ...started, revision: null };
   }
 
-  command(workflowId: string, stimulus: JsonValue): Promise<CommandResult> {
-    return this.#submit(workflowId, stimulus, Route.Command);
+  command(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult> {
+    return this.#submit(workflowId, stimulus, Route.Command, updateId);
   }
 
-  deliver(workflowId: string, stimulus: JsonValue): Promise<CommandResult> {
-    return this.#submit(workflowId, stimulus, Route.Deliver);
+  deliver(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult> {
+    return this.#submit(workflowId, stimulus, Route.Deliver, updateId);
   }
 
   async arrive(workflowId: string, stimulus: JsonValue): Promise<CommandResult> {
@@ -311,7 +315,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         const chain = this.#chains.get(workflowId) ?? {
           program: entry.program, programBytes: canonicalBytes(this.#population(name, config).programs.get(entry.deploymentId) ?? null),
           config, population: { population: name, deploymentId: entry.deploymentId }, memo: null,
-          instance: null, log: openLog(initialCursor), halt: null,
+          instance: null, log: openLog(initialCursor), halt: null, inputs: [],
         };
         const judged = this.#judge(workflowId, chain, commandId, entry.state, this.port.hostView(chain.program, entry.state));
         if (!judged.committed) return judged.code;
@@ -322,15 +326,19 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     };
   }
 
-  async #submit(workflowId: string, stimulus: JsonValue, route: Route): Promise<CommandResult> {
+  async #submit(workflowId: string, stimulus: JsonValue, route: Route, updateId: string | undefined): Promise<CommandResult> {
     const chain = this.#chains.get(workflowId);
     if (chain === undefined) return { outcome: "rejected", code: workflowUnknown, revision: null };
+    const first = answeredInput(chain.inputs, updateId);
+    if (first !== null) return first;
     if (!this.#running(chain)) return { outcome: "rejected", code: workflowClosed, revision: null };
     if (this.#halt(workflowId, chain) !== null) return { outcome: "rejected", code: "host-halted", revision: null };
     if (canonicalBytes(stimulus) > chainCapacity.stimulusBytes) {
       return { outcome: "rejected", code: capacityCode(CapacityBound.Stimulus), revision: null };
     }
-    return this.#apply(workflowId, chain, stimulus, route);
+    const result = this.#apply(workflowId, chain, stimulus, route);
+    if (result.outcome === "committed") chain.inputs = remembered(chain.inputs, updateId, chain.log.cursor.revision);
+    return result;
   }
 
   #commit(chain: Chain<P, S>, judged: Extract<Judged<S>, { committed: true }>): void {

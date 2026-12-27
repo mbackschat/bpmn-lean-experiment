@@ -4,7 +4,7 @@
  * Every read distinguishes an ended chain (`closed`), a chain the host does not know (`unknown`) and a host it could
  * not reach (`unavailable`).
  */
-import { workflowClosed, workflowUnknown, type ProcessDescription } from "@bpmn-lean/temporal-host/host";
+import { inputUpdateId, workflowClosed, workflowUnknown, type ProcessDescription } from "@bpmn-lean/temporal-host/host";
 
 import { member, occurrenceRoleOf, requireWireString, type EngineBinding, type EngineOccurrenceId, type JsonValue } from "./common.js";
 import type { EngineHost } from "./host.js";
@@ -99,7 +99,11 @@ export type EngineCommandResult =
     }>
   | Readonly<{ kind: "processUnknown"; commandId: string; processInstanceId: string }>;
 
-/** Submits one command stimulus to the chain behind `locator`. */
+/**
+ * Submits one command stimulus to the chain behind `locator`, under the name of its content: sent again, by a caller who
+ * never got the answer or by a second one, it is told the first answer, its instance ended since or not. So it is asked
+ * nothing beforehand, and every input the engine API sends an instance goes through here.
+ */
 export async function submitCommand(
   host: EngineHost,
   locator: EngineProcessLocator,
@@ -107,7 +111,7 @@ export async function submitCommand(
   stimulus: Readonly<{ commandId: string } & Record<string, JsonValue>>,
 ): Promise<EngineCommandResult> {
   const workflowId = engineProcessLocatorWorkflowId(locator);
-  const result = await host.processes.command(workflowId, stimulus);
+  const result = await host.processes.command(workflowId, stimulus, inputUpdateId("command", stimulus));
   if (result.outcome === "rejected" && result.code === workflowClosed) {
     return closed(host, workflowId, stimulus.commandId, processInstanceId);
   }
@@ -118,7 +122,7 @@ export async function submitCommand(
 }
 
 /** The receipt of a command that found the chain ended, with the final status its last state records. */
-export async function closed(host: EngineHost, workflowId: string, commandId: string, processInstanceId: string):
+async function closed(host: EngineHost, workflowId: string, commandId: string, processInstanceId: string):
   Promise<EngineCommandResult> {
   let observed: unknown = null;
   try {

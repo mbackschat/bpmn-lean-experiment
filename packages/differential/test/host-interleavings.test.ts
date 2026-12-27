@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { exploring, numbers, run } from "./host-interleavings.ts";
-import { known, sparesA } from "./interleaving-known.ts";
+import { known } from "./interleaving-known.ts";
 import { Verdict, judge } from "./interleaving-oracle.ts";
 import { shrink, told, type Failing } from "./interleaving-shrink.ts";
 import { anyWorkload, corpusWorkloads } from "./interleaving-workloads.ts";
@@ -22,7 +22,7 @@ const [first, last] = [Number(range[1]), Number(range[2])];
 
 for (const { id, what, shows } of known) {
   test(`known ${id}: ${what}`, async () => {
-    assert.ok(await shows(), `${id} shows no more: take its entry out of interleaving-known.ts, with what it spares`);
+    assert.ok(await shows(), `${id} shows no more: take its entry out of interleaving-known.ts`);
   });
 }
 
@@ -34,7 +34,7 @@ test("some order of the steps explains what came of every interleaving", async (
   for (let seed = first; seed <= last; seed += 1) {
     const random = numbers(seed);
     const workload = await anyWorkload(corpus, random);
-    const { scheduler, plan } = exploring(random, movesOfARun, sparesA);
+    const { scheduler, plan } = exploring(random, movesOfARun);
     const { verdict } = judge(workload, await run(workload, scheduler));
     counts.set(verdict, counts.get(verdict)! + 1);
     if (verdict === Verdict.Unexplained || verdict === Verdict.Stuck) failures.push({ seed, verdict, failing: { workload, plan: plan() } });
