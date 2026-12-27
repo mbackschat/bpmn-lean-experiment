@@ -22,7 +22,7 @@ import { ProcessClient } from "@bpmn-lean/temporal-host/client";
 import type { JsonValue } from "@bpmn-lean/temporal-host/client";
 import { createCachedLocalEnvironment, runScenario } from "@bpmn-lean/temporal-host/testing";
 import { EffectResultKind, createHostWorker } from "@bpmn-lean/temporal-host/worker";
-import type { EffectRequest } from "@bpmn-lean/temporal-host/worker";
+import type { HandlerRequest } from "@bpmn-lean/temporal-host/worker";
 
 import { projectRoot } from "./pipeline-target-support.ts";
 import { firstUncommitted, hostCapacityRestrictions } from "./host-capacity-restrictions.ts";
@@ -37,7 +37,7 @@ let environment: Awaited<ReturnType<typeof createCachedLocalEnvironment>>;
 let worker: Awaited<ReturnType<typeof createHostWorker>>;
 let running: Promise<void>;
 let client: ProcessClient;
-const effectRequests: EffectRequest[] = [];
+const effectRequests: HandlerRequest[] = [];
 
 before(async () => {
   environment = await createCachedLocalEnvironment({
@@ -99,5 +99,5 @@ test("the corpus run compared scenarios, met every declared restriction and star
   assert.ok(compared > 0, "discovery found no single-instance scenario");
   assert.deepEqual([...hostCapacityRestrictions.keys()].filter((scenario) => !restricted.has(scenario)), [],
     "every declared restriction names a discovered scenario");
-  assert.deepEqual(effectRequests.map(({ key }) => key), []);
+  assert.deepEqual(effectRequests.map(({ occurrence }) => occurrence), []);
 });

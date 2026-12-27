@@ -14,8 +14,8 @@ import {
 
 import { createHostActivities, type EffectHandler } from "./activities.js";
 
-export { createHostActivities, type EffectContext, type EffectHandler, type HostActivityOptions } from "./activities.js";
-export type { EffectRequest, ScriptRequest } from "./host-machine.js";
+export { createHostActivities, type EffectContext, type EffectHandler, type HandlerRequest, type HostActivityOptions } from "./activities.js";
+export type { ScriptRequest } from "./host-machine.js";
 export { EffectResultKind, type Binding, type EffectResult } from "./port.js";
 export {
   ConfiguredResultKind,

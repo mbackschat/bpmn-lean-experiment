@@ -21,7 +21,7 @@ import {
   chainHistories, createCachedLocalEnvironment, replayClosedRuns, runScenario, type ScenarioHost,
 } from "@bpmn-lean/temporal-host/testing";
 import { EffectResultKind, createHostWorker } from "@bpmn-lean/temporal-host/worker";
-import type { EffectRequest } from "@bpmn-lean/temporal-host/worker";
+import type { HandlerRequest } from "@bpmn-lean/temporal-host/worker";
 
 import { projectRoot } from "./pipeline-target-support.ts";
 import { scenarioKernelInput, type ScenarioDocument } from "./scenario-discovery.ts";
@@ -45,7 +45,7 @@ let worker: Awaited<ReturnType<typeof createHostWorker>>;
 let running: Promise<void>;
 let client: ProcessClient;
 let generation = 0;
-const effectRequests: EffectRequest[] = [];
+const effectRequests: HandlerRequest[] = [];
 
 async function startWorker(): Promise<string> {
   generation += 1;
@@ -152,5 +152,5 @@ for (const { scenario, replaceBefore } of journeys) {
 }
 
 test("the journeys started no effect Activity", () => {
-  assert.deepEqual(effectRequests.map(({ key }) => key), []);
+  assert.deepEqual(effectRequests.map(({ occurrence }) => occurrence), []);
 });

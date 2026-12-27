@@ -3,11 +3,11 @@
  * (`packages/temporal-adapter/runner/src/invoice-effect-activities.ts`) onto the host's effect handler.
  *
  * These pure business rules have no external effects, so retries need no deduplication store; an integration that
- * writes externally must honour the request's idempotency key at that boundary. A thrown error is a transport failure
+ * writes externally must honour the context's idempotency key at that boundary. A thrown error is a transport failure
  * the host retries; business outcomes are returned, never thrown.
  */
 import { EffectResultKind } from "@bpmn-lean/temporal-host/worker";
-import type { EffectRequest, EffectResult } from "@bpmn-lean/temporal-host/worker";
+import type { HandlerRequest, EffectResult } from "@bpmn-lean/temporal-host/worker";
 
 import type { EffectHandler } from "./host-worker.ts";
 
@@ -60,7 +60,7 @@ function success(value: string): EffectResult {
   return { kind: EffectResultKind.Success, outputs: [{ name: "result", value: { kind: "string", value } }] };
 }
 
-function invoicePayload(request: EffectRequest): string {
+function invoicePayload(request: HandlerRequest): string {
   if (request.protocol !== activityProtocol) {
     throw new TypeError(`Unsupported invoice effect protocol: ${request.protocol}`);
   }

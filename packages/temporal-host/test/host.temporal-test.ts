@@ -33,7 +33,7 @@ import {
 } from "@bpmn-lean/temporal-host/client";
 import { ScheduleCreation, timerFiringWorkflowType, type CommandAnswer } from "@bpmn-lean/temporal-host/host";
 import { chainHistories, createCachedLocalEnvironment, replayClosedRuns, runScenario } from "@bpmn-lean/temporal-host/testing";
-import { EffectResultKind, createHostWorker, replayHistory, type EffectRequest } from "@bpmn-lean/temporal-host/worker";
+import { EffectResultKind, createHostWorker, replayHistory, type HandlerRequest } from "@bpmn-lean/temporal-host/worker";
 
 import { boundarySequence } from "./fixtures/boundary-sequence.ts";
 import { completeTask, instanceId, scenarioProgram } from "./fixtures/capacity-journey.ts";
@@ -116,9 +116,9 @@ let environment: TestWorkflowEnvironment;
 let worker: Worker;
 let running: Promise<void>;
 let client: ProcessClient;
-const effectRequests: EffectRequest[] = [];
+const effectRequests: HandlerRequest[] = [];
 /** The runs of the one effect that fails at first (`retryBeside`). */
-const slowRuns = (): readonly EffectRequest[] => effectRequests.filter((request) => request.occurrence.elementId === "Slow");
+const slowRuns = (): readonly HandlerRequest[] => effectRequests.filter((request) => request.occurrence.elementId === "Slow");
 const finished: string[] = [];
 const workflowId = (label: string): string => `temporal-host-${label}-${randomUUID()}`;
 

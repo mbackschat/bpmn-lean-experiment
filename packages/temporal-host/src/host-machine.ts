@@ -22,7 +22,7 @@ import {
 } from "./port.js";
 import type { Halt } from "./host-contract.js";
 
-/** One effect Activity's request; `key` is the idempotency key a handler with external writes must honour. */
+/** One effect Activity's request; `key` names the attempt within its chain, from which the Activity makes the handler's idempotency key. */
 export interface EffectRequest {
   readonly key: string;
   readonly occurrence: OccurrenceId;
