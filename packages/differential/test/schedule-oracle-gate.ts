@@ -4,7 +4,8 @@
  * order is immaterial. A refused model whose orders never differ is reported, unless allowlist entries explain each of
  * its located refusals: an entry is a named over-refusal class with its citation, stated as a structural predicate over
  * the model and the refusal's site (or, for the order bounds, over the verdict), never as a list of seeds. A race only in
- * list order is the disclosed hazard of issue #216 and fails nothing.
+ * list order is the disclosed hazard of issue #216 and fails nothing. A model of either kind for which the kernel's own
+ * order commits what no order of the relation does fails the lane: the orders it was judged by leave out the one a host runs.
  */
 import type { AdmissionRefusal, Program } from "@bpmn-lean/kernel";
 
@@ -17,7 +18,7 @@ type Json = Record<string, unknown>;
 export const Action = Object.freeze({
   /** Admission and the oracle agree. */
   Agree: "agree",
-  /** An admitted model whose orders commit different results: the lane fails. */
+  /** An admitted model whose orders commit different results, or any whose own order commits what no order does: the lane fails. */
   Fail: "fail",
   /** A refused model the oracle found no race in, matching no allowlist entry: reported. */
   Report: "report",
@@ -378,7 +379,7 @@ export type Classified = Readonly<{ action: Action; allowlisted: readonly string
 
 /** The lane's reading of one model: `admission` is admission's verdict (`admissionOf`), `verdict` the oracle's. */
 export function classify(json: Json, admission: Admission, verdict: ModelVerdict): Classified {
-  const action = policy[admission.code === null ? "admitted" : "refused"][verdict.tier];
+  const action = verdict.apart === null ? policy[admission.code === null ? "admitted" : "refused"][verdict.tier] : Action.Fail;
   if (action !== Action.Report) return { action, allowlisted: [] };
   const facts = factsOf(json);
   const explaining = admission.refusals.map((refusal) =>

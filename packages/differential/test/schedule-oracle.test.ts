@@ -11,13 +11,14 @@
  * hold no admitted race, those that end a compensating Event Sub-Process beside its handlers, those that open a
  * Conditional subscription beside a write of the name it reads, those whose handlers contest one input and those with a standing job included, nor must the joins
  * of one round commit two results when the order they fire in is drawn (DC16). The shapes whose data tell the compensation order must run it so.
+ * One row per kind of command pins that a command the kernel's own order fails stays in the search, and two that the own order's result is compared with the explored ones.
  * The hosted job (`schedule-oracle.hosted-test.ts`) rotates seeds and runs the scenario corpus.
  */
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 
 import {
-  activity, base, boundary, callWork, catchEvent, definitionRef, duration, end, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, scope, signal,
+  activity, base, boundary, callWork, catchEvent, definitionRef, duration, end, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, scope, serviceWork, signal,
   signalThrow, start, terminateThrow,
   text as literalText, throwing, userWork, variable, wired, withOptions, writer,
 } from "../../kernel/test/admission-refusal-support.ts";
@@ -25,11 +26,12 @@ import {
   bodyBesideWriters, boundariesInLine, boundaryOfHeld, completedBesideRemoval, conditionalsInLine, contestedPaths, disjointConditions, heldBeforeConditional, hostsBesideWriter, loopItemRedeclared, openedBesideWriter,
   unevaluatedHandler, whenPresent,
 } from "../../kernel/test/a5-pairing-witnesses.ts";
+import { compensateAll, handlerTask, userTask } from "../../kernel/test/compensation-support.ts";
 import { arrivalBesideRound, jobReachesJoin, writeBesideCondition } from "../../kernel/test/join-round-witnesses.ts";
 import type { Program } from "@bpmn-lean/kernel";
 import { FailureTag, HaltTag } from "../../kernel/test/lean-paired.ts";
 import { Action, admissionOf, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
-import { checkModel, commandsFor, declaringAll, everyOrder, outcomeUnder, programOf, RaceTier, unforeseenRecords, type Bounds, type ModelVerdict, type Stimulus, vocabularyOf } from "./schedule-oracle.ts";
+import { atBounds, checkModel, commandsFor, declaringAll, everyOrder, kindOf, outcomeUnder, programOf, RaceTier, unforeseenRecords, type Bounds, type ModelVerdict, type Stimulus, vocabularyOf } from "./schedule-oracle.ts";
 import { chainShapes, undoing } from "./schedule-oracle-chains.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
 import { recordShapes } from "./schedule-oracle-records.ts";
@@ -650,6 +652,77 @@ const lastOption = (options: number): number => options - 1;
 const startBare: Stimulus = { kind: "start", instanceId: "I", variables: [] };
 const completed = (elementId: string): Stimulus => ({ kind: "command", occurrence: at(elementId), action: { kind: "completeUserTask", values: [] } });
 const jobRan = (elementId: string): Stimulus => ({ kind: "timerFire", occurrence: { ...at(elementId), role: "job" }, logicalTimeMs: 0 });
+
+const says = (name: string, value: string): Json => ({ simpleBoolean: { body: { stringEquals: { name, value } } } });
+const whenSays = (name: string, value: string): Json => ({ condition: { payload: { condition: says(name, value), variableName: null, variableEvents: [] } } });
+/** `opener` leads to the fork `F` into the choice `G`, which needs `x` to hold `w`, and `W`, which writes it: the kernel's own order takes `G` first and fails. */
+const choiceBesideWriter = (opener: Json[], into: Json[], around: string | null = null): Json => {
+  const [written, inner] = writer("W", "x", "w", around);
+  return declared(model([start("S"), ...opener, gateway("F", "parallel", {}, around), gateway("G", { exclusive: { candidates: ["g", "h"], default: null } }, {}, around), ...written,
+    end("E1", "none", around), end("E2", "none", around), end("E")],
+    [...into, flow("f1", "F", "G"), flow("f2", "F", "W"), flow("g", "G", "E1", says("x", "w")), flow("h", "G", "E1", says("x", "v")), flow("w", "W", "E2"), ...inner]));
+};
+const behind = [flow("s", "S", "K"), flow("k", "K", "F")];
+
+for (const [kind, json, opened] of [
+  ["deliver", choiceBesideWriter([catchEvent("K", signal())], behind), []],
+  ["setVariables", choiceBesideWriter([catchEvent("K", whenPresent("go"))], behind), []],
+  // `R` hides the process's `go` behind one of its own, whose removal makes the condition true.
+  ["removeVariables", choiceBesideWriter([scope("R", "embedded", {}, { inputs: [mapping("go", literalValue(text("no")))] }), start("Rs", null, [], "R"), catchEvent("K", whenSays("go", "yes"), [], "R")],
+    [flow("s", "S", "R"), flow("r", "R", "E"), flow("rs", "Rs", "K"), flow("k", "K", "F")], "R"), [{ name: "go", value: text("yes") }]],
+  // The value `U` submits leads to the fork, and is not the one `G` needs.
+  ["completeUserTask", choiceBesideWriter([activity("U", userWork(), { outputs: [mapping("x", variable("x"))] }), gateway("X", { exclusive: { candidates: ["q"], default: "d" } })],
+    [flow("s", "S", "U"), flow("u", "U", "X"), flow("q", "X", "F", says("x", "q")), flow("d", "X", "E")]), []],
+  ["job", choiceBesideWriter([activity("K", "manual", { asyncBefore: true })], behind), []],
+  ["timer", choiceBesideWriter([catchEvent("K", duration("PT1S"))], behind), []],
+  ["success", choiceBesideWriter([activity("K", serviceWork("urn:p", "urn:o", null, true))], behind), []],
+] as ReadonlyArray<readonly [string, Json, Json[]]>) {
+  test(`schedule oracle: a command (${kind}) the kernel's own order fails and another order commits ends a sequence, and its orders differ`, () => {
+    const program = programOf(json);
+    assert.equal(admissionOf(program).code, "flow.concurrentWrite");
+    const began: Stimulus = { ...startBare, variables: opened };
+    const before = outcomeUnder(program, [began], firstOption);
+    assert.ok(before.ok);
+    const failing = commandsFor(program, json, vocabularyOf(json), before.value, 1).filter(([, after]) => after === null).map(([command]) => command);
+    const found = failing.filter((command) => kindOf(command) === kind);
+    assert.ok(found.length > 0, `no ${kind} is kept`);
+    for (const command of found) assert.equal(everyOrder(program, [began, command], fixedBounds.cap).tier, RaceTier.Data);
+  });
+}
+
+/**
+ * The User Tasks `X1` and `X2` each lead to two of the subjects `Y`, `Z` and `W`, `Z` to both's, and a compensation throw follows all of them (K5b's B8).
+ * The handlers complete where they begin, so that of `X1` or `X2` becomes ready while the throw's own batch still begins others.
+ */
+const overlapping = (): Json => wired({
+  ...base(),
+  elements: [start("S"), ...["F0", "F1", "F2", "JZ", "J"].map((id) => gateway(id, "parallel")), ...["X1", "X2", "Y", "Z", "W"].map((id) => userTask(id, `H${id}`)), end("E", compensateAll),
+    ...["HX1", "HX2"].map((id) => handlerTask(id)), ...["HY", "HZ", "HW"].map((id) => activity(id, "manual", { incoming: [], outgoing: [], forCompensation: true }))],
+  flows: ["S F0", "F0 X1", "F0 X2", "X1 F1", "X2 F2", "F1 Y", "F1 JZ", "F2 W", "F2 JZ", "JZ Z", "Y J", "Z J", "W J", "J E"].map((pair) => {
+    const [from, to] = pair.split(" ") as [string, string];
+    return flow(`${from}_${to}`, from, to);
+  }),
+});
+const overlapped: readonly Stimulus[] = [startBare, ...["X1", "X2", "Y", "Z", "W"].map(completed)];
+
+test("schedule oracle: the kernel's own order begins a ready handler within a draining batch, which no explored order does, and commits what each of them commits", () => {
+  const program = programOf(overlapping());
+  assert.equal(admissionOf(program).code, null);
+  const verdict = everyOrder(program, overlapped, fixedBounds.cap);
+  assert.deepEqual([verdict.tier, verdict.truncated, verdict.own, verdict.ownRun], [RaceTier.None, false, true, false]);
+});
+
+test("schedule oracle: an own order that commits what no explored order does fails the gate, admitted or refused", () => {
+  // One entry short of what its own order scans, the kernel stops where every explored order commits: a known limit of the work bound (K5b's M7), here the difference to find.
+  const json = overlapping();
+  const { work } = atBounds(programOf(json), overlapped, fixedBounds.cap)!;
+  const options = json.options as Json;
+  const short: Json = { ...json, options: { ...options, bounds: { ...(options.bounds as Json), closureWork: work - 1 } } };
+  const verdict = checkModel(short, { depth: 0, cap: fixedBounds.cap, total: fixedBounds.total }, [overlapped]);
+  assert.match(verdict.apart ?? "", /completeUserTask\(W\)$/u);
+  assert.equal(classify(short, { code: null, refusals: [] }, verdict).action, Action.Fail);
+  assert.equal(classify(short, admissionOf(programOf(declared(signalBeforeSplit(true)))), { ...verdict, tier: RaceTier.None }).action, Action.Fail);
+});
 
 const rounds: ReadonlyArray<readonly [string, Model, readonly Stimulus[]]> = [
   ["one leads to a write the other's condition reads", writeBesideCondition("J1", "J2"), [startBare, completed("A"), completed("U")]],
