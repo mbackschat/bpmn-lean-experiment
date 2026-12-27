@@ -7,11 +7,11 @@ on:
       large_seconds:
         description: Seconds for each of the large situations
         type: string
-        default: "9000"
+        default: "5400"
       large_rules:
         description: Rules searched in the large situations
         type: string
-        default: v7+reach+first+loop
+        default: v8
 
 permissions:
   contents: read
@@ -69,12 +69,12 @@ jobs:
           node-version: ${{ needs.situations.outputs.node }}
           package-manager-cache: false
 
-      - name: Search today's rules, version 7 with its proposals, its parts and the planted faults
+      - name: Search today's rules, version 7 with its proposals, version 8, its parts and the planted faults
         env:
           SITUATION: ${{ matrix.situation }}
         run: |
           set -euo pipefail
-          node protocol-search/protocol-model.ts 'today,today+loop,v7+reach,v7+reach+first,v7+reach+first+loop,less-*,plant-*' "$SITUATION" 1800 | tee result.txt
+          node protocol-search/protocol-model.ts 'today+loop,v7+reach+first+loop,v8*,plant8-*' "$SITUATION" 1800 | tee result.txt
           { echo '```'; grep -E '^[^ ]' result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   large:
@@ -84,7 +84,7 @@ jobs:
     timeout-minutes: 200
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 3
       matrix:
         situation: ${{ fromJSON(needs.situations.outputs.large) }}
     steps:
@@ -97,7 +97,7 @@ jobs:
           node-version: ${{ needs.situations.outputs.node }}
           package-manager-cache: false
 
-      - name: Search version 7 with its proposals
+      - name: Search version 8
         env:
           SITUATION: ${{ matrix.situation }}
           SECONDS_EACH: ${{ inputs.large_seconds }}

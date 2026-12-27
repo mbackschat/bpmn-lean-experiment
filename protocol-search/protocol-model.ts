@@ -1,5 +1,5 @@
 // The schedules between a few process instances, their population's ingress and one registry shard, searched completely
-// within small numbers. No Temporal, no kernel, no product code. What it leaves out stands in protocol-model.md.
+// within small numbers. No Temporal, no kernel, no product code. What it leaves out stands in protocol-model.md and protocol-model-2.md.
 // Run: node protocol-model.ts <variants> <situations> [seconds] [brief].
 //
 // A state is plain data; `edges` gives every next one. A step of a Workflow that needs nothing from outside is taken at
@@ -67,6 +67,34 @@ interface Rules {
   startUnkept: boolean;
   /** A start counts as confirmed in every Run but the first, as today's code has it. */
   startByKind: boolean;
+  /**
+   * W numbers what it hands out for the registry, by itself or in an answer, by a counter it carries or by its revision at
+   * that moment, which it forgets when its Run ends; the registry orders by the number, asks W
+   * whether that number is its latest and still due, and answers for the number: written, refused, or not held. Only the
+   * answer for the latest number counts at W, and only until one was heard. Without it a registration is named by its
+   * revision and compared by its addresses, and one that was not written is answered as if it were.
+   */
+  numbers: false | "counter" | "revision";
+  /** An answer that decides nothing, given when the shard's question ran out, is asked again under a new Update ID; without it the first answer stands for the Run. */
+  renews: boolean;
+  /** Who told that its Signals are owed asks for the revision of its commit; without it the input is sent again. */
+  settles: boolean;
+  /** What a delivery to W throws while W still owes older Signals: performed within the action under way, or owed behind them. */
+  nested: "inside" | "behind";
+  /** An effect or Timer whose Signals find no room beside those W still owes: W halts, it waits, or it waits and does not keep W's Run from ending, whose next one is handed the result. */
+  arrival: "halts" | "waits" | "carried";
+  /** Whose registration passes the fence besides any while the Run takes more: the one the action under way waits for (`passes` false: none). */
+  target: boolean;
+  /** While the ingress cannot carry its action, others leave it the Updates that the receivers ahead need. */
+  shares: boolean;
+  /** An oracle, no rule: a refusal counts from the moment the shard decided it, whoever heard it. */
+  firstVerdict: boolean;
+  /** A planted fault: the question that ran out may still write. */
+  lateWrites: boolean;
+  /** A planted fault: who asks for its revision is not made to wait for the registration. */
+  settlesEarly: boolean;
+  /** Planted: W answers the shard's question by its addresses alone; W halts for any refusal it is told of. */
+  asksContent: boolean; anyRefusal: boolean;
 }
 interface Case {
   name: string; rules: Rules; steps: Step[];
@@ -81,12 +109,20 @@ interface Case {
   noKeys: boolean; always: boolean; commands: boolean;
   /** A delivery is an attempt of its own with W's ledger behind it, `dLedger` entries long; otherwise it is taken and answered at once. */
   exact: boolean; dLedger: number;
+  /** Questions of the shard that run out; receivers an action may have ahead for the ingress to carry it; registrations of strangers. */
+  timeouts: number; carries: number; strangers: number;
+  /** Batches of Signals W has room for. */
+  wRoom: number;
+  /** The ingress tells W of a refusal by an Update of its own, which takes time; otherwise at once. */
+  notices: boolean;
   /** How many instances there are, those that a start has yet to make, those that may be terminated, and who receives the Signals of each. */
   chains: number; unborn: number[]; mortal: number[]; receivers: Receiver[][];
 }
 
 type Verdict = "committed" | "failed" | "owed" | "rejected";
-interface Act { t: "reg" | "off"; r: number; a: number; ans: null | "current" | "refused" | "accepted" | "deferred" | "noted"; dirty: boolean }
+/** What the registry says of a registration; `unheld`: it was not written, and the registry holds nothing of W by it. */
+type Said = "current" | "refused" | "unheld";
+interface Act { t: "reg" | "off"; r: number; a: number; ans: null | Said | "undecided" | "accepted" | "deferred" | "noted"; dirty: boolean }
 interface Emit { r: number; st: 0 | 1 | 2 }
 interface Handler { x: string; v: Verdict; r: number }
 /** What a delivery did: the revision it reached and whether it threw. */
@@ -108,34 +144,38 @@ interface W {
   startStale: boolean;
   base: { r: number; emits: Emit[]; inputs: [string, number][]; owed: Handler[]; dl: Taken[] };
   // Beside W: the registry's entry, what the ingress's Run and the shard's Run remember of its registrations.
-  shard: null | { r: number; a: number }; seen: string[]; last: null | { r: number; a: number; v: "current" | "refused" };
+  shard: null | { r: number; a: number }; seen: string[]; last: null | { r: number; a: number; v: Said };
   /** A registration refused at the shard whose verdict W has not heard. */
   unheard: number;
   /** Under `verify`: the registration the shard asks W about, who made it, and W's answer. */
   ask: null | { r: number; a: number; by: "W" | "delivery" | "late"; yes: boolean | null };
   /** The newest revision whose delivery the ingress has done with, so that a later command counts on its waits. */
   knows: number;
+  /** Under `numbers`: the last number given, and the latest hand-out unless an answer voided it. */
+  g: number; out: null | { g: number; a: number };
 }
 interface Delivery { id: string; to: number; a: number | null; throws: boolean; start: boolean }
 type Item = { t: "e"; r: number } | { t: "c"; x: string } | { t: "p" } | { t: "d"; id?: string };
 /** What the ingress's action was answered: a delivery's outcome, `null` where nobody took it, and the registration to make. */
 interface Answer { did: { r: number; thr: boolean } | null; reg: [number, number] | null }
 interface I {
-  n: number; q: Item[]; cur: null | { it: Item; ph: "read" | "do" | "settle"; todo?: Delivery[]; ans?: Answer | null; went?: string[]; all?: string[] };
+  n: number; q: Item[]; cur: null | { it: Item; ph: "read" | "do" | "settle"; todo?: Delivery[]; ans?: Answer | null; went?: string[]; all?: string[]; tell?: number };
   wait: number[]; led: number[]; ids: number[]; rolling: boolean;
   /** Due to end for another reason than its Updates; an action under way, which its Run waits for; begun with an item and no action done yet. */
   due: boolean; doing: boolean; fresh: boolean;
   /** The oldest revision it refused under `fence`, 0 for none; carried. */
   noted: number;
+  /** The registrations whose question ran out in this Run: one asked again under its first name gets that answer again. */
+  gave: string[];
 }
-interface Caller { x: string; s: "idle" | "open" | "again" | "confirm" | "end"; v: Verdict | "uncertain" | null; r: number; cmd: 0 | 1 | 2 }
-type Late = { at: "ingress" | "shard"; t: "reg" | "off"; k: number; r: number; a: number } | { at: "W"; t: "del"; k: number; r: 0; a: 0; d: Delivery; stale: boolean };
+interface Caller { x: string; s: "idle" | "open" | "again" | "confirm" | "end"; v: Verdict | "uncertain" | null; r: number; cmd: 0 | 1 | 2; known?: true }
+type Late = { at: "ingress" | "shard"; t: "reg" | "off"; k: number; r: number; a: number; blind?: true } | { at: "W"; t: "ref"; k: number; r: number; a: 0 } | { at: "W"; t: "del"; k: number; r: 0; a: 0; d: Delivery; stale: boolean };
 interface State {
   ws: W[]; i: I; keys: boolean; callers: Caller[]; left: string[];
   /** Hand-offs performed, those recorded for closed instances, deliveries applied. A hand-off is its instance times 100 and its revision. */
   perf: number[]; rec: number[]; applied: string[];
   late: Late[];
-  plain: number; deliveries: number; terms: number; lates: number; losses: number; evicts: number; iRolls: number; sRolls: number; drops: number;
+  plain: number; deliveries: number; terms: number; lates: number; losses: number; evicts: number; iRolls: number; sRolls: number; drops: number; timeouts: number; strangers: number;
 }
 interface Edge { to: State; label: string; inner: boolean; roll?: boolean; iroll?: boolean; bad?: string }
 
@@ -150,15 +190,15 @@ function begin(c: Case): State {
     eff: c.steps.filter((s) => s.by === "effect" && (s.k ?? 0) === k).map((s) => s.id), hs: [], inputs: [], owed: [], here: [], told: [], settled: [],
     dl: [], hereD: [], sure: false, start: null, startStale: false,
     base: { r: 0, emits: [], inputs: [], owed: [], dl: [] },
-    shard: null, seen: [], last: null, unheard: 0, ask: null, knows: 0,
+    shard: null, seen: [], last: null, unheard: 0, ask: null, knows: 0, g: 0, out: null,
   });
   return {
     ws: Array.from({ length: c.chains }, (_, k) => chain(k)),
-    i: { n: 0, q: [], cur: null, wait: [], led: [], ids: [], rolling: false, due: false, doing: false, fresh: false, noted: 0 },
+    i: { n: 0, q: [], cur: null, wait: [], led: [], ids: [], rolling: false, due: false, doing: false, fresh: false, noted: 0, gave: [] },
     keys: !c.noKeys,
     callers: c.steps.filter((s) => s.by === "caller" || s.by === "start").map((s) => ({ x: s.id, s: "idle", v: null, r: 0, cmd: 0 })),
     left: c.steps.filter((s) => s.by === "timer").map((s) => s.id), perf: [], rec: [], applied: [], late: [],
-    plain: c.plain, deliveries: c.deliveries, terms: c.terms, lates: c.late, losses: c.losses, evicts: c.evicts, drops: c.drops, iRolls: c.iRolls, sRolls: c.sRolls,
+    plain: c.plain, deliveries: c.deliveries, terms: c.terms, lates: c.late, losses: c.losses, evicts: c.evicts, drops: c.drops, iRolls: c.iRolls, sRolls: c.sRolls, timeouts: c.timeouts, strangers: c.strangers,
   };
 }
 
@@ -178,7 +218,18 @@ function edges(c: Case, from: State): Edge[] {
   // W's own Workflow Task.
   const offersDue = (w: W): Emit[] => rules.offer === "defer" ? w.emits.filter((e) => e.st === 0) : w.emits.filter((e) => e.st !== 1);
   /** What a caller waits for: nothing owed to the registry, and every offer answered. */
-  const clear = (w: W, r: number): boolean => !unsettled(w) && !w.emits.some((e) => e.st === 0 && (!rules.own || e.r <= r));
+  const clear = (w: W, r: number, asked: boolean): boolean => (!unsettled(w) || asked && rules.settlesEarly) && !w.emits.some((e) => e.st === 0 && (!rules.own && !asked || e.r <= r));
+  const isKnown = (s: State, x: string): boolean => s.callers.find((k) => k.x === x)!.known === true;
+  /** The name of what W hands out now: its revision, or its latest number while what that hands out is still due. */
+  const handOut = (w: W): number => {
+    if (!rules.numbers) return w.r;
+    if (w.out === null || w.out.a !== due(w)) {
+      if (rules.numbers === "counter") w.g += 1;
+      w.out = { g: rules.numbers === "counter" ? w.g : w.r, a: due(w) };
+    }
+    return w.out.g;
+  };
+  const noPlace = (w: W, step: { throws?: boolean }): boolean => step.throws === true && w.emits.length >= c.wRoom;
   const commit = (w: W, step: { a?: number | null; throws?: boolean; ends?: boolean }): number => {
     w.r += 1;
     if (step.a !== undefined && step.a !== null && step.a !== w.a) { w.a = step.a; w.since = w.r; }
@@ -189,7 +240,11 @@ function edges(c: Case, from: State): Edge[] {
   const tell = (s: State, x: string, v: Verdict): string | undefined => {
     const caller = s.callers.find((k) => k.x === x)!;
     const step = stepOf(x);
-    Object.assign(caller, v === "owed" && step.insists && s.ws[chainOf(x)]!.open ? { s: "again", v: null } : { s: "end", v });
+    const k = chainOf(x), its = s.ws[k]!;
+    if (v === "owed" && rules.settles) caller.known = true;
+    Object.assign(caller, v === "owed" && step.insists && its.open ? { s: "again", v: null } : { s: "end", v });
+    const late = v !== "committed" || rules.offer !== "refuse" ? undefined : its.emits.find((e) => e.r <= caller.r && !known(s, k * 100 + e.r) && !s.perf.includes(k * 100 + e.r));
+    if (late !== undefined) return `4: ${x} is told "committed" and the Signals of ${late.r} were not accepted`;
     if (v === "rejected" && caller.r > 0) return `4: ${x} is told "rejected" and committed at ${caller.r}`;
     if ((v === "committed" || v === "owed") && step.fails) return `4: ${x} is told "${v}" and committed nothing`;
     return undefined;
@@ -202,7 +257,7 @@ function edges(c: Case, from: State): Edge[] {
         if (round > 20) throw new Error("W's Workflow Task does not end");
         if (w.act?.t === "off" && !w.emits.some((e) => e.r === w.act!.r)) { w.act = null; continue; }
         if (!w.sure && !unsettled(w) && !w.emits.some((e) => e.st === 0)) w.sure = true;
-        const answered = w.hs.filter((h) => clear(w, h.r));
+        const answered = w.hs.filter((h) => clear(w, h.r, isKnown(s, h.x)));
         if (answered.length > 0) {
           for (const h of answered) {
             w.here.find(([x]) => x === h.x)![1] = h.v;
@@ -213,7 +268,7 @@ function edges(c: Case, from: State): Edge[] {
           continue;
         }
         const isDue = (rules.progress === "any" ? w.took : w.took || (w.hs.length === 0 && !regOwed(w) && w.act === null)) && (c.always ? w.n > 0 || w.took : w.n >= c.wCallers);
-        const busy = w.eff.length > 0;
+        const busy = w.eff.some((id) => rules.arrival !== "carried" || !noPlace(w, stepOf(id)));
         const offers = offersDue(w);
         if (over(w) && !regOwed(w) && w.act === null && w.emits.length === 0 && w.hs.length === 0) {
           w.open = false;
@@ -235,6 +290,7 @@ function edges(c: Case, from: State): Edge[] {
           }
           w.hs = []; w.here = []; w.told = []; w.settled = []; w.hereD = []; w.n = 0; w.took = false;
           if (rules.forgetsDeliveries) w.dl = [];
+          if (rules.numbers === "revision") w.out = null;
           for (const e of w.emits) if (e.st === 2) e.st = 0;
           // Whether the start is confirmed: as today, any later Run says so; or by what is still owed.
           w.sure ||= rules.startByKind || !w.emits.some((e) => e.r <= 1 && e.st !== 1);
@@ -243,7 +299,7 @@ function edges(c: Case, from: State): Edge[] {
           continue;
         }
         if (rules.regFirst && w.act?.t === "off" && regOwed(w)) w.act = null;
-        if (w.act === null && regOwed(w)) { w.act = { t: "reg", r: w.r, a: due(w), ans: null, dirty: false }; continue; }
+        if (w.act === null && regOwed(w)) { w.act = { t: "reg", r: handOut(w), a: due(w), ans: null, dirty: false }; continue; }
         if (w.act === null && offers.length > 0) {
           const { r } = offers[0]!;
           w.act = { t: "off", r, a: 0, ans: null, dirty: false };
@@ -284,9 +340,9 @@ function edges(c: Case, from: State): Edge[] {
   };
 
   // The registry.
-  const atShard = (s: State, k: number, r: number, a: number): "current" | "refused" => {
+  const atShard = (s: State, k: number, r: number, a: number): Said => {
     const w = s.ws[k]!;
-    if (w.shard !== null && w.shard.r > r) return "current";
+    if (w.shard !== null && w.shard.r > r) return rules.numbers ? "unheld" : "current";
     if (a === 0) { w.shard = null; return "current"; }
     if (w.shard === null && !s.keys) return "refused";
     w.shard = { r, a };
@@ -297,17 +353,22 @@ function edges(c: Case, from: State): Edge[] {
     const { last, shard } = s.ws[k]!;
     return rules.verify && a !== 0 && shard === null && !(last !== null && (last.r > r || last.r === r && (last.a === 0 || last.a === a)));
   };
-  const register = (s: State, k: number, r: number, a: number): "current" | "refused" => {
+  const register = (s: State, k: number, r: number, a: number): Said => {
     const w = s.ws[k]!;
     if (w.last !== null && w.last.r === r && w.last.a === a) return w.last.v;
-    if (w.last !== null && (w.last.r > r || w.last.r === r && w.last.a === 0)) return "current";
+    if (w.last !== null && (w.last.r > r || w.last.r === r && w.last.a === 0)) return rules.numbers ? "unheld" : "current";
     const v = atShard(s, k, r, a);
     w.last = { r, a, v };
     w.seen.push(`${r}/${a}`);
     return v;
   };
   // The ingress.
-  const takes = (s: State): boolean => !s.i.rolling && s.i.n < (s.i.fresh ? 1 : c.iOthers);
+  /** Whether the next Run could carry the action under way, and the Updates its receivers need until it can. */
+  const fits = (s: State): boolean => (s.i.cur?.todo?.length ?? 0) <= c.carries;
+  const spare = (s: State): number => rules.shares && !fits(s) ? 2 * s.i.cur!.todo!.length : 0;
+  const takes = (s: State): boolean => !s.i.rolling && s.i.n + spare(s) < (s.i.fresh ? 1 : c.iOthers);
+  /** Whether the action under way waits for instance `k`, a settlement included. */
+  const acting = (s: State, k: number): boolean => s.i.cur !== null && (s.i.cur.ph === "do" && c.exact ? s.i.cur.todo![0]!.to === k : s.i.cur.it.t === "e" ? s.i.cur.ph === "settle" && Math.floor(s.i.cur.it.r / 100) === k : s.i.cur.it.t === "d" && k === 0);
   const reached = (s: State, k: number): boolean => c.exact ? s.i.cur?.ph === "do" && s.i.cur.todo![0]!.to === k : k === 0 && s.i.cur?.it.t === "d";
   const known = (s: State, h: number): boolean => s.i.q.some((q) => q.t === "e" && q.r === h) || (s.i.cur?.it.t === "e" && s.i.cur.it.r === h) || s.i.led.includes(h);
   /** The offer of `h` arrives: its answer, `null` when it is refused, which writes nothing. */
@@ -346,10 +407,10 @@ function edges(c: Case, from: State): Edge[] {
   /** An answer of W to the ingress: with it goes the registration the registry has yet to acknowledge. */
   const handOver = (w: W): [number, number] | null => {
     if (!unsettled(w)) return null;
-    const a = due(w);
-    if (w.act?.t === "reg" && w.act.r === w.r && w.act.a === a) return [w.r, a];
+    const a = due(w), r = handOut(w);
+    if (w.act?.t === "reg" && w.act.r === r && w.act.a === a) return [r, a];
     if (!rules.keepsAck) { w.reg = -1; if (w.act?.t === "reg") w.act.dirty = true; }
-    return [w.r, a];
+    return [r, a];
   };
   /** The delivery `d` arrives at its instance: the answer, `null` where the server refuses it or nothing can be told yet. */
   const arrives = (s: State, d: Delivery, stale: boolean): { ans: Answer | null; bad?: string } | null => {
@@ -372,7 +433,8 @@ function edges(c: Case, from: State): Edge[] {
     if (before === undefined && over(w)) return { ans: { did: null, reg: null } };
     let entry = before, bad: string | undefined;
     if (entry === undefined) {
-      entry = [d.id, commit(w, { a: d.a }), d.throws];
+      const behind = d.throws && rules.nested === "behind" && w.emits.length > 0;
+      entry = [d.id, commit(w, { a: d.a, throws: behind }), d.throws && !behind];
       w.took = true;
       w.dl = [...w.dl, entry].slice(-c.dLedger);
       if (s.applied.includes(d.id)) bad = `2: ${nameOf(d.to)} takes the delivery ${d.id} twice`;
@@ -391,15 +453,28 @@ function edges(c: Case, from: State): Edge[] {
     if (did === null && s.applied.includes(d.id)) bad = `2: the ingress is told that nobody took ${d.id}, which ${nameOf(d.to)} did`;
     if (did !== null) {
       w.knows = Math.max(w.knows, did.r);
+      const older = did.thr ? w.emits.find((e) => e.r < did.r && !s.perf.includes(d.to * 100 + e.r)) : undefined;
+      if (older !== undefined) bad ??= `1: the Signals of ${named(d.to * 100 + did.r)}, thrown by a delivery, are performed before those of ${older.r}`;
       if (did.thr) { const more = deliveriesOf(d.to, d.id).map((m) => ({ ...m, throws: false })); cur.todo!.push(...more); cur.all!.push(...more.map(({ id }) => id)); }
     }
     if (cur.todo!.length === 0) { if (cur.it.t === "e") { cur.ph = "settle"; acted(s); } else done(s); } else acted(s);
     return bad;
   };
   /** A verdict on a registration that an answer handed over. */
-  const heardOver = (s: State, k: number, v: "current" | "refused"): void => {
+  const heardOver = (s: State, k: number, v: Said, r: number): string | undefined => {
     const w = s.ws[k]!;
-    if (v === "refused" && w.open && !over(w)) { w.halt = true; w.eff = []; }
+    if (v !== "refused" || !w.open || over(w)) return undefined;
+    // One that the latest hand-out has replaced, or that was decided meanwhile, says nothing.
+    if (rules.numbers && !rules.anyRefusal && (w.out?.g !== r || w.reg === w.out.a)) return undefined;
+    const held = w.a !== 0 && w.reg === w.a && w.shard?.a === w.a;
+    w.halt = true; w.eff = [];
+    if (rules.numbers) { w.reg = -1; w.out = null; }
+    return held ? `5: ${nameOf(k)} halts for a refusal of ${r}, though the registry holds what it waits for and said so` : undefined;
+  };
+  /** The verdict on the registration that the answer under way handed over: W hears a refusal, and the ingress goes on. */
+  const collected = (s: State, k: number, v: Said, r: number): string | undefined => {
+    if (c.notices && c.exact && v === "refused" && s.ws[k]!.open) { s.i.cur!.tell = r; return undefined; }
+    return heardOver(s, k, v, r);
   };
 
   const { i } = from;
@@ -418,7 +493,19 @@ function edges(c: Case, from: State): Edge[] {
       const here = w.here.find(([q]) => q === x), owed = w.owed.find((q) => q.x === x);
       const say = (v: Verdict): void => go(`${x} hears "${v}"`, inner, (s) => tell(s, x, v));
       const unsure = (): void => go(`${x} ends uncertain`, inner, (s) => { Object.assign(s.callers.find((q) => q.x === x)!, { s: "end", v: "uncertain" }); });
-      if (!w.open) {
+      if (caller.known) {
+        const pending = w.base.emits.some((e) => e.r <= caller.r && e.st !== 1);
+        if (!w.open) say(caller.r <= w.base.r && !pending ? "committed" : "owed");
+        else if (here !== undefined && here[1] !== null) say(here[1]);
+        else if (here === undefined && w.n < c.wCallers) go(`${x} asks for its revision ${caller.r}`, inner, (s) => {
+          const w2 = s.ws[k]!;
+          w2.n += 1;
+          if (rules.progress === "any") w2.took = true;
+          s.callers.find((q) => q.x === x)!.s = "open";
+          w2.hs.push({ x, v: "committed", r: caller.r });
+          w2.here.push([x, null, caller.r]);
+        });
+      } else if (!w.open) {
         const kept = w.base.owed.find((q) => q.x === x), before = w.base.inputs.find(([q]) => q === x);
         const pending = (r: number): boolean => w.base.emits.some((e) => e.r <= r && e.st !== 1);
         if (step.by === "start") { if (w.sure) say("committed"); else if (rules.honest) say("owed"); else unsure(); }
@@ -434,6 +521,7 @@ function edges(c: Case, from: State): Edge[] {
         if (caller.s === "confirm") unsure(); else say("rejected");
       } else if (w.n < c.wCallers) {
         if (input === undefined && owed === undefined && caller.s === "confirm") unsure();
+        else if (input === undefined && owed === undefined && caller.r === 0 && noPlace(w, step)) say("rejected");
         // Judged against the state it left itself, which it no longer fits.
         else if (input === undefined && owed === undefined && caller.r > 0) say("rejected");
         else go(`${x} ${caller.s === "idle" ? "arrives" : "is sent again"}`, inner, (s) => {
@@ -447,7 +535,7 @@ function edges(c: Case, from: State): Edge[] {
             else {
               h = { x, v: "committed", r: commit(w2, step) };
               c2.r = h.r;
-              w2.inputs = [...w2.inputs, [x, h.r] as [string, number]].slice(-c.wLedger);
+              w2.inputs = c.wLedger === 0 ? [] : [...w2.inputs, [x, h.r] as [string, number]].slice(-c.wLedger);
             }
           }
           c2.s = "open";
@@ -494,8 +582,15 @@ function edges(c: Case, from: State): Edge[] {
     // Its effects and Timers.
     const held = rules.awaits === "all" ? w.act !== null : rules.awaits === "registration" && w.act?.t === "reg";
     if (w.open && w.born === 2 && !over(w) && !held) {
-      for (const id of w.eff) go(`effect ${id} ends`, true, (s) => { const w2 = s.ws[k]!; w2.eff = w2.eff.filter((q) => q !== id); w2.took = true; commit(w2, stepOf(id)); });
-      for (const id of from.left) if (chainOf(id) === k) go(`Timer ${id} fires`, true, (s) => { s.left = s.left.filter((q) => q !== id); s.ws[k]!.took = true; commit(s.ws[k]!, stepOf(id)); });
+      const stands = (id: string): boolean => rules.arrival !== "halts" && noPlace(w, stepOf(id));
+      const applied = (s: State, id: string): string | undefined => {
+        const w2 = s.ws[k]!;
+        if (noPlace(w2, stepOf(id))) { w2.halt = true; w2.eff = []; return `8: ${nameOf(k)} halts at ${id}, whose Signals have no room beside those it still owes`; }
+        commit(w2, stepOf(id));
+        return undefined;
+      };
+      for (const id of w.eff) if (!stands(id)) go(`effect ${id} ends`, true, (s) => { const w2 = s.ws[k]!; w2.eff = w2.eff.filter((q) => q !== id); w2.took = true; return applied(s, id); });
+      for (const id of from.left) if (chainOf(id) === k && !stands(id)) go(`Timer ${id} fires`, true, (s) => { s.left = s.left.filter((q) => q !== id); s.ws[k]!.took = true; return applied(s, id); });
     }
     // Its Activity.
     const act = w.act;
@@ -503,7 +598,8 @@ function edges(c: Case, from: State): Edge[] {
       const h = k * 100 + act.r;
       if (act.ans === null) {
         if (act.t === "reg") {
-          if (w.ask === null && i.n < c.iServer && (rules.regPasses || takes(from) || reached(from, k) && !rules.answerWaits)) go(`${its}registration ${act.a} of ${act.r} arrives`.replace(/^r/, "the r"), true, (s) => {
+          if (w.ask === null && i.n < c.iServer && (rules.regPasses || takes(from) || reached(from, k) && !rules.answerWaits || rules.target && acting(from, k))) go(`${its}registration ${act.a} of ${act.r} arrives`.replace(/^r/, "the r"), true, (s) => {
+            if (!rules.renews && s.i.gave.includes(`${k}/${act.r}/${act.a}`)) { s.ws[k]!.act!.ans = "undecided"; return; }
             s.i.n += 1;
             if (asksFirst(s, k, act.r, act.a)) { s.ws[k]!.ask = { r: act.r, a: act.a, by: "W", yes: null }; return; }
             const v = register(s, k, act.r, act.a);
@@ -518,7 +614,16 @@ function edges(c: Case, from: State): Edge[] {
         go(`${nameOf(k)} hears "${act.ans}" of ${act.r}`, true, (s) => {
           const v = s.ws[k]!, heard = v.act!;
           v.act = null;
-          if (heard.t === "reg") {
+          if (heard.ans === "undecided") return undefined;
+          if (heard.t === "reg" && rules.firstVerdict && v.unheard === heard.r && heard.ans === "current") return `5: the registration of ${heard.r} was refused, that answer was lost, and ${nameOf(k)} hears "current"`;
+          if (heard.t === "reg" && rules.numbers) {
+            // Only the latest hand-out counts.
+            if (heard.r === v.out?.g) {
+              if (heard.ans === "refused") { if (!over(v)) { v.halt = true; v.eff = []; } v.reg = -1; v.out = null; }
+              else if (heard.ans === "unheld") { v.reg = 0; v.out = null; } else v.reg = heard.a;
+            }
+            if (v.unheard === heard.r) v.unheard = 0;
+          } else if (heard.t === "reg") {
             if (heard.ans === "refused") { if (!over(v)) { v.halt = true; v.eff = []; if (rules.withdraws) v.reg = -1; } }
             else if (!heard.dirty) v.reg = heard.a;
             if (v.unheard === heard.r) v.unheard = 0;
@@ -526,6 +631,7 @@ function edges(c: Case, from: State): Edge[] {
             const e = v.emits.find((q) => q.r === heard.r);
             if (e !== undefined) e.st = heard.ans === "accepted" ? 1 : 2;
           }
+          return undefined;
         });
       }
       if (from.drops > 0 && act.ans !== null) go(`the answer "${act.ans}" of ${named(h)} is lost and the attempt repeated`, false, (s) => { s.drops -= 1; s.ws[k]!.act!.ans = null; });
@@ -536,11 +642,20 @@ function edges(c: Case, from: State): Edge[] {
     }
     if (w.ask !== null) {
       const { r, a, by, yes } = w.ask;
-      if (yes === null) go(`the shard asks ${nameOf(k)} whether it still waits as of ${r}`, true, (s) => { const w2 = s.ws[k]!; w2.ask!.yes = w2.open && due(w2) === a; });
+      if (from.timeouts > 0) go(`the shard's question about ${named(k * 100 + r)} runs out`, false, (s) => {
+        const w2 = s.ws[k]!;
+        s.timeouts -= 1;
+        w2.ask = null;
+        if (rules.lateWrites) s.late.push({ at: "shard", t: "reg", k, r, a, blind: true });
+        if (by !== "late" && !rules.renews) s.i.gave.push(`${k}/${r}/${a}`);
+        if (by === "W" && !rules.renews && w2.act?.t === "reg" && w2.act.r === r) w2.act.ans = "undecided";
+        if (by === "delivery" && !c.exact) throw new Error("a question that runs out needs exact deliveries");
+      });
+      if (yes === null) go(`the shard asks ${nameOf(k)} whether it still waits as of ${r}`, true, (s) => { const w2 = s.ws[k]!; w2.ask!.yes = w2.open && due(w2) === a && (!rules.numbers || rules.asksContent || w2.out?.g === r); });
       else go(`the shard decides ${named(k * 100 + r)}: ${yes ? "written if there is room" : "passed over"}`, true, (s) => {
         const w2 = s.ws[k]!;
         w2.ask = null;
-        let v: "current" | "refused" = "current";
+        let v: Said = rules.numbers ? "unheld" : "current";
         if (by === "late") { if (yes) atShard(s, k, r, a); return undefined; }
         if (yes) v = register(s, k, r, a); else w2.last = { r, a, v };
         if (by === "W") {
@@ -548,15 +663,19 @@ function edges(c: Case, from: State): Edge[] {
           if (v === "refused") w2.unheard = r;
           return undefined;
         }
-        heardOver(s, k, v);
-        if (c.exact) return delivered(s);
+        const bad = collected(s, k, v, r);
+        if (c.exact) return s.i.cur!.tell !== undefined ? bad : bad ?? delivered(s);
         done(s);
-        return undefined;
+        return bad;
       });
     }
   });
   // Late copies: nobody hears their answer.
-  from.late.forEach((l, at) => from.ws[l.k]!.ask !== null && l.t === "reg" ? undefined
+  from.late.forEach((l, at) => l.t === "ref" ? (from.ws[l.k]!.open && from.ws[l.k]!.n >= c.wServer ? undefined : go(`the late refusal of ${named(l.k * 100 + l.r)} reaches ${nameOf(l.k)}`, true, (s) => {
+      s.late.splice(at, 1);
+      if (s.ws[l.k]!.open) s.ws[l.k]!.n += 1;
+      return heardOver(s, l.k, "refused", l.r);
+    })) : from.ws[l.k]!.ask !== null && l.t === "reg" ? undefined
     : l.t === "del" ? go(`the late delivery ${l.d.id} reaches ${nameOf(l.k)}`, true, (s) => { s.late.splice(at, 1); return arrives(s, l.d, l.stale)?.bad; })
     : go(`the late ${l.t === "reg" ? "registration" : "offer"} of ${named(l.k * 100 + l.r)} reaches the ${l.at}`, true, (s) => {
       s.late.splice(at, 1);
@@ -564,6 +683,7 @@ function edges(c: Case, from: State): Edge[] {
       // The shard knows nothing of what the ingress remembers.
       const asks = l.t === "reg" && (l.at === "shard" ? rules.verify && w.shard === null : asksFirst(s, l.k, l.r, l.a));
       if (l.at === "shard") {
+        if (l.blind) { atShard(s, l.k, l.r, l.a); return; }
         if (w.seen.includes(`${l.r}/${l.a}`)) return;
         if (asks) w.ask = { r: l.r, a: l.a, by: "late", yes: null }; else atShard(s, l.k, l.r, l.a);
         return;
@@ -575,7 +695,7 @@ function edges(c: Case, from: State): Edge[] {
     }));
   // The ingress.
   const ends = (s: State): void => {
-    Object.assign(s.i, { n: 0, ids: [], rolling: false, due: false, wait: [], fresh: s.i.cur !== null });
+    Object.assign(s.i, { n: 0, ids: [], rolling: false, due: false, wait: [], fresh: s.i.cur !== null, gave: [] });
     for (const w of s.ws) w.last = null;
     if (rules.losesPlace && s.i.cur?.ph === "do" && s.i.cur.went!.length > 0) { s.i.cur.ph = "settle"; s.i.cur.todo = []; }
   };
@@ -593,7 +713,7 @@ function edges(c: Case, from: State): Edge[] {
       s.i.wait = s.i.wait.filter((h) => !his.includes(h));
       if (s.i.wait.length === 0) ends(s);
     }, true);
-  } else if (!waits && !i.doing && (i.due || i.n >= c.iOthers) && !i.fresh) {
+  } else if (!waits && !i.doing && fits(from) && (i.due || i.n >= c.iOthers) && !i.fresh) {
     go(i.wait.length > 0 ? "the ingress begins to end its Run" : "the ingress continues as new", true, (s) => {
       if (s.i.wait.length > 0) s.i.rolling = true; else ends(s);
     }, i.wait.length === 0);
@@ -603,9 +723,15 @@ function edges(c: Case, from: State): Edge[] {
   const blocked = i.doing && noRoom && (i.cur!.it.t === "d" && !over(from.ws[0]!) || i.cur!.it.t === "e" && rules.settle === "update");
   // It sees only that no answer came, not why, so it leaves an attempt that is taken meanwhile as well.
   const unanswered = c.exact && i.doing && i.cur?.ph === "do";
-  if (rules.leaves && (unanswered || blocked) && !waits && i.n >= c.iOthers) go("the ingress continues as new, its action still to be done", true, (s) => {
+  /** The fan-out it is about to begin needs more than this Run has left: the next one begins it. */
+  const wide = rules.shares && i.doing && !i.fresh && i.cur?.it.t === "e" && i.cur.ph === "read" && c.exact ? (c.receivers[Math.floor(i.cur.it.r / 100)] ?? []).length : 0;
+  const tooWide = wide > c.carries && i.n + 2 * wide > c.iOthers;
+  if (tooWide && !waits) go("the ingress continues as new before its fan-out", true, (s) => { s.i.doing = false; ends(s); }, true);
+  if (rules.leaves && (unanswered || blocked) && !waits && fits(from) && i.n >= c.iOthers) go("the ingress continues as new, its action still to be done", true, (s) => {
     s.i.doing = false;
     if (s.i.cur!.ph === "do") {
+      if (s.i.cur!.tell !== undefined) s.late.push({ at: "W", t: "ref", k: s.i.cur!.todo![0]!.to, r: s.i.cur!.tell, a: 0 });
+      delete s.i.cur!.tell;
       s.i.cur!.ans = null;
       if (!rules.keepsReach) {
         for (const w of s.ws) if (w.born === 1) w.startStale = true;
@@ -619,7 +745,16 @@ function edges(c: Case, from: State): Edge[] {
   if (i.noted !== 0 && !from.ws[Math.floor(i.noted / 100)]!.open && !full(c, from)) go(`the ingress takes up ${named(i.noted)} of the closed W`, true, (s) => { s.i.q.push({ t: "e", r: s.i.noted }); s.i.noted = 0; });
   if (i.doing && i.cur !== null) {
     const { it, ph } = i.cur;
-    if (it.t === "e" && ph === "read") {
+    if (it.t === "e" && ph === "read" && tooWide) {
+      // It ends its Run first.
+    } else if (i.cur.tell !== undefined) {
+      const g = i.cur.tell, { to } = i.cur.todo![0]!, w = from.ws[to]!;
+      if (!w.open || w.n < c.wServer) go(`the ingress tells ${nameOf(to)} that ${g} was refused`, true, (s) => {
+        delete s.i.cur!.tell;
+        if (s.ws[to]!.open) s.ws[to]!.n += 1;
+        return heardOver(s, to, "refused", g) ?? delivered(s);
+      });
+    } else if (it.t === "e" && ph === "read") {
       const h = it.r, k = Math.floor(h / 100);
       go(`the ingress performs ${named(h)}`, true, (s) => {
         const found = signals(s, h);
@@ -647,11 +782,15 @@ function edges(c: Case, from: State): Edge[] {
         }
         if (from.lates > 0 && w.born === 2) go(`a copy of the delivery ${d.id} is delayed`, false, (s) => { s.lates -= 1; s.late.push({ at: "W", t: "del", k: d.to, r: 0, a: 0, d, stale: false }); });
       } else {
-        if (w.ask === null) go(`the ingress hears of ${d.id}`, true, (s) => {
+        const handed = i.cur.ans?.reg ?? null;
+        // The question about it ran out in this Run, and asked again under its first name it is told so again.
+        const mute = handed !== null && !rules.renews && i.gave.includes(`${d.to}/${handed.join("/")}`);
+        if (w.ask === null && !mute) go(`the ingress hears of ${d.id}`, true, (s) => {
           const reg = s.i.cur!.ans!.reg, w2 = s.ws[d.to]!;
           if (reg !== null) {
             if (asksFirst(s, d.to, ...reg)) { w2.ask = { r: reg[0], a: reg[1], by: "delivery", yes: null }; return undefined; }
-            heardOver(s, d.to, register(s, d.to, ...reg));
+            const v = register(s, d.to, ...reg), bad = collected(s, d.to, v, reg[0]);
+            if (bad !== undefined || s.i.cur!.tell !== undefined) return bad;
           }
           return delivered(s);
         });
@@ -689,18 +828,23 @@ function edges(c: Case, from: State): Edge[] {
         const w2 = s.ws[0]!;
         if (w2.open && !over(w2)) {
           w2.n += 1; w2.took = true;
-          const r = commit(w2, { a: c.dA });
+          commit(w2, { a: c.dA });
           if (unsettled(w2)) {
+            const r = handOut(w2);
             w2.reg = -1;
             if (w2.act?.t === "reg") w2.act.dirty = true;
-            if (asksFirst(s, 0, r, due(w2))) { w2.ask = { r, a: due(w2), by: "delivery", yes: null }; s.i.cur!.ph = "settle"; return; }
-            heardOver(s, 0, register(s, 0, r, due(w2)));
+            if (asksFirst(s, 0, r, due(w2))) { w2.ask = { r, a: due(w2), by: "delivery", yes: null }; s.i.cur!.ph = "settle"; return undefined; }
+            const bad = heardOver(s, 0, register(s, 0, r, due(w2)), r);
+            if (bad !== undefined) return bad;
           }
         }
         done(s);
+        return undefined;
       });
     }
   }
+  // A stranger's registration, which leaves the receivers ahead what they need.
+  if (from.strangers > 0 && !i.rolling && i.n < c.iServer && (rules.regPasses || takes(from))) go("the registration of a stranger arrives", true, (s) => { s.strangers -= 1; s.i.n += 1; });
   if (takes(from) && i.wait.length === 0 && i.noted === 0 && !full(c, from)) {
     if (from.plain > 0) go("another command is accepted", false, (s) => { s.plain -= 1; s.i.n += 1; s.i.q.push({ t: "p" }); });
     if (from.deliveries > 0) go("a command for W is accepted", false, (s) => { s.i.n += 1; s.i.q.push(c.exact ? { t: "d", id: `d${s.deliveries}` } : { t: "d" }); s.deliveries -= 1; });
@@ -721,7 +865,7 @@ function edges(c: Case, from: State): Edge[] {
 }
 
 /** Whether nothing is left to do, and what is wrong with such a state. */
-const finished = (s: State): boolean => s.i.cur === null && s.i.q.length === 0 && s.i.wait.length === 0 && s.i.noted === 0 && s.late.length === 0 &&
+const finished = (s: State): boolean => s.i.cur === null && s.i.q.length === 0 && s.i.wait.length === 0 && s.i.noted === 0 && s.late.length === 0 && s.strangers === 0 &&
   s.callers.every((k) => k.s === "end" && (k.v !== "committed" || k.cmd !== 1)) &&
   s.ws.every((w) => w.ask === null && !(w.open && w.born === 1) && (!w.open || w.emits.length === 0 && w.act === null && !regOwed(w)));
 function wrongAtRest(s: State): string | undefined {
@@ -734,9 +878,37 @@ function wrongAtRest(s: State): string | undefined {
   return undefined;
 }
 
+/** The numbers of each instance made small again, in their order, since nothing but their order is read: what goes round then shows as a cycle. */
+function squeeze(s: State): void {
+  s.ws.forEach((w, k) => {
+    if (w.g === 0) return;
+    const reg = <T extends { reg: [number, number] | null }>(of: T): number[] => of.reg === null ? [] : [of.reg[0]];
+    const cur = s.i.cur?.todo?.[0]?.to === k ? s.i.cur : null;
+    const late = s.late.filter((l) => l.k === k && (l.t === "reg" || l.t === "ref"));
+    const all = [...new Set([w.g, w.out?.g, w.shard?.r, w.last?.r, w.ask?.r, w.act?.t === "reg" ? w.act.r : undefined, w.unheard === 0 ? undefined : w.unheard, cur?.tell,
+      ...w.hereD.flatMap(reg), ...cur?.ans ? reg(cur.ans) : [], ...late.map((l) => l.r)].filter((g) => g !== undefined))].sort((p, q) => p - q);
+    const to = (g: number): number => all.indexOf(g) + 1;
+    w.seen = w.seen.map((n) => n.split("/")).filter(([g]) => all.includes(Number(g))).map(([g, a]) => `${to(Number(g))}/${a!}`);
+    s.i.gave = s.i.gave.filter((n) => !n.startsWith(`${k}/`));
+    w.g = to(w.g);
+    if (w.out !== null) w.out.g = to(w.out.g);
+    if (w.shard !== null) w.shard.r = to(w.shard.r);
+    if (w.last !== null) w.last.r = to(w.last.r);
+    if (w.ask !== null) w.ask.r = to(w.ask.r);
+    if (w.act?.t === "reg") w.act.r = to(w.act.r);
+    if (w.unheard !== 0) w.unheard = to(w.unheard);
+    // An answer and what W remembers of it share their registration, so each gets its own.
+    for (const h of w.hereD) if (h.reg !== null) h.reg = [to(h.reg[0]), h.reg[1]];
+    if (cur?.ans?.reg) cur.ans.reg = [to(cur.ans.reg[0]), cur.ans.reg[1]];
+    if (cur?.tell !== undefined) cur.tell = to(cur.tell);
+    for (const l of late) l.r = to(l.r);
+  });
+}
+
 /** `s` without what no later step reads: without late copies nobody asks for a settled hand-off or a decided registration again, and only a closed W is read from its records. */
 function slim(c: Case, s: State): State {
   const { ws, i } = s, copies = s.lates > 0 || s.late.length > 0;
+  if (c.rules.numbers === "counter") squeeze(s);
   if (!copies) {
     for (const w of ws) w.seen = [];
     i.led = i.led.filter((h) => ws[Math.floor(h / 100)]!.emits.some((e) => e.r === h % 100));
@@ -979,7 +1151,8 @@ function components(n: number, starts: Ints, next: Ints): Int32Array {
 
 // The rules compared.
 const today: Rules = { offer: "defer", end: "all", caller: "hold", own: false, regPasses: false, settle: "update", leaves: false, closedRecord: false, verify: false, withdraws: false, progress: "any", honest: false,
-  keepsReach: false, regFirst: false, awaits: "none", anyReach: false, keepsAck: false, forgetsDeliveries: false, answerWaits: false, losesPlace: false, startUnkept: false, startByKind: false };
+  keepsReach: false, regFirst: false, awaits: "none", anyReach: false, keepsAck: false, forgetsDeliveries: false, answerWaits: false, losesPlace: false, startUnkept: false, startByKind: false,
+  numbers: false, renews: false, settles: false, nested: "inside", arrival: "halts", target: false, shares: false, firstVerdict: false, lateWrites: false, settlesEarly: false, asksContent: false, anyRefusal: false };
 const v4: Rules = { ...today, offer: "refuse", end: "nothing", caller: "unconfirmed" };
 const v5: Rules = { ...today, offer: "refuse", end: "registration", regPasses: true, progress: "news", honest: true };
 const variants: Record<string, Rules> = {
@@ -1016,10 +1189,27 @@ const lacking: Record<string, Partial<Rules>> = {
 for (const [name, part] of Object.entries(lacking)) variants[`less-${name}`] = { ...variants["v7+reach+first"]!, ...part };
 for (const [name, part] of Object.entries(parts)) variants[`v7-${name}`] = { ...variants.v7!, ...part };
 
+// Version 8: version 7 with its proposals, the revision as the number of each hand-out to the registry, and the shares of the ingress's Run.
+const v8: Rules = { ...variants["v7+reach+first+loop"]!, numbers: "revision", renews: true, settles: true, nested: "behind", regPasses: false, target: true, shares: true };
+variants.v8 = v8;
+variants["v8+counter"] = { ...v8, numbers: "counter" };
+variants["v8+waits"] = { ...v8, arrival: "waits" };
+variants["v8+carried"] = { ...v8, arrival: "carried" };
+// Without the name kept over the ingress's Runs: an answer hands its registration over whoever asked first.
+variants["v8+anyReach"] = { ...v8, keepsReach: false, anyReach: true };
+const lacking8: Record<string, Partial<Rules>> = {
+  numbers: { numbers: false }, renews: { renews: false }, settles: { settles: false }, behind: { nested: "inside" }, target: { target: false }, shares: { shares: false }, reg: { regPasses: true, shares: false },
+  verify: { verify: false }, withdraws: { withdraws: false }, leaves: { leaves: false }, record: { closedRecord: false }, honest: { honest: false },
+};
+for (const [name, part] of Object.entries(lacking8)) variants[`v8-${name}`] = { ...v8, ...part };
+const plants8: Record<string, Partial<Rules>> = { lateWrites: { lateWrites: true, verify: true }, settlesEarly: { settlesEarly: true }, firstVerdict: { firstVerdict: true }, asksContent: { asksContent: true }, anyRefusal: { anyRefusal: true } };
+for (const [name, part] of Object.entries(plants8)) variants[`plant8-${name}`] = { ...v8, ...part };
+
 // The situations, each small enough to be searched whole.
 const small: Omit<Case, "name" | "rules" | "steps"> = {
   wCallers: 2, wServer: 3, iOthers: 3, iServer: 4, room: 2, wLedger: 9, plain: 0, deliveries: 0, dA: 2,
   terms: 0, late: 0, losses: 0, evicts: 0, iRolls: 0, sRolls: 0, drops: 0, noKeys: false, always: false, commands: true,
+  timeouts: 0, carries: 9, strangers: 0, wRoom: 9, notices: false,
   exact: false, dLedger: 9, chains: 1, unborn: [], mortal: [0], receivers: [],
 };
 const x = (id: string, more: Partial<Step> = {}): Step => ({ id, by: "caller", ...more });
@@ -1085,9 +1275,41 @@ const situations: Record<string, Partial<Case> & { steps: Step[] }> = {
   startKilled: { steps: [start("s", { throws: true })], unborn: [0], terms: 1, losses: 1, always: true, room: 1, plain: 1 },
   startPopulation: { steps: [x("x", { throws: true })], exact: true, chains: 2, unborn: [1], receivers: [[{ to: 1, a: 1, throws: true, start: true }], [{ to: 0, a: 1 }]], iRolls: 1, drops: 1, commands: false },
   startPopulationKilled: { steps: [x("x", { throws: true })], exact: true, chains: 2, unborn: [1], mortal: [1], terms: 1, receivers: [[{ to: 1, a: 1, throws: true, start: true }], [{ to: 0, a: 1 }]], drops: 1, commands: false },
+  // The findings of the review of the fifth design. A wait withdrawn and opened again at the same address, and what is asked meanwhile.
+  reopen: { steps: [timer("t", { a: 1 }), x("y", { a: 0 }), x("z", { a: 1 })] },
+  reopenLate: { steps: [x("x", { a: 1 }), x("y", { a: 0 }), x("z", { a: 1 })], late: 1, sRolls: 1, iRolls: 1, commands: false },
+  reopenDelivery: { steps: [timer("t", { a: 0 }), timer("u", { a: 2 })], exact: true, deliveries: 1, drops: 1, iRolls: 1, commands: false },
+  withdraw: { steps: [timer("t", { a: 1 }), x("y", { a: 0 })], late: 1, iRolls: 1, sRolls: 1, drops: 1 },
+  // A refusal whose answer is lost before both Runs end; one of which the ingress tells W late.
+  refusedLost: { steps: [x("x", { a: 1 }), x("y")], drops: 1, iRolls: 1, sRolls: 1, noKeys: true },
+  refusedLate: { steps: [x("x"), timer("t", { a: 1 })], exact: true, deliveries: 1, iRolls: 1, noKeys: true, notices: true, plain: 2, commands: false },
+  // The shard's question runs out.
+  runsOut: { steps: [x("x", { a: 1 }), x("y", { a: 0 })], timeouts: 2, commands: false },
+  runsOutDelivery: { steps: [x("x")], exact: true, deliveries: 1, timeouts: 2, commands: false },
+  // A caller asks for its revision: no name in the ledger, the Run's end, a sender that closed.
+  asks: { steps: [x("x", { a: 1, throws: true, insists: true }), x("y", { throws: true, insists: true })], wLedger: 0, always: true, room: 1, plain: 1, commands: false },
+  asksClosed: { steps: [x("x", { throws: true, insists: true }), x("y", { a: 1, insists: true })], wLedger: 1, terms: 1, always: true, room: 1, plain: 1, commands: false },
+  asksWaits: { steps: [x("x", { a: 1, throws: true, insists: true }), timer("t", { a: 2 })], wLedger: 0, always: true, room: 1, plain: 1, commands: false },
+  // A Signal thrown by W's own step, and a later one thrown by a delivery that the ingress already performs.
+  nested: { steps: [x("v", { k: 1, throws: true }), x("x", { throws: true })], exact: true, chains: 2, receivers: [[{ to: 1, a: 1 }], [{ to: 0, a: 1, throws: true }]], commands: false },
+  nestedFull: { steps: [x("v", { k: 1, throws: true }), x("x", { throws: true }), effect("e", { a: 2 })], exact: true, chains: 2, wCallers: 1, wServer: 2, receivers: [[{ to: 1, a: 1 }], [{ to: 0, a: 1, throws: true }]], iRolls: 1, commands: false },
+  // The room that Signals still owed take from what arrives.
+  noRoom: { steps: [x("x", { throws: true }), timer("t", { throws: true }), x("y", { throws: true })], wRoom: 1, plain: 1, room: 1, commands: false },
+  noRoomFull: { steps: [x("x", { throws: true }), effect("e", { throws: true })], wRoom: 1, exact: true, deliveries: 1, wCallers: 1, wServer: 1, commands: false },
+  // An action the ingress cannot carry before its first receiver answered; that one is full and owes a registration, and strangers register.
+  wide: { steps: [x("x", { throws: true }), x("v", { k: 1 }), effect("e", { k: 1, a: 2 })], exact: true, chains: 3, wCallers: 1, wServer: 1, iOthers: 6, iServer: 8, carries: 1, strangers: 7,
+    receivers: [[{ to: 1, a: 1 }, { to: 2 }]], commands: false },
+  wideDrain: { steps: [x("x", { throws: true }), x("v", { k: 1 }), effect("e", { k: 1, a: 2 }), effect("f", { k: 1, a: 3 }), effect("g", { k: 1, a: 4 }), effect("h", { k: 1, a: 5 })], exact: true, chains: 3, wCallers: 1, wServer: 1, iOthers: 3, iServer: 6, carries: 1, strangers: 1,
+    receivers: [[{ to: 1, a: 1 }, { to: 2 }]], commands: false },
+  // The same with a margin smaller than the registrations of one draining Run.
+  wideMargin: { steps: [x("x", { throws: true }), x("v", { k: 1 }), effect("e", { k: 1, a: 2 }), effect("f", { k: 1, a: 3 }), effect("g", { k: 1, a: 4 }), effect("h", { k: 1, a: 5 })], exact: true, chains: 3, wCallers: 1, wServer: 1, iOthers: 3, iServer: 4, carries: 1, strangers: 1,
+    receivers: [[{ to: 1, a: 1 }, { to: 2 }]], commands: false },
   mixed: { steps: [x("x", { a: 1, throws: true }), x("y", { a: 0, throws: true })], terms: 1, late: 1, losses: 1, iRolls: 1, sRolls: 1, evicts: 1, room: 1, plain: 1 },
   mixedKeys: { steps: [x("x", { a: 1, throws: true }), x("y", { a: 0 }), effect("e", { a: 2, throws: true })], deliveries: 1, late: 1, iRolls: 1, noKeys: true, room: 1 },
   // Many of the rare events together, for a large machine.
+  mixedReopen: { steps: [x("x", { a: 1, throws: true, insists: true }), timer("t", { a: 0 }), timer("u", { a: 1 })], exact: true, deliveries: 1, dA: 2, late: 1, drops: 1, timeouts: 1, iRolls: 1, sRolls: 1, noKeys: true, notices: true, wLedger: 1, room: 1, commands: false },
+  mixedNested: { steps: [x("v", { k: 1, throws: true }), x("x", { throws: true }), effect("e", { a: 2 }), timer("t", { throws: true })], exact: true, chains: 2, mortal: [0], wCallers: 1, wServer: 2,
+    receivers: [[{ to: 1, a: 1 }], [{ to: 0, a: 1, throws: true }]], late: 1, drops: 1, terms: 1, timeouts: 1, iRolls: 1, commands: false },
   mixedDeliveries: { steps: [x("x", { a: 1, throws: true }), timer("t", { a: 0 })], exact: true, deliveries: 2, dA: 2, late: 1, drops: 1, losses: 1, iRolls: 1, sRolls: 1, terms: 1, plain: 1, commands: false },
   mixedPair: { steps: [x("x", { throws: true }), x("v", { k: 1, throws: true }), effect("e", { a: 2 }), effect("f", { k: 1, a: 2 })], exact: true, chains: 2, mortal: [0, 1], wCallers: 1, wServer: 2,
     receivers: [[{ to: 1, a: 1 }], [{ to: 0, a: 1 }]], late: 1, drops: 1, terms: 1, iRolls: 1, evicts: 1, commands: false },
