@@ -11,6 +11,7 @@ import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source"
 import type { JsonValue } from "../src/port.ts";
 import type { HostConfig } from "../src/protocol.ts";
 import { handoffPrograms } from "./fixtures/capacity-journey.ts";
+import { flows, model, retried, service, timer, user } from "./fixtures/service-tasks.ts";
 
 const { createMemoryProcessHost } = await import(new URL("../dist/memory-host.js", import.meta.url).href) as
   typeof import("../src/memory-host.ts");
@@ -105,6 +106,88 @@ test("a stale command is rejected without a revision and changes nothing", async
   assert.equal(stale.outcome, "rejected");
   assert.equal(stale.revision, null);
   assert.equal((await host.hostView("W")).revision, head);
+});
+
+const text = (name: string, value: string): JsonValue => ({ name, value: { kind: "string", value } });
+const success = { kind: "success", outputs: [] };
+const twice = { kind: "success", outputs: [text("a", "1"), text("a", "2")] };
+const answered = (elementId: string, outcome: JsonValue): JsonValue =>
+  ({ kind: "effectResult", commandId: "answer", occurrence: { processInstanceId: "I", elementId, activation: 1 }, outcome });
+const completes = (elementId: string, values: JsonValue = []): JsonValue =>
+  ({ kind: "command", commandId: "complete", occurrence: { processInstanceId: "I", elementId, activation: 1 }, action: { kind: "completeUserTask", values } });
+const fires = (elementId: string, logicalTimeMs: number): JsonValue =>
+  ({ kind: "timerFire", commandId: "fire", occurrence: { processInstanceId: "I", elementId, activation: 1 }, logicalTimeMs });
+
+/** An instance of `program` started at 5,000; `clock.now` is the host's clock. */
+async function arrivalHost(program: JsonValue) {
+  const clock = { now: 5_000 };
+  const host = createMemoryProcessHost({ taskQueue: "queue", now: () => clock.now });
+  assert.equal((await host.start({ workflowId: "W", program, config: durable, start })).outcome, "committed");
+  const view = async () => (await host.hostView("W")).view;
+  return { host, clock, halt: async () => (await host.hostView("W")).halt, waits: async () => (await view())?.openWaits.map(({ id }) => id.elementId) };
+}
+const serviceThenUser = () => model(service("S"), user("V"), flows(["Start", "S"], ["S", "V"], ["V", "End"]));
+
+for (const [name, outcome, refusal] of [
+  ["the codec cannot read", twice, { outcome: "hostFailure", code: /^malformed-effect-result: / }],
+  ["the kernel refuses", { kind: "success", outputs: [text("report", "x".repeat(2_000))] }, { outcome: "rejected", code: /^value-outside-domain$/ }],
+] as const) {
+  test(`an answer ${name} halts the instance while its wait is open, and a good answer after it is refused`, async () => {
+    const { host, halt, waits } = await arrivalHost(await serviceThenUser());
+    const before = await host.state("W");
+    const answer = await host.arrive("W", answered("S", outcome));
+    assert.equal(answer.outcome, refusal.outcome);
+    assert.match(answer.code ?? "", refusal.code);
+    assert.deepEqual(await halt(), { commandId: `host:effect:${JSON.stringify(["I", "S", 1, 0, null])}`, outcome: answer.outcome, code: answer.code });
+    assert.deepEqual([await host.state("W"), await waits()], [before, ["S"]], "nothing is committed");
+    assert.deepEqual(await host.arrive("W", answered("S", success)), { outcome: "rejected", code: "workflow-closed", revision: null });
+  });
+}
+
+test("an answer whose wait a Timer closed is dropped unread, and the instance goes on", async () => {
+  const { host, clock, halt, waits } = await arrivalHost(await model(service("S"), user("V"), user("Late"),
+    `<bpmn:boundaryEvent id="Deadline" attachedToRef="S">${timer("PT1M")}</bpmn:boundaryEvent><bpmn:endEvent id="E2"/>`,
+    flows(["Start", "S"], ["S", "V"], ["V", "End"], ["Deadline", "Late"], ["Late", "E2"])));
+  clock.now = 65_000;
+  assert.equal((await host.arrive("W", fires("Deadline", 65_000))).outcome, "committed");
+  const before = await host.state("W");
+  for (const [arrival, code] of [[answered("S", twice), "unknown-effect"], [answered("S", success), "unknown-effect"], [fires("Deadline", 65_000), "unknown-timer"]] as const) {
+    assert.deepEqual(await host.arrive("W", arrival), { outcome: "rejected", code, revision: null });
+  }
+  assert.deepEqual([await halt(), await host.state("W"), await waits()], [null, before, ["Late"]]);
+  assert.equal((await host.command("W", completes("Late"))).outcome, "committed");
+});
+
+test("a stimulus that is no arrival of the host is the test's own mistake, which throws and halts nothing", async () => {
+  const { host, halt } = await arrivalHost(await serviceThenUser());
+  const { logicalTimeMs: _, ...undated } = fires("S", 0) as Record<string, JsonValue>;
+  for (const stimulus of [completes("S"), undated, { ...answered("S", success) as Record<string, JsonValue>, commandId: 1 }]) {
+    await assert.rejects(host.arrive("W", stimulus), TypeError);
+  }
+  assert.equal(await halt(), null);
+  assert.equal((await host.arrive("W", answered("S", success))).outcome, "committed");
+});
+
+test("a caller's input the codec cannot read is refused, and the instance takes the next one", async () => {
+  const { host, halt } = await arrivalHost(await model(user("U"), user("V"), flows(["Start", "U"], ["U", "V"], ["V", "End"])));
+  const before = await host.state("W");
+  const refused = await host.command("W", completes("U", [text("a", "1"), { name: "b", value: { kind: "integer", value: "1" } }]));
+  assert.deepEqual([refused.outcome, refused.revision], ["rejected", null]);
+  assert.match(refused.code ?? "", /^malformed-stimulus: /);
+  assert.deepEqual([await halt(), await host.state("W")], [null, before]);
+  assert.equal((await host.command("W", completes("U"))).outcome, "committed");
+});
+
+test("work that is done while the clock has not reached its due time is applied at that time", async () => {
+  const waiting = await arrivalHost(await model(`<bpmn:intermediateCatchEvent id="Wait">${timer("PT1M")}</bpmn:intermediateCatchEvent>`, user("V"),
+    flows(["Start", "Wait"], ["Wait", "V"], ["V", "End"])));
+  assert.equal((await waiting.host.arrive("W", fires("Wait", 65_000))).outcome, "committed");
+  const retrying = await arrivalHost(await model(retried("S", "PT1M"), user("V"), flows(["Start", "S"], ["S", "V"], ["V", "End"])));
+  assert.equal((await retrying.host.arrive("W", answered("S", { kind: "technicalFailure" }))).outcome, "committed");
+  assert.equal((await retrying.host.arrive("W", answered("S", success))).outcome, "committed");
+  for (const { host, halt, waits } of [waiting, retrying]) {
+    assert.deepEqual([await halt(), await waits(), (await host.observation("W") as { readonly logicalTimeMs: number }).logicalTimeMs], [null, ["V"], 65_000]);
+  }
 });
 
 test("two populations of one host that derive the same kernel instance identity start two chains", async () => {

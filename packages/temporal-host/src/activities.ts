@@ -12,7 +12,7 @@ import { ApplicationFailure, CancelledFailure, Context, activityInfo } from "@te
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
 import type { EffectRequest } from "./host-machine.js";
-import { readEffectResult } from "./kernel-port.js";
+import { malformedEffectResult, readEffectResult } from "./kernel-port.js";
 import type { EffectResult } from "./port.js";
 import type { HostActivities } from "./protocol.js";
 import { createPopulationActivities } from "./population-activities.js";
@@ -45,8 +45,6 @@ export interface HostActivityOptions {
   /** The bound on one Script's evaluation, lowered where its Activity's time is no longer (`scriptLimit`). */
   readonly scriptTimeoutMs: number;
 }
-
-const malformedEffectResult = "malformed-effect-result";
 
 /** `answer` as Temporal's JSON carries it to the Workflow; `null` when JSON has no form for it. */
 function jsonText(answer: unknown): string | null {

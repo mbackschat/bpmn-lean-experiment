@@ -24,6 +24,7 @@ const { createHostActivities } = await load("activities") as typeof import("../s
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
 const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
 const { ProcessClient } = await load("client") as typeof import("../src/client.ts");
+const { createMemoryProcessHost } = await load("memory-host") as typeof import("../src/memory-host.ts");
 
 const minute = 60_000;
 const hour = 60 * minute;
@@ -376,6 +377,21 @@ test("a handler's result the kernel cannot read ends its Activity for good, and 
   assert.ok(result?.kind === "halted");
   assert.equal(result.halt.outcome, "hostFailure");
   assert.match(result.halt.code, /^malformed-effect-result: /u);
+});
+
+test("the memory host halts as the Workflow does on an answer of a handler", async () => {
+  const program = await model(service("S"), user("V"), flows(["Start", "S"], ["S", "V"], ["V", "End"]));
+  const outside = { kind: "success", outputs: [text("report", "x".repeat(2_000))] } as unknown as EffectResult;
+  const oversized = { kind: "success", outputs: [text("report", "x".repeat(70_000))] } as unknown as EffectResult;
+  for (const answer of [unreadable, outside, oversized]) {
+    const result = (await chain(program, () => answer)).result();
+    assert.ok(result?.kind === "halted");
+    const host = createMemoryProcessHost({ taskQueue: "q", now: () => 0 });
+    await host.start({ workflowId: "W", program, config: { scheduling: "durable" as HostConfig["scheduling"], effectStartToCloseMs: minute, historyEventBudget: null },
+      start: { kind: "start", commandId: "start", instanceId: "W", variables: [] } });
+    await host.arrive("W", { kind: "effectResult", commandId: "answer", occurrence: { processInstanceId: "W", elementId: "S", activation: 1 }, outcome: answer as unknown as JsonValue });
+    assert.deepEqual((await host.hostView("W")).halt, result.halt);
+  }
 });
 
 const line = flows(["Start", "T"], ["T", "V"], ["V", "End"]);

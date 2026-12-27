@@ -20,6 +20,7 @@ import {
   type ScriptSource,
   type WaitView,
 } from "./port.js";
+import { failureProjection } from "./capacity.js";
 import type { Halt } from "./host-contract.js";
 
 /** One effect Activity's request; `key` names the attempt within its chain, from which the Activity makes the handler's idempotency key. */
@@ -223,7 +224,7 @@ export function nextArrival(queue: readonly Arrival[]): number {
  * The wait `arrival` is for, if `view` still has it: the Timer at that deadline, or that run of the effect. An arrival
  * whose wait is gone is stale, and only such a one is.
  */
-export function awaited(view: HostView, arrival: Arrival): WaitView | null {
+export function awaited(view: HostView, arrival: Arrival | Pick<Arrival, "kind" | "key">): WaitView | null {
   switch (arrival.kind) {
     case ArrivalKind.Timer:
       return view.openWaits.find(({ id, deadlineMs }) => deadlineMs !== undefined && timerKey(id, deadlineMs) === arrival.key) ?? null;
@@ -235,14 +236,23 @@ export function awaited(view: HostView, arrival: Arrival): WaitView | null {
 }
 
 /**
- * The kernel input of `arrival`, whose wait is `wait` (`awaited`), applied at logical time `atMs` or at the time its work
- * was due, if that is later: a Timer that fired is due, and so is the run of an effect that answered, whatever the clock
- * reads, since a Workflow's clock may move back while the work is under way. The kernel refuses either before that time.
+ * When the arrival of `wait`'s work is applied, at the host's instant `atMs` or when the work was due, if that is later:
+ * a Timer that fired is due, and so is the run of an effect that answered, whatever the clock reads, since a Workflow's
+ * clock may move back while the work is under way. The kernel refuses either before that time.
  */
+export function arrivalInstant(kind: InputArrival["kind"], wait: WaitView, atMs: number): number {
+  switch (kind) {
+    case ArrivalKind.Timer: return Math.max(wait.deadlineMs ?? atMs, atMs);
+    case ArrivalKind.Effect: return Math.max(wait.effect?.dueMs ?? atMs, atMs);
+  }
+  return assertNever(kind);
+}
+
+/** The kernel input of `arrival`, whose wait is `wait` (`awaited`), applied at its `arrivalInstant`. */
 export function arrivalInput<P, S, I>(port: KernelPort<P, S, I>, arrival: InputArrival, wait: WaitView, atMs: number): I {
   switch (arrival.kind) {
-    case ArrivalKind.Timer: return port.timerInput(arrival.timer, arrival.deadlineMs, Math.max(arrival.deadlineMs, atMs));
-    case ArrivalKind.Effect: return port.effectInput(arrival.effect, arrival.result, Math.max(wait.effect?.dueMs ?? atMs, atMs));
+    case ArrivalKind.Timer: return port.timerInput(arrival.timer, arrival.deadlineMs, arrivalInstant(arrival.kind, wait, atMs));
+    case ArrivalKind.Effect: return port.effectInput(arrival.effect, arrival.result, arrivalInstant(arrival.kind, wait, atMs));
   }
   return assertNever(arrival);
 }
@@ -250,6 +260,11 @@ export function arrivalInput<P, S, I>(port: KernelPort<P, S, I>, arrival: InputA
 /** The command identifier of a host-generated input, stable under replay. */
 export function arrivalCommandId(arrival: Pick<Arrival, "key">): string {
   return `host:${arrival.key}`;
+}
+
+/** The halt that the work `key` leaves when it failed for good, as `message` says: a failure of the host, which the kernel never saw. */
+export function hostFailureHalt(key: string, message: string): Halt {
+  return { commandId: arrivalCommandId({ key }), outcome: "hostFailure", code: failureProjection(message) };
 }
 
 /** Temporal's default Event History warn limit (`limit.historyCount.warn`); the server suggests Continue-As-New earlier, at 4,096 Events or 4 MiB by default. */

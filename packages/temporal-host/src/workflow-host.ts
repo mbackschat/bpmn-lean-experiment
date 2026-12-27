@@ -86,6 +86,7 @@ import {
   clockStimulus,
   decodeRouted,
   historyBudget,
+  hostFailureHalt,
   hostInstant,
   hostOwnsLogicalTime,
   nextArrival,
@@ -104,7 +105,6 @@ import {
   capacityCode,
   chainCapacity,
   eventBudget,
-  failureProjection,
   chainRolloverDue,
   historyFence,
   textPage,
@@ -201,12 +201,11 @@ function rejection(code: string): ApplicationFailure {
  */
 export function effectFailureHalt(key: string, error: unknown): Halt {
   const refusal = error instanceof ActivityFailure && error.cause !== undefined ? error.cause : error;
-  const commandId = arrivalCommandId({ key });
   const effectResultBound = capacityCode(CapacityBound.EffectResult);
   if (refusal instanceof ApplicationFailure && refusal.type === effectResultBound) {
-    return { commandId, outcome: "unsupported", code: effectResultBound };
+    return { commandId: arrivalCommandId({ key }), outcome: "unsupported", code: effectResultBound };
   }
-  return { commandId, outcome: "hostFailure", code: failureProjection(refusal instanceof Error ? refusal.message : String(refusal)) };
+  return hostFailureHalt(key, refusal instanceof Error ? refusal.message : String(refusal));
 }
 
 /**
