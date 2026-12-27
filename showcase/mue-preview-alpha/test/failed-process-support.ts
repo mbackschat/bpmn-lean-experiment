@@ -12,7 +12,7 @@ import type { EngineStateObservation } from "@bpmn-lean/engine-api";
 import type { ProcessClient } from "@bpmn-lean/temporal-host/client";
 import { EffectResultKind } from "@bpmn-lean/temporal-host/worker";
 
-import type { EffectHandler } from "../src/host-worker.ts";
+import type { EffectRegistration } from "../src/host-worker.ts";
 import { alphaTaskQueue, processWorkflowId } from "../src/process-address.ts";
 
 export const compensationProfile = "bpmn-2.0.2";
@@ -22,16 +22,18 @@ export const failureMessage = "Travel cancellation handler failed — réservati
 const failedTravelDetails = "Decline ground-travel cancellation TRAVEL-4711";
 
 /** Explicit test effect configuration; the retained Sub-Process snapshot supplies its published input. */
-export const compensationTestEffects: EffectHandler = async (request) => {
-  assert.equal(request.protocol, "urn:bpmn-lean:effect-protocol:activity-v1");
-  assert.equal(request.operation, "urn:bpmn-lean:effect-operation:compensation-single-effect-v1");
-  const value = request.arguments.find(({ name }) => name === "DataInput_TravelDetails")?.value as
-    Readonly<{ kind?: unknown; value?: unknown }> | null | undefined;
-  if (value?.kind === "string" && value.value === failedTravelDetails) {
-    return { kind: EffectResultKind.BusinessFailure, code: failureCode, message: failureMessage, outputs: [] };
-  }
-  return { kind: EffectResultKind.Success, outputs: [] };
-};
+export const compensationTestEffects: readonly EffectRegistration[] = [{
+  protocol: "urn:bpmn-lean:effect-protocol:activity-v1",
+  operation: "urn:bpmn-lean:effect-operation:compensation-single-effect-v1",
+  handler: async (request) => {
+    const value = request.arguments.find(({ name }) => name === "DataInput_TravelDetails")?.value as
+      Readonly<{ kind?: unknown; value?: unknown }> | null | undefined;
+    if (value?.kind === "string" && value.value === failedTravelDetails) {
+      return { kind: EffectResultKind.BusinessFailure, code: failureCode, message: failureMessage, outputs: [] };
+    }
+    return { kind: EffectResultKind.Success, outputs: [] };
+  },
+}];
 
 export async function deployCompensation(request: APIRequestContext): Promise<DeployedDefinitionVersion> {
   const bytes = await readFile(new URL("../../../scenarios/compensation/travel-cancellation.bpmn", import.meta.url));

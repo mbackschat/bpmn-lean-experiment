@@ -1,15 +1,15 @@
 /**
  * Business handlers declared as data: the `effectHandlers` wire form of the neutral runnable-MVP configurations
- * (`examples/temporal-mvp`) and the effect handler that serves it.
+ * (`examples/temporal-mvp`) and the effect handlers that serve it.
  *
  * A handler is bound by the effect descriptor `(protocol, operation)` its source binding resolved to, never by a model,
  * element or Process identity, so a second model that binds the same operation is served by the same declaration and
- * an undeclared descriptor is refused rather than answered by another handler (PC-AUTO-01). Deployments that start a
+ * an undeclared descriptor waits rather than being answered by another handler (PC-AUTO-01). Deployments that start a
  * Worker, the evaluation distribution and the showcases alike, declare their handlers through this one module.
  */
 import { bindingsFromJson } from "@bpmn-lean/kernel";
 
-import type { EffectHandler } from "./activities.js";
+import type { EffectRegistration } from "./activities.js";
 import { EffectResultKind, type Binding, type EffectResult } from "./port.js";
 
 export const ConfiguredResultKind = {
@@ -150,18 +150,16 @@ function descriptorKey(protocol: string, operation: string): string {
 }
 
 /**
- * The effect handler that answers each declared descriptor with its configured result. An undeclared descriptor throws,
- * which is a transport failure Temporal retries, so the Process stays open at its effect instead of committing a result
- * no configuration declared.
+ * A handler for each declared descriptor, which answers its configured result. An undeclared descriptor has no handler, so
+ * its effect waits and the Process stays open there instead of committing a result no configuration declared.
  */
-export function configuredEffectHandler(effects: readonly ConfiguredEffect[]): EffectHandler {
-  const declared = new Map(effects.map((effect) => [descriptorKey(effect.protocol, effect.operation), effect]));
-  return async (request) => {
-    const effect = declared.get(descriptorKey(request.protocol, request.operation));
-    if (effect === undefined) throw new Error(`no effect handler is configured for ${request.protocol}/${request.operation}`);
-    if (request.failures < effect.technicalFailures) return { kind: EffectResultKind.TechnicalFailure };
-    return effectResult(effect.result);
-  };
+export function configuredEffectHandlers(effects: readonly ConfiguredEffect[]): readonly EffectRegistration[] {
+  return effects.map(({ protocol, operation, technicalFailures, result }) => ({
+    protocol,
+    operation,
+    handler: async (request) =>
+      request.failures < technicalFailures ? { kind: EffectResultKind.TechnicalFailure } : effectResult(result),
+  }));
 }
 
 function effectResult(result: ConfiguredResult): EffectResult {

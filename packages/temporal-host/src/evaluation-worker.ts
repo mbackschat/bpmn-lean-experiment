@@ -1,6 +1,6 @@
 /**
  * The evaluation Worker: the generic host Worker (`worker.ts`) on the configured Namespace and Task Queue, serving the
- * handlers its configuration declares, with a liveness and readiness endpoint for the container runtime.
+ * handlers its configuration declares, each on its own Task Queue, with a liveness and readiness endpoint for the container runtime.
  *
  * Starting never creates a Namespace and never serves a Process the configuration cannot answer: a missing or unknown
  * variable, an absent Namespace or an unreachable server stops the process before it polls. Creating the Namespace is
@@ -11,7 +11,7 @@ import { createServer, type Server } from "node:http";
 import { isGrpcServiceError } from "@temporalio/client";
 import { NativeConnection } from "@temporalio/worker";
 
-import { configuredEffectHandler } from "./configured-effects.js";
+import { configuredEffectHandlers } from "./configured-effects.js";
 import { loadEvaluationWorkerConfig, type EvaluationWorkerConfig } from "./evaluation-worker-config.js";
 import { createHostWorker } from "./worker.js";
 
@@ -159,7 +159,7 @@ async function connectWorker(config: EvaluationWorkerConfig): Promise<Evaluation
       namespace: config.namespace,
       taskQueue: config.taskQueue,
       identity: config.identity,
-      effects: configuredEffectHandler(config.effects),
+      effects: configuredEffectHandlers(config.effects),
       scriptTimeoutMs: config.scriptTimeoutMs,
     });
     const finished = worker.run();

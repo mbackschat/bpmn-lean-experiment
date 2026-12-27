@@ -20,13 +20,13 @@ import { firstValueDisagreement } from "@bpmn-lean/differential";
 import { runScenario as runKernelScenario } from "@bpmn-lean/kernel";
 import { ProcessClient } from "@bpmn-lean/temporal-host/client";
 import type { JsonValue } from "@bpmn-lean/temporal-host/client";
-import { createCachedLocalEnvironment, runScenario } from "@bpmn-lean/temporal-host/testing";
-import { EffectResultKind, createHostWorker } from "@bpmn-lean/temporal-host/worker";
-import type { HandlerRequest } from "@bpmn-lean/temporal-host/worker";
+import { chainHistories, createCachedLocalEnvironment, runScenario } from "@bpmn-lean/temporal-host/testing";
+import { createHostWorker } from "@bpmn-lean/temporal-host/worker";
 
 import { projectRoot } from "./pipeline-target-support.ts";
 import { firstUncommitted, hostCapacityRestrictions } from "./host-capacity-restrictions.ts";
 import { DiscoveredKind, discoverScenarios, scenarioKernelInput } from "./scenario-discovery.ts";
+import { startedWork } from "./started-work.ts";
 
 const taskQueue = "bpmn-lean-differential-temporal-host";
 
@@ -37,7 +37,8 @@ let environment: Awaited<ReturnType<typeof createCachedLocalEnvironment>>;
 let worker: Awaited<ReturnType<typeof createHostWorker>>;
 let running: Promise<void>;
 let client: ProcessClient;
-const effectRequests: HandlerRequest[] = [];
+/** The effect Activities the chains of the compared scenarios scheduled, by scenario. */
+const startedEffects: string[] = [];
 
 before(async () => {
   environment = await createCachedLocalEnvironment({
@@ -48,10 +49,7 @@ before(async () => {
     connection: environment.nativeConnection,
     taskQueue,
     scriptTimeoutMs: 1_000,
-    effects: async (request) => {
-      effectRequests.push(request);
-      return { kind: EffectResultKind.Success, outputs: [] };
-    },
+    effects: [],
   });
   running = worker.run();
   client = new ProcessClient(environment.client, taskQueue);
@@ -79,10 +77,8 @@ for (const scenario of await discoverScenarios()) {
     if (input.kind === "refused") return;
     const program = wire(input.program);
     const document = wire(JSON.parse(await readFile(path.join(projectRoot, scenario.relativePath), "utf8")));
-    const hosted = await runScenario(program, document, {
-      client,
-      workflowIdPrefix: `differential-${scenario.document.id}-${randomUUID()}`,
-    });
+    const workflowIdPrefix = `differential-${scenario.document.id}-${randomUUID()}`;
+    const hosted = await runScenario(program, document, { client, workflowIdPrefix });
     const restriction = hostCapacityRestrictions.get(scenario.relativePath);
     if (restriction !== undefined) {
       assert.deepEqual(firstUncommitted(hosted), { ...restriction, outcome: "rejected" });
@@ -90,14 +86,21 @@ for (const scenario of await discoverScenarios()) {
       return;
     }
     assert.equal(firstValueDisagreement(wire(runKernelScenario(program, document)), wire(hosted), "result"), null);
+    // The runner numbers the chain of each start it sends; one refused before any Workflow began has none.
+    const starts = (document as Readonly<{ stimuli: ReadonlyArray<Readonly<{ kind: string }>> }>).stimuli.filter(({ kind }) => kind === "start").length;
+    for (let start = 1; start <= starts; start += 1) {
+      const id = `${workflowIdPrefix}-${String(start)}`;
+      if (await client.describe(id) === null) continue;
+      startedEffects.push(...(await chainHistories(environment.client, id)).flatMap(startedWork).map((name) => `${scenario.relativePath}: ${name}`));
+    }
     compared += 1;
   });
 }
 
 test("the corpus run compared scenarios, met every declared restriction and started no effect Activity", (t) => {
-  t.diagnostic(`scenarios ${String(compared)}, restricted ${String(restricted.size)}, effect Activities ${String(effectRequests.length)}`);
+  t.diagnostic(`scenarios ${String(compared)}, restricted ${String(restricted.size)}, effect Activities ${String(startedEffects.length)}`);
   assert.ok(compared > 0, "discovery found no single-instance scenario");
   assert.deepEqual([...hostCapacityRestrictions.keys()].filter((scenario) => !restricted.has(scenario)), [],
     "every declared restriction names a discovered scenario");
-  assert.deepEqual(effectRequests.map(({ occurrence }) => occurrence), []);
+  assert.deepEqual(startedEffects, []);
 });

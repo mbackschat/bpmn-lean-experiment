@@ -33,7 +33,7 @@ import {
   noEffects,
   withDeadline,
 } from "./host-worker.ts";
-import type { EffectHandler, TemporalEnvironment } from "./host-worker.ts";
+import type { EffectRegistration, TemporalEnvironment } from "./host-worker.ts";
 import { alphaTaskQueue, processWorkflowId } from "./process-address.ts";
 import {
   verifyMuePreviewAlphaEvidence,
@@ -53,17 +53,17 @@ const temporalCacheDirectory = fileURLToPath(
 export class MuePreviewAlphaShowcaseRuntime {
   readonly #dataDirectory: string;
   readonly #actor = new MuePreviewAlphaActor();
-  readonly #effects: EffectHandler;
+  readonly #effects: readonly EffectRegistration[];
   #environment: TemporalEnvironment | undefined;
   #worker: ShowcaseWorker | undefined;
   #platform: PlatformServerRuntime | undefined;
 
-  private constructor(dataDirectory: string, effects: EffectHandler) {
+  private constructor(dataDirectory: string, effects: readonly EffectRegistration[]) {
     this.#dataDirectory = dataDirectory;
     this.#effects = effects;
   }
 
-  static async create(effects: EffectHandler = noEffects): Promise<MuePreviewAlphaShowcaseRuntime> {
+  static async create(effects: readonly EffectRegistration[] = noEffects): Promise<MuePreviewAlphaShowcaseRuntime> {
     return new MuePreviewAlphaShowcaseRuntime(
       await mkdtemp(join(tmpdir(), "bpmn-lean-mue-preview-alpha-")),
       effects,

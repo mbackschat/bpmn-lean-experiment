@@ -1,18 +1,19 @@
 /**
- * The showcase's Temporal side: one cached ephemeral server and one host Worker polling the platform's Task Queue.
+ * The showcase's Temporal side: one cached ephemeral server and one host Worker, which polls the platform's Task Queue and
+ * that of each handler it is given.
  *
  * Each showcase owns its own ephemeral server, so the server's default Namespace isolates it as well as a fresh
  * Namespace would; the old adapter registered one only to initialize Worker deployment versioning, which the host
  * does not use.
  */
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
-import { createHostWorker, type EffectHandler } from "@bpmn-lean/temporal-host/worker";
+import { createHostWorker, type EffectRegistration } from "@bpmn-lean/temporal-host/worker";
 
 export type TemporalEnvironment = Awaited<ReturnType<typeof createCachedLocalEnvironment>>;
 type Worker = Awaited<ReturnType<typeof createHostWorker>>;
 
 export { createCachedLocalEnvironment };
-export type { EffectHandler };
+export type { EffectRegistration };
 
 /** The bound on one Script Task's evaluation; a breach is the effect's technical failure. */
 const scriptTimeoutMs = 5_000;
@@ -23,12 +24,10 @@ export function environmentNamespace(environment: TemporalEnvironment): string {
 }
 
 /**
- * Refuses every effect. A thrown error is a transport failure Temporal retries, so an effect-bearing Process under
- * this handler stays open instead of committing a result no configuration declared.
+ * No handler at all: an effect waits for a Worker that serves its handler, so an effect-bearing Process stays open instead
+ * of committing a result no configuration declared.
  */
-export const noEffects: EffectHandler = async (request) => {
-  throw new Error(`no effect handler is configured for ${request.protocol}/${request.operation}`);
-};
+export const noEffects: readonly EffectRegistration[] = [];
 
 /** A running host Worker; `shutdown` stops polling and waits until the Worker has drained. */
 export class ShowcaseWorker {
@@ -44,7 +43,7 @@ export class ShowcaseWorker {
 
   static async start(
     environment: TemporalEnvironment,
-    options: Readonly<{ taskQueue: string; identity: string; effects: EffectHandler }>,
+    options: Readonly<{ taskQueue: string; identity: string; effects: readonly EffectRegistration[] }>,
   ): Promise<ShowcaseWorker> {
     const worker = await createHostWorker({
       connection: environment.nativeConnection,

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
 
-const { ConfiguredResultKind, configuredEffectHandler, decodeConfiguredEffects, parseConfiguredEffects } = await import(
+const { ConfiguredResultKind, configuredEffectHandlers, decodeConfiguredEffects, parseConfiguredEffects } = await import(
   new URL("../dist/configured-effects.js", import.meta.url).href
 ) as typeof import("../src/configured-effects.ts");
 const { loadEvaluationWorkerConfig } = await import(
@@ -35,6 +35,13 @@ const environment: Record<string, string> = {
   BPMN_WORKER_SCRIPT_TIMEOUT_MS: "5000",
   BPMN_WORKER_EFFECTS_JSON: JSON.stringify([{ protocol, operation: probe, result: { kind: "success", localPatch: [] } }]),
 };
+
+/** The handler of the one descriptor `effects` declares. */
+function onlyHandler(effects: Parameters<typeof configuredEffectHandlers>[0]) {
+  const [only, ...rest] = configuredEffectHandlers(effects);
+  assert.ok(only !== undefined && rest.length === 0);
+  return only.handler;
+}
 
 function request(operation: string, failures = 0, elementId = "Task") {
   return {
@@ -110,21 +117,21 @@ test("a handler list deviating from the wire form is refused whole", () => {
   assert.throws(() => parseConfiguredEffects("[", "effects"), /valid JSON/u);
 });
 
-test("a handler answers its descriptor with its configured result and refuses every other", async () => {
-  const handler = configuredEffectHandler(parseConfiguredEffects(JSON.stringify([
+test("each declared descriptor has a handler of its own that answers its configured result, and no other has one", async () => {
+  const handlers = configuredEffectHandlers(parseConfiguredEffects(JSON.stringify([
     { protocol, operation: probe, result: { kind: "success", localPatch: patch } },
     { protocol, operation: other, result: { kind: "bpmnError", code: "REFUSED", message: "no", localPatch: [] } },
   ]), "effects"));
-  assert.deepEqual(await handler(request(probe), context), { kind: EffectResultKind.Success, outputs: patch });
-  assert.deepEqual(await handler(request(other), context), {
+  assert.deepEqual(handlers.map((each) => [each.protocol, each.operation]), [[protocol, probe], [protocol, other]]);
+  const [first, second] = handlers;
+  assert.deepEqual(await first?.handler(request(probe), context), { kind: EffectResultKind.Success, outputs: patch });
+  assert.deepEqual(await second?.handler(request(other), context), {
     kind: EffectResultKind.BusinessFailure, code: "REFUSED", message: "no", outputs: [],
   });
-  await assert.rejects(handler(request("urn:bpmn-lean:effect-operation:unknown-v1"), context), /no effect handler is configured/u);
-  await assert.rejects(handler({ ...request(probe), protocol: `${protocol}x` }, context), /no effect handler is configured/u);
 });
 
 test("a handler never reads the model, element or Process, so a second model reaches the same configuration", async () => {
-  const handler = configuredEffectHandler(parseConfiguredEffects(JSON.stringify([
+  const handler = onlyHandler(parseConfiguredEffects(JSON.stringify([
     { protocol, operation: probe, result: { kind: "success", localPatch: patch } },
   ]), "effects"));
   const expected = { kind: EffectResultKind.Success, outputs: patch };
@@ -134,7 +141,7 @@ test("a handler never reads the model, element or Process, so a second model rea
 });
 
 test("technicalFailures reports that many incidents per occurrence and then the result, from the request alone", async () => {
-  const handler = configuredEffectHandler(parseConfiguredEffects(JSON.stringify([
+  const handler = onlyHandler(parseConfiguredEffects(JSON.stringify([
     { protocol, operation: probe, technicalFailures: 2, result: { kind: "success", localPatch: [] } },
   ]), "effects"));
   const kinds = await Promise.all([0, 1, 2, 3].map(async (failures) => (await handler(request(probe, failures), context)).kind));

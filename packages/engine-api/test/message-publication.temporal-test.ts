@@ -33,7 +33,7 @@ import {
 } from "@bpmn-lean/engine-api";
 import { servesEverything } from "@bpmn-lean/engine-api/testing";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
-import { EffectResultKind, createHostWorker } from "@bpmn-lean/temporal-host/worker";
+import { createHostWorker } from "@bpmn-lean/temporal-host/worker";
 
 import { cibProfile, deployed, limits, scenarioBytes, sha256 } from "./support.ts";
 
@@ -69,7 +69,7 @@ before(async () => {
     connection: environment.nativeConnection,
     taskQueue,
     scriptTimeoutMs: 1_000,
-    effects: async () => ({ kind: EffectResultKind.Success, outputs: [] }),
+    effects: [],
   });
   running = worker.run();
   const options = {

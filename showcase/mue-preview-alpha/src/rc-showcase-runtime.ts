@@ -11,7 +11,7 @@ import { createPlatformServer, readPlatformServerConfig } from "@bpmn-lean/platf
 import type { PlatformServerRuntime } from "@bpmn-lean/platform-server";
 import { ProcessClient } from "@bpmn-lean/temporal-host/client";
 import type { JsonValue } from "@bpmn-lean/temporal-host/client";
-import { configuredEffectHandler } from "@bpmn-lean/temporal-host/worker";
+import { configuredEffectHandlers } from "@bpmn-lean/temporal-host/worker";
 
 import { showcaseEngineDeploymentEnvironment } from "../../engine-deployment.ts";
 import { allocatePlaywrightLoopbackPort } from "../../../scripts/playwright-loopback-ports.ts";
@@ -107,7 +107,7 @@ export class RcShowcaseRuntime {
         identity, downloadDirectory: temporalCacheDirectory,
       }), 40_000, "RC showcase Temporal startup");
       this.#worker = await ShowcaseWorker.start(this.#environment, {
-        taskQueue: identity, identity, effects: configuredEffectHandler(mergeRcEffectHandlers(this.#bindings)),
+        taskQueue: identity, identity, effects: configuredEffectHandlers(mergeRcEffectHandlers(this.#bindings)),
       });
       this.#processes = new ProcessClient(this.#environment.client, identity);
       this.#taskQueue = identity;

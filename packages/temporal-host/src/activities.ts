@@ -11,6 +11,7 @@ import { ApplicationFailure, CancelledFailure, Context, activityInfo } from "@te
 
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
+import type { HandlerKey } from "./handler-queue.js";
 import type { EffectRequest } from "./host-machine.js";
 import { malformedEffectResult, readEffectResult } from "./kernel-port.js";
 import type { EffectResult } from "./port.js";
@@ -39,6 +40,11 @@ export type HandlerRequest = Omit<EffectRequest, "key">;
  * `Context.current().cancellationSignal`; one that never returns holds what it uses for as long as its Worker lives.
  */
 export type EffectHandler = (request: HandlerRequest, context: EffectContext) => Promise<EffectResult>;
+
+/** A handler and the one protocol and operation it answers. */
+export interface EffectRegistration extends HandlerKey {
+  readonly handler: EffectHandler;
+}
 
 export interface HostActivityOptions {
   readonly effects: EffectHandler;
@@ -112,11 +118,19 @@ function scriptLimit(scriptTimeoutMs: number): number {
   return Math.min(scriptTimeoutMs, Math.ceil(Math.max(startToCloseTimeoutMs - scriptReportMs, startToCloseTimeoutMs / 2)));
 }
 
+/** The one Activity a handler's own Worker serves. */
+export function createEffectActivities(handler: EffectHandler): Pick<HostActivities, "executeEffect"> {
+  return {
+    executeEffect: async ({ key, ...request }) =>
+      accepted(await Promise.race([handler(request, { idempotencyKey: idempotencyKey(key) }), abandoned()])),
+  };
+}
+
+/** Every Activity of the host, for a single Worker that serves them all, whose `effects` answers each request it gets. */
 export function createHostActivities(options: HostActivityOptions): HostActivities {
   return {
     ...createPopulationActivities(),
-    executeEffect: async ({ key, ...request }) =>
-      accepted(await Promise.race([options.effects(request, { idempotencyKey: idempotencyKey(key) }), abandoned()])),
+    ...createEffectActivities(options.effects),
     evaluateScript: async (request) => {
       try {
         return accepted(evaluateScript(request, { timeoutMs: scriptLimit(options.scriptTimeoutMs) }));

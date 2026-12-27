@@ -34,7 +34,7 @@ import { createMemoryProcessHost, type MemoryProcessHost } from "@bpmn-lean/temp
 import {
   chainHistories, createCachedLocalEnvironment, fetchRunHistory, replayClosedRuns, type RunHistory,
 } from "@bpmn-lean/temporal-host/testing";
-import { EffectResultKind, createHostWorker, type EffectResult } from "@bpmn-lean/temporal-host/worker";
+import { EffectResultKind, createHostWorker, type EffectResult, type HostWorker } from "@bpmn-lean/temporal-host/worker";
 
 import type { PopulationActivities } from "../src/population-contract.ts";
 import * as fx from "./fixtures/capacity-journey.ts";
@@ -76,8 +76,11 @@ const external = (historyEventBudget: number | null): HostConfig =>
 const durable = (historyEventBudget: number | null): HostConfig =>
   ({ scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget });
 
+/** The one handler the models of this file name (`fixtures/capacity-journey.ts`, `service`). */
+const probe = { protocol: "urn:bpmn-lean:effect-protocol:activity-v1", operation: "urn:bpmn-lean:effect-operation:probe-v1" };
+
 let environment: TestWorkflowEnvironment;
-let worker: Worker;
+let worker: HostWorker;
 let running: Promise<void>;
 let client: ProcessClient;
 const workflowId = (label: string): string => `temporal-host-capacity-${label}-${randomUUID()}`;
@@ -93,11 +96,14 @@ before(async () => {
     scriptTimeoutMs: 1_000,
     // *Send* answers with a result `extra` bytes past the effect-result bound; *Validate* answers each body with its
     // business-sized validation record.
-    effects: async (request) => {
-      const extra = request.arguments.find((binding) => binding.name === "extra")?.value as { value: number } | undefined;
-      if (request.occurrence.elementId === "Send" && extra !== undefined) return fx.effectOutcomeAtBound(extra.value) as EffectResult;
-      return { kind: EffectResultKind.Success, outputs: [{ name: "result", value: fx.validationRecord(request.occurrence.activation) }] };
-    },
+    effects: [{
+      ...probe,
+      handler: async (request) => {
+        const extra = request.arguments.find((binding) => binding.name === "extra")?.value as { value: number } | undefined;
+        if (request.occurrence.elementId === "Send" && extra !== undefined) return fx.effectOutcomeAtBound(extra.value) as EffectResult;
+        return { kind: EffectResultKind.Success, outputs: [{ name: "result", value: fx.validationRecord(request.occurrence.activation) }] };
+      },
+    }],
   });
   running = worker.run();
   client = new ProcessClient(environment.client, taskQueue);

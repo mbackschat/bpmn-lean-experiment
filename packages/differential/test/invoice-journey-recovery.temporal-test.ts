@@ -20,11 +20,11 @@ import type { JsonValue } from "@bpmn-lean/temporal-host/client";
 import {
   chainHistories, createCachedLocalEnvironment, replayClosedRuns, runScenario, type ScenarioHost,
 } from "@bpmn-lean/temporal-host/testing";
-import { EffectResultKind, createHostWorker } from "@bpmn-lean/temporal-host/worker";
-import type { HandlerRequest } from "@bpmn-lean/temporal-host/worker";
+import { createHostWorker } from "@bpmn-lean/temporal-host/worker";
 
 import { projectRoot } from "./pipeline-target-support.ts";
 import { scenarioKernelInput, type ScenarioDocument } from "./scenario-discovery.ts";
+import { startedWork } from "./started-work.ts";
 
 const taskQueue = "bpmn-lean-differential-invoice-journeys";
 /** Small enough that every journey's chain continues as new several times, as `host.temporal-test.ts` hands over. */
@@ -45,7 +45,6 @@ let worker: Awaited<ReturnType<typeof createHostWorker>>;
 let running: Promise<void>;
 let client: ProcessClient;
 let generation = 0;
-const effectRequests: HandlerRequest[] = [];
 
 async function startWorker(): Promise<string> {
   generation += 1;
@@ -55,10 +54,7 @@ async function startWorker(): Promise<string> {
     taskQueue,
     identity,
     scriptTimeoutMs: 1_000,
-    effects: async (request) => {
-      effectRequests.push(request);
-      return { kind: EffectResultKind.Success, outputs: [] };
-    },
+    effects: [],
   });
   running = worker.run();
   return identity;
@@ -116,6 +112,7 @@ async function replayedChain(prefix: string) {
   assert.equal(result.kind === ResultKind.Ended ? result.status : result.kind, "completed");
   const runs = await chainHistories(environment.client, id);
   assert.ok(runs.length > 1, `${id} continued as new`);
+  assert.deepEqual(runs.flatMap(startedWork), [], `${id} started no effect Activity`);
   await replayClosedRuns(id, runs);
   return runs;
 }
@@ -150,7 +147,3 @@ for (const { scenario, replaceBefore } of journeys) {
     assert.ok(taskIdentities.includes(replacement ?? ""), "the fresh Worker completed the journey's later Workflow Tasks");
   });
 }
-
-test("the journeys started no effect Activity", () => {
-  assert.deepEqual(effectRequests.map(({ occurrence }) => occurrence), []);
-});

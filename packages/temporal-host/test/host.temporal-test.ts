@@ -35,7 +35,7 @@ import {
 } from "@bpmn-lean/temporal-host/client";
 import { ScheduleCreation, timerFiringWorkflowType, type CommandAnswer, type StoredSchedule } from "@bpmn-lean/temporal-host/host";
 import { chainHistories, createCachedLocalEnvironment, replayClosedRuns, runScenario } from "@bpmn-lean/temporal-host/testing";
-import { EffectResultKind, createHostActivities, createHostWorker, loadWorkflowBundle, replayHistory, type HandlerRequest } from "@bpmn-lean/temporal-host/worker";
+import { EffectResultKind, createHostActivities, createHostWorker, loadWorkflowBundle, replayHistory, type HandlerRequest, type HostWorker } from "@bpmn-lean/temporal-host/worker";
 
 import { boundarySequence, startedBy } from "./fixtures/boundary-sequence.ts";
 import { completeTask, instanceId, scenarioProgram } from "./fixtures/capacity-journey.ts";
@@ -127,8 +127,11 @@ async function until<T>(label: string, read: () => Promise<T>, done: (value: T) 
 const hasUserTask = (name: string) => (snapshot: HostSnapshot): boolean =>
   snapshot.view?.openWaits.some((wait) => wait.id.elementId === name) ?? false;
 
+/** What names the handler of every Service Task here but those a test names otherwise (`fixtures/service-tasks.ts`, `service`). */
+const probe = { protocol: "urn:bpmn-lean:effect-protocol:activity-v1", operation: "urn:bpmn-lean:effect-operation:probe-v1" };
+
 let environment: TestWorkflowEnvironment;
-let worker: Worker;
+let worker: HostWorker;
 let running: Promise<void>;
 let client: ProcessClient;
 const effectRequests: HandlerRequest[] = [];
@@ -142,11 +145,14 @@ async function startWorker(): Promise<void> {
     connection: environment.nativeConnection,
     taskQueue,
     scriptTimeoutMs: 1_000,
-    effects: async (request) => {
-      effectRequests.push(request);
-      const firstRunOfSlow = request.occurrence.elementId === "Slow" && slowRuns().length === 1;
-      return firstRunOfSlow ? { kind: EffectResultKind.TechnicalFailure } : { kind: EffectResultKind.Success, outputs: [] };
-    },
+    effects: [{
+      ...probe,
+      handler: async (request) => {
+        effectRequests.push(request);
+        const firstRunOfSlow = request.occurrence.elementId === "Slow" && slowRuns().length === 1;
+        return firstRunOfSlow ? { kind: EffectResultKind.TechnicalFailure } : { kind: EffectResultKind.Success, outputs: [] };
+      },
+    }],
   });
   running = worker.run();
 }

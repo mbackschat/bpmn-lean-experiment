@@ -15,7 +15,7 @@ import {
   environmentNamespace,
   withDeadline,
 } from "./host-worker.ts";
-import type { EffectHandler } from "./host-worker.ts";
+import type { EffectRegistration } from "./host-worker.ts";
 
 const operationDeadlineMs = 10_000;
 const environmentStartupDeadlineMs = 40_000;
@@ -23,7 +23,7 @@ const temporalCacheDirectory = fileURLToPath(
   new URL("../../../.cache/temporal-cli/", import.meta.url),
 );
 
-export async function runShowcaseHost(effects: EffectHandler): Promise<void> {
+export async function runShowcaseHost(effects: readonly EffectRegistration[]): Promise<void> {
   const configured = readPlatformServerConfig({ ...process.env, ...showcaseEngineDeploymentEnvironment() });
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-m3-human-work-"));
   const identity = `bpmn-m3-human-work-${process.pid}`;

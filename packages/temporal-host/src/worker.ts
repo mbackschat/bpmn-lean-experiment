@@ -1,5 +1,6 @@
 /**
- * The host Worker: the Workflow bundle, the caller's effect handler and the Script handler, on one task queue.
+ * The host Worker: the Workflow bundle, the population's Activities and the Script handler on the engine's Task Queue, and
+ * each of the caller's effect handlers on a Task Queue of its own (`handler-queue.ts`).
  */
 import { fileURLToPath } from "node:url";
 
@@ -12,14 +13,16 @@ import {
   type WorkflowBundleWithSourceMap,
 } from "@temporalio/worker";
 
-import { createHostActivities, type EffectHandler } from "./activities.js";
+import { createEffectActivities, createHostActivities, type EffectRegistration } from "./activities.js";
+import { engineQueueRefusal, handlerKeysRefusal, handlerQueue } from "./handler-queue.js";
+import { workerGroup, type GroupedWorker } from "./worker-group.js";
 
-export { createHostActivities, type EffectContext, type EffectHandler, type HandlerRequest, type HostActivityOptions } from "./activities.js";
+export { createHostActivities, type EffectContext, type EffectHandler, type EffectRegistration, type HandlerRequest, type HostActivityOptions } from "./activities.js";
 export type { ScriptRequest } from "./host-machine.js";
 export { EffectResultKind, type Binding, type EffectResult } from "./port.js";
 export {
   ConfiguredResultKind,
-  configuredEffectHandler,
+  configuredEffectHandlers,
   decodeConfiguredEffects,
   parseConfiguredEffects,
   type ConfiguredEffect,
@@ -82,8 +85,18 @@ export function bindBuiltIns(built: WorkflowBundleWithSourceMap): WorkflowBundle
 export interface HostWorkerOptions {
   readonly connection: NativeConnection;
   readonly namespace?: string;
+  /** The engine's Task Queue, at most `engineQueueBytes` long and no handler's own. */
   readonly taskQueue: string;
-  readonly effects: EffectHandler;
+  /**
+   * The handlers this process serves, each protocol and operation at most once. An effect whose handler no process serves
+   * waits until one does; a process that serves other handlers never takes it.
+   */
+  readonly effects: readonly EffectRegistration[];
+  /**
+   * The calls of one handler this process has under way at once, `defaultCallsPerHandler` without it. Each handler has
+   * its own places, so one that hangs takes none of another's, nor of the population's Activities.
+   */
+  readonly callsPerHandler?: number;
   /**
    * The bound on one Script's evaluation, after which it is the effect's technical failure. A Script of a chain whose
    * Activities have less time (`HostConfig.effectStartToCloseMs`) ends within that instead.
@@ -92,15 +105,63 @@ export interface HostWorkerOptions {
   readonly identity?: string;
 }
 
-export async function createHostWorker(options: HostWorkerOptions): Promise<Worker> {
-  return Worker.create({
+/** The SDK's own default for all Activities of a Worker (1.27.0). */
+const defaultCallsPerHandler = 100;
+/** What a handler's Worker keeps open to ask for work, instead of the SDK's 10, since a process has one such Worker per handler. */
+const pollersPerHandler = 2;
+
+/** What one of the process's Workers serves; the engine's own also runs the Workflows. */
+export interface WorkerPart {
+  readonly taskQueue: string;
+  readonly activities: object;
+  readonly maxConcurrentActivityTaskExecutions?: number;
+  readonly maxConcurrentActivityTaskPolls?: number;
+}
+
+/** The engine's own Worker and one per handler, as `options` ask for them; throws when no process can serve them together. */
+export function workerParts(options: Omit<HostWorkerOptions, "connection">): { readonly engine: WorkerPart; readonly handlers: readonly WorkerPart[] } {
+  const calls = options.callsPerHandler ?? defaultCallsPerHandler;
+  const refusal = engineQueueRefusal(options.taskQueue) ?? handlerKeysRefusal(options.effects) ??
+    (Number.isSafeInteger(calls) && calls > 0 ? null : "callsPerHandler must be a positive integer");
+  if (refusal !== null) throw new TypeError(refusal);
+  const byQueue = new Map(options.effects.map((effect) => [handlerQueue(options.taskQueue, effect), effect.handler]));
+  return {
+    engine: { taskQueue: options.taskQueue, activities: createHostActivities({
+      scriptTimeoutMs: options.scriptTimeoutMs,
+      effects: async (request, context) => {
+        const handler = byQueue.get(handlerQueue(options.taskQueue, request));
+        if (handler === undefined) throw new Error(`no effect handler is registered for ${request.protocol}/${request.operation}`);
+        return handler(request, context);
+      },
+    }) },
+    handlers: [...byQueue].map(([taskQueue, handler]) => ({
+      taskQueue,
+      activities: createEffectActivities(handler),
+      maxConcurrentActivityTaskExecutions: calls,
+      maxConcurrentActivityTaskPolls: Math.min(pollersPerHandler, calls),
+    })),
+  };
+}
+
+/** The Workers of one process as one: they start, stop and fail together (`workerGroup`). */
+export type HostWorker = GroupedWorker;
+
+/**
+ * The process's Workers over `options.connection`, none of which polls before `run`. A handler list no process can serve is
+ * refused before any of them exists.
+ */
+export async function createHostWorker(options: HostWorkerOptions): Promise<HostWorker> {
+  const { engine, handlers } = workerParts(options);
+  const shared = {
     connection: options.connection,
     ...(options.namespace === undefined ? {} : { namespace: options.namespace }),
     ...(options.identity === undefined ? {} : { identity: options.identity }),
-    taskQueue: options.taskQueue,
-    workflowBundle: await loadWorkflowBundle(),
-    activities: createHostActivities({ effects: options.effects, scriptTimeoutMs: options.scriptTimeoutMs }),
-  });
+  };
+  const workflowBundle = await loadWorkflowBundle();
+  return workerGroup(await Promise.all([
+    Worker.create({ ...shared, ...engine, workflowBundle }),
+    ...handlers.map((handler) => Worker.create({ ...shared, ...handler })),
+  ]));
 }
 
 /** Replays one captured history against this package's bundle; a nondeterminism error rejects. */

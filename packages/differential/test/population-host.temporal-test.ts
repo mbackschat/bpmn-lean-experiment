@@ -14,7 +14,7 @@ import { after, before, test } from "node:test";
 import { runPopulation, timerInstanceId } from "@bpmn-lean/kernel";
 import { PopulationClient, ProcessClient, Scheduling, processInstanceWorkflowId, type JsonValue } from "@bpmn-lean/temporal-host/client";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
-import { EffectResultKind, createHostWorker } from "@bpmn-lean/temporal-host/worker";
+import { createHostWorker } from "@bpmn-lean/temporal-host/worker";
 
 import { projectRoot } from "./pipeline-target-support.ts";
 import { populationStepDigests } from "./population-digest.ts";
@@ -76,7 +76,7 @@ before(async () => {
     connection: environment.nativeConnection,
     taskQueue,
     scriptTimeoutMs: 1_000,
-    effects: async () => ({ kind: EffectResultKind.Success, outputs: [] }),
+    effects: [],
   });
   running = worker.run();
   processes = new ProcessClient(environment.client, taskQueue);
