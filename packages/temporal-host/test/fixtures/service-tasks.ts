@@ -6,7 +6,7 @@ export const user = (id: string): string => `<bpmn:userTask id="${id}"/>`;
 export const service = (id: string): string =>
   `<bpmn:serviceTask id="${id}" implementation="urn:bpmn-lean:effect:probe-v1" camunda:delegateExpression="\${bpmnLeanEffectHandler}"/>`;
 /** A Service Task with three runs at most, each due `period` after the one before it failed. */
-const retried = (id: string, period: string): string => service(id).replace("/>", ` camunda:asyncBefore="true"><bpmn:extensionElements>
+export const retried = (id: string, period: string): string => service(id).replace("/>", ` camunda:asyncBefore="true"><bpmn:extensionElements>
   <camunda:failedJobRetryTimeCycle>R3/${period}</camunda:failedJobRetryTimeCycle></bpmn:extensionElements></bpmn:serviceTask>`);
 const marked = (element: string, mark: "asyncBefore" | "asyncAfter"): string => element.replace(/^<bpmn:\w+/u, (tag) => `${tag} camunda:${mark}="true"`);
 /** `element`, which begins in a job. */

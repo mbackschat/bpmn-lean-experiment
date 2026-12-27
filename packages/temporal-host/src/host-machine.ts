@@ -86,7 +86,9 @@ export function effectKey(id: OccurrenceId, failures: number, retries: number | 
 /**
  * The work `view` needs at `nowMs` beyond `live`, and the live work it no longer has. An effect whose run is due later is
  * no Activity yet but a timer, so it neither holds a draining Run nor crosses into the next, which plans it again from the
- * committed due time. `startEffects = false` while the host drains towards Continue-As-New: no Activity starts, nor a
+ * committed due time. A due time delays a start and never withdraws one: an effect in `live` stays there while its wait is
+ * open, though `nowMs` be less than its due time again, as a Workflow's clock may move back, since withdrawing it would start
+ * the same run twice. `startEffects = false` while the host drains towards Continue-As-New: no Activity starts, nor a
  * timer that would only start one, so the Run quiesces, and the next Run starts the work afresh.
  */
 export function planHost(
@@ -104,7 +106,7 @@ export function planHost(
   for (const wait of view.openWaits) {
     if (wait.effect === undefined) continue;
     const key = effectKey(wait.id, wait.effect.failures, wait.effect.retries);
-    if (wait.effect.dueMs !== null && wait.effect.dueMs > nowMs) {
+    if (wait.effect.dueMs !== null && wait.effect.dueMs > nowMs && !live.effects.has(key)) {
       moved.push({ key, dueMs: wait.effect.dueMs });
       continue;
     }

@@ -76,6 +76,16 @@ test("an effect's run that a retry cycle moved is a timer until its due time and
   assert.deepEqual(machine.planHost(views.completed, live, noScripts, true, 60_999).cancelTimers, [key], "it goes with its wait");
 });
 
+test("a run under way or answered stays the host's when the clock reads less than its due time again, until its wait is gone", () => {
+  const key = machine.effectKey(views.effectOpen.openWaits[0]!.id, 0, 1);
+  const live = { timers: new Set<string>(), effects: new Set([key]) };
+  for (const starts of [true, false]) {
+    const kept = machine.planHost(views.effectFailedRunDue, live, noScripts, starts, 60_999);
+    assert.deepEqual([kept.cancelEffects, kept.awaitDue, kept.startEffects], [[], [], []], starts ? "not draining" : "draining");
+  }
+  assert.deepEqual(machine.planHost(views.completed, live, noScripts, true, 60_999).cancelEffects, [key]);
+});
+
 test("a draining host arms no timer for a due time and keeps the one it has", () => {
   const key = machine.effectKey(views.effectOpen.openWaits[0]!.id, 0, 1);
   assert.deepEqual(machine.planHost(views.effectFailedRunDue, nothingLive, noScripts, false, now).awaitDue, []);
