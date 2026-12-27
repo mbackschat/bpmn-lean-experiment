@@ -38,8 +38,10 @@ function isUnaskable(error: unknown): boolean {
  */
 export async function askDeployment<T>(client: Client, population: string, deploymentId: number,
   ask: (deployment: WorkflowHandle) => Promise<T>): Promise<{ readonly answer: T } | null> {
-  const deployment = client.workflow.getHandle(deploymentWorkflowId(population, deploymentId));
-  // One that closed only after its Query failed may have completed a Workflow Task between the two, so it is asked once more.
+  const workflowId = deploymentWorkflowId(population, deploymentId);
+  let deployment = client.workflow.getHandle(workflowId);
+  // One that closed only after its Query failed may have completed a Workflow Task between the two, so it is asked once
+  // more, by its Run: what is known closed is that Run alone, and another's failure would tell nothing of it.
   for (let closed = false; ; closed = true) {
     try {
       return { answer: await ask(deployment) };
@@ -47,7 +49,9 @@ export async function askDeployment<T>(client: Client, population: string, deplo
       if (error instanceof WorkflowNotFoundError) return null;
       if (!isUnaskable(error)) throw error;
       if (closed) return null;
-      if (!closedForGood[(await deployment.describe()).status.code]) throw error;
+      const { runId, status } = await deployment.describe();
+      if (!closedForGood[status.code]) throw error;
+      deployment = client.workflow.getHandle(workflowId, runId);
     }
   }
 }
