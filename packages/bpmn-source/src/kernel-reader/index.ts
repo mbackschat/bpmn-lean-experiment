@@ -12,7 +12,7 @@ import type { ElementRecord } from "../moddle-graph.js";
 import { executionListeners } from "./binding.js";
 import { priorities } from "./build.js";
 import { indexCompensation } from "./compensation.js";
-import { flowCondition, processDeclarations } from "./data.js";
+import { flowCondition, processDeclarations, requireOwnAssociationEnds } from "./data.js";
 import { drawnData } from "./drawn-data.js";
 import type { DrawnData } from "./drawn-data.js";
 import { isEventDefinition, readEvent } from "./events.js";
@@ -384,6 +384,8 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       definitions: ctx.definitions, consumedBy: ctx.consumedBy, standardReadBy: ctx.standardReadBy, inertAttributes: ctx.inertAttributes,
       extensionNamespaces,
     });
+    // After the classification, whose refusal of an Activity's Property says more than that of an association into it.
+    requireOwnAssociationEnds(ctx);
     diagramDeploymentFacts(ctx.definitions, parsed.unresolvedNotation, ctx.noteDeploymentFact);
     const program: KernelJson = {
       identity: {
