@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_LoopBodyJob"
+  targetNamespace="urn:bpmn-lean:scenarios:effect-later-runs:loop-body-job">
+  <bpmn:process id="Process_LoopBodyJob" name="A sequential loop whose body waits as one job, beside a Human Task that corrects its collection" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Ordered" />
+    <bpmn:serviceTask
+      id="ServiceTask_Charge"
+      name="Charge the order"
+      implementation="urn:bpmn-lean:effect:probe-v1"
+      camunda:delegateExpression="${bpmnLeanEffectHandler}"
+      camunda:asyncBefore="true">
+      <bpmn:multiInstanceLoopCharacteristics isSequential="true" camunda:collection="items" camunda:elementVariable="item" />
+    </bpmn:serviceTask>
+    <bpmn:userTask id="UserTask_Close" name="Close the order" />
+    <bpmn:endEvent id="EndEvent_Closed" />
+    <bpmn:parallelGateway id="Gateway_Fork" gatewayDirection="Diverging" />
+    <bpmn:userTask id="UserTask_Correct" name="Correct the items" />
+    <bpmn:endEvent id="EndEvent_Corrected" />
+    <bpmn:sequenceFlow id="Flow_Ordered_Fork" sourceRef="StartEvent_Ordered" targetRef="Gateway_Fork" />
+    <bpmn:sequenceFlow id="Flow_Fork_Charge" sourceRef="Gateway_Fork" targetRef="ServiceTask_Charge" />
+    <bpmn:sequenceFlow id="Flow_Fork_Correct" sourceRef="Gateway_Fork" targetRef="UserTask_Correct" />
+    <bpmn:sequenceFlow id="Flow_Correct_Corrected" sourceRef="UserTask_Correct" targetRef="EndEvent_Corrected" />
+    <bpmn:sequenceFlow id="Flow_Charge_Close" sourceRef="ServiceTask_Charge" targetRef="UserTask_Close" />
+    <bpmn:sequenceFlow id="Flow_Close_Closed" sourceRef="UserTask_Close" targetRef="EndEvent_Closed" />
+  </bpmn:process>
+</bpmn:definitions>

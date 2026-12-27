@@ -355,7 +355,7 @@ def stringMethod (method : JuelMethod) (receiver : String) (args : List JVal) : 
   | .endsWith => return .bool ((utf16 (← textArgument args.head?)).isSuffixOf units)
   | .indexOf => return indexResult (firstIndex (utf16 (← textArgument args.head?)) units)
   | .lastIndexOf => return indexResult (lastIndex (utf16 (← textArgument args.head?)) units)
-  | .concat => return .string (receiver ++ (← textArgument args.head?))
+  | .concat => return .string (← joinText receiver (← textArgument args.head?))
   | .substring =>
     let begin ← intArgument args.head?
     let finish ← if args.length == 1 then pure (units.length : Int) else intArgument args[1]?
@@ -369,9 +369,11 @@ def stringMethod (method : JuelMethod) (receiver : String) (args : List JVal) : 
     let target ← textArgument args.head?
     let replacement ← textArgument args[1]?
     let (targetUnits, replacementUnits) := (utf16 target, utf16 replacement)
-    if targetUnits.isEmpty then
-      whole (replacementUnits ++ (units.flatMap (· :: replacementUnits)))
-    else whole (replaceUnits targetUnits replacementUnits units)
+    let found := if targetUnits.isEmpty then units.length + 1 else matchCount targetUnits units
+    computedText (units.length + found * replacementUnits.length - found * targetUnits.length) fun _ =>
+      if targetUnits.isEmpty then
+        whole (replacementUnits ++ (units.flatMap (· :: replacementUnits)))
+      else whole (replaceUnits targetUnits replacementUnits units)
   | .size | .get | .containsKey | .containsValue => missingMethod
 
 def listMethod (method : JuelMethod) (items : List Value) (argument : JVal) : Eval JVal := do
@@ -437,8 +439,7 @@ recursion so that it is a single match site (guard 18). -/
 def visit (context : EvalContext) (sub : Nat → Eval JVal) : JuelNode → Eval JVal
   | .text value => .ok (.string value)
   | .composite parts => do
-    let rendered ← parts.mapM fun part => do toText (← sub part)
-    return .string (String.join rendered)
+    return .string (← parts.foldlM (init := "") fun joined part => do joinText joined (← toText (← sub part)))
   | .null => .ok .null
   | .bool value => .ok (.bool value)
   | .integer digits =>

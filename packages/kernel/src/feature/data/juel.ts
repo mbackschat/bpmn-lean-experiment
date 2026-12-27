@@ -13,9 +13,10 @@ import {
 import { EvaluationTag, type Evaluation } from "../../hooks.js";
 import type { EvalContext } from "../../state.js";
 import {
-  EqualClassTag, JValTag, NumberClass, OrderClassTag, bool, deciding, dotEe, double, elError, equalClass,
-  equalRank, fail, fromValue, integer, isList, isMap, isNull, long, nullValue, numberClass, numberRank, ok,
-  orderClass, orderRank, portable, siteValue, stopped, text, toBool, toDecimal, toLong, toText, unsupported,
+  EqualClassTag, JValTag, NumberClass, OrderClassTag, bool, computedText, deciding, dotEe, double, elError, equalClass,
+  equalRank, fail, firstIndex, fromValue, integer, isList, isMap, isNull, joinText, lastIndex, long, matchCount, nullValue,
+  numberClass, numberRank, ok, orderClass, orderRank, portable, replaceUnits, siteValue, stopped, text, toBool, toDecimal, toLong, toText,
+  unsupported,
   type Decimal, type Eval, type JVal,
 } from "./juel/coercion.js";
 
@@ -55,7 +56,9 @@ function node(context: EvalContext, nodes: readonly JuelNode[], at: number): Eva
         if (!value.ok) return stopped(value);
         const rendered = toText(value.value);
         if (!rendered.ok) return stopped(rendered);
-        out += rendered.value;
+        const joined = joinText(out, rendered.value);
+        if (!joined.ok) return stopped(joined);
+        out = joined.value;
       }
       return ok(text(out));
     }
@@ -616,10 +619,10 @@ function withText(argument: JVal | undefined, rule: (argument: string) => JVal):
   return value === null ? wrongArgument() : ok(rule(value));
 }
 
-/** `toUpperCase` or `toLowerCase`, whose `mapped` result holds only for ASCII text. */
-function asciiCase(receiver: string, mapped: string): Eval<JVal> {
+/** `toUpperCase` or `toLowerCase`, whose `mapping` holds only for ASCII text, which it never lengthens. */
+function asciiCase(receiver: string, mapping: (value: string) => string): Eval<JVal> {
   // dynamic-only(extension CIB-LIM-0010): Java maps a non-ASCII character by the JVM's default locale.
-  return isAscii(receiver) ? ok(text(mapped)) : unsupported("juel.nonAsciiText");
+  return isAscii(receiver) ? ok(text(mapping(receiver))) : unsupported("juel.nonAsciiText");
 }
 
 function stringMethod(method: JuelMethod, receiver: string, args: readonly JVal[]): Eval<JVal> {
@@ -633,17 +636,21 @@ function stringMethod(method: JuelMethod, receiver: string, args: readonly JVal[
     case JuelMethod.Equals:
       return ok(bool(textArgument(first) === receiver));
     case JuelMethod.Contains:
-      return withText(first, (argument) => bool(receiver.includes(argument)));
+      return withText(first, (argument) => bool(firstIndex(argument, receiver) >= 0));
     case JuelMethod.StartsWith:
       return withText(first, (argument) => bool(receiver.startsWith(argument)));
     case JuelMethod.EndsWith:
       return withText(first, (argument) => bool(receiver.endsWith(argument)));
     case JuelMethod.IndexOf:
-      return withText(first, (argument) => integer(receiver.indexOf(argument)));
+      return withText(first, (argument) => integer(firstIndex(argument, receiver)));
     case JuelMethod.LastIndexOf:
-      return withText(first, (argument) => integer(receiver.lastIndexOf(argument)));
-    case JuelMethod.Concat:
-      return withText(first, (argument) => text(receiver + argument));
+      return withText(first, (argument) => integer(lastIndex(argument, receiver)));
+    case JuelMethod.Concat: {
+      const suffix = textArgument(first);
+      if (suffix === null) return wrongArgument();
+      const joined = joinText(receiver, suffix);
+      return joined.ok ? ok(text(joined.value)) : stopped(joined);
+    }
     case JuelMethod.Substring: {
       const begin = intArgument(first);
       const end = args.length === 1 ? receiver.length : intArgument(second);
@@ -653,18 +660,17 @@ function stringMethod(method: JuelMethod, receiver: string, args: readonly JVal[
       return whole(receiver.slice(begin, end));
     }
     case JuelMethod.ToUpperCase:
-      return asciiCase(receiver, receiver.toUpperCase());
+      return asciiCase(receiver, (value) => value.toUpperCase());
     case JuelMethod.ToLowerCase:
-      return asciiCase(receiver, receiver.toLowerCase());
+      return asciiCase(receiver, (value) => value.toLowerCase());
     case JuelMethod.Trim:
       return ok(text(javaTrim(receiver)));
     case JuelMethod.Replace: {
       const target = textArgument(first);
       const replacement = textArgument(second);
       if (target === null || replacement === null) return wrongArgument();
-      // A function replacer, so that `$` in the replacement is literal as in Java's `CharSequence` overload; an empty
-      // target matches at every UTF-16 position, as Java's does.
-      return whole(receiver.replaceAll(target, () => replacement));
+      return computedText(receiver.length + matchCount(target, receiver) * (replacement.length - target.length),
+        () => whole(replaceUnits(target, replacement, receiver)));
     }
     case JuelMethod.Size:
     case JuelMethod.Get:

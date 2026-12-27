@@ -207,6 +207,9 @@
   "effect-host-double-marks": [
     "PC-AUTO-03"
   ],
+  "effect-later-runs": [
+    "PC-AUTO-03"
+  ],
   "end-listener-order": [
     "PC-DATA-06",
     "PC-SCOPE-07"

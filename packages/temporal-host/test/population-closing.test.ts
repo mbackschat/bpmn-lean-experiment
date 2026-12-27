@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { nothingBeside } from "./fixtures/scanned-population.ts";
 import { SignalAddressTag } from "@bpmn-lean/kernel";
 
 import { Order, orderInstances, orderProgram, recall } from "./fixtures/order-burst.ts";
@@ -135,7 +136,7 @@ async function run({ population: name, receivers, throws, wide = 0, used, waits 
       continue;
     }
     assert.ok(action.kind === "scanSnapshot", action.kind);
-    const answer = await history.budgetedScan(name, action, { room: (bytes, events) => fence.historyHolds(bytes, events), mayRoll: () => false,
+    const answer = await history.budgetedScan(name, action, { ...nothingBeside, room: (bytes, events) => fence.historyHolds(bytes, events), mayRoll: () => false,
       ahead: () => population.thrownAhead(port, state) }, readers);
     assert.ok(answer !== null);
     state = population.answer(port, frame, state, answer, populationCapacity.receivers);

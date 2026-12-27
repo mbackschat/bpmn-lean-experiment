@@ -1,0 +1,124 @@
+{
+  "kind": "scenario",
+  "id": "effect-later-runs-interrupted-at-the-incident",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "effect-later-runs-interrupting-event-subprocess",
+    "relativePath": "scenarios/open-rows/effect-later-runs/interrupting-event-subprocess.bpmn",
+    "sha256": "b4a0072e1b096a30301b31bf9cef7645975e74666c4f277146b4842085463f17",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "x",
+          "value": {
+            "kind": "integer",
+            "value": 1
+          }
+        }
+      ]
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "charge-fails",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "ServiceTask_Charge",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "charge-fails-2",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "ServiceTask_Charge",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "charge-fails-3",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "ServiceTask_Charge",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "technicalFailure"
+      }
+    },
+    {
+      "kind": "deliver",
+      "commandId": "stop-order",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "StartEvent_Stop",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Stop"
+        }
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "retry-incident",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "ServiceTask_Charge",
+        "activation": 1
+      },
+      "action": {
+        "kind": "retryIncident",
+        "generation": 1
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-stopped",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_Stopped",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionCreateScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/jobexecutor/AsyncContinuationJobHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/DefaultJobRetryCmd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/ExecutionEntity.java"
+    ]
+  }
+}

@@ -1268,6 +1268,76 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/effect-later-runs/condition-true-between-runs.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits.length",
+    "owners": [
+      "CIB-EXT-0038"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/effect-later-runs/end-listener-interrupted-alone.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/effect-later-runs/end-listener-interrupted-beside.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/effect-later-runs/listener-fails-then-raises.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/effect-later-runs/listener-writes-in-each-run.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/effect-later-runs/loop-body-corrected-collection.cibseven-evidence.json",
+    "firstDifference": "trace[4].openWaits[0].detail.dueMs",
+    "owners": [
+      "CIB-EXT-0049"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/effect-later-runs/loop-instance-corrected-collection.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/effect-later-runs/mapping-fails-then-raises.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0085"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/effect-later-runs/source-corrected-under-an-outer-name.cibseven-evidence.json",
+    "firstDifference": "trace[8].variables[2].value.value",
+    "owners": [
+      "CIB-EXT-0076"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/effect-later-runs/source-removed-then-restored.cibseven-evidence.json",
+    "firstDifference": "trace[8].openWaits[0].detail.assignee",
+    "owners": [
+      "CIB-EXT-0076"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/end-listener-order/cancel-call-order.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [

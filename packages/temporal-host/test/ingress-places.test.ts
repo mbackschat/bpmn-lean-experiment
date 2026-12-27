@@ -12,6 +12,7 @@ import { ServiceError, WorkflowUpdateFailedError } from "@temporalio/client";
 
 import { SignalAddressTag } from "@bpmn-lean/kernel";
 
+import { cibProgram, sizingModel } from "./fixtures/capacity-journey.ts";
 import { Order, inAWord, orderInstances, orderProgram, orderPublication, reachedBy, recall } from "./fixtures/order-burst.ts";
 import { TemporalStandIn, serverPlaces } from "./temporal-stand-in.ts";
 import type { JsonValue } from "../src/port.ts";
@@ -24,13 +25,13 @@ const { populationPort } = await load("population-port") as typeof import("../sr
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
 const { emptyShard, distinctAddresses, shardLookupAll, shardRegister } = await load("population-registry") as typeof import("../src/population-registry.ts");
 const { emitUpdateId, keyedLookup, keyedRegistration, populationIngressWorkflowId, registrationUpdateId, verdictUpdateId } = await load("population-address") as typeof import("../src/population-address.ts");
-const { emptyIngress, populationCapacity } = await load("population") as typeof import("../src/population.ts");
+const { emptyIngress, nextRunCode, populationCapacity } = await load("population") as typeof import("../src/population.ts");
 const { registrationCapacityCode } = await load("population-registration") as typeof import("../src/population-registration.ts");
 const { answerReserve, besideFanOutBytes, restingIngressBytes, widestCounts } = await load("population-carry") as typeof import("../src/population-carry.ts");
 const { packMessageScan, packReceivers } = await load("population-scan") as typeof import("../src/population-scan.ts");
 const { noRecords } = await load("population-keys") as typeof import("../src/population-keys.ts");
 const { fireTimerStart } = await load("timer-firing") as typeof import("../src/timer-firing.ts");
-const { countedDigits, receiverLoad, updateBudget } = await load("population-fence") as typeof import("../src/population-fence.ts");
+const { countedDigits, loads, receiverLoad, updateBudget } = await load("population-fence") as typeof import("../src/population-fence.ts");
 const { dueOffers, handedBack, noOffers, offered } = await load("emit-offers") as typeof import("../src/emit-offers.ts");
 const { canonicalBytes, chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
 const { historyBudget } = await load("population-history") as typeof import("../src/population-history.ts");
@@ -109,7 +110,7 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
   const closed: (readonly unknown[])[] = [];
   const calls = { scans: 0, deliveries: 0, deployments: 0, requestRecords: 0 };
   /** What a delivery waits for before it registers, so a test holds a fan-out under way, and what the shard and a deployment's start wait for. */
-  const gate = { opened: Promise.resolve(), shard: Promise.resolve(), deployment: Promise.resolve(), keys: Promise.resolve() };
+  const gate = { opened: Promise.resolve(), scan: Promise.resolve(), shard: Promise.resolve(), deployment: Promise.resolve(), keys: Promise.resolve() };
   /** The chain that offered an emit, told that it was handed back or settled. */
   const emitter = { wake: (_wake: import("../src/population-contract.ts").EmitWake): void => undefined, settle: (_revision: number): void => undefined };
   /** The commands' records, as their Workflows keep them. */
@@ -141,6 +142,7 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     scanPopulation: async ({ action }) => {
       if (action.kind !== "scanMessage" && action.kind !== "scanSignal") throw new Error(`unexpected ${action.kind}`);
       calls.scans += 1;
+      await gate.scan;
       const found = shardLookupAll(shard, keyedLookup(action.lookup)).map((workflowId) => ({ workflowId, ...chain(workflowId) }));
       return { next: null, answer: action.kind === "scanMessage"
         ? { kind: "messageScan", chains: found.map(({ workflowId, program, state }) =>
@@ -525,6 +527,58 @@ const boundWith = (bytes: number): number => {
   const frame = { population: "P", config, rolloverEvents: null, continuationBytes: 0, historyBytes: 0, queryBytes: 196_608 };
   return restingIngressBytes(frame, emptyIngress) + answerReserve(frame) + bytes;
 };
+
+test("deployments made while a scan takes its time fill the Run to its history budget and no further, and all are taken in the end", async () => {
+  // Above the room a scan wants of its Run, and as the real budget far above what the server suggests to end a Run at.
+  const historyBytes = 16 * 1_048_576;
+  const { call, settled, until, run, standing, gate, calls } = await ingress(0, 1, null, { historyBytes });
+  const program = await cibProgram(sizingModel(1, [], 150_000));
+  let open = (): void => undefined;
+  gate.scan = new Promise((resolve) => { open = resolve; });
+  const broadcast = call((client) => client.command("broadcast", recall));
+  await until("the scan", () => calls.scans === 1);
+  const first = run().info.runId;
+  const deployers = Array.from({ length: 60 }, (_, index) => call(async (client) => {
+    for (;;) {
+      try {
+        const answer = await client.registerDeployment({ deploymentRequestId: `more-${String(index)}`, digest: "d", program });
+        return "deploymentId" in answer ? answer.deploymentId : assert.fail(answer.refused);
+      } catch (error) {
+        // Its caller makes it again.
+        if (!(error instanceof NotTakenError) || error.code !== nextRunCode) throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
+    }
+  }));
+  await standing();
+  const { runId, historySize } = run().info;
+  assert.equal(runId, first, "a Run with a scan under way does not end");
+  assert.ok(historySize <= historyBytes, `${String(historySize)} bytes`);
+  assert.ok(historySize > historyBytes / 2, `${String(historySize)} bytes, so the budget is what turned the others away`);
+  open();
+  assert.equal(new Set(await settled(deployers)).size, deployers.length);
+  assert.deepEqual((await settled([broadcast])).map(inAWord), ["fanOut"]);
+  assert.notEqual(run().info.runId, first);
+  assert.equal(run().taskFailure, null);
+});
+
+test("a delivery under way keeps its room in the Run's history from a deployment, which the next Run takes", async () => {
+  const { call, settled, until, run, hold, calls, program, update } = await ingress(0, 1);
+  const request = { deploymentRequestId: "more", digest: "d", program, config };
+  const open = hold();
+  const broadcast = call((client) => client.command("broadcast", recall));
+  await until("the delivery", () => calls.deliveries === 1);
+  const first = run().info.runId;
+  // Room for the deployment and a few Workflow Tasks, and not for what the delivery and the answer's record may write.
+  run().info.historySize = historyBudget.bytes - loads.registerDeployment(request).bytes - 100_000;
+  const refused = update("registerDeployment", request).then(() => null, (error: unknown) => error);
+  assert.ok((await settled([refused]))[0] instanceof WorkflowUpdateFailedError);
+  open();
+  assert.deepEqual((await settled([broadcast])).map(inAWord), ["fanOut"]);
+  const [deployed] = await settled([call((client) => client.registerDeployment({ deploymentRequestId: "more", digest: "d", program }))]);
+  assert.ok(deployed !== undefined && "deploymentId" in deployed);
+  assert.notEqual(run().info.runId, first);
+});
 
 test("a broadcast under way reaches every receiver though commands behind it lengthen what the next Run must carry", async () => {
   const recalled = 30;

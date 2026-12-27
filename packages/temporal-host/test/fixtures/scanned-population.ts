@@ -69,7 +69,11 @@ export function populationClient(chains: number, deployments: number, starting: 
       asked.push(workflowId);
       return { receivers: starting.has(deploymentId) ? [{ deploymentId, startEvent: "S" }] : [], refusesVariables: false };
     }
+    if (byDeployment.has(workflowId) && (name === "messageStartCandidates" || name === "conditionalStarts")) return [{ deploymentId }];
     if (byDeployment.has(workflowId) && name === "summary") return { deploymentId };
     throw new Error(`unexpected Query ${name} of ${workflowId}`);
   });
 }
+
+/** The part of a scan's Run that holds its pages' room, for a Run that takes nothing beside the scan. */
+export const nothingBeside: Pick<import("../../src/population-history.ts").ScanRun, "holding"> = { holding: (_bytes, _events, read) => read() };

@@ -99,7 +99,7 @@ Each coercion is EL §1.18 as `TypeConverterImpl` implements it; "fails" means a
 |---|---|---|---|---|---|---|---|
 | Boolean (`TypeConverterImpl.java:30`) | false | false | itself | fails | fails | `"true"` in any ASCII case is true, anything else false | fails |
 | Integer (`:157`) | 0 | 0 | fails | itself | `BigDecimal.longValue`: truncated toward zero, low 64 bits | `Long.valueOf` over ASCII: optional sign and digits in range, else fails | fails |
-| Decimal (`:59`) | 0, scale 0 | 0, scale 0 | fails | `new BigDecimal(double)`: exact up to 2^53 in magnitude, beyond it `unsupported` (`juel.double`), since Java first rounds it to a double | itself | `new BigDecimal(String)` over ASCII, exponent forms and negative scales included, else fails; a scale beyond ±4096 is `unsupported` (`juel.decimalRange`), exact in Java but unbounded work in the kernel | fails |
+| Decimal (`:59`) | 0, scale 0 | 0, scale 0 | fails | `new BigDecimal(double)`: exact up to 2^53 in magnitude, beyond it `unsupported` (`juel.double`), since Java first rounds it to a double | itself | `new BigDecimal(String)` over ASCII, exponent forms and negative scales included, else fails; more than 4,096 digits, counted as written, or a scale beyond ±4096 is `unsupported` (`juel.decimalRange`), exact in Java but unbounded work in the kernel | fails |
 | Double (`:139`) | 0 | 0 | fails | succeeds | succeeds | succeeds when `Double.valueOf` accepts it, else fails | fails |
 | String (`:249`) | `""` | itself | `true`, `false` | decimal digits with sign | `BigDecimal.toString`, which switches to `E` notation for a negative scale or an adjusted exponent below −6 | itself | `unsupported` (`juel.collectionText`): Java's rendering depends on the host class |
 
@@ -118,7 +118,7 @@ Each coercion is EL §1.18 as `TypeConverterImpl` implements it; "fails" means a
 | `not` `!` | to Boolean, negated (EL §1.9.2) |
 | `empty` | true for null, `""`, an empty List or Map; false for every other value, never a failure; its operand is evaluated first, so `empty missing` fails (`BooleanOperations.java:176`; EL §1.10) |
 | `?:` | condition to Boolean; only the chosen branch is evaluated (`AstChoice.java:31`; EL §1.11) |
-| composite | each part evaluated left to right and coerced to String, then concatenated; the result is a String even for `${x}${x}` (`AstComposite.java:31`; EL §1.2.3) |
+| composite | each part evaluated left to right and coerced to String, then concatenated; the result is a String even for `${x}${x}` (`AstComposite.java:31`; EL §1.2.3); at the part that passes the text capacity it is `unsupported` (`juel.textCapacity`) and evaluates no later part |
 
 ### Identifiers and property access
 
@@ -149,10 +149,12 @@ The reader writes a call's method name as it stands; the codecs decode it throug
 | `substring(i)`, `substring(i, j)` | Integer `i`, `j` narrowed to 32 bits | | | out of range fails `juel.error`; a cut inside a surrogate pair is `unsupported` (`juel.surrogateSplit`) |
 | `toUpperCase()`, `toLowerCase()` | ASCII receivers | | | a receiver with a non-ASCII character is `unsupported` (`juel.nonAsciiText`): Java maps it by the JVM's default locale |
 | `trim()` | yes | | | strips characters up to U+0020 at both ends |
-| `concat(s)` | String `s` | | | String |
-| `replace(s, t)` | String `s`, `t` | | | every non-overlapping occurrence, left to right, Java's `CharSequence` overload; an empty `s` inserts `t` at every UTF-16 position, `unsupported` when that splits a surrogate pair |
+| `concat(s)` | String `s` | | | String, within the text capacity |
+| `replace(s, t)` | String `s`, `t` | | | every non-overlapping occurrence, left to right, Java's `CharSequence` overload; an empty `s` inserts `t` at every UTF-16 position, `unsupported` when that splits a surrogate pair; within the text capacity |
 | `get(x)` | | Integer `x` narrowed to 32 bits; outside the List fails `juel.error` | String key; absent is null | the element, class unknown |
 | `containsKey(k)`, `containsValue(v)` | | | String `k`; any `v`, three-valued | Boolean |
+
+A computed text has at most 1,050,624 UTF-16 units (`Feature.Data.Juel.textCapacity`), the longest result one `replace` gives three stored texts: `concat`, `replace` or a composite text that would be longer is `unsupported` (`juel.textCapacity`), decided from the lengths before the text is built ([CIB-LIM-0209](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0209--an-expression-that-computes-a-text-of-more-than-1050624-utf-16-units-or-reads-a-decimal-of-more-than-4096-digits-is-unsupported)). No other rule lengthens a text: a case is mapped only in ASCII, where it keeps the length.
 
 Every other name, `getClass`, `toString`, `hashCode` and every mutating method (`add`, `remove`, `put`, `set`, `clear`, …) included, is refused at admission. A Map's mutating `replace(k, v)` shares a listed name and arity; it reaches the evaluator only on a Map receiver, where `replace` is not listed, so it is `unsupported` and never runs.
 
@@ -321,7 +323,9 @@ A completion-condition failure, a non-Boolean result included, follows the stimu
 
 ### Instance bounds
 
-The kernel imposes no bound on the number of instances (root decision, 2026-11-10). That is the recorded decision under "Superseded first-profile restrictions" in the [Multi-Instance semantics](MULTI-INSTANCE-SEMANTICS-SPEC.md), and CIB imposes none either. A collection count is at most 32 anyway, the value domain's member limit per container ([data semantics](DATA-SEMANTICS-SPEC.md#values)). A cardinality count under `javaInt` is at most 2,147,483,647; above that it is `multiInstance.countRange`. Exhausting a host's capacity is an infrastructure failure, never a semantic outcome.
+A loop runs at most 20,000 instances (`Feature.MultiInstance.instanceCapacity`, root decision, 2026-12-27). A larger count is `unsupported` `multiInstance.countCapacity`, under every profile, count rule, mode and input failure rule, decided from the count before any instance is allocated ([CIB-LIM-0208](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0208--a-multi-instance-loop-of-more-than-20000-instances-is-unsupported)). The limit lies above what a host carries waiting and above what completes within one closure, so it takes away only a larger loop that ends early within the command that begins it. It replaces the root decision of 2026-11-10, which imposed no bound because exhausting a host's capacity is an infrastructure failure and never a semantic outcome. That reason does not hold here: one input's count makes the same Worker fail at every repetition of its Workflow Task, so no repair of the infrastructure ends it, and the kernel can tell from the count alone.
+
+A collection count is at most 32 anyway, the value domain's member limit per container ([data semantics](DATA-SEMANTICS-SPEC.md#values)). A cardinality count under `javaInt` beyond Java's `int` keeps its own code, `multiInstance.countRange`.
 
 ### Codes this level adds
 
@@ -339,6 +343,7 @@ The kernel imposes no bound on the number of instances (root decision, 2026-11-1
 | `multiInstance.ownInputReadsInstance` | admission | under `loopReferences`, a looping Activity's own input mapping reading a counter or the item (CIB-LIM-0019) |
 | `multiInstance.counterTarget` | admission | under `cibLocals`, a counter-named target written inside an instance (CIB-LIM-0020) |
 | `profile.multiInstanceCounters.none`, `profile.multiInstanceInputFailure.hold`, `profile.multiInstanceCounters.cibLocals` | admission | the option combinations above |
+| `multiInstance.countCapacity` | dynamic `unsupported` | a count above 20,000 instances (CIB-LIM-0208) |
 | `multiInstance.countRange`, `multiInstance.fractionalCount`, `multiInstance.resultShadowsInstance`, `multiInstance.sequentialResultLeftover` | dynamic `unsupported` | the count rules and the result locals above |
 | `multiInstance.notANumber`, `multiInstance.negativeCount`, `multiInstance.notACollection`, `multiInstance.completionNotBoolean` | failure | the rules above |
 

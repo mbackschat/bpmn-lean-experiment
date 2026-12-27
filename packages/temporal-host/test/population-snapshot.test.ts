@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { nothingBeside } from "./fixtures/scanned-population.ts";
 import {
   FanOutEntryTag, FanOutNextTag, PendingTag, ReceiverTag, SignalAddressTag, fanOutBegin, fanOutNext, fanOutRecord, fanOutSnapshot,
   linearizeReceivers, type FanOutEntry, type Receiver,
@@ -245,7 +246,7 @@ test("past the history budget the snapshot's fallback holds the receiver the who
     const [world, read] = rooted(instanceIds, new Set(called));
     const action = { kind: "scanSnapshot", lookup: { kind: "signal", address: signal }, deployments: [...world.starts.keys()], address: signal,
       variables: [], emitter: null, reach: 5 } as const;
-    const answer = await history.budgetedScan("P", action, { room: () => false, mayRoll: () => false, ahead: () => [action] }, {
+    const answer = await history.budgetedScan("P", action, { ...nothingBeside, room: () => false, mayRoll: () => false, ahead: () => [action] }, {
       page: async () => { throw new Error("a snapshot reads no scan page"); },
       snapshot: async () => { throw new Error("no page fits the budget"); },
       closing: async (request) => closing.firstReceiver(request, (asks, from) => snapshot.snapshotPage(read, asks.deployments, from, 1), { left: null, leave: () => undefined }),

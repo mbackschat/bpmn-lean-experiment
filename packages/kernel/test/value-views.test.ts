@@ -2,7 +2,8 @@
  * What each site that reads a value's kind answers for every kind (EXPRESSION-SEMANTICS-SPEC, "Results at a site";
  * `Kernel/State/Views.lean`): the value the site takes, or its own failure. A Double and a Date, which admission refuses
  * at every source (`value.double`, `value.date`), end each site `value-kind`; the runs step past that refusal. Each run
- * is replayed against the Lean kernel through lean-paired.ts.
+ * is replayed against the Lean kernel through lean-paired.ts. A text or number past the evaluator's capacity ends every site
+ * `unsupported`, whatever the site makes of a failed evaluation.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -11,7 +12,7 @@ import { decodeProgram, evaluate, step, stimulusFromJson, valuesOf } from "./lea
 import type { State } from "@bpmn-lean/kernel";
 
 import {
-  activity, base, catchEvent, channel, choice, computed, conditionOn, end, externalWork, juel, literalValue, loop, message, qName, replace,
+  activity, base, catchEvent, channel, choice, computed, conditionOn, end, externalWork, juel, literalValue, loop, mapping, message, qName, replace,
   task, text, userWork, wired, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -52,7 +53,8 @@ function answer(program: Json, stimuli: readonly Json[], read: (state: State) =>
   return read(state);
 }
 
-const begin: Json = { kind: "start", commandId: "start", instanceId: "I", variables: [] };
+const begin: Json = { kind: "start", commandId: "start", instanceId: "I",
+  variables: [{ name: "price", value: { kind: "decimal", coefficient: "15", scale: 1 } }] };
 const occurrence = (elementId: string): Json => ({ processInstanceId: "I", elementId, activation: 1 });
 
 const underCib = (program: Json, over: Json = {}): Json => withOptions(program, { evaluator: "juel", ...over });
@@ -149,4 +151,49 @@ for (const { site, lexeme = "2", run, answers: expected } of readers) {
     const found = Object.fromEntries(kinds.map((kind) => [kind, run(literalValue(valueOf(kind, lexeme)))]));
     assert.deepEqual(JSON.parse(JSON.stringify(found)), expected);
   });
+}
+
+/** `x.replace('', x)` of a text `x` of 33,824 units, itself computed: a text past the evaluator's capacity (CIB-LIM-0209). */
+const tooLong = ((): Json => {
+  const nodes: Json[] = [];
+  const add = (node: Json): number => nodes.push(node) - 1;
+  const inserted = (receiver: number, replacement: number): number =>
+    add({ call: { payload: { receiver, target: "replace", args: [add({ stringLiteral: { value: "" } }), replacement] } } });
+  const page = (length: number): number => add({ stringLiteral: { value: "a".repeat(length) } });
+  const [receiver, replacement] = [inserted(page(1024), page(32)), inserted(page(1024), page(32))];
+  inserted(receiver, replacement);
+  return juel(...nodes);
+})();
+/** `price < '9…9'` with 4,097 digits: a number past the evaluator's capacity. */
+const tooManyDigits = juel({ identifier: { name: "price" } }, { stringLiteral: { value: "9".repeat(4097) } }, { binary: { payload: { op: "lt", left: 0, right: 1 } } });
+/** What the kernel does not evaluate for its size, with the code every site answers. */
+const capacities: readonly (readonly [string, Json, string])[] = [
+  ["a text past the capacity", tooLong, "juel.textCapacity"], ["a number past the capacity", tooManyDigits, "juel.decimalRange"],
+];
+const missing = juel({ identifier: { name: "missing" } });
+
+/** The sites that treat a failed evaluation in a way of their own, with what each leaves then. */
+const lenient: readonly (readonly [string, (value: Json) => unknown, unknown])[] = [
+  ["a Sequence Flow's condition", (value) => answer(underCib(conditionOn(choice(["f2"])(base()), "f2", value)), [begin], committed), "rolledBack unknown-variable"],
+  ["a Conditional Event's predicate", (value) => answer(
+    catching({ condition: { payload: { condition: value, variableName: null, variableEvents: [] } } }), [begin], committed), "committed"],
+  ["a loop count that holds its occurrence", (value) => answer(
+    underCib(counting(value, "javaInt"), { multiInstanceInputFailure: "hold" }), [begin], opened), []],
+  ["a loop count that rolls back", (value) => answer(counting(value, "javaInt"), [begin], opened), "rolledBack unknown-variable"],
+  ["an input parameter", (value) => answer(
+    underCib(task(activity("T", userWork(), { inputs: [mapping("in", value)] }))(base())), [begin], opened), "rolledBack unknown-variable"],
+  ["a Data Association", (value) => answer(
+    underCib(task(activity("T", userWork(), { inputs: [mapping("in", value, "dataAssociation")] }))(base())), [begin], opened), []],
+  ["an external task's error definition", reported, ["T"]],
+];
+for (const [what, expression, code] of capacities) {
+  for (const [site, run, failed] of lenient) {
+    test(`${site} is unsupported by ${what}, never what a failed evaluation makes of it`, () => {
+      assert.deepEqual(run(missing), failed);
+      assert.equal(run(expression), `unsupported ${code}`);
+    });
+  }
+  for (const { site, run } of readers.filter(({ site }) => site !== "a JUEL read of a variable" && site !== "a candidate Collection's member")) {
+    test(`${site} is unsupported by ${what}`, () => assert.equal(run(expression), `unsupported ${code}`));
+  }
 }

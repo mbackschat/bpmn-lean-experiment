@@ -203,6 +203,8 @@ async function keysRoom(population: string, writes: KeyWrites | null): Promise<s
   return rooms.find((room) => room !== null) ?? null;
 }
 
+const isScan = ({ kind }: Action): boolean => kind === "scanSignal" || kind === "scanSnapshot" || kind === "scanMessage" || kind === "scanMessageStarts" || kind === "scanConditionalStarts";
+
 /** What an instance reached answers, once `collected` made the registration it handed over. */
 async function perform(population: PopulationIngressArgs, action: Action, run: ScanRun,
   reach: string, collected: <O>(handed: Handed<O>) => Promise<O>): Promise<Answer | null> {
@@ -316,7 +318,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     state.current?.routes.some(([, held]) => held === workflowId) === true && !earlyChains().has(workflowId) ? "receiver" : "other";
   /** Whether the Run takes an Update of `sender` with `load` that leaves `next`, and that the chain being reached does not send. */
   const takes = (next: IngressState<M>, load: Load, sender: Sender = "other"): boolean => !rolling &&
-    !(resumed && !acted && fence.acceptedUpdates >= updateBudget.resumed) && fence.lacks(next, 1, load, sender, admission) === null;
+    !(resumed && !acted && fence.acceptedUpdates >= updateBudget.resumed) && fence.admits(next, load, sender, admission);
 
   setHandler(populationResultQuery, (commandId, digest) => populationResult(state, commandId, digest));
   setHandler(populationDeploymentsQuery, () => registeredDeploymentIds(state));
@@ -538,7 +540,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       throw error;
     }
   };
-  const scanRun: ScanRun = { room: (bytes, events) => fence.scanHolds(state, bytes, events), mayRoll: () => acted && carriable(),
+  const scanRun: ScanRun = { room: (bytes, events) => fence.scanHolds(state, bytes, events), holding: (bytes, events, read) => fence.holding({ bytes, events }, read), mayRoll: () => acted && carriable(),
     ahead: () => thrownAhead(port, state) };
   /** The action under way needs more than this Run has left, and runs again in the next Run. */
   let rollsFirst = false;
@@ -620,7 +622,9 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     performed += 1;
     // A key record read waits for the deployment under way, which writes the records after the ingress holds it, so
     // the records read agree with the current deployments the ingress holds when it applies them.
-    const answered = await (action.kind === "readRegistry" ? serialized(() => perform(args, action, scanRun, reach(), collected)) : perform(args, action, scanRun, reach(), collected));
+    const work = () => perform(args, action, scanRun, reach(), collected);
+    // A scan tells what each of its pages may write (`budgetedScan`).
+    const answered = await fence.holding(isScan(action) ? noLoad : fence.actionLoad(action), () => action.kind === "readRegistry" ? serialized(work) : work());
     reaching = null;
     // The unanswered action leaves the state as `advance` left it, so the next Run's driver asks for it again.
     if (answered === null) {

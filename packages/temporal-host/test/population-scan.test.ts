@@ -14,7 +14,7 @@ import { defaultBounds } from "@bpmn-lean/kernel";
 
 import type { ClosingAnswer, ClosingPlace, ClosingRequest, ThrownSignal } from "../src/population-closing.ts";
 import { queryClient } from "./fixtures/query-service.ts";
-import { chainId, identity, population, populationClient, receiver, signal } from "./fixtures/scanned-population.ts";
+import { chainId, identity, nothingBeside, population, populationClient, receiver, signal } from "./fixtures/scanned-population.ts";
 
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
   typeof import("../src/population-activities.ts");
@@ -139,7 +139,7 @@ test("the read that closes a cascade records one request and one answer, and an 
     { silent: () => true, lost: (deploymentId) => deploymentId < deployments, asked });
   const beats: (readonly [ClosingPlace, number])[] = [];
   let [read, bytes] = [0, 0];
-  const answer = await history.budgetedScan(population, action, { room: () => false, mayRoll: () => false, ahead: () => [action] }, {
+  const answer = await history.budgetedScan(population, action, { ...nothingBeside, room: () => false, mayRoll: () => false, ahead: () => [action] }, {
     page: () => assert.fail("a snapshot reads no scan page"),
     snapshot: () => assert.fail("no page fits the budget"),
     closing: async (request) => {
@@ -284,7 +284,9 @@ test("a scan reads a page only while the Run's history leaves room for it, and a
  * rolling over gives the scan more room. `wants` lists what each snapshot page was asked for.
  */
 function scriptedScan(pages: number, budget: number, start: number, mayRoll: boolean) {
-  const read = { pages: 0, wants: [] as number[], closed: [] as number[] };
+  const read = { pages: 0, wants: [] as number[], closed: [] as number[], held: [] as boolean[] };
+  let held = 0;
+  const holds = (): void => { read.held.push(held >= scan.scanPageBytes); };
   let used = start;
   const chain = (index: number) => ({ workflowId: chainId(index), instanceId: identity(index), receivers: scan.packReceivers([receiver(index)]),
     refusesVariables: false });
@@ -292,23 +294,34 @@ function scriptedScan(pages: number, budget: number, start: number, mayRoll: boo
   const readers: import("../src/population-history.ts").ScanReaders = {
     page: async (_action, from) => {
       const index = from?.shard ?? 0;
+      holds();
       read.pages += 1;
       used += scan.scanPageBytes;
       return { answer: answer(index), next: index + 1 < pages ? { shard: index + 1, after: null, deployment: 0 } : null };
     },
     snapshot: async (_action, from, want) => {
       const index = from?.kind === "chains" ? from.shard : 0;
+      holds();
       read.pages += 1;
       read.wants.push(want);
       used += scan.scanPageBytes;
       return { answer: answer(index), next: index + 1 < pages && want > 1 ? { kind: "chains", instanceId: identity(index), shard: index + 1, workflowId: chainId(index) } : null };
     },
     closing: async ({ signals }) => {
+      holds();
       read.closed.push(signals.length);
       return { passed: 0, first: answer(0), lost: null };
     },
   };
-  const run = { room: (bytes: number) => used + bytes <= budget, mayRoll: () => mayRoll, ahead: () => [snapshotAction(0)] };
+  const holding: import("../src/population-history.ts").ScanRun["holding"] = async (bytes, _events, reads) => {
+    held += bytes;
+    try {
+      return await reads();
+    } finally {
+      held -= bytes;
+    }
+  };
+  const run = { holding, room: (bytes: number) => held + used + bytes <= budget, mayRoll: () => mayRoll, ahead: () => [snapshotAction(0)] };
   return { read, readers, run };
 }
 
@@ -340,6 +353,7 @@ test("a publication's scan past the budget rolls over where it can, and is answe
   const whole = scriptedScan(2, budget, 0, false);
   assert.equal((await history.budgetedScan(population, messageAction, whole.run, whole.readers))?.kind, "signalScan",
     "within the budget the scan answers whole");
+  assert.deepEqual([whole.read.held, last.read.held.every(Boolean)], [[true, true], true], "each page keeps its room while it is read, and no longer");
 });
 
 test("a cascade's snapshot asks for one receiver past its reach, and past the budget closes the cascade with one read", async () => {
@@ -353,6 +367,7 @@ test("a cascade's snapshot asks for one receiver past its reach, and past the bu
   assert.equal(answer?.kind, "closed");
   assert.deepEqual(answer?.kind === "closed" ? answer.first?.chains.map((chain) => chain.instanceId) : null, [identity(0)]);
   assert.deepEqual([stopped.read.closed, stopped.read.pages < 4], [[1], true], "no page past the budget, and one read of the Signals ahead");
+  assert.deepEqual([reached.read.held, stopped.read.held.every(Boolean)], [[true, true, true], true], "each read keeps its room while it is under way, the last one too");
 });
 
 // Progress: the ingress asks a scan's Run to roll over only once it acted (`mayRoll`), so a fresh Run, which cannot,

@@ -237,88 +237,94 @@ def juelNodes (nodes : List JuelNode) (site : Site := {}) : Option String :=
 def juelLanguage : String := "urn:cibseven:expression-language:juel"
 
 mutual
-/-- A literal value: a Double or a Date at any depth is refused until A3 gives the kernel their meaning, and an opaque
-value at any depth always, whose content only its host holds (CIB-LIM-0196). -/
-def literal : Value → Option String
+/-- The kinds no literal has yet: a Double or a Date at any depth is refused until A3 gives the kernel their meaning, and
+an opaque value at any depth always, whose content only its host holds (CIB-LIM-0196). -/
+def literalKind : Value → Option String
   | .double _ => some "value.double"
   | .date _ => some "value.date"
   | .opaque _ => some "value.opaque"
-  | .list items => literalItems items
-  | .map entries => literalEntries entries
+  | .list items => literalKinds items
+  | .map entries => entryKinds entries
   | .null _ | .bool _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ => none
 
-def literalItems : List Value → Option String
+def literalKinds : List Value → Option String
   | [] => none
-  | item :: items => literal item <|> literalItems items
+  | item :: items => literalKind item <|> literalKinds items
 
-def literalEntries : List (String × Value) → Option String
+def entryKinds : List (String × Value) → Option String
   | [] => none
-  | (_, value) :: entries => literal value <|> literalEntries entries
+  | (_, value) :: entries => literalKind value <|> entryKinds entries
 end
+
+/-- The one check of a literal value, wherever a model states one: its kinds (`literalKind`), then the value domain under
+`bounds` (`value.outsideDomain`, CIB-LIM-0198). A literal is static, so it is refused here; a Multi-Instance collection's
+items reach their variables without another check (`Kernel.Feature.MultiInstance.entryInput`). -/
+def literal (bounds : Bounds) (value : Value) : Option String :=
+  literalKind value <|> if inValueDomain bounds value then none else some "value.outsideDomain"
 
 /-- A Multi-Instance loop expression or a User Task field under `Evaluator.juel`: JUEL, a variable read or text
 ([Multi-Instance level](../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#multi-instance-level),
 [Task fields level](../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#task-fields-level)). CIB reads no declared
 language at either (`BpmnParse.java:1824-1838`, `:2829-2990`), so a declared one is refused; `counters` admits the
 counter names, which a completion condition and a field inside a Multi-Instance instance read. -/
-def loopAt (site : Site) : Expression → Option String
+def loopAt (bounds : Bounds) (site : Site) : Expression → Option String
   | .juel nodes => juelNodes nodes site
   | .variable name => juelName site name
-  | .literal value => literal value
+  | .literal value => literal bounds value
   | .simpleBoolean _ => some "expression.outsideJuel"
   | .foreign language _ => if language == juelLanguage then some "expression.juel.syntax" else some "multiInstance.expressionLanguage"
   | .unread form => some form.refusal
   | .script _ source => some (source.refusal "multiInstance.expressionLanguage")
 
 /-- A Multi-Instance collection or completion condition under `Evaluator.juel` (`loopAt`). -/
-def loopExpression (counters : Bool) : Expression → Option String := loopAt { counters }
+def loopExpression (bounds : Bounds) (counters : Bool) : Expression → Option String := loopAt bounds { counters }
 
 /-- A Multi-Instance cardinality under `Evaluator.juel` (`loopAt`), whose empty text is refused. -/
-def loopCardinality : Expression → Option String := loopAt { cardinality := true }
+def loopCardinality (bounds : Bounds) : Expression → Option String := loopAt bounds { cardinality := true }
 
 /-- A value source at `site`, a CIB one (`cib`) or a Data Association's; `mapping` and a Call's business key read
 their source by it. -/
-def valueSource (evaluator : Evaluator) (site : Site) (cib : Bool) : Expression → Option String
+def valueSource (options : ProfileOptions) (site : Site) (cib : Bool) : Expression → Option String
   | .unread form => some form.refusal
-  | .foreign _ _ => if evaluator == .juel && cib then some "expression.juel.syntax" else some "mapping.expression"
+  | .foreign _ _ => if options.evaluator == .juel && cib then some "expression.juel.syntax" else some "mapping.expression"
   | .script _ source => some (source.refusal "mapping.parameter.script")
   | .juel nodes =>
-    if evaluator == .simpleBoolean then some "mapping.expression"
+    if options.evaluator == .simpleBoolean then some "mapping.expression"
     else if cib then juelNodes nodes site else some "expression.juel.site"
   | .simpleBoolean body =>
-    if evaluator == .juel then some "expression.outsideJuel" else instanceRead site (.simpleBoolean body)
-  | .literal value => literal value
-  | .variable name => if evaluator == .juel then juelName site name else instanceRead site (.variable name)
+    if options.evaluator == .juel then some "expression.outsideJuel" else instanceRead site (.simpleBoolean body)
+  | .literal value => literal options.bounds value
+  | .variable name => if options.evaluator == .juel then juelName site name else instanceRead site (.variable name)
 
 /-- A structured value's map key: literal text, which CIB's EL reads as that String. A key expression is refused
 (`mapping.structuredParameter.keyExpression`, CIB-LIM-0085): it is the only source of a null, non-String or
 incomparable key, which CIB's `TreeMap` throws on and the value domain cannot hold; a text outside the grammar or an
 unread one is refused as a scalar source's is. -/
-def parameterKey (evaluator : Evaluator) (site : Site) : Expression → Option String
+def parameterKey (options : ProfileOptions) (site : Site) : Expression → Option String
   | .literal value =>
     match value with
     | .string _ => none
     | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _
     | .opaque _ =>
       some "mapping.structuredParameter.keyExpression"
-  | .foreign language source => valueSource evaluator site true (.foreign language source)
-  | .unread form => valueSource evaluator site true (.unread form)
-  | .script format source => valueSource evaluator site true (.script format source)
+  | .foreign language source => valueSource options site true (.foreign language source)
+  | .unread form => valueSource options site true (.unread form)
+  | .script format source => valueSource options site true (.script format source)
   | .variable _ => some "mapping.structuredParameter.keyExpression"
   | .juel _ => some "mapping.structuredParameter.keyExpression"
   | .simpleBoolean _ => some "mapping.structuredParameter.keyExpression"
 
 /-- Node `position`'s refusal at `site`; a child must be an earlier node. -/
-def parameterNode (evaluator : Evaluator) (site : Site) (position : Nat) (node : ParameterNode) : Option String :=
+def parameterNode (options : ProfileOptions) (site : Site) (position : Nat) (node : ParameterNode) : Option String :=
   let earlier (children : List Nat) : Option String :=
     if children.all (· < position) then none else some "mapping.structuredParameter.malformed"
   match node with
-  | .value body => valueSource evaluator site true body
+  | .value body => valueSource options site true body
   | .list items => earlier items
   | .map entries =>
     earlier (entries.map (·.value)) <|>
       (if entries.any (·.key.isEmpty) then some "mapping.structuredParameter.entryKey" else none) <|>
-      entries.findSome? (parameterKey evaluator site ·.keyValue)
+      entries.findSome? (parameterKey options site ·.keyValue)
   | .script _ => some "mapping.parameter.script"
   | .several values => earlier values <|> some "mapping.structuredParameter.severalValues"
 
@@ -337,7 +343,7 @@ keyless entry, a holder of several values and a script without a format, so unde
 def structured (options : ProfileOptions) (site : Site) (entry : Mapping) (nodes : List ParameterNode) : Option String :=
   structuredSelection options.structuredParameters <|> structuredDialect entry <|>
     if nodes.isEmpty then some "mapping.structuredParameter.malformed"
-    else nodes.zipIdx.findSome? fun (node, position) => parameterNode options.evaluator site position node
+    else nodes.zipIdx.findSome? fun (node, position) => parameterNode options site position node
 
 /-- A structured parameter CIB refuses deploying (`BpmnParseUtil.java:152-227`, CIB-LIM-0075's class), under
 `DeploymentErrors.cibDeployment` only: a holder of several values (`deployment.parameter.severalValues`), a map entry
@@ -394,15 +400,6 @@ def structuredBounds (bounds : Bounds) (entry : Mapping) : Option String :=
           (keyTexts node).all (·.utf8ByteSize ≤ bounds.textBytes)) then none
     else some "mapping.structuredParameter.bounds"
 
-/-- A literal source whose value leaves the value domain under `bounds` (`mapping.literalOutsideDomain`), which the
-mapping would write as a variable's value: a literal is static, so it is refused here rather than where it is written
-(`Kernel.Feature.Data.write`). Its kinds were read first (`literal`). -/
-def literalBounds (bounds : Bounds) (entry : Mapping) : Option String :=
-  match entry.source.expression? with
-  | some (.literal value) => if inValueDomain bounds value then none else some "mapping.literalOutsideDomain"
-  | some (.simpleBoolean _) | some (.variable _) | some (.juel _) | some (.foreign _ _) | some (.unread _)
-  | some (.script _ _) | none => none
-
 /-- A mapping's source at `site`. Under `Evaluator.juel` a CIB mapping (`ioParameter`, `callVariable`) may be JUEL, and
 an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. A `camunda:in` or
 `camunda:out` copy marked `local="true"` reads only the source scope's own variables (`CallableElementParameter.java:54-55`),
@@ -414,17 +411,16 @@ def mapping (options : ProfileOptions) (site : Site) (entry : Mapping) : Option 
   | .expression body =>
     let scopeLocal := if entry.scopeLocal then some "mapping.local" else none
     scopeLocal <|> scopedReference site entry <|> associationItem site entry <|>
-      valueSource options.evaluator site (entry.dialect != .dataAssociation) body
+      valueSource options site (entry.dialect != .dataAssociation) body
 
 /-- Every mapping one element carries, each list at its own site, in order: a structured parameter CIB refuses deploying
 before any mapping is read (`parameterDeployment`), then each mapping (`mapping`), then the static bounds of every
-structured parameter (`structuredBounds`) and of every literal source (`literalBounds`). Every site that admits a
-mapping reads its lists through this one check, so an Event's structured output passes the same rules as an Activity's. -/
+structured parameter (`structuredBounds`). Every site that admits a mapping reads its lists through this one check, so an Event's structured output passes the same rules as an Activity's. -/
 def mappings (options : ProfileOptions) (lists : List (Site × List Mapping)) : Option String :=
   let parameters := lists.flatMap (·.2)
   parameters.findSome? (parameterDeployment options.deploymentErrors) <|>
     lists.findSome? (fun (site, list) => list.findSome? (mapping options site)) <|>
-    parameters.findSome? (structuredBounds options.bounds) <|> parameters.findSome? (literalBounds options.bounds)
+    parameters.findSome? (structuredBounds options.bounds)
 
 /-- Whether a carried source is the empty String literal an empty `sourceExpression` reads as. -/
 def emptyText : Expression → Bool

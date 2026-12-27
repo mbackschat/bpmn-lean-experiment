@@ -88,6 +88,8 @@ export function loweredHistory(bytes: number): number | null {
 export interface ScanRun {
   /** Whether the Run's history stays within its budget once it records `bytes` and `events` more. */
   readonly room: (bytes: number, events: number) => boolean;
+  /** `read`, which may write `bytes` and `events` until it settles, so that nothing the Run takes meanwhile uses their room. */
+  readonly holding: <R>(bytes: number, events: number, read: () => Promise<R>) => Promise<R>;
   /** Whether a rollover first gives the scan more room: the Run acted already and can carry the item in flight. */
   readonly mayRoll: () => boolean;
   /** The Signals the cascade in flight has still to look up before a receiver it already holds (`thrownAhead`). */
@@ -117,16 +119,18 @@ export interface ScanReaders {
  */
 export async function budgetedScan(population: string, action: ScanAction, run: ScanRun, readers: ScanReaders): Promise<Answer | null> {
   if (!run.room(historyBudget.scanHeadroomBytes, scanHeadroomEvents()) && run.mayRoll()) return null;
-  const room = <C>(from: C | null, want: number | null) =>
-    run.room(scanPageCost(want === null ? { population, action, from } : { population, action, from, want }), historyBudget.pageEvents);
+  const cost = <C>(from: C | null, want: number | null) => scanPageCost(want === null ? { population, action, from } : { population, action, from, want });
+  const room = <C>(from: C | null, want: number | null) => run.room(cost(from, want), historyBudget.pageEvents);
   const scanned = action.kind === "scanSnapshot"
-    ? await snapshotPages(readers, action, action.reach + 1, room)
-    : await scanPages((from) => readers.page(action, from),
+    ? await snapshotPages({ ...readers, snapshot: (scan, from, want) => run.holding(cost(from, want), historyBudget.pageEvents, () => readers.snapshot(scan, from, want)) },
+      action, action.reach + 1, room)
+    : await scanPages((from) => run.holding(cost(from, null), historyBudget.pageEvents, () => readers.page(action, from)),
       action.kind === "scanSignal" || action.kind === "scanConditionalStarts" ? populationCapacity.receivers : null, (from) => room(from, null));
   if (scanned !== null) return scanned.answer;
   if (run.mayRoll()) return null;
   if (action.kind !== "scanSnapshot") return { kind: "historyBudget" };
-  return { kind: "closed", ...await closed(population, action.deployments, run.ahead(), readers.closing) };
+  return { kind: "closed", ...await closed(population, action.deployments, run.ahead(),
+    (request) => run.holding(scanPageCost(request), historyBudget.pageEvents, () => readers.closing(request))) };
 }
 
 /** A snapshot's pages until they hold `want` receivers, each asking for those the pages before it left. */

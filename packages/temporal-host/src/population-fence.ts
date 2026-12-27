@@ -25,6 +25,15 @@
  * all it has still to look up (`population-closing.ts`). The Run holds the room for that read from the scan to the last
  * receiver: a page is read, and a receiver reached, only where the read's requests still fit after it (`scanHolds`,
  * `lacksNext`). So past the budget come once a Run what its last receiver threw, that again, and one answer.
+ *
+ * An Update is taken only where the history holds it beside all that is under way, whether or not a fan-out needs
+ * receivers (`admits`): what the handlers may still write, what the driver's action may (`holding`) and that closing read.
+ * An action may take minutes, and the Run cannot end meanwhile. Whoever is refused makes its Update again and reaches the
+ * next Run, since a history that has no room for an Update is far past what the server suggests to end a Run at, a tenth
+ * of the budget: the Run ends after the action, which waits for no Update refused here, as the chain it reaches registers,
+ * asks and offers without this judgement. An idle Run sees the suggestion only as it takes an Update or an Activity
+ * answers, for the SDK evaluates no condition after a refused Update (`tryUnblockConditions`): a budget within one such
+ * step of the suggestion could refuse everybody for good.
  */
 import { canonicalBytes } from "./capacity.js";
 import { closingBytes } from "./population-closing.js";
@@ -183,9 +192,14 @@ export class RunFence<P, S, M> {
   /** Counts an Update the Run accepted, and its load until `handled` settles. */
   async accept<R>(load: Load, handled: () => Promise<R> | R): Promise<R> {
     this.accepted += 1;
+    return this.holding(load, handled);
+  }
+
+  /** `work`, an Update's handler or an action of the driver, which may write `load` until it settles. */
+  async holding<R>(load: Load, work: () => Promise<R> | R): Promise<R> {
     this.owe(load, 1);
     try {
-      return await handled();
+      return await work();
     } finally {
       this.owe(load, -1);
     }
@@ -257,6 +271,11 @@ export class RunFence<P, S, M> {
     return this.lacksFor(state, now, updates, load, sender) ?? (later === 0 ? null : this.freshLacks(state, later));
   }
 
+  /** Whether the Run takes an Update of `sender` with `load` that leaves `state`. */
+  admits(state: IngressState<M>, load: Load, sender: Sender, frame = this.frame): boolean {
+    return this.lacks(state, 1, load, sender, frame) === null && this.historyHolds(load.bytes + this.closing(state), load.events);
+  }
+
   /** The code of what this Run lacks to reach `receivers` of `state`'s fan-out beside those `updates`. */
   private lacksFor(state: IngressState<M>, receivers: number, updates: number, load: Load, sender: Sender): string | null {
     if (this.accepted + updates + keeps[sender] * receivers > updateBudget.perRun - updateBudget.margin) return fanOutCapacityCode;
@@ -281,7 +300,7 @@ export class RunFence<P, S, M> {
       events: record.events + receivers * receiverLoad.each.events };
   }
 
-  /** Whether the Run's history has room for `bytes` and `events` beside what the Updates being handled may write. */
+  /** Whether the Run's history has room for `bytes` and `events` beside what the Updates being handled and the driver's action may write. */
   historyHolds(bytes: number, events: number): boolean {
     return historyRoom(this.frame.historyBytes, this.history(), this.owed.bytes + bytes, this.owed.events + events);
   }
@@ -303,9 +322,14 @@ export class RunFence<P, S, M> {
   /** The code of what the Run lacks for the next receiver of `state`, handed `delivery`, and the read that closes the cascade behind it. */
   lacksNext(delivery: unknown, state: IngressState<M>): string | null {
     if (this.accepted > updateBudget.perRun - updateBudget.margin) return fanOutCapacityCode;
+    const { bytes, events } = this.actionLoad(delivery);
+    return this.historyHolds(bytes + this.closing(state), events) ? null : historyBudgetCode;
+  }
+
+  /** What the driver's `action` that is no scan may write, and the record after it; what a receiver throws may pass it once a Run. */
+  actionLoad(action: unknown): Load {
     const record = recordLoad(this.frame);
-    return this.historyHolds(canonicalBytes(delivery) + receiverLoad.each.bytes + record.bytes + this.closing(state),
-      receiverLoad.each.events + record.events) ? null : historyBudgetCode;
+    return { bytes: canonicalBytes(action) + receiverLoad.each.bytes + record.bytes, events: receiverLoad.each.events + record.events };
   }
 }
 
