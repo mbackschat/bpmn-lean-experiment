@@ -142,6 +142,24 @@ export async function observationOf(handle: WorkflowHandle): Promise<JsonValue> 
   return await readPages((from) => handle.query(observationQuery, from)) as JsonValue;
 }
 
+/** The snapshot of the chain or of the one Run behind `handle`. */
+async function hostViewOf(handle: WorkflowHandle<ProcessWorkflow>): Promise<HostSnapshot> {
+  return await readPages((from) => handle.query(hostViewQuery, from)) as HostSnapshot;
+}
+
+/** The verdict of a Run whose start committed nothing, which its result holds. */
+async function refusedStart(run: WorkflowHandle<ProcessWorkflow>): Promise<CommandResult> {
+  const result = await run.result();
+  switch (result.kind) {
+    case ResultKind.NotStarted: return { outcome: result.outcome, code: result.code, revision: null };
+    case ResultKind.Refused: return { outcome: "unsupported", code: result.code, revision: null };
+    case ResultKind.Ended:
+    case ResultKind.Halted:
+      throw new Error(`Workflow ${run.workflowId} ended as ${result.kind} without a committed start`);
+  }
+  return assertNever(result);
+}
+
 export class ProcessClient implements ProcessHost {
   constructor(private readonly client: Client, private readonly taskQueue: string) {}
 
@@ -153,7 +171,8 @@ export class ProcessClient implements ProcessHost {
    * registered and the ingress answered the Signals it threw, so the caller's next population command never overtakes
    * them. Sent with the start, it is the Run's first Update and no fence refuses it; should it fail all the same, the chain
    * says whether the start was answered for: if so it is committed, a committed one that was not is thrown, as a lost
-   * answer is, and one that did not commit answers the Run's own verdict.
+   * answer is, and one that did not commit answers the Run's own verdict. Only the Run this start began is asked: once
+   * Temporal retains it no longer, another start may hold the Workflow ID, whose verdict is not this one's.
    */
   async start(request: StartRequest): Promise<CommandResult> {
     const startWorkflowOperation = new WithStartWorkflowOperation<ProcessWorkflow>(workflowType, {
@@ -184,26 +203,21 @@ export class ProcessClient implements ProcessHost {
       // Except that the start committed nothing. A Query would replay its whole step on the closed Run (TD-008).
       if (error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
           error.cause.type === rejectionType && error.cause.message === startNotCommitted) {
-        return await this.refusedStart(request.workflowId);
+        return await refusedStart(await this.begunRun(request.workflowId, startWorkflowOperation, failure));
       }
     }
-    const snapshot = await this.hostView(request.workflowId);
-    if (snapshot.view === null) return await this.refusedStart(request.workflowId);
+    const run = await this.begunRun(request.workflowId, startWorkflowOperation, failure);
+    const snapshot = await hostViewOf(run);
+    if (snapshot.view === null) return await refusedStart(run);
     if (!snapshot.startAnswered) throw new Error(`the start of ${request.workflowId} committed and is not confirmed: its waits or Signals have no answer`, { cause: failure });
     return { outcome: "committed", code: null, revision: snapshot.revision };
   }
 
-  /** The verdict of a Run whose start committed nothing, which its result holds. */
-  private async refusedStart(workflowId: string): Promise<CommandResult> {
-    const result = await this.handle(workflowId).result();
-    switch (result.kind) {
-      case ResultKind.NotStarted: return { outcome: result.outcome, code: result.code, revision: null };
-      case ResultKind.Refused: return { outcome: "unsupported", code: result.code, revision: null };
-      case ResultKind.Ended:
-      case ResultKind.Halted:
-        throw new Error(`Workflow ${workflowId} ended as ${result.kind} without a committed start`);
-    }
-    return assertNever(result);
+  /** The Run `start` began, by the server's answer; without one its outcome is unknown, which `failure` caused. */
+  private async begunRun(workflowId: string, start: WithStartWorkflowOperation<ProcessWorkflow>, failure: unknown): Promise<WorkflowHandle<ProcessWorkflow>> {
+    const begun = await start.workflowHandle().catch(() => null) as { readonly firstExecutionRunId?: string } | null;
+    if (!begun?.firstExecutionRunId) throw new Error(`the outcome of the start of ${workflowId} is unknown: its Run is not known`, { cause: failure });
+    return this.client.workflow.getHandle<ProcessWorkflow>(workflowId, begun.firstExecutionRunId);
   }
 
   command(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult> {
@@ -235,8 +249,7 @@ export class ProcessClient implements ProcessHost {
   }
 
   async hostView(workflowId: string): Promise<HostSnapshot> {
-    const handle = this.handle(workflowId);
-    return await readPages((from) => handle.query(hostViewQuery, from)) as HostSnapshot;
+    return await hostViewOf(this.handle(workflowId));
   }
 
   publication(workflowId: string, afterRevision: number, limit = 100): Promise<PublicationPage> {

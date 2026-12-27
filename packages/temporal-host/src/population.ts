@@ -22,7 +22,7 @@ import type { HostConfig } from "./host-contract.js";
 import { IngressCapacityExceeded, admittedAtRest, answerReserve, committedEntry, fittedAtRest, ingressContinuationCode, startIdentity, type IngressFrame } from "./population-carry.js";
 import { entryBytes, fanningOut, recorded, roomFor, snapshotTaken, spent, stoppable, type AnswerBytes } from "./population-answer.js";
 import { noRecords, registryWrites, type DeploymentRequestRecord, type KeyWrites, type RegistryAsk, type RegistryRecords } from "./population-keys.js";
-import { firstHeld, firstSettled, lookedUpRecord, repeated, type CommandRecord, type SettledCommand, type Unrecorded } from "./population-record.js";
+import { firstHeld, firstSettled, heldCommand, lookedUpRecord, repeated, type CommandRecord, type SettledCommand, type Unrecorded } from "./population-record.js";
 import type { RegistryLookup, WaitAddress } from "./population-registry.js";
 import { scanReceivers } from "./population-scan.js";
 import {
@@ -618,10 +618,13 @@ export type Enqueued<M> = { readonly state: IngressState<M>; readonly ticket: nu
  * Accept a command for the queue, or refuse it before acceptance: a command beyond the stimulus bound, a full queue,
  * or one the ingress could no longer carry across Continue-As-New. While emitted hand-offs wait (`waiting`, see
  * `enqueueEmit`) every command is refused with `handOffsWaitingCode`: the room that frees is theirs first, in arrival
- * order.
+ * order. One that is queued or in flight already is that command sent again to a later Run, which knows no Update of the
+ * Run before: it takes no other place, whatever room is left, and its Update waits under the same ticket.
  */
 export function enqueueCommand<M>(frame: IngressFrame, state: IngressState<M>, commandId: string, commandKind: string, command: JsonValue,
   digest: string, waiting: readonly EmitReference[]): Enqueued<M> {
+  const held = heldCommand(state, commandId, digest);
+  if (held !== null) return { state, ticket: held.ticket };
   const refusal = commandRefusal(state, command);
   if (refusal !== null) return { refused: refusal };
   if (waiting.length > 0) return { refused: handOffsWaitingCode };

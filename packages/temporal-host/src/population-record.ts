@@ -121,7 +121,12 @@ export function populationResult<M>(state: IngressState<M>, commandId: string, d
   const settled = digest === null ? firstHeld(state, commandId, null)
     : firstRecorded(state, (held) => held.commandId === commandId && held.digest === digest);
   if (settled !== null) return { kind: "settled", answer: settled.answer as unknown as JsonValue };
-  const waiting = [...state.queue, ...(state.current === null ? [] : [state.current.item])];
-  return waiting.some((item) => item.kind === "command" && item.commandId === commandId && (digest === null || item.digest === digest))
-    ? { kind: "pending" } : { kind: "unknown" };
+  return { kind: heldCommand(state, commandId, digest) === null ? "unknown" : "pending" };
+}
+
+/** The command of `commandId`, and with `digest` of that content only, that is in flight or, first in the queue, waits; `null` for none. */
+export function heldCommand<M>(state: IngressState<M>, commandId: string, digest: string | null): CommandItem | null {
+  const waiting = [...(state.current === null ? [] : [state.current.item]), ...state.queue];
+  return waiting.find((item): item is CommandItem =>
+    item.kind === "command" && item.commandId === commandId && (digest === null || item.digest === digest)) ?? null;
 }
