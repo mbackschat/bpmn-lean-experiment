@@ -9,12 +9,12 @@
  * - Stray literal: no kernel module, Lean or TypeScript and its laws and proofs included, writes the figure of a bound
  *   as a numeric literal outside the two `Bounds` definitions; it reads the bound from the program's options instead.
  *   Only the three figures that are distinctive in kernel code (256, 1,024 and 16,384) are scanned: 4 and 32 are
- *   ordinary numbers there.
+ *   ordinary numbers there. A figure that equals a bound and is none carries a `guard-exception(8)` mark with its reason.
  */
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { emptyInputFinding, TokenKind, type KernelTree } from "./kernel-guard-scan.ts";
+import { emptyInputFinding, isJustified, TokenKind, type KernelTree } from "./kernel-guard-scan.ts";
 
 export type BoundName =
   "containerLevels" | "containerMembers" | "valueNodes" | "canonicalBytes" | "textBytes" | "instanceIdentityBytes" | "scriptAnswers" |
@@ -118,7 +118,7 @@ export function strayBoundLiteralFindings(tree: KernelTree): string[] {
     for (const token of source.tokens) {
       if (token.kind !== TokenKind.Number) continue;
       const bound = distinctive.get(figure(token.text));
-      if (bound !== undefined) {
+      if (bound !== undefined && !isJustified(source, token.line, 8)) {
         findings.push(`G8 ${source.file}:${token.line}: literal ${token.text} restates the ${bound} bound; read it from the program's Bounds`);
       }
     }

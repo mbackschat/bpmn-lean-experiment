@@ -27,6 +27,12 @@ const sumOf = (levels: number): Json[] => [one, ...Array.from({ length: levels -
 /** The table of `a.concat(a.concat(…))`, `levels` levels deep on its last side alone. */
 const concatOf = (levels: number): Json[] => [...Array.from({ length: levels }, () => a), ...Array.from({ length: levels - 1 }, (_, at) =>
   ({ call: { payload: { receiver: levels - 2 - at, target: "concat", args: [levels - 1 + at] } } }))];
+/** A composite text of `parts` parts: one node more than it has parts, two levels deep. */
+const partsOf = (parts: number): Json[] => [...Array.from({ length: parts }, () => ({ text: { value: "a" } })),
+  { composite: { parts: Array.from({ length: parts }, (_, at) => at) } }];
+/** `1`, then `levels` sums of the node before with itself: `levels + 1` nodes, which an evaluation visits `2^(levels + 1) - 1` times. */
+const doublingsOf = (levels: number): Json[] => [one, ...Array.from({ length: levels }, (_, at) =>
+  ({ binary: { payload: { op: "add", left: at, right: at } } }))];
 const informal = { unread: { form: { informal: { body: "the order is approved" } } } };
 const resource = { unread: { form: { resource: { payload: { language: "javascript", resource: "approved.js", body: "" } } } } };
 const unsourced = { unread: { form: "unsourced" } };
@@ -226,6 +232,32 @@ export const rows: readonly Row[] = [
     description: "a condition of 5,000 levels",
     mutate: underJuel(gatewayWith(juel(...sumOf(5000)))),
     control: underJuel(gatewayWith(juel(...sumOf(200)))),
+  },
+  {
+    code: "expression.juel.visits",
+    description: "a composite of 1,024 parts, one node more than an evaluation may visit",
+    mutate: juelInput(...partsOf(1024)),
+    control: juelInput(...partsOf(1023)),
+  },
+  {
+    // A shared child counts each time it is visited: ten doublings of one node are 2,047 visits by 11 nodes.
+    code: "expression.juel.visits",
+    description: "a sum that doubles itself ten times",
+    mutate: juelInput(...doublingsOf(10)),
+    control: juelInput(...doublingsOf(9)),
+  },
+  {
+    // 2^200 visits: the count stops at the limit and is no work of its own.
+    code: "expression.juel.visits",
+    description: "a condition that doubles itself as deep as an expression may nest",
+    mutate: underJuel(gatewayWith(juel(...doublingsOf(199)))),
+    control: underJuel(gatewayWith(juel(...doublingsOf(9)))),
+  },
+  {
+    // The depth decides before the visits do.
+    code: "expression.juel.depth",
+    description: "a sum that doubles itself one level deeper than an expression may nest",
+    mutate: juelInput(...doublingsOf(200)),
   },
   {
     // The first refused node decides before the depth does.

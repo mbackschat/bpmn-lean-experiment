@@ -43,12 +43,47 @@ function child(nodes: readonly JuelNode[], parent: number, index: number): boole
   return Number.isInteger(index) && index >= 0 && index < parent && index < nodes.length;
 }
 
-/** Node `at`; every child is an earlier node, so the recursion ends. */
+/** The first number of more digits than a Decimal computed here may have. */
+const decimalDigitsEnd = 10n ** decimalBound;
+
+/**
+ * A node's value, refused where it is a Decimal of more digits or of a scale further from 0 than `decimalBound`. Every
+ * operand is a node's value, so each operation over Decimals, one a later change adds included, starts from numbers within
+ * the bound and owes no check of its own. A text has none here: what can lengthen one asks `computedText`.
+ */
+function boundedDecimal(value: JVal): Eval<JVal> {
+  const decider = orderClass(value);
+  switch (decider.tag) {
+    case OrderClassTag.BigDecimal: {
+      const parts = toDecimal(value);
+      if (!parts.ok) return stopped(parts);
+      const [coefficient, scale] = parts.value;
+      return -decimalDigitsEnd < coefficient && coefficient < decimalDigitsEnd && -decimalBound <= scale && scale <= decimalBound
+        ? ok(value)
+        // dynamic-only(capacity CIB-LIM-0209): the digits and the scale depend on the run's data.
+        : unsupported("juel.decimalRange");
+    }
+    case OrderClassTag.Incomparable:
+    case OrderClassTag.Boolean:
+    case OrderClassTag.Text:
+    case OrderClassTag.Long:
+    case OrderClassTag.Double:
+      return ok(value);
+  }
+  return assertNever(decider);
+}
+
+/** Node `at`, its value bounded once here; every child is an earlier node, so the recursion ends. */
 function node(context: EvalContext, nodes: readonly JuelNode[], at: number): Eval<JVal> {
   const current = nodes[at];
   if (current === undefined) return unsupported("expression.juel.malformed");
-  const sub = (index: number): Eval<JVal> =>
-    child(nodes, at, index) ? node(context, nodes, index) : unsupported("expression.juel.malformed");
+  const value = visit(context, (index) =>
+    child(nodes, at, index) ? node(context, nodes, index) : unsupported("expression.juel.malformed"), current);
+  return value.ok ? boundedDecimal(value.value) : value;
+}
+
+/** One node, given `sub`, the evaluation of an earlier node: the one dispatch over `JuelNode`. */
+function visit(context: EvalContext, sub: (index: number) => Eval<JVal>, current: JuelNode): Eval<JVal> {
   switch (current.tag) {
     case JuelNodeTag.Text:
       return ok(text(current.value));

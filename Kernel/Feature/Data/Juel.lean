@@ -530,12 +530,27 @@ def visit (context : EvalContext) (sub : Nat → Eval JVal) : JuelNode → Eval 
   | .choice payload => do
     if ← toBool (← sub payload.condition) then sub payload.whenTrue else sub payload.whenFalse
 
-/-- Node `position`; every child is an earlier node, so the recursion ends. -/
+/-- The first number of more digits than a Decimal computed here may have. -/
+def decimalDigitsEnd : Nat := 10 ^ Double.decimalBound.toNat
+
+/-- A node's value, refused where it is a Decimal of more digits or of a scale further from 0 than `Double.decimalBound`.
+Every operand is a node's value, so each operation over Decimals, one a later change adds included, starts from numbers
+within the bound and owes no check of its own. A text has none here: what can lengthen one asks `computedText`. -/
+def boundedDecimal (value : JVal) : Eval JVal :=
+  match orderClass value with
+  | .bigDecimal => do
+    let (coefficient, scale) ← toDecimal value
+    if coefficient.natAbs < decimalDigitsEnd && scale.natAbs ≤ Double.decimalBound.toNat then .ok value
+    -- dynamic-only(capacity CIB-LIM-0209): the digits and the scale depend on the run's data.
+    else limit "juel.decimalRange"
+  | .incomparable | .boolean _ | .text | .long | .double => .ok value
+
+/-- Node `position`, its value bounded once here; every child is an earlier node, so the recursion ends. -/
 def node (context : EvalContext) (nodes : Array JuelNode) (position : Nat) : Eval JVal :=
   match nodes[position]? with
   | none => malformed
-  | some current =>
-    visit context (fun index => if index < position then node context nodes index else malformed) current
+  | some current => do
+    boundedDecimal (← visit context (fun index => if index < position then node context nodes index else malformed) current)
 termination_by position
 
 /-- Evaluate a JUEL node table against the context's variables, innermost binding first. -/

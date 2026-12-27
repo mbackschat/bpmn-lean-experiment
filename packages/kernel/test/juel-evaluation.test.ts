@@ -75,6 +75,8 @@ const marked = (t: Table): number => t.call(t.str("b"), "concat", t.call(longest
 const faces = (t: Table): number => t.call(t.str(page), "replace", t.str(""), t.str("\u{1F600}".repeat(256)));
 const tooLong: Expected = { unsupported: "juel.textCapacity" };
 const tooManyDigits: Expected = { unsupported: "juel.decimalRange" };
+/** The greatest whole number of 4,096 digits. */
+const nines = "9".repeat(4096);
 /** A number of 4,097 digits before its exponent. */
 const longOne = `1.${"0".repeat(4096)}`;
 
@@ -187,6 +189,20 @@ const rows: readonly Row[] = [
   { name: "a fraction's trailing zeros count as digits", build: (t) => t.bin("add", t.id("price"), t.str("1." + "0".repeat(4096))), expect: tooManyDigits },
   { name: "a sign, a point and an exponent are no digits", build: (t) => t.bin("gt", t.id("price"), t.str(`-${"9".repeat(4000)}.${"0".repeat(96)}e-4000`)), expect: { value: bool(true) } },
   { name: "a text of 4,097 digits before another letter is no number", build: (t) => t.bin("lt", t.id("price"), t.str("9".repeat(4097) + "x")), expect: { failure: "juel.error" } },
+  // The capacity of a computed Decimal, 4,096 digits and a scale within 4,096 (CIB-LIM-0209), decided on each node's result.
+  { name: "a difference of 4,096 digits", build: (t) => t.bin("gt", t.bin("sub", t.str(nines), t.id("one")), t.id("price")), expect: { value: bool(true) } },
+  { name: "a sum of 4,097 digits", build: (t) => t.bin("gt", t.bin("add", t.str(nines), t.id("one")), t.id("price")), expect: tooManyDigits },
+  { name: "a negative sum of 4,097 digits", build: (t) => t.bin("lt", t.bin("sub", t.str(`-${nines}`), t.id("one")), t.id("price")), expect: tooManyDigits },
+  { name: "a product of scale 4,096", build: (t) => t.bin("lt", t.bin("mul", t.id("one"), t.str("1e-4096")), t.id("price")), expect: { value: bool(true) } },
+  { name: "a product of scale 4,097", build: (t) => t.bin("lt", t.bin("mul", t.id("tenth"), t.str("1e-4096")), t.id("price")), expect: tooManyDigits },
+  { name: "a product of scale -4,096", build: (t) => t.bin("gt", t.bin("mul", t.id("one"), t.str("1e4096")), t.id("price")), expect: { value: bool(true) } },
+  { name: "a product of scale -4,097", build: (t) => t.bin("gt", t.bin("mul", t.bin("mul", t.id("one"), t.str("1e4096")), t.str("1e1")), t.id("price")), expect: tooManyDigits },
+  { name: "a quotient of 4,096 digits", build: (t) => t.bin("gt", t.bin("div", t.id("one"), t.str("1e-4095")), t.id("price")), expect: { value: bool(true) } },
+  { name: "a quotient of 4,097 digits", build: (t) => t.bin("gt", t.bin("div", t.id("one"), t.str("1e-4096")), t.id("price")), expect: tooManyDigits },
+  { name: "a zero of scale 4,097", build: (t) => t.bin("eq", t.bin("mul", t.bin("mul", t.id("one"), t.str("0e-4096")), t.id("tenth")), t.id("price")), expect: tooManyDigits },
+  { name: "a Decimal past the capacity ends the outer sum before its right operand is read", build: (t) => t.bin("add", t.bin("add", t.str(nines), t.id("one")), t.id("missing")), expect: tooManyDigits },
+  { name: "a choice does not compute the branch it leaves", build: (t) => t.choice(t.id("flag"), t.int("1"), t.bin("add", t.str(nines), t.id("one"))), expect: { value: classed(1, "long") } },
+  { name: "a division by zero fails before a quotient has digits", build: (t) => t.bin("div", t.str(nines), t.bin("sub", t.id("one"), t.id("one"))), expect: { failure: "juel.arithmetic" } },
   // The digits of an exponent are not counted: its value decides, after the grammar and the digits before it.
   { name: "zeros before an exponent's value do not count", build: (t) => t.bin("eq", t.id("price"), t.str(`15e-${"0".repeat(5000)}1`)), expect: { value: bool(true) } },
   { name: "an exponent of 20,000 digits is outside Java's scale", build: (t) => t.bin("lt", t.id("price"), t.str(`1e${"9".repeat(20_000)}`)), expect: { failure: "juel.error" } },

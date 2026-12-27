@@ -81,7 +81,7 @@ An expression evaluates against every binding visible from the site's scope occu
 
 ### Values during evaluation
 
-The evaluator computes over the portable kinds and Java's carriers for them: null; Boolean; Integer, two's-complement 64-bit, so `+`, `-`, `*` and unary `-` wrap as Java's `long` does; Decimal as `BigDecimal`, an Int coefficient and an Int scale, exact; Double as Java's 64-bit `double`, negative zero, the infinities and one NaN included, with [`Kernel.Double`](../../../Kernel/IL/Double.lean) as its arithmetic; String as a sequence of UTF-16 code units wherever Java indexes or orders it; List; Map. A Double is a result like any other value, but for negative zero, which no value may be: an expression computes with it, and one whose result it is, is `unsupported` (`juel.resultOutsideDomain`, CIB-LIM-0014).
+The evaluator computes over the portable kinds and Java's carriers for them: null; Boolean; Integer, two's-complement 64-bit, so `+`, `-`, `*` and unary `-` wrap as Java's `long` does; Decimal as `BigDecimal`, an Int coefficient and an Int scale, exact within 4,096 digits and a scale of ±4,096; Double as Java's 64-bit `double`, negative zero, the infinities and one NaN included, with [`Kernel.Double`](../../../Kernel/IL/Double.lean) as its arithmetic; String as a sequence of UTF-16 code units wherever Java indexes or orders it; List; Map. A Double is a result like any other value, but for negative zero, which no value may be: an expression computes with it, and one whose result it is, is `unsupported` (`juel.resultOutsideDomain`, CIB-LIM-0014).
 
 Each Integer during one evaluation carries its Java class, which only Java `equals` observes (EL's `==` converts both sides to `Long` first):
 
@@ -158,6 +158,8 @@ The reader writes a call's method name as it stands; the codecs decode it throug
 
 A computed text has at most 1,050,624 UTF-16 units (`Feature.Data.Juel.textCapacity`), the longest result one `replace` gives three stored texts: `concat`, `replace` or a composite text that would be longer is `unsupported` (`juel.textCapacity`), decided from the lengths before the text is built ([CIB-LIM-0209](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0209--an-expression-that-computes-a-text-of-more-than-1050624-utf-16-units-or-reads-a-decimal-or-double-of-more-than-4096-digits-is-unsupported)). No other rule lengthens a text: a case is mapped only in ASCII, where it keeps the length.
 
+A computed Decimal has at most 4,096 digits and a scale within ±4,096: a node whose value is another Decimal is `unsupported` (`juel.decimalRange`, CIB-LIM-0209), which `Feature.Data.Juel.node` decides once for every node, after the node's operation and before any other reads the value. So a branch a choice leaves decides nothing, and a failure of the operation itself comes first.
+
 Every other name, `getClass`, `toString`, `hashCode` and every mutating method (`add`, `remove`, `put`, `set`, `clear`, …) included, is refused at admission. A Map's mutating `replace(k, v)` shares a listed name and arity; it reaches the evaluator only on a Map receiver, where `replace` is not listed, so it is `unsupported` and never runs.
 
 ### Results at a site
@@ -210,6 +212,7 @@ Under a profile selecting `Evaluator.juel`, `Kernel.Admission.Data` refuses at a
 | `expression.juel.method`, `expression.juel.computedMethod` | a call to an unlisted name or argument count, mutating methods included; a method on a bracket target | the closed list |
 | `expression.juel.malformed` | an empty node table; a child index not below its parent's; an integer lexeme that is not digits only or exceeds 2^63−1 | the reader's output contract; never reachable from a well-formed reader |
 | `expression.juel.depth` | a node table nested more than 200 levels, a leaf counting one | the evaluator recurses over the table ([CIB-LIM-0210](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0210--an-expression-a-source-or-a-submitted-value-that-nests-more-than-200-levels-is-refused)); a text whose nesting leaves no node is the reader's `source.expressionDepth` |
+| `expression.juel.visits` | a node table an evaluation may visit more than 1,024 nodes of, a shared node counted as often as it is reached | the work of one evaluation ([CIB-LIM-0209](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0209--an-expression-that-computes-a-text-of-more-than-1050624-utf-16-units-or-reads-a-decimal-or-double-of-more-than-4096-digits-is-unsupported)); decided after the depth |
 | `expression.outsideJuel` | a Simple Boolean expression | one evaluator per profile |
 
 At a site Core does not admit, `Kernel.Admission.Subscriptions` and `Kernel.Admission.Data` (a Data Association mapping) refuse `.juel` as `expression.juel.site` under either evaluator. Under the standards profile `.juel` is refused as `mapping.expression` in a mapping and `flow.condition.foreign` in a condition, the codes `foreign` has there. `profile.evaluator.juel` is deleted: a profile may now select the evaluator.
