@@ -89,9 +89,11 @@ export enum EngineMessagePublicationStatus {
   IdentityConflict = "identityConflict",
   /**
    * The deployment does not serve Messages or the selected definition version is not deployed, so nothing was submitted;
-   * or the population refused the publication before accepting it (a full queue, a capacity bound, content its value
-   * codec cannot read, a configuration conflict), so it took no effect and its command identifier stays unrecorded: the
-   * same request may be made again, and takes effect once what refused it for the moment only, as a full queue, ended.
+   * or the population refused this sending before accepting it (a full queue, a capacity bound, content its value codec
+   * cannot read, a configuration conflict), so this sending took no effect. That is no verdict on the publication: an
+   * earlier sending whose answer was lost may have settled or wait still, which the evidence says as far as the
+   * population knows, or be on its way, which nobody knows. The same request may be made again: it answers an earlier
+   * one's result, and takes effect only once none was taken and what refused it, as a full queue, ended.
    */
   Refused = "refused",
 }
@@ -131,7 +133,7 @@ export async function publishEngineMessage(request: EngineMessagePublicationRequ
   if ("refused" in answer) {
     return {
       status: EngineMessagePublicationStatus.Refused,
-      failure: { code: answer.refused, evidence: `The population refused the publication before accepting it (${answer.refused}).` },
+      failure: { code: answer.refused, evidence: `The population refused this sending of the publication (${answer.refused}). ${earlierEvidence(answer)}` },
     };
   }
   const result = populationCommandResult(request.host, answer);
@@ -140,6 +142,11 @@ export async function publishEngineMessage(request: EngineMessagePublicationRequ
     return { status: EngineMessagePublicationStatus.IdentityConflict };
   }
   return { status: EngineMessagePublicationStatus.Resolved, result };
+}
+
+function earlierEvidence({ earlier }: PopulationRefusal): string {
+  if (earlier === undefined) return "No earlier one is known.";
+  return earlier.kind === "settled" ? "An earlier one settled, and its result stands." : "An earlier one waits for its result.";
 }
 
 /**

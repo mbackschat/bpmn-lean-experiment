@@ -65,7 +65,10 @@ const calledProcessMissingCode = "work.call.calledProcessMissing";
 
 export enum EngineDeploymentStatus {
   Registered = "registered",
-  /** The population refused the registration with the kernel's code (`deployment.messageStartName`) or its own. */
+  /**
+   * The population refused the registration with the kernel's code (`deployment.messageStartName`) or its own, and knows no
+   * earlier one of the same version and program that it took. One whose answer was lost and is still on its way is not seen.
+   */
   Refused = "refused",
   /** The population had no room for the registration at that moment; the same registration may be made again. */
   NotTaken = "notTaken",
@@ -121,17 +124,19 @@ export async function registerEngineDeployment(request: EngineDeploymentRequest)
     if (error instanceof NotTakenError) return { status: EngineDeploymentStatus.NotTaken, code: error.code };
     throw error;
   }
-  if ("refused" in answer) {
+  // A registration names no settings of the population's, so one that was completed stands though this sending named others.
+  const registered = "refused" in answer ? answer.earlier ?? { refused: answer.refused } : answer;
+  if ("refused" in registered) {
     return {
       status: EngineDeploymentStatus.Refused,
-      failure: { code: answer.refused, evidence: `The population refused the deployment (${answer.refused}).` },
+      failure: { code: registered.refused, evidence: `The population refused the deployment (${registered.refused}).` },
     };
   }
   return {
     status: EngineDeploymentStatus.Registered,
-    deploymentId: answer.deploymentId,
-    versions: answer.versions,
-    deployedAtMs: answer.deployedAtMs,
+    deploymentId: registered.deploymentId,
+    versions: registered.versions,
+    deployedAtMs: registered.deployedAtMs,
   };
 }
 

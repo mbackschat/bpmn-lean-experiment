@@ -42,7 +42,7 @@ import {
   emptyShard, registryCapacity, shardLookupAll, shardRegister, type KeyedRegistration, type RegistryLookup, type RegistryShardState,
 } from "./population-registry.js";
 import type { IngressFrame } from "./population-carry.js";
-import type { PopulationResult, UnsettledEmit } from "./population-contract.js";
+import type { PopulationResult, TakenCommand, UnsettledEmit } from "./population-contract.js";
 import type { HostView, JsonValue, PopulationPort, ReachOutcome, Wire } from "./port.js";
 
 /** A process chain as the population reads it: the deployment it runs, its program and its committed state. */
@@ -216,6 +216,12 @@ export class MemoryPopulation<P, S, M> {
   result(commandId: string): PopulationResult {
     const record = this.records.get(commandId);
     return record === undefined ? populationResult(this.ingress, commandId) as unknown as PopulationResult : { kind: "settled", answer: record.answer };
+  }
+
+  /** That a command of this content settled, with its first answer; `null` without a record or with other content's. */
+  recorded(commandId: string, digest: string): TakenCommand | null {
+    const record = this.records.get(commandId);
+    return record?.digest === digest ? { kind: "settled", answer: record.answer } : null;
   }
 
   /** Submit a population command; its answer once the driver ran it at `atMs`, or the code the ingress refused it with. */
