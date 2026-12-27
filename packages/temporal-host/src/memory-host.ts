@@ -12,11 +12,12 @@
  * earlier run, which the Workflow drops, cannot be told here. A population runs its driver at the host clock as soon as a command or
  * a chain's committed input gives it work, so a thrown Signal reaches its receivers before the input's caller resumes,
  * unless the ingress deferred its hand-off: the chain then carries it, as the Workflow does, and it is delivered once a
- * later input frees room. The caller resumes without waiting for that acceptance, where the Workflow's Update waits. It
+ * later input frees room. The caller resumes without waiting for the ingress's answer, where the Workflow's Update
+ * waits for one, a deferral included. It
  * drives no timers or Activities; a test that needs them uses the hosted witnesses. It has no Runs and answers every call
  * before the next, so it never refuses one for the Updates or the Event History of a Run (`host.capacity.updates`,
  * `host.capacity.updatesInFlight`, `host.capacity.history`). Nor does it join a repeat that a Run of Temporal joins by its
- * Update ID alone: it remembers a committed input only under a name made of its content (`inputUpdateId`), and judges one
+ * Update ID alone: it remembers a committed input only under a name of the form `inputUpdateId` makes of its content, and judges one
  * sent again under any other ID as a new input. A continuation drops the answers of refused
  * deliveries it has no room for; this host never continues, so once a chain answered more than the ledger's 1,024
  * deliveries, most of them refusals, it can hold fewer committed ones than the Workflow and take a larger input.
