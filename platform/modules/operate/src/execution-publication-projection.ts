@@ -14,6 +14,7 @@ import {
   ExecutionPublicationProjectionStatus,
 } from "./execution-publication-contracts.js";
 import type {
+  ExecutionPublicationMark,
   ExecutionPublicationProjectionImage,
 } from "./execution-publication-contracts.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
@@ -40,6 +41,20 @@ export function isOver({ state, stopped }: CurrentCommittedExecution): boolean {
 export function isFinal(image: ExecutionPublicationProjectionImage): boolean {
   return image.status === ExecutionPublicationProjectionStatus.Healthy && image.current !== null &&
     image.headRevision === image.producerHeadRevision && isOver(image.current);
+}
+
+/**
+ * `image` after a reading without a page. That the engine has no answer at the moment, or none any more, says nothing
+ * against an instance known to have ended outside it. That an instance can be read no more says nothing against one that is
+ * retained to its end, and settles no contradiction.
+ */
+export function markedExecutionPublication(
+  image: ExecutionPublicationProjectionImage, status: ExecutionPublicationMark,
+): ExecutionPublicationProjectionImage {
+  const { EndedOutside, Gap, Unavailable } = ExecutionPublicationProjectionStatus;
+  const stays = image.status === EndedOutside ? status === Unavailable
+    : status === EndedOutside && (image.status === Gap || isFinal(image));
+  return stays ? image : { ...image, status };
 }
 
 /** Validates one complete authoritative page against the retained prefix before advancing. */

@@ -31,6 +31,11 @@ export type FlowNodeMetricsSnapshot = DeepReadonly<{
     label: "allRetainedEvidence";
     /** How many of the instances stopped without a BPMN end, by why. */
     stopped: Record<ProcessStop, number>;
+    /**
+     * How many of the `stopped` instances add no steps, because what is retained of their steps does not reach their last
+     * state and the engine can tell no more. While it is not 0, every count in `flowNodes` is incomplete.
+     */
+    withoutSteps: number;
   };
   flowNodes: FlowNodeMetric[];
 }>;

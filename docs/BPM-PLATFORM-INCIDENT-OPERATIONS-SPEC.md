@@ -95,7 +95,8 @@ type PublicEffectOccurrenceId = DeepReadonly<{
 
 type PublicEffectIncidentId = DeepReadonly<{
   effectId: PublicEffectOccurrenceId;
-  generation: 1;
+  /** A positive safe integer; 1 is the first failure. */
+  generation: number;
 }>;
 
 type PublicEffectIncident = DeepReadonly<{
@@ -135,7 +136,7 @@ type PublicIncidentSnapshot = DeepReadonly<{
 
 The incident ID, nested effect ID, effect ID, hosting public Process identity, and Cancel Process identity must all agree exactly for these root-hosted profiles. The complete interaction is copied from the engine publication. The client chooses one published interaction but never constructs an occurrence or broad cancellation request.
 
-The aggregate is ordered by hosting Process-instance ID, effect Process-instance ID, BPMN element ID, numeric activation, and literal generation. Exact Unicode scalar ordering is used and no database, host, or locale order is public.
+The aggregate is ordered by hosting Process-instance ID, effect Process-instance ID, BPMN element ID, numeric activation, and numeric generation. Exact Unicode scalar ordering is used and no database, host, or locale order is public.
 
 ## Confirmed registration and current aggregation
 
@@ -197,7 +198,7 @@ type IncidentActionResult =
           };
     }>
   | DeepReadonly<{
-      state: "indeterminate";
+      state: "indeterminate" | "outcomeUnknown";
       actionId: string;
       interaction: IncidentActionRequest;
     }>;
@@ -205,7 +206,9 @@ type IncidentActionResult =
 
 The nonempty caller-generated `actionId` becomes the semantic command ID. Retry copies `{ kind, commandId, incidentId }`; Cancel copies `{ kind, commandId, processInstanceId, incidentId }`. An unseen action requires a fresh authorized snapshot containing the byte-equivalent interaction. Retained lookup precedes that fresh snapshot only for the exact bound actor and content, allowing response recovery after Retry removes the incident or Cancel closes the Process.
 
-Semantic `committed` maps only to `committed`. Other semantic outcomes preserve their exact outcome as `rejected`. A matching `processClosed` receipt is preserved as `rejected` with its exact terminal status because closure alone does not prove that this action committed. `processUnknown`, retention-indistinguishable absence, infrastructure loss after possible transmission, or a chain that had no room for the action at that moment (`notTaken`: `host.capacity.updatesInFlight`, `host.capacity.updates`, `host.capacity.history`) maps to `indeterminate`. An action that was not taken is not ended as a Work completion is, because it keeps no other action from the incident and recovery submits it again without the operator, in shared mode after a delay that [grows with every attempt](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#claiming-work). The [failed-Process addendum](BPM-PLATFORM-FAILED-PROCESS-SPEC.md#public-contract) includes exact failed closure after response loss or restart; mismatched Process identity remains indeterminate. Product 2 never promotes absence or a terminal receipt to action success.
+Semantic `committed` maps only to `committed`. For the first and only submission of an action, other semantic outcomes preserve their exact outcome as `rejected`, and a matching `processClosed` receipt is preserved as `rejected` with its exact terminal status because closure alone does not prove that this action committed. `processUnknown`, retention-indistinguishable absence, infrastructure loss after possible transmission, or a chain that had no room for the action at that moment (`notTaken`: `host.capacity.updatesInFlight`, `host.capacity.updates`, `host.capacity.history`) maps to `indeterminate`. An action that was not taken is not ended as a Work completion is, because it keeps no other action from the incident and recovery submits it again without the operator, in shared mode after a delay that [grows with every attempt](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#claiming-work). The [failed-Process addendum](BPM-PLATFORM-FAILED-PROCESS-SPEC.md#public-contract) includes exact failed closure after response loss or restart; mismatched Process identity remains indeterminate. Product 2 never promotes absence or a terminal receipt to action success.
+
+After a submission without a certain end, because its answer was lost, the server ended while it was under way or a recovery lease was handed over, the same refusals prove nothing about that earlier submission: the engine [remembers a bounded number of inputs](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#repeated-inputs), and one that committed and yielded since is judged as a new one. They then map to `outcomeUnknown` (2026-12-27). It is final for the action, which nothing submits again, and not for the step: while the step has an open incident, a new action with its own ID stays possible. That the step moved on never tells whose action moved it. No separate fact is stored about a first submission the chain had no room for, so an action whose first submission did nothing in this way and whose later one is refused ends as `outcomeUnknown` too, which is more careful than needed and never wrong.
 
 ## Durable action lifecycle and concurrency
 
@@ -215,22 +218,23 @@ Each action follows one closed lifecycle:
 reserved -> submitting -> committed
                       +-> rejected
                       +-> indeterminate
+                      +-> outcomeUnknown
 indeterminate -> submitting
 ```
 
-The reservation binds action ID, actor ID, exact interaction kind and content, hosting Process identity, and complete incident identity, its generation included, before any Product 1 call. Only a won `reserved` or reconciliation-owned `indeterminate` transition initiates a call. `submitting` after restart is retried only with the same content-bound command; a concurrent equivalent request in one running server never adds another live call. Local mode reconciles its `submitting` and `indeterminate` actions once at every start, all at once and for at most ten seconds; a later answer is still recorded, and an action that cannot be reconciled, or whose row or identity cannot be read, goes to the operator log without stopping the start. No database transaction spans Product 1.
+The reservation binds action ID, actor ID, exact interaction kind and content, hosting Process identity, and complete incident identity, its generation included, before any Product 1 call. Only a won `reserved` or reconciliation-owned `indeterminate` transition initiates a call, and only the call of a won `reserved` transition is a first submission; an action found `submitting` may have been sent. `submitting` after restart is retried only with the same content-bound command; a concurrent equivalent request in one running server never adds another live call. Local mode reconciles its `submitting` and `indeterminate` actions once at every start, all at once and for at most ten seconds; a later answer is still recorded, and an action that cannot be reconciled, or whose row or identity cannot be read, goes to the operator log without stopping the start. No database transaction spans Product 1.
 
 Equivalent retries return or reconcile the retained action. Another actor receives 403; changed content under the same action ID receives 409. Distinct action IDs are distinct explicit inputs. If authorized operators race Retry and Cancel, both reservations may cross Product 1, the Workflow orders the Updates, and Product 2 records each exact result. Product 2 makes no one-winner, one-call, or Retry-before-Cancel request-priority claim. At most one semantic transition can commit from the incident state, as the graduated engine specifications already establish.
 
 ### Repeated repairs
 
-A step that fails again after a Retry opens the next generation of its incident. Retry and Cancel are offered on every generation, without a limit on their number, and each action is reserved, recovered and recorded with the generation it was taken on (owner, 2026-12-27). Migration 0020 brings a shared database there with its records kept; a local data directory of an earlier release is refused with the message that asks for a new, empty one.
+A step that fails again after a Retry opens the next generation of its incident. Retry and Cancel are offered on every generation, without a limit on their number, and each action is reserved, recovered and recorded with the generation it was taken on (owner, 2026-12-27). Migration 0020 brings a shared database there with its records kept; a local data directory of an earlier release is refused, before any file in it is changed, with the message that asks for a new, empty one. Migration 0023 adds `outcomeUnknown` and changes no stored action: one that was open before it ends so once the engine refuses it.
 
-An action never moves to another generation. One action ID names one generation, so a repeat of an earlier repair returns that repair's retained result, and the same ID with another generation receives 409. An action whose generation is over when it arrives receives 409 before anything is stored. If the generation ends only after that check, through another operator or a repair in between, Product 1 refuses the command in the step that would have applied it, and Product 2 records it as rejected. The newer failure stays open in both cases.
+An action never moves to another generation. One action ID names one generation, so a repeat of an earlier repair returns that repair's retained result, and the same ID with another generation receives 409. An action is checked, before anything is stored, against the incidents Product 2 reads at that moment, and receives 409 when they no longer hold its generation. Local mode asks the engine for them. Shared mode reads its projection, which may be as old as the configured maximum age, so the check shows only what the projection held: a generation that is over can still pass it. Then, as when another operator or a repair ends the generation after the check, Product 1 refuses the command in the step that would have applied it, and Product 2 records a first submission as rejected. The newer failure stays open in both cases.
 
-An answer lost after the engine committed is found again by sending the same content-bound command, also when later generations have opened since, for as long as the engine remembers the command ([repeated inputs](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#repeated-inputs)). A command that never reached the engine is judged against the state it then meets, and is rejected when its generation is over.
+An answer lost after the engine committed is found again by sending the same content-bound command, also when later generations have opened since, for as long as the engine remembers the command ([repeated inputs](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#repeated-inputs)). When the engine no longer remembers it, the command is refused as one of a generation that is over, and the action ends as `outcomeUnknown`. A command that never reached the engine is judged against the state it then meets; when its generation is over it ends as `outcomeUnknown` too, since nothing tells it from the other.
 
-A repeated Retry calls the step's handler again under a new idempotency key, so a write outside the Process can happen again. The incident screen says so beside the Retry action from generation 2 on. When a refused or rejected action's incident is no longer current, the screen says that, and that a later failure is listed as a new generation.
+A repeated Retry calls the step's handler again under a new idempotency key, so a write outside the Process can happen again. The incident screen says so beside the Retry action from generation 2 on. When a refused or rejected action's incident is no longer current, the screen says that, and that a later failure is listed as a new generation. For an action whose outcome is unknown, the screen names its ID and generation and says that the engine's answer was lost and is no longer held, that the action may have taken effect, and that the operator should look at the step's current state; every audit view says the same. It is shown neither as rejected nor as successful.
 
 ## Platform audit
 
@@ -245,7 +249,7 @@ type IncidentAuditEvent = DeepReadonly<{
   incidentId: PublicEffectIncidentId;
   actionId: string;
   actionKind: "retryIncident" | "cancelIncidentProcess";
-  outcome: "reserved" | "committed" | "rejected" | "indeterminate";
+  outcome: "reserved" | "committed" | "rejected" | "indeterminate" | "outcomeUnknown";
 }>;
 ```
 
@@ -281,11 +285,11 @@ Wall-clock insertion order is platform audit order, never semantic execution ord
 The public routes are:
 
 - `GET /api/v1/incidents` for one complete current authorized snapshot;
-- `GET /api/v1/incidents/{processInstanceId}/{elementId}/{activation}/generations/1` for one exact current incident;
+- `GET /api/v1/incidents/{processInstanceId}/{elementId}/{activation}/generations/{generation}` for one exact current incident;
 - `PUT /api/v1/incident-actions/{actionId}` with one strict `IncidentActionRequest`;
 - `GET /api/v1/incident-audit` with exact optional filters and cursor.
 
-List, detail, audit pages, committed, and rejected results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an absent current incident is 404, changed action content or a requested interaction not currently published is 409, and an incomplete aggregate is 503 `incidentSnapshotUnavailable`. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
+List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an absent current incident is 404, changed action content or a requested interaction not currently published is 409, and an incomplete aggregate is 503 `incidentSnapshotUnavailable`. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
 
 The single public error catalog gains `incidentSnapshotUnavailable`; existing codes and envelopes stay byte-identical. The exact route-owned unions are:
 
@@ -351,7 +355,7 @@ The smallest executable witness starts two Product 2-confirmed instances through
 3. The complete aggregate distinguishes active zero-incident, active incident, closed, unknown, unavailable, recovered indeterminate, and both configured ceilings; any unresolved registration makes the whole request unavailable.
 4. Unauthorized list, detail, action, and audit requests perform zero engine calls and zero writes; the exact configured group grants all four surfaces without changing M3 task authorization.
 5. Wrong generation, element-only matching, mismatched nested effect identity, generic cancellation without the published Cancel interaction, extra fields, and changed action content fail before an engine call.
-6. Response loss and restart converge on the same action ID and exact result. `processUnknown` remains indeterminate; `processClosed` preserves exact status as rejected and is never promoted to committed.
+6. Response loss and restart converge on the same action ID and exact result. `processUnknown` remains indeterminate; `processClosed` preserves the exact status of a first submission as rejected, ends an earlier uncertain one as `outcomeUnknown`, and is never promoted to committed.
 7. Independent equivalent requests make one live Product 1 call. Distinct concurrent Retry and Cancel requests may make two calls, and independently captured engine results prove no more than one semantic commit without platform priority.
 8. Action and outbox transaction, sink insert, and acknowledgement crash points converge to one exact event per `(actionId, outcome)`; changed event content is integrity failure and both stores are inspected independently.
 9. Recursive public JSON, browser state, audit, and captured logs exclude locator, Workflow ID, Run ID, Task Queue, history, Activity attempt, retry count, cause, exception, stack trace, and transport command payload.

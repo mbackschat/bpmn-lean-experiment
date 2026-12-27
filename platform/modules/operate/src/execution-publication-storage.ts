@@ -94,7 +94,7 @@ export async function writeAppliedExecutionPublication(
 }
 
 /** Writes the header, stamped with the database's time exactly where `image` is whole. */
-async function writeExecutionPublicationHeader(
+export async function writeExecutionPublicationHeader(
   session: PostgresqlSession,
   image: ExecutionPublicationProjectionImage,
 ): Promise<void> {
@@ -437,6 +437,7 @@ function requireStatus(value: unknown): ExecutionPublicationProjectionStatus {
     case ExecutionPublicationProjectionStatus.Healthy:
     case ExecutionPublicationProjectionStatus.Gap:
     case ExecutionPublicationProjectionStatus.Unavailable:
+    case ExecutionPublicationProjectionStatus.EndedOutside:
       return value;
     default:
       throw new TypeError("stored publication status is invalid");

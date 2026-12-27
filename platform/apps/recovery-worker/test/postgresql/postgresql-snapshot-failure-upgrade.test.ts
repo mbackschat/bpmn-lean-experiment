@@ -54,8 +54,9 @@ const unreadable = { status: "unreadable", cause: new TypeError("damaged") } as 
 type SnapshotStep = PostgresqlIncidentSnapshotRecoveryStep | PostgresqlWorkSnapshotRecoveryStep;
 
 function outcome(result: Awaited<ReturnType<SnapshotStep["prepare"]>>): RecoveryHandlerOutcome {
-  if ("apply" in result) return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
-  if ("reason" in result) return { kind: RecoveryHandlerOutcomeKind.Retry };
+  if (result.kind === "complete") return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+  if (result.kind === "retry") return { kind: RecoveryHandlerOutcomeKind.Retry };
+  if (result.kind === "undecided") return assert.fail("a snapshot step leaves nothing undecided");
   return { kind: RecoveryHandlerOutcomeKind.Fail, failureCode: result.code, failureEvidence: new TextEncoder().encode(result.evidence) };
 }
 
@@ -170,7 +171,7 @@ if (baseUrl === undefined) {
     await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases WHERE state = 'leased'" });
 
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
-    assert.deepEqual(await epoch(), [{ epoch: 22 }]);
+    assert.deepEqual(await epoch(), [{ epoch: 23 }]);
     assert.deepEqual(await leases(snapshotFamilies), []);
     const setAside = snapshotFamilies.map((family) => `${family}.before-epoch-22`);
     const diagnoses = failedBefore.map((row) => ({ ...row, family: `${String(row.family)}.before-epoch-22` }));

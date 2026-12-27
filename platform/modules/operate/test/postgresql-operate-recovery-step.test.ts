@@ -17,6 +17,7 @@ import {
 test("PostgreSQL Operate recovery exposes one erasable closed step result", () => {
   assert.deepEqual(Object.values(PostgresqlOperateRecoveryStepKind), [
     "complete",
+    "undecided",
     "retry",
     "fail",
   ]);

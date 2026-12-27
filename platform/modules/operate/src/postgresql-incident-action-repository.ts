@@ -28,6 +28,7 @@ import {
 } from "./incident-contracts.js";
 import {
   decodeStoredAction,
+  isEndedIncidentAction,
   requireNonemptyString,
   sameJson,
   snapshotActionBinding,
@@ -91,8 +92,8 @@ export class PostgresqlIncidentActionRepository
 
   async applyRecoverySubmission(
     session: PostgresqlSession, expectedValue: StoredIncidentAction,
-  ): Promise<void> {
-    await applyPostgresqlIncidentRecoverySubmission(
+  ): Promise<boolean> {
+    return applyPostgresqlIncidentRecoverySubmission(
       incidentRecoveryStorage,
       session,
       expectedValue,
@@ -202,11 +203,12 @@ export class PostgresqlIncidentActionRepository
           const row = updated.rows[0];
           return row === undefined
             ? { kind: "conflict" }
-            : { kind: "acquired", action: decodeActionRow(row) };
+            : { kind: "acquired", from: action.state, action: decodeActionRow(row) };
         }
         case "submitting":
         case "committed":
         case "rejected":
+        case "outcomeUnknown":
           return { kind: "retained", action };
       }
     });
@@ -233,7 +235,7 @@ export class PostgresqlIncidentActionRepository
       if (current === null || !sameJson(current.binding, binding)) {
         return { kind: "conflict" };
       }
-      if (current.state === "committed" || current.state === "rejected") {
+      if (isEndedIncidentAction(current.state)) {
         return sameJson(current.result, result)
           ? { kind: "retained", action: current }
           : { kind: "conflict" };

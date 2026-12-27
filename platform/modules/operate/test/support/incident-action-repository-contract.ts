@@ -59,6 +59,7 @@ export function incidentAudit(
     committed: "002",
     rejected: "003",
     indeterminate: "004",
+    outcomeUnknown: "005",
   }[outcome];
   return {
     eventId,
@@ -121,9 +122,9 @@ export function registerIncidentActionRepositoryContract(
         )).kind,
         "forbidden",
       );
-      assert.equal(
-        (await fixture.incidents.beginSubmission("action-1", binding)).kind,
-        "acquired",
+      assert.deepEqual(
+        await fixture.incidents.beginSubmission("action-1", binding),
+        { kind: "acquired", from: "reserved", action: { binding, state: "submitting", result: null } },
       );
       assert.equal(
         (await fixture.incidents.beginSubmission("action-1", binding)).kind,
@@ -194,6 +195,39 @@ export function registerIncidentActionRepositoryContract(
       assert.deepEqual(
         (await fixture.incidents.listUndeliveredAuditEvents()).map(({ ordinal, event }) => [ordinal, event.incidentId.generation]),
         [[1, 1], [2, 2], [3, Number.MAX_SAFE_INTEGER]],
+      );
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
+  test(`${label} ends an action whose outcome nobody can tell any more as unknown, for good`, async () => {
+    const fixture = await create();
+    try {
+      await fixture.processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+      const binding = incidentBinding("unknown-repair", "operator-a", 2);
+      const result = (state: "committed" | "indeterminate" | "outcomeUnknown") =>
+        ({ state, actionId: binding.actionId, interaction: binding.interaction }) as const;
+      await fixture.incidents.reserve(binding, incidentAudit(binding, "reserved"));
+      await fixture.incidents.beginSubmission(binding.actionId, binding);
+      await fixture.incidents.recordOutcome(binding, result("indeterminate"), incidentAudit(binding, "indeterminate"));
+      const again = await fixture.incidents.beginSubmission(binding.actionId, binding);
+      assert.equal(again.kind === "acquired" && again.from, "indeterminate");
+      const unknown = { binding, state: "outcomeUnknown", result: result("outcomeUnknown") } as const;
+      assert.deepEqual(
+        await fixture.incidents.recordOutcome(binding, unknown.result, incidentAudit(binding, "outcomeUnknown")),
+        { kind: "recorded", action: unknown },
+      );
+      assert.deepEqual(await fixture.incidents.get(binding.actionId), unknown);
+      assert.deepEqual(await fixture.incidents.beginSubmission(binding.actionId, binding), { kind: "retained", action: unknown });
+      assert.deepEqual(
+        await fixture.incidents.recordOutcome(binding, result("committed"), incidentAudit(binding, "committed")),
+        { kind: "conflict" },
+      );
+      assert.deepEqual(await fixture.incidents.listReconciliableActionIds((error) => { throw error; }), []);
+      assert.deepEqual(
+        (await fixture.incidents.listUndeliveredAuditEvents()).map(({ event }) => [event.actionId, event.incidentId.generation, event.outcome]),
+        ["reserved", "indeterminate", "outcomeUnknown"].map((outcome) => [binding.actionId, 2, outcome]),
       );
     } finally {
       await fixture.dispose();

@@ -18,6 +18,7 @@ export enum FixtureIncidentCollectionState {
 export enum FixtureIncidentActionState {
   Stable = "stable",
   RetryResponseLoss = "retryResponseLoss",
+  OutcomeUnknown = "outcomeUnknown",
   Pending = "pending",
 }
 
@@ -260,6 +261,10 @@ async function fulfillIncidentAction(
             interaction: request,
           });
       }
+    case FixtureIncidentActionState.OutcomeUnknown:
+      return attempt === 1
+        ? route.abort("connectionfailed")
+        : json(route, { state: "outcomeUnknown", actionId, interaction: request });
   }
 }
 

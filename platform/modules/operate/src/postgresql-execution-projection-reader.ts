@@ -369,8 +369,8 @@ type ProjectionHeader = Readonly<{
 
 /**
  * What a projection's row is, by the columns its writers set together (`postgresql-execution-recovery-storage.ts`,
- * `postgresql-flow-node-occurrence-recovery-storage.ts`): `null` for one that is absent or marked unavailable, which
- * recovery makes or repairs, and a header for a healthy one. Throws for a gap, which recovery never continues over, and
+ * `postgresql-flow-node-occurrence-recovery-storage.ts`): `null` for one that is absent, marked unavailable, which
+ * recovery makes or repairs, or marked as of an instance that can be read no more, and a header for a healthy one. Throws for a gap, which recovery never continues over, and
  * for columns no writer leaves: only a row that reached its producer's head and `carriesHead`, the state committed there,
  * is observed as whole. The schema gives both tables one set of statuses.
  */
@@ -383,6 +383,7 @@ function decodeHeader(
   switch (row.status) {
     case null:
     case ExecutionPublicationProjectionStatus.Unavailable:
+    case ExecutionPublicationProjectionStatus.EndedOutside:
       return null;
     case ExecutionPublicationProjectionStatus.Gap:
       throw new DiagnosedFailure(FailureDiagnosis.ExecutionHistoryRefused, { processInstanceId });

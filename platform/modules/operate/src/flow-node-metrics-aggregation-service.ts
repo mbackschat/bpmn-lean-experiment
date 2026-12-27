@@ -25,7 +25,9 @@ import type {
   FlowNodeOccurrenceReconciliationService,
 } from "./flow-node-occurrence-reconciliation-service.js";
 import { isFinal } from "./execution-publication-projection.js";
+import { reachesRetainedState } from "./flow-node-occurrence-projection.js";
 import type { ProjectedFlowNodeOccurrence } from "./flow-node-occurrence-projection.js";
+import type { OperateProcessRegistration } from "./incident-contracts.js";
 
 export type FlowNodeMetricsDefinitionReference = Readonly<{
   processId: string;
@@ -50,7 +52,7 @@ export type FlowNodeMetricsAggregationServiceOptions = Readonly<{
   definitions: FlowNodeMetricsDefinitionResolver;
   population: Pick<ProcessInstanceRepository, "listExactDefinitionVersion">;
   executions: Pick<ExecutionPublicationReconciliationService, "reconcile">;
-  occurrences: Pick<FlowNodeOccurrenceReconciliationService, "reconcile">;
+  occurrences: Pick<FlowNodeOccurrenceReconciliationService, "reconcile" | "retained">;
 }>;
 
 /** Produces one all-or-unavailable exact-version aggregate from the request-start cut. */
@@ -73,23 +75,15 @@ export class FlowNodeMetricsAggregationService {
 
     const metrics = new Map<string, MutableMetric>();
     const stopped = { [ProcessStop.StoppedByEngine]: 0, [ProcessStop.EndedOutsideEngine]: 0, [ProcessStop.StoppedUnknown]: 0 };
+    let withoutSteps = 0;
     for (const registration of population) {
       try {
-        const execution = await this.options.executions.reconcile(
-          registration.instance.processInstanceId,
-        );
-        if (execution.kind !== ExecutionPublicationReconciliationKind.Available) {
-          return unavailableFlowNodeMetrics("cause" in execution ? execution.cause : undefined);
-        }
-        const { projection } = execution;
-        const occurrences = await this.options.occurrences.reconcile(
-          registration, isFinal(projection) ? projection.headRevision : undefined);
-        if (occurrences.kind !== FlowNodeOccurrenceReconciliationKind.Available) {
-          return unavailableFlowNodeMetrics();
-        }
-        const reason = projection.current?.stopped;
+        const read = await this.#read(registration);
+        if ("unavailable" in read) return unavailableFlowNodeMetrics(read.unavailable);
+        const { reason, occurrences } = read;
         if (reason !== undefined) stopped[reason] += 1;
-        for (const occurrence of occurrences.projection.occurrences) {
+        if (occurrences === null) withoutSteps += 1;
+        for (const occurrence of occurrences ?? []) {
           if (counted(occurrence, registration.instance.processInstanceId)) {
             count(metrics, occurrence, reason === undefined ? "running" : "stopped");
           }
@@ -107,6 +101,7 @@ export class FlowNodeMetricsAggregationService {
             processInstances: population.length,
             label: "allRetainedEvidence",
             stopped,
+            withoutSteps,
           },
           flowNodes: publicMetrics(metrics),
         },
@@ -116,7 +111,49 @@ export class FlowNodeMetricsAggregationService {
       return unavailableFlowNodeMetrics(error);
     }
   }
+
+  /** What one instance adds, or the cause why nobody can tell at the moment. */
+  async #read(registration: OperateProcessRegistration): Promise<InstanceReading | Readonly<{ unavailable: unknown }>> {
+    const { processInstanceId } = registration.instance;
+    const execution = await this.options.executions.reconcile(processInstanceId);
+    switch (execution.kind) {
+      case ExecutionPublicationReconciliationKind.EndedOutside: {
+        const retained = await this.options.occurrences.retained(processInstanceId);
+        return {
+          reason: ProcessStop.EndedOutsideEngine,
+          occurrences: reachesRetainedState(retained, execution.projection) ? retained.occurrences : null,
+        };
+      }
+      case ExecutionPublicationReconciliationKind.Available:
+        break;
+      case ExecutionPublicationReconciliationKind.NotFound:
+        return { unavailable: undefined };
+      case ExecutionPublicationReconciliationKind.Unavailable:
+      case ExecutionPublicationReconciliationKind.Gap:
+        return { unavailable: execution.cause };
+    }
+    const { projection } = execution;
+    const reason = projection.current?.stopped;
+    const steps = await this.options.occurrences.reconcile(registration, isFinal(projection) ? projection.headRevision : undefined);
+    switch (steps.kind) {
+      case FlowNodeOccurrenceReconciliationKind.Available:
+        return { reason, occurrences: steps.projection.occurrences };
+      case FlowNodeOccurrenceReconciliationKind.EndedOutside:
+        // An instance retained as running is known to have ended from its next reading on.
+        if (reason === undefined) return { unavailable: undefined };
+        return { reason, occurrences: reachesRetainedState(steps.projection, projection) ? steps.projection.occurrences : null };
+      case FlowNodeOccurrenceReconciliationKind.Unavailable:
+      case FlowNodeOccurrenceReconciliationKind.Gap:
+        return { unavailable: steps.cause };
+    }
+  }
 }
+
+/** Why an instance stopped, if it did, and its occurrences: `null` where what is retained of them does not reach its last state. */
+type InstanceReading = Readonly<
+  | { reason: ProcessStop | undefined; occurrences: readonly ProjectedFlowNodeOccurrence[] }
+  | { reason: ProcessStop; occurrences: null }
+>;
 
 type MutableMetric = {
   running: bigint;

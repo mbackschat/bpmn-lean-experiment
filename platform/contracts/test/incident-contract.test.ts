@@ -226,6 +226,7 @@ test("decodes only exact published action requests and closed results", () => {
       engineResult: { kind: "processClosed", status: "cancelled" },
     },
     { state: "indeterminate", actionId: "action-4", interaction: retry },
+    { state: "outcomeUnknown", actionId: "action-6", interaction: retry },
     {
       state: "rejected",
       actionId: "action-5",

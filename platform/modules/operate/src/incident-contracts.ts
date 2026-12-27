@@ -91,7 +91,8 @@ export type IncidentActionState =
   | "submitting"
   | "committed"
   | "rejected"
-  | "indeterminate";
+  | "indeterminate"
+  | "outcomeUnknown";
 
 export type IncidentActionBinding = Readonly<{
   actionId: string;
@@ -123,8 +124,10 @@ export type IncidentActionReservationResult =
   | Readonly<{ kind: "reserved" | "retained"; action: StoredIncidentAction }>
   | Readonly<{ kind: "forbidden" | "conflict" }>;
 
+/** An action acquired from `reserved` was never sent before; `indeterminate` and `submitting` leave that open. */
 export type IncidentActionSubmissionResult =
-  | Readonly<{ kind: "acquired" | "retained"; action: StoredIncidentAction }>
+  | Readonly<{ kind: "acquired"; from: "reserved" | "indeterminate"; action: StoredIncidentAction }>
+  | Readonly<{ kind: "retained"; action: StoredIncidentAction }>
   | Readonly<{ kind: "conflict" }>;
 
 export type IncidentActionOutcomeResult =
@@ -160,10 +163,11 @@ export interface IncidentActionRepository {
 
 /** Applies lease-fenced incident-action transitions through the caller's transaction. */
 export interface IncidentActionRecoveryRepository {
+  /** Whether this call moved the action from `expected` to `submitting`; another may have done it since. */
   applyRecoverySubmission(
     session: PostgresqlSession,
     expected: StoredIncidentAction,
-  ): Promise<void>;
+  ): Promise<boolean>;
   applyRecoveryOutcome(
     session: PostgresqlSession,
     expected: StoredIncidentAction,

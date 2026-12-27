@@ -1,3 +1,15 @@
+import { readOwn, requireExactKeys } from "./decoder-primitives.js";
+import { ProcessStop } from "./execution-publications.js";
+
+/** Reads the `unavailable` arm of either publication's result, which alone may tell that the instance ended for good. */
+export function requireUnavailablePublication(value: object, label: string): void {
+  if (!Object.hasOwn(value, "stopped")) return requireExactKeys(value, label, ["kind"]);
+  requireExactKeys(value, label, ["kind", "stopped"]);
+  if (readOwn(value, "stopped") !== ProcessStop.EndedOutsideEngine) {
+    throw new TypeError(`${label}.stopped is no reason an unavailable publication has`);
+  }
+}
+
 export function compareFlowNodeCanonicalStrings(
   left: string,
   right: string,

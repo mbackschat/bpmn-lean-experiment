@@ -63,7 +63,8 @@ export type PostgresqlFlowNodeMetricsReaderOptions = Readonly<{
  *
  * The statement fixes the population head, registrations, E1 projections, occurrence projections,
  * and database clock in one PostgreSQL snapshot. An empty exact population is available with empty
- * metrics. Missing, stale, future-dated, incomplete, corrupt, or over-limit retained facts fail
+ * metrics. An instance that was ended outside the engine and can be read no more counts with what is retained of it, however
+ * old. Missing, stale, future-dated, incomplete, corrupt, or over-limit retained facts fail
  * closed as `Unavailable`; a database query failure still propagates as infrastructure failure. The result carries the
  * cause of what nobody expects, a stored value no writer leaves, which is judged for every member first, so that it is
  * reported also while another member is only not current.
@@ -248,16 +249,21 @@ async function decodeMetricsRead(
     if (snapshot.registration.observation === "indeterminate") {
       throw new ProjectionNotCurrentError("indeterminate registration cannot prove metrics coverage");
     }
+    // What is retained of an instance that can be read no more is the last there is, however old and however far it goes.
+    if (snapshot.execution?.status === ExecutionPublicationProjectionStatus.EndedOutside) continue;
     if (snapshot.execution === null || snapshot.occurrence === null) {
       throw new ProjectionNotCurrentError("metrics projection pair is incomplete");
     }
+    const stepsEnded = snapshot.occurrence.status === FlowNodeOccurrenceProjectionStatus.EndedOutside;
     if (
       snapshot.execution.status !== ExecutionPublicationProjectionStatus.Healthy ||
       snapshot.execution.current === null ||
       snapshot.execution.headRevision !== snapshot.execution.producerHeadRevision ||
-      snapshot.occurrence.status !== FlowNodeOccurrenceProjectionStatus.Healthy ||
-      snapshot.occurrence.headRevision !== snapshot.occurrence.producerHeadRevision ||
-      snapshot.occurrence.headRevision !== snapshot.execution.headRevision ||
+      (!stepsEnded && (
+        snapshot.occurrence.status !== FlowNodeOccurrenceProjectionStatus.Healthy ||
+        snapshot.occurrence.headRevision !== snapshot.occurrence.producerHeadRevision ||
+        snapshot.occurrence.headRevision !== snapshot.execution.headRevision
+      )) ||
       stamps.some((stamp) => stamp !== null && stamp > nowEpochMs)
     ) {
       throw new ProjectionNotCurrentError("metrics projection pair is not complete and aligned");
@@ -266,6 +272,9 @@ async function decodeMetricsRead(
     const closed = snapshot.registration.observation === "closed";
     const terminal = closed && isOver(current) && (current.stopped !== undefined ||
       snapshot.occurrence.occurrences.every((occurrence) => occurrence.terminal !== null));
+    if (stepsEnded && (!terminal || current.stopped === undefined)) {
+      throw new ProjectionNotCurrentError("the instance's last state is not known to have stopped it");
+    }
     if (closed && !terminal) throw new ProjectionNotCurrentError("closed metrics projection pair is not terminal");
     // A finished pair needs no observation, and rows older than the stamps have none (`PostgresqlExecutionProjectionReader`).
     for (const stamp of terminal ? [] : stamps) {
@@ -328,7 +337,9 @@ async function aggregate(
         return snapshot === undefined
           ? { kind: ExecutionPublicationReconciliationKind.NotFound }
           : {
-              kind: ExecutionPublicationReconciliationKind.Available,
+              kind: snapshot.execution?.status === ExecutionPublicationProjectionStatus.EndedOutside
+                ? ExecutionPublicationReconciliationKind.EndedOutside
+                : ExecutionPublicationReconciliationKind.Available,
               projection: snapshot.execution ?? createEmptyExecutionPublicationProjection(
                 projectionIdentityFromRegistration(snapshot.registration),
               ),
@@ -336,10 +347,13 @@ async function aggregate(
       },
     },
     occurrences: {
+      retained: async (processInstanceId) => byId.get(processInstanceId)?.occurrence ?? null,
       reconcile: async (registration) => {
         const snapshot = byId.get(registration.instance.processInstanceId)!;
         return {
-          kind: FlowNodeOccurrenceReconciliationKind.Available,
+          kind: snapshot.occurrence?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside
+            ? FlowNodeOccurrenceReconciliationKind.EndedOutside
+            : FlowNodeOccurrenceReconciliationKind.Available,
           projection: snapshot.occurrence ?? createEmptyFlowNodeOccurrenceProjection(
             occurrenceIdentityFromRegistration(registration),
           ),

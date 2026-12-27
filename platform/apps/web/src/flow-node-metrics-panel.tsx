@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -23,6 +24,7 @@ import {
 import type { FlowNodeMetricsLoadState } from "./flow-node-metrics-load.ts";
 import {
   FlowNodeMetricMode,
+  missingStepsText,
   projectFlowNodeMetrics,
   stoppedInstanceTexts,
 } from "./flow-node-metrics-projection.ts";
@@ -65,6 +67,8 @@ export function FlowNodeMetricsPanel({
       ? projectFlowNodeMetrics(currentLoad.snapshot, mode)
       : null,
   [currentLoad, mode]);
+  const missingSteps = useId();
+  const missingStepsNotice = currentLoad.kind === FlowNodeMetricsLoadStateKind.Available ? missingStepsText(currentLoad.snapshot) : null;
 
   useEffect(() => {
     if (!active) {
@@ -168,6 +172,10 @@ export function FlowNodeMetricsPanel({
             </div>
           </div>
 
+          {missingStepsNotice === null ? null : (
+            <div id={missingSteps} className={styles.missing} role="status">{missingStepsNotice}</div>
+          )}
+
           <DefinitionDiagram
             api={definitionApi}
             definition={definition}
@@ -185,7 +193,10 @@ export function FlowNodeMetricsPanel({
           )}
 
           <div className={styles.tableOwner} data-ui="flow-node-metrics-table-owner">
-            <table aria-label="Process metric values">
+            <table
+              aria-label="Process metric values"
+              {...(missingStepsNotice === null ? {} : { "aria-describedby": missingSteps })}
+            >
               <thead>
                 <tr>
                   <th scope="col" rowSpan={2}>Element ID</th>

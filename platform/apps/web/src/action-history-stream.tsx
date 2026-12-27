@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import type { IncidentAuditEvent, WorkAuditEvent } from "@bpmn-lean/platform-contracts";
 import { Button, DataTable, DataTableResponsiveMode, InlineDisclosure } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
+import { unknownIncidentOutcomeText } from "./incident-action-operation.ts";
 import { LatestRequest } from "./latest-request.ts";
 import styles from "./action-history.module.css";
 
@@ -138,5 +139,6 @@ function outcomeLabel(outcome: WorkAuditEvent["action"]["outcome"] | IncidentAud
     case "committed": return "Completed successfully";
     case "rejected": return "Not applied";
     case "indeterminate": return "Outcome not yet confirmed";
+    case "outcomeUnknown": return `Outcome unknown. ${unknownIncidentOutcomeText}`;
   }
 }

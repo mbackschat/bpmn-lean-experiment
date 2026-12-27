@@ -145,6 +145,37 @@ test("a repair whose answer was lost is found again after two later failures", a
   });
 });
 
+test("a repair whose answer was lost and yielded in the engine's memory ends as unknown, and the step can be repaired under a new ID", async () => {
+  await withPlatform(async (platform) => {
+    await platform.fail();
+    assert.equal(await platform.act("repair-1", retry(1)), "committed");
+    await platform.fail();
+    platform.intercept(async (request, submit) => {
+      await submit(request);
+      throw new Error("the answer was lost");
+    });
+    assert.equal(await platform.act("repair-2", retry(2)), "indeterminate");
+    platform.intercept((request, submit) => submit(request));
+    await platform.fail();
+    // As many later inputs as the engine remembers of an instance.
+    for (let generation = 3; generation < 3 + 1_024; generation += 1) {
+      await platform.repairBesideProduct2(generation);
+      await platform.fail();
+    }
+
+    platform.restart();
+    await platform.recover();
+    assert.equal(await platform.act("repair-2", retry(2)), "outcomeUnknown");
+    assert.deepEqual(await platform.openGenerations(), [1_027]);
+    assert.deepEqual((await platform.recorded()).filter(([actionId]) => actionId === "repair-2"), [
+      ["repair-2", "retryIncident", 2, "reserved"],
+      ["repair-2", "retryIncident", 2, "indeterminate"],
+      ["repair-2", "retryIncident", 2, "outcomeUnknown"],
+    ]);
+    assert.equal(await platform.act("repair-1027", retry(1_027)), "committed");
+  });
+});
+
 test("a repair that never reached the engine is not applied to the later failure when it is sent again", async () => {
   await withPlatform(async (platform) => {
     await platform.fail();
@@ -156,8 +187,15 @@ test("a repair that never reached the engine is not applied to the later failure
 
     platform.restart();
     await platform.recover();
-    assert.equal(await platform.act("lost", retry(1)), "rejected");
+    assert.equal(await platform.act("lost", retry(1)), "outcomeUnknown", "nobody knows that it never arrived");
     assert.deepEqual(await platform.openGenerations(), [2]);
+    assert.deepEqual(await platform.recorded(), [
+      ["lost", "retryIncident", 1, "reserved"],
+      ["lost", "retryIncident", 1, "indeterminate"],
+      ["repair-1", "retryIncident", 1, "reserved"],
+      ["repair-1", "retryIncident", 1, "committed"],
+      ["lost", "retryIncident", 1, "outcomeUnknown"],
+    ]);
   });
 });
 
@@ -245,6 +283,14 @@ async function startPlatform(directory: string) {
         occurrence: incidentId(1).effectId,
       });
       assert.equal(failure.outcome, "committed");
+    },
+    /** A Retry another client of the engine sends. */
+    repairBesideProduct2: async (generation: number) => {
+      const answer = await submit({
+        locator, hostingProcessInstanceId: "repaired",
+        stimulus: { kind: "retryIncident", commandId: `beside-${generation}`, incidentId: incidentId(generation) },
+      });
+      assert.equal((answer as { outcome?: unknown }).outcome, "committed");
     },
     act: async (actionId: string, interaction: IncidentActionRequest, actor = operator) => {
       const result = await services.mutations.submitAuthorized(actor, actionId, interaction);

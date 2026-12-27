@@ -145,6 +145,54 @@ test("fences indeterminate-to-submitting before a later Product 1 call", async (
   });
 });
 
+test("only the lease that moved an action from reserved may take a refusal for its fate", async () => {
+  const refuse = async (commandId: string) => ({ kind: "semantic", commandId, outcome: "rejected", code: "incident-generation-stale" });
+  const cases = [
+    ["first", "reserved", "rejected"],
+    ["after an uncertain answer", "indeterminate", "outcomeUnknown"],
+    ["handed over while it was sent", "submitting", "outcomeUnknown"],
+  ] as const;
+  for (const [what, found, outcome] of cases) {
+    await withStore(async ({ processes, incidents }) => {
+      await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+      const binding = incidentBinding("leased-action");
+      await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+      await incidents.acknowledgeAuditEvent(incidentAudit(binding, "reserved").eventId);
+      if (found !== "reserved") await incidents.beginSubmission(binding.actionId, binding);
+      if (found === "indeterminate") await incidents.recordOutcome(binding, indeterminate(binding), incidentAudit(binding, "indeterminate"));
+      const { reconciliation } = recoveryFixture(processes, incidents, refuse);
+      let step = await reconciliation.reconcileAction(binding.actionId, attempt);
+      assert.equal(step.kind, found === "submitting" ? "complete" : "submission", what);
+      if (step.kind === "submission") {
+        await step.apply(unusedSession);
+        step = await step.continue();
+      }
+      if (step.kind !== "complete") assert.fail(`${what}: ${step.kind}`);
+      await step.apply(unusedSession);
+      assert.equal((await incidents.get(binding.actionId))?.state, outcome, what);
+    });
+  }
+});
+
+test("a lease that finds another has moved the action on takes no refusal for its fate", async () => {
+  await withStore(async ({ processes, incidents }) => {
+    await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+    const binding = incidentBinding("overtaken-action");
+    await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+    await incidents.acknowledgeAuditEvent(incidentAudit(binding, "reserved").eventId);
+    const { reconciliation } = recoveryFixture(processes, incidents, async (commandId) =>
+      ({ kind: "semantic", commandId, outcome: "rejected", code: "incident-generation-stale" }));
+    const step = await reconciliation.reconcileAction(binding.actionId, attempt);
+    if (step.kind !== "submission") assert.fail(step.kind);
+    await incidents.beginSubmission(binding.actionId, binding);
+    await step.apply(unusedSession);
+    const outcome = await step.continue();
+    if (outcome.kind !== "complete") assert.fail(outcome.kind);
+    await outcome.apply(unusedSession);
+    assert.equal((await incidents.get(binding.actionId))?.state, "outcomeUnknown");
+  });
+});
+
 test("an action the engine cannot decide, or answers too late, stays undecided under its lease", async (context) => {
   await withStore(async ({ processes, incidents }) => {
     await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
@@ -332,6 +380,7 @@ function recoveryFixture(
           committed: "2026-08-17T00:00:00.002Z",
           rejected: "2026-08-17T00:00:00.003Z",
           indeterminate: "2026-08-17T00:00:00.004Z",
+          outcomeUnknown: "2026-08-17T00:00:00.005Z",
         }[seed.outcome],
       }),
     },
@@ -356,7 +405,7 @@ function sqliteRecovery(
   return {
     applyRecoverySubmission: async (_session, expected) => {
       const current = await requireExpected(incidents, expected);
-      if (current === null || current.state !== expected.state) return;
+      if (current === null || current.state !== expected.state) return false;
       assert.deepEqual(
         await incidents.getReservedAuditDelivery(expected.binding),
         { kind: "acknowledged" },
@@ -366,6 +415,7 @@ function sqliteRecovery(
         expected.binding,
       );
       assert.equal(applied.kind, "acquired");
+      return true;
     },
     applyRecoveryOutcome: async (_session, expected, result, audit) => {
       const current = await requireExpected(incidents, expected);

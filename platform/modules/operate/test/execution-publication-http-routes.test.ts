@@ -26,6 +26,7 @@ import {
   unexpectedInternalFailure,
 } from "@bpmn-lean/platform-contracts/testing";
 import { PostgresqlProjectionReadKind } from "@bpmn-lean/platform-operate";
+import type { ExecutionPublicationReconciliationResult } from "@bpmn-lean/platform-operate";
 
 test("serves the exact projected page and canonical export bytes", async () => {
   const calls = counters();
@@ -194,6 +195,7 @@ test("authorizes before reconciliation or any projected repository read", async 
 test("returns one private 503 body for unavailable and gap", async () => {
   for (const kind of [
     ExecutionPublicationReconciliationKind.Unavailable,
+    ExecutionPublicationReconciliationKind.EndedOutside,
     ExecutionPublicationReconciliationKind.Gap,
   ] as const) {
     const calls = counters();
@@ -313,7 +315,7 @@ function createRoutes(options: Readonly<{
               kind: ExecutionPublicationReconciliationKind.Available,
               projection: {},
             } as never
-          : { kind: options.reconciliationKind, ...(options.reconciliationCause === undefined ? {} : { cause: options.reconciliationCause }) };
+          : { kind: options.reconciliationKind, ...(options.reconciliationCause === undefined ? {} : { cause: options.reconciliationCause }) } as ExecutionPublicationReconciliationResult;
       },
     },
     publications: {

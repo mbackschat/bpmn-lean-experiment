@@ -40,7 +40,7 @@ export { inputUpdateId, processInstanceWorkflowId, timerFiringWorkflowId } from 
 export { createHostClientRuntime, type HostClientOptions, type HostClientRuntime } from "./host-runtime.js";
 export type { HostView, JsonValue, OccurrenceId, Requirements, WaitView } from "./port.js";
 export {
-  ChainState, populationStarted, type PopulationHost, type PopulationStarted, type ProcessDescription, type ProcessHost, type StartRequest,
+  ChainState, EndedUnreadableError, populationStarted, type PopulationHost, type PopulationStarted, type ProcessDescription, type ProcessHost, type StartRequest,
 } from "./process-port.js";
 export { PageKind, type Batch, type ExecutionTransition, type OccurrenceTransition, type PublicationPage } from "./publication.js";
 export {

@@ -146,6 +146,7 @@ export function snapshotActionResult(value: IncidentActionResult): IncidentActio
   switch (value.state) {
     case "committed":
     case "indeterminate":
+    case "outcomeUnknown":
       if (!hasOnlyKeys(value, ["state", "actionId", "interaction"])) {
         throw new TypeError("incident action result is malformed");
       }
@@ -215,7 +216,7 @@ export function decodeStoredAction(
   if (result !== null && JSON.stringify(result) !== encodedResult) {
     throw new TypeError("stored action result is not canonical JSON");
   }
-  if ((exactState === "committed" || exactState === "rejected" || exactState === "indeterminate") !== (result !== null)) {
+  if ((result?.state ?? null) !== (exactState === "reserved" || exactState === "submitting" ? null : exactState)) {
     throw new TypeError("stored action state and result disagree");
   }
   if (result !== null && (
@@ -225,6 +226,20 @@ export function decodeStoredAction(
     throw new TypeError("stored action result and binding disagree");
   }
   return { binding, state: exactState, result };
+}
+
+/** Whether the action takes no further outcome. */
+export function isEndedIncidentAction(state: StoredIncidentAction["state"]): boolean {
+  switch (state) {
+    case "committed":
+    case "rejected":
+    case "outcomeUnknown":
+      return true;
+    case "reserved":
+    case "submitting":
+    case "indeterminate":
+      return false;
+  }
 }
 
 export function requireObservation(value: unknown): OperateProcessObservation {
@@ -380,7 +395,7 @@ function snapshotRejectedEngineResult(
 
 function requireActionState(value: unknown): StoredIncidentAction["state"] {
   if (value === "reserved" || value === "submitting" || value === "committed" ||
-      value === "rejected" || value === "indeterminate") return value;
+      value === "rejected" || value === "indeterminate" || value === "outcomeUnknown") return value;
   throw new TypeError("incident action state is invalid");
 }
 
@@ -390,7 +405,8 @@ function requireActionKind(value: unknown): IncidentActionRequest["kind"] {
 }
 
 function requireAuditOutcome(value: unknown): IncidentAuditEvent["outcome"] {
-  if (value === "reserved" || value === "committed" || value === "rejected" || value === "indeterminate") return value;
+  if (value === "reserved" || value === "committed" || value === "rejected" || value === "indeterminate" ||
+      value === "outcomeUnknown") return value;
   throw new TypeError("incident audit outcome is invalid");
 }
 

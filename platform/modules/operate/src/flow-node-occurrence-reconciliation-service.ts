@@ -1,8 +1,10 @@
 import {
   decodeFlowNodeOccurrencePublicationResult,
+  DiagnosedFailure,
+  FailureDiagnosis,
   FlowNodeOccurrencePublicationResultKind,
 } from "@bpmn-lean/platform-contracts";
-import type { FlowNodeOccurrencePage } from "@bpmn-lean/platform-contracts";
+import type { FlowNodeOccurrencePage, ProcessStop } from "@bpmn-lean/platform-contracts";
 
 import {
   FlowNodeOccurrenceAuthorityNotReadyError,
@@ -22,6 +24,7 @@ export enum FlowNodeOccurrenceReconciliationKind {
   Available = "available",
   Unavailable = "unavailable",
   Gap = "gap",
+  EndedOutside = "endedOutside",
 }
 
 export type FlowNodeOccurrenceReconciliationResult =
@@ -29,11 +32,20 @@ export type FlowNodeOccurrenceReconciliationResult =
       kind: FlowNodeOccurrenceReconciliationKind.Available;
       projection: FlowNodeOccurrenceProjectionImage;
     }>
+  /** The instance was ended outside the engine and can be read no more; `projection` is what is retained of its steps. */
   | Readonly<{
-      kind:
-        | FlowNodeOccurrenceReconciliationKind.Unavailable
-        | FlowNodeOccurrenceReconciliationKind.Gap;
-    }>;
+      kind: FlowNodeOccurrenceReconciliationKind.EndedOutside;
+      projection: FlowNodeOccurrenceProjectionImage;
+    }>
+  | IncompleteReconciliation;
+
+/** `cause` is set only when nobody expects the result, not for an engine that has no answer yet. */
+type IncompleteReconciliation = Readonly<{
+  kind:
+    | FlowNodeOccurrenceReconciliationKind.Unavailable
+    | FlowNodeOccurrenceReconciliationKind.Gap;
+  cause?: unknown;
+}>;
 
 export type FlowNodeOccurrenceReconciliationServiceOptions = Readonly<{
   publications: FlowNodeOccurrenceRepository;
@@ -96,7 +108,7 @@ export class FlowNodeOccurrenceReconciliationService {
     let afterRevision = 0;
     if (!rebuild) {
       const retained = await this.#retainedHead(registration);
-      if (retained === null) return { kind: FlowNodeOccurrenceReconciliationKind.Gap };
+      if (retained === null) return gap(historyRefused(registration));
       afterRevision = retained;
     }
     let pageCount = 0;
@@ -104,8 +116,7 @@ export class FlowNodeOccurrenceReconciliationService {
       const askedFrom = rebuild ? undefined : afterRevision;
       const observed = await this.#observe(registration, afterRevision);
       if (observed.kind === FlowNodeOccurrenceReconciliationKind.Unavailable) {
-        await this.#options.publications.mark(registration, FlowNodeOccurrenceProjectionStatus.Unavailable, askedFrom);
-        return observed;
+        return await this.#withoutPage(registration, askedFrom, { cause: observed.cause });
       }
       let result;
       try {
@@ -114,9 +125,9 @@ export class FlowNodeOccurrenceReconciliationService {
           afterRevision,
           limit: 100,
         });
-      } catch {
+      } catch (error: unknown) {
         const reached = await this.#gapOrReachedHead(registration, askedFrom);
-        if (reached === null) return { kind: FlowNodeOccurrenceReconciliationKind.Gap };
+        if (reached === null) return gap(error);
         afterRevision = reached;
         pageCount += 1;
         continue;
@@ -140,7 +151,7 @@ export class FlowNodeOccurrenceReconciliationService {
             }
             if (isIntegrityFailure(error)) {
               await this.#options.publications.mark(registration, FlowNodeOccurrenceProjectionStatus.Gap);
-              return { kind: FlowNodeOccurrenceReconciliationKind.Gap };
+              return gap(error);
             }
             throw error;
           }
@@ -155,13 +166,13 @@ export class FlowNodeOccurrenceReconciliationService {
           break;
         }
         case FlowNodeOccurrencePublicationResultKind.NotFound:
+          return await this.#withoutPage(registration, askedFrom, {});
         case FlowNodeOccurrencePublicationResultKind.Unavailable:
-          await this.#options.publications.mark(registration, FlowNodeOccurrenceProjectionStatus.Unavailable, askedFrom);
-          return { kind: FlowNodeOccurrenceReconciliationKind.Unavailable };
+          return await this.#withoutPage(registration, askedFrom, result);
         case FlowNodeOccurrencePublicationResultKind.Gap:
         case FlowNodeOccurrencePublicationResultKind.IntegrityFailure: {
           const reached = await this.#gapOrReachedHead(registration, askedFrom);
-          if (reached === null) return { kind: FlowNodeOccurrenceReconciliationKind.Gap };
+          if (reached === null) return gap(historyRefused(registration));
           afterRevision = reached;
           pageCount += 1;
           break;
@@ -181,7 +192,7 @@ export class FlowNodeOccurrenceReconciliationService {
     afterRevision: number,
   ): Promise<
     | Readonly<{ kind: "observed"; value: unknown }>
-    | Readonly<{ kind: FlowNodeOccurrenceReconciliationKind.Unavailable }>
+    | Readonly<{ kind: FlowNodeOccurrenceReconciliationKind.Unavailable; cause: unknown }>
   > {
     const identity = occurrenceIdentityFromRegistration(registration);
     try {
@@ -195,9 +206,28 @@ export class FlowNodeOccurrenceReconciliationService {
           limit: 100,
         }),
       };
-    } catch {
-      return { kind: FlowNodeOccurrenceReconciliationKind.Unavailable };
+    } catch (error: unknown) {
+      return { kind: FlowNodeOccurrenceReconciliationKind.Unavailable, cause: error };
     }
+  }
+
+  /** What is retained of the instance's steps, without asking the engine. */
+  async retained(processInstanceId: string): Promise<FlowNodeOccurrenceProjectionImage | null> {
+    return await this.#options.publications.get(processInstanceId);
+  }
+
+  /** Marks what is retained after an answer without a page: `stopped` where the engine can tell no more of the instance. */
+  async #withoutPage(
+    registration: OperateProcessRegistration,
+    askedFrom: number | undefined,
+    { stopped, cause }: Readonly<{ stopped?: ProcessStop; cause?: unknown }>,
+  ): Promise<Exclude<FlowNodeOccurrenceReconciliationResult, { kind: FlowNodeOccurrenceReconciliationKind.Available }>> {
+    const { EndedOutside, Unavailable } = FlowNodeOccurrenceProjectionStatus;
+    await this.#options.publications.mark(registration, stopped === undefined ? Unavailable : EndedOutside, askedFrom);
+    const projection = await this.#options.publications.get(registration.instance.processInstanceId);
+    return projection?.status === EndedOutside
+      ? { kind: FlowNodeOccurrenceReconciliationKind.EndedOutside, projection }
+      : { kind: FlowNodeOccurrenceReconciliationKind.Unavailable, ...(cause === undefined ? {} : { cause }) };
   }
 
   /** The head to ask from, or null where a gap is retained. */
@@ -215,6 +245,15 @@ export class FlowNodeOccurrenceReconciliationService {
     const marked = await this.#options.publications.mark(registration, FlowNodeOccurrenceProjectionStatus.Gap, askedFrom);
     return marked ? null : this.#retainedHead(registration);
   }
+}
+
+function gap(cause: unknown): IncompleteReconciliation {
+  return { kind: FlowNodeOccurrenceReconciliationKind.Gap, cause };
+}
+
+function historyRefused(registration: OperateProcessRegistration): DiagnosedFailure {
+  const { processInstanceId } = registration.instance;
+  return new DiagnosedFailure(FailureDiagnosis.StepHistoryRefused, { processInstanceId });
 }
 
 function isIntegrityFailure(error: unknown): boolean {

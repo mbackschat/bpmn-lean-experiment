@@ -8,7 +8,6 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { SqliteDefinitionRepository, SqliteConfirmedProcessInstanceRepository, ConfirmedProcessInstancePublicationService, DefinitionStartService } from "@bpmn-lean/platform-definitions";
 import { SqliteWorkRepository } from "@bpmn-lean/platform-work";
-import { SqliteProcessInstanceRepository } from "@bpmn-lean/platform-operate";
 import type { DefinitionVersionStarter } from "@bpmn-lean/platform-engine-gateway";
 
 const bytes = new TextEncoder().encode("retained old public source");
@@ -17,11 +16,10 @@ const metadata = { processId: "Process-🚀\u0000", source, semanticProfile: "ol
 const command = new TextEncoder().encode('{"initialVariables":[]}');
 const intent = { protocol: "bpmn-direct-start-v1", intentSha256: "d".repeat(64) } as const;
 
-test("populated previous SQLite schemas upgrade to strict current Definitions, start, Work and Operations readers", async () => {
+test("populated previous SQLite schemas upgrade to strict current Definitions, start and Work readers", async () => {
   const root = await mkdtemp(join(tmpdir(), "overlay-previous-schema-"));
   const definitionsFile = join(root, "definitions.sqlite");
   const workFile = join(root, "work.sqlite");
-  const operateFile = join(root, "operate.sqlite");
   try {
     let definitions = new SqliteDefinitionRepository(definitionsFile);
     const definition = await definitions.allocateNext(metadata);
@@ -38,25 +36,19 @@ test("populated previous SQLite schemas upgrade to strict current Definitions, s
     const publicInstance = { processInstanceId: "retained-🚀\u0000", definition };
     let work = new SqliteWorkRepository(workFile);
     await work.recordConfirmedProcessInstance({ instance: publicInstance, locator: "opaque" }); work.close();
-    let operate = new SqliteProcessInstanceRepository(operateFile);
-    await operate.recordConfirmed({ instance: publicInstance, locator: "opaque" }); operate.close();
 
     const oldDefinitions = new DatabaseSync(definitionsFile);
     oldDefinitions.exec("ALTER TABLE definition_versions DROP COLUMN source_overlay_id; ALTER TABLE definition_versions DROP COLUMN source_overlay_sha256; UPDATE confirmed_process_instances SET public_instance_json = json_remove(public_instance_json, '$.definition.sourceOverlay'); PRAGMA user_version = 4");
     const priorPrivate = oldDefinitions.prepare("SELECT direct_intent_json, direct_start_command FROM confirmed_process_instances ORDER BY process_instance_id").all(); oldDefinitions.close();
-    for (const [file, table, field, epoch] of [[workFile, "work_processes", "public_instance_json", 3], [operateFile, "process_instances", "public_identity_json", 4]] as const) {
-      const previous = new DatabaseSync(file);
-      previous.exec(`UPDATE ${table} SET ${field} = json_remove(${field}, '$.definition.sourceOverlay'); PRAGMA user_version = ${epoch}`); previous.close();
-    }
+    const oldWork = new DatabaseSync(workFile);
+    oldWork.exec("UPDATE work_processes SET public_instance_json = json_remove(public_instance_json, '$.definition.sourceOverlay'); PRAGMA user_version = 3"); oldWork.close();
     definitions = new SqliteDefinitionRepository(definitionsFile);
     confirmed = new SqliteConfirmedProcessInstanceRepository(definitionsFile);
     work = new SqliteWorkRepository(workFile);
-    operate = new SqliteProcessInstanceRepository(operateFile);
     try {
       assert.equal((await definitions.get(definition))?.sourceOverlay, null);
       assert.equal((await confirmed.get("reserved-🚀\u0000"))?.instance.definition.sourceOverlay, null);
       assert.equal((await work.listNonclosed(1))[0]?.instance.definition.sourceOverlay, null);
-      assert.equal((await operate.getRegistration(publicInstance.processInstanceId))?.instance.definition.sourceOverlay, null);
       const readback = new DatabaseSync(definitionsFile, { readOnly: true });
       assert.deepEqual(readback.prepare("SELECT direct_intent_json, direct_start_command FROM confirmed_process_instances ORDER BY process_instance_id").all(), priorPrivate); readback.close();
       const dispatched: string[] = []; const described: string[] = [];
@@ -76,6 +68,6 @@ test("populated previous SQLite schemas upgrade to strict current Definitions, s
       assert.deepEqual(described, ["uncertain-🚀\u0000"]);
       assert.equal((await confirmed.get("reserved-🚀\u0000"))?.state, "confirmed");
       assert.equal((await confirmed.get("uncertain-🚀\u0000"))?.state, "confirmed");
-    } finally { definitions.close(); confirmed.close(); work.close(); operate.close(); }
+    } finally { definitions.close(); confirmed.close(); work.close(); }
   } finally { await rm(root, { recursive: true, force: true }); }
 });

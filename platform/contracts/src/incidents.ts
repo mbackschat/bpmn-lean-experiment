@@ -65,6 +65,11 @@ export type PublicIncidentSnapshot = DeepReadonly<{
   unsupportedIncidents?: [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]];
 }>;
 
+/**
+ * `indeterminate` is open: the action is submitted again until the engine answers. `outcomeUnknown` is final for the
+ * action, not for the step: an earlier submission's answer was lost, the engine no longer holds it and refuses the
+ * command by now, so the action may have taken effect or not.
+ */
 export type IncidentActionResult =
   | DeepReadonly<{
       state: "committed";
@@ -86,7 +91,7 @@ export type IncidentActionResult =
           };
     }>
   | DeepReadonly<{
-      state: "indeterminate";
+      state: "indeterminate" | "outcomeUnknown";
       actionId: string;
       interaction: IncidentActionRequest;
     }>;

@@ -127,7 +127,7 @@ export { SqliteDefinitionRepository } from "./sqlite-definition-repository.js";
 export {
   PostgresqlDefinitionRepository,
 } from "./postgresql-definition-repository.js";
-export { DefinitionSchemaResetRequiredError } from "./database-schema-epoch.js";
+export { DefinitionSchemaResetRequiredError, definitionSqliteStore } from "./database-schema-epoch.js";
 export {
   DefinitionScheduleConflictError,
   DefinitionScheduleHostPhase,

@@ -12,6 +12,7 @@ import {
   type EngineCommittedState,
   type EngineHost,
   type EnginePublicationRequest,
+  type EnginePublicationResult,
 } from "@bpmn-lean/engine-api";
 import {
   ExecutionPublicationResultKind,
@@ -66,17 +67,20 @@ function pageFrame(
   };
 }
 
-/** The contract result of an engine status other than an available page. */
-function unavailablePage(status: Exclude<EnginePublicationStatus, EnginePublicationStatus.Available>) {
-  switch (status) {
+/** The contract's result, in either publication, for an engine's answer without a page. */
+function withoutPage(result: Exclude<EnginePublicationResult<never>, { status: EnginePublicationStatus.Available }>) {
+  switch (result.status) {
     case EnginePublicationStatus.Gap:
-      return ExecutionPublicationResultKind.Gap;
+      return { kind: ExecutionPublicationResultKind.Gap };
     case EnginePublicationStatus.Unknown:
-      return ExecutionPublicationResultKind.NotFound;
+      return { kind: ExecutionPublicationResultKind.NotFound };
     case EnginePublicationStatus.Unavailable:
-      return ExecutionPublicationResultKind.Unavailable;
+      return {
+        kind: ExecutionPublicationResultKind.Unavailable,
+        ...(result.stopped === undefined ? {} : { stopped: ProcessStop.EndedOutsideEngine }),
+      };
     case EnginePublicationStatus.IntegrityFailure:
-      return ExecutionPublicationResultKind.IntegrityFailure;
+      return { kind: ExecutionPublicationResultKind.IntegrityFailure };
   }
 }
 
@@ -103,7 +107,7 @@ export class BpmnProcessExecutionPublicationGateway {
 
   async observe(request: ProcessPublicationObservationRequest): Promise<ProcessExecutionPublicationObservationResult> {
     const result = await observeEngineProcessExecution(engineRequest(this.#host, request));
-    if (result.status !== EnginePublicationStatus.Available) return { kind: unavailablePage(result.status) };
+    if (result.status !== EnginePublicationStatus.Available) return withoutPage(result);
     // A chain whose start never committed has published nothing, which the contract names as no instance.
     if (result.headRevision === 0) return { kind: ExecutionPublicationResultKind.NotFound };
     const batches = structuredClone(result.batches) as unknown as CommittedTransitionBatch[];
@@ -127,7 +131,7 @@ export class BpmnProcessFlowNodeOccurrenceGateway {
 
   async observe(request: ProcessPublicationObservationRequest): Promise<ProcessFlowNodeOccurrenceObservationResult> {
     const result = await observeEngineProcessFlowNodeOccurrences(engineRequest(this.#host, request));
-    if (result.status !== EnginePublicationStatus.Available) return { kind: unavailablePage(result.status) };
+    if (result.status !== EnginePublicationStatus.Available) return withoutPage(result);
     if (result.headRevision === 0) return { kind: FlowNodeOccurrencePublicationResultKind.NotFound };
     const batches = structuredClone(result.batches) as unknown as FlowNodeOccurrenceBatch[];
     return {

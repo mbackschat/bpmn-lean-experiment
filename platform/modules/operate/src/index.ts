@@ -136,6 +136,7 @@ export type {
 } from "./incident-contracts.js";
 export {
   OperateSchemaResetRequiredError,
+  operateSqliteStore,
 } from "./database-schema-epoch.js";
 export { ProcessInstanceHttpRoutes } from "./process-instance-http-routes.js";
 export { IncidentHttpRoutes } from "./incident-http-routes.js";

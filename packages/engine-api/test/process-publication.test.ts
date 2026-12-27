@@ -19,7 +19,7 @@ import {
   type EngineHost,
 } from "@bpmn-lean/engine-api";
 
-import { ChainState } from "@bpmn-lean/temporal-host/host";
+import { ChainState, EndedUnreadableError } from "@bpmn-lean/temporal-host/host";
 
 import { deployed, limits, scenarioBytes, sha256, standardProfile, testHost, testPopulation, type TestHost } from "./support.ts";
 
@@ -105,6 +105,24 @@ test("the state at the head tells why an instance stopped without an end, and no
   if (!("openUserTasks" in open)) return assert.fail(open.status);
   await completeWork({ ...work, completion: { commandId: "complete", taskId: open.openUserTasks[0]!.id, values: [] } });
   assert.deepEqual(await stopped(ChainState.EndedOutside), ["completed", undefined]);
+});
+
+test("a publication tells a chain that was terminated and answers no more from one that only fails, and only of the instance it was asked for", async () => {
+  const { host, definition } = await started();
+  const { processes } = host;
+  const failing = (error: Error): EngineHost => ({ ...host, processes: {
+    start: (request) => processes.start(request), command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
+    observation: (id) => processes.observation(id), hostView: (id) => processes.hostView(id), describe: (id) => processes.describe(id),
+    publication: () => Promise.reject(error),
+  } });
+  const ended = failing(new EndedUnreadableError("chain", new Error("refused")));
+  const request = { locator, definition, processInstanceId: "published", afterRevision: 0 };
+  for (const observe of [observeEngineProcessExecution, observeEngineProcessFlowNodeOccurrences]) {
+    assert.deepEqual(await observe({ ...request, host: ended }),
+      { status: EnginePublicationStatus.Unavailable, stopped: EngineStop.EndedOutsideEngine });
+    assert.deepEqual(await observe({ ...request, host: failing(new Error("connection refused")) }), { status: EnginePublicationStatus.Unavailable });
+    assert.equal((await observe({ ...request, host: ended, processInstanceId: "other" })).status, EnginePublicationStatus.IntegrityFailure);
+  }
 });
 
 test("a chain running another definition or instance is an integrity failure; an unknown one is unknown", async () => {

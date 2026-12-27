@@ -27,6 +27,7 @@ import type {
   StateOccurrenceRole,
 } from "./execution-publications.js";
 import { isDenseArray, requirePublicJsonObject } from "./public-json-value.js";
+import { requireUnavailablePublication } from "./flow-node-publication-decoder-primitives.js";
 import {
   requirePublicationDefinitionIdentity,
   requirePublicationIdentity,
@@ -78,10 +79,12 @@ export function decodeExecutionPublicationResult(
       requirePage(readOwn(value, "page"), context, true);
       return value as ExecutionPublicationResult;
     case ExecutionPublicationResultKind.NotFound:
-    case ExecutionPublicationResultKind.Unavailable:
     case ExecutionPublicationResultKind.Gap:
     case ExecutionPublicationResultKind.IntegrityFailure:
       exact(value, "execution publication result", ["kind"]);
+      return value as ExecutionPublicationResult;
+    case ExecutionPublicationResultKind.Unavailable:
+      requireUnavailablePublication(value, "execution publication result");
       return value as ExecutionPublicationResult;
     default:
       throw new TypeError("execution publication result has an unknown kind");
