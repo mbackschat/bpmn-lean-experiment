@@ -35,6 +35,8 @@ const witnesses = [
   "scenarios/open-rows/signal-broadcast-population/broadcast-replay.population-scenario.json",
   "scenarios/open-rows/signal-broadcast-population/emitter-first-cascade.population-scenario.json",
   "scenarios/open-rows/signal-broadcast-population/sibling-branch-cascade.population-scenario.json",
+  // Receivers in called instances, in the order of their root instances.
+  "scenarios/open-rows/signal-broadcast-population/kernel-two-bids-one-award.population-scenario.json",
   "scenarios/open-rows/message-start-population/criteria-select-one-of-two-instances.population-scenario.json",
   "scenarios/open-rows/message-start-population/criteria-ambiguous-two-instances.population-scenario.json",
   "scenarios/open-rows/message-start-population/criteria-none-no-start-definition.population-scenario.json",

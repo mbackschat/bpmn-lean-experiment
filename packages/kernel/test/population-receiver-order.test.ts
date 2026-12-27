@@ -3,7 +3,8 @@
  * instances included, by their committed positions, whatever name the root has; those of separate root instances by the
  * roots' names; definition starts last. A called instance is named `call:<length>:<caller>:…`, so a root named `a` sorts
  * before its called instances as text and one named `z` after them: every test of one State runs under both names, under
- * the run order `orderInvariant` and under `declarationDepthFirst`.
+ * the run order `orderInvariant` and under `declarationDepthFirst`, but the one of the Terminate End Event, whose model
+ * `orderInvariant` refuses.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";

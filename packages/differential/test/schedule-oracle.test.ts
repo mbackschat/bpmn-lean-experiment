@@ -12,7 +12,7 @@
  * Conditional subscription beside a write of the name it reads, those whose handlers contest one input and those with a standing job included, nor must the joins
  * of one round commit two results when the order they fire in is drawn (DC16). The shapes whose data tell the compensation order must run it so.
  * One row per kind of command pins that a command the kernel's own order fails stays in the search, and two that the own order's result is compared with the explored ones.
- * One row broadcasts a Signal to what every order committed, since the population lists one State's receivers by their positions (CIB-INT-0030), which no proof covers.
+ * One row broadcasts a Signal to what each of 302 drawn orders committed, since the population lists one State's receivers by their positions (CIB-INT-0030), which no proof covers.
  * The hosted job (`schedule-oracle.hosted-test.ts`) rotates seeds and runs the scenario corpus.
  */
 import assert from "node:assert/strict";
@@ -906,7 +906,7 @@ const manyListeners = (): Json => {
   }));
 };
 
-test("schedule oracle: a broadcast's receivers and the one that wins are the same under every schedule", () => {
+test("schedule oracle: a broadcast's receivers and the one that wins are the same under 302 schedules of the steps before it", () => {
   const json = manyListeners();
   const program = programOf(json);
   assert.equal(admissionOf(program).code, null);
