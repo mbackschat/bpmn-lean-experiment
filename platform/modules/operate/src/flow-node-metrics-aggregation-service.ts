@@ -38,6 +38,14 @@ export interface FlowNodeMetricsDefinitionResolver {
   ): Promise<DeployedDefinitionVersion | null>;
 }
 
+/**
+ * An aggregate, or that there is none. `cause` is set only when a failure nobody expects is behind that, not for an
+ * engine that has no answer yet or a population over the limit; the HTTP boundary reports it.
+ */
+export type FlowNodeMetricsAnswer =
+  | Extract<FlowNodeMetricsResult, { kind: typeof FlowNodeMetricsResultKind.Available }>
+  | Extract<FlowNodeMetricsResult, { kind: typeof FlowNodeMetricsResultKind.Unavailable }> & Readonly<{ cause?: unknown }>;
+
 export type FlowNodeMetricsAggregationServiceOptions = Readonly<{
   definitions: FlowNodeMetricsDefinitionResolver;
   population: Pick<ProcessInstanceRepository, "listExactDefinitionVersion">;
@@ -51,17 +59,17 @@ export class FlowNodeMetricsAggregationService {
 
   async get(
     reference: FlowNodeMetricsDefinitionReference,
-  ): Promise<FlowNodeMetricsResult | null> {
+  ): Promise<FlowNodeMetricsAnswer | null> {
     const resolved = await this.options.definitions.get(reference);
     if (resolved === null) return null;
     const definition = structuredClone(resolved);
     let population;
     try {
       population = await this.options.population.listExactDefinitionVersion(definition);
-    } catch {
-      return unavailable();
+    } catch (error: unknown) {
+      return unavailableFlowNodeMetrics(error);
     }
-    if (population.length > 100) return unavailable();
+    if (population.length > 100) return unavailableFlowNodeMetrics();
 
     const metrics = new Map<string, MutableMetric>();
     const stopped = { [ProcessStop.StoppedByEngine]: 0, [ProcessStop.EndedOutsideEngine]: 0, [ProcessStop.StoppedUnknown]: 0 };
@@ -71,13 +79,13 @@ export class FlowNodeMetricsAggregationService {
           registration.instance.processInstanceId,
         );
         if (execution.kind !== ExecutionPublicationReconciliationKind.Available) {
-          return unavailable();
+          return unavailableFlowNodeMetrics("cause" in execution ? execution.cause : undefined);
         }
         const { projection } = execution;
         const occurrences = await this.options.occurrences.reconcile(
           registration, isFinal(projection) ? projection.headRevision : undefined);
         if (occurrences.kind !== FlowNodeOccurrenceReconciliationKind.Available) {
-          return unavailable();
+          return unavailableFlowNodeMetrics();
         }
         const reason = projection.current?.stopped;
         if (reason !== undefined) stopped[reason] += 1;
@@ -86,8 +94,8 @@ export class FlowNodeMetricsAggregationService {
             count(metrics, occurrence, reason === undefined ? "running" : "stopped");
           }
         }
-      } catch {
-        return unavailable();
+      } catch (error: unknown) {
+        return unavailableFlowNodeMetrics(error);
       }
     }
     try {
@@ -104,8 +112,8 @@ export class FlowNodeMetricsAggregationService {
         },
       };
       return decodeFlowNodeMetricsResult(result, definition);
-    } catch {
-      return unavailable();
+    } catch (error: unknown) {
+      return unavailableFlowNodeMetrics(error);
     }
   }
 }
@@ -193,9 +201,10 @@ function compareCanonicalStrings(left: string, right: string): number {
   return leftPoints.length - rightPoints.length;
 }
 
-function unavailable(): FlowNodeMetricsResult {
+export function unavailableFlowNodeMetrics(cause?: unknown): FlowNodeMetricsAnswer {
   return {
     kind: FlowNodeMetricsResultKind.Unavailable,
     reason: "flowNodeMetricsUnavailable",
+    ...(cause === undefined ? {} : { cause }),
   };
 }

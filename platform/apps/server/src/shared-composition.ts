@@ -13,9 +13,6 @@ import {
   BpmnAutoLayoutPresentationAdapter,
   projectHumanTaskCatalog,
 } from "@bpmn-lean/platform-bpmn-definition-projection";
-import {
-  FlowNodeMetricsResultKind,
-} from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   ConfirmedProcessInstancePublicationService,
@@ -62,13 +59,13 @@ import {
   OperatorAuditExportHttpRoutes,
   OperatorAuditExportService,
   PostgresqlExecutionProjectionReader,
+  flowNodeMetricsAnswer,
   PostgresqlFlowNodeMetricsReader,
   PostgresqlIncidentActionRepository,
   PostgresqlIncidentMutationAggregation,
   PostgresqlIncidentSnapshotReader,
   PostgresqlIncidentSnapshotService,
   PostgresqlProcessInstanceRepository,
-  PostgresqlProjectionReadKind,
   ProcessInstanceHttpRoutes,
   ProcessInstanceSearchService,
 } from "@bpmn-lean/platform-operate";
@@ -450,17 +447,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
       get: async (reference) => {
         const definition = await definitions.get(reference);
         if (definition === null) return null;
-        const result = await metricsReader.read(definition);
-        switch (result.kind) {
-          case PostgresqlProjectionReadKind.Available:
-            return result.read;
-          case PostgresqlProjectionReadKind.NotFound:
-          case PostgresqlProjectionReadKind.Unavailable:
-            return {
-              kind: FlowNodeMetricsResultKind.Unavailable,
-              reason: "flowNodeMetricsUnavailable",
-            };
-        }
+        return flowNodeMetricsAnswer(await metricsReader.read(definition));
       },
     },
     reportInternalFailure,

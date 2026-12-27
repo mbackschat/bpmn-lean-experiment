@@ -202,6 +202,36 @@ test("fails closed when indexed definition columns match but another field drift
   });
 });
 
+test("keeps the unexpected failure behind an unavailable aggregate, and names none for an ordinary state", async () => {
+  await withPopulation(async (population) => {
+    await record(population, "instance-1");
+    const failure = new Error("retained row is damaged");
+    const refused = new Error("the engine's history was refused");
+    const throwing = async () => { throw failure; };
+    const causeOf = async (service: ReturnType<typeof aggregateService>) => {
+      const result = await service.get({ processId: definition.processId, version: 7 });
+      assert.equal(result?.kind, "unavailable");
+      return result !== null && "cause" in result ? result.cause : "none";
+    };
+    const unreadable = { listExactDefinitionVersion: throwing } as unknown as SqliteProcessInstanceRepository;
+    assert.equal(await causeOf(aggregateService(unreadable, {})), failure);
+    assert.equal(await causeOf(aggregateService(population, { executions: throwing })), failure);
+    assert.equal(await causeOf(aggregateService(population, { occurrenceReconciliation: throwing })), failure);
+    assert.equal(await causeOf(aggregateService(population, {
+      executions: async () => ({ kind: ExecutionPublicationReconciliationKind.Gap, cause: refused }),
+    })), refused);
+    const contradictory = { ...running("instance-1", "Task", 1), occurrence: { ...running("instance-1", "Task", 1).occurrence, elementId: "" } };
+    assert.ok(await causeOf(aggregateService(population, { occurrences: [contradictory] })) instanceof TypeError);
+
+    assert.equal(await causeOf(aggregateService(population, {
+      executions: async () => ({ kind: ExecutionPublicationReconciliationKind.Unavailable }),
+    })), "none", "the engine does not answer");
+    assert.equal(await causeOf(aggregateService(population, {
+      occurrenceReconciliation: async () => ({ kind: FlowNodeOccurrenceReconciliationKind.Unavailable }),
+    })), "none", "no history yet");
+  });
+});
+
 test("counts only the hosting instance's element occurrences and publishes no completed duration", async () => {
   await withPopulation(async (population) => {
     await record(population, "instance-1");

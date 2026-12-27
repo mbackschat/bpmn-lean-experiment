@@ -6,7 +6,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
+import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
 import {
+  flowNodeMetricsAnswer,
+  FlowNodeMetricsHttpRoutes,
   PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeMetricsReader,
 } from "@bpmn-lean/platform-operate";
@@ -92,6 +95,42 @@ test("the metrics count a finished instance that nobody observed since the schem
   assert.deepEqual(await read(unstamped), stamped);
   assert.equal((await read({ ...unstamped, observation: "active" })).kind, "unavailable");
   assert.equal((await read({ observation: "active" })).kind, "available");
+});
+
+test("the metrics report damage in what is stored, and stay quiet about a projection that is only not current", async () => {
+  const other = { ...finished, process_instance_id: Buffer.from("Instance_2") };
+  const reported = async (rows: readonly Row[]) => {
+    const recorded = recordingInternalFailures();
+    const reader = new PostgresqlFlowNodeMetricsReader({ runtime: { query: async () => ({ rows }) } as never, maxAgeMs: 1_000 });
+    const response = await new FlowNodeMetricsHttpRoutes({
+      actors: { resolveActor: () => ({ id: "operator", groups: [] }) },
+      authorization: { decide: () => "permitted" },
+      aggregation: { get: async () => flowNodeMetricsAnswer(await reader.read(instance.definition)) },
+      reportInternalFailure: recorded.reporter,
+    } as never).handle(new Request("http://platform.test/api/v1/definitions/Process_1/versions/1/flow-node-metrics"));
+    assert.equal(response?.status, rows[0] === finished && rows.length === 1 ? 200 : 503);
+    return recorded.reports.length;
+  };
+  assert.equal(await reported([finished]), 0);
+  const noOccurrences = { occurrence_identity_json: null, occurrence_status: null, occurrence_head_revision: null, occurrence_producer_head_revision: null,
+    occurrence_batches: [], occurrence_rows: [], occurrence_observed_at_epoch_ms: null };
+  for (const [state, changed] of Object.entries<Row>({
+    "not observed yet": { observation: "active", execution_observed_at_epoch_ms: null },
+    "observed too long ago": { observation: "active", now_epoch_ms: "100000" },
+    "no answer about the instance": { observation: "indeterminate" },
+    "no occurrences yet": noOccurrences,
+    "the engine did not answer": { execution_status: "unavailable" },
+    "more instances than one aggregate takes": { exact_population_count: "101" },
+  })) assert.equal(await reported([{ ...finished, ...changed }]), 0, state);
+  for (const [damage, changed] of Object.entries<Row>({
+    "a status column that contradicts the state": { current_process_status: "completed" },
+    "a mark column that contradicts the state": { current_stopped: "stoppedByEngine" },
+    "a record that is gone": { execution_records: [] },
+    "a registration of another version": { definition_version: "2" },
+    "a population whose count drifted": { registration_count: "2" },
+  })) assert.equal(await reported([{ ...finished, ...changed }]), 1, damage);
+  const two = { exact_population_count: "2", population_head: "2", registration_count: "2" };
+  assert.equal(await reported([{ ...finished, ...two, observation: "indeterminate" }, { ...other, ...two }]), 1, "damage behind an instance that is not current");
 });
 
 test("the metrics count the open step of an instance that stopped without an end as stopped, however old its reading is", async () => {
