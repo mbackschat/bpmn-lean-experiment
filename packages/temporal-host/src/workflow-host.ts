@@ -706,13 +706,14 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
 
   for (const scope of [...timers.values(), ...effects.values()]) scope.cancel();
   await reportPopulation();
-  // An ended or halted chain still owes the Signals it committed: it stays until the ingress accepted or settled every
-  // one, since a deferred one may be handed back. The settlements and wakes it receives meanwhile count against the
+  // An ended or halted chain still owes the Signals it committed: it stays until the ingress settled every one. The
+  // ingress accepts a reference and reads the Signals only when their turn comes, from this chain alone, which a closed
+  // chain answers no longer than the retention period. The settlements and wakes it receives meanwhile count against the
   // Run's Updates, so an ended chain continues as new by that count; the next Run finds it ended and waits on.
   // A halted chain cannot continue as new, since its halt is not carried.
   const endRolloverDue = (): boolean => halt === null && accepted >= chainCapacity.updatesPerRun;
-  while (scope !== null && emits.some((emit) => !emit.accepted)) {
-    await condition(() => offerDue() || emits.every((emit) => emit.accepted) || endRolloverDue());
+  while (scope !== null && emits.length > 0) {
+    await condition(() => offerDue() || emits.length === 0 || endRolloverDue());
     if (!offerDue() && endRolloverDue() && instance !== null) {
       // As in the drain, a handler may wait on an offer only this loop makes.
       await condition(() => allHandlersFinished() || offerDue());

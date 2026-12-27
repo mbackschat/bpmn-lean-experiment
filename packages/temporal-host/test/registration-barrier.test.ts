@@ -289,3 +289,19 @@ test("an input sent again to the next Run waits like the first, and is answered 
   assert.deepEqual(again.answered, first[1]!.answered);
   assert.match(String((other.answered as Error).cause), /host-halted/u, "any other input is refused");
 });
+
+test("an ended chain stays until its hand-off is settled, since only it holds the Signals the ingress accepted by reference", async () => {
+  const run = hold(startOf(await boundarySequenceThrowing("Z", ["B", []])));
+  await run.settle();
+  const thrower = run.update("command", completing("B"));
+  await run.settle();
+  const offer = run.activities[0]!;
+  const { reference } = offer.request as import("../src/population-contract.ts").EmitRequest;
+  offer.answer({ kind: "accepted" });
+  await run.settle();
+  assert.equal(outcome(thrower), "committed", "the caller waits for the acceptance alone");
+  assert.equal(run.ended(), null, "nobody has read its Signals yet");
+  run.update("emitSettled", reference.revision);
+  await run.settle();
+  assert.equal((run.ended() as ProcessResult | null)?.kind, "ended");
+});
