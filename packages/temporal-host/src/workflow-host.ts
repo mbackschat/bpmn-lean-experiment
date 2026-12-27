@@ -124,6 +124,7 @@ import {
   populationDeliverUpdate,
   populationMessageQuery,
   populationSignalQuery,
+  populationDeliveryOutcomeQuery,
   populationStartOutcomeQuery,
   populationStartedUpdate,
   observationQuery,
@@ -276,6 +277,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   setHandler(pendingIntentsQuery, (commandId, from) =>
     textPage(emits.find((emit) => emit.commandId === commandId)?.held ?? null, from));
   setHandler(populationStartOutcomeQuery, (from) => textPage(startOutcome, from));
+  const delivered = (deliveryId: string): ReachOutcome | undefined => deliveries.find(([held]) => held === deliveryId)?.[1];
+  setHandler(populationDeliveryOutcomeQuery, (deliveryId, from) => textPage(delivered(deliveryId) ?? null, from));
   /** Every Update this Run accepted, which the table bounds per Run, and the caller inputs running now, `settle` included. */
   let accepted = 0;
   let inFlight = 0;
@@ -373,7 +376,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const derivedRefusal = (bound: CapacityBound, stimulus: JsonValue, limit: number): ReachOutcome | null =>
     canonicalBytes(stimulus) > limit ? { kind: "failed", failure: populationPort.capacityFailure(capacityCode(bound)) } : null;
   setHandler(populationDeliverUpdate, counted(async ({ deliveryId, delivery }: PopulationDelivery) => {
-    const known = deliveries.find(([held]) => held === deliveryId)?.[1];
+    const known = delivered(deliveryId);
     if (known !== undefined) return known;
     if (instance === null || halt !== null) return { kind: "skipped" } as const;
     const outcome = derivedRefusal(CapacityBound.Stimulus, delivery, chainCapacity.stimulusBytes) ?? (() => {

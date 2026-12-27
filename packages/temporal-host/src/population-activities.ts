@@ -67,6 +67,7 @@ import {
   populationMessageQuery,
   populationRegisterUpdate,
   populationSignalQuery,
+  populationDeliveryOutcomeQuery,
   populationStartOutcomeQuery,
   populationStartedUpdate,
   registryIdentityLookupQuery,
@@ -294,9 +295,16 @@ export function createPopulationActivities(): PopulationActivities {
     deliverPopulation: async (request) => {
       const { client } = Context.current();
       const delivery = { deliveryId: request.deliveryId, delivery: request.delivery };
-      const outcome = await unlessGone(() => client.workflow.getHandle(request.workflowId)
+      const handle = client.workflow.getHandle(request.workflowId);
+      const outcome = await unlessGone(() => handle
         .executeUpdate(populationDeliverUpdate, { args: [delivery], updateId: deliveryUpdateId(request.deliveryId) }));
-      return outcome ?? { kind: "gone" };
+      if (outcome !== null) return outcome;
+      // Temporal answers a repeated Update of a closed chain only from the Run that took it (Server 1.31.2,
+      // `service/history/api/updateworkflow/api.go` 118-125; Verify 52050907871); a chain that continued as new since
+      // holds the outcome in the ledger it carried.
+      const recorded = await unlessGone(async () =>
+        await readPages((from) => handle.query(populationDeliveryOutcomeQuery, request.deliveryId, from)) as ReachOutcome | null);
+      return recorded ?? { kind: "gone" };
     },
     startPopulation: async (request) => {
       const { client, info } = Context.current();
