@@ -33,10 +33,18 @@ async function committedWithoutAnswer() {
   });
   const { promise: again, resolve: repeat } = Promise.withResolvers<void>();
   const broken = { query: false };
+  /** What the next reading of the current Run waits for before it is answered. */
+  const lookup: { describe: Promise<void> | null } = { describe: null };
   const client = temporal.client();
   const repeating = { workflow: { ...client.workflow, getHandle: (id: string, runId?: string) => {
     const handle = client.workflow.getHandle(id, runId);
     return { ...handle,
+      describe: async () => {
+        const waited = lookup.describe;
+        lookup.describe = null;
+        await waited;
+        return handle.describe();
+      },
       startUpdate: (...sent: Parameters<typeof handle.startUpdate>) => handle.startUpdate(...sent).catch(async (error: unknown) => {
         if (!String(error).includes("was lost")) throw error;
         await again;
@@ -47,10 +55,10 @@ async function committedWithoutAnswer() {
   } } } as unknown as typeof client;
   const host = { processes: new ProcessClient(repeating, "q"), population: { population: "P" } } as unknown as EngineHost;
   /** Completes `elementId` and holds what the engine API answers or throws, `null` until it does. */
-  const completing = (elementId: string): { answer: EngineCommandResult | Error | null } => {
+  const completing = (elementId: string, sendBeforeEpochMs?: number): { answer: EngineCommandResult | Error | null } => {
     const sent: { answer: EngineCommandResult | Error | null } = { answer: null };
     void temporal.as(`client of ${elementId}`, () => completeWork({ host, locator: engineProcessLocatorForCanonicalProcess("P", "I"), hostingProcessInstanceId: "I",
-      completion: { commandId: `complete-${elementId}`, taskId: { processInstanceId: "I", elementId, activation: 1 }, values: [] } }))
+      completion: { commandId: `complete-${elementId}`, taskId: { processInstanceId: "I", elementId, activation: 1 }, values: [] } }, sendBeforeEpochMs))
       .then((answer) => { sent.answer = answer; }, (error: Error) => { sent.answer = error; });
     return sent;
   };
@@ -64,11 +72,11 @@ async function committedWithoutAnswer() {
   await temporal.settle();
   assert.deepEqual([temporal.run(workflowId)!.ordinal, first.answer], [2, null], "the Run that took the input is over, its answer lost");
   held = [];
-  const waiting = tasks.slice(1, -1).map(completing);
+  const waiting = tasks.slice(1, -1).map((task) => completing(task));
   await temporal.settle();
   assert.ok(waiting.every(({ answer }) => answer === null), "every place is taken");
   return {
-    first, broken,
+    first, broken, completing, lookup, temporal,
     repeat: async (): Promise<void> => { repeat(); await temporal.settle(); },
     complete: async (elementId: string) => { const sent = completing(elementId); await temporal.settle(); return sent.answer; },
     makeRoom: async (): Promise<void> => {
@@ -105,4 +113,19 @@ test("a full chain that cannot be asked whether the input committed is an infras
   broken.query = false;
   await makeRoom();
   assert.deepEqual(await complete("T0"), committed);
+});
+
+test("a completion its caller gave up while the Run was looked up is never sent, though the task is still open", async () => {
+  const { completing, lookup, temporal, makeRoom, complete } = await committedWithoutAnswer();
+  await makeRoom();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  lookup.describe = promise;
+  const abandoned = completing("T9", temporal.now + 50);
+  temporal.now += 50;
+  resolve();
+  await temporal.settle();
+  assert.ok(abandoned.answer instanceof Error, JSON.stringify(abandoned.answer));
+  assert.match(abandoned.answer.message, /no longer waits/u);
+  assert.deepEqual(await complete("T9"), { kind: "semantic", commandId: "complete-T9", outcome: "committed", code: null },
+    "the later call is the first that arrives, not a repeat");
 });

@@ -19,6 +19,8 @@ const { CapacityBound, capacityCode } = await import(new URL("../dist/capacity.j
   typeof import("../src/capacity.ts");
 const { currentTransmissions } = await import(new URL("../dist/transmissions.js", import.meta.url).href) as
   typeof import("../src/transmissions.ts");
+const { inputUpdateId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
+  typeof import("../src/population-address.ts");
 const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as
   typeof import("../src/not-taken.ts");
 
@@ -119,8 +121,16 @@ interface StubRun {
   readonly described?: number;
 }
 
+type Reads = Readonly<{
+  /** What the chain's ledger answers for an input, as the one page of its text. */
+  remembered?: () => Promise<unknown>;
+  /** Met by each reading of the chain's current Run, before it is answered. */
+  describing?: () => Promise<void>;
+}>;
+
 /** A client over the Runs of one chain, each of which is current until a call sent it an Update, and the Updates it was sent. */
-function chainOf(...runs: readonly StubRun[]) {
+const chainOf = (...runs: readonly StubRun[]) => chainRead({}, ...runs);
+function chainRead({ remembered = () => Promise.reject(new Error("no Worker answers")), describing = () => Promise.resolve() }: Reads, ...runs: readonly StubRun[]) {
   const sent: string[] = [];
   const described = new Map<number, number>();
   let current = 0;
@@ -133,8 +143,11 @@ function chainOf(...runs: readonly StubRun[]) {
     const index = runId === undefined ? current : Number(runId.slice("run-".length));
     const run = runs[index]!;
     return {
-      describe: () => {
-        if (runId === undefined) return description(index);
+      describe: async () => {
+        if (runId === undefined) {
+          await describing();
+          return description(current);
+        }
         const times = (described.get(index) ?? 0) + 1;
         described.set(index, times);
         return times > (run.described ?? Infinity) ? missing() : description(index);
@@ -147,10 +160,14 @@ function chainOf(...runs: readonly StubRun[]) {
         return (run.sent ?? missing)();
       },
       getUpdateHandle: () => ({ result: run.asked ?? missing }),
-      query: () => Promise.reject(new Error("no Worker answers")),
+      query: async () => {
+        const text = JSON.stringify(await remembered());
+        return { text, length: text.length, digest: "one page", from: 0 };
+      },
     };
   } } } as unknown as Client;
-  return { sent, command: (updateId?: string) => new ProcessClient(client, "queue").command("W", stimulus, updateId) };
+  return { sent, command: (updateId?: string, sendBeforeEpochMs?: number) =>
+    new ProcessClient(client, "queue").command("W", stimulus, updateId, sendBeforeEpochMs) };
 }
 const taking = () => Promise.resolve({ result: () => Promise.resolve(answered) });
 
@@ -190,4 +207,47 @@ test("an input three Runs closed without is not taken, by a code no refuser give
   const chain = chainOf(...Array.from({ length: 4 }, () => ({ status: "CONTINUED_AS_NEW" }) as const));
   await assert.rejects(chain.command("a name"), (error: Error) => error instanceof NotTakenError && error.code === "host.chain.movedOn");
   assert.equal(chain.sent.length, 3);
+});
+
+const contentName = inputUpdateId("command", stimulus);
+const moving = (count: number, last: Partial<StubRun> = {}): readonly StubRun[] =>
+  [...Array.from({ length: count }, () => ({ status: "CONTINUED_AS_NEW" }) as const), { status: "RUNNING", ...last }];
+
+for (const [what, reads, last, holds] of [
+  ["remembers its commit is an answer still owed", { remembered: () => Promise.resolve(answered) }, {},
+    (error: Error) => !(error instanceof NotTakenError) && /committed and its answer is still owed/u.test(error.message)],
+  ["remembers no commit is not taken", { remembered: () => Promise.resolve(null) }, {},
+    (error: Error) => error instanceof NotTakenError && error.code === "host.chain.movedOn"],
+  ["cannot be asked for its commit is in doubt", {}, {},
+    (error: Error) => !(error instanceof NotTakenError) && /no Worker answers/u.test(error.message)],
+  ["gave way to another one, which remembers no commit, is in doubt", { remembered: () => Promise.resolve(null) }, { first: "run-3" },
+    (error: Error) => !(error instanceof NotTakenError) && /gave way/u.test(error.message)],
+] as const satisfies readonly (readonly [string, Reads, Partial<StubRun>, (error: Error) => boolean])[]) {
+  test(`an input three Runs closed without, whose chain ${what}`, async () => {
+    const chain = chainRead(reads, ...moving(3, last));
+    await assert.rejects(chain.command(contentName), holds);
+    assert.equal(chain.sent.length, 3);
+  });
+}
+
+test("a closed chain's remembered answer is told only while the same chain holds the address", async () => {
+  const reads = { remembered: () => Promise.resolve(answered) };
+  assert.deepEqual(await chainRead(reads, { status: "COMPLETED" }).command(contentName), answered);
+  await assert.rejects(chainRead(reads, { status: "COMPLETED" }, { status: "RUNNING", first: "run-1" }).command(contentName), /gave way/u);
+});
+
+test("a call its caller gave up while the Run was looked up sends nothing, at first and between two Runs", async (context) => {
+  for (const answeredLate of [1, 2]) {
+    context.mock.timers.enable({ apis: ["Date"], now: 0 });
+    let read = 0;
+    const describing = () => {
+      read += 1;
+      if (read === answeredLate) context.mock.timers.setTime(100);
+      return Promise.resolve();
+    };
+    const chain = chainRead({ describing }, ...moving(1, { sent: taking }));
+    await assert.rejects(chain.command(contentName, 100), /no longer waits/u);
+    assert.equal(chain.sent.length, answeredLate - 1);
+    context.mock.timers.reset();
+  }
 });

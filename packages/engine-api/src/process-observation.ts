@@ -106,8 +106,8 @@ export function requireOccurrence(value: EngineOccurrenceId, name: string): Engi
  * which the result does not name); no chain the host can describe holding the instance at that address
  * (`processUnknown`), never started, no longer retained or the address of another one, which says nothing about the
  * instance's fate; or the chain having no room for the command at that moment, or moving on to a new Run each time it was
- * sent (`notTaken`, `code` names what was full or is `host.chain.movedOn`), and remembering no commit of it. A full chain
- * that does remember one is no verdict but an answer still owed, which is thrown as a lost one. `notTaken` speaks of this
+ * sent (`notTaken`, `code` names what was full or is `host.chain.movedOn`), and remembering no commit of it. A chain that
+ * does remember one gives no verdict but owes an answer, which is thrown as a lost one, as when it cannot be asked. `notTaken` speaks of this
  * submission: an earlier one whose answer was lost may have committed in a chain whose memory of it yielded. A refusal that
  * came while an earlier transmission of the command may still be taken is thrown as a lost answer too.
  */
@@ -128,20 +128,22 @@ export type EngineCommandResult =
  * chain remembers the input: its memory is bounded (`input-ledger.ts`), and one that yielded is judged as a new one when a
  * later call sends it, so its refusal is no proof that an earlier submission did not commit. A locator of another instance
  * than `processInstanceId` sends nothing: an instance's address derives from its identity, so no chain need be asked. A
- * lost answer is thrown, and so is one still owed; a command the chain had no room for is `notTaken`.
+ * lost answer is thrown, and so is one still owed; a command the chain had no room for is `notTaken`. From
+ * `sendBeforeEpochMs` on nothing is sent any more (`ProcessHost.command`), which every caller names that stops waiting.
  */
 export async function submitCommand(
   host: EngineHost,
   locator: EngineProcessLocator,
   processInstanceId: string,
   stimulus: Readonly<{ commandId: string } & Record<string, JsonValue>>,
+  sendBeforeEpochMs?: number,
 ): Promise<EngineCommandResult> {
   const workflowId = engineProcessLocatorWorkflowId(locator);
   const unknown = { kind: "processUnknown", commandId: stimulus.commandId, processInstanceId } as const;
   if (workflowId !== engineProcessWorkflowId(host.population.population, processInstanceId)) return unknown;
   let result;
   try {
-    result = await host.processes.command(workflowId, stimulus, inputUpdateId("command", stimulus));
+    result = await host.processes.command(workflowId, stimulus, inputUpdateId("command", stimulus), sendBeforeEpochMs);
   } catch (error) {
     if (error instanceof NotTakenError) return { kind: "notTaken", commandId: stimulus.commandId, code: error.code };
     throw error;
