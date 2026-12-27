@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { RefObject } from "react";
 
 import { ProcessStatus } from "@bpmn-lean/platform-contracts";
 import type {
@@ -193,6 +194,9 @@ function ProcessInstanceExecutionDetail({
   const [downloadStatus, setDownloadStatus] = useState<"pending" | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const interactiveFocusClaimed = useRef(false);
+  // Loading owes the reader one focus: the status takes it, or the heading where the publication arrives before the
+  // frame the status waits for, as it does from a server that answers within a few milliseconds.
+  const focusOwed = useRef(false);
   const downloadRequests = useMemo(() => new LatestRequest(), []);
 
   useEffect(() => {
@@ -204,7 +208,7 @@ function ProcessInstanceExecutionDetail({
       state.kind === ProcessExecutionDetailLoadKind.Current &&
       !interactiveFocusClaimed.current
     ) {
-      queueFocusWhenUnowned(heading.current);
+      queueHeadingFocus(heading.current, focusOwed);
     }
   }, [instance, state.kind]);
 
@@ -323,7 +327,7 @@ function ProcessInstanceExecutionDetail({
           <Button variant={ButtonVariant.Secondary} onPress={() => selectTab("history")} isDisabled={state.kind !== ProcessExecutionDetailLoadKind.Current}>View execution history</Button>
         </div>
       ) : null}
-      <ExecutionAvailability state={state} />
+      <ExecutionAvailability state={state} focusOwed={focusOwed} />
       <WorkspaceTabs
         aria-label="Process instance detail"
         selectedKey={selectedTab}
@@ -440,11 +444,21 @@ function Fact({ label, value }: Readonly<{ label: string; value: string }>) {
   return <><dt>{label}</dt><dd><code>{value}</code></dd></>;
 }
 
-function ExecutionAvailability({ state }: Readonly<{ state: ProcessExecutionDetailLoadState }>) {
+function ExecutionAvailability({ state, focusOwed }: Readonly<{
+  state: ProcessExecutionDetailLoadState;
+  focusOwed: RefObject<boolean>;
+}>) {
   const status = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (state.kind !== ProcessExecutionDetailLoadKind.Current) queueFocus(status.current);
-  }, [state]);
+    if (state.kind === ProcessExecutionDetailLoadKind.Current) return;
+    focusOwed.current = true;
+    const element = status.current;
+    requestAnimationFrame(() => {
+      if (element?.isConnected !== true) return;
+      focusOwed.current = false;
+      element.focus();
+    });
+  }, [focusOwed, state]);
   switch (state.kind) {
     case ProcessExecutionDetailLoadKind.Current:
       return null;
@@ -455,14 +469,13 @@ function ExecutionAvailability({ state }: Readonly<{ state: ProcessExecutionDeta
   }
 }
 
-function queueFocus(element: HTMLElement | null): void {
-  requestAnimationFrame(() => { element?.focus(); });
-}
-
-function queueFocusWhenUnowned(element: HTMLElement | null): void {
+/** Focuses the heading where loading still owes a focus, or where nothing holds it; never where the reader put it since. */
+function queueHeadingFocus(element: HTMLElement | null, focusOwed: RefObject<boolean>): void {
   requestAnimationFrame(() => {
     const active = document.activeElement;
-    if (active === null || active === document.body || !active.isConnected) element?.focus();
+    if (!focusOwed.current && active !== null && active !== document.body && active.isConnected) return;
+    focusOwed.current = false;
+    element?.focus();
   });
 }
 

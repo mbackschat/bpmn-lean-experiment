@@ -40,6 +40,22 @@ test("exact Process-instance selection opens only fresh execution detail and ret
   await expect(selection).toBeFocused();
 });
 
+test("a returned Process instance takes focus though its publication arrives before the next frame", async ({ page }) => {
+  // Every frame waits longer than the fixtures' answers, as one does for a server that answers within a few milliseconds.
+  await page.addInitScript(() => {
+    window.requestAnimationFrame = (callback) => window.setTimeout(() => { callback(performance.now()); }, 300);
+    window.cancelAnimationFrame = (handle) => { window.clearTimeout(handle); };
+  });
+  await openExecutionDetail(page);
+  const primary = page.getByRole("navigation", { name: "Primary navigation" });
+  await primary.getByRole("link", { name: "About", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "About", level: 1 })).toBeFocused();
+  await primary.getByRole("link", { name: "Operations", exact: true }).click();
+  await expect(page.getByRole("heading", {
+    name: `Process instance ${executionPublicationLabels.processInstanceId}`,
+  })).toBeFocused();
+});
+
 test("Alpha shows only committed sequential Multi-Instance progress @responsive", async ({ page }) => {
   await openExecutionDetail(page, ExecutionPublicationFixtureState.SequentialAlpha);
   const preview = page.locator('[data-ui="mue-preview-alpha"]');
