@@ -383,7 +383,7 @@ test("a restarted server decides a completion whose answer was lost before anyon
       submittedValues: [{ key: "approved", value: { kind: "boolean", value: true } }],
     };
     const uncertain = await request("PUT", workTaskCompletionPath("complete-1"), completion);
-    assert.deepEqual([uncertain.status, uncertain.body.state], [202, "indeterminate"]);
+    assert.deepEqual([uncertain.status, (uncertain.body as { state: unknown }).state], [202, "indeterminate"]);
     await runtime.close();
 
     lose = false;
