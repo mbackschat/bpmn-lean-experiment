@@ -62,7 +62,8 @@ def declaresListeners (program : Program) : Bool :=
 /-- The jobs of asynchronous continuations `element` stands itself, its boundaries' apart, as the state names them
 (`JobDefinitionRef`): its `asyncBefore` job, its `asyncAfter` job, then its instances' `asyncBefore` job where it stages
 them (`Program.stagesInstances`), a start Event's `asyncBefore`, an Event Sub-Process's, and its instances' `asyncAfter`
-job. The one list of these positions, which the job definitions and the host's requirements read. -/
+job. The one list of these positions, which the job definitions and the host's requirements read. A compensation
+handler's are named here though no job ever waits at them (`standsJob`). -/
 def continuationJobs (program : Program) (element : Element) : List JobDefinitionRef :=
   let job (kind : JobDefinitionKind) (inner : Bool := false) : JobDefinitionRef := { element := element.header.id, kind, inner }
   (if element.jobBefore then [job .asyncBefore] else []) ++
@@ -73,20 +74,28 @@ def continuationJobs (program : Program) (element : Element) : List JobDefinitio
     (if element.standsHandler || element.standsParent then [job .asyncBefore] else []) ++
     (if element.envelope?.any (·.multiInstance.any (·.asyncAfter)) then [job .asyncAfter true] else [])
 
-/-- Whether an asynchronous continuation of `element` or of one of its boundaries stands as a job. -/
+/-- Whether an asynchronous continuation of `element` or of one of its boundaries can stand as a job. A compensation
+handler's own marks cannot, as CIB begins and ends one without asking them (CIB-LIM-0042, `roleMarks`,
+`Feature.Flow.leavesByJobs`). -/
 def standsJob (program : Program) (element : Element) : Bool :=
-  !(continuationJobs program element).isEmpty || ((element.envelope?.map (·.boundaries)).getD []).any (·.envelope.asyncAfter)
+  !element.isCompensationActivity && !(continuationJobs program element).isEmpty ||
+    ((element.envelope?.map (·.boundaries)).getD []).any (·.envelope.asyncAfter)
 
 /-- Whether a retry cycle may move the next run of an effect that `element` opens to a later time, as `Hooks.retryCycleOf`
-reads the cycle: an Activity's or its loop's under an asynchronous mark, a bound Message throw's under none, and the
-profile's `defaultRetryCycle` for an absent or empty text. -/
+reads the cycle: a looping Activity's effects are its instances', whose marks and cycle are the loop's, any other
+Activity's its own, each under an asynchronous mark only, and a bound Message throw's under none; an absent or empty text
+reads the profile's `defaultRetryCycle`, which delays nothing when it is absent or empty too. Admission lets no other text
+through that states no cycle (`Admission.Subscriptions.retryCycleAdmitted`). Only a profile that keeps a failed effect as an
+incident runs one again. -/
 def delaysRetry (program : Program) (element : Element) : Bool :=
   let cycled (texts : List ValueSource) : Bool :=
-    !(texts.head?.all (·.literal? == some "")) || program.options.defaultRetryCycle.isSome
-  (element.effectHost && element.envelope?.any fun envelope =>
-      (envelope.asyncBefore || envelope.asyncAfter) && cycled envelope.retryCycles ||
-        envelope.multiInstance.any fun loop => (loop.asyncBefore || loop.asyncAfter) && cycled loop.retryCycles) ||
-    element.event?.any fun (_, payload) => (payload.throw?.bind (·.effect?)).isSome && cycled payload.envelope.retryCycles
+    !(texts.head?.all (·.literal? == some "")) || program.options.defaultRetryCycle.any (!·.isEmpty)
+  program.options.technicalFailure == .incident &&
+    ((element.effectHost && element.envelope?.any fun envelope =>
+        match envelope.multiInstance with
+        | some loop => (loop.asyncBefore || loop.asyncAfter) && cycled loop.retryCycles
+        | none => (envelope.asyncBefore || envelope.asyncAfter) && cycled envelope.retryCycles) ||
+      element.event?.any fun (_, payload) => (payload.throw?.bind (·.effect?)).isSome && cycled payload.envelope.retryCycles)
 
 def hostRequirements (program : Program) : Requirements :=
   let triggers := (subscriptions program).map (·.2.trigger)

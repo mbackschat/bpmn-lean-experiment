@@ -184,16 +184,41 @@ test("an asynchronous continuation needs the host's timers wherever its job stan
   }
 });
 
-test("a retry cycle that moves an effect's next run needs the host's timers, and an effect without one does not", () => {
+test("a compensation handler's inert marks ask for no timers and keep their job definitions, while a job inside it does", () => {
+  // CIB-LIM-0042: CIB begins and ends a handler without asking its marks, so no job ever waits there.
+  const compensated = (env: Json, ...inside: Json[]): Program => admitted(withOptions(append(
+    replace(base(), "T", activity("T", userWork(), { compensationHandlers: ["H"] })),
+    inside.length === 0 ? activity("H", "manual", { incoming: [], outgoing: [], forCompensation: true, ...env })
+      : scope("H", "embedded", {}, { incoming: [], outgoing: [], forCompensation: true, ...env }), ...inside), { branchSchedule: "declarationDepthFirst" }));
+  const jobs = (program: Program): unknown => definitionCapabilities(program).jobDefinitions;
+  for (const [marks, kinds] of [[{}, []], [{ asyncBefore: true }, ["asyncBefore"]], [{ asyncAfter: true }, ["asyncAfter"]]] as const) {
+    const program = compensated(marks);
+    assert.deepEqual(hostRequirements(program), serves({ userTasks: true }, null), JSON.stringify(marks));
+    assert.deepEqual(jobs(program), kinds.map((kind) => ({ elementId: "H", subject: "element", kind })));
+  }
+  const inner = (env: Json): Json => activity("C", "manual", { incoming: [], outgoing: [], ...env }, "H");
+  assert.deepEqual([{}, { asyncAfter: true }].map((env) => hostRequirements(compensated({ asyncAfter: true }, inner(env))).timers), [false, true]);
+});
+
+test("a retry cycle needs the host's timers exactly where the runtime reads one that delays an effect's next run", () => {
   const timers = (env: Json, options: Json = {}): boolean => {
-    const decoded = decodeProgram(wired(withOptions(replace(base(), "T", activity("T", serviceWork(), env)), options)));
+    const decoded = decodeProgram(wired(withOptions(replace(base(), "T", activity("T", serviceWork(), env)), { technicalFailure: "incident", ...options })));
     assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
     return hostRequirements(decoded.value).timers;
   };
-  const cycled = { asyncBefore: true, retryCycles: [text("R3/PT1M")] };
-  assert.deepEqual([timers(cycled), timers({ asyncBefore: true }), timers({ asyncBefore: true, retryCycles: [text("")] }), timers({ retryCycles: cycled.retryCycles })],
+  const marked = { asyncBefore: true };
+  const cycled = { retryCycles: [text("R3/PT1M")] };
+  const delaying = { defaultRetryCycle: "R3/PT1M" };
+  assert.deepEqual([timers({ ...marked, ...cycled }), timers(marked), timers({ ...marked, retryCycles: [text("")] }), timers(cycled)],
     [true, false, false, false], "a cycle counts under an asynchronous mark only");
-  assert.deepEqual([timers({ asyncBefore: true }, { defaultRetryCycle: "R3/PT1M" }), timers({}, { defaultRetryCycle: "R3/PT1M" })], [true, false]);
+  assert.deepEqual([timers(marked, delaying), timers({}, delaying), timers({ ...marked, retryCycles: [text("")] }, delaying)], [true, false, true]);
+  assert.equal(timers(marked, { defaultRetryCycle: "" }), false, "an empty default leaves the standard strategy, which delays nothing");
+  assert.equal(timers({ ...marked, ...cycled }, { technicalFailure: "hostFailure" }), false, "a failure the kernel does not take starts no next run");
+  // A loop's effects are its instances', whose cycle is the loop's own; the element's is its body's.
+  const looping = (env: Json, over: Json = {}): Json => ({ multiInstance: loop({ outputDataItem: null, ...env }), ...over });
+  assert.deepEqual([timers(looping({ ...marked, ...cycled })), timers(looping(marked)), timers(looping(marked, cycled)), timers(looping(cycled))],
+    [true, false, false, false]);
+  assert.deepEqual([timers(looping(marked), delaying), timers(looping({}), delaying)], [true, false], "a marked loop without a cycle takes the default");
 });
 
 test("a Timer start offers the duration the kernel resolves from its schedule", () => {

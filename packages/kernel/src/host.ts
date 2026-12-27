@@ -13,6 +13,7 @@ import {
   elementExecutionListeners,
   elementHeader,
   elementBodyStanding,
+  elementIsCompensationActivity,
   elementJobAfter,
   elementJobBefore,
   elementScope,
@@ -49,6 +50,7 @@ import {
   JobSubject,
   type Program,
   type Subscription,
+  TechnicalFailure,
   type Throw,
   type ValueSource,
   type Work,
@@ -166,7 +168,8 @@ function declaresListeners(program: Program): boolean {
  * The jobs of asynchronous continuations `element` stands itself, its boundaries' apart, as the state names them
  * (`JobDefinitionRef`): its `asyncBefore` job, its `asyncAfter` job, then its instances' `asyncBefore` job where it stages
  * them (`programStagesInstances`), a start Event's `asyncBefore`, an Event Sub-Process's, and its instances' `asyncAfter`
- * job. The one list of these positions, which the job definitions and the host's requirements read.
+ * job. The one list of these positions, which the job definitions and the host's requirements read. A compensation
+ * handler's are named here though no job ever waits at them (`standsJob`).
  */
 function continuationJobs(program: Program, element: Element): readonly JobDefinitionRef[] {
   const id = elementHeader(element).id;
@@ -182,25 +185,30 @@ function continuationJobs(program: Program, element: Element): readonly JobDefin
   ];
 }
 
-/** Whether an asynchronous continuation of `element` or of one of its boundaries stands as a job. */
+/**
+ * Whether an asynchronous continuation of `element` or of one of its boundaries can stand as a job. A compensation
+ * handler's own marks cannot, as CIB begins and ends one without asking them (CIB-LIM-0042, `roleMarks`, `leavesByJobs`).
+ */
 function standsJob(program: Program, element: Element): boolean {
-  return continuationJobs(program, element).length > 0 ||
+  return (!elementIsCompensationActivity(element) && continuationJobs(program, element).length > 0) ||
     (elementEnvelope(element)?.boundaries ?? []).some((boundary) => boundary.envelope.asyncAfter);
 }
 
 /**
  * Whether a retry cycle may move the next run of an effect that `element` opens to a later time, as `retryCycleOf` reads
- * the cycle: an Activity's or its loop's under an asynchronous mark, a bound Message throw's under none, and the profile's
- * `defaultRetryCycle` for an absent or empty text.
+ * the cycle: a looping Activity's effects are its instances', whose marks and cycle are the loop's, any other Activity's
+ * its own, each under an asynchronous mark only, and a bound Message throw's under none; an absent or empty text reads the
+ * profile's `defaultRetryCycle`, which delays nothing when it is absent or empty too. Admission lets no other text through
+ * that states no cycle (`retryCycleAdmitted`). Only a profile that keeps a failed effect as an incident runs one again.
  */
 function delaysRetry(program: Program, element: Element): boolean {
+  if (program.options.technicalFailure !== TechnicalFailure.Incident) return false;
   const cycled = ([first]: readonly ValueSource[]): boolean =>
-    (first !== undefined && valueSourceLiteral(first) !== "") || program.options.defaultRetryCycle !== null;
+    (first !== undefined && valueSourceLiteral(first) !== "") || (program.options.defaultRetryCycle ?? "") !== "";
   const envelope = elementEnvelope(element);
   if (envelope !== null && elementEffectHost(element)) {
-    const loop = envelope.multiInstance;
-    return ((envelope.asyncBefore || envelope.asyncAfter) && cycled(envelope.retryCycles)) ||
-      (loop !== null && (loop.asyncBefore || loop.asyncAfter) && cycled(loop.retryCycles));
+    const { asyncBefore, asyncAfter, retryCycles } = envelope.multiInstance ?? envelope;
+    return (asyncBefore || asyncAfter) && cycled(retryCycles);
   }
   const payload = elementEvent(element)?.[1] ?? null;
   const thrown = payload === null ? null : eventPayloadThrow(payload);
