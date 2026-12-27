@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { NamedRegistration } from "../src/population-contract.ts";
-import type { KeyedRegistration } from "../src/population-registry.ts";
+import type { KeyedRegistration, RegistrationVerdict } from "../src/population-registry.ts";
 import { chainOf, hosted, reached, waitsAt } from "./fixtures/hosted-population.ts";
 
 const { RegistrationOrder } = await import(new URL("../dist/registration-order.js", import.meta.url).href) as typeof import("../src/registration-order.ts");
@@ -71,7 +71,7 @@ test("an ingress that continues as new between the answer and the chain's own re
   assert.equal(sentBy(world, "registrationVerdict"), 0, "the chain's own registration is still to come");
   holds(() => false);
   await lets(world);
-  assert.deepEqual([sentBy(world, "registrationVerdict"), sentBy(world, "register")], [1, 1], "the new Run knows no name and is told the whole");
+  assert.deepEqual([sentBy(world, "registrationVerdict"), sentBy(world, "register")], [0, 1], "the new Run knows no name, writes nothing of it and is told the whole");
   assert.deepEqual(reached(await answer(publish("second", "Q"))), ["committed", "R", undefined]);
 });
 
@@ -108,15 +108,19 @@ test("a refused registration halts its chain before the population goes on, and 
 
 test("an answer that arrives after the instance ended puts no address back", async () => {
   const world = await hosted();
-  const { temporal, publish, deliver, answer, loses, registers } = world;
-  // Its first attempt fails, and the next waits for no answer.
-  let attempts = 0;
-  registers((make) => (attempts += 1) === 1 ? Promise.reject(new Error("the attempt was lost")) : make());
+  const { temporal, publish, deliver, answer, loses, holds } = world;
   let losses = 0;
   loses(({ label }) => label === `answer of populationDeliver ${R}` && (losses += 1) <= 3);
+  // The caller's input ends the instance in the Workflow Task that takes the delivery, so its own registration is the removal.
+  const updates = () => [...temporal.run(R)!.updates.values()].map(({ name }) => name);
+  let caller = false;
+  holds(({ actor }) => !caller && actor === `task ${R}` && updates().includes("populationDeliver"));
   const sent = publish("first", "N");
-  assert.ok(await temporal.settle(() => waitsAt(temporal, "R", "Second")));
-  assert.equal((await answer(deliver("R", "Second", "Q"))).outcome, "committed");
+  assert.ok(await temporal.settle(() => updates().includes("populationDeliver")));
+  const ends = deliver("R", "Second", "Q");
+  assert.ok(await temporal.settle(() => updates().includes("deliver")));
+  caller = true;
+  assert.equal((await answer(ends)).outcome, "committed");
   assert.ok(await temporal.settle(() => temporal.run(R)!.status === "COMPLETED"));
   assert.deepEqual([losses < 4, sent.answer, toldOf(world).at(-1)], [true, undefined, 0], "the ingress still waits for the answer");
   assert.deepEqual(reached(await answer(sent)), ["committed", "R", [["delivered", "L"]]]);
@@ -126,13 +130,13 @@ test("an answer that arrives after the instance ended puts no address back", asy
 
 /** An order over a shard that answers when told to; `reached` is the chain under way. */
 function order(kept = 2) {
-  const arrived: { readonly revision: number; readonly addresses: number; readonly answer: (refused: string | null) => void }[] = [];
+  const arrived: { readonly revision: number; readonly addresses: number; readonly answer: (verdict: RegistrationVerdict) => void }[] = [];
   const world = { reached: null as string | null };
   const taken = new RegistrationOrder((registration) => new Promise((answer) => {
     arrived.push({ revision: registration.revision, addresses: registration.addresses.length, answer });
   }), () => world.reached, kept);
   const named = (workflowId: string, revision: number, addresses: number): NamedRegistration =>
-    ({ id: `${workflowId}#${String(revision)}#${String(addresses)}`, workflowId, processInstanceId: workflowId, revision });
+    ({ reach: "a reach", id: `${workflowId}#${String(revision)}#${String(addresses)}`, workflowId, processInstanceId: workflowId, revision });
   const take = (workflowId: string, revision: number, addresses: number, handedOver = false) => {
     const registration: KeyedRegistration = { workflowId, processInstanceId: workflowId, deploymentId: 1, revision,
       addresses: Array.from({ length: addresses }, (_, index) => ({ signal: String(index) })) };
@@ -140,6 +144,8 @@ function order(kept = 2) {
   };
   return { arrived, world, take, verdict: (workflowId: string, revision: number, addresses: number) => taken.verdict(named(workflowId, revision, addresses)) };
 }
+const [current, superseded]: readonly [RegistrationVerdict, RegistrationVerdict] = [{ kind: "current" }, { kind: "superseded" }];
+const refusal = (code: string): RegistrationVerdict => ({ kind: "refused", code });
 const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 const atShard = ({ arrived }: ReturnType<typeof order>): unknown => arrived.map(({ revision, addresses }) => [revision, addresses]);
 
@@ -148,11 +154,26 @@ test("one chain's registrations reach the shard one at a time, in the order take
   const verdicts = [held.take("W", 1, 1), held.take("W", 3, 2), held.take("W", 2, 1), held.take("W", 3, 2)];
   await turn();
   assert.deepEqual(atShard(held), [[1, 1]], "the second waits for the first");
-  held.arrived[0]!.answer("refused first");
+  held.arrived[0]!.answer(current);
   await turn();
   assert.deepEqual(atShard(held), [[1, 1], [3, 2]]);
-  held.arrived[1]!.answer(null);
-  assert.deepEqual(await Promise.all(verdicts), ["refused first", null, null, null]);
+  held.arrived[1]!.answer(refusal("full"));
+  assert.deepEqual(await Promise.all(verdicts), [superseded, refusal("full"), superseded, refusal("full")],
+    "none is told what became of another, and the last one taken again is told what became of it");
+  assert.equal(held.verdict("W", 3, 2), null, "forgotten, it was neither handed over nor reached");
+});
+
+test("a registration the shard took is the chain's current one until a later one is taken, whose verdict is its own", async () => {
+  const held = order();
+  held.world.reached = "W";
+  const first = held.take("W", 1, 1);
+  held.arrived[0]!.answer(current);
+  assert.deepEqual([await first, await held.verdict("W", 1, 1)], [current, current]);
+  const second = held.take("W", 2, 2);
+  assert.deepEqual([await held.verdict("W", 1, 1), held.verdict("W", 3, 0)], [superseded, null], "though the later one is still on its way");
+  await turn();
+  held.arrived[1]!.answer(refusal("full"));
+  assert.deepEqual([await second, await held.verdict("W", 1, 1), await held.verdict("W", 2, 2)], [refusal("full"), superseded, refusal("full")]);
 });
 
 test("a withdrawal is newer than the registration of its revision, and never the other way round", async () => {
@@ -161,9 +182,9 @@ test("a withdrawal is newer than the registration of its revision, and never the
   void held.take("W", 1, 1);
   void held.take("W", 1, 0);
   void held.take("W", 1, 1);
-  held.arrived[0]!.answer("refused");
+  held.arrived[0]!.answer(refusal("full"));
   await turn();
-  held.arrived[1]!.answer(null);
+  held.arrived[1]!.answer(current);
   await turn();
   void held.take("W", 1, 1);
   await turn();
@@ -174,11 +195,11 @@ test("the verdicts kept are those on what chains handed over, the newest first t
   const held = order(2);
   for (const [chain, handedOver] of [["A", true], ["own", false], ["B", true], ["C", true]] as const) {
     void held.take(chain, 1, 1, handedOver);
-    held.arrived.at(-1)!.answer(chain);
+    held.arrived.at(-1)!.answer(refusal(chain));
     await turn();
   }
   assert.deepEqual([held.verdict("A", 1, 1), held.verdict("own", 1, 1)], [null, null]);
-  assert.deepEqual([await held.verdict("B", 1, 1), await held.verdict("C", 1, 1)], ["B", "C"]);
+  assert.deepEqual([await held.verdict("B", 1, 1), await held.verdict("C", 1, 1)], [refusal("B"), refusal("C")]);
   assert.equal(held.verdict("C", 1, 2), null, "other addresses at the same revision, as after a Reset, are not what the registry holds");
-  assert.equal(await held.verdict("C", 0, 1), "C", "an older one is overtaken");
+  assert.deepEqual(await held.verdict("C", 0, 1), superseded, "an older one is not told what became of the newer");
 });

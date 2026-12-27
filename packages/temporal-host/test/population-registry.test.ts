@@ -152,12 +152,12 @@ test("the key room counts pending registrations whole and never refuses a remova
   const [held] = registry.shardRegister(shardFrame, registry.emptyShard, keysOf(10, "a", 1), true, registrationCapacityCode, 10);
   for (const room of [0, -5]) {
     const [smaller, shrunk] = registry.shardRegister(shardFrame, held, keysOf(9, "b"), true, registrationCapacityCode, room);
-    assert.deepEqual([smaller.keys, shrunk.refused], [9, null], `a smaller registration with ${String(room)} keys of room`);
+    assert.deepEqual([smaller.keys, shrunk.verdict.kind], [9, "current"], `a smaller registration with ${String(room)} keys of room`);
     const [, removed] = registry.shardRegister(shardFrame, held, keysOf(0, "c"), true, registrationCapacityCode, room);
-    assert.deepEqual([removed.count, removed.keys, removed.refused], [0, 0, null], `a removal with ${String(room)} keys of room`);
+    assert.deepEqual([removed.count, removed.keys, removed.verdict.kind], [0, 0, "current"], `a removal with ${String(room)} keys of room`);
   }
   const [, grown] = registry.shardRegister(shardFrame, held, keysOf(11, "d"), true, registrationCapacityCode, 0);
-  assert.equal(grown.refused, addressKeyCapacityCode, "a registration adding a key past the room is refused");
+  assert.deepEqual(grown.verdict, { kind: "refused", code: addressKeyCapacityCode }, "a registration adding a key past the room is refused");
 });
 
 // An Activity whose Update its shard applied may retry it (`settlingOnCancellation`): the retry changes nothing and
@@ -166,8 +166,8 @@ test("the count takes each shard's latest count, so a retried registration and a
   const registration = { workflowId: "W", processInstanceId: "I", deploymentId: 1, revision: 1, addresses: [signalWait("I")] };
   const [once, first] = registry.shardRegister(shardFrame, registry.emptyShard, keyedRegistration(registration), true, registrationCapacityCode, populationCapacity.addressKeys);
   const [twice, retried] = registry.shardRegister(shardFrame, once, keyedRegistration(registration), true, registrationCapacityCode, populationCapacity.addressKeys);
-  assert.deepEqual(first, { count: 1, keys: 1, version: 1, refused: null });
-  assert.deepEqual(retried, { count: 1, keys: 1, version: 1, refused: null }, "the retry changed nothing");
+  assert.deepEqual(first, { count: 1, keys: 1, version: 1, verdict: { kind: "current" } });
+  assert.deepEqual(retried, { count: 1, keys: 1, version: 1, verdict: { kind: "current" } }, "the retry changed nothing");
   assert.equal(twice, once);
   const [, second] = registry.shardRegister(shardFrame, once, keyedRegistration({ ...registration, workflowId: "W2" }), true, registrationCapacityCode, populationCapacity.addressKeys);
   let state = registrations.withRegistered(population.emptyIngress, 0, first);
@@ -192,7 +192,7 @@ test("a full shard's registrations stay within its byte room, and one that would
   assert.ok(Buffer.byteLength(JSON.stringify(carried)) <= chainCapacity.continuationBytes);
   const wide = keyedRegistration({ workflowId: "w".repeat(room), processInstanceId: "I", deploymentId: 1, revision: 1, addresses: [signalWait("I")] });
   assert.deepEqual(registry.shardRegister(shardFrame, registry.emptyShard, wide, true, registrationCapacityCode, populationCapacity.addressKeys)[1],
-    { count: 0, keys: 0, version: 0, refused: carry.ingressContinuationCode });
+    { count: 0, keys: 0, version: 0, verdict: { kind: "refused", code: carry.ingressContinuationCode } });
 });
 
 test("a lookup answers a page at a time, in the order of the Workflow IDs, every match once", () => {

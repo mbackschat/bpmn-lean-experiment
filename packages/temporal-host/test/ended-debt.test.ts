@@ -50,7 +50,7 @@ async function open(args: RunProcessArgs) {
   const temporal = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort) },
     activities: {
-      registerPopulation: async () => ingress.refuses,
+      registerPopulation: async () => ingress.refuses === null ? { kind: "current" } : { kind: "refused", code: ingress.refuses },
       emitPopulation: ({ reference }: EmitRequest) => {
         offers.push(reference.revision);
         return ingress.verdict === null ? new Promise((answer) => { waiting.push(answer); }) : Promise.resolve(ingress.verdict);
@@ -358,7 +358,7 @@ test("a Message on its way to an instance that ended meanwhile finds it gone, wh
   const [target, channel] = found.receivers[0]!;
   const delivery = { deliveryId: "m#1", delivery: populationPort.messageDelivery(command, target, channel) };
   await run.command(completing("B"));
-  assert.deepEqual((await run.update<Told<ReachOutcome>>("populationDeliver", delivery)).answered, { outcome: { kind: "skipped" }, registration: null });
+  assert.deepEqual((await run.update<Told<ReachOutcome>>("populationDeliver", delivery)).answered, { outcome: { kind: "skipped" }, handOver: null });
   assert.equal(scanned(), 0);
 });
 

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 
 import type { HostConfig } from "../../src/host-contract.ts";
 import type { CommandAnswer, PopulationRefusal } from "../../src/population-contract.ts";
-import type { KeyedRegistration } from "../../src/population-registry.ts";
+import type { KeyedRegistration, RegistrationVerdict } from "../../src/population-registry.ts";
 import type { JsonValue } from "../../src/port.ts";
 import { TemporalStandIn, inOrder, type Move } from "../temporal-stand-in.ts";
 import { startedBy } from "./boundary-sequence.ts";
@@ -26,8 +26,8 @@ export type Role = "R" | "L";
 
 export const chainOf = (instanceId: string): string => processInstanceWorkflowId("P", instanceId);
 
-/** A registration as a registry shard answered it: its chain, its revision, how many addresses it held and the refusal. */
-type AtShard = readonly [workflowId: string, revision: number, addresses: number, refused: string | null];
+/** A registration as a registry shard answered it: its chain, its revision, how many addresses it held and the verdict. */
+type AtShard = readonly [workflowId: string, revision: number, addresses: number, verdict: RegistrationVerdict];
 
 /**
  * A population with the instance `R` of `receiver` and `L` of `listener`; `registering` stands for what `R`'s registration
@@ -35,7 +35,7 @@ type AtShard = readonly [workflowId: string, revision: number, addresses: number
  * `atShard` tells of every registration the ingress brought to a shard.
  */
 export async function hosted() {
-  let registering: ((make: () => Promise<string | null>) => Promise<string | null>) | null = null;
+  let registering: ((make: () => Promise<RegistrationVerdict>) => Promise<RegistrationVerdict>) | null = null;
   let refusing: (registration: KeyedRegistration) => string | null | Promise<string | null> = () => null;
   const atShard: AtShard[] = [];
   let rolling: string | null = null;
@@ -52,8 +52,8 @@ export async function hosted() {
     registerInShard: async (request: Parameters<typeof real.registerInShard>[0]) => {
       const { registration } = request;
       const refused = await refusing(registration);
-      const outcome = refused === null ? await real.registerInShard(request) : { shard: 0, count: 0, keys: 0, version: 0, refused };
-      atShard.push([registration.workflowId, registration.revision, registration.addresses.length, outcome.refused]);
+      const outcome = refused === null ? await real.registerInShard(request) : { shard: 0, count: 0, keys: 0, version: 0, verdict: { kind: "refused", code: refused } as const };
+      atShard.push([registration.workflowId, registration.revision, registration.addresses.length, outcome.verdict]);
       return outcome;
     } } });
   const processes = new ProcessClient(temporal.client(), "q");

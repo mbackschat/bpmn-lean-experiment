@@ -15,7 +15,7 @@ import type { PublicationPage } from "./publication.js";
 import type { EffectResult, JsonValue, ReachOutcome, Wire } from "./port.js";
 import type { PackedMessageScan } from "./population-scan.js";
 import type { DeploymentRequestRecord, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
-import type { IdentityAfter, IdentityEntry, KeyedLookup, KeyedRegistration, LookupPage, ShardRegistered } from "./population-registry.js";
+import type { IdentityAfter, IdentityEntry, KeyedLookup, KeyedRegistration, LookupPage, RegistrationVerdict, ShardRegistered } from "./population-registry.js";
 import type {
   ChainSignalAnswer,
   DeploymentAnswer,
@@ -30,7 +30,6 @@ import type {
   NamedRegistration,
   PopulationStartAnswer,
   RefusedRegistration,
-  RegistrationVerdict,
   ShardRegistrationRequest,
   Told,
   SignalQuestion,
@@ -81,9 +80,14 @@ export const publicationQuery = defineQuery<PublicationPage, [afterRevision: num
  */
 export const settleUpdate = defineUpdate<number>("settle");
 export const registerDeploymentUpdate = defineUpdate<DeploymentAnswer, [DeploymentRequest]>("registerDeployment");
-/** A chain's registration; answers the ingress's refusal code, `null` when registered. */
-export const populationRegisterUpdate = defineUpdate<string | null, [KeyedRegistration]>("register");
-/** The verdict on a registration the chain handed over in its answer (`Told`), asked by its name instead of its addresses. */
+/** A chain's registration. */
+export const populationRegisterUpdate = defineUpdate<RegistrationVerdict, [KeyedRegistration]>("register");
+/** The refusal of a `registrationVerdict` the ingress cannot answer: the chain registers whole. */
+export const registrationUnknown = "registration-unknown";
+/**
+ * The verdict on a registration the chain handed over in its answer (`HandOver`), asked by its name instead of its addresses.
+ * One the ingress does not know is refused by the validator, which leaves nothing in its history (`registrationUnknown`).
+ */
 export const registrationVerdictUpdate = defineUpdate<RegistrationVerdict, [NamedRegistration]>("registrationVerdict");
 export const populationCommandUpdate = defineUpdate<PopulationCommandOutcome, [PopulationCommandRequest]>("command");
 export const populationEmitUpdate = defineUpdate<EmitVerdict, [EmitReference]>("emit");
@@ -131,7 +135,7 @@ export const emitWakeUpdate = defineUpdate<void, [EmitWake]>("emitWake");
  * The outcome of the chain's population start; sent with the start (Update-with-Start). A chain no population start
  * made answers `identityInUse` at once.
  */
-export const populationStartedUpdate = defineUpdate<Told<PopulationStartAnswer>>("populationStart");
+export const populationStartedUpdate = defineUpdate<Told<PopulationStartAnswer>, [reach: string]>("populationStart");
 /** The chain's population start outcome, a `ReachOutcome`, `null` for a chain no population start made. */
 export const populationStartOutcomeQuery = defineQuery<TextPage, [from: number]>("populationStartOutcome");
 /**

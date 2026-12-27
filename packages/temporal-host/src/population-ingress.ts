@@ -75,7 +75,6 @@ import type {
   PopulationCommandRequest,
   NamedRegistration,
   PopulationIngressArgs,
-  RegistrationVerdict,
   RegistryShardArgs,
   ScanRequest,
 } from "./population-contract.js";
@@ -132,7 +131,7 @@ import {
   registrationReads, withRecords, writesByShard, type KeyWrites, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
 import { populationResult, takeAnswer } from "./population-record.js";
-import { emptyShard, shardIdentityLookup, shardLookup, shardRegister, type KeyedRegistration } from "./population-registry.js";
+import { emptyShard, shardIdentityLookup, shardLookup, shardRegister, type KeyedRegistration, type RegistrationVerdict } from "./population-registry.js";
 import { RunFence, loads, noLoad, updateBudget, type Load, type Sender } from "./population-fence.js";
 import { budgetedScan, historyBound, loweredHistory, type ScanRun } from "./population-history.js";
 import { scanPages } from "./population-scan.js";
@@ -151,6 +150,7 @@ import {
   populationCommandUpdate,
   populationEmitUpdate,
   populationRegisterUpdate,
+  registrationUnknown,
   registrationVerdictUpdate,
   populationBacklogQuery,
   populationDeploymentsQuery,
@@ -204,7 +204,7 @@ async function keysRoom(population: string, writes: KeyWrites | null): Promise<s
 
 /** What an instance reached answers, once `collected` made the registration it handed over. */
 async function perform(population: PopulationIngressArgs, action: Action, run: ScanRun,
-  collected: <O>(handed: Handed<O>) => Promise<O>): Promise<Answer | null> {
+  reach: string, collected: <O>(handed: Handed<O>) => Promise<O>): Promise<Answer | null> {
   switch (action.kind) {
     case "readRecord":
       return { kind: "record", record: await activities.readCommandRecord({ population: population.population, commandId: action.commandId }) };
@@ -231,12 +231,12 @@ async function perform(population: PopulationIngressArgs, action: Action, run: S
     case "readRegistry":
       return { kind: "registry", records: await readAsked(population.population, action.ask) };
     case "deliver":
-      return { kind: "reached", outcome: await collected(await activities.deliverPopulation(action)) };
+      return { kind: "reached", outcome: await collected(await activities.deliverPopulation({ ...action, reach })) };
     case "start":
       return {
         kind: "reached",
         outcome: await collected(await activities.startPopulation({
-          population: population.population, config: population.config, deploymentId: action.deploymentId,
+          reach, population: population.population, config: population.config, deploymentId: action.deploymentId,
           instanceId: action.instanceId, request: action.request,
         })),
       };
@@ -300,6 +300,9 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   const resumed = state.current !== null;
   /** The chain the action under way reaches, by its Workflow ID or, for a start, by its instance until it registers. */
   let reaching: { workflowId: string | null; readonly instanceId: string | null } | null = null;
+  /** The name of the action under way, which a chain's answer to it repeats (`HandOver`). */
+  let performed = 0;
+  const reach = (): string => `${workflowInfo().runId}:${String(performed)}`;
   /** The item in flight, and the chains it has still to reach that registered meanwhile, which each may once. */
   let early: { readonly item: Queued | null; readonly chains: Set<string> } = { item: null, chains: new Set() };
   const earlyChains = (): Set<string> => {
@@ -396,9 +399,9 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
 
   /** Registrations at their shards, which may each add a chain to the count, and the address keys they hold. */
   let pending: PendingRegistrations = { registrations: 0, keys: 0 };
-  const registerInShard = async (registration: KeyedRegistration): Promise<string | null> => {
+  const registerInShard = async (registration: KeyedRegistration): Promise<RegistrationVerdict> => {
     const refused = registrationRefusal(state, registration);
-    if (refused !== null) return refused;
+    if (refused !== null) return { kind: "refused", code: refused };
     // Near either count a registration waits for those at their shards, so concurrent ones never pass a count.
     const keys = registration.addresses.length;
     // Those a finished registration wakes together look again one after another, so the first that proceeds counts.
@@ -409,7 +412,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     try {
       const outcome = await activities.registerInShard({ population: args.population, registration, admitsNew, keyRoom });
       state = withRegistered(state, outcome.shard, outcome);
-      return outcome.refused;
+      return outcome.verdict;
     } finally {
       pending = { registrations: pending.registrations - 1, keys: pending.keys - keys };
     }
@@ -425,8 +428,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     if (handedOver === null) return outcome;
     const { workflowId, revision } = handedOver.registration;
     if (reaching !== null) reaching.workflowId = workflowId;
-    const code = await order.take(handedOver, true);
-    if (code !== null) await activities.refuseRegistration({ workflowId, refusal: { revision, code } });
+    const verdict = await order.take(handedOver, true);
+    if (verdict.kind === "refused") await activities.refuseRegistration({ workflowId, refusal: { revision, code: verdict.code } });
     return outcome;
   };
   type Named = Pick<KeyedRegistration, "workflowId" | "processInstanceId">;
@@ -448,16 +451,20 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       if (!isReached(registration) && !takes(state, loads.register(registration), senderOf(registration.workflowId))) throw rollingOver();
     },
   });
+  /** Whether the ingress has yet to collect the answer that hands `named` over. */
+  const awaited = (named: NamedRegistration): boolean => reaching !== null && named.reach === reach();
   setHandler(registrationVerdictUpdate, counted(loads.registrationVerdict, async (named): Promise<RegistrationVerdict> => {
     learn(named);
     // The chain may ask before the ingress has its answer. It holds one place meanwhile, as one chain is reached at a time.
-    if (isReached(named)) await condition(() => order.verdict(named) !== null || !isReached(named));
-    const refused = order.verdict(named);
-    return refused === null ? { kind: "unknown" } : { kind: "decided", refused: await refused };
+    if (awaited(named)) await condition(() => order.verdict(named) !== null || !awaited(named));
+    const verdict = order.verdict(named);
+    if (verdict === null) throw rejection(registrationUnknown);
+    return verdict;
   }), {
-    // What the ingress holds of a chain it has from reaching it, and the Run kept that chain's share, this Update included.
     validator: (named: NamedRegistration) => {
-      if (!isReached(named) && !takes(state, loads.registrationVerdict(named), order.verdict(named) === null ? "other" : "receiver")) throw rollingOver();
+      if (order.verdict(named) === null && !awaited(named)) throw rejection(registrationUnknown);
+      // What the ingress holds of a chain it has from reaching it, and the Run kept that chain's share, this Update included.
+      if (!isReached(named) && !takes(state, loads.registrationVerdict(named), "receiver")) throw rollingOver();
     },
   });
 
@@ -607,9 +614,10 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     }
     reaching = action.kind === "deliver" ? { workflowId: action.workflowId, instanceId: null }
       : action.kind === "start" ? { workflowId: null, instanceId: action.instanceId } : null;
+    performed += 1;
     // A key record read waits for the deployment under way, which writes the records after the ingress holds it, so
     // the records read agree with the current deployments the ingress holds when it applies them.
-    const answered = await (action.kind === "readRegistry" ? serialized(() => perform(args, action, scanRun, collected)) : perform(args, action, scanRun, collected));
+    const answered = await (action.kind === "readRegistry" ? serialized(() => perform(args, action, scanRun, reach(), collected)) : perform(args, action, scanRun, reach(), collected));
     reaching = null;
     // The unanswered action leaves the state as `advance` left it, so the next Run's driver asks for it again.
     if (answered === null) {

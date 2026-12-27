@@ -51,7 +51,7 @@ function populationClient(chains: number, deployments: number, starting: Readonl
       workflowId, processInstanceId: identity(index), deploymentId: 1, revision: 1,
       addresses: [{ signal }],
     }), true, registrationCapacityCode, populationCapacity.addressKeys);
-    assert.equal(registered.refused, null);
+    assert.equal(registered.verdict.kind, "current");
     shards[shard] = state;
   }
   const byShard = new Map(shards.map((state, shard) => [address.registryShardWorkflowId(population, shard), state] as const));

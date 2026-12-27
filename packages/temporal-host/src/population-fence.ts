@@ -16,7 +16,8 @@
  * lengthen the carry, so the need: a command, an emit, a deployment, and not a registration, whose shard's count is held
  * at its widest. Each is judged here with the state it would leave, and turned away when the invariant would not hold
  * there. So a broadcast whose receivers all commit and throw nothing reaches them all or is refused first. What may break
- * it: receivers that throw, since the need grows by what they threw, or that fail; an evaluation whose starts pass, since
+ * it: receivers that throw, since the need grows by what they threw, or that fail, one halted because its registration was
+ * refused included, which takes a notice and its removal more; an evaluation whose starts pass, since
  * a stretch is judged as if all of them committed and ends with the answer's room for that, so it may be longer; and a
  * chain that commits about `margin` further inputs during one delivery.
  */
@@ -77,7 +78,8 @@ export const receiverLoad = {
    * The addresses of those registrations, for all receivers together: the population holds at most
    * `populationCapacity.addressKeys`, before the deliveries and after them. Before, each stands in an Update and in the
    * request of its shard's Activity, and after in the delivery's result and in that request: the chain that registers
-   * them once more names what it handed over (`registrationVerdict`) instead of repeating it.
+   * them once more names what it handed over (`registrationVerdict`) instead of repeating it. A name this Run does not
+   * know is refused, which writes nothing, and is one of a reach before, whose registration follows whole as one under way.
    */
   addresses: 2 * 2 * populationCapacity.addressKeys * addressKeyBytes,
 } as const;

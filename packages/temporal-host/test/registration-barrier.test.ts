@@ -15,7 +15,7 @@ import { ActivityFailure, ApplicationFailure } from "@temporalio/workflow";
 
 import type { JsonValue } from "../src/port.ts";
 import type { ProcessResult, RunProcessArgs } from "../src/protocol.ts";
-import { boundarySequence, boundarySequenceThrowing, type Tasks } from "./fixtures/boundary-sequence.ts";
+import { boundarySequence, boundarySequenceThrowing, returning, type Tasks } from "./fixtures/boundary-sequence.ts";
 import { receiver } from "./fixtures/closed-receiver.ts";
 import { TemporalStandIn } from "./temporal-stand-in.ts";
 
@@ -35,13 +35,19 @@ const workflowId = "W";
 function shard() {
   let state = registry.emptyShard;
   return {
-    /** Applies the registration and returns the shard's refusal, `null` when it holds it; `keyRoom` 0 refuses an addition. */
-    apply: ({ request }: OpenActivity, keyRoom: number = populationCapacity.addressKeys): string | null => {
+    /** Applies the registration and returns the shard's verdict; `keyRoom` 0 refuses an addition. */
+    apply: ({ request }: OpenActivity, keyRoom: number = populationCapacity.addressKeys): import("../src/population-registry.ts").RegistrationVerdict => {
       const { registration } = request as import("../src/population-contract.ts").RegistrationRequest;
       const keyed = keyedRegistration({ ...registration, addresses: expandStrings(registration.addresses) as unknown as import("../src/population-registry.ts").WaitAddress[] });
-      const [next, { refused }] = registry.shardRegister({ population: "P", shard: 0 }, state, keyed, true, registrationCapacityCode, keyRoom);
+      const [next, { verdict }] = registry.shardRegister({ population: "P", shard: 0 }, state, keyed, true, registrationCapacityCode, keyRoom);
       state = next;
-      return refused;
+      return verdict;
+    },
+    /** Applies what the answer to a population Update handed over, as the ingress does with it. */
+    collect({ answered }: { readonly answered: unknown }): void {
+      const { handOver } = answered as Answered;
+      assert.ok(handOver !== null);
+      this.apply({ request: handOver } as OpenActivity);
     },
     /** Which Messages of `names` a lookup finds the chain by. */
     finds: (...names: readonly string[]): readonly string[] => names.filter((name) =>
@@ -100,7 +106,7 @@ function hold(args: RunProcessArgs) {
     named: (stimulus: JsonValue): { answered: unknown } => sending("command", [stimulus], inputUpdateId("command", stimulus)),
   };
 }
-const completing = (elementId: string): JsonValue => ({ kind: "command", commandId: `complete-${elementId}`, at: 1,
+const completing = (elementId: string, at = 1): JsonValue => ({ kind: "command", commandId: `complete-${elementId}`, at,
   occurrence: { processInstanceId: "I", elementId, activation: 1 }, action: { kind: "completeUserTask", values: [] } });
 const outcome = (sent: { readonly answered: unknown }): string | null => (sent.answered as { readonly outcome: string } | null)?.outcome ?? null;
 const only = (run: ReturnType<typeof hold>): OpenActivity => {
@@ -123,11 +129,11 @@ test("an input that makes the last acknowledged addresses due again waits for th
   const leaving = run.update("command", completing("H1"));
   await run.settle();
   const removal = only(run);
-  assert.equal(held.apply(removal), null, "the shard applied the removal, and its answer is on its way, or retried");
+  assert.equal(held.apply(removal).kind, "current", "the shard applied the removal, and its answer is on its way, or retried");
   const returning = run.update("command", completing("U"));
   await run.settle();
   assert.deepEqual([held.finds("M"), outcome(leaving), outcome(returning)], [[], null, null], "no caller is answered while no lookup finds H2's wait");
-  removal.answer(null);
+  removal.answer({ kind: "current" });
   await run.settle();
   assert.deepEqual([outcome(leaving), outcome(returning)], [null, null], "nor before the registry acknowledged what is due now");
   only(run).answer(held.apply(only(run)));
@@ -146,7 +152,7 @@ test("a start's caller waits for the start's registration under way, though a la
   const leaving = run.update("command", completing("H1"));
   await run.settle();
   assert.deepEqual([held.finds("M"), settle.answered, leaving.answered], [["M"], null, null], "the registry holds an address no longer due");
-  first.answer(null);
+  first.answer({ kind: "current" });
   await run.settle();
   only(run).answer(held.apply(only(run)));
   await run.settle();
@@ -168,14 +174,14 @@ test("a refused registration halts the chain and withdraws the addresses registe
   const moving = run.update("command", completing("H1"));
   await run.settle();
   const refused = held.apply(only(run), 0);
-  assert.equal(refused, registry.addressKeyCapacityCode);
+  assert.deepEqual(refused, { kind: "refused", code: registry.addressKeyCapacityCode });
   only(run).answer(refused);
   await run.settle();
   assert.deepEqual([held.finds("M", "N"), outcome(moving)], [["M"], null], "the shard keeps the registration the refused one would have replaced");
   only(run).answer(held.apply(only(run)));
   await run.settle();
   assert.deepEqual([held.finds("M", "N"), outcome(moving)], [[], "committed"]);
-  assert.deepEqual((run.ended() as { halt: unknown }).halt, { commandId: "host:population", outcome: "unsupported", code: refused });
+  assert.deepEqual((run.ended() as { halt: unknown }).halt, { commandId: "host:population", outcome: "unsupported", code: registry.addressKeyCapacityCode });
 });
 
 test("a registration that fails for good fails the Run, and no caller is told that its input is registered", async () => {
@@ -200,13 +206,13 @@ function messageTo(run: ReturnType<typeof hold>, program: JsonValue, name: strin
   const { command } = populationPort.decodeCommand("publish", { kind: "publish", commandId: name, address: { name }, criteria: [], variables: [], mode: "any" });
   const found = populationPort.messageReceivers(decoded, kernelPort.decodeState(decoded, JSON.parse(text) as JsonValue), populationPort.publication(command));
   assert.ok(found.kind === "receivers" && found.receivers.length === 1);
-  return { deliveryId: `${name}#1`, delivery: populationPort.messageDelivery(command, ...found.receivers[0]!) } as JsonValue;
+  return { reach: `reach of ${name}`, deliveryId: `${name}#1`, delivery: populationPort.messageDelivery(command, ...found.receivers[0]!) } as JsonValue;
 }
 type Answered = import("../src/population-contract.ts").Told<{ readonly kind: string }>;
 /** Each answer's outcome and how many addresses it hands over, `null` where it hands no registration over. */
 const handsOver = ({ answered }: { readonly answered: unknown }): unknown => {
   const told = answered as Answered | null;
-  return told === null ? null : [told.outcome.kind, told.registration === null ? null : (expandStrings(told.registration.addresses) as readonly unknown[]).length];
+  return told === null ? null : [told.outcome.kind, told.handOver === null ? null : (expandStrings(told.handOver.registration.addresses) as readonly unknown[]).length];
 };
 
 test("a delivery is answered in the Workflow Task that commits it, whatever registration is under way, and a caller is not", async () => {
@@ -224,7 +230,7 @@ test("a delivery is answered in the Workflow Task that commits it, whatever regi
   await run.settle();
   assert.deepEqual([held.finds("Q"), settle.answered], [["Q"], null], "the registry holds an address no longer due");
   const last = only(run);
-  assert.deepEqual([underWay, last].map(({ request }) => (request as import("../src/population-contract.ts").RegistrationRequest).handedOver), [true, true]);
+  assert.deepEqual([underWay, last].map(({ request }) => (request as import("../src/population-contract.ts").RegistrationRequest).reach), ["reach of N", "reach of Q"]);
   last.answer(held.apply(last));
   await run.settle();
   assert.deepEqual([held.finds("Q"), typeof settle.answered], [[], "number"]);
@@ -243,6 +249,55 @@ test("a delivery to a Run told to end is answered in the Workflow Task that comm
   const again = run.update("populationDeliver", delivery);
   await run.settle();
   assert.deepEqual([handsOver(again), run.activities.length], [["committed", null], 0], "the next Run owes nothing");
+});
+
+/** The chain of `returning`, whose task `Before` a caller completes: its Activities under way are that step's. */
+async function atU() {
+  const program = await returning();
+  const [run, held] = [hold(startOf(program)), shard()];
+  await run.settle();
+  const before = run.update("command", completing("Before"));
+  await run.settle();
+  return { program, run, held, before };
+}
+
+test("waits that a caller's input brings back as they stood are registered again once an answer handed others over", async () => {
+  const { program, run, held, before } = await atU();
+  only(run).answer(held.apply(only(run)));
+  await run.settle();
+  assert.deepEqual([run.activities.map(({ name }) => name), held.finds("M")], [["emitPopulation"], ["M"]]);
+  const delivered = run.update("populationDeliver", messageTo(run, program, "M"));
+  await run.settle();
+  assert.deepEqual(handsOver(delivered), ["committed", 0], "V holds no wait");
+  const back = run.update("command", completing("V", Date.now()));
+  await run.settle();
+  held.collect(delivered);
+  assert.deepEqual(held.finds("M"), []);
+  run.activities[0]!.answer({ kind: "accepted" });
+  await run.settle();
+  assert.deepEqual([outcome(before), outcome(back)], [null, null], "the registry holds what the answer handed over");
+  only(run).answer(held.apply(only(run)));
+  await run.settle();
+  assert.deepEqual([outcome(before), outcome(back), held.finds("M")], ["committed", "committed", ["M"]]);
+});
+
+test("the answer to a registration under way does not stand for the waits an answer handed over since", async () => {
+  const { program, run, held, before } = await atU();
+  const first = only(run);
+  const delivered = run.update("populationDeliver", messageTo(run, program, "M"));
+  const back = run.update("command", completing("V", Date.now()));
+  await run.settle();
+  assert.deepEqual(handsOver(delivered), ["committed", 0]);
+  const verdict = held.apply(first);
+  held.collect(delivered);
+  first.answer(verdict);
+  await run.settle();
+  assert.equal(outcome(back), null);
+  only(run).answer(held.apply(only(run)));
+  await run.settle();
+  run.activities[0]!.answer({ kind: "accepted" });
+  await run.settle();
+  assert.deepEqual([outcome(before), outcome(back), held.finds("M")], ["committed", "committed", ["M"]]);
 });
 
 test("an attempt to register or to offer a Signal is given up after a minute, however long the adopter's effects may take", async () => {
@@ -271,7 +326,7 @@ test("a Run continues as new only with a registration the registry acknowledged,
   const returning = run.update("command", completing("U"));
   await run.settle();
   assert.deepEqual([run.continued(), outcome(leaving), outcome(returning)], [null, null, null], "the drain waits for the registration under way");
-  removal.answer(null);
+  removal.answer({ kind: "current" });
   await run.settle();
   assert.equal(run.continued(), null, "and for the one due after it");
   only(run).answer(held.apply(only(run)));
@@ -355,7 +410,7 @@ test("an input sent again to the next Run waits like the first, and is answered 
 
   const opening = run.named(completing("H1"));
   await run.settle();
-  only(run).answer("host.population.refused");
+  only(run).answer({ kind: "refused", code: "host.population.refused" });
   await run.settle();
   assert.equal(outcome(opening), "committed");
   const [again, other] = [run.named(completing("U")), run.named(completing("H2"))];

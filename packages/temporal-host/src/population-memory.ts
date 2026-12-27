@@ -41,7 +41,7 @@ import {
 } from "./population-keys.js";
 import { populationResult, takeAnswer, type CommandRecord } from "./population-record.js";
 import {
-  emptyShard, registryCapacity, shardLookupAll, shardRegister, type KeyedRegistration, type RegistryLookup, type RegistryShardState,
+  emptyShard, registryCapacity, shardLookupAll, shardRegister, type KeyedRegistration, type RegistrationVerdict, type RegistryLookup, type RegistryShardState,
 } from "./population-registry.js";
 import type { IngressFrame } from "./population-carry.js";
 import type { PopulationResult, TakenCommand, UnsettledEmit } from "./population-contract.js";
@@ -282,25 +282,25 @@ export class MemoryPopulation<P, S, M> {
     const view = this.hostView(program, state);
     const addresses = view.status === running ? view.addresses ?? [] : [];
     const registration = keyedRegistration({ workflowId, processInstanceId: this.port.instanceIdOf(state), deploymentId, revision, addresses });
-    const refused = this.register(registration);
+    const verdict = this.register(registration);
     // As on Temporal, a refused chain halts after that commit and keeps no wait the population could reach.
-    if (refused !== null) {
+    if (verdict.kind === "refused") {
       this.register({ ...registration, addresses: [] });
-      this.halts.set(workflowId, refused);
+      this.halts.set(workflowId, verdict.code);
     }
   }
 
-  /** A chain's registration as the ingress's handler applies it in the chain's shard; its refusal, if any. */
-  private register(registration: KeyedRegistration): string | null {
+  /** A chain's registration as the ingress's handler applies it in the chain's shard. */
+  private register(registration: KeyedRegistration): RegistrationVerdict {
     const refused = registrationRefusal(this.ingress, registration);
-    if (refused !== null) return refused;
+    if (refused !== null) return { kind: "refused", code: refused };
     const shard = this.spread(registration.workflowId);
     const frame = { population: this.frame.population, shard };
     const [next, outcome] = shardRegister(frame, this.shards[shard]!, registration, admitsNewRegistration(this.ingress, 0),
       registrationCapacityCode, addressKeyRoom(this.ingress, 0));
     this.shards[shard] = next;
     this.ingress = withRegistered(this.ingress, shard, outcome);
-    return outcome.refused;
+    return outcome.verdict;
   }
 
   /** Every chain `lookup` finds across the shards, in shard order, as the scan Activity reads them. */

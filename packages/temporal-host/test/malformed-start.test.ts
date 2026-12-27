@@ -196,8 +196,8 @@ for (const [what, program, code] of [["cannot read", unreadable, /^malformed-pro
       workflowId: "W", taskQueue: "q", workflowIdConflictPolicy: "USE_EXISTING", workflowIdReusePolicy: "REJECT_DUPLICATE",
       args: [{ kind: RunKind.PopulationStart, program, config, population: { population: "P", deploymentId: 1 }, request: {} }],
     }) });
-    const { outcome, registration } = await ask(started) as unknown as Readonly<{ outcome: Readonly<{ kind: string; failure: Readonly<{ tag: string; code: string }> }>; registration: unknown }>;
-    assert.equal(registration, null);
+    const { outcome, handOver } = await ask(started) as unknown as Readonly<{ outcome: Readonly<{ kind: string; failure: Readonly<{ tag: string; code: string }> }>; handOver: unknown }>;
+    assert.equal(handOver, null);
     assert.deepEqual([outcome.kind, outcome.failure.tag], ["failed", "unsupported"]);
     assert.match(outcome.failure.code, code);
     assert.equal(temporal.run("W")?.status, "COMPLETED");

@@ -73,7 +73,7 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
   const made = async (registered: ReturnType<typeof registration>): Promise<void> => {
     for (;;) {
       try {
-        assert.equal(await update("register", registered, registrationUpdateId(registered)), null);
+        assert.notEqual((await update("register", registered, registrationUpdateId(registered)) as { readonly kind: string }).kind, "refused");
         return;
       } catch (error) {
         // The Activity's retry, after the ingress's validator or the server refused it.
@@ -83,17 +83,16 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     }
   };
   /** What a chain hands over with its answer, which it registers by itself as well, as the Activity `registerPopulation` does. */
-  const handsOver = (workflowId: string, as: string | null = null) => {
+  const handsOver = (reach: string, workflowId: string, as: string | null = null) => {
     const registered = registration(workflowId, as);
     const id = registrationUpdateId(registered);
     const { processInstanceId, revision: at } = registered;
     void call(async () => {
-      const verdict = await update("registrationVerdict", { id, workflowId: registered.workflowId, processInstanceId, revision: at }, verdictUpdateId(id))
-        .catch((error: unknown) => {
-          if (error instanceof WorkflowUpdateFailedError || error instanceof ServiceError) return { kind: "unknown" };
-          throw error;
-        }) as { readonly kind: string };
-      if (verdict.kind === "unknown") await made(registered);
+      await update("registrationVerdict", { reach, id, workflowId: registered.workflowId, processInstanceId, revision: at }, verdictUpdateId(id))
+        .catch(async (error: unknown) => {
+          if (!(error instanceof WorkflowUpdateFailedError || error instanceof ServiceError)) throw error;
+          await made(registered);
+        });
     });
     return { id, registration: registered };
   };
@@ -145,23 +144,23 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
           refusesVariables: populationPort.refusesSignalVariables(program),
           receivers: packReceivers(populationPort.signalReceivers(program, state, action.address, action.emitter) as readonly JsonValue[]) })) } };
     },
-    startPopulation: async ({ instanceId }) => {
+    startPopulation: async ({ reach, instanceId }) => {
       // Its first waits, and those after an input it committed meanwhile: the most one receiver may bring.
       const like = chains.keys().next().value!;
       await register(like, instanceId);
-      return { outcome: { kind: "committed", instanceId, intents: [] }, registration: handsOver(like, instanceId) };
+      return { outcome: { kind: "committed", instanceId, intents: [] }, registration: handsOver(reach, like, instanceId) };
     },
     readPopulationIntents: async () => null,
     settlePopulationEmit: async ({ revision }) => { emitter.settle(revision); },
     wakePopulationEmit: async ({ wake }) => { emitter.wake(wake); },
-    deliverPopulation: async ({ workflowId, delivery }) => {
+    deliverPopulation: async ({ reach, workflowId, delivery }) => {
       calls.deliveries += 1;
       const reached = chain(workflowId);
       const step = populationPort.populationReach(reached.program, reached.state, delivery, Date.now());
       if (step.kind !== "committed") throw new Error(`the delivery ${step.kind}`);
       chains.set(workflowId, { ...reached, state: step.state });
       await gate.opened;
-      return { outcome: { kind: "committed", instanceId: reached.instanceId, intents: [] }, registration: handsOver(workflowId) };
+      return { outcome: { kind: "committed", instanceId: reached.instanceId, intents: [] }, registration: handsOver(reach, workflowId) };
     },
   };
   const temporal = new TemporalStandIn({
@@ -737,7 +736,7 @@ test("a new chain registers beside others while the population's count has room 
       await until("the registrations", () => run().running === waiting.length);
     }
     open();
-    assert.deepEqual(await settled(waiting), [null, null, null]);
+    assert.deepEqual(await settled(waiting), Array.from({ length: 3 }, () => ({ kind: "current" })));
     assert.equal(registered(), 3);
   } finally {
     capacity.registrations = registrations;

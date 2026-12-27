@@ -32,7 +32,7 @@ function chain(args: RunProcessArgs) {
   const told = { suggests: false };
   const temporal = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort) },
-    activities: { registerPopulation: async () => null, emitPopulation: async () => ({ kind: "deferred", run: "X" }) },
+    activities: { registerPopulation: async () => ({ kind: "current" }), emitPopulation: async () => ({ kind: "deferred", run: "X" }) },
     scheduler: { ...inOrder, suggests: () => told.suggests, pick: (moves) => {
       const update = moves.findIndex(({ label }) => label.startsWith("populationDeliver"));
       return update === -1 ? inOrder.pick(moves) : update;
@@ -93,12 +93,12 @@ test("before a continued Run's first task a delivery it answered gets that answe
   const answered = await carriedOver(program, ["populationDeliver", delivery]);
   const known = answered.carry.deliveries[0]?.[1];
   assert.equal(known?.kind, "committed");
-  assert.deepEqual(await chain(answered).update("populationDeliver", delivery), { outcome: known, registration: null });
+  assert.deepEqual(await chain(answered).update("populationDeliver", delivery), { outcome: known, handOver: null });
 
   const throwing = await boundarySequenceThrowing("Z", ["B", ["M"]]);
   const missed = deliveryTo(await carriedOver(throwing));
   const over = chain(await carriedOver(throwing, ["command", completing("B")]));
-  assert.deepEqual(await over.update("populationDeliver", missed), { outcome: { kind: "skipped" }, registration: null });
+  assert.deepEqual(await over.update("populationDeliver", missed), { outcome: { kind: "skipped" }, handOver: null });
   assert.equal(over.status(), "completed");
 });
 
@@ -109,6 +109,6 @@ test("a delivery that is there before a start waits for its verdict: it reaches 
   assert.equal((await started.update("populationDeliver", delivery) as Told<ReachOutcome>).outcome.kind, "committed");
   assert.deepEqual(started.waits(), ["OnBM"]);
   const refused = chain(startOf(program, [{ name: "x", value: { kind: "integer", value: "7" } }]));
-  assert.deepEqual(await refused.update("populationDeliver", delivery), { outcome: { kind: "skipped" }, registration: null });
+  assert.deepEqual(await refused.update("populationDeliver", delivery), { outcome: { kind: "skipped" }, handOver: null });
   assert.equal((refused.temporal.run("W")!.closed as { readonly value: { readonly kind: string } }).value.kind, "notStarted");
 });

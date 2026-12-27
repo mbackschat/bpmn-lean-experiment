@@ -291,7 +291,7 @@ for (const [run, historyEventBudget] of [["the Run that closed", null], ["an ear
     assert.equal(started.outcome, "committed");
     const deliveryId = `${id}#1`;
     const deliver = () => new MockActivityEnvironment(undefined, { client: environment.client }).run(createPopulationActivities().deliverPopulation, {
-      workflowId: id, deliveryId,
+      reach: "a reach", workflowId: id, deliveryId,
       delivery: { signal: { address: { tag: "named", name: "signal-one" }, variables: [], issuer: null,
         target: { processInstanceId: instanceId, element: "CatchRelaySignalOne", activation: 1 } } },
     });
@@ -433,6 +433,46 @@ test("an Update whose handler waits for nothing is accepted and answered by one 
     const waited = await tasksAround(chain, deliverUpdate.name);
     assert.equal(waited.before, "completed");
     assert.ok(waited.between.includes("completed"), waited.between.join(" "));
+  });
+});
+
+// The two answers a population waits for, by the handlers that give them: an instance closed right after one still shows it.
+test("a delivery and a population start are answered by the Workflow Task that commits them, and their waits are found though no instance registers", async () => {
+  const queue = `${taskQueue}-hand-over`;
+  let holds = false;
+  const activities = createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 });
+  const worker = await Worker.create({
+    connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(),
+    activities: { ...activities, registerPopulation: (request: Parameters<typeof activities.registerPopulation>[0]) =>
+      holds ? Context.current().cancelled : activities.registerPopulation(request) },
+  });
+  await worker.runUntil(async () => {
+    const name = `witness-${randomUUID()}`;
+    const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+    const population = new PopulationClient(environment.client, queue, name, config);
+    for (const [digest, program, deploymentId] of [["receiver", closing.receiver, 1], ["started", await startedBy("message", "B", "M"), 2]] as const) {
+      const deployed = await population.registerDeployment({ deploymentRequestId: digest, digest, program });
+      assert.equal("deploymentId" in deployed && deployed.deploymentId, deploymentId);
+    }
+    const receiverId = processInstanceWorkflowId(name, "receiver");
+    assert.equal((await new ProcessClient(environment.client, queue).start({ workflowId: receiverId, program: closing.receiver, config,
+      population: { population: name, deploymentId: 1 }, start: { kind: "start", commandId: "start", instanceId: "receiver", variables: [] } })).outcome, "committed");
+    holds = true;
+    const publish = async (commandId: string, message: string, mode: string) => {
+      const answer = await population.command("publish", { commandId, address: { name: message }, criteria: [], variables: [], mode });
+      if ("refused" in answer) throw new Error(answer.refused);
+      return answer.resolution as { readonly kind: string; readonly entries?: readonly { readonly kind: string }[]; readonly target?: { readonly processInstanceId: string } };
+    };
+    assert.equal((await publish("delivers", "N", "executionsOnly")).kind, "committed");
+    assert.deepEqual((await publish("starts", "B", "any")).entries?.map(({ kind }) => kind), ["started"]);
+    const started = startedInstanceId("starts", 2, "Start");
+    for (const [id, update] of [[receiverId, "populationDeliver"], [processInstanceWorkflowId(name, started), "populationStart"]] as const) {
+      assert.deepEqual(await tasksAround(environment.client.workflow.getHandle(id), update), { before: "completed", between: [] }, update);
+    }
+    for (const [commandId, message, instance] of [["second", "Q", "receiver"], ["then", "M", started]] as const) {
+      const { kind, target } = await publish(commandId, message, "executionsOnly");
+      assert.deepEqual([kind, target?.processInstanceId], ["committed", instance], message);
+    }
   });
 });
 
@@ -598,7 +638,7 @@ for (const [how, close, serving, refusal] of unreadable) {
     const chain = environment.client.workflow.getHandle(id);
     const processes = new ProcessClient(environment.client, queue);
     const deliver = (deliveryId: string) => new MockActivityEnvironment(undefined, { client: environment.client }).run(createPopulationActivities().deliverPopulation, {
-      workflowId: id, deliveryId,
+      reach: "a reach", workflowId: id, deliveryId,
       delivery: { signal: { address: { tag: "named", name: "signal-one" }, variables: [], issuer: null,
         target: { processInstanceId: instanceId, element: "CatchRelaySignalOne", activation: 1 } } },
     });

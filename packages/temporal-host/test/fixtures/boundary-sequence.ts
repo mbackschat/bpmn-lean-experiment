@@ -57,11 +57,27 @@ function sequence(event: "message" | "signal", interrupting: boolean, thrown: st
 const throwEvent = (name: string): string =>
   `<bpmn:intermediateThrowEvent id="Throw">${definition("signal", "ThrowD", name)}</bpmn:intermediateThrowEvent>`;
 
-/** A Process of its own key that the Message `name` starts, or a Timer one second after its deployment, and that waits at the User Task `Started`. */
-export function startedBy(event: "message" | "timer", name: string): Promise<JsonValue> {
+/**
+ * A Process whose User Task `Before` leads to a throw of the Signal `S` and on to `U`, whose interrupting boundary catches
+ * the Message `M` and leads to `V`, and `V` back to `U`: its waits come to stand again as they stood.
+ */
+export function returning(): Promise<JsonValue> {
+  return wireProgram("message", ["M"], [`<bpmn:userTask id="Before"/>`, throwEvent("S"), `<bpmn:exclusiveGateway id="Again"/>`,
+    `<bpmn:userTask id="U"/><bpmn:boundaryEvent id="UM" attachedToRef="U">${definition("message", "UMD", "M")}</bpmn:boundaryEvent>`,
+    `<bpmn:userTask id="V"/>`, flow("F0", "Start", "Before"), flow("F1", "Before", "Throw"), flow("F2", "Throw", "Again"),
+    flow("F3", "Again", "U"), flow("F4", "UM", "V"), flow("F5", "V", "Again"), flow("F6", "U", "End")].join(""), "S");
+}
+
+/**
+ * A Process of its own key that the Message `name` starts, or a Timer one second after its deployment, and that waits at the
+ * User Task `Started`, there for the Message `then` too.
+ */
+export function startedBy(event: "message" | "timer", name: string, then: string | null = null): Promise<JsonValue> {
   const starting = event === "message" ? definition("message", "StartD", name)
     : `<bpmn:timerEventDefinition id="StartD"><bpmn:timeDuration>PT1S</bpmn:timeDuration></bpmn:timerEventDefinition>`;
-  return wireProgram("message", event === "message" ? [name] : [], `<bpmn:userTask id="Started"/>${flow("F0", "Start", "Started")}${flow("F1", "Started", "End")}`,
+  const listens = then === null ? "" : `<bpmn:boundaryEvent id="Then" attachedToRef="Started">${definition("message", "ThenD", then)}</bpmn:boundaryEvent>${flow("F2", "Then", "End")}`;
+  return wireProgram("message", [...event === "message" ? [name] : [], ...then === null ? [] : [then]],
+    `<bpmn:userTask id="Started"/>${listens}${flow("F0", "Start", "Started")}${flow("F1", "Started", "End")}`,
     null, { key: `StartedBy${name}`, starting });
 }
 
