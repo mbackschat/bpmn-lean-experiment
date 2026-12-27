@@ -48,13 +48,6 @@ function alone(program: JsonValue) {
 
 export const known: readonly Known[] = [
   {
-    id: "I", what: "a command sent again after the ledger yielded its answer and the ingress continued as new acts twice",
-    // The bound leaves the ledger about 20,000 bytes beside the room every admission keeps for an answer.
-    shows: judged(Verdict.Unexplained, async () => ownWorkload("I", { moving: await moving("message") }, [start("moving", "One"), publish("again"), start("moving", "Two"),
-      ...Array.from({ length: 12 }, (_, index) => publish(`other ${String(index)}`, `nobody ${String(index)}`)), publish("again")], 0, 0, { continuationBytes: 215_000 }),
-    { suggested: ["task Ingress #36"] }),
-  },
-  {
     id: "F", what: "a reader of an instance's publication that had not read a Run's revisions when it continued as new finds a gap",
     shows: async () => {
       const { client, answered, start: begin, temporal } = alone(await moving("message"));

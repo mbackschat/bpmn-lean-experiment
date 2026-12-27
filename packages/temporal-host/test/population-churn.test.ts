@@ -299,6 +299,9 @@ function random(seed: number): () => number {
   };
 }
 
+const { takeAnswer } = await import(new URL("../dist/population-record.js", import.meta.url).href) as
+  typeof import("../src/population-record.ts");
+
 const config = { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null } as never;
 const frame = { population: "P", config, rolloverEvents: null, continuationBytes: chainCapacity.continuationBytes,
   historyBytes: history.historyBudget.bytes, queryBytes: chainCapacity.queryBytes };
@@ -361,7 +364,7 @@ async function kernelPopulation(wire: JsonValue) {
       if ("refused" in enqueued) throw new Error(enqueued.refused);
       memory.ingress = enqueued.state;
       await run();
-      const [state, answer] = population.takeAnswer(memory.ingress, enqueued.ticket)!;
+      const [state, answer] = takeAnswer(memory.ingress, enqueued.ticket)!;
       memory.ingress = state;
       return (answer as unknown as { resolution: never }).resolution;
     },

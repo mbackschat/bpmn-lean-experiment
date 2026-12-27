@@ -48,6 +48,13 @@ export interface Load {
 /** An Update's own two events and the Workflow Task that takes it, or an Activity's three and the Workflow Task it wakes. */
 const step: Load = { bytes: 1_024, events: 6 };
 
+/**
+ * What recording the command's answer writes once its last receiver was reached, an Activity whose request holds the
+ * answer and whose result the record that stands (`population-record.ts`): an answer fits the Query bound, and a
+ * hand-off, which writes less, counts as much.
+ */
+const recordLoad = (frame: IngressFrame): Load => ({ bytes: 2 * frame.queryBytes + step.bytes, events: step.events });
+
 /** An address key as a shard takes it at its widest, a Message's channel and name, and its comma. */
 const addressKeyBytes = 102;
 
@@ -150,8 +157,9 @@ export class RunFence<P, S, M> {
     if (this.accepted + updates + keeps[sender] * receivers > updateBudget.perRun - updateBudget.margin) return fanOutCapacityCode;
     if (receivers === 0) return null;
     const delivery = canonicalBytes(state.current?.item);
-    return this.historyHolds(load.bytes + receiverLoad.addresses + receivers * (delivery + receiverLoad.each.bytes),
-      load.events + receivers * receiverLoad.each.events) ? null : historyBudgetCode;
+    const record = recordLoad(this.frame);
+    return this.historyHolds(load.bytes + record.bytes + receiverLoad.addresses + receivers * (delivery + receiverLoad.each.bytes),
+      load.events + record.events + receivers * receiverLoad.each.events) ? null : historyBudgetCode;
   }
 
   /** Whether the Run's history has room for `bytes` and `events` beside what the Updates being handled may write. */
@@ -167,7 +175,8 @@ export class RunFence<P, S, M> {
   /** The code of what the Run lacks for the next receiver, handed `delivery`, whatever comes after it. */
   lacksNext(delivery: unknown): string | null {
     if (this.accepted > updateBudget.perRun - updateBudget.margin) return fanOutCapacityCode;
-    return this.historyHolds(canonicalBytes(delivery) + receiverLoad.each.bytes, receiverLoad.each.events) ? null : historyBudgetCode;
+    const record = recordLoad(this.frame);
+    return this.historyHolds(canonicalBytes(delivery) + receiverLoad.each.bytes + record.bytes, receiverLoad.each.events + record.events) ? null : historyBudgetCode;
   }
 }
 

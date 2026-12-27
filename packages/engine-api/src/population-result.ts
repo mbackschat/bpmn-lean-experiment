@@ -4,8 +4,9 @@
  * with the ingress's command ordinal, and a locator for every instance the host can name. This module decodes that
  * rendering member by member, so a rendering outside the contract is a Product 1 defect that throws `TypeError`.
  *
- * A command's result is read back by its command identifier from the population's ledger, which keeps the most recent
- * settled commands (`populationCapacity.ledger`); an older one, like one never submitted, is `unknown`.
+ * A command's result is read back by its command identifier from the population's ingress, or from the command's record
+ * once the ingress forgot it; after the retention period of the engine's Temporal Namespace it is `unknown`, like one
+ * never submitted.
  */
 import type { CommandAnswer, PopulationResult } from "@bpmn-lean/temporal-host/host";
 
@@ -76,7 +77,7 @@ export type EnginePopulationResolution =
 
 /**
  * A settled command: `ingressOrdinal` numbers the population's commands in arrival order from 1. A repeated command
- * answers the recorded resolution under the next ordinal, and its ledger entry keeps the first.
+ * answers the recorded resolution under the next ordinal; read back, the result has the first.
  */
 export type EnginePopulationCommandResult = Readonly<{
   commandId: string;
@@ -88,7 +89,7 @@ export enum EnginePopulationResultStatus {
   Settled = "settled",
   /** Queued or in flight. */
   Pending = "pending",
-  /** Never submitted to this population, or no longer in its ledger. */
+  /** Never submitted to this population, or no longer retained. */
   Unknown = "unknown",
 }
 
@@ -98,7 +99,7 @@ export type EnginePopulationResultObservation =
   | Readonly<{ status: EnginePopulationResultStatus.Settled; result: EnginePopulationCommandResult }>
   | Readonly<{ status: EnginePopulationResultStatus.Pending | EnginePopulationResultStatus.Unknown }>;
 
-/** The result of the population command `commandId` of `host`'s population, as its ledger records it. */
+/** The result of the population command `commandId` of `host`'s population, as it is recorded. */
 export async function observeEnginePopulationResult(
   request: EnginePopulationResultRequest,
 ): Promise<EnginePopulationResultObservation> {

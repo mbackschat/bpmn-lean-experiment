@@ -79,7 +79,14 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
   const calls = { scans: 0, deliveries: 0 };
   /** What a delivery waits for before it registers, so a test holds a fan-out under way, and what the shard waits for. */
   const gate = { opened: Promise.resolve(), shard: Promise.resolve() };
+  /** The commands' records, as their Workflows keep them. */
+  const records = new Map<string, import("../src/population-contract.ts").CommandRecord>();
   const activities: Partial<Contract> = {
+    readCommandRecord: async ({ commandId }) => records.get(commandId) ?? null,
+    writeCommandRecord: async ({ record }) => {
+      records.set(record.answer.commandId, record);
+      return record;
+    },
     readDeploymentRequest: async () => null,
     readKeyShard: async () => noRecords,
     keyShardRoom: async () => null,

@@ -38,9 +38,9 @@ function refusal(code: number): ServiceError {
 
 /**
  * A Temporal client that records every identifier a call names (a handle's Workflow ID, an Update ID, a started
- * Workflow's ID) and answers every service call with `failure`.
+ * Workflow's ID) and answers every service call with `failure`, the service itself with the failure the client wraps.
  */
-function recordingClient(failure: Error): { readonly client: Client; readonly identifiers: string[] } {
+function recordingClient(failure: ServiceError): { readonly client: Client; readonly identifiers: string[] } {
   const identifiers: string[] = [];
   const named = (value: unknown): void => {
     if (typeof value === "string") identifiers.push(value);
@@ -50,6 +50,7 @@ function recordingClient(failure: Error): { readonly client: Client; readonly id
     return {
       executeUpdate: async (_update: unknown, options?: { readonly updateId?: string }) => { named(options?.updateId); throw failure; },
       query: async () => { throw failure; },
+      describe: async () => { throw failure; },
     };
   };
   const workflow = {
@@ -61,7 +62,11 @@ function recordingClient(failure: Error): { readonly client: Client; readonly id
       throw failure;
     },
   };
-  return { client: { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow } as unknown as Client, identifiers };
+  const workflowService = {
+    getWorkflowExecutionHistory: async ({ execution }: { readonly execution: { readonly workflowId: string } }) => { named(execution.workflowId); throw failure.cause; },
+  };
+  return { client: { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow, workflowService,
+    options: { namespace: "default" } } as unknown as Client, identifiers };
 }
 
 const requests: { readonly [Name in keyof PopulationActivities]: Parameters<PopulationActivities[Name]>[0] } = {
@@ -78,6 +83,8 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   wakePopulationEmit: { workflowId: "chain", wake: { run: "run", revisions: [1] } },
   startDeployment: { population: longest, deploymentId: 1, program: {}, summary: null },
   fireTimerStart: { population: longest, config: {}, deploymentId: 1, startEvent: longest, dueMs: 0, commandId: longest } as never,
+  readCommandRecord: { population: longest, commandId: longest },
+  writeCommandRecord: { population: longest, record: { digest: "d", answer: { commandId: longest, ordinal: 1, atMs: 0, resolution: null, chain: null } } },
   readTimerStart: { population: longest, config: {}, deploymentId: 1, startEvent: longest, dueMs: 0, commandId: longest, reads: 1 } as never,
   registerInShard: { population: longest, registration: { workflowId: longest }, admitsNew: true, keyRoom: 65_536 } as never,
   readDeploymentRequest: { population: longest, deploymentRequestId: longest },

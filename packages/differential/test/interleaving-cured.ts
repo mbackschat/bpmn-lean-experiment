@@ -40,4 +40,14 @@ export const cured: readonly { readonly what: string; readonly failing: () => Pr
       plan: { ...nothing, ranks: [["client of complete H2 of One", 0.4], ["client of send", 0.4]], held: ["answer of registerPopulation of Process One #2"] },
     }),
   },
+  {
+    // The look for a command's record (`population-record.ts`).
+    what: "a command sent again after the ledger yielded its answer and the ingress continued as new is answered as the first time",
+    // The bound leaves the ledger about 20,000 bytes beside the room every admission keeps for an answer.
+    failing: async () => ({
+      workload: ownWorkload("forgotten", await moving("message", true), [start("moving", "One"), publish("again"), start("moving", "Two"),
+        ...Array.from({ length: 12 }, (_, index) => publish(`other ${String(index)}`, `nobody ${String(index)}`)), publish("again")], 0, 0, { continuationBytes: 215_000 }),
+      plan: { ...nothing, suggested: ["task Ingress #50"] },
+    }),
+  },
 ];

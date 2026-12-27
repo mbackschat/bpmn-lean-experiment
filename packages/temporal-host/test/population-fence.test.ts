@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { Order, orderInstances, orderProgram, recall } from "./fixtures/order-burst.ts";
+import { advancedPastRecords } from "./fixtures/records.ts";
 import type { JsonValue, Wire } from "../src/port.ts";
 
 const load = async (name: string): Promise<unknown> => await import(new URL(`../dist/${name}.js`, import.meta.url).href) as unknown;
@@ -40,7 +41,7 @@ function scanned(identityLength: number, workflowIdLength: number): State {
     population.enqueueCommand(frame, state, commandId, kind, command, digest, []);
   const first = enqueue({ ...population.emptyIngress, identityBytes: identityLength, identifierBytes: 20 }, "recall", "broadcast", recall);
   assert.ok("state" in first);
-  let [state] = population.advance(port, frame, first.state, 1);
+  let [state] = advancedPastRecords(population, port, frame, first.state, 1);
   for (let bytes = 60_000, index = 0; bytes >= 1;) {
     const queued = enqueue(state, `q${String(index)}`, "publish", { pad: "x".repeat(bytes) });
     if ("state" in queued) [state, index] = [queued.state, index + 1];
@@ -115,14 +116,28 @@ test("a state that needs more receivers than the Run has Updates for is told, wh
   assert.equal(fence.needed(registered), fence.needed(state), "a shard's count is held at its widest");
 });
 
-test("the Run's history is kept for the receivers still needed, the addresses they may register and what its handlers may write", async () => {
+/** What the write of the widest answer takes, which stands in the Activity's request and in its result. */
+const record = { bytes: 2 * chainCapacity.queryBytes + 1_024, events: 6 };
+
+test("the next receiver is reached exactly while the Run's history holds it and the answer's record after it", () => {
+  const state = scanned(36, 85);
+  const delivery = { deliver: "x".repeat(500) };
+  const lacksNext = (bytes: number, events: number) => fenceOf(state, { bytes, events }).lacksNext(delivery);
+  const bytes = historyBudget.bytes - record.bytes - receiverLoad.each.bytes - canonicalBytes(delivery);
+  const events = historyBudget.events - record.events - receiverLoad.each.events;
+  assert.equal(lacksNext(bytes, events), null);
+  assert.equal(lacksNext(bytes + 1, events), historyBudgetCode);
+  assert.equal(lacksNext(bytes, events + 1), historyBudgetCode);
+});
+
+test("the Run's history is kept for the receivers still needed, the addresses they may register, the answer's record in its request and its result, and what its handlers may write", async () => {
   const state = scanned(36, 85);
   const receivers = fenceOf(state).needed(state);
-  const kept = receiverLoad.addresses + receivers * (receiverLoad.each.bytes + canonicalBytes(state.current!.item));
+  const kept = record.bytes + receiverLoad.addresses + receivers * (receiverLoad.each.bytes + canonicalBytes(state.current!.item));
   const program = { bytes: historyBudget.bytes - kept, events: 0 };
   assert.equal(fenceOf(state, program).lacks(state, 0, noLoad, "receiver"), null);
   assert.equal(fenceOf(state, program).lacks(state, 1, { bytes: 1, events: 0 }, "receiver"), historyBudgetCode);
-  const events = { bytes: 0, events: historyBudget.events - receivers * receiverLoad.each.events };
+  const events = { bytes: 0, events: historyBudget.events - record.events - receivers * receiverLoad.each.events };
   assert.equal(fenceOf(state, events).lacks(state, 0, noLoad, "receiver"), null);
   assert.equal(fenceOf(state, events).lacks(state, 1, { bytes: 0, events: 1 }, "receiver"), historyBudgetCode);
   const handling = fenceOf(state, program);

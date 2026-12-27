@@ -31,6 +31,9 @@
  * A Run that is ending takes no Update: another one could keep it from ever ending. A chain's Activity and a caller's
  * client make a refused one again (`nextRunCode`) and reach the next Run.
  *
+ * A command's first answer is written into a Workflow of the command's own before it settles, and looked for there before
+ * a command begins (`population-record.ts`); the main loop waits for either Activity, and neither waits on anything.
+ *
  * When its history suggests Continue-As-New the ingress releases every waiting command handler with `pending`, waits
  * for the handlers to finish and carries its state, the item in flight included: it may continue between two receivers
  * of one fan-out. The caller of a `pending` command reads the answer from `populationResult`, which finds it as long as
@@ -85,7 +88,6 @@ import {
   enqueueEmit,
   nextRunCode,
   populationCapacity,
-  populationResult,
   refuseUnreached,
   registerDeployment,
   registeredDeploymentIds,
@@ -96,7 +98,6 @@ import {
   sameEmit,
   startedDeployment,
   stopFanOut,
-  takeAnswer,
   withRegistered,
   type Action,
   type Enqueued,
@@ -122,6 +123,7 @@ import {
   askByShard, emptyKeyShard, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
   registrationReads, withRecords, writesByShard, type KeyWrites, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
+import { populationResult, takeAnswer } from "./population-record.js";
 import { emptyShard, shardIdentityLookup, shardLookup, shardRegister, type KeyedRegistration } from "./population-registry.js";
 import { RunFence, loads, updateBudget, type Load, type Sender } from "./population-fence.js";
 import { budgetedScan, historyBound, loweredHistory, type ScanRun } from "./population-history.js";
@@ -194,6 +196,10 @@ async function keysRoom(population: string, writes: KeyWrites | null): Promise<s
 
 async function perform(population: PopulationIngressArgs, action: Action, run: ScanRun): Promise<Answer | null> {
   switch (action.kind) {
+    case "readRecord":
+      return { kind: "record", record: await activities.readCommandRecord({ population: population.population, commandId: action.commandId }) };
+    case "writeRecord":
+      return { kind: "recorded", record: await activities.writeCommandRecord({ population: population.population, record: action.record }) };
     case "readIntents": {
       const held = await activities.readPopulationIntents({ workflowId: action.workflowId, revision: action.revision });
       return held === null ? { kind: "intents", instanceId: null, intents: [] } : { kind: "intents", ...held };
@@ -491,7 +497,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     if (lacking !== null) {
       rollsFirst = worthRolling() && carriable();
       if (rollsFirst) return state;
-      if (action.kind !== "scanSnapshot") return refuseUnreached(port, frame, state, lacking);
+      if (action.kind !== "scanSnapshot") return refuseUnreached(port, state, lacking);
     }
     return next;
   };

@@ -24,7 +24,6 @@ import {
   registrationRefusal,
   requestAnswered,
   sameEmit,
-  takeAnswer,
   withRegistered,
   type Action,
   type Answer,
@@ -37,11 +36,12 @@ import {
   askByShard, emptyKeyShard, keyShardCapacity, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
   registrationReads, withRecords, writesByShard, type KeyShardState, type RecordSpread, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
+import { populationResult, takeAnswer, type CommandRecord } from "./population-record.js";
 import {
   emptyShard, registryCapacity, shardLookupAll, shardRegister, type KeyedRegistration, type RegistryLookup, type RegistryShardState,
 } from "./population-registry.js";
 import type { IngressFrame } from "./population-carry.js";
-import type { UnsettledEmit } from "./population-contract.js";
+import type { PopulationResult, UnsettledEmit } from "./population-contract.js";
 import type { HostView, JsonValue, PopulationPort, ReachOutcome, Wire } from "./port.js";
 
 /** A process chain as the population reads it: the deployment it runs, its program and its committed state. */
@@ -90,6 +90,8 @@ export class MemoryPopulation<P, S, M> {
   readonly shards: RegistryShardState[] = Array.from({ length: registryCapacity.shards }, () => emptyShard);
   /** The key shards, as their Workflows hold them. */
   readonly keyShards: KeyShardState[] = Array.from({ length: keyShardCapacity.shards }, () => emptyKeyShard);
+  /** Each command's first answer by its identifier, as the record Workflows hold them, for as long as the population lives. */
+  readonly records = new Map<string, CommandRecord>();
   /** Each chain's registration revision, which orders its registrations as a chain's publication revision does. */
   private readonly revisions = new Map<string, number>();
   /** Each population start's outcome by its chain, which a repeated start of the identity answers again. */
@@ -201,6 +203,12 @@ export class MemoryPopulation<P, S, M> {
       : [{ ...emit, accepted: !this.waiting.some((waiting) => sameEmit(waiting, { workflowId, revision: emit.revision })) }]);
   }
 
+  /** A command's first answer from its record, and without one what the ingress holds, as `PopulationClient.result` reads it. */
+  result(commandId: string): PopulationResult {
+    const record = this.records.get(commandId);
+    return record === undefined ? populationResult(this.ingress, commandId) as unknown as PopulationResult : { kind: "settled", answer: record.answer };
+  }
+
   /** Submit a population command; its answer once the driver ran it at `atMs`, or the code the ingress refused it with. */
   command(commandId: string, kind: string, json: JsonValue, digest: string, atMs: number):
     { readonly answer: JsonValue } | { readonly refused: string } {
@@ -305,6 +313,14 @@ export class MemoryPopulation<P, S, M> {
   private perform(action: Action, atMs: number): Answer {
     const port = this.port;
     switch (action.kind) {
+      case "readRecord":
+        return { kind: "record", record: this.records.get(action.commandId) ?? null };
+      case "writeRecord": {
+        const { commandId } = action.record.answer;
+        const record = this.records.get(commandId) ?? action.record;
+        this.records.set(commandId, record);
+        return { kind: "recorded", record };
+      }
       case "readIntents": {
         const emit = this.unsettled.get(JSON.stringify([action.workflowId, action.revision]));
         return emit === undefined ? { kind: "intents", instanceId: null, intents: [] } : { kind: "intents", ...emit.held };

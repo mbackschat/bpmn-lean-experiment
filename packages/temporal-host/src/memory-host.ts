@@ -48,7 +48,6 @@ import { populationPort } from "./population-port.js";
 import {
   configurationConflict,
   populationCapacity,
-  populationResult,
   registeredDeploymentIds,
 } from "./population.js";
 
@@ -173,8 +172,6 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       const conflict = configurationConflict(held.config, config);
       return conflict === null ? held : { refused: conflict };
     };
-    /** A reading takes no configuration, as the ingress's Queries do, and before the first request finds no ingress. */
-    const ingress = (): MemoryPopulation<P, S, M>["ingress"] | null => this.#populations.get(name)?.driver.ingress ?? null;
     return {
       population: name,
       registerDeployment: async (request) => {
@@ -213,8 +210,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
           "refused" in answered ? { refused: answered.refused } : answered.answer as unknown as CommandAnswer);
       },
       result: async (commandId): Promise<PopulationResult> => {
-        const held = ingress();
-        return held === null ? { kind: "unknown" } : populationResult(held, commandId) as unknown as PopulationResult;
+        return this.#populations.get(name)?.driver.result(commandId) ?? { kind: "unknown" };
       },
       backlog: async () => this.#populations.get(name)?.driver.backlog() ?? 0,
     };

@@ -51,6 +51,14 @@ export function inputUpdateId(route: `${Route}`, stimulus: JsonValue): string {
   return `${inputIdPrefix}${sha256(canonicalJson([route, stimulus]))}`;
 }
 
+/**
+ * The Workflow ID of the record of the command `commandId` of `population` (`population-record.ts`): the identifier alone
+ * names it, so every content sent under it finds the one record.
+ */
+export function commandRecordWorkflowId(population: string, commandId: string): string {
+  return `bpmn-command-sha256:${sha256(canonicalJson(["populationCommand", population, commandId]))}`;
+}
+
 /** The digest of a population command's content, which a repeat must equal (population contract §7). */
 export function populationCommandDigest(kind: string, command: JsonValue): string {
   return sha256(canonicalJson([kind, command]));
