@@ -117,6 +117,7 @@ interface Update {
 export interface RunInfo {
   readonly workflowId: string;
   readonly runId: string;
+  readonly firstExecutionRunId: string;
   historyLength: number;
   historySize: number;
   continueAsNewSuggested: boolean;
@@ -331,7 +332,8 @@ export class TemporalStandIn {
         }),
       describe: () => this.exchange(`describe ${this.name(workflowId)}`, () => {
         const run = this.known(workflowId);
-        return { outcome: { workflowId, type: run.type, taskQueue: "q", status: { name: run.status }, memo: run.memo } };
+        return { outcome: { workflowId, type: run.type, taskQueue: "q", status: { name: run.status }, memo: run.memo, runId: run.info.runId,
+          raw: { workflowExecutionInfo: { firstRunId: run.info.firstExecutionRunId } } } };
       }),
       result: async () => {
         for (;;) {
@@ -496,12 +498,13 @@ export class TemporalStandIn {
     return `${what}-${String(this.ordinal)}`;
   }
 
-  private open(workflowId: string, type: string, args: unknown, memo: unknown, requestId: string | null): Run {
+  private open(workflowId: string, type: string, args: unknown, memo: unknown, requestId: string | null, first: string | null = null): Run {
     const runs = this.executions.get(workflowId) ?? [];
     this.executions.set(workflowId, runs);
     this.ordinal += 1;
+    const runId = `run-${String(this.ordinal)}`;
     const run: Run = {
-      info: { workflowId, runId: `run-${String(this.ordinal)}`, historyLength: 3, historySize: 1_000, continueAsNewSuggested: false },
+      info: { workflowId, runId, firstExecutionRunId: first ?? runId, historyLength: 3, historySize: 1_000, continueAsNewSuggested: false },
       type, args: copy(args), memo, requestId, ordinal: runs.length + 1, status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
       conditions: new Set(), updates: new Map(), jobs: [], buffered: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
       begun: false, checks: false, now: this.read(),
@@ -670,7 +673,7 @@ export class TemporalStandIn {
     }
     run.status = "CONTINUED_AS_NEW";
     this.history.push(`  continued as new: ${name}`);
-    this.open(run.info.workflowId, run.type, run.end.continued.args, run.memo, null);
+    this.open(run.info.workflowId, run.type, run.end.continued.args, run.memo, null, run.info.firstExecutionRunId);
   }
 
   /** The server ends the accepted Updates of a Run that closes before their handlers returned. */

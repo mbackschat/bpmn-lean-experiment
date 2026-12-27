@@ -116,7 +116,7 @@ test("a retried dispatch racing its undecided start never answers that start ref
   const dispatch = async () => startPreparedBpmnDefinitionVersion({ ...await request(held.host), expectedIntent: prepared.intent, deployment: prepared.deployment });
   const first = dispatch();
   await held.reached;
-  await assert.rejects(dispatch(), /no verdict yet/u);
+  await assert.rejects(dispatch(), /not confirmed yet/u);
   held.release("commits");
   assert.equal((await first).status, EngineDefinitionStartStatus.Started);
   assert.equal((await dispatch()).status, EngineDefinitionStartStatus.Started);

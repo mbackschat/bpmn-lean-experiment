@@ -49,7 +49,7 @@ test("a start commits once per Workflow ID and keeps the caller's memo for descr
   assert.deepEqual(await host.start({ workflowId: "W", program, config: durable, start }),
     { outcome: "rejected", code: "workflow-already-started", revision: null });
   assert.deepEqual(await host.describe("W"),
-    { workflowId: "W", workflowType: "runProcess", taskQueue: "queue", running: true, memo: { tag: "x" } });
+    { workflowId: "W", firstRunId: "W", workflowType: "runProcess", taskQueue: "queue", running: true, memo: { tag: "x" } });
   assert.equal(await host.describe("absent"), null);
 });
 

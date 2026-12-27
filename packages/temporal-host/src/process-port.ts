@@ -60,6 +60,8 @@ export function populationStarted(memo: Readonly<Record<string, JsonValue>> | nu
 /** A chain as Temporal retains it; `running` is false once the chain has ended, however it ended. */
 export interface ProcessDescription {
   readonly workflowId: string;
+  /** The chain's first Run, as its own snapshot names it (`HostSnapshot.firstRunId`). */
+  readonly firstRunId: string;
   readonly workflowType: string;
   readonly taskQueue: string;
   readonly running: boolean;
@@ -71,6 +73,7 @@ export interface ProcessDescription {
  * no room for at that moment is thrown as `NotTakenError`, since a verdict is recorded and that input was never judged.
  */
 export interface ProcessHost {
+  /** Commits only with its answer: a committed start that its chain could not answer for is thrown (`HostSnapshot.startAnswered`). */
   start(request: StartRequest): Promise<CommandResult>;
   /**
    * Submits an input. Under the `updateId` of its content (`inputUpdateId`) it is one input however often it is sent: one

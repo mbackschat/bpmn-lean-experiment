@@ -1,8 +1,8 @@
 /**
  * `ProcessClient.start`'s verdict and barrier. A committed start answers only once the chain's `settle` Update answered,
  * which waits for the start's registration and for the ingress's answer to the Signals it threw, so the caller's next
- * population command never overtakes them; and a committed start is reported committed even when that Update fails,
- * never as an error. A start the chain says did not commit answers the Run's result without a Query, which would replay
+ * population command never overtakes them; and when that Update fails, a committed start is reported committed only if
+ * the chain says that it was answered for, and is thrown otherwise. A start the chain says did not commit answers the Run's result without a Query, which would replay
  * the whole refused step on the closed Run (TD-008). The Temporal client here is a stub of the calls a start makes, so
  * this runs without a server.
  */
@@ -19,14 +19,14 @@ const { ResultKind, rejectionType } = await import(new URL("../dist/protocol.js"
 const committedView = { status: "running", openWaits: [], addresses: [] };
 
 /**
- * A Temporal client over one chain whose start committed (`view`, `null` when it did not), its registration done unless
- * `registering`; its `settle` Update answers with `settle`, sent with the start or after it alike.
+ * A Temporal client over one chain whose start committed (`view`, `null` when it did not) and was answered for unless
+ * `startAnswered` is false; its `settle` Update answers with `settle`, sent with the start or after it alike.
  */
-function chainClient(view: object | null, settle: () => Promise<number>, { result = null as unknown, registering = false, queries = [] as number[] } = {}): Client {
+function chainClient(view: object | null, settle: () => Promise<number>, { result = null as unknown, startAnswered = view !== null, queries = [] as number[] } = {}): Client {
   const handle = {
     query: async (_query: unknown, from: number) => {
       queries.push(from);
-      return textPage({ revision: 1, view, halt: null, owed: null, registering }, from);
+      return textPage({ revision: 1, view, halt: null, owed: null, firstRunId: "R", startAnswered }, from);
     },
     executeUpdate: () => settle(),
     result: async () => result,
@@ -52,11 +52,12 @@ test("a start's verdict waits for the ingress's answer to the Signals it threw, 
   assert.deepEqual(await starting, { outcome: "committed", code: null, revision: 3 });
 });
 
-test("a committed start whose settle Update is refused is reported committed, never as an error", async () => {
+test("a committed start whose settle Update fails is committed if its chain answered for it, and unconfirmed otherwise", async () => {
   const refused = () => Promise.reject(new WorkflowUpdateFailedError("Workflow Update failed",
     ApplicationFailure.create({ message: "host.capacity.updatesInFlight", type: rejectionType, nonRetryable: true })));
-  assert.deepEqual(await new ProcessClient(chainClient(committedView, refused, { registering: true }), "queue").start(request),
-    { outcome: "committed", code: null, revision: 1 });
+  const start = (startAnswered: boolean) => new ProcessClient(chainClient(committedView, refused, { startAnswered }), "queue").start(request);
+  assert.deepEqual(await start(true), { outcome: "committed", code: null, revision: 1 });
+  await assert.rejects(start(false), (error: Error) => /not confirmed/u.test(error.message) && error.cause instanceof WorkflowUpdateFailedError);
 });
 
 test("a start that did not commit answers the chain's own verdict without a Query", async () => {

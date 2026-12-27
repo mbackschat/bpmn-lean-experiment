@@ -151,8 +151,9 @@ export class ProcessClient implements ProcessHost {
    *
    * The start carries its `settle` Update (Update-with-Start), which answers once the start committed, its waits are
    * registered and the ingress answered the Signals it threw, so the caller's next population command never overtakes
-   * them. Sent with the start, it is the Run's first Update and no fence refuses it; should it fail all the same, a start
-   * the chain shows committed is still reported committed, and one it does not answers the Run's own verdict.
+   * them. Sent with the start, it is the Run's first Update and no fence refuses it; should it fail all the same, the chain
+   * says whether the start was answered for: if so it is committed, a committed one that was not is thrown, as a lost
+   * answer is, and one that did not commit answers the Run's own verdict.
    */
   async start(request: StartRequest): Promise<CommandResult> {
     const startWorkflowOperation = new WithStartWorkflowOperation<ProcessWorkflow>(workflowType, {
@@ -169,6 +170,7 @@ export class ProcessClient implements ProcessHost {
       }],
       ...(request.memo === undefined ? {} : { memo: request.memo }),
     });
+    let failure: unknown;
     try {
       const revision = await this.client.workflow.executeUpdateWithStart(settleUpdate, { startWorkflowOperation });
       return { outcome: "committed", code: null, revision };
@@ -178,6 +180,7 @@ export class ProcessClient implements ProcessHost {
       }
       // A settle that failed, or found the Run already closed, says nothing about the start itself; the chain does.
       if (!(error instanceof WorkflowUpdateFailedError) && !(error instanceof WorkflowNotFoundError)) throw error;
+      failure = error;
       // Except that the start committed nothing. A Query would replay its whole step on the closed Run (TD-008).
       if (error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
           error.cause.type === rejectionType && error.cause.message === startNotCommitted) {
@@ -185,8 +188,9 @@ export class ProcessClient implements ProcessHost {
       }
     }
     const snapshot = await this.hostView(request.workflowId);
-    if (snapshot.view !== null) return { outcome: "committed", code: null, revision: snapshot.revision };
-    return await this.refusedStart(request.workflowId);
+    if (snapshot.view === null) return await this.refusedStart(request.workflowId);
+    if (!snapshot.startAnswered) throw new Error(`the start of ${request.workflowId} committed and is not confirmed: its waits or Signals have no answer`, { cause: failure });
+    return { outcome: "committed", code: null, revision: snapshot.revision };
   }
 
   /** The verdict of a Run whose start committed nothing, which its result holds. */
@@ -248,6 +252,7 @@ export class ProcessClient implements ProcessHost {
       const description = await this.handle(workflowId).describe();
       return {
         workflowId: description.workflowId,
+        firstRunId: description.raw.workflowExecutionInfo?.firstRunId || description.runId,
         workflowType: description.type,
         taskQueue: description.taskQueue,
         running: description.status.name === "RUNNING",

@@ -178,16 +178,16 @@ export async function run(workload: Workload, scheduler: Scheduler, atOnce: () =
 
   /**
    * A start sent once and, when its Workflow ID is taken already, answered by what the chain there retains of it, as the
-   * engine API answers one sent again (`dispatchStart`); one that has no verdict yet is sent again.
+   * engine API answers one sent again (`dispatchStart`); one that is not confirmed yet is sent again.
    */
   const started = async (request: Parameters<typeof processes.start>[0]): Promise<Awaited<ReturnType<typeof processes.start>>> => {
     const answer = await processes.start({ ...request, memo: { start: request.start } });
     if (answer.code !== "workflow-already-started") return answer;
     const retained = await processes.describe(request.workflowId);
     if (retained === null || JSON.stringify(retained.memo?.["start"]) !== JSON.stringify(request.start)) return answer;
-    const { view, revision } = await processes.hostView(request.workflowId);
-    if (view !== null) return { outcome: "committed", code: null, revision };
-    if (retained.running) throw new Error("the start has no verdict yet");
+    const { view, revision, startAnswered } = await processes.hostView(request.workflowId);
+    if (startAnswered) return { outcome: "committed", code: null, revision };
+    if (view !== null || retained.running) throw new Error("the start is not confirmed yet");
     return { outcome: "rejected", code: "host-start-not-committed", revision: null };
   };
 
