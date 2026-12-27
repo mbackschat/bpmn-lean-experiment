@@ -27,9 +27,10 @@
  *
  * Under a population scope the instance registers its open Message and Signal waits' addresses with the population
  * ingress whenever they change, one Activity at a time from the main loop, and clears them when it ends or halts. That
- * registration is a barrier: an input's Update returns only once the waits its commit opened are registered, and a
- * start's caller waits on the `settle` Update it sends with the start, which also waits for the ingress's answer to the
- * start's Signals, so a population command sent after the caller saw the commit finds them and follows them.
+ * registration is a barrier: an input's Update returns only once the registry acknowledged exactly the addresses then due,
+ * none for an ended or halted instance, and no registration is outstanding, and a start's caller waits on the `settle`
+ * Update it sends with the start, which also waits for the ingress's answer to the start's Signals, so a population
+ * command sent after the caller saw the commit finds them and follows them.
  *
  * The Signals a committed input throws are handed to the ingress after the registration, one emit at a time in commit
  * order. An emit the ingress cannot hold is deferred: the ingress keeps it in arrival order and accepts it once room
@@ -176,6 +177,15 @@ export function effectFailureHalt(key: string, error: unknown): Halt {
   return { commandId, outcome: "hostFailure", code: failureProjection(refusal instanceof Error ? refusal.message : String(refusal)) };
 }
 
+/**
+ * What the population registry holds for the chain. While a registration is outstanding, its Activity retried included,
+ * that is unknown: the addresses acknowledged before it or its own, whatever the chain's state has become meanwhile. So
+ * no value of the outstanding case compares equal to the addresses due.
+ */
+type Registry =
+  | { readonly kind: "acknowledged"; readonly addresses: string }
+  | { readonly kind: "outstanding" };
+
 /** Whether the host itself submits the inputs of `route` under `scheduling`. */
 function hostScheduled(route: Route, scheduling: Scheduling): boolean {
   switch (route) {
@@ -230,8 +240,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   let commits = 0;
   const scope: PopulationScope | null = args.population;
   const carried: PopulationCarry | null = args.kind === RunKind.Continue ? args.carry : null;
-  /** The canonical addresses the population ingress holds for this chain, `null` before the first registration. */
-  let populationRegistered: string | null = carried === null ? null : canonicalJson(carried.registeredAddresses);
+  /** A chain the registry never held holds no address there; a carried value was acknowledged (`successor`). */
+  let registry: Registry = { kind: "acknowledged", addresses: canonicalJson(carried === null ? [] : carried.registeredAddresses) };
   let deliveries: (readonly [string, ReachOutcome])[] = [...(carried?.deliveries ?? [])];
   let emits: readonly UnsettledEmit[] = carried?.emits ?? [];
   let startOutcome: ReachOutcome | null = carried?.startOutcome ?? null;
@@ -241,10 +251,15 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const view = instance?.view;
     return view === undefined || halt !== null || view.status !== running ? [] : distinctAddresses(view.addresses ?? []);
   };
-  const populationOwed = (): boolean => scope !== null && canonicalJson(addressesDue()) !== (populationRegistered ?? canonicalJson([]));
-  /** The registration barrier: resolves once the waits committed so far are registered, or nothing will register them. */
+  /** Whether the registry has yet to acknowledge exactly the addresses due, a registration under way included. */
+  const populationOwed = (): boolean => scope !== null &&
+    (registry.kind === "outstanding" || registry.addresses !== canonicalJson(addressesDue()));
+  /**
+   * The registration barrier. An ended or halted chain owes the removal of its addresses, which the main loop makes before
+   * the Run ends, so the barrier needs no other way out; a registration that fails for good fails the Run and its Updates.
+   */
   const settled = async (): Promise<void> => {
-    if (populationOwed()) await condition(() => !populationOwed() || halt !== null || ended());
+    if (populationOwed()) await condition(() => !populationOwed());
   };
   /** What the ingress answered this Run's offers (`emit-offers.ts`). */
   let offers = noOffers;
@@ -482,12 +497,15 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   /**
    * Registers the open waits' addresses with the population ingress at the current publication revision, then offers it
    * every emit it has not answered, one at a time in commit order. A registration the ingress refuses halts the chain,
-   * never leaving a wait no command can reach.
+   * never leaving a wait no command can reach, and leaves the registry with what it held, which the halted chain then
+   * withdraws; a removal is never refused (`registrationRefusal`, `shardRegister`).
    */
   const reportPopulation = async (): Promise<void> => {
     if (scope === null || instance === null) return;
     while (populationOwed()) {
       const addresses = addressesDue();
+      const before = registry;
+      registry = { kind: "outstanding" };
       const refused = await populationActivities().registerPopulation({
         population: scope.population,
         registration: {
@@ -497,10 +515,10 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       });
       if (refused !== null) {
         halt ??= { commandId: "host:population", outcome: "unsupported", code: refused };
-        populationRegistered = canonicalJson([]);
-        return;
+        registry = before;
+      } else {
+        registry = { kind: "acknowledged", addresses: canonicalJson(addresses) };
       }
-      populationRegistered = canonicalJson(addresses);
     }
     for (const emit of dueOffers(emits, offers)) {
       const verdict = await populationActivities().emitPopulation({
@@ -575,10 +593,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   }, budget);
   /** The successor's argument, or the halt of a chain that needs a Run or a carried argument beyond its bound. */
   const successor = (current: { readonly state: S }): RunProcessArgs | Halt => {
+    // Only the main loop registers, and it calls this between registrations, so none crosses into the next Run.
+    if (registry.kind === "outstanding") throw new TypeError("a Run cannot continue as new while a registration is outstanding");
     const run = successorRun(frame.run);
     if (run === null) return { commandId: "host:continue", outcome: "unsupported", code: capacityCode(CapacityBound.Runs) };
     const carry: PopulationCarry = {
-      registeredAddresses: JSON.parse(populationRegistered ?? "[]") as JsonValue, deliveries, emits, startOutcome,
+      registeredAddresses: JSON.parse(registry.addresses) as JsonValue, deliveries, emits, startOutcome,
     };
     const state = port.encodeState(current.state);
     if (continuationBytes(frame, canonicalBytes(state), log.cursor, carry) > chainCapacity.continuationBytes) {
