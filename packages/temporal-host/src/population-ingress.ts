@@ -35,10 +35,10 @@
  * for the handlers to finish and carries its state, the item in flight included: it may continue between two receivers
  * of one fan-out. The caller of a `pending` command reads the answer from `populationResult`, which finds it as long as
  * the Run that settled it lasts, whatever the ledger yields; the Run carries such an answer into the next, and one that
- * has no room for it ends only once it was readable for `populationCapacity.answerUnreadMs`. Its argument stays within
- * the continuation bound: a deployment, registration, command or Timer start that would carry it past is refused with
- * `host.capacity.continuation`, an emit is deferred, the ledger yields its oldest answers first, and an item in flight
- * beyond the bound defers the rollover until it settles.
+ * has no room for it ends only once it was readable for `populationCapacity.answerUnreadMs`, standing still that long.
+ * Its argument stays within the continuation bound: a deployment, registration or command that would carry it past is
+ * refused with `host.capacity.continuation`, an emit is deferred, the ledger yields its oldest answers first, and an item
+ * in flight beyond the bound defers the rollover until enough of its receivers were reached (`population-fence.ts`).
  *
  * The deployment Workflow holds one registered deployment's program and registered summary, never steps, and answers
  * Queries over them. A registry shard holds its chains' registrations and its deployment requests' records
@@ -375,7 +375,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     if (reaching !== null && reaching.instanceId === registration.processInstanceId) reaching.workflowId = registration.workflowId;
     const refused = registrationRefusal(state, registration);
     if (refused !== null) return refused;
-    // Near either count a registration waits for those at their shards, so the count decides what it adds exactly.
+    // Near either count a registration waits for those at their shards, so concurrent ones never pass a count.
     const keys = registration.addresses.length;
     // Those a finished registration wakes together look again one after another, so the first that proceeds counts.
     while (!registrationProceeds(state, pending, keys)) await condition(() => registrationProceeds(state, pending, keys));

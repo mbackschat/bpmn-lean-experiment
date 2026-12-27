@@ -56,7 +56,7 @@ export const populationCapacity = {
   commandsWaiting: 4,
   /**
    * How long an answer no Update returned stays readable at least, though the ledger yields it and the Run ends
-   * (`unreadUntil`): six times the longest pause between two of its client's reads (`PopulationClient`).
+   * (`unreadUntil`), at most 5 s and the Query's own time lying between two of its client's reads (`PopulationClient`).
    */
   answerUnreadMs: 30_000,
   timerOccurrences: 4_096,
@@ -566,7 +566,7 @@ export interface PendingRegistrations {
 
 /**
  * Whether a registration holding `keys` address keys goes to its shard now, beside the `pending` ones at theirs. Alone it
- * always does, and its shard decides by both counts exactly; beside others only while the chain count takes one more and
+ * always does, and its shard decides by both counts; beside others only while the chain count takes one more and
  * the key room left holds all its keys, so concurrent registrations never pass either count.
  */
 export function registrationProceeds<M>(state: IngressState<M>, pending: PendingRegistrations, keys: number): boolean {
@@ -818,7 +818,7 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
   const started = { ...base, ordinal, current: { item, ordinal, atMs, command, view, phase: { kind: "messageScan" } as Phase<M>, routes: [], reached: 0, summaries: [], named: null } };
   const recorded = firstRecorded(state, (entry) => entry.commandId === view.commandId);
   if (recorded !== null) {
-    // A repeated command answers its recorded resolution and changes nothing (population contract §7).
+    // A repeated command still held answers its recorded resolution and changes nothing (population contract §7).
     if (recorded.digest !== item.digest) return rejected(port, started, "command-content-mismatch");
     const answer = { ...recorded.answer, ordinal, atMs };
     return settle(started, { kind: "command", commandId: view.commandId, digest: item.digest, answer });

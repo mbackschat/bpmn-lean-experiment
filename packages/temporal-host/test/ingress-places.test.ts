@@ -5,6 +5,7 @@
  * most a chain asks of the ingress while a fan-out waits for it.
  */
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { WorkflowUpdateFailedError } from "@temporalio/client";
@@ -99,6 +100,8 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
           refusesVariables: populationPort.refusesSignalVariables(program),
           receivers: packReceivers(populationPort.signalReceivers(program, state, action.address, action.emitter) as readonly JsonValue[]) })) } };
     },
+    readPopulationIntents: async () => null,
+    settlePopulationEmit: async () => undefined,
     deliverPopulation: async ({ workflowId, delivery }) => {
       calls.deliveries += 1;
       const reached = chain(workflowId);
@@ -174,6 +177,27 @@ async function until(label: string, holds: () => boolean | Promise<boolean>): Pr
   }
 }
 
+/** The rows of the architecture's places table, one per Update of a receiver, and whether its handler waits on a fan-out. */
+async function updatePlaces(): Promise<readonly { readonly receiver: string; readonly name: string; readonly waits: boolean }[]> {
+  const document = await readFile(new URL("../../../docs/kernel/ARCHITECTURE-SPEC.md", import.meta.url), "utf8");
+  const section = document.split("#### Places for Updates")[1]!.split("\n\n").find((block) => block.startsWith("| Receiver | Update |"))!;
+  return section.split("\n").slice(2).flatMap((row) => {
+    const cells = row.split("|").slice(1, -1).map((cell) => cell.trim());
+    const waits = { yes: true, no: false }[cells[4]!];
+    if (cells.length !== 5 || waits === undefined) throw new Error(`the row does not class its Updates: ${row}`);
+    return [...cells[1]!.matchAll(/`(\w+)`/g)].map(([, name]) => ({ receiver: cells[0]!, name: name!, waits }));
+  });
+}
+
+test("the places table classes every Update the host defines, and only commands wait on the fan-out", async () => {
+  const protocol = await readFile(new URL("../src/protocol.ts", import.meta.url), "utf8");
+  const defined = [...protocol.matchAll(/defineUpdate<[^;]*>\("(\w+)"\)/g)].map(([, name]) => name!);
+  assert.equal(defined.length, protocol.split("defineUpdate<").length - 1);
+  const places = await updatePlaces();
+  assert.deepEqual(places.map(({ name }) => name).sort(), defined.sort());
+  assert.deepEqual(places.filter(({ waits }) => waits).map(({ receiver, name }) => `${receiver} ${name}`), ["Ingress command"]);
+});
+
 test("while a fan-out is under way its queue holds four places, so registrations and deployments go on", async () => {
   const commands = 2 * serverPlaces;
   const { runtime, client, hold, register, program } = await ingress(commands);
@@ -184,7 +208,13 @@ test("while a fan-out is under way its queue holds four places, so registrations
     await until("the queue", async () => await client().backlog() === commands);
     await until("the burst's Workflow Tasks", () => runtime.unfinished.length <= populationCapacity.commandsWaiting);
     assert.deepEqual(runtime.unfinished, Array.from({ length: populationCapacity.commandsWaiting }, () => "command"));
-    // Neither waits for the fan-out, whatever number of each arrives at once.
+    // None waits for the fan-out, whatever number of each arrives at once.
+    // The places table's ingress Updates that wait on no fan-out, none forgotten.
+    assert.deepEqual((await updatePlaces()).filter(({ receiver, waits }) => receiver === "Ingress" && !waits).map(({ name }) => name).sort(),
+      ["emit", "register", "registerDeployment"]);
+    const offered = await settledWithin(Array.from({ length: commands }, (_, index) =>
+      runtime.retried("emit", [{ workflowId: instances[index]!, commandId: `c${String(index)}`, count: 1, digest: "" }])));
+    assert.deepEqual(offered, Array.from({ length: commands }, () => ({ kind: "accepted" })));
     const deployed = await settledWithin(Array.from({ length: commands }, (_, index) =>
       client().registerDeployment({ deploymentRequestId: `d${String(index)}`, digest: "d", program })));
     assert.equal(deployed.length, commands);

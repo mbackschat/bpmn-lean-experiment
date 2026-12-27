@@ -84,8 +84,8 @@ async function refusing<T extends object>(call: () => Promise<T>): Promise<T | P
 
 /**
  * The longest pause between two reads of a pending command's answer: once at it, the 256 commands a queue holds ask for
- * fewer than a hundred Queries a second together, and an answer stays readable for six such pauses at least
- * (`populationCapacity.answerUnreadMs`).
+ * fewer than a hundred Queries a second together. An answer stays readable for `populationCapacity.answerUnreadMs`, so
+ * only reads that take or fail longer than that miss it.
  */
 const longestPollMs = 5_000;
 
