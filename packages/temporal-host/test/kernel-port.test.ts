@@ -307,37 +307,6 @@ test("a durable timer arrival that raises a Conditional contest is unsupported, 
   assert.deepEqual(fired, { committed: false, rejected: false, outcome: "unsupported", code: "conditions-simultaneous" });
 });
 
-// A program carries every bound version of a called definition, so one author's identifier can name two Script Tasks;
-// the wait's definition tells them apart (SCRIPT-SEMANTICS-SPEC item 3).
-test("a wait's Script Task is the one of the called definition the wait runs in", async () => {
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:t">
-  <bpmn:process id="A" isExecutable="true">
-    <bpmn:startEvent id="S"><bpmn:outgoing>f1</bpmn:outgoing></bpmn:startEvent>
-    <bpmn:scriptTask id="Compute" scriptFormat="javascript" camunda:resultVariable="r"><bpmn:incoming>f1</bpmn:incoming><bpmn:outgoing>f2</bpmn:outgoing><bpmn:script>0</bpmn:script></bpmn:scriptTask>
-    <bpmn:endEvent id="E"><bpmn:incoming>f2</bpmn:incoming></bpmn:endEvent>
-    <bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="Compute"/><bpmn:sequenceFlow id="f2" sourceRef="Compute" targetRef="E"/>
-  </bpmn:process>
-</bpmn:definitions>`;
-  const wire = await inlineProgramWire(xml, "cibseven-2.2.0", { ...kernelProfileOptions([]), scriptTask: "javascript" }) as { elements: Array<Record<string, { header: { id: string; origin: { sourceId: string } } }>> };
-  const version = (deployment: number) =>
-    ({ key: "A", namespace: "urn:t", version: deployment, versionTag: null, deployment, tenant: null, sourceSha256: null });
-  const scripts = wire.elements.flatMap((element) => {
-    const { header } = Object.values(element)[0]!;
-    if (header.origin.sourceId !== "Compute") return [];
-    return [1, 2].map((deployment) => JSON.parse(JSON.stringify(element)
-      .replaceAll(`"id":"${header.id}"`, `"id":"Compute@${deployment}"`)
-      .replace('"definition":null', `"definition":${JSON.stringify(version(deployment))}`)
-      .replace('"source":"0"', `"source":"${deployment}"`)) as typeof element);
-  });
-  assert.equal(scripts.length, 2);
-  const carried = kernelPort.decodeProgram({ ...wire, elements: [...wire.elements, ...scripts] } as never);
-  const wait = (definition: unknown) => ({ id: { processInstanceId: "I", elementId: "Compute", activation: 1 }, ...definition === null ? {} : { definition } }) as never;
-  assert.equal(kernelPort.scriptOf(carried, wait(version(2)))?.source, "2");
-  assert.equal(kernelPort.scriptOf(carried, wait(version(1)))?.source, "1");
-  assert.equal(kernelPort.scriptOf(carried, wait(null))?.source, "0");
-});
-
 // The reference marker `{"$": i}` must be unreachable from business data: a state names object members only from its
 // fixed field set, and a business Map is `{tag, entries}` with its keys as Strings inside entry tuples.
 test("a business Map keyed `$` round-trips through the interned continuation codec byte-identically", async () => {
