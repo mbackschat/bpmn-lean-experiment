@@ -4,6 +4,7 @@ import type {
   DefinitionMetadata,
   DefinitionSourceIdentity,
   DefinitionStartCapabilities,
+  PendingDefinitionReference,
 } from "./contracts.js";
 import {
   cloneDefinitionStartCapabilities,
@@ -14,6 +15,15 @@ import {
 export function storedVersionNumber(stored: unknown): number | null {
   const version = Number(stored);
   return Number.isSafeInteger(version) && version > 0 ? version : null;
+}
+
+/**
+ * `pending`, ordered by process and version, with a process's versions of no usable number before its others. Which version
+ * such a one was nobody can tell, so whoever registers a process's versions in this order meets it before sending any.
+ */
+export function unplacedFirst(pending: readonly PendingDefinitionReference[]): readonly PendingDefinitionReference[] {
+  return [...Map.groupBy(pending, ({ processId }) => processId).values()].flatMap((versions) =>
+    [...versions.filter(({ version }) => version === null), ...versions.filter(({ version }) => version !== null)]);
 }
 
 export function cloneDefinitionMetadata(

@@ -23,7 +23,7 @@ import {
   decodeDefinitionStartCapabilities,
   encodeDefinitionStartCapabilities,
 } from "./definition-capabilities.js";
-import { storedVersionNumber } from "./definition-values.js";
+import { storedVersionNumber, unplacedFirst } from "./definition-values.js";
 import {
   DefinitionSchemaResetRequiredError,
   requireDefinitionDatabaseSchemaEpoch,
@@ -187,7 +187,7 @@ export class SqliteDefinitionRepository implements
     `);
     // As a number, one integer beyond 2^53 would fail the read of every row.
     pending.setReadBigInts(true);
-    return pending.all(processId ?? null, processId ?? null).map(decodePendingReference);
+    return unplacedFirst(pending.all(processId ?? null, processId ?? null).map(decodePendingReference));
   }
 
   async recordEngineRegistration(
@@ -213,17 +213,24 @@ export class SqliteDefinitionRepository implements
         process_id,
         version,
         source_kind,
-        source_id,
+        CAST(source_id AS BLOB) AS source_id,
         source_sha256,
         source_byte_length,
         source_declared_encoding,
         source_decoded_as,
-        source_overlay_id, source_overlay_sha256, semantic_profile,
+        CAST(source_overlay_id AS BLOB) AS source_overlay_id, source_overlay_sha256,
+        CAST(semantic_profile AS BLOB) AS semantic_profile,
         start_capabilities_json
       FROM definition_versions
       WHERE process_id = ? AND version = ?
     `).get(reference.processId, reference.version);
-    return row === undefined ? null : decodeMetadata(row);
+    // A registration names the engine these three, so a damaged one must not become another name.
+    return row === undefined ? null : decodeMetadata({
+      ...row,
+      source_id: exactText(row, "source_id"),
+      source_overlay_id: row.source_overlay_id === null ? null : exactText(row, "source_overlay_id"),
+      semantic_profile: exactText(row, "semantic_profile"),
+    });
   }
 
   async getHumanTaskCatalog(
@@ -334,16 +341,17 @@ function encodeBoundCatalog(
   );
 }
 
-/** Read as bytes, since SQLite's text answers a replacement character for each byte that is no UTF-8. */
+/** A text read as bytes, since SQLite's text answers a replacement character for each byte that is no UTF-8. */
+function exactText(row: Record<string, SQLOutputValue>, field: string): string {
+  const bytes = row[field];
+  if (!(bytes instanceof Uint8Array)) throw new TypeError(`SQLite definition row has invalid ${field}`);
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+}
+
 function decodePendingReference(row: Record<string, SQLOutputValue>): PendingDefinitionReference {
-  const { process_id: processId } = row;
-  if (!(processId instanceof Uint8Array) || processId.byteLength === 0) {
-    throw new TypeError("SQLite definition row has invalid process_id");
-  }
-  return {
-    processId: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(processId),
-    version: storedVersionNumber(row.version),
-  };
+  const processId = exactText(row, "process_id");
+  if (processId.length === 0) throw new TypeError("SQLite definition row has invalid process_id");
+  return { processId, version: storedVersionNumber(row.version) };
 }
 
 function decodeMetadata(

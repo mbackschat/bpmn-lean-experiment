@@ -194,8 +194,9 @@ export type PendingDefinitionReference = Readonly<{ processId: string; version: 
  */
 export interface DefinitionEngineRegistrationRepository {
   /**
-   * The pending versions, of every process or of `processId` only, by process identifier and then version, by identity
-   * alone, so that one that does not decode holds up its own process only. It rejects when a process identifier cannot be
+   * The pending versions, of every process or of `processId` only, by process identifier and then version, one of no
+   * number a version can have first (`unplacedFirst`), by identity alone, so that one that does not decode holds up its
+   * own process only. It rejects when a process identifier cannot be
    * read: that version may be of any process, and the engine takes no version of a process back behind a later one.
    */
   listPendingEngineRegistrations(processId?: string): Promise<ReadonlyArray<PendingDefinitionReference>>;
