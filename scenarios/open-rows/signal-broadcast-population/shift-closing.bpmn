@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             id="Definitions_ShiftClosing" targetNamespace="urn:bpmn-lean:scenarios:signal-broadcast-population:shift-closing">
+  <signal id="Signal_ShiftClosed" name="shift-closed" />
+  <process id="Process_ShiftClosing" name="Close the shift at once" isExecutable="true">
+    <startEvent id="StartClosing" name="Closing ordered" />
+    <endEvent id="ShiftClosedSent" name="Shift closed">
+      <signalEventDefinition id="ShiftClosedSent_Signal" signalRef="Signal_ShiftClosed" />
+    </endEvent>
+    <sequenceFlow id="Flow_Ordered" sourceRef="StartClosing" targetRef="ShiftClosedSent" />
+  </process>
+</definitions>

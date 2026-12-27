@@ -13,6 +13,7 @@ The CIB schedules run under `cibseven-2.2.0` with no source overlay; their CIB a
 | [large-order-v2](large-order-v2.bpmn) | The process `Process_LargeOrder` of [large-order](../conditional-start-compositions/large-order.bpmn) with the condition `${amount >= 500}` and the task renamed *ReviewOrderRevised*: a second version of one process key. |
 | [conditional-echo-trigger](conditional-echo-trigger.bpmn) | The Conditional Start *Large order* (`${amount >= 1000}`) into an End Event that throws the Signal `echo`. |
 | [failing-large-order](failing-large-order.bpmn) | The Conditional Start *Large order* (`${amount >= 1000}`) into the Exclusive Gateway *Choose the audit*, whose flow to *Audit in depth* reads `${auditLevel > 1}` over a variable no step supplies and whose default flow leads to *Check routinely*. |
+| [requested-large-order](requested-large-order.bpmn) | A None Start *Review requested* with `camunda:initiator="requestedBy"` and the Conditional Start *Large order* (`${amount >= 1000}`), both into the User Task *Review the order*. |
 
 The schedules also bind five models of other directories:
 
@@ -37,5 +38,6 @@ The schedules also bind five models of other directories:
 | [kernel-evaluate-outside-domain](kernel-evaluate-outside-domain.population-scenario.json) | large-order, expedited-order | kernel-only, `cibseven-2.2.0` | One evaluation over `amount` 2500 and `expedite` as the five-level Map of [start-over-depth-bound](../structured-value-bounds/start-over-depth-bound.scenario.json): the values are admitted before either condition reads them, so both starts, the one whose condition holds included, are `failed rejected value-outside-domain` and no instance starts. |
 | [kernel-cascade-bound](kernel-cascade-bound.population-scenario.json) | conditional-echo-trigger, echo-relay, large-order | kernel-only, `cibseven-2.2.0` | Two echo instances wait; `amount` 2500 starts the trigger, whose `echo` the two instances relay until the cascade bound stops the fan-out before the later start of *large-order*. |
 | [kernel-order-scope-and-filter](kernel-order-scope-and-filter.population-scenario.json) | routed-orders, large-order | kernel-only, `cibseven-2.2.0` | An explicit `order` naming the three starts in reverse, an `order` naming one of them, a selector naming no deployment, and `amount` alone, which the start filtered on `urgent` does not see. |
+| [kernel-issuer-evaluation](kernel-issuer-evaluation.population-scenario.json) | requested-large-order | kernel-only, `cibseven-2.2.0` | `amount` 2500 is evaluated as `alice`, without an issuer, then as the reserved user `*`. |
 
 The schedules carry no expected deployment, instance, task or resolution.

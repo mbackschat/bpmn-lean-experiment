@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             id="Definitions_RequestedLargeOrder" targetNamespace="urn:bpmn-lean:scenarios:conditional-start-population:requested-large-order">
+  <process id="Process_RequestedLargeOrder" name="Review a large order for its requester" isExecutable="true">
+    <startEvent id="StartByHand" name="Review requested" camunda:initiator="requestedBy" />
+    <startEvent id="StartLargeOrder" name="Large order">
+      <conditionalEventDefinition id="StartLargeOrder_Condition">
+        <condition xsi:type="tFormalExpression">${amount >= 1000}</condition>
+      </conditionalEventDefinition>
+    </startEvent>
+    <userTask id="ReviewOrder" name="Review the order" />
+    <endEvent id="OrderReviewed" name="Order reviewed" />
+    <sequenceFlow id="Flow_ByHand" sourceRef="StartByHand" targetRef="ReviewOrder" />
+    <sequenceFlow id="Flow_LargeOrder" sourceRef="StartLargeOrder" targetRef="ReviewOrder" />
+    <sequenceFlow id="Flow_Reviewed" sourceRef="ReviewOrder" targetRef="OrderReviewed" />
+  </process>
+</definitions>
