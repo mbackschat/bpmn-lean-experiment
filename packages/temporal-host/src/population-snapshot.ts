@@ -85,7 +85,7 @@ export interface SnapshotPlace {
   readonly merge: Merge;
 }
 
-/** Whether `left` is such a place; one that is damaged, or that another version left, is none. */
+/** Whether `left` has the shape of such a place, which one that another version of the Worker left may lack. Its content is trusted, as the Event History is. */
 export function isSnapshotPlace(left: unknown): left is SnapshotPlace {
   if (!isRecord(left) || !isCount(left["asked"])) return false;
   const { at, answer, merge } = left;
@@ -141,8 +141,9 @@ async function mergedOn(read: SnapshotReaders, at: Extract<SnapshotCursor, { kin
 /**
  * The page of the snapshot from `from` on, in the kernel's order, holding the chains and then the starts of `deployments`
  * (ascending, as `linearizeReceivers` orders them) until it holds `want` receivers, or its page is full or asked its
- * count of Workflows; `next` is `null` once it holds them or nothing is left. It ends at the same place however many
- * attempts it took.
+ * count of Workflows; `next` is `null` once it holds them or nothing is left. However many
+ * attempts it took, it is the page one attempt would have read, as far as the registrations and the answers stayed the same
+ * meanwhile: a later attempt looks up anew what follows its place, as a further page does.
  */
 export async function snapshotPage(read: SnapshotReaders, deployments: readonly number[], from: SnapshotCursor | null,
   want: number, { left, leave }: Attempt<SnapshotPlace> = unhurried()): Promise<SnapshotPage> {

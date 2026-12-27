@@ -18,6 +18,7 @@ const load = (module: string): Promise<unknown> => import(new URL(`../dist/${mod
 const { createPopulationActivities } = await load("population-activities") as typeof import("../src/population-activities.ts");
 const { snapshotPage } = await load("population-snapshot") as typeof import("../src/population-snapshot.ts");
 const { scanPageBytes, scanPageEnvelopeBytes, scanPageWorkflows } = await load("population-scan") as typeof import("../src/population-scan.ts");
+const { registryShardOf } = await load("population-address") as typeof import("../src/population-address.ts");
 const registry = await load("population-registry") as typeof import("../src/population-registry.ts");
 const { canonicalJson } = await load("canonical-json") as typeof import("../src/canonical-json.ts");
 const { canonicalBytes } = await load("capacity") as typeof import("../src/capacity.ts");
@@ -36,12 +37,14 @@ interface Slow {
   /** The details the first attempt finds. */
   readonly left?: unknown;
   readonly most?: number;
+  /** Whether each attempt ends at the first place it can leave, whatever its Queries took. */
+  readonly endsEverywhere?: boolean;
 }
 
 const encoded = (details: unknown): unknown => details === undefined ? undefined : JSON.parse(JSON.stringify(details));
 
 /** The answer of the Activity `name` to `request` once an attempt has it, and what the attempts did. */
-async function answered(name: Name, request: unknown, { client, takes, lost = {}, left, most = 40 }: Slow) {
+async function answered(name: Name, request: unknown, { client, takes, lost = {}, left, most = 40, endsEverywhere = false }: Slow) {
   let now = 0;
   const asked: string[] = [];
   const ends: string[] = [];
@@ -69,7 +72,9 @@ async function answered(name: Name, request: unknown, { client, takes, lost = {}
       widest = Math.max(widest, canonicalBytes(details));
       if (now <= limit && now - sent >= heartbeatMs) [sent, held] = [now, last];
     });
-    const result = await environment.run(createPopulationActivities(() => now)[name] as (given: unknown) => Promise<unknown>, request).then(
+    let looks = 0;
+    const clock = endsEverywhere ? () => looks++ === 0 ? 0 : attemptMs : () => now;
+    const result = await environment.run(createPopulationActivities(clock)[name] as (given: unknown) => Promise<unknown>, request).then(
       (value) => ({ value }), (error: unknown) => ({ error }));
     [held, last] = [encoded(held), encoded(last)];
     if (now > limit) {
@@ -140,6 +145,51 @@ for (const [name, request] of requests) {
       same(answer, (await whole).answer, JSON.stringify(left));
     }
   });
+}
+
+/** The first chain of each registry shard, among the first `most`. */
+function oneInEachShard(most: number): ReadonlySet<number> {
+  const byShard = new Map<number, number>();
+  for (let index = 0; index < most; index += 1) {
+    const shard = registryShardOf(chainId(index), registry.registryCapacity.shards);
+    if (!byShard.has(shard)) byShard.set(shard, index);
+  }
+  assert.equal(byShard.size, registry.registryCapacity.shards);
+  return new Set(byShard.values());
+}
+
+const matching = oneInEachShard(4_000);
+const signalled = (starts: readonly number[]) => ({ population, action: { kind: "scanSignal", ...sent, deployments: starts }, from: null });
+
+test("a page that asks its last Workflow as its attempt ends is the page of an unhurried attempt, and no further one follows", async () => {
+  const client = populationClient(4_000, 0, new Set(), { registered: (index) => matching.has(index) });
+  const { answer: whole } = await answered("scanPopulation", signalled([]), { client, takes: quick });
+  assert.equal((whole as { readonly next: unknown }).next, null);
+  // 256 shards of one chain each: 30.08 s, half a second into the attempt's second half.
+  const { answer, ends } = await answered("scanPopulation", signalled([]), { client, takes: (_workflowId, query) => query === "registryLookup" ? 1 : 116.5 });
+  assert.deepEqual(ends, ["PageContinues"]);
+  same(answer, whole);
+});
+
+// Every place an attempt can leave is one the next goes on from as if nothing had happened.
+for (const [name, chainCount, starts, options] of [
+  ["one chain in each shard, the page's count reached at the last", 4_000, [], { registered: (index: number) => matching.has(index) }],
+  ["one chain in each shard and deployments after a page full by its count", 4_000, [1, 2, 3], { registered: (index: number) => matching.has(index) }],
+  ["fewer chains and deployments up to the page's count", 200, Array.from({ length: 56 }, (_, index) => index + 1), {}],
+  ["fewer chains and deployments past the page's count", 200, Array.from({ length: 60 }, (_, index) => index + 1), {}],
+  ["more chains than a page asks", 300, [], {}],
+] as const) {
+  for (const activity of ["scanPopulation", "scanSnapshot"] as const) {
+    test(`${activity}, ${name}: attempts that end at every place they can leave answer the same page`, async () => {
+      const client = populationClient(chainCount, starts.length, new Set(starts), options);
+      const request = activity === "scanPopulation" ? signalled(starts)
+        : { population, action: { ...signalled(starts).action, kind: "scanSnapshot", reach: 999 }, from: null, want: 1_000 };
+      const { answer: whole } = await answered(activity, request, { client, takes: quick });
+      const { answer, ends } = await answered(activity, request, { client, takes: quick, endsEverywhere: true, most: 1_000 });
+      same(answer, whole);
+      assert.ok(ends.length > 16 && ends.every((end) => end === "PageContinues"), String(ends.length));
+    });
+  }
 }
 
 // More of them side by side would pass the time a call has.
