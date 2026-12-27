@@ -216,10 +216,16 @@ test("the caller's identifier does not decide which receiver of a throw fires fi
 });
 
 /**
- * `H` of the called process waits held, so it drops its start's reservation (`Scopes.heldStart`), and `K`, or the boundary
- * `B` on the Call, removes the called process: whatever a hold leaves queued would then find its occurrence gone, which is
- * an invariant failure. The hold leaves nothing, whatever identifier the caller has.
+ * `H` waits held, so it drops its start's reservation (`Scopes.heldStart`) in its own begin: a cancellation queued instead
+ * would find its occurrence gone once an outer receiver that fires behind `H` removed the process around both, which is an
+ * invariant failure. In arming order the outer receiver fires first, so the outcomes below no longer show the difference.
  */
+test("a held interrupting handler drops its start's reservation in its own begin and leaves nothing queued", () => {
+  const stood = run(program([thrower(), handler(false, null, "H", true)]), begin, complete("T"));
+  assert.deepEqual(waits(stood), []);
+  assert.deepEqual(stood.journal.map(({ cause }) => cause.tag === "signal" ? cause.name : cause.tag), ["input", "arrive", "fire", "complete", "begin"]);
+});
+
 const outerReceivers: readonly (readonly [name: string, waits: readonly string[], call: Json, part: (parent: string | null) => Part])[] = [
   ["a marked handler", ["K:job"], {}, (parent) => handler(true, parent, "K")],
   ["an unmarked handler", ["KT:userTask"], {}, (parent) => handler(false, parent, "K")],
@@ -227,21 +233,20 @@ const outerReceivers: readonly (readonly [name: string, waits: readonly string[]
     elements: [activity("BT", userWork(), {}, parent), end("BE", "none", parent)],
     flows: [flow("b1", "B", "BT"), flow("b2", "BT", "BE")] })],
 ];
-for (const [name, answer, call, outer] of outerReceivers) for (const instanceId of ["z", "I"]) {
-  test(`${name} of the caller ${instanceId} ends the called process whose own handler of the throw waits held`, () => {
+for (const [name, answer, call, outer] of outerReceivers) {
+  test(`${name} of the caller ends the called process whose own handler of the throw waits held`, () => {
     const json = program([around("C", activity("C", callWork(), call)), thrower(null, "C"), handler(false, null, "H", true), outer(null)],
       calledProcess("CS", "T", "X", "H"));
-    const inner: Json = { processInstanceId: `call:1:${instanceId}:1:C:1` };
-    assert.deepEqual(waits(run(json, { ...begin, instanceId }, complete("T", inner))), answer);
+    assert.deepEqual(waits(run(json, begin, complete("T", called))), answer);
   });
 
-  test(`${name} around the Call of ${instanceId} ends the called process held by a throw outside both`, () => {
+  test(`${name} around the Call ends the called process held by a throw outside both`, () => {
     const json = program([
       { elements: [start("S"), gateway("P", "parallel"), scope("Q", "embedded"), activity("U", userWork()), end("X", throws("Sig")), end("E")],
         flows: [flow("a1", "S", "P"), flow("a2", "P", "Q"), flow("a3", "Q", "E"), flow("a4", "P", "U"), flow("a5", "U", "X")] },
       { elements: [start("QS", null, [], "Q"), activity("C", callWork(), call, "Q"), end("QE", "none", "Q")], flows: [flow("q1", "QS", "C"), flow("q2", "C", "QE")] },
       { elements: [start("CS"), activity("T", userWork()), end("CE")], flows: [flow("t1", "CS", "T"), flow("t2", "T", "CE")] },
       handler(false, null, "H", true), outer("Q")], calledProcess("CS", "T", "CE", "H"));
-    assert.deepEqual(waits(run(json, { ...begin, instanceId }, complete("U", { processInstanceId: instanceId }))), answer);
+    assert.deepEqual(waits(run(json, begin, complete("U"))), answer);
   });
 }
