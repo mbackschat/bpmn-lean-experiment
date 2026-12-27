@@ -34,6 +34,7 @@ import { Action, admissionOf, checkedCodes, classify, type Classified } from "./
 import { atBounds, checkModel, commandsFor, declaringAll, everyOrder, kindOf, outcomeUnder, programOf, RaceTier, unforeseenRecords, type Bounds, type ModelVerdict, type Stimulus, vocabularyOf } from "./schedule-oracle.ts";
 import { chainShapes, undoing } from "./schedule-oracle-chains.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
+import { coverageOf, emptyFamilies, hunt, type Family } from "./schedule-oracle-families.ts";
 import { mergeKinds, meets, mergeShapes, type MergeShape } from "./schedule-oracle-merges.ts";
 import { readinessShapes } from "./schedule-oracle-readiness.ts";
 import { recordShapes } from "./schedule-oracle-records.ts";
@@ -725,12 +726,16 @@ test("schedule oracle: the kernel's own order begins a ready handler within a dr
   assert.deepEqual([verdict.tier, verdict.truncated, verdict.own, verdict.ownRun], [RaceTier.None, false, true, false]);
 });
 
-test("schedule oracle: an own order that commits what no explored order does fails the gate, admitted or refused", () => {
-  // One entry short of what its own order scans, the kernel stops where every explored order commits: a known limit of the work bound (K5b's M7), here the difference to find.
+/** `overlapping` one entry short of what its own order scans, so that the kernel stops where every explored order commits: a known limit of the work bound (K5b's M7), here a difference to find. */
+function shortOfOwnOrder(): Json {
   const json = overlapping();
   const { work } = atBounds(programOf(json), overlapped, fixedBounds.cap)!;
   const options = json.options as Json;
-  const short: Json = { ...json, options: { ...options, bounds: { ...(options.bounds as Json), closureWork: work - 1 } } };
+  return { ...json, options: { ...options, bounds: { ...(options.bounds as Json), closureWork: work - 1 } } };
+}
+
+test("schedule oracle: an own order that commits what no explored order does fails the gate, admitted or refused", () => {
+  const short = shortOfOwnOrder();
   const verdict = checkModel(short, { depth: 0, cap: fixedBounds.cap, total: fixedBounds.total }, [overlapped]);
   assert.match(verdict.apart ?? "", /completeUserTask\(W\)$/u);
   assert.equal(classify(short, { code: null, refusals: [] }, verdict).action, Action.Fail);
@@ -874,4 +879,23 @@ test("schedule oracle: PF64's two models, whose races no pair of conflicting uni
   }
   assert.deepEqual(answers.map(({ request }) => (request as Json).holder).sort(), ["A", "B"]);
   assert.equal(everyOrder(raising, [began()], fixedBounds.cap).tier, RaceTier.Data);
+});
+
+test("schedule oracle: a hunt reaches each family, counts every model it draws, and reports a failure and a family that covers nothing", () => {
+  const bounds: Bounds = { depth: 0, cap: 100, total: 400 };
+  const shapeOf = (json: Json, scripted: readonly (readonly Stimulus[])[] = []): Shape => ({ json, tag: "one", nodes: 0, scripted });
+  const drawing = (name: string, ...drawn: readonly Shape[]): Family => ({ name, share: 1, perSeed: drawn.length, draw: () => drawn, bounds });
+  const ran = hunt([
+    drawing("apart", shapeOf(shortOfOwnOrder(), [overlapped])),
+    drawing("sound", shapeOf(overlapping(), [overlapped]), shapeOf(handlerBesideCompletion(), [[startBare, completed("U")]])),
+    drawing("elsewhere", shapeOf(raisingListeners())),
+  ], 7, performance.now() + 1500);
+  assert.ok(ran.failures.length > 0);
+  for (const failure of ran.failures) assert.match(failure, /^apart, seed \d+: one: the own order commits what no other does on /u);
+  assert.deepEqual(emptyFamilies(ran), ["apart", "elsewhere"]);
+  for (const [name, covered] of ran.covered) {
+    assert.ok(covered.drawn > 1, name);
+    assert.equal(covered.drawn, covered.admitted + covered.refused + covered.elsewhere, name);
+    assert.match(coverageOf(name, covered), new RegExp(`^${name}: ${String(covered.seeds)} seeds to ${String(6 + covered.seeds)}, `, "u"));
+  }
 });
