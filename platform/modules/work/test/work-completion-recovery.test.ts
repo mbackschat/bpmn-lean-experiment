@@ -1,0 +1,231 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import type { WorkAuditEvent } from "@bpmn-lean/platform-contracts";
+import {
+  SqliteWorkRepository,
+  WorkAuditOutboxService,
+  WorkCompletionReconciliationService,
+  WorkMutationService,
+} from "@bpmn-lean/platform-work";
+import type {
+  WorkCompletionBinding,
+  WorkCompletionServiceOptions,
+} from "@bpmn-lean/platform-work";
+
+import {
+  claimInput,
+  completionAudit,
+  completionBinding,
+  publication,
+  releaseInput,
+  task,
+} from "./support/work-repository-contract.ts";
+
+type EngineAnswer = Awaited<ReturnType<WorkCompletionServiceOptions["gateway"]["completeWork"]>>;
+type Engine = (commandId: string, call: number) => Promise<EngineAnswer>;
+
+const committed = async (commandId: string): Promise<EngineAnswer> => ({ kind: "semantic", commandId, outcome: "committed" });
+const lost = async (): Promise<EngineAnswer> => { throw new Error("response lost"); };
+
+test("a completion whose answer was lost is decided at the next start without its user", async () => {
+  await withPlatform(async ({ claim, reserve, start, audited, repository }) => {
+    await claim();
+    const binding = await reserve("complete-1");
+    await start(lost);
+    assert.equal((await repository.getCompletionAction("complete-1"))?.state, "indeterminate");
+
+    const restarted = await start(committed);
+    assert.equal(restarted.requests.length, 1);
+    assert.deepEqual(restarted.requests[0], {
+      locator: publication.locator,
+      hostingProcessInstanceId: task.hostingProcessInstanceId,
+      stimulus: {
+        kind: "completeUserTaskInstance",
+        commandId: "complete-1",
+        taskId: task.taskId,
+        submittedValues: [{ name: "approved", value: { kind: "boolean", value: true } }],
+      },
+    });
+    assert.deepEqual(await repository.getCompletionAction("complete-1"), {
+      binding,
+      state: "committed",
+      result: { state: "committed", actionId: "complete-1", taskId: task.taskId },
+    });
+    assert.deepEqual(await repository.getClaim(task), { claimGeneration: 2, claim: null });
+    assert.deepEqual(audited(), [["actor\u0000a", "claimed"], ["actor\u0000a", "reserved"],
+      ["actor\u0000a", "indeterminate"], ["actor\u0000a", "committed"]]);
+
+    assert.equal((await start(committed)).requests.length, 0);
+    assert.equal(audited().length, 4);
+  });
+});
+
+test("a start takes over a submission that stopped in the middle as one whose answer was lost", async () => {
+  await withPlatform(async ({ claim, reserve, start, repository }) => {
+    await claim();
+    const binding = await reserve("complete-1");
+    await repository.beginCompletionSubmission("complete-1", binding);
+    await start(async (commandId) => ({ kind: "notTaken", commandId }));
+    assert.equal((await repository.getCompletionAction("complete-1"))?.state, "indeterminate");
+    await start(committed);
+    assert.equal((await repository.getCompletionAction("complete-1"))?.state, "committed");
+  });
+});
+
+test("a completion never sent is sent only while its user still holds the claim", async () => {
+  await withPlatform(async ({ claim, reserve, start, repository }) => {
+    await claim();
+    await reserve("complete-1");
+    await repository.releaseTask(releaseInput("release", "actor\u0000a", 1, "release"));
+    assert.equal((await start(committed)).requests.length, 0);
+    assert.equal((await repository.getCompletionAction("complete-1"))?.state, "reserved");
+
+    await repository.claimTask(claimInput("claim-again", "actor\u0000a", 2, "claim-again"));
+    await reserve("complete-2", 3);
+    const restarted = await start(committed);
+    assert.deepEqual(restarted.requests.map(({ stimulus }) => stimulus.commandId), ["complete-2"]);
+    assert.equal((await repository.getCompletionAction("complete-2"))?.state, "committed");
+  });
+});
+
+test("an action nobody can decide is asked once a start and holds up no other", async () => {
+  await withPlatform(async ({ claim, reserve, start, repository }) => {
+    await claim();
+    await reserve("complete-unknown");
+    const other = await reserve("complete-other", 1, "other-task");
+    const answers: Engine = async (commandId) => commandId === "complete-unknown"
+      ? { kind: "processUnknown", commandId, processInstanceId: task.hostingProcessInstanceId }
+      : committed(commandId);
+    // The engine answers nobody before it was asked for both, which a start that asks one by one never does.
+    let bothAsked = (): void => undefined;
+    const both = new Promise<void>((resolve) => { bothAsked = resolve; });
+    assert.equal((await start(async (commandId, call) => {
+      if (call === 2) bothAsked();
+      await both;
+      return answers(commandId, call);
+    })).requests.length, 2);
+    assert.equal((await repository.getCompletionAction("complete-unknown"))?.state, "indeterminate");
+    assert.deepEqual((await repository.getClaim(task)).claim, { actorId: "actor\u0000a", generation: 1 });
+    assert.equal((await repository.getCompletionAction(other.actionId))?.state, "committed");
+    assert.equal((await start(answers)).requests.length, 1);
+  });
+});
+
+test("a start does not wait for an engine that is silent, and still records its late answer", async () => {
+  await withPlatform(async ({ claim, reserve, start, repository, reported }) => {
+    await claim();
+    await reserve("complete-1");
+    let answer = (_: EngineAnswer): void => undefined;
+    const started = await start(() => new Promise((resolve) => { answer = resolve; }), 20);
+    assert.equal((await repository.getCompletionAction("complete-1"))?.state, "submitting");
+    answer(await committed("complete-1"));
+    for (let turn = 0; turn < 50 && started.pending() > 0; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal((await repository.getCompletionAction("complete-1"))?.state, "committed");
+    assert.deepEqual(reported, []);
+  });
+});
+
+test("an action that cannot be recovered is reported and keeps neither the start nor another one", async () => {
+  await withPlatform(async ({ claim, reserve, start, repository, reported }) => {
+    await claim();
+    await reserve("complete-1");
+    await reserve("complete-astray", 1, "other-task", "nowhere");
+    await start(committed);
+    assert.equal((await repository.getCompletionAction("complete-1"))?.state, "committed");
+    assert.equal((await repository.getCompletionAction("complete-astray"))?.state, "reserved");
+    assert.deepEqual(reported.map((error) => (error as Error).name), ["WorkCompletionIntegrityError"]);
+  });
+});
+
+async function withPlatform(
+  run: (platform: Readonly<{
+    repository: SqliteWorkRepository;
+    reported: unknown[];
+    claim(): Promise<void>;
+    reserve(actionId: string, claimGeneration?: number, elementId?: string, hostingProcessInstanceId?: string): Promise<WorkCompletionBinding>;
+    start(engine: Engine, answerWaitMs?: number): Promise<Readonly<{
+      requests: Parameters<WorkCompletionServiceOptions["gateway"]["completeWork"]>[0][];
+      pending(): number;
+    }>>;
+    audited(): readonly (readonly [string, string])[];
+  }>) => Promise<void>,
+): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-work-recovery-"));
+  const repository = new SqliteWorkRepository(join(root, "work.sqlite"));
+  const audit: WorkAuditEvent[] = [];
+  const reported: unknown[] = [];
+  let events = 0;
+  try {
+    await repository.recordConfirmedProcessInstance(publication);
+    await run({
+      repository,
+      reported,
+      claim: async () => {
+        assert.equal((await repository.claimTask(claimInput("claim", "actor\u0000a", 0, "claim"))).kind, "claimed");
+      },
+      reserve: async (actionId, claimGeneration = 1, elementId = task.taskId.elementId, hostingProcessInstanceId = task.hostingProcessInstanceId) => {
+        const binding: WorkCompletionBinding = {
+          ...completionBinding(actionId),
+          claimGeneration,
+          task: { hostingProcessInstanceId, taskId: { ...task.taskId, elementId } },
+        };
+        if (elementId !== task.taskId.elementId) await claimFor(repository, binding);
+        assert.equal((await repository.reserveCompletion({ binding, audit: completionAudit(binding, "reserved") })).kind, "reserved");
+        return binding;
+      },
+      start: async (engine, answerWaitMs = 5_000) => {
+        const requests: Parameters<WorkCompletionServiceOptions["gateway"]["completeWork"]>[0][] = [];
+        let pending = 0;
+        const outbox = new WorkAuditOutboxService(repository, {
+          record: async ({ event }) => audit.push(structuredClone(event)),
+        });
+        const nobody = async (): Promise<never> => assert.fail("recovery asks for no actor, task or form");
+        const mutations = new WorkMutationService({
+          work: { findVisibleTask: nobody, readStructuredTask: nobody },
+          details: { findVisibleTaskDetail: nobody },
+          actors: { resolveActor: () => assert.fail("recovery resolves no actor") },
+          repository,
+          gateway: {
+            completeWork: async (request) => {
+              requests.push(structuredClone(request) as typeof request);
+              pending += 1;
+              try {
+                return await engine(request.stimulus.commandId, requests.length);
+              } finally {
+                pending -= 1;
+              }
+            },
+          },
+          outbox,
+          auditEvents: {
+            create: (seed) => ({ ...structuredClone(seed), eventId: `recovered-${events += 1}`, recordedAt: "2026-12-27T10:00:00.000Z" }),
+          },
+        });
+        await new WorkCompletionReconciliationService({
+          repository, mutations, outbox, reportFailure: (error) => reported.push(error), answerWaitMs,
+        }).reconcileAll();
+        return { requests, pending: () => pending };
+      },
+      audited: () => audit.map(({ actorId, action }) => [actorId, action.outcome] as const),
+    });
+  } finally {
+    await repository.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+/** A claim of the binding's own task, which the shared inputs of the repository contract do not name. */
+async function claimFor(repository: SqliteWorkRepository, binding: WorkCompletionBinding): Promise<void> {
+  const input = claimInput(`claim-${binding.actionId}`, binding.actorId, 0, `claim-${binding.actionId}`);
+  const { hostingProcessInstanceId, taskId } = binding.task;
+  const own = <Event extends WorkAuditEvent>(event: Event): Event => ({ ...event, hostingProcessInstanceId, taskId });
+  assert.equal((await repository.claimTask({
+    ...input,
+    task: binding.task,
+    audit: { claimed: own(input.audit.claimed), idempotent: own(input.audit.idempotent), conflict: own(input.audit.conflict) },
+  })).kind, "claimed");
+}

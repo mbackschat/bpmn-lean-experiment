@@ -207,6 +207,31 @@ if (baseUrl === undefined) {
     assert.equal(await witnessCount(firstRuntime), 1);
   });
 
+  test("an item that stays open commits its domain work with the lease's return, or neither", async () => {
+    await reset(firstRuntime);
+    const store = new PostgresqlRecoveryLeaseStore(firstRuntime);
+    const key = Uint8Array.of(5, 0, 251);
+    const claimOne = async () => (await store.claimCandidates(claim("undecided", [key], "undecided-worker")))[0];
+    const first = await claimOne();
+    assert.ok(first);
+    await assert.rejects(store.retry(first, {
+      retryDelayMs: 0,
+      apply: async (session) => {
+        await insertWitness(session, "rolled-back");
+        throw new Error("domain work failed");
+      },
+    }), /domain work failed/u);
+    assert.equal(await witnessCount(firstRuntime), 0);
+    assert.deepEqual(await store.claimCandidates(claim("undecided", [key], "undecided-worker")), []);
+
+    const apply = async (session: PostgresqlSession) => { await insertWitness(session, "undecided"); };
+    assert.equal(await store.retry(first, { retryDelayMs: 0, apply }), LeaseMutationResult.Applied);
+    assert.equal(await witnessCount(firstRuntime), 1);
+    assert.equal(await store.retry(first, { retryDelayMs: 0, apply }), LeaseMutationResult.LeaseLost);
+    assert.equal(await witnessCount(firstRuntime), 1);
+    assert.equal((await claimOne())?.attempt, 2);
+  });
+
   test("preserves supplied order, byte identity, retry delay, attempts, and permanent exclusion", async () => {
     await reset(firstRuntime);
     const store = new PostgresqlRecoveryLeaseStore(firstRuntime);

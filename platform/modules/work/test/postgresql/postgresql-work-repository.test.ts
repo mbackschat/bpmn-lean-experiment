@@ -211,6 +211,74 @@ if (baseUrl === undefined) {
     );
   });
 
+  test("identical claims that meet on the claim and its action do not deadlock", { timeout: 20_000 }, async () => {
+    await resetDatabase(runtime);
+    const repository = new PostgresqlWorkRepository(runtime);
+    await repository.recordConfirmedProcessInstance(publication);
+    const claim = claimInput("claim", "actor", 0, "claim");
+    const [lateLooked, committed, lateHoldsClaim, retryFound] =
+      Array.from({ length: 4 }, () => Promise.withResolvers<void>()) as [Gate, Gate, Gate, Gate];
+    // `late` looks for the action before it exists and then takes the claim; only then does `retry` find the action.
+    const late = new PostgresqlWorkRepository(pausingAfterRead(runtime, {
+      work_actions: async () => { lateLooked.resolve(); await committed.promise; },
+      work_claims: async () => { lateHoldsClaim.resolve(); await retryFound.promise; },
+    })).claimTask(claim);
+    await lateLooked.promise;
+    assert.equal((await repository.claimTask(claim)).kind, "claimed");
+    committed.resolve();
+    await lateHoldsClaim.promise;
+    const retry = new PostgresqlWorkRepository(pausingAfterRead(runtime, {
+      work_actions: async () => { retryFound.resolve(); },
+    })).claimTask(claim);
+    assert.deepEqual((await Promise.all([late, retry])).map(({ kind }) => kind), ["idempotent", "idempotent"]);
+    assert.deepEqual(await repository.getClaim(task), { claimGeneration: 1, claim: { actorId: "actor", generation: 1 } });
+  });
+
+  test("a submission racing a release, and final outcomes racing each other, have one winner", async () => {
+    const repositories = [new PostgresqlWorkRepository(runtime), new PostgresqlWorkRepository(runtime)] as const;
+    const reserved = async (actionId: string) => {
+      await resetDatabase(runtime);
+      await repositories[0].recordConfirmedProcessInstance(publication);
+      await repositories[0].claimTask(claimInput("claim", "actor\u0000a", 0, "claim"));
+      const binding = completionBinding(actionId);
+      await repositories[0].reserveCompletion({ binding, audit: completionAudit(binding, "reserved") });
+      return binding;
+    };
+    for (let round = 0; round < 5; round += 1) {
+      const binding = await reserved("racing-a-release");
+      const [submission, release] = await Promise.all([
+        repositories[0].beginCompletionSubmission(binding.actionId, binding),
+        repositories[1].releaseTask(releaseInput("release", "actor\u0000a", 1, "release")),
+      ]);
+      assert.ok(["acquired conflict", "claimLost released"].includes(`${submission.kind} ${release.kind}`));
+    }
+    for (const other of ["indeterminate", "rejected"] as const) {
+      for (let round = 0; round < 5; round += 1) {
+        const binding = await reserved("racing-outcomes");
+        await repositories[0].beginCompletionSubmission(binding.actionId, binding);
+        await repositories[1].resumeCompletionSubmission(binding.actionId, binding);
+        const [commit] = await Promise.all([
+          repositories[0].recordCompletionOutcome({
+            binding, outcome: { kind: "committed" }, audit: completionAudit(binding, "committed"),
+          }),
+          repositories[1].recordCompletionOutcome({
+            binding,
+            outcome: other === "rejected" ? { kind: "semanticRejected", outcome: "rejected" } : { kind: "indeterminate" },
+            audit: completionAudit(binding, other),
+          }),
+        ]);
+        const state = (await repositories[0].getCompletionAction(binding.actionId))?.state;
+        const { claim } = await repositories[0].getClaim(task);
+        if (commit.kind === "recorded") {
+          assert.equal(state, "committed");
+          assert.equal(claim, null);
+        } else {
+          assert.deepEqual([other, commit.kind, state, claim?.generation], ["rejected", "conflict", "rejected", 1]);
+        }
+      }
+    }
+  });
+
   test("privileged canonical JSON and redundant-column corruption fail closed", async () => {
     await resetDatabase(runtime);
     const repository = new PostgresqlWorkRepository(runtime);
@@ -298,6 +366,32 @@ if (baseUrl === undefined) {
   });
 }
 
+type Gate = PromiseWithResolvers<void>;
+
+/** Runs a pause inside the transaction once its first read of the relation has answered, with the locks that read took. */
+function pausingAfterRead(
+  runtime: PostgresqlRuntime,
+  pauses: Readonly<Partial<Record<"work_actions" | "work_claims", () => Promise<void>>>>,
+): Pick<PostgresqlRuntime, "query" | "transaction"> {
+  return {
+    query: runtime.query.bind(runtime),
+    transaction: async (run) => await runtime.transaction(async (session) => {
+      const pending = new Map(Object.entries(pauses));
+      return await run({
+        query: async (query) => {
+          const result = await session.query(query);
+          for (const [relation, pause] of pending) {
+            if (!query.text.includes(`FROM bpmn_platform.${relation}`)) continue;
+            pending.delete(relation);
+            await pause();
+          }
+          return result as never;
+        },
+      });
+    }),
+  };
+}
+
 function missingReadBarrier(
   runtime: PostgresqlRuntime,
   relation: "work_actions" | "work_completions",
@@ -316,8 +410,7 @@ function missingReadBarrier(
         const result = await session.query<Row>(query);
         if (!intercepted &&
             result.rows.length === 0 &&
-            query.text.includes(`FROM bpmn_platform.${relation}`) &&
-            query.text.includes("FOR UPDATE")) {
+            query.text.includes(`FROM bpmn_platform.${relation}`)) {
           intercepted = true;
           arrivals += 1;
           if (arrivals === 2) release?.();

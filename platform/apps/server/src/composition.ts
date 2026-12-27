@@ -74,6 +74,7 @@ import {
   SqliteWorkRepository,
   WorkAuditOutboxService,
   WorkAuditService,
+  WorkCompletionReconciliationService,
   WorkHttpRoutes,
   WorkMutationService,
   WorkService,
@@ -275,7 +276,14 @@ async function createLocalPlatformServer(
       repository: confirmedRepository,
       operate: processInstances,
     }).bootstrap();
-    await incidentReconciliation.reconcileAll();
+    await incidentReconciliation.reconcileAll({
+      reportFailure: (error) => reportInternalFailure({
+        route: "incidentActionRecovery",
+        method: "START",
+        path: "/api/v1/incident-actions",
+        error,
+      }),
+    });
     const confirmedInstances = new ConfirmedProcessInstancePublicationService({
       repository: confirmedRepository,
       operate: processInstances,
@@ -417,6 +425,17 @@ async function createLocalPlatformServer(
         now: () => new Date(),
       }),
     });
+    await new WorkCompletionReconciliationService({
+      repository: work,
+      mutations: workMutations,
+      outbox: auditOutbox,
+      reportFailure: (error) => reportInternalFailure({
+        route: "workCompletionRecovery",
+        method: "START",
+        path: "/api/v1/work-task-completions",
+        error,
+      }),
+    }).reconcileAll();
     const workAudit = new WorkAuditService({
       actors,
       authorization,

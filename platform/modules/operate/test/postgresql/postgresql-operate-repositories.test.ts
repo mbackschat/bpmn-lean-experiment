@@ -301,15 +301,14 @@ if (baseUrl === undefined) {
       outbox,
     );
 
-    const submission = await reconciliation.reconcileAction(binding.actionId);
-    assert.equal(submission.kind, "complete");
+    const submission = await reconciliation.reconcileAction(binding.actionId, { deadlineEpochMs: Date.now() + 10_000 });
     assert.equal((await incidents.get(binding.actionId))?.state, "reserved");
     assert.equal(gatewayCalls, 0);
-    if (submission.kind !== "complete") assert.fail("submission was not prepared");
+    if (submission.kind !== "submission") assert.fail("submission was not prepared");
     await runtime.transaction(submission.apply);
     assert.equal((await incidents.get(binding.actionId))?.state, "submitting");
 
-    const outcome = await reconciliation.reconcileAction(binding.actionId);
+    const outcome = await submission.continue();
     assert.equal(outcome.kind, "complete");
     assert.equal(gatewayCalls, 1);
     assert.equal((await incidents.get(binding.actionId))?.state, "submitting");

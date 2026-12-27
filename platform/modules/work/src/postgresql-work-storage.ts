@@ -60,15 +60,18 @@ export async function readRegistration(
   return result.rows[0] === undefined ? null : decodePostgresqlRegistration(result.rows[0]);
 }
 
+/**
+ * An action row is written once and never changes, so it is read without a lock. Locked, it deadlocked identical claims:
+ * a late one held the claim and wanted the row, while a retry held the row it had found and wanted the claim.
+ */
 export async function readAction(
   session: PostgresqlSession,
   actionId: string,
-  lock: boolean,
 ): Promise<StoredWorkClaimReleaseAction | null> {
   const result = await session.query({
     text: `
       SELECT * FROM bpmn_platform.work_actions
-      WHERE action_id = $1${lock ? " FOR UPDATE" : ""}
+      WHERE action_id = $1
     `,
     values: [text(actionId, "actionId")],
   });
@@ -111,6 +114,26 @@ export async function lockClaim(
   const row = result.rows[0];
   if (row === undefined) throw new WorkRepositoryIntegrityError("claim row disappeared");
   return decodePostgresqlClaim(row);
+}
+
+/**
+ * Whether the engine may still act on a completion of this claim, whose values would then meet the next holder's task.
+ * The caller holds the claim's lock, without which no completion of it is sent or decided.
+ */
+export async function mayHaveBeenSent(
+  session: PostgresqlSession,
+  task: WorkTaskReference,
+  claimGeneration: number,
+): Promise<boolean> {
+  const open = await session.query({
+    text: `
+      SELECT 1 FROM bpmn_platform.work_completions
+      WHERE ${taskPredicate(1)} AND claim_generation = $5
+        AND state IN ('submitting', 'indeterminate')
+    `,
+    values: [...taskSqlValues(task), claimGeneration],
+  });
+  return open.rows.length !== 0;
 }
 
 export async function writeClaim(

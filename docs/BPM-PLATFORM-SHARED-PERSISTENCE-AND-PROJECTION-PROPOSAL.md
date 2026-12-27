@@ -9,7 +9,7 @@ Review: approved-with-required-edits
 
 Owner-approved on 2026-08-16 after independent proposal review and one correction round; implemented, context-cold closure-reviewed, and evidence-closed for Horizon 1 on 2026-08-17. The shared PostgreSQL runtime, checksum migration command through ordinal 0009 and epoch 9, exact artifact storage, all twelve business-repository adapters, both Audit sinks, generic bounded recovery lease kernel, all eleven candidate and lease-fenced recovery families, append-only freshness reads, recovery-worker composition, and shared API composition are implemented with separate database-free and PostgreSQL 18 evidence. Two API replicas share exact definition, source, generated presentation, Human Task catalog, start, Schedule, and Message Start state. Two recovery workers claim disjoint bounded work, reclaim one dead lease, and refuse its stale callback without duplicate or lost facts. API and worker readiness remain independent of 5,000 retained registrations. The gate records the required version, epoch, replica, batch, lease, freshness, and wall-time facts. This proposal selects the focused Product 2 architecture required by Horizon 1 of the owner-approved [Temporal BPMN execution scalability roadmap](TEMPORAL-BPMN-EXECUTION-SCALABILITY-PROPOSAL.md#horizon-1-remove-product-2s-single-node-scale-boundary). It changes no BPMN meaning, semantic profile, Product 1 Workflow behavior, public semantic observation, or capacity claim.
 
-The [failed-Process addendum](BPM-PLATFORM-FAILED-PROCESS-SPEC.md#persistence-and-projection-rules) advances the current catalog to ordinal 0012 and epoch 12. It requires paired complete terminal publication evidence before age-independent reads; closed registration alone is insufficient. The Horizon 1 receipt below retains its original epoch and review boundary.
+The [failed-Process addendum](BPM-PLATFORM-FAILED-PROCESS-SPEC.md#persistence-and-projection-rules) advanced the catalog to ordinal 0012 and epoch 12; the current catalog ends at ordinal 0017 and epoch 17. The addendum requires paired complete terminal publication evidence before age-independent reads; closed registration alone is insufficient. The Horizon 1 receipt below retains its original epoch and review boundary.
 
 [ARCHITECTURE.md](ARCHITECTURE.md) owns the implemented deployment shape after this proposal closes. [PLAN.md](PLAN.md) owns sequencing, the [`implementation-status-owner:BPM-PLATFORM`](BPM-PLATFORM-IMPLEMENTATION-MAP.md) owns current absences, and the existing Product 2 specifications retain their business and public API contracts except for the bounded projection-freshness rule selected here.
 
@@ -129,7 +129,7 @@ Each lifecycle or projection family owns its pending rows and state machine. Sha
 
 A worker applies an outcome only when the row still carries its lease token and expected state. Lease expiry makes work reclaimable after process loss. Duplicate work remains safe through existing content identities, unique constraints, exact stored-result comparisons, and idempotent producer operations. A lease, attempt count, worker identity, cursor, or poll schedule is private infrastructure state and never enters a Product 1 command or public BPMN fact.
 
-Every loop has configured batch size, lease duration, per-item deadline, retry delay, and concurrency. A failed item cannot hold a database transaction or block unrelated rows while waiting for its delay. Poisoned or integrity-failed work becomes an explicit failed state and visible operator signal rather than an infinite hot loop.
+Every loop has configured batch size, lease duration, per-item deadline, retry delay, and concurrency. A failed item cannot hold a database transaction or block unrelated rows while waiting for its delay. Poisoned or integrity-failed work becomes an explicit failed state and visible operator signal rather than an infinite hot loop. An item an attempt could not decide without its being poisoned, as an action of an instance the engine no longer knows or a start the engine does not find, keeps its lease row instead of completing it, and the loop doubles its delay with every attempt up to 5 minutes; no family computes a delay of its own. In the Work completion and incident action families, an engine that stays silent for three quarters of an attempt leaves such an item too; in every other family a silent engine ends the attempt at its deadline, and the item is retried at the family's own delay.
 
 ### Required families
 
@@ -137,11 +137,13 @@ The recovery-worker composition must own all current autonomous repair rather th
 
 | Family | Durable responsibility |
 |---|---|
+| Engine registration | register every stored definition version with the engine, in version order |
 | Confirmed registrations | deliver each confirmed Process identity to Operate and Work exactly by its published identity |
 | Direct start | resolve a retained start reservation and deliver its confirmed registration without redispatch |
 | Schedule | reconcile prepared, created, paused, deleted, accepted, or failed Schedule lifecycle state |
 | Message Start | reconcile publication lifecycle and confirmed Process delivery without redispatch |
 | Incident action | resolve retained Retry or Cancel actions and deliver their audit outbox |
+| Work completion | send every open completion action again under its stored binding and record its outcome ([contract](BPM-PLATFORM-HUMAN-WORK-SPEC.md#completion-lifecycle)) |
 | Work audit | deliver pending Work audit events to the Work audit store |
 | Incident audit | deliver pending incident-action audit events to the incident audit store |
 | Committed execution | pull and apply strict contiguous revision suffixes from each confirmed Process |

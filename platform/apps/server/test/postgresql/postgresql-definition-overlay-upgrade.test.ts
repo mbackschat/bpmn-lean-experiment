@@ -91,6 +91,8 @@ if (baseConnectionString === undefined) {
     const privateBefore = (await runtime.query({ text: "SELECT direct_intent_json, direct_start_command FROM bpmn_platform.confirmed_process_instances ORDER BY process_instance_id" })).rows;
     await runtime.query({ text: "INSERT INTO bpmn_platform.work_actions (action_id, action_kind, actor_id, hosting_process_instance_id, task_process_instance_id, element_id, activation, input_generation, result_json) VALUES (decode('01','hex'), 'claim', decode('02','hex'), $1, $1, decode('03','hex'), 1, 0, '{\"retained\" : \"historical outcome\"}')", values: [Buffer.from(instance.processInstanceId)] });
     const historyBefore = (await runtime.query({ text: "SELECT * FROM bpmn_platform.work_actions" })).rows;
+    await runtime.query({ text: "INSERT INTO bpmn_platform.work_completions (action_id, actor_id, hosting_process_instance_id, task_process_instance_id, element_id, activation, claim_generation, binding_json, state, result_json) VALUES (decode('04','hex'), decode('02','hex'), $1, $1, decode('03','hex'), 1, 1, '{\"retained\" : \"open completion\"}', 'submitting', NULL)", values: [Buffer.from(instance.processInstanceId)] });
+    const completionBefore = (await runtime.query({ text: "SELECT * FROM bpmn_platform.work_completions" })).rows;
     await assert.rejects(definitions.get(definition));
     await assert.rejects(workReader.read());
     await assert.rejects(operateReader.read());
@@ -107,6 +109,7 @@ if (baseConnectionString === undefined) {
       assert.deepEqual((await runtime.query({ text: "SELECT public_instance_json FROM bpmn_platform.confirmed_process_instances WHERE process_instance_id = $1", values: [Buffer.from("nested-control")] })).rows, [{ public_instance_json: priorSnapshots.get("nested-control") }]);
       await runtime.query({ text: "UPDATE bpmn_platform.work_snapshot_generation_items SET expected_public_instance_json = $1", values: [oldInstanceJson] });
     }
+    const upgradeStart = (await runtime.query({ text: "SELECT clock_timestamp()::text AS at" })).rows[0]?.at;
     const applied = await runPostgresqlMigrations({ connectionString, migrationDirectories });
     // The upgrade applies the whole configured catalog after the epoch-12 prefix and reaches the epoch the shared
     // runtime requires, wherever later migrations move it.
@@ -127,6 +130,12 @@ if (baseConnectionString === undefined) {
     assert.deepEqual((await operateReader.read()).value, { incidents: [] });
     assert.deepEqual((await runtime.query({ text: "SELECT direct_intent_json, direct_start_command FROM bpmn_platform.confirmed_process_instances ORDER BY process_instance_id" })).rows, privateBefore);
     assert.deepEqual((await runtime.query({ text: "SELECT * FROM bpmn_platform.work_actions" })).rows, historyBefore);
+    // An open completion from before the column counts as begun during the upgrade, so its own process keeps the minute.
+    const [completion] = (await runtime.query({ text: "SELECT *, submission_started_at BETWEEN $1::timestamptz AND clock_timestamp() AS begun_in_upgrade FROM bpmn_platform.work_completions", values: [upgradeStart] })).rows;
+    const { submission_started_at: startedAt, begun_in_upgrade: begunInUpgrade, ...completionAfter } = completion ?? {};
+    assert.notEqual(startedAt, null);
+    assert.equal(begunInUpgrade, true);
+    assert.deepEqual([completionAfter], completionBefore);
     const dispatched: string[] = []; const described: string[] = [];
     const starter: DefinitionVersionStarter = {
       prepareDefinitionVersion: async () => { throw new Error("recovery cannot reprepare"); }, startDefinitionVersion: async () => { throw new Error("recovery cannot allocate a new start"); },

@@ -156,6 +156,7 @@ export {
   IncidentMutationService,
 } from "./incident-mutation-service.js";
 export type {
+  IncidentActionRecoveryAttempt,
   IncidentActionRecoveryResult,
   IncidentMutationAggregation,
   IncidentMutationServiceOptions,

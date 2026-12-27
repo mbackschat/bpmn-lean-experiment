@@ -5,6 +5,7 @@ import type {
   WorkClaimRequest,
   WorkClaimResult,
   WorkCompletionRequest,
+  WorkCompletionResult,
   WorkReleaseRequest,
   WorkReleaseResult,
 } from "@bpmn-lean/platform-contracts";
@@ -112,6 +113,10 @@ export class WorkMutationService {
     request: WorkCompletionRequest,
   ): Promise<WorkCompletionServiceResult> {
     return this.#completion.completeTask(actionId, request);
+  }
+
+  recoverCompletion(actionId: string): Promise<WorkCompletionResult | null> {
+    return this.#completion.recoverCompletion(actionId);
   }
 
   async #claim(

@@ -480,6 +480,73 @@ test("a repeat after a restart in the middle of a submission stays uncertain", a
   }
 });
 
+test("a completion that was never sent is not sent again by its user after the claim was given back", async () => {
+  const harness = await createHarness();
+  try {
+    await claim(harness);
+    const binding = {
+      actionId: "complete-1",
+      actorId: "demo-user",
+      task: reference(),
+      claimGeneration: 1,
+      submittedField: {
+        key: "approved",
+        declaredType: "boolean" as const,
+        value: { kind: "boolean" as const, value: true },
+      },
+    };
+    await harness.repository.reserveCompletion({ binding, audit: completionAudit("reserved") });
+    assert.equal((await harness.service.releaseTask(task.id, { actionId: "release-1", generation: 1 })).kind, "released");
+    const other = harness.serviceFor("other-user", ["reviewers"]);
+    assert.equal((await other.claimTask(task.id, { actionId: "claim-2", expectedGeneration: 2 })).kind, "claimed");
+
+    assert.deepEqual(await harness.service.completeTask("complete-1", completionRequest()), { kind: "conflict" });
+    assert.equal(harness.completionCalls, 0);
+    assert.equal((await harness.repository.getCompletionAction("complete-1"))?.state, "reserved");
+    assert.deepEqual((await harness.repository.getClaim(reference())).claim, { actorId: "other-user", generation: 3 });
+  } finally {
+    await harness.close();
+  }
+});
+
+test("two servers that send one completion agree on its first final outcome", async () => {
+  const answers: ((result: CompletionResult | Error) => void)[] = [];
+  let reached = (): void => undefined;
+  const harness = await createHarness({
+    complete: () => new Promise((resolve, reject) => {
+      reached();
+      answers.push((result) => result instanceof Error ? reject(result) : resolve(result));
+    }),
+  });
+  const committed: CompletionResult = { kind: "semantic", commandId: "complete-1", outcome: "committed" };
+  try {
+    await claim(harness);
+    const states: string[] = [];
+    const sent: Promise<void>[] = [];
+    for (const server of [harness.service, harness.serviceFor("demo-user", ["reviewers"]), harness.serviceFor("demo-user", ["reviewers"])]) {
+      const asked = new Promise<void>((resolve) => { reached = resolve; });
+      sent.push(server.completeTask("complete-1", completionRequest()).then((result) => {
+        states.push(result.kind === "result" ? result.result.state : result.kind);
+      }));
+      await asked;
+    }
+    answers[0]!(new Error("response lost"));
+    await sent[0];
+    answers[1]!(committed);
+    await sent[1];
+    answers[2]!(new Error("response lost"));
+    await sent[2];
+    assert.deepEqual(states, ["indeterminate", "committed", "committed"]);
+    assert.deepEqual(await harness.repository.getClaim(reference()), { claimGeneration: 2, claim: null });
+    assert.deepEqual(
+      harness.audit.map(({ action }) => action.outcome),
+      ["claimed", "reserved", "indeterminate", "committed"],
+    );
+  } finally {
+    await harness.close();
+  }
+});
+
 type CompletionResult =
   | Readonly<{ kind: "semantic"; commandId: string; outcome: "committed" | "rolledBack" | "rejected" | "semanticFailure" | "unsupported" }>
   | Readonly<{ kind: "processClosed"; commandId: string; receipt: Readonly<{ processInstanceId: string }> }>

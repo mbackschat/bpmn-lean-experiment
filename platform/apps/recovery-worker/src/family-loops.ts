@@ -45,6 +45,7 @@ export const RecoveryWorkerFamily = Object.freeze({
   OperateFlowNodeOccurrence: "operate.flow-node-occurrence",
   OperateIncidentSnapshot: "operate.incident-snapshot",
   WorkAudit: "work.audit",
+  WorkCompletion: "work.completion",
   WorkSnapshot: "work.snapshot",
 } as const);
 
@@ -64,6 +65,7 @@ export const recoveryWorkerFamilies: readonly RecoveryWorkerFamily[] = Object.fr
   RecoveryWorkerFamily.OperateFlowNodeOccurrence,
   RecoveryWorkerFamily.OperateIncidentSnapshot,
   RecoveryWorkerFamily.WorkAudit,
+  RecoveryWorkerFamily.WorkCompletion,
   RecoveryWorkerFamily.WorkSnapshot,
 ]);
 
@@ -153,17 +155,27 @@ export async function handleDefinitionsRecoveryStep(
   return mapDefinitionsResult(result);
 }
 
-/** Decodes only the Operate-owned candidate before bounded single-action reconciliation. */
-export async function prepareIncidentActionRecovery(
+/** Decodes only the Operate-owned candidate and takes that one action a submission further under its lease. */
+export async function handleIncidentActionRecovery(
   service: Pick<IncidentActionReconciliationService, "reconcileAction">,
   itemKey: Uint8Array,
+  context: RecoveryHandlerContext,
 ): Promise<RecoveryHandlerOutcome> {
-  const result = await service.reconcileAction(
+  let result = await service.reconcileAction(
     decodeOperateRecoveryCandidateKey(itemKey),
+    context,
   );
+  while (result.kind === "submission") {
+    if (await context.applyWhileOwned(result.apply) !== LeaseMutationResult.Applied) {
+      return completeWithoutChange();
+    }
+    result = await result.continue();
+  }
   switch (result.kind) {
     case "complete":
       return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+    case "undecided":
+      return { kind: RecoveryHandlerOutcomeKind.Undecided, apply: result.apply };
     case "retry":
       return { kind: RecoveryHandlerOutcomeKind.Retry };
   }
@@ -201,6 +213,8 @@ function mapDefinitionsResult(
   switch (result.kind) {
     case PostgresqlDefinitionsRecoveryStepKind.Complete:
       return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+    case PostgresqlDefinitionsRecoveryStepKind.Undecided:
+      return { kind: RecoveryHandlerOutcomeKind.Undecided, apply: result.apply };
     case PostgresqlDefinitionsRecoveryStepKind.Retry:
       return { kind: RecoveryHandlerOutcomeKind.Retry };
     case PostgresqlDefinitionsRecoveryStepKind.Fail:
@@ -227,7 +241,7 @@ function exactBindings(
   values: readonly RecoveryFamilyBinding[],
 ): ReadonlyMap<RecoveryWorkerFamily, RecoveryFamilyBinding> {
   if (values.length !== recoveryWorkerFamilies.length) {
-    throw new TypeError("recovery-worker requires exactly twelve family bindings");
+    throw new TypeError(`recovery-worker requires exactly ${recoveryWorkerFamilies.length} family bindings`);
   }
   const allowed = new Set<string>(recoveryWorkerFamilies);
   const result = new Map<RecoveryWorkerFamily, RecoveryFamilyBinding>();

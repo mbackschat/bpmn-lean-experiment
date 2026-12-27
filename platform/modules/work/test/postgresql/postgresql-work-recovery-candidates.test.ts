@@ -110,6 +110,32 @@ if (baseUrl === undefined) {
     );
   });
 
+  test("offers the open completions whose own submission nobody waits for any more", async () => {
+    await resetDatabase(runtime);
+    const old = 3_600;
+    await insertCompletion(runtime, "a-lost", { state: "indeterminate", marked: true, startedSecondsAgo: 0 });
+    await insertCompletion(runtime, "b-taken-over", { state: "submitting", marked: true, startedSecondsAgo: 0 });
+    await insertCompletion(runtime, "c-on-its-way", { state: "submitting", startedSecondsAgo: 0 });
+    await insertCompletion(runtime, "d-interrupted\u0000", { state: "submitting", startedSecondsAgo: old });
+    await insertCompletion(runtime, "e-reserved-now", { state: "reserved", startedSecondsAgo: 0 });
+    await insertCompletion(runtime, "f-reserved", { state: "reserved", startedSecondsAgo: old });
+    await insertCompletion(runtime, "g-given-back", { state: "reserved", startedSecondsAgo: old, holder: null });
+    await insertCompletion(runtime, "h-another-user", { state: "reserved", startedSecondsAgo: old, holder: "other" });
+    await insertCompletion(runtime, "i-claimed-again", { state: "reserved", startedSecondsAgo: old, holderGeneration: 3 });
+    await insertCompletion(runtime, "j-committed", { state: "committed", marked: true, startedSecondsAgo: old });
+    await insertCompletion(runtime, "k-rejected", { state: "rejected", marked: true, startedSecondsAgo: old });
+
+    const open = ["a-lost", "d-interrupted\u0000", "f-reserved"];
+    const source = new PostgresqlWorkRecoveryCandidateSource(runtime);
+    const pages = [];
+    for (let round = 0; round < 2; round += 1) {
+      pages.push(textKeys(await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkCompletion, 2)));
+    }
+    // The second page goes on after the first and fills up from the beginning, in key order.
+    assert.deepEqual(pages, [["a-lost", "d-interrupted\u0000"], ["a-lost", "f-reserved"]]);
+    assert.deepEqual(textKeys(await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkCompletion, 10)), open);
+  });
+
   test("rejects unsafe bounds and unknown families before issuing SQL", async () => {
     let queryCount = 0;
     const source = new PostgresqlWorkRecoveryCandidateSource({
@@ -242,6 +268,40 @@ async function insertAudit(
       ) VALUES ($1, $2, $3, 'claimed', '{}', false)
     `,
     values: [ordinal, Buffer.from(eventId, "utf8"), Buffer.from(actionId, "utf8")],
+  });
+}
+
+/** One action of its own task, whose claim `actor` holds at the action's generation unless told otherwise. */
+async function insertCompletion(
+  runtime: PostgresqlRuntime,
+  actionId: string,
+  { state, marked = false, startedSecondsAgo, holder = "actor", holderGeneration = 1 }: Readonly<{
+    state: "reserved" | "submitting" | "committed" | "rejected" | "indeterminate";
+    marked?: boolean;
+    startedSecondsAgo: number;
+    holder?: string | null;
+    holderGeneration?: number;
+  }>,
+): Promise<void> {
+  const key = Buffer.from(actionId, "utf8");
+  const [hosting, instance, element] = ["host", `task-${actionId}`, "Review"].map((value) => Buffer.from(value, "utf8"));
+  await runtime.query({
+    text: `
+      INSERT INTO bpmn_platform.work_claims (
+        hosting_process_instance_id, task_process_instance_id, element_id,
+        activation, claim_generation, actor_id
+      ) VALUES ($1, $2, $3, 1, $4, $5)
+    `,
+    values: [hosting, instance, element, holderGeneration, holder === null ? null : Buffer.from(holder, "utf8")],
+  });
+  await runtime.query({
+    text: `
+      INSERT INTO bpmn_platform.work_completions (
+        action_id, actor_id, hosting_process_instance_id, task_process_instance_id,
+        element_id, activation, claim_generation, binding_json, state, result_json, submission_started_at
+      ) VALUES ($1, $2, $3, $4, $5, 1, 1, '{}', $6, $7, clock_timestamp() - make_interval(secs => $8))
+    `,
+    values: [key, Buffer.from("actor", "utf8"), hosting, instance, element, state, marked ? "{}" : null, startedSecondsAgo],
   });
 }
 

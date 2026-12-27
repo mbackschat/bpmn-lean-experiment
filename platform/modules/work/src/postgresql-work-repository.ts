@@ -45,6 +45,7 @@ import {
   readCompletion,
   readRegistration,
   retryIdentityRace,
+  mayHaveBeenSent,
   taskPredicate,
   writeClaim,
   writeOutbox,
@@ -60,6 +61,8 @@ import {
   snapshotTaskReference,
 } from "./work-repository-values.js";
 import {
+  holdsClaim,
+  outcomeDisposition,
   requireCompletionAudit,
   settledCompletion,
   validateCompletionOutcome,
@@ -68,9 +71,9 @@ import {
 } from "./work-transition-values.js";
 import { requireWorkAuditDeliveryLimit } from "./work-audit-delivery-values.js";
 
-/** Shared PostgreSQL Work persistence over a runtime owned by its composition root. */
+/** Shared PostgreSQL Work persistence over a runtime owned by its composition root, or over one recovery attempt's fence. */
 export class PostgresqlWorkRepository {
-  constructor(private readonly runtime: PostgresqlRuntime) {}
+  constructor(private readonly runtime: Pick<PostgresqlRuntime, "query" | "transaction">) {}
 
   async recordConfirmedProcessInstance(
     publication: ConfirmedProcessWorkPublication,
@@ -182,6 +185,14 @@ export class PostgresqlWorkRepository {
     return result.rows.map(decodePostgresqlRegistration);
   }
 
+  async getProcessRegistration(processInstanceId: string): Promise<WorkProcessRegistration | null> {
+    return await readRegistration(
+      this.runtime,
+      requireString(processInstanceId, "processInstanceId"),
+      false,
+    );
+  }
+
   async recordObservation(
     processInstanceId: string,
     observation: WorkProcessObservation,
@@ -220,7 +231,7 @@ export class PostgresqlWorkRepository {
   async getClaimReleaseAction(
     actionId: string,
   ): Promise<StoredWorkClaimReleaseAction | null> {
-    return await readAction(this.runtime, requireString(actionId, "actionId"), false);
+    return await readAction(this.runtime, requireString(actionId, "actionId"));
   }
 
   async claimTask(input: WorkClaimTransitionInput): Promise<WorkClaimTransitionResult> {
@@ -228,12 +239,12 @@ export class PostgresqlWorkRepository {
     validateClaimInput(input, task);
     return await retryIdentityRace(async () =>
       await this.runtime.transaction(async (session) => {
-        const retained = await readAction(session, input.actionId, true);
+        const retained = await readAction(session, input.actionId);
         if (retained !== null) {
           return await applyRetainedClaim(session, input, task, retained);
         }
         const current = await lockClaim(session, task);
-        const concurrent = await readAction(session, input.actionId, true);
+        const concurrent = await readAction(session, input.actionId);
         if (concurrent !== null) {
           return await applyRetainedClaim(session, input, task, concurrent, current);
         }
@@ -267,18 +278,19 @@ export class PostgresqlWorkRepository {
     validateReleaseInput(input, task);
     return await retryIdentityRace(async () =>
       await this.runtime.transaction(async (session) => {
-        const retained = await readAction(session, input.actionId, true);
+        const retained = await readAction(session, input.actionId);
         if (retained !== null) {
           return await applyRetainedRelease(session, input, task, retained);
         }
         const current = await lockClaim(session, task);
-        const concurrent = await readAction(session, input.actionId, true);
+        const concurrent = await readAction(session, input.actionId);
         if (concurrent !== null) {
           return await applyRetainedRelease(session, input, task, concurrent);
         }
         if (current.claim === null) return { kind: "notFound" };
         if (current.claim.actorId !== input.actorId ||
-            current.claim.generation !== input.generation) {
+            current.claim.generation !== input.generation ||
+            await mayHaveBeenSent(session, task, input.generation)) {
           await writeOutbox(session, input.audit.conflict);
           return { kind: "conflict" };
         }
@@ -328,10 +340,7 @@ export class PostgresqlWorkRepository {
             ? { kind: "retained", action: concurrent }
             : { kind: "conflict" };
         }
-        if (claim.claim?.actorId !== binding.actorId ||
-            claim.claim.generation !== binding.claimGeneration) {
-          return { kind: "notFound" };
-        }
+        if (!holdsClaim(claim, binding)) return { kind: "notFound" };
         const active = await session.query({
           text: `
             SELECT action_id FROM bpmn_platform.work_completions
@@ -347,8 +356,8 @@ export class PostgresqlWorkRepository {
             INSERT INTO bpmn_platform.work_completions (
               action_id, actor_id, hosting_process_instance_id,
               task_process_instance_id, element_id, activation,
-              claim_generation, binding_json, state, result_json
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'reserved', NULL)
+              claim_generation, binding_json, state, result_json, submission_started_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'reserved', NULL, clock_timestamp())
           `,
           values: [
             text(binding.actionId, "actionId"),
@@ -390,15 +399,22 @@ export class PostgresqlWorkRepository {
     const binding = snapshotCompletionBinding(expectedBinding);
     if (binding.actionId !== actionId) return { kind: "conflict" };
     return await this.runtime.transaction(async (session) => {
+      const observed = await readCompletion(session, actionId, false);
+      if (observed === null || !sameJson(observed.binding, binding)) return { kind: "conflict" };
+      // The claim's lock comes before the action's, as everywhere; an action that was sent once needs no claim any more.
+      const claim = observed.state === "reserved" ? await lockClaim(session, binding.task) : null;
       const action = await readCompletion(session, actionId, true);
       if (action === null || !sameJson(action.binding, binding)) return { kind: "conflict" };
+      if (action.state === "reserved" && (claim === null || !holdsClaim(claim, binding))) {
+        return { kind: "claimLost" };
+      }
       switch (action.state) {
         case "reserved":
         case "indeterminate":
           await session.query({
             text: `
               UPDATE bpmn_platform.work_completions
-              SET state = 'submitting'
+              SET state = 'submitting', submission_started_at = clock_timestamp()
               WHERE action_id = $1
             `,
             values: [text(actionId, "actionId")],
@@ -410,7 +426,7 @@ export class PostgresqlWorkRepository {
           await session.query({
             text: `
               UPDATE bpmn_platform.work_completions
-              SET result_json = $1
+              SET result_json = $1, submission_started_at = clock_timestamp()
               WHERE action_id = $2
             `,
             values: [JSON.stringify(result), text(actionId, "actionId")],
@@ -436,16 +452,14 @@ export class PostgresqlWorkRepository {
       const current = await readCompletion(session, binding.actionId, true);
       if (current === null || !sameJson(current.binding, binding)) return { kind: "conflict" };
       const { result, audit } = settledCompletion(input, binding, current);
-      if (current.state === "committed" || current.state === "rejected") {
-        return sameJson(current.result, result)
-          ? { kind: "retained", action: current }
-          : { kind: "conflict" };
+      switch (outcomeDisposition(current, result)) {
+        case "conflict":
+          return { kind: "conflict" };
+        case "retain":
+          return { kind: "retained", action: current };
+        case "record":
+          break;
       }
-      if (current.state === "indeterminate" && result.state === "indeterminate") {
-        await writeOutbox(session, audit);
-        return { kind: "retained", action: current };
-      }
-      if (current.state !== "submitting") return { kind: "conflict" };
       await session.query({
         text: `
           UPDATE bpmn_platform.work_completions

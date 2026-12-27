@@ -1,5 +1,5 @@
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import { RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+import { columnKey, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
 
 import { PostgresqlWorkSnapshotGeneration } from "./postgresql-work-snapshot-generation.js";
@@ -7,8 +7,33 @@ import { PostgresqlWorkSnapshotGeneration } from "./postgresql-work-snapshot-gen
 const maximumCandidateLimit = 1_000;
 const auditStreamKey = new TextEncoder().encode("stream");
 
+/**
+ * The actions recovery may send, with an engine's answer known to be lost or with nobody left to wait for it.
+ *
+ * A submission belongs for a minute to the process that began it: a recovery that joined earlier would answer the waiting
+ * user `indeterminate` and turn the engine's plain refusal to take the input into an open question. A `reserved` action
+ * whose claim has passed on is never sent, so offering it would only repeat that answer without end.
+ */
+const openCompletions = `
+  SELECT completion.action_id AS candidate_key
+  FROM bpmn_platform.work_completions AS completion
+  WHERE completion.state = 'indeterminate'
+    OR (completion.state IN ('reserved', 'submitting')
+        AND completion.submission_started_at <= clock_timestamp() - interval '60 seconds'
+        AND (completion.state = 'submitting' OR EXISTS (
+          SELECT 1 FROM bpmn_platform.work_claims AS claim
+          WHERE claim.hosting_process_instance_id = completion.hosting_process_instance_id
+            AND claim.task_process_instance_id = completion.task_process_instance_id
+            AND claim.element_id = completion.element_id
+            AND claim.activation = completion.activation
+            AND claim.claim_generation = completion.claim_generation
+            AND claim.actor_id = completion.actor_id
+        )))
+`;
+
 export enum WorkPostgresqlRecoveryFamily {
   WorkAudit = "work.audit",
+  WorkCompletion = "work.completion",
   WorkSnapshot = "work.snapshot",
 }
 
@@ -34,6 +59,12 @@ export class PostgresqlWorkRecoveryCandidateSource {
           FROM bpmn_platform.work_audit_outbox
           WHERE delivered = false
         `);
+      case WorkPostgresqlRecoveryFamily.WorkCompletion:
+        return await this.#pager.page(this.runtime, {
+          family,
+          text: openCompletions,
+          key: columnKey("candidate_key"),
+        }, limit);
       case WorkPostgresqlRecoveryFamily.WorkSnapshot:
         if (snapshotMaxAgeMs === undefined) {
           throw new TypeError("Work snapshot maximum age is required");

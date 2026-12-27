@@ -1,8 +1,16 @@
 # PostgreSQL migration application
 
-`@bpmn-lean/platform-postgresql-migrate` is the administrative composition root for Product 2's shared PostgreSQL schema. It requires only `PLATFORM_POSTGRESQL_MIGRATION_URL`, resolves the immutable artifact, Definitions, Operate, Work, Audit, and recovery migration catalogs from declared workspace dependencies, and applies the exact checksum-bound ordinal sequence through 0012 and schema epoch 12.
+`@bpmn-lean/platform-postgresql-migrate` is the administrative composition root for Product 2's shared PostgreSQL schema. It requires only `PLATFORM_POSTGRESQL_MIGRATION_URL`, resolves the immutable artifact, Definitions, Operate, Work, Audit, and recovery migration catalogs from declared workspace dependencies, and applies their exact checksum-bound ordinal sequence up to the schema epoch the [shared server](../server/src/shared-readiness.ts) and the [recovery Worker](../recovery-worker/src/readiness.ts) require.
 
 API and recovery-worker processes never import or run migrations. The migration credential is not accepted as a runtime fallback, and failure output never includes it.
+
+## Before a migration
+
+Stop every shared server and every recovery Worker of the earlier epoch before the command runs, and start only those of the new epoch afterwards. Each process checks the epoch once, when it is composed, so a replica that already runs does not notice the migration and goes on working by its earlier rules. Across migration 0017 that harms users: an earlier server lets a user give a claim back while the engine may still take that claim's completion, so the task of the next user could be completed with the earlier user's values.
+
+The migration cannot repair a completion whose claim had already passed on before it ran. The engine may have taken the values by then, and only the engine knows. Recovery goes on asking for such an action, and if the engine reports it as committed, the task is completed with the earlier user's values and the present holder loses the claim.
+
+## Tests
 
 The ordinary package loop is database-free:
 

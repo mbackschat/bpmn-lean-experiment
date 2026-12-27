@@ -16,7 +16,7 @@ With Temporal available at the configured address, run:
 
 The default listener is `http://127.0.0.1:3000`, with local SQLite and filesystem state under ignored `.data/platform/`. Local mode retains its single-node startup recovery behavior.
 
-Shared mode requires `PLATFORM_STORAGE_MODE=shared`, `PLATFORM_POSTGRESQL_RUNTIME_URL`, and `PLATFORM_PROJECTION_MAX_AGE_MS`. It uses only PostgreSQL adapters, performs one bounded PostgreSQL 18 and schema-epoch-12 readiness query plus one engine connection check, and performs no startup population reconciliation. The separate recovery worker owns background projection, lifecycle, and audit delivery. Successful shared projection reads carry the public freshness headers; request paths never perform fleet-wide Product 1 queries.
+Shared mode requires `PLATFORM_STORAGE_MODE=shared`, `PLATFORM_POSTGRESQL_RUNTIME_URL`, and `PLATFORM_PROJECTION_MAX_AGE_MS`. It uses only PostgreSQL adapters, performs one bounded readiness query for PostgreSQL 18 and [the exact schema epoch](src/shared-readiness.ts) plus one engine connection check, and performs no startup population reconciliation. The separate recovery worker owns background projection, lifecycle, and audit delivery. Successful shared projection reads carry the public freshness headers; request paths never perform fleet-wide Product 1 queries.
 
 Every HTTP boundary answers an unexpected failure with its fixed `internalFailure` response and reports the cause once as a JSON line on stderr (`event`, `route`, `method`, `path` without the query string, and the error's `name`, `message` and `stack`), which is where a container log shows why a request returned 500.
 

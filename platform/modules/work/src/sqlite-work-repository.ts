@@ -43,8 +43,10 @@ import {
   snapshotTaskReference,
 } from "./work-repository-values.js";
 import {
+  holdsClaim,
   isStoredClaimAction,
   isStoredReleaseAction,
+  outcomeDisposition,
   requireCompletionAudit,
   settledCompletion,
   validateCompletionOutcome,
@@ -107,6 +109,15 @@ export class SqliteWorkRepository {
       requireString(row.process_instance_id, "process_instance_id"),
       row,
     ));
+  }
+
+  async getProcessRegistration(processInstanceId: string): Promise<WorkProcessRegistration | null> {
+    const exactId = requireString(processInstanceId, "processInstanceId");
+    const row = this.#database.prepare(`
+      SELECT public_instance_json, work_locator, observation FROM work_processes
+      WHERE process_instance_id = ?
+    `).get(exactId);
+    return row === undefined ? null : decodeRegistrationRow(exactId, row);
   }
 
   async recordObservation(
@@ -229,7 +240,11 @@ export class SqliteWorkRepository {
       }
       const current = this.#getClaim(task);
       if (current.claim === null) return { kind: "notFound" };
-      if (current.claim.actorId !== input.actorId || current.claim.generation !== input.generation) {
+      if (
+        current.claim.actorId !== input.actorId ||
+        current.claim.generation !== input.generation ||
+        this.#mayHaveBeenSent(task, input.generation)
+      ) {
         this.#outbox(input.audit.conflict);
         return { kind: "conflict" };
       }
@@ -242,6 +257,16 @@ export class SqliteWorkRepository {
     });
   }
 
+  /** Whether the engine may still act on a completion of this claim, whose values would then meet the next holder's task. */
+  #mayHaveBeenSent(task: WorkTaskReference, claimGeneration: number): boolean {
+    return this.#database.prepare(`
+      SELECT 1 FROM work_completions
+      WHERE hosting_process_instance_id = ? AND task_process_instance_id = ?
+        AND element_id = ? AND activation = ? AND claim_generation = ?
+        AND state IN ('submitting', 'indeterminate')
+    `).get(...taskKey(task), claimGeneration) !== undefined;
+  }
+
   async getCompletionAction(actionId: string): Promise<StoredWorkCompletionAction | null> {
     return this.#getCompletionAction(actionId);
   }
@@ -249,6 +274,15 @@ export class SqliteWorkRepository {
   #getCompletionAction(actionId: string): StoredWorkCompletionAction | null {
     const row = this.#readCompletionAction(requireString(actionId, "actionId"));
     return row === undefined ? null : decodeCompletionRow(row);
+  }
+
+  /** Every action without a final outcome, for the recovery at a start. */
+  async listOpenCompletionActionIds(): Promise<readonly string[]> {
+    return this.#database.prepare(`
+      SELECT action_id FROM work_completions
+      WHERE state IN ('reserved', 'submitting', 'indeterminate')
+      ORDER BY action_id COLLATE BINARY ASC
+    `).all().map((row) => requireString(row.action_id, "action_id"));
   }
 
   async reserveCompletion(
@@ -264,13 +298,7 @@ export class SqliteWorkRepository {
           ? { kind: "retained", action }
           : { kind: "conflict" };
       }
-      const claim = this.#getClaim(binding.task);
-      if (
-        claim.claim?.actorId !== binding.actorId ||
-        claim.claim.generation !== binding.claimGeneration
-      ) {
-        return { kind: "notFound" };
-      }
+      if (!holdsClaim(this.#getClaim(binding.task), binding)) return { kind: "notFound" };
       try {
         this.#database.prepare(`
           INSERT INTO work_completions (
@@ -324,6 +352,9 @@ export class SqliteWorkRepository {
       if (row === undefined) return { kind: "conflict" };
       const action = decodeCompletionRow(row);
       if (!sameJson(action.binding, binding)) return { kind: "conflict" };
+      if (action.state === "reserved" && !holdsClaim(this.#getClaim(binding.task), binding)) {
+        return { kind: "claimLost" };
+      }
       switch (action.state) {
         case "reserved":
         case "indeterminate":
@@ -358,16 +389,14 @@ export class SqliteWorkRepository {
       const current = decodeCompletionRow(row);
       if (!sameJson(current.binding, binding)) return { kind: "conflict" };
       const { result, audit } = settledCompletion(input, binding, current);
-      if (current.state === "committed" || current.state === "rejected") {
-        return sameJson(current.result, result)
-          ? { kind: "retained", action: current }
-          : { kind: "conflict" };
+      switch (outcomeDisposition(current, result)) {
+        case "conflict":
+          return { kind: "conflict" };
+        case "retain":
+          return { kind: "retained", action: current };
+        case "record":
+          break;
       }
-      if (current.state === "indeterminate" && result.state === "indeterminate") {
-        this.#outbox(audit);
-        return { kind: "retained", action: current };
-      }
-      if (current.state !== "submitting") return { kind: "conflict" };
       const state = result.state;
       this.#database.prepare(`
         UPDATE work_completions SET state = ?, result_json = ? WHERE action_id = ?

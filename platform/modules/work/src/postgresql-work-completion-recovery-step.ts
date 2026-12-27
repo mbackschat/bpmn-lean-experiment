@@ -1,0 +1,71 @@
+import {
+  answerWithinAttempt,
+  leaseFencedDatabase,
+  RecoveryHandlerOutcomeKind,
+  RecoveryLeaseLostError,
+} from "@bpmn-lean/platform-recovery-runtime";
+import type {
+  RecoveryDatabase,
+  RecoveryHandlerContext,
+  RecoveryHandlerOutcome,
+  RecoveryLease,
+} from "@bpmn-lean/platform-recovery-runtime";
+
+import { PostgresqlWorkRepository } from "./postgresql-work-repository.js";
+import { decodePostgresqlWorkText } from "./postgresql-work-values.js";
+import { recoverCompletion } from "./work-completion-recovery.js";
+import type { WorkCompletionRecoveryRepository } from "./work-completion-recovery.js";
+import { WorkCompletionIntegrityError, WorkCompletionSubmission } from "./work-completion-submission.js";
+import type { WorkCompletionGateway } from "./work-completion-submission.js";
+import { WorkRepositoryIntegrityError, WorkRepositoryStoredValueError } from "./work-contracts.js";
+import type { WorkAuditEventFactory } from "./work-contracts.js";
+
+export type PostgresqlWorkCompletionRecoveryStepOptions = Readonly<{
+  runtime: RecoveryDatabase;
+  gateway: WorkCompletionGateway;
+  auditEvents: WorkAuditEventFactory;
+  /** The transitions over one attempt's database, by default the ones the server's requests use. */
+  repository?: (database: RecoveryDatabase) => WorkCompletionRecoveryRepository;
+}>;
+
+/** Takes one open completion action a submission further under its lease, in a platform that several servers share. */
+export class PostgresqlWorkCompletionRecoveryStep {
+  constructor(private readonly options: PostgresqlWorkCompletionRecoveryStepOptions) {}
+
+  async handle(
+    lease: Pick<RecoveryLease, "itemKey">,
+    context: Pick<RecoveryHandlerContext, "applyWhileOwned" | "deadlineEpochMs">,
+  ): Promise<RecoveryHandlerOutcome> {
+    const { runtime, gateway, auditEvents } = this.options;
+    const actionId = decodePostgresqlWorkText(Buffer.from(lease.itemKey), "Work completion candidate key");
+    const database = leaseFencedDatabase(runtime, context);
+    const repository = this.options.repository?.(database) ?? new PostgresqlWorkRepository(database);
+    const submission = new WorkCompletionSubmission({
+      repository,
+      gateway: { completeWork: (request) => answerWithinAttempt(() => gateway.completeWork(request), context) },
+      auditEvents,
+      // The `work.audit` family delivers what the transitions leave in the outbox.
+      outbox: { reconcileAll: async () => undefined },
+    });
+    try {
+      const result = await recoverCompletion(repository, submission, actionId);
+      return result?.state === "indeterminate" ? { kind: RecoveryHandlerOutcomeKind.Undecided } : nothingLeft;
+    } catch (error: unknown) {
+      if (error instanceof RecoveryLeaseLostError) return nothingLeft;
+      if (error instanceof WorkCompletionIntegrityError || error instanceof WorkRepositoryIntegrityError ||
+          error instanceof WorkRepositoryStoredValueError) {
+        return {
+          kind: RecoveryHandlerOutcomeKind.Fail,
+          failureCode: "work-completion-integrity",
+          failureEvidence: new TextEncoder().encode(JSON.stringify([error.name, error.message.slice(0, 500)])),
+        };
+      }
+      throw error;
+    }
+  }
+}
+
+const nothingLeft: RecoveryHandlerOutcome = {
+  kind: RecoveryHandlerOutcomeKind.Complete,
+  apply: async () => undefined,
+};
