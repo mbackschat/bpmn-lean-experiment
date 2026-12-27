@@ -11,28 +11,34 @@
  * hold no admitted race, those that end a compensating Event Sub-Process beside its handlers, those that open a
  * Conditional subscription beside a write of the name it reads, those whose handlers contest one input and those with a standing job included, nor must the joins
  * of one round commit two results when the order they fire in is drawn (DC16). The shapes whose data tell the compensation order must run it so.
+ * One row per kind of command pins that a command the kernel's own order fails stays in the search, and two that the own order's result is compared with the explored ones.
  * The hosted job (`schedule-oracle.hosted-test.ts`) rotates seeds and runs the scenario corpus.
  */
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 
 import {
-  activity, base, boundary, callWork, catchEvent, definitionRef, duration, end, eventSubProcess, flow, gateway, literalValue, loop, mapping, model, scope, signal,
+  activity, base, boundary, callWork, catchEvent, definitionRef, duration, end, eventSubProcess, flow, gateway, hears, literalValue, loop, mapping, model, scope, serviceWork, signal,
   signalThrow, start, terminateThrow,
-  text as literalText, throwing, userWork, variable, wired, withOptions, writer,
+  text as literalText, throwing, throws, userWork, variable, wired, withOptions, writer,
 } from "../../kernel/test/admission-refusal-support.ts";
 import {
   bodyBesideWriters, boundariesInLine, boundaryOfHeld, completedBesideRemoval, conditionalsInLine, contestedPaths, disjointConditions, heldBeforeConditional, hostsBesideWriter, loopItemRedeclared, openedBesideWriter,
   unevaluatedHandler, whenPresent,
 } from "../../kernel/test/a5-pairing-witnesses.ts";
+import { compensateAll, handlerTask, userTask } from "../../kernel/test/compensation-support.ts";
 import { arrivalBesideRound, jobReachesJoin, writeBesideCondition } from "../../kernel/test/join-round-witnesses.ts";
 import type { Program } from "@bpmn-lean/kernel";
 import { FailureTag, HaltTag } from "../../kernel/test/lean-paired.ts";
 import { Action, admissionOf, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
-import { checkModel, commandsFor, declaringAll, everyOrder, outcomeUnder, programOf, RaceTier, unforeseenRecords, type Bounds, type ModelVerdict, type Stimulus, vocabularyOf } from "./schedule-oracle.ts";
+import { atBounds, checkModel, commandsFor, declaringAll, everyOrder, kindOf, outcomeUnder, programOf, RaceTier, unforeseenRecords, type Bounds, type ModelVerdict, type Stimulus, vocabularyOf } from "./schedule-oracle.ts";
 import { chainShapes, undoing } from "./schedule-oracle-chains.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
+import { coverageOf, emptyFamilies, hunt, type Family } from "./schedule-oracle-families.ts";
+import { mergeKinds, meets, mergeShapes, type MergeShape } from "./schedule-oracle-merges.ts";
+import { readinessShapes } from "./schedule-oracle-readiness.ts";
 import { recordShapes } from "./schedule-oracle-records.ts";
+import { cancelledHostWaits, resultShapes } from "./schedule-oracle-results.ts";
 import { runShapes } from "./schedule-oracle-runs.ts";
 import { contestedShapes, openedBounds, openedShapes, roundShapes, shapes, standingShapes, undoneShapes, type Shape } from "./schedule-oracle-shapes.ts";
 
@@ -481,8 +487,12 @@ test("schedule oracle: which of two failing branches runs first decides an admit
   assert.deepEqual(ends("rolledBack", null), [JSON.stringify(rolledBack), unrepresentable]);
 });
 
-/** Holds `drawn` to the gate policy: no admitted race, and at least `least` of them checked, some racing, each of `codes` met. */
-function holdNoAdmittedRace(t: TestContext, drawn: readonly Shape[], least: number, expected: readonly string[], bounds: Bounds = generatedBounds): void {
+/** One generated model the oracle checked, with admission's code. */
+type Judged<S extends Shape> = Readonly<{ shape: S; code: string | null; verdict: ModelVerdict }>;
+
+/** Holds `drawn` to the gate policy: no admitted race, and at least `least` of them checked, some racing, each of `codes` met. Returns what it checked. */
+function holdNoAdmittedRace<S extends Shape>(t: TestContext, drawn: readonly S[], least: number, expected: readonly string[], bounds: Bounds = generatedBounds): Judged<S>[] {
+  const all: Judged<S>[] = [];
   const tally = new Map<string, number>();
   const failures: string[] = [];
   const codes = new Map<string | null, number>();
@@ -495,10 +505,11 @@ function holdNoAdmittedRace(t: TestContext, drawn: readonly Shape[], least: numb
     const verdict = checkModel(shape.json, bounds, shape.scripted);
     const { action, allowlisted } = classify(shape.json, admission, verdict);
     checked += 1;
+    all.push({ shape, code, verdict });
     codes.set(code, (codes.get(code) ?? 0) + 1);
     if (verdict.tier === RaceTier.Data || verdict.tier === RaceTier.Journal) races += 1;
     tally.set(action, (tally.get(action) ?? 0) + 1);
-    if (action === Action.Fail) failures.push(`${shape.tag}: ${verdict.tier} race on ${verdict.racing ?? ""}`);
+    if (action === Action.Fail) failures.push(`${shape.tag}: ${verdict.apart === null ? `${verdict.tier} race on ${verdict.racing ?? ""}` : `own order apart on ${verdict.apart}`}`);
     if (action === Action.Report) t.diagnostic(`report: ${code ?? ""} refuses ${shape.tag}, no race in ${String(verdict.orders)} orders`);
     if (action === Action.Allowlisted) t.diagnostic(`allowlisted: ${shape.tag}: ${allowlisted.join(", ")}`);
   }
@@ -508,7 +519,12 @@ function holdNoAdmittedRace(t: TestContext, drawn: readonly Shape[], least: numb
   assert.ok(races > 0, "no generated shape raced in any order");
   for (const code of expected) assert.ok((codes.get(code) ?? 0) > 0, `no generated shape was refused with ${code}`);
   assert.deepEqual(failures, []);
+  return all;
 }
+
+/** How many of `of`, admitted or refused as `admitted` says, `holds` of. */
+const counted = <S extends Shape>(of: readonly Judged<S>[], admitted: boolean, holds: (one: Judged<S>) => boolean): number =>
+  of.filter((one) => (one.code === null) === admitted && holds(one)).length;
 
 /**
  * The fast lane's generated rows: a fixed seed, so a failure replays. One seed in four draws no shape refused with
@@ -651,6 +667,81 @@ const startBare: Stimulus = { kind: "start", instanceId: "I", variables: [] };
 const completed = (elementId: string): Stimulus => ({ kind: "command", occurrence: at(elementId), action: { kind: "completeUserTask", values: [] } });
 const jobRan = (elementId: string): Stimulus => ({ kind: "timerFire", occurrence: { ...at(elementId), role: "job" }, logicalTimeMs: 0 });
 
+const says = (name: string, value: string): Json => ({ simpleBoolean: { body: { stringEquals: { name, value } } } });
+const whenSays = (name: string, value: string): Json => ({ condition: { payload: { condition: says(name, value), variableName: null, variableEvents: [] } } });
+/** `opener` leads to the fork `F` into the choice `G`, which needs `x` to hold `w`, and `W`, which writes it: the kernel's own order takes `G` first and fails. */
+const choiceBesideWriter = (opener: Json[], into: Json[], around: string | null = null): Json => {
+  const [written, inner] = writer("W", "x", "w", around);
+  return declared(model([start("S"), ...opener, gateway("F", "parallel", {}, around), gateway("G", { exclusive: { candidates: ["g", "h"], default: null } }, {}, around), ...written,
+    end("E1", "none", around), end("E2", "none", around), end("E")],
+    [...into, flow("f1", "F", "G"), flow("f2", "F", "W"), flow("g", "G", "E1", says("x", "w")), flow("h", "G", "E1", says("x", "v")), flow("w", "W", "E2"), ...inner]));
+};
+const behind = [flow("s", "S", "K"), flow("k", "K", "F")];
+
+for (const [kind, json, opened] of [
+  ["deliver", choiceBesideWriter([catchEvent("K", signal())], behind), []],
+  ["setVariables", choiceBesideWriter([catchEvent("K", whenPresent("go"))], behind), []],
+  // `R` hides the process's `go` behind one of its own, whose removal makes the condition true.
+  ["removeVariables", choiceBesideWriter([scope("R", "embedded", {}, { inputs: [mapping("go", literalValue(text("no")))] }), start("Rs", null, [], "R"), catchEvent("K", whenSays("go", "yes"), [], "R")],
+    [flow("s", "S", "R"), flow("r", "R", "E"), flow("rs", "Rs", "K"), flow("k", "K", "F")], "R"), [{ name: "go", value: text("yes") }]],
+  // The value `U` submits leads to the fork, and is not the one `G` needs.
+  ["completeUserTask", choiceBesideWriter([activity("U", userWork(), { outputs: [mapping("x", variable("x"))] }), gateway("X", { exclusive: { candidates: ["q"], default: "d" } })],
+    [flow("s", "S", "U"), flow("u", "U", "X"), flow("q", "X", "F", says("x", "q")), flow("d", "X", "E")]), []],
+  ["job", choiceBesideWriter([activity("K", "manual", { asyncBefore: true })], behind), []],
+  ["timer", choiceBesideWriter([catchEvent("K", duration("PT1S"))], behind), []],
+  ["success", choiceBesideWriter([activity("K", serviceWork("urn:p", "urn:o", null, true))], behind), []],
+] as ReadonlyArray<readonly [string, Json, Json[]]>) {
+  test(`schedule oracle: a command (${kind}) the kernel's own order fails and another order commits ends a sequence, and its orders differ`, () => {
+    const program = programOf(json);
+    assert.equal(admissionOf(program).code, "flow.concurrentWrite");
+    const began: Stimulus = { ...startBare, variables: opened };
+    const before = outcomeUnder(program, [began], firstOption);
+    assert.ok(before.ok);
+    const failing = commandsFor(program, json, vocabularyOf(json), before.value, 1).filter(([, after]) => after === null).map(([command]) => command);
+    const found = failing.filter((command) => kindOf(command) === kind);
+    assert.ok(found.length > 0, `no ${kind} is kept`);
+    for (const command of found) assert.equal(everyOrder(program, [began, command], fixedBounds.cap).tier, RaceTier.Data);
+  });
+}
+
+/**
+ * The User Tasks `X1` and `X2` each lead to two of the subjects `Y`, `Z` and `W`, `Z` to both's, and a compensation throw follows all of them (K5b's B8).
+ * The handlers complete where they begin, so that of `X1` or `X2` becomes ready while the throw's own batch still begins others.
+ */
+const overlapping = (): Json => wired({
+  ...base(),
+  elements: [start("S"), ...["F0", "F1", "F2", "JZ", "J"].map((id) => gateway(id, "parallel")), ...["X1", "X2", "Y", "Z", "W"].map((id) => userTask(id, `H${id}`)), end("E", compensateAll),
+    ...["HX1", "HX2"].map((id) => handlerTask(id)), ...["HY", "HZ", "HW"].map((id) => activity(id, "manual", { incoming: [], outgoing: [], forCompensation: true }))],
+  flows: ["S F0", "F0 X1", "F0 X2", "X1 F1", "X2 F2", "F1 Y", "F1 JZ", "F2 W", "F2 JZ", "JZ Z", "Y J", "Z J", "W J", "J E"].map((pair) => {
+    const [from, to] = pair.split(" ") as [string, string];
+    return flow(`${from}_${to}`, from, to);
+  }),
+});
+const overlapped: readonly Stimulus[] = [startBare, ...["X1", "X2", "Y", "Z", "W"].map(completed)];
+
+test("schedule oracle: the kernel's own order begins a ready handler within a draining batch, which no explored order does, and commits what each of them commits", () => {
+  const program = programOf(overlapping());
+  assert.equal(admissionOf(program).code, null);
+  const verdict = everyOrder(program, overlapped, fixedBounds.cap);
+  assert.deepEqual([verdict.tier, verdict.truncated, verdict.own, verdict.ownRun], [RaceTier.None, false, true, false]);
+});
+
+/** `overlapping` one entry short of what its own order scans, so that the kernel stops where every explored order commits: a known limit of the work bound (K5b's M7), here a difference to find. */
+function shortOfOwnOrder(): Json {
+  const json = overlapping();
+  const { work } = atBounds(programOf(json), overlapped, fixedBounds.cap)!;
+  const options = json.options as Json;
+  return { ...json, options: { ...options, bounds: { ...(options.bounds as Json), closureWork: work - 1 } } };
+}
+
+test("schedule oracle: an own order that commits what no explored order does fails the gate, admitted or refused", () => {
+  const short = shortOfOwnOrder();
+  const verdict = checkModel(short, { depth: 0, cap: fixedBounds.cap, total: fixedBounds.total }, [overlapped]);
+  assert.match(verdict.apart ?? "", /completeUserTask\(W\)$/u);
+  assert.equal(classify(short, { code: null, refusals: [] }, verdict).action, Action.Fail);
+  assert.equal(classify(short, admissionOf(programOf(declared(signalBeforeSplit(true)))), { ...verdict, tier: RaceTier.None }).action, Action.Fail);
+});
+
 const rounds: ReadonlyArray<readonly [string, Model, readonly Stimulus[]]> = [
   ["one leads to a write the other's condition reads", writeBesideCondition("J1", "J2"), [startBare, completed("A"), completed("U")]],
   ["one leads a job to the other", jobReachesJoin("J1", "J2"), [startBare, jobRan("J1"), completed("U")]],
@@ -694,4 +785,117 @@ test(`schedule oracle: the rounds of ${String(roundCount)} shapes of seed ${Stri
   assert.deepEqual(races, []);
   // Shapes whose joins never stand ready together would pass vacuously.
   assert.ok(drawn >= 10, `only ${String(drawn)} shapes drew a round of two joins`);
+});
+
+/**
+ * The fast lane's shapes whose closures an effect's result or a Timer begins: a fixed seed, so a failure replays, which draws refused
+ * models that race on a business Error, on a success and on a Timer, the controls of the three, beside admitted ones that take each.
+ */
+const resultSeed = 2;
+const resultCount = 40;
+
+test(`schedule oracle: ${String(resultCount)} shapes of seed ${String(resultSeed)} whose closures an effect result or a Timer begins hold no admitted race`, (t) => {
+  const all = holdNoAdmittedRace(t, resultShapes(resultSeed, resultCount), resultCount / 2, checkedCodes, { depth: 0, cap: 100, total: 400 });
+  for (const kind of ["businessFailure", "success", "timer"]) {
+    const chooses = ({ verdict }: Judged<Shape>): boolean => (verdict.chosen.get(kind) ?? 0) > 0;
+    const cancels = ({ shape }: Judged<Shape>): boolean => (shape.scripted ?? []).some((stimuli) => kindOf(stimuli.at(-1)!) === kind && cancelledHostWaits(shape.json, stimuli).length > 0);
+    // An admitted model has a choice in a closure the input begins, and one in which it cancels another Timer or effect.
+    assert.ok(counted(all, true, chooses) >= 2, `no choice after a ${kind}`);
+    assert.ok(counted(all, true, cancels) >= 2, `no ${kind} cancels a Timer or an effect`);
+    assert.ok(counted(all, false, ({ verdict }) => verdict.tier === RaceTier.Data && new RegExp(`${kind}\\([^;]*\\), picks`, "u").test(verdict.racing ?? "")) >= 1, `no refused model races on a ${kind}`);
+  }
+});
+
+/**
+ * The fast lane's shapes whose compensation run begins readiness work beside a draining batch (K5b's B8), each also near the bounds of
+ * the closure that throws: a fixed seed, so a failure replays, which draws refused models whose orders differ, there too.
+ */
+const readinessSeed = 1;
+const readinessCount = 24;
+
+test(`schedule oracle: ${String(readinessCount)} shapes of seed ${String(readinessSeed)} whose handlers are ready while a batch drains commit alike, near their closure's bounds too`, (t) => {
+  const all = holdNoAdmittedRace(t, readinessShapes(readinessSeed, readinessCount), readinessCount / 2, ["flow.concurrentWrite"], { depth: 0, cap: 100, total: 400 });
+  // The kernel's own order takes the ready handler first, as no explored order does.
+  assert.ok(counted(all, true, ({ verdict }) => verdict.unlisted > 0) >= 2, "no handler was ready while a batch drained");
+  const near = all.flatMap(({ shape, code }) => {
+    const verdict = atBounds(programOf(shape.json), shape.scripted![0]!, 60);
+    return verdict === null ? [] : [{ code, tag: shape.tag, verdict }];
+  });
+  assert.deepEqual(near.filter(({ code, verdict }) => code === null && verdict.wrong !== null).map(({ tag, verdict }) => `${tag}: ${verdict.wrong ?? ""}`), []);
+  assert.ok(near.some(({ code, verdict }) => code !== null && verdict.wrong !== null), "no refused model's orders differ near the bounds");
+  // One entry short of what the own order scans, some orders commit; with just as many, some stop.
+  assert.ok(near.filter(({ code, verdict }) => code === null && verdict.cheaper > 0).length >= 2);
+  assert.ok(near.filter(({ code, verdict }) => code === null && verdict.dearer > 0).length >= 2);
+});
+
+/**
+ * The fast lane's shapes in which lines of work merge within one closure (PF61): a fixed seed, so a failure replays, which draws of
+ * each kind of merge admitted models that reach it with a choice of orders, and refused ones that reach it and race.
+ */
+const mergeSeed = 1;
+const mergeCount = 50;
+
+test(`schedule oracle: ${String(mergeCount)} shapes of seed ${String(mergeSeed)} whose lines of work merge in one closure hold no admitted race`, (t) => {
+  const all = holdNoAdmittedRace(t, mergeShapes(mergeSeed, mergeCount), mergeCount / 2, checkedCodes, { depth: 0, cap: 100, total: 400 });
+  for (const kind of mergeKinds) {
+    const met = ({ shape }: Judged<MergeShape>): boolean => shape.kind === kind && meets(shape);
+    assert.ok(counted(all, true, (one) => met(one) && one.verdict.chosen.size > 0) >= 2, `no admitted model reaches ${kind}`);
+    assert.ok(counted(all, false, (one) => met(one) && (one.verdict.tier === RaceTier.Data || one.verdict.tier === RaceTier.Journal)) >= 1, `no refused model races in ${kind}`);
+  }
+});
+
+const along = (...paths: readonly string[]): Json[] => paths.flatMap((path) => {
+  const ids = path.split(" ");
+  return ids.slice(1).map((id, index) => flow(`${ids[index]!}_${id}`, ids[index]!, id));
+});
+
+/** `X` begins two Tasks without a start Event, and the start listener of each raises. */
+const raisingListeners = (): Json => {
+  const audited = { listeners: [{ event: "start", implementation: { handler: { payload: { family: "delegateExpression", text: "${audit}", delegateRoot: "audit", fields: [] } } } }] };
+  return declared(model([start("S"), scope("X", "embedded"), activity("A", "none", audited, "X"), activity("B", "none", audited, "X"), end("E")], along("S X E")));
+};
+/** `U` leads to a throw that starts the non-interrupting handler `Z` of `X` and to one that lets `X` complete. */
+const handlerBesideCompletion = (): Json => declared(model([
+  start("S"), gateway("G", "parallel"), activity("U", userWork()), gateway("F", "parallel"), throwing("T1", throws("A")), throwing("T2", throws("B")), end("E1"), end("E2"), end("E3"),
+  scope("X", "embedded"), start("Xs", null, [], "X"), catchEvent("C", hears("B"), [], "X"), end("Xe", "none", "X"),
+  scope("Z", eventSubProcess(hears("A"), false), {}, { incoming: [], outgoing: [] }, "X"), start("Zs", hears("A"), [], "Z"), activity("W", userWork(), {}, "Z"), end("Ze", "none", "Z"),
+], along("S G U F T1 E1", "F T2 E2", "G X E3", "Xs C Xe", "Zs W Ze")));
+
+test("schedule oracle: PF64's two models, whose races no pair of conflicting units shows, are refused and commit different results", () => {
+  const trap = programOf(handlerBesideCompletion());
+  assert.equal(admissionOf(trap).code, "flow.concurrentInterference");
+  assert.equal(everyOrder(trap, [startBare, completed("U")], fixedBounds.cap).tier, RaceTier.Data);
+
+  // No profile that leaves the order open runs a listener.
+  const raising = programOf(raisingListeners());
+  assert.equal(admissionOf(raising).code, "listener.execution.profile");
+  const answers: Json[] = [];
+  const began = (): Stimulus => ({ ...startBare, answers });
+  for (const pick of [firstOption, lastOption]) {
+    const outcome = outcomeUnder(raising, [began()], pick);
+    if (outcome.ok || outcome.failure.tag !== HaltTag.Request) continue;
+    const request = outcome.failure.request.payload as unknown as Json;
+    answers.push({ kind: "listener", request, answer: { kind: "raised", code: request.holder, message: "m", operations: [] } });
+  }
+  assert.deepEqual(answers.map(({ request }) => (request as Json).holder).sort(), ["A", "B"]);
+  assert.equal(everyOrder(raising, [began()], fixedBounds.cap).tier, RaceTier.Data);
+});
+
+test("schedule oracle: a hunt reaches each family, counts every model it draws, and reports a failure and a family that covers nothing", () => {
+  const bounds: Bounds = { depth: 0, cap: 100, total: 400 };
+  const shapeOf = (json: Json, scripted: readonly (readonly Stimulus[])[] = []): Shape => ({ json, tag: "one", nodes: 0, scripted });
+  const drawing = (name: string, ...drawn: readonly Shape[]): Family => ({ name, share: 1, perSeed: drawn.length, draw: () => drawn, bounds });
+  const ran = hunt([
+    drawing("apart", shapeOf(shortOfOwnOrder(), [overlapped])),
+    drawing("sound", shapeOf(overlapping(), [overlapped]), shapeOf(handlerBesideCompletion(), [[startBare, completed("U")]])),
+    drawing("elsewhere", shapeOf(raisingListeners())),
+  ], 7, performance.now() + 1500);
+  assert.ok(ran.failures.length > 0);
+  for (const failure of ran.failures) assert.match(failure, /^apart, seed \d+: one: the own order commits what no other does on /u);
+  assert.deepEqual(emptyFamilies(ran), ["apart", "elsewhere"]);
+  for (const [name, covered] of ran.covered) {
+    assert.ok(covered.drawn > 1, name);
+    assert.equal(covered.drawn, covered.admitted + covered.refused + covered.elsewhere, name);
+    assert.match(coverageOf(name, covered), new RegExp(`^${name}: ${String(covered.seeds)} seeds to ${String(6 + covered.seeds)}, `, "u"));
+  }
 });

@@ -1,11 +1,11 @@
 /**
- * The schedule oracle's hosted job (`test:schedule-oracle:hosted`): generated shapes from rotating seeds for a bounded
- * wall time, and every admitted `orderInvariant` scenario of the corpus under every order of its own stimuli. The gate
- * (`schedule-oracle-gate.ts`) fails an admitted model whose orders differ in data or in the journal multiset; a refused
- * model no order races in is reported unless an allowlist entry names its class. Of the shapes whose data tell the compensation order,
- * an admitted one also fails where a handler begins out of it. `SCHEDULE_ORACLE_SECONDS` bounds the
- * generated part (default 1,200) and `SCHEDULE_ORACLE_SEED` fixes its first seed, which otherwise rotates with the hosted
- * run (`GITHUB_RUN_ID`) or the clock; the seed is reported first, so a failure replays.
+ * The schedule oracle's hosted job (`test:schedule-oracle:hosted`): the families of generated shapes (`schedule-oracle-families.ts`)
+ * for a bounded wall time, and every admitted `orderInvariant` scenario of the corpus under every order of its own stimuli. The gate
+ * (`schedule-oracle-gate.ts`) fails an admitted model whose orders differ in data or in the journal multiset, and any whose own order
+ * commits what no explored order does; a refused model no order races in is reported unless an allowlist entry names its class. The
+ * hunt ends with one line per family that says what it covered. `SCHEDULE_ORACLE_SECONDS` bounds the generated part (default 1,200)
+ * and `SCHEDULE_ORACLE_SEED` fixes the seed every family starts from, which otherwise rotates with the hosted run (`GITHUB_RUN_ID`)
+ * or the clock; it is reported first, and a failure names the family and the seed that replays it.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -15,84 +15,29 @@ import { withScriptResults } from "@bpmn-lean/temporal-host/testing";
 
 import { scriptTimeoutMs } from "./pipeline-target-support.ts";
 import { DiscoveredKind, discoverScenarios, scenarioKernelInput } from "./scenario-discovery.ts";
-import { Action, admissionOf, checkedCodes, classify } from "./schedule-oracle-gate.ts";
-import { checkModel, everyOrder, programOf, RaceTier, unforeseenRecords, type Bounds, type Stimulus } from "./schedule-oracle.ts";
-import { chainShapes, undoing } from "./schedule-oracle-chains.ts";
-import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
-import { recordShapes } from "./schedule-oracle-records.ts";
-import { runShapes } from "./schedule-oracle-runs.ts";
-import { contestedShapes, openedBounds, openedShapes, roundShapes, shapes, standingShapes, undoneShapes } from "./schedule-oracle-shapes.ts";
+import { coverageOf, emptyFamilies, families, hunt } from "./schedule-oracle-families.ts";
+import { everyOrder, programOf, RaceTier, type Stimulus } from "./schedule-oracle.ts";
 
 type Json = Record<string, unknown>;
 const wire = (value: unknown): Json => JSON.parse(JSON.stringify(value)) as Json;
 
 const seconds = Number(process.env.SCHEDULE_ORACLE_SECONDS ?? 1200);
 const firstSeed = Number(process.env.SCHEDULE_ORACLE_SEED ?? process.env.GITHUB_RUN_ID ?? Math.floor(Date.now() / 1000)) % 0x7fffffff;
-const generatedBounds: Bounds = { depth: 2, cap: 720, total: 20_000 };
-/** Shapes drawn per seed before the next seed. */
-const perSeed = 100;
-/** Shapes drawn per seed whose joins stand ready together at one rest. */
-const roundsPerSeed = 10;
-/** Shapes drawn per seed that end a compensating Event Sub-Process beside its handlers. */
-const undonePerSeed = 20;
-/** Shapes drawn per seed that open a Conditional subscription beside a write. */
-const openedPerSeed = 10;
-/** Shapes drawn per seed whose handlers contest one input. */
-const contestedPerSeed = 40;
-/** Shapes drawn per seed with a job standing in them. */
-const standingPerSeed = 40;
-/** Shapes drawn per seed whose race needs two open occurrences of one element or two joins of one round. */
-const occurrencesPerSeed = 20;
-/** Shapes drawn per seed in which one closure completes two compensable Activities. */
-const recordsPerSeed = 20;
-/** Shapes drawn per seed whose records stand in several compensation runs. */
-const runsPerSeed = 20;
-/** Shapes drawn per seed whose data tell the compensation order. */
-const chainsPerSeed = 20;
-/** Orders per corpus scenario; the corpus's largest needed 1,440 (2026-12-09). */
+/** Orders of one input of a corpus scenario, from every result of the inputs before it. */
 const corpusCap = 5040;
 
 test("schedule oracle (hosted): generated shapes from rotating seeds hold no admitted race", (t) => {
   t.diagnostic(`first seed ${String(firstSeed)}, ${String(seconds)} s`);
-  const deadline = performance.now() + seconds * 1000;
-  const tally = new Map<string, number>();
-  const failures: string[] = [];
-  let seed = firstSeed;
-  let checked = 0;
-  while (performance.now() < deadline) {
-    const drawn = [...shapes(seed, perSeed), ...roundShapes(seed, roundsPerSeed), ...undoneShapes(seed, undonePerSeed)];
-    const shallow = [...openedShapes(seed, openedPerSeed), ...contestedShapes(seed, contestedPerSeed), ...standingShapes(seed, standingPerSeed)];
-    const told = chainShapes(seed, chainsPerSeed);
-    for (const [shape, bounds] of [...drawn.map((shape) => [shape, generatedBounds] as const), ...shallow.map((shape) => [shape, openedBounds] as const),
-      ...[...occurrenceShapes(seed, occurrencesPerSeed), ...recordShapes(seed, recordsPerSeed), ...runShapes(seed, runsPerSeed), ...told].map((shape) => [shape, occurrenceBounds] as const)]) {
-      if (performance.now() >= deadline) break;
-      const admission = admissionOf(programOf(shape.json));
-      const { code } = admission;
-      if (code !== null && !checkedCodes.includes(code)) continue;
-      // The deadline stops a shape mid-enumeration, so the hunt overruns its budget by at most one order's run.
-      const verdict = checkModel(shape.json, { ...bounds, deadline }, shape.scripted);
-      const { action, allowlisted } = classify(shape.json, admission, verdict);
-      checked += 1;
-      if (verdict.truncated && performance.now() >= deadline) t.diagnostic(`deadline, seed ${String(seed)}: stopped ${shape.tag} mid-enumeration`);
-      const key = action === Action.Allowlisted ? `${action}: ${allowlisted.join(", ")}` : action;
-      tally.set(key, (tally.get(key) ?? 0) + 1);
-      if (action === Action.Fail) failures.push(`seed ${String(seed)}: ${shape.tag}: ${verdict.tier} race on ${verdict.racing ?? ""}`);
-      for (const stimuli of shape.scripted ?? []) {
-        for (const pair of unforeseenRecords(programOf(shape.json), stimuli).unforeseen) failures.push(`seed ${String(seed)}: ${shape.tag}: one closure completes ${pair} unforeseen`);
-      }
-      if (code === null && told.includes(shape)) {
-        const wrong = (shape.scripted ?? []).map((stimuli) => undoing(shape.json, stimuli).wrong).find((found) => found !== null);
-        if (wrong !== undefined) failures.push(`seed ${String(seed)}: ${shape.tag}: ${wrong}`);
-      }
-      if (action === Action.Report) t.diagnostic(`report, seed ${String(seed)}: ${code ?? ""} refuses ${shape.tag}, no race in ${String(verdict.orders)} orders`);
-      if (action === Action.ListOrder) t.diagnostic(`list order only (#216), seed ${String(seed)}: ${shape.tag} on ${verdict.racing ?? ""}`);
-    }
-    seed = (seed + 1) % 0x7fffffff;
+  const ran = hunt(families, firstSeed, performance.now() + seconds * 1000);
+  for (const note of ran.notes) t.diagnostic(note);
+  for (const [name, covered] of ran.covered) {
+    t.diagnostic(coverageOf(name, covered));
+    for (const [action, count] of [...covered.actions].sort()) t.diagnostic(`${String(count).padStart(7)}  ${name}, ${action}`);
   }
-  t.diagnostic(`last seed ${String(seed)}, ${String(checked)} shapes checked`);
-  for (const [key, count] of [...tally].sort()) t.diagnostic(`${String(count).padStart(5)}  ${key}`);
-  assert.ok(checked > 0, "no generated shape reached the oracle");
-  assert.deepEqual(failures, []);
+  // A slow family may miss either by the luck of its seeds, so only the fast lane, whose seeds are fixed, fails on it.
+  t.diagnostic(`families without an admitted model that has a choice of orders, or without a refused one: ${emptyFamilies(ran).join(", ") || "none"}`);
+  assert.ok([...ran.covered.values()].some(({ admitted }) => admitted > 0), "no admitted model reached the oracle");
+  assert.deepEqual(ran.failures, []);
 });
 
 test("schedule oracle (hosted): every admitted orderInvariant scenario commits alike under every order of its stimuli", async (t) => {
