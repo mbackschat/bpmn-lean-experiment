@@ -50,6 +50,22 @@ test("lists what is not closed in turn, and never reads what is", async () => {
   }
 });
 
+test("a registration stored under an empty identity is damage, never left out", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-work-registration-"));
+  const file = join(root, "work.sqlite");
+  const repository = new SqliteWorkRepository(file);
+  try {
+    await repository.recordConfirmedProcessInstance(confirmedPublication("a"));
+    const database = new DatabaseSync(file);
+    database.exec("UPDATE work_processes SET process_instance_id = '' WHERE process_instance_id = 'a'");
+    database.close();
+    await assert.rejects(repository.listNonclosed(1));
+  } finally {
+    repository.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 async function assertClosedAbsorbs(
   delayed: "active" | "indeterminate",
 ): Promise<void> {
