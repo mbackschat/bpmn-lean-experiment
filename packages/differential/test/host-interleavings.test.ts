@@ -21,10 +21,10 @@ const failingVerdicts: ReadonlySet<Verdict> = new Set([Verdict.Unexplained, Verd
 
 const chosen = process.env["BPMN_INTERLEAVING_SEEDS"];
 const [first, last] = seedsOf(chosen ?? "1-300");
-/** The seeds of a push whose run needs an excuse, each looked at and its verdict found right. */
+/** The seeds of a push whose run needs an excuse, each looked at and its verdict found right; one that needs none any more fails. */
 const excused: ReadonlyMap<number, Verdict> = new Map([
   // In each a receiver took its caller's input after the scan had found it and before its delivery came.
-  [9, Verdict.WithinFanOut], [27, Verdict.ReceiverGone], [87, Verdict.ReceiverGone],
+  [257, Verdict.ReceiverGone], [280, Verdict.ReceiverGone],
 ]);
 
 for (const { id, what, shows } of known) {
@@ -84,7 +84,7 @@ test("some order of the steps explains what came of every interleaving", async (
     if (kernelRuns > most.kernelRuns[0]!) most.kernelRuns = [kernelRuns, seed];
     // At once, so that the log names the seed though the process should die in a later one.
     if (verdict !== Verdict.Serial) console.log(`seed ${String(seed)} ${verdict}: ${workload.id}: ${why.split("\n")[0]!.slice(0, 300)}`);
-    const unnamed = chosen === undefined && verdict !== Verdict.Serial && excused.get(seed) !== verdict;
+    const unnamed = chosen === undefined && verdict !== (excused.get(seed) ?? Verdict.Serial);
     if (failingVerdicts.has(verdict) || unnamed) failures.push({ seed, verdict, failing: { workload, plan: plan() } });
   }
   context.diagnostic(`seeds ${String(first)}-${String(last)} in ${String(Math.round(performance.now() - startedAt))} ms: ${
