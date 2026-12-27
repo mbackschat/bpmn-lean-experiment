@@ -9,12 +9,14 @@
  */
 import {
   type Binding,
+  type DecodedStimulus,
   type EffectResult,
   type HostView,
   type JsonValue,
   type KernelPort,
   type OccurrenceId,
   type Requirements,
+  type Route,
   type ScriptSource,
   type WaitView,
 } from "./port.js";
@@ -159,6 +161,24 @@ export function clockStimulus(stimulus: JsonValue, atMs: number): JsonValue | nu
   if (stimulus === null || typeof stimulus !== "object" || Array.isArray(stimulus)) return stimulus;
   if ("at" in stimulus) return null;
   return { ...stimulus, at: atMs };
+}
+
+/** What a caller sent as the codec reads it, or the code that refuses it. */
+export type ReadOrRefused<T> = { readonly read: T } | { readonly refused: string };
+
+/** `read`'s answer, or `<what>: <the codec's reason>`. */
+export function readOrRefusal<T>(what: "malformed-program" | "malformed-stimulus", read: () => T): ReadOrRefused<T> {
+  try {
+    return { read: read() };
+  } catch (error) {
+    return { refused: `${what}: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
+/** A caller's stimulus as the input `route` takes, or the refusal the caller gets, which both hosts answer alike. */
+export function decodeRouted<P, S, I>(port: KernelPort<P, S, I>, route: Route, stimulus: JsonValue): ReadOrRefused<DecodedStimulus<I>> {
+  const decoded = readOrRefusal("malformed-stimulus", () => port.decodeStimulus(stimulus));
+  return "read" in decoded && port.route(decoded.read.input) !== route ? { refused: "wrong-update" } : decoded;
 }
 
 export enum ArrivalKind {

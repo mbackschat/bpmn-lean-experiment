@@ -181,6 +181,24 @@ test("start, effect and command: the host runs the effect as one Activity, a ref
   finished.push(id);
 });
 
+test("malformed start: a value or a program the codec cannot read is refused to its caller, and the Run ends", async () => {
+  const { program, scenario } = await retainedCase("scenarios/configured-task/scenario.json");
+  const start = stimulus(scenario, 0) as Readonly<Record<string, JsonValue>>;
+  const unreadableValue = { ...start, variables: [{ name: "x", value: { kind: "integer", value: "7" } }] };
+  for (const [label, sent, outcome, code] of [
+    ["malformed-value", { program, start: unreadableValue }, "rejected", /^malformed-stimulus: .*Integer expected/u],
+    ["malformed-program", { program: { format: "none" }, start }, "unsupported", /^malformed-program: /u],
+  ] as const) {
+    const id = workflowId(label);
+    const answer = await client.start({ workflowId: id, config: durable(scenario), ...sent });
+    assert.deepEqual([answer.outcome, answer.revision], [outcome, null]);
+    assert.match(answer.code ?? "", code);
+    assert.equal((await client.describe(id))?.running, false);
+    assert.equal((await client.start({ workflowId: id, program, config: durable(scenario), start })).code, "workflow-already-started");
+    finished.push(id);
+  }
+});
+
 test("delivery: a Message delivery is an Update routed by the subscription's occurrence identity", async () => {
   const { program, scenario } = await retainedCase("scenarios/intermediate-catch-message/scenario.json");
   const id = workflowId("delivery");

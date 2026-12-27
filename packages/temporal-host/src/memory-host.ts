@@ -28,7 +28,7 @@ import {
   workflowClosed,
   workflowUnknown,
 } from "./host-contract.js";
-import { applyInput, assertNever, clockStimulus, hostInstant, hostOwnsLogicalTime } from "./host-machine.js";
+import { applyInput, assertNever, clockStimulus, decodeRouted, hostInstant, hostOwnsLogicalTime, readOrRefusal } from "./host-machine.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
 import { kernelPort } from "./kernel-port.js";
 import { unlessNotTaken } from "./not-taken.js";
@@ -105,6 +105,8 @@ export class UnknownWorkflow extends Error {
 
 class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   readonly #chains = new Map<string, Chain<P, S>>();
+  /** The memo of each start whose program the codec could not read: its Workflow ID stays taken, as a closed Run holds it. */
+  readonly #unread = new Map<string, Chain<P, S>["memo"]>();
   readonly #populations = new Map<string, HeldPopulation<P, S, M>>();
 
   constructor(
@@ -116,8 +118,13 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   ) {}
 
   async start(request: StartRequest): Promise<CommandResult> {
-    if (this.#chains.has(request.workflowId)) return { outcome: "rejected", code: "workflow-already-started", revision: null };
-    const program = this.port.decodeProgram(request.program);
+    if (this.#taken(request.workflowId)) return { outcome: "rejected", code: "workflow-already-started", revision: null };
+    const received = readOrRefusal("malformed-program", () => this.port.decodeProgram(request.program));
+    if ("refused" in received) {
+      this.#unread.set(request.workflowId, request.memo ?? null);
+      return { outcome: "unsupported", code: received.refused, revision: null };
+    }
+    const program = received.read;
     const chain: Chain<P, S> = {
       program,
       programBytes: canonicalBytes(request.program),
@@ -243,8 +250,14 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
 
   async describe(workflowId: string): Promise<ProcessDescription | null> {
     const chain = this.#chains.get(workflowId);
-    if (chain === undefined) return null;
-    return { workflowId, workflowType, taskQueue: this.taskQueue, running: this.#running(chain), memo: chain.memo };
+    if (!this.#taken(workflowId)) return null;
+    return { workflowId, workflowType, taskQueue: this.taskQueue, running: chain !== undefined && this.#running(chain),
+      memo: chain?.memo ?? this.#unread.get(workflowId) ?? null };
+  }
+
+  /** Whether a start used the Workflow ID, a refused one included: it names one instance for good. */
+  #taken(workflowId: string): boolean {
+    return this.#chains.has(workflowId) || this.#unread.has(workflowId);
   }
 
   #chain(workflowId: string): Chain<P, S> {
@@ -308,6 +321,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   /** The chains of population `name`, as its driver reads them; a population start makes a chain under `config`. */
   #store(name: string, config: HostConfig): PopulationChains<P, S> {
     return {
+      taken: (workflowId) => this.#taken(workflowId),
       get: (workflowId) => {
         const chain = this.#chains.get(workflowId);
         if (chain === undefined || chain.instance === null || chain.population?.population !== name) return undefined;
@@ -333,7 +347,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
 
   async #submit(workflowId: string, stimulus: JsonValue, route: Route, updateId: string | undefined): Promise<CommandResult> {
     const chain = this.#chains.get(workflowId);
-    if (chain === undefined) return { outcome: "rejected", code: workflowUnknown, revision: null };
+    if (chain === undefined) return { outcome: "rejected", code: this.#taken(workflowId) ? workflowClosed : workflowUnknown, revision: null };
     const first = answeredInput(chain.inputs, updateId);
     if (first !== null) return first;
     if (!this.#running(chain)) return { outcome: "rejected", code: workflowClosed, revision: null };
@@ -361,8 +375,9 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       ? clockStimulus(stimulus, hostInstant(this.port, chain.instance?.state ?? null, this.now()))
       : stimulus;
     if (clocked === null) return { outcome: "rejected", code: hostOwnsLogicalTime, revision: null };
-    const { commandId, input } = this.port.decodeStimulus(clocked);
-    if (this.port.route(input) !== route) return { outcome: "rejected", code: "wrong-update", revision: null };
+    const decoded = decodeRouted(this.port, route, clocked);
+    if ("refused" in decoded) return { outcome: "rejected", code: decoded.refused, revision: null };
+    const { commandId, input } = decoded.read;
     const arrival = route === Route.TimerFire || route === Route.EffectResult;
     const halted = (code: string): CommandResult => {
       chain.halt = { commandId, outcome: "unsupported", code };

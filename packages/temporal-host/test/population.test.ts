@@ -468,6 +468,7 @@ function refusingAfter(commits: number) {
   return (chains: Map<string, PopulationChain<Program, State>>) => {
     let stored = 0;
     return {
+      taken: (workflowId: string) => chains.has(workflowId),
       get: (workflowId: string) => chains.get(workflowId),
       set: (workflowId: string, chain: PopulationChain<Program, State>) => {
         if (stored >= commits) return "host.capacity.state";
