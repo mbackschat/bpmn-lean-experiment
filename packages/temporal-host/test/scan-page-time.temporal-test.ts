@@ -49,11 +49,11 @@ const longLived = `${population}-long`;
 const { shards } = registryCapacity;
 const chains = 256;
 const livePerShard = 32;
-const longShards = 12;
+const longShards = 8;
 /** Five events an Update and a suggestion to continue as new at 4,096 events leave room for about 800. */
 const longUpdates = 700;
-/** Of the test's start: no phase begins later, so the job ends within its 15 minutes. */
-const stopMs = 9 * 60_000;
+/** From the test's start: no page begins later, so the job ends within its 15 minutes. */
+const stopMs = 8.5 * 60_000;
 const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
 
 const channel = (operation: string, message: string) =>
@@ -180,12 +180,12 @@ test("a scan page's time without a cache", { timeout: 10.5 * 60_000 }, async () 
     }
   } }] } });
   const summaries: object[] = [];
-  /** Pages of `action`, at least two and at most three, none begun after `boxMs`. */
+  /** Up to three pages of `action`: a third only within `boxMs`, and none but the first past `stopMs`. */
   const pages = async (stage: number, of: string, request: Omit<ScanRequest, "from">, expected: Readonly<{ shards: number; chains: number }>, boxMs: number) => {
     const name = { stage, of };
     if (Date.now() - began > stopMs) { put("skipped", name); return; }
     const taken: { readonly ms: number; readonly shardsMs: number; readonly chainsMs: number; readonly slowestShardMs: number; readonly msPerShard: number }[] = [];
-    for (const from = Date.now(); taken.length < 2 || (taken.length < 3 && Date.now() - from < boxMs);) {
+    for (const from = Date.now(); taken.length === 0 || (Date.now() - began < stopMs && (taken.length < 2 || (taken.length < 3 && Date.now() - from < boxMs)));) {
       asked = [];
       const sent = performance.now();
       await new MockActivityEnvironment(undefined, { client: timing }).run(createPopulationActivities().scanPopulation, { ...request, from: null });
@@ -215,11 +215,11 @@ test("a scan page's time without a cache", { timeout: 10.5 * 60_000 }, async () 
     await Promise.all([
       (async () => {
         while (goesOn() && spreadShards[0]!.updates < updates) {
-          await inLanes(spreadShards, 64, async (shard) => { for (let step = 0; step < 4; step += 1) await grow(shard); });
+          await inLanes(spreadShards, 24, async (shard) => { for (let step = 0; step < 4; step += 1) await grow(shard); });
         }
       })(),
       inLanes(longOnes, longShards, async (shard) => { while (goesOn() && shard.updates < long) await grow(shard); }),
-      inLanes(instances, 24, async (instance) => { while (goesOn() && instance.inputs < inputs) await give(instance); }),
+      inLanes(instances, 8, async (instance) => { while (goesOn() && instance.inputs < inputs) await give(instance); }),
     ]);
     const all = sum([...spreadShards, ...longOnes].map((shard) => shard.updates)) + sum(instances.map((instance) => instance.inputs)) - before;
     put("setup", { stage, seconds: round((Date.now() - from) / 1_000), updates: all, perSecond: round(all / (Date.now() - from) * 1_000) });
@@ -228,20 +228,20 @@ test("a scan page's time without a cache", { timeout: 10.5 * 60_000 }, async () 
   const settle = async (stage: number): Promise<void> => {
     const from = Date.now();
     await inLanes(spreadShards, 128, grow);
-    await inLanes(longOnes.filter(({ updates }) => updates > 0), longShards, grow);
+    await inLanes(longOnes, longShards, grow);
     await inLanes(instances, 128, give);
     const inputs = instances.map((instance) => instance.inputs);
     put("histories", { stage, seconds: round((Date.now() - from) / 1_000), livePerShard, shards: await shardHistories(spreadShards),
-      ...(longOnes[0]!.updates === 0 ? {} : { long: await shardHistories(longOnes) }),
+      long: await shardHistories(longOnes),
       chains: { inputs: { least: Math.min(...inputs), most: Math.max(...inputs) }, ofOne: await history(addressOf(instances[0]!)) } });
   };
   let scan!: Extract<ScanRequest["action"], { readonly kind: "scanMessage" }>;
   const measure = async (stage: number): Promise<void> => {
     const nobody = { ...scan, lookup: { ...scan.lookup, channel: channel("Operation_ConfirmSettlement", "Message_NobodyWaitsFor") } } as typeof scan;
-    await pages(stage, "shards", { population, action: nobody }, { shards, chains: 0 }, 45_000);
-    await pages(stage, "chains", { population: oneShard, action: scan }, { shards: 1, chains }, 30_000);
+    await pages(stage, "shards", { population, action: nobody }, { shards, chains: 0 }, 30_000);
+    await pages(stage, "chains", { population: oneShard, action: scan }, { shards: 1, chains }, 20_000);
     // The page ends at its last chain, whose shard need not be the last.
-    await pages(stage, "both", { population, action: scan }, { shards: shards / 2, chains }, 30_000);
+    await pages(stage, "both", { population, action: scan }, { shards: shards / 2, chains }, 20_000);
   };
 
   try {
@@ -266,14 +266,14 @@ test("a scan page's time without a cache", { timeout: 10.5 * 60_000 }, async () 
       if (found?.kind !== "scanMessage") throw new Error("the publication ordered no Message scan");
       assert.equal(keyedLookup(found.lookup).kind, "message");
       scan = found;
-      await setUp(1, livePerShard, 0, 9, 60_000);
+      await setUp(1, livePerShard, longUpdates, 9, 45_000);
     });
     await withWorker(50, async () => {
       await settle(1);
       await measure(1);
     });
     if (Date.now() - began > stopMs) { put("skipped", { stage: 2 }); return; }
-    await withWorker(2_000, () => setUp(2, 4 * livePerShard, longUpdates, 29, 130_000));
+    await withWorker(2_000, () => setUp(2, 4 * livePerShard, longUpdates, 29, 100_000));
     await withWorker(50, async () => {
       await settle(2);
       const lookup = keyedLookup(scan.lookup);
