@@ -41,7 +41,7 @@ Every `gap`, `excluded` and refused `mapped` row of the [shape ledger](../shape-
 | d5 | 581 | 387 | 15 | 179 | 0 |
 | all | 3,205 | 1,341 | 392 | 994 | 478 |
 
-Of the 478 `gap`, 994 `excluded` and 173 refused `mapped` rows, 478 resolve to Verdicts rows, 497 to Out rows, 2 to permanent classes, 464 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 403 admission codes, 166 resolve to Verdicts rows, 69 to Out rows and 168 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
+Of the 478 `gap`, 994 `excluded` and 173 refused `mapped` rows, 478 resolve to Verdicts rows, 497 to Out rows, 2 to permanent classes, 464 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 404 admission codes, 166 resolve to Verdicts rows, 69 to Out rows and 169 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
 
 | Disposition | gap | excluded | refused | codes | other |
 |---|---:|---:|---:|---:|---:|
@@ -54,7 +54,7 @@ Of the 478 `gap`, 994 `excluded` and 173 refused `mapped` rows, 478 resolve to V
 | Permanent R-P1 | 0 | 0 | 2 | 109 | 0 |
 | Permanent R-P2 | 0 | 0 | 0 | 1 | 0 |
 | Permanent R-P3 | 0 | 0 | 0 | 42 | 0 |
-| Permanent R-P4 | 0 | 0 | 0 | 8 | 0 |
+| Permanent R-P4 | 0 | 0 | 0 | 9 | 0 |
 | Permanent R-P5 | 0 | 0 | 0 | 8 | 0 |
 | Verdicts R-01 | 0 | 0 | 0 | 2 | 3 |
 | Verdicts R-02 | 0 | 0 | 0 | 0 | 0 |
@@ -237,7 +237,8 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `expression.informal` | R-P1: a condition typed `tExpression`; `expression.informal` `BpmnParse.java:4404-4407` |
 | `expression.juel.*` | R-O1 |
 | `expression.juel.malformed`, `mapping.structuredParameter.dialect`, `mapping.structuredParameter.malformed`, `scope.eventSubProcess.startDiffers`, `scope.localVariableWithoutInput` | R-P5: no reader-produced program reaches them (`Kernel/Admission/Data.lean:196`, `:122`, `:296`, `Kernel/Admission/Subscriptions.lean:465`, `Kernel/Admission/Scopes.lean:115`) |
-| `expression.juel.depth` | R-P4: the depth of an expression (`juelDepthLimit`, `Kernel/Admission/Data.lean:228`), CIB-LIM-0210 |
+| `expression.juel.depth` | R-P4: the depth of an expression (`juelDepthLimit`, `Kernel/Admission/Data.lean:219`), CIB-LIM-0210 |
+| `expression.juel.visits` | R-P4: the size of an expression (`juelVisitLimit`, `Kernel/Admission/Data.lean:223`), CIB-LIM-0209 |
 | `expression.juel.engineContext` | R-64: the engine objects `execution`, `task`, `externalTask` and `authenticatedUserId` in an expression (`Admission/Data.lean:157-158`); its `caseExecution` is CMMN (R-O6) |
 | `expression.juel.multiInstanceCounter` | R-58 |
 | `expression.juel.site` | R-O4: JUEL in a Data Association or a modeled correlation value, neither of which CIB reads (CIB-LIM-0013, CIB-LIM-0002) |

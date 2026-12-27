@@ -218,18 +218,32 @@ def juelNode (site : Site) (node : JuelNode) : List Nat × Option String :=
 reach (`packages/kernel/src/admission/data.ts` states the measurement). -/
 def juelDepthLimit : Nat := 200
 
+/-- The most nodes one evaluation of a table visits, a shared child as often as it is reached (CIB-LIM-0209), so that a
+table of few nodes cannot state more work than one that writes each of them. -/
+def juelVisitLimit : Nat := 1000
+
+/-- A node's levels and visits from those of its children, by position in the table; every count past `juelVisitLimit` is
+the next number, so the measure never computes with a larger one. -/
+def juelMeasure (measured : Array (Nat × Nat)) (children : List Nat) : Nat × Nat :=
+  let below := children.map (measured.getD · (0, 0))
+  (1 + (below.map (·.1)).foldl max 0,
+    below.foldl (init := 1) fun visits child => min (juelVisitLimit + 1) (visits + child.2))
+
 /-- The first node a Core JUEL table refuses at `site`, in node order: a child that is no earlier node, then the node's
-own refusal (`juelNode`). A table every node of which is admitted is refused where it nests deeper than `juelDepthLimit`.
-Every site that admits a JUEL text reads its table through this one check. -/
+own refusal (`juelNode`). A table every node of which is admitted is refused where it nests deeper than `juelDepthLimit`,
+then where an evaluation may visit more than `juelVisitLimit` nodes. Every site that admits a JUEL text reads its table
+through this one check. -/
 def juelNodes (nodes : List JuelNode) (site : Site := {}) : Option String :=
   if nodes.isEmpty then some "expression.juel.malformed"
   else
     let stated := nodes.map (juelNode site)
-    let levels := stated.foldl (init := (#[] : Array Nat)) fun levels (children, _) =>
-      levels.push (1 + (children.map (levels.getD · 0)).foldl max 0)
+    let measured := stated.foldl (init := (#[] : Array (Nat × Nat))) fun measured (children, _) =>
+      measured.push (juelMeasure measured children)
     (stated.zipIdx.findSome? fun ((children, refused), position) =>
       if children.all (· < position) then refused else some "expression.juel.malformed") <|>
-    if levels.foldl max 0 ≤ juelDepthLimit then none else some "expression.juel.depth"
+    if measured.any (·.1 > juelDepthLimit) then some "expression.juel.depth"
+    else if measured.any (·.2 > juelVisitLimit) then some "expression.juel.visits"
+    else none
 
 /-- The language the reader gives a JUEL text outside the pinned grammar (`kernel-reader/data.ts`). -/
 def juelLanguage : String := "urn:cibseven:expression-language:juel"

@@ -218,9 +218,12 @@ const tooLong = ((): Json => {
 })();
 /** `price < '9…9'` with 4,097 digits: a number past the evaluator's capacity. */
 const tooManyDigits = juel({ identifier: { name: "price" } }, { stringLiteral: { value: "9".repeat(4097) } }, { binary: { payload: { op: "lt", left: 0, right: 1 } } });
+/** `price / '1e-4096'`: a quotient of 4,098 digits from operands within the capacity. */
+const tooLongQuotient = juel({ identifier: { name: "price" } }, { stringLiteral: { value: "1e-4096" } }, { binary: { payload: { op: "div", left: 0, right: 1 } } });
 /** What the kernel does not evaluate for its size, with the code every site answers. */
 const capacities: readonly (readonly [string, Json, string])[] = [
   ["a text past the capacity", tooLong, "juel.textCapacity"], ["a number past the capacity", tooManyDigits, "juel.decimalRange"],
+  ["a quotient past the capacity", tooLongQuotient, "juel.decimalRange"],
 ];
 const missing = juel({ identifier: { name: "missing" } });
 

@@ -267,20 +267,45 @@ const greatest = (sizes: readonly number[]): number => sizes.reduce((most, size)
 const juelDepthLimit = 200;
 
 /**
+ * The most nodes one evaluation of a table visits, a shared child as often as it is reached (CIB-LIM-0209), so that a
+ * table of few nodes cannot state more work than one that writes each of them. The largest of 2,931 expressions in this
+ * repository's models has 12 (2026-12-28).
+ */
+const juelVisitLimit = 1000;
+
+type JuelMeasure = Readonly<{ levels: number; visits: number }>;
+
+/**
+ * A node's levels and visits from those of its children, by position in the table; every count past `juelVisitLimit` is
+ * the next number, so the measure never computes with a larger one.
+ */
+function juelMeasure(measured: readonly JuelMeasure[], children: readonly number[]): JuelMeasure {
+  let [levels, visits] = [0, 1];
+  for (const index of children) {
+    const child = measured[index] ?? { levels: 0, visits: 0 };
+    levels = Math.max(levels, child.levels);
+    visits = Math.min(juelVisitLimit + 1, visits + child.visits);
+  }
+  return { levels: levels + 1, visits };
+}
+
+/**
  * The first node a Core JUEL table refuses at `site`, in node order: a child that is no earlier node, then the node's own
- * refusal (`juelNode`). A table every node of which is admitted is refused where it nests deeper than `juelDepthLimit`.
- * Every site that admits a JUEL text reads its table through this one check.
+ * refusal (`juelNode`). A table every node of which is admitted is refused where it nests deeper than `juelDepthLimit`,
+ * then where an evaluation may visit more than `juelVisitLimit` nodes. Every site that admits a JUEL text reads its table
+ * through this one check.
  */
 export function juelNodes(nodes: readonly JuelNode[], site: Site = outsideInstances): string | null {
   if (nodes.length === 0) return "expression.juel.malformed";
-  const levels: number[] = [];
+  const measured: JuelMeasure[] = [];
   for (const [at, node] of nodes.entries()) {
     const [children, refused] = juelNode(site, node);
     if (!children.every((index) => Number.isInteger(index) && index >= 0 && index < at)) return "expression.juel.malformed";
     if (refused !== null) return refused;
-    levels.push(1 + greatest(children.map((index) => levels[index] ?? 0)));
+    measured.push(juelMeasure(measured, children));
   }
-  return greatest(levels) <= juelDepthLimit ? null : "expression.juel.depth";
+  if (measured.some(({ levels }) => levels > juelDepthLimit)) return "expression.juel.depth";
+  return measured.some(({ visits }) => visits > juelVisitLimit) ? "expression.juel.visits" : null;
 }
 
 /** The language the reader gives a JUEL text outside the pinned grammar (`kernel-reader/data.ts`). */

@@ -713,6 +713,7 @@
         "expression.juel.multiInstanceCounter",
         "expression.juel.site",
         "expression.juel.syntax",
+        "expression.juel.visits",
         "expression.outsideJuel",
         "expression.outsideSimpleBoolean",
         "expression.resource",
