@@ -101,6 +101,7 @@ export class WorkCompletionService {
         structuredCompletion: {
           catalogIdentity: form.catalogIdentity,
           resolutionActionId: computation.resolutionActionId,
+          submittedKeys: computation.submittedKeys,
           submittedValues: computation.submittedValues,
         },
       };
@@ -185,10 +186,10 @@ export class WorkCompletionService {
     );
     if (current === null) return false;
     const computation = computeStructuredFormCompletion(bound.taskDefinition, current, request);
-    return computation.kind === "accepted" && sameJson(
-      computation.submittedValues,
-      binding.structuredCompletion.submittedValues,
-    );
+    const { submittedKeys, submittedValues } = binding.structuredCompletion;
+    // The stored values stand in for the fields the repeat leaves out, so the values alone cannot tell that it does.
+    return computation.kind === "accepted" && sameJson(computation.submittedValues, submittedValues) &&
+      sameJson(computation.submittedKeys, submittedKeys);
   }
 
   #audit(

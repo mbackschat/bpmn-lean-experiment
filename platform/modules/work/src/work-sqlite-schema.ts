@@ -3,12 +3,15 @@ import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 
 import { WorkSchemaResetRequiredError } from "./work-contracts.js";
 
-const priorSchemaEpoch = 3;
-const schemaEpoch = 4;
+/** Before a definition's identity named its source overlay. */
+const overlaySchemaEpoch = 3;
+/** Before a structured completion kept the names of its submitted fields. */
+const fieldNamesSchemaEpoch = 4;
+const schemaEpoch = 5;
 
 /** What this release can open of an earlier Work store, and how it refuses another. */
 export const workSqliteStore = Object.freeze({
-  readableEpochs: Object.freeze([priorSchemaEpoch, schemaEpoch]),
+  readableEpochs: Object.freeze([overlaySchemaEpoch, fieldNamesSchemaEpoch, schemaEpoch]),
   resetRequired: () => new WorkSchemaResetRequiredError(),
 });
 
@@ -89,14 +92,18 @@ export function initializeWorkSchema(database: DatabaseSync): void {
       for (const sql of schemaObjects.values()) database.exec(sql);
       database.exec(`PRAGMA user_version = ${schemaEpoch}`);
     } else {
-      requireExactSchema(version === priorSchemaEpoch ? schemaEpoch : version, objects, database);
-      if (version === priorSchemaEpoch) {
+      const earlier = version === overlaySchemaEpoch || version === fieldNamesSchemaEpoch;
+      requireExactSchema(earlier ? schemaEpoch : version, objects, database);
+      if (version === overlaySchemaEpoch) {
         const rows = database.prepare("SELECT process_instance_id, json_type(public_instance_json, '$.definition.sourceOverlay') AS overlay_type, json_set(public_instance_json, '$.definition.sourceOverlay', json('null')) AS migrated FROM work_processes").all();
         for (const row of rows) {
           if (row.overlay_type !== null || typeof row.migrated !== "string" || typeof row.process_instance_id !== "string") throw new WorkSchemaResetRequiredError();
           const instance = decodePublicProcessInstanceIdentity(JSON.parse(row.migrated));
           database.prepare("UPDATE work_processes SET public_instance_json = ? WHERE process_instance_id = ?").run(JSON.stringify(instance), row.process_instance_id);
         }
+      }
+      if (earlier) {
+        nameSubmittedFields(database);
         database.exec(`PRAGMA user_version = ${schemaEpoch}`);
       }
     }
@@ -105,6 +112,31 @@ export function initializeWorkSchema(database: DatabaseSync): void {
     if (database.isTransaction) database.exec("ROLLBACK");
     throw error;
   }
+}
+
+/** Names the submitted fields of every earlier structured completion, as migration 0027 does in PostgreSQL. */
+function nameSubmittedFields(database: DatabaseSync): void {
+  const update = database.prepare("UPDATE work_completions SET binding_json = ? WHERE action_id = ?");
+  for (const row of database.prepare("SELECT action_id, binding_json FROM work_completions").all()) {
+    const stored = requireText(row.binding_json);
+    const named = withFieldNames(stored);
+    if (named !== stored) update.run(named, requireText(row.action_id));
+  }
+}
+
+/** The binding `stored` with the names of all its values, or as it is when it has them, needs none or is damaged: its reader tells that. */
+function withFieldNames(stored: string): string {
+  let binding: { structuredCompletion?: { submittedKeys?: unknown; submittedValues?: unknown } } | null;
+  try {
+    binding = JSON.parse(stored);
+  } catch {
+    return stored;
+  }
+  const completion = binding?.structuredCompletion;
+  if (JSON.stringify(binding) !== stored || !Array.isArray(completion?.submittedValues) || "submittedKeys" in completion) return stored;
+  const { submittedValues, ...common } = completion;
+  const submittedKeys = submittedValues.map((value: { key?: unknown } | null) => value?.key);
+  return JSON.stringify({ ...binding, structuredCompletion: { ...common, submittedKeys, submittedValues } });
 }
 
 function readSchemaObjects(database: DatabaseSync): ReadonlyMap<string, string> {

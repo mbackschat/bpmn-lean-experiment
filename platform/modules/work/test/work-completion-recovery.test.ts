@@ -11,12 +11,14 @@ import {
   WorkAuditOutboxService,
   WorkCompletionReconciliationService,
   WorkMutationService,
+  WorkRepositoryStoredValueError,
 } from "@bpmn-lean/platform-work";
 import type {
   WorkCompletionBinding,
   WorkCompletionServiceOptions,
 } from "@bpmn-lean/platform-work";
 
+import { textBeforeFieldNames, upgradedStructuredBinding } from "./support/structured-completion-before-field-names.ts";
 import {
   claimInput,
   completionAudit,
@@ -248,6 +250,35 @@ for (const [column, value] of [
     assert.deepEqual((await start(committed)).requests.map(({ stimulus }) => stimulus.commandId), ["complete-1"]);
     assert.equal((await repository.getCompletionAction("complete-1"))?.state, "committed");
     assert.equal(reported.length, 1);
+  });
+});
+
+test("a structured completion stored without its field names is readable after the upgrade and is recovered", async () => {
+  await withPlatform(async ({ claim, start, repository, databaseFile }) => {
+    await claim();
+    const binding = upgradedStructuredBinding("complete-1");
+    assert.equal((await repository.reserveCompletion({ binding, audit: completionAudit(binding, "reserved") })).kind, "reserved");
+    const earlier = new DatabaseSync(databaseFile);
+    earlier.prepare("UPDATE work_completions SET binding_json = ?").run(textBeforeFieldNames(binding));
+    // Damage is told when its row is read, and does not keep the store from opening.
+    earlier.prepare(`
+      INSERT INTO work_completions
+      SELECT 'damaged', actor_id, hosting_process_instance_id, task_process_instance_id, element_id, activation,
+        claim_generation, ?, 'rejected', NULL
+      FROM work_completions
+    `).run(textBeforeFieldNames(binding).slice(0, -40));
+    earlier.exec("PRAGMA user_version = 4");
+    earlier.close();
+    await assert.rejects(repository.getCompletionAction("complete-1"), WorkRepositoryStoredValueError);
+
+    await new SqliteWorkRepository(databaseFile).close();
+    assert.deepEqual(await repository.getCompletionAction("complete-1"), { binding, state: "reserved", result: null });
+    await assert.rejects(repository.getCompletionAction("damaged"), WorkRepositoryStoredValueError);
+    const { requests } = await start(committed);
+    assert.deepEqual(requests.map(({ stimulus }) => stimulus.submittedValues),
+      [binding.structuredCompletion.submittedValues.map(({ key, value }) => ({ name: key, value }))]);
+    assert.equal((await repository.getCompletionAction("complete-1"))?.state, "committed");
+    assert.deepEqual(await repository.getClaim(task), { claimGeneration: 2, claim: null });
   });
 });
 

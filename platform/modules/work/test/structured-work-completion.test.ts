@@ -275,6 +275,67 @@ test("catalog-bound __proto__ input reaches the canonical engine patch as data",
   }
 });
 
+test("a repeat under one action that submits other fields is a conflict, whatever values they resolve to", async () => {
+  const reason = { resolutionReason: "Duplicate" };
+  for (const [first, repeat] of [
+    [{ ...reason, riskFlags: ["high"] }, reason],
+    [reason, { ...reason, riskFlags: null }],
+  ]) {
+    const harness = await createHarness();
+    try {
+      await claim(harness);
+      assert.equal((await harness.service.completeTask("abort-1", structuredRequest("abort", first!))).kind, "result");
+      assert.deepEqual(await harness.service.completeTask("abort-1", structuredRequest("abort", repeat!)), { kind: "conflict" });
+      assert.equal(harness.completionCalls, 1);
+    } finally {
+      await harness.close();
+    }
+  }
+});
+
+test("a repeat of an action whose named fields an upgrade could not know is a conflict", async () => {
+  const [earlier, harness] = [await createHarness(), await createHarness()];
+  const request = structuredRequest("abort", { resolutionReason: "Duplicate", riskFlags: ["high"] });
+  try {
+    await claim(earlier);
+    await earlier.service.completeTask("abort-1", request);
+    const binding = (await earlier.repository.getCompletionAction("abort-1"))?.binding;
+    if (binding === undefined || !("structuredCompletion" in binding)) assert.fail("the structured action is stored");
+    await claim(harness);
+    // As migration 0027 leaves it: the resolution variable is among the names, which no request can send.
+    const submittedKeys = binding.structuredCompletion.submittedValues.map(({ key }) => key);
+    assert.deepEqual(submittedKeys, ["resolution", "resolutionReason", "riskFlags"]);
+    assert.equal((await harness.repository.reserveCompletion({
+      binding: { ...binding, structuredCompletion: { ...binding.structuredCompletion, submittedKeys } },
+      audit: {
+        eventId: "reserved-1", actorId: binding.actorId, recordedAt: "2026-08-16T10:00:00.000Z",
+        hostingProcessInstanceId: binding.task.hostingProcessInstanceId, taskId: binding.task.taskId,
+        action: { kind: "completion", actionId: "abort-1", outcome: "reserved" },
+      },
+    })).kind, "reserved");
+    assert.deepEqual(await harness.service.completeTask("abort-1", request), { kind: "conflict" });
+    assert.equal(harness.completionCalls, 0);
+  } finally {
+    await earlier.close();
+    await harness.close();
+  }
+});
+
+test("a repeat that names the same fields in another order is the same request", async () => {
+  const harness = await createHarness();
+  try {
+    await claim(harness);
+    const first = await harness.service.completeTask("abort-1",
+      structuredRequest("abort", { resolutionReason: "Duplicate", riskFlags: ["low", "high"] }));
+    assert.equal(first.kind, "result");
+    assert.deepEqual(await harness.service.completeTask("abort-1",
+      structuredRequest("abort", { riskFlags: ["high", "low"], resolutionReason: "Duplicate" })), first);
+    assert.equal(harness.completionCalls, 1);
+  } finally {
+    await harness.close();
+  }
+});
+
 async function createHarness(options: Readonly<{
   catalog?: HumanTaskCatalogV1;
   inputVariables?: readonly unknown[];
