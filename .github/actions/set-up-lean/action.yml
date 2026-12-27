@@ -15,6 +15,7 @@ runs:
         build: false
         test: false
         use-mathlib-cache: false
+        lake-package-directory: no/such/folder
 
     - name: Wait before the second attempt
       if: steps.first.outcome == 'failure'
@@ -33,6 +34,7 @@ runs:
         build: false
         test: false
         use-mathlib-cache: false
+        lake-package-directory: no/such/folder
 
     - name: Wait before the third attempt
       if: steps.second.outcome == 'failure'
