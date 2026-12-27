@@ -179,6 +179,28 @@ test("pending Retry blocks duplicates and returns focus after commitment", async
   await expect(page.getByRole("heading", { name: "Current incidents" })).toBeFocused();
 });
 
+test("a repeated Retry says first that the handler runs again, and names the later generation @responsive", async ({ page }) => {
+  const capture = await openIncident(page);
+  const warning = page.getByText(
+    "This step failed again after an earlier Retry. Another Retry calls its handler again, and anything the handler writes outside this Process can be written again.",
+    { exact: true },
+  );
+  await expect(warning).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to incidents" }).click();
+  await page.getByRole("button", {
+    name: `View incident ${operationsFixtureLabels.secondProcess} ${operationsFixtureLabels.secondElement} activation 1 generation 2`,
+  }).click();
+  await expect(warning).toBeVisible();
+  const overview = page.locator('[data-ui="incident-overview"]');
+  await assertNoOverflow(overview, "repeated incident overview");
+  await assertOwnedActionsFit(overview);
+  const retry = page.getByRole("button", { name: "Retry", exact: true });
+  await expect(retry).toHaveAccessibleDescription(await warning.innerText());
+  await retry.click();
+  await expect(page.getByRole("heading", { name: "Current incidents" })).toBeFocused();
+  expect(capture.actions.map(({ body }) => JSON.parse(body).incidentId.generation)).toEqual([2]);
+});
+
 test("response-loss Retry keeps exact public bytes and private facts absent", async ({ page }) => {
   const consoleMessages: string[] = [];
   page.on("console", (message) => { consoleMessages.push(message.text()); });

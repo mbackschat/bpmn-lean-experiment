@@ -64,12 +64,14 @@ const primaryIncident = incident(
   operationsFixtureLabels.element,
   definition,
   true,
+  1,
 );
 const secondaryIncident = incident(
   operationsFixtureLabels.secondProcess,
   operationsFixtureLabels.secondElement,
   retryOnlyDefinition,
   false,
+  2,
 );
 
 export async function installOperationsApiFixtures(
@@ -152,9 +154,10 @@ function incident(
   elementId: string,
   exactDefinition: ReturnType<typeof definitionVersion>,
   cancellable: boolean,
+  generation: number,
 ) {
   const effectId = { processInstanceId, elementId, activation: 1 } as const;
-  const incidentId = { effectId, generation: 1 } as const;
+  const incidentId = { effectId, generation } as const;
   const retry = { kind: "retryIncident", incidentId } as const;
   const cancel = {
     kind: "cancelIncidentProcess",
