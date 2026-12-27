@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_ConditionalBoundary"
+  targetNamespace="urn:bpmn-lean:scenarios:effect-later-runs:conditional-boundary">
+  <bpmn:process id="Process_ConditionalBoundary" name="An interrupting Conditional boundary on the charge" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Ordered" />
+    <bpmn:serviceTask
+      id="ServiceTask_Charge"
+      name="Charge the order"
+      implementation="urn:bpmn-lean:effect:probe-v1"
+      camunda:delegateExpression="${bpmnLeanEffectHandler}"
+      camunda:asyncBefore="true">
+    </bpmn:serviceTask>
+    <bpmn:userTask id="UserTask_Close" name="Close the order" />
+    <bpmn:endEvent id="EndEvent_Closed" />
+    <bpmn:sequenceFlow id="Flow_Ordered_Charge" sourceRef="StartEvent_Ordered" targetRef="ServiceTask_Charge" />
+    <bpmn:sequenceFlow id="Flow_Charge_Close" sourceRef="ServiceTask_Charge" targetRef="UserTask_Close" />
+    <bpmn:sequenceFlow id="Flow_Close_Closed" sourceRef="UserTask_Close" targetRef="EndEvent_Closed" />
+    <bpmn:boundaryEvent id="Boundary_Stop" attachedToRef="ServiceTask_Charge" cancelActivity="true">
+      <bpmn:conditionalEventDefinition id="ConditionalEventDefinition_Stop">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${x == 'stop'}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="UserTask_Stopped" name="Handle the stopped order" />
+    <bpmn:endEvent id="EndEvent_Stopped" />
+    <bpmn:sequenceFlow id="Flow_Stop_Stopped" sourceRef="Boundary_Stop" targetRef="UserTask_Stopped" />
+    <bpmn:sequenceFlow id="Flow_Stopped_Stopped" sourceRef="UserTask_Stopped" targetRef="EndEvent_Stopped" />
+  </bpmn:process>
+</bpmn:definitions>

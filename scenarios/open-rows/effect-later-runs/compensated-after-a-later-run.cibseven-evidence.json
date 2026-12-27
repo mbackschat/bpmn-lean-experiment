@@ -1,0 +1,629 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "effect-later-runs-compensated-after-a-later-run",
+    "sha256": "04d326f8788013ca38b2750d25414ea928dd72f0c370c5bbd7729614c9ce8758"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "f8d21e999bb7e0df3a8d3cee3fb6066b7f4bb9925a4f7c9132a1f4cc3264c44c"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "undone",
+            "value": {
+              "kind": "string",
+              "value": "-"
+            }
+          },
+          {
+            "name": "x",
+            "value": {
+              "kind": "integer",
+              "value": 1
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "charge-fails",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 1000,
+        "variables": [
+          {
+            "name": "undone",
+            "value": {
+              "kind": "string",
+              "value": "-"
+            }
+          },
+          {
+            "name": "x",
+            "value": {
+              "kind": "integer",
+              "value": 1
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-price",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 2000,
+        "variables": [
+          {
+            "name": "undone",
+            "value": {
+              "kind": "string",
+              "value": "-"
+            }
+          },
+          {
+            "name": "x",
+            "value": {
+              "kind": "integer",
+              "value": 2
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "charge-succeeds",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 3000,
+        "variables": [
+          {
+            "name": "undone",
+            "value": {
+              "kind": "string",
+              "value": "-CP"
+            }
+          },
+          {
+            "name": "x",
+            "value": {
+              "kind": "integer",
+              "value": 2
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-close",
+        "processInstanceCount": 0,
+        "engineClockTimeMs": 4000,
+        "variables": [
+          {
+            "name": "undone",
+            "value": {
+              "kind": "string",
+              "value": "-CP"
+            }
+          },
+          {
+            "name": "x",
+            "value": {
+              "kind": "integer",
+              "value": 2
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "start",
+        "tasks": [
+          {
+            "elementId": "UserTask_Price",
+            "name": "Correct the price"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "charge-fails",
+        "tasks": [
+          {
+            "elementId": "UserTask_Price",
+            "name": "Correct the price"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-price",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "charge-succeeds",
+        "tasks": [
+          {
+            "elementId": "UserTask_Close",
+            "name": "Close the order"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-close",
+        "tasks": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "start",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "charge-fails",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "complete-price",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "charge-succeeds",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "complete-close",
+        "jobs": []
+      }
+    ],
+    "effectJobs": [
+      {
+        "afterCommandId": "start",
+        "jobs": [
+          {
+            "elementId": "ServiceTask_Charge",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "charge-fails",
+        "jobs": [
+          {
+            "elementId": "ServiceTask_Charge",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-price",
+        "jobs": [
+          {
+            "elementId": "ServiceTask_Charge",
+            "activation": 1,
+            "protocol": "urn:bpmn-lean:effect:probe-v1",
+            "handler": "bpmnLeanEffectHandler",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false
+          }
+        ]
+      },
+      {
+        "afterCommandId": "charge-succeeds",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "complete-close",
+        "jobs": []
+      }
+    ],
+    "incidentJobs": [
+      {
+        "afterCommandId": "start",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "12",
+            "retries": 3,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "ServiceTask_Charge",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "charge-fails",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "12",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "ServiceTask_Charge",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "complete-price",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": [
+          {
+            "publicJobId": "12",
+            "retries": 2,
+            "executable": true,
+            "dueDatePresent": false,
+            "processInstanceId": "5",
+            "elementId": "ServiceTask_Charge",
+            "incident": null
+          }
+        ]
+      },
+      {
+        "afterCommandId": "charge-succeeds",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": []
+      },
+      {
+        "afterCommandId": "complete-close",
+        "createIncidentOnFailedJobEnabled": true,
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "charge-fails",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "complete-price",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "charge-succeeds",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "complete-close",
+        "state": "COMPLETED"
+      }
+    ],
+    "effectExecutions": [
+      {
+        "afterCommandId": "charge-fails",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 1,
+        "mutations": 1,
+        "initialRetries": 3,
+        "retriesAfterFirstFailure": 2
+      },
+      {
+        "afterCommandId": "charge-succeeds",
+        "schedule": "incidentReportRetrySuccess",
+        "invocations": 2,
+        "mutations": 1,
+        "initialRetries": 2,
+        "retriesAfterFirstFailure": null
+      }
+    ],
+    "mappingExecutions": [
+      {
+        "afterCommandId": "charge-succeeds",
+        "handler": "script:ScriptTask_UndoCharge",
+        "arguments": [],
+        "localPatch": [],
+        "invocations": 1
+      },
+      {
+        "afterCommandId": "charge-succeeds",
+        "handler": "script:ScriptTask_UndoPrice",
+        "arguments": [],
+        "localPatch": [],
+        "invocations": 1
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "undone",
+            "value": {
+              "kind": "string",
+              "value": "-"
+            }
+          },
+          {
+            "name": "x",
+            "value": {
+              "kind": "integer",
+              "value": 1
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "ServiceTask_Charge",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "UserTask_Price",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Correct the price",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "charge-fails",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 1000,
+        "variables": [
+          {
+            "name": "undone",
+            "value": {
+              "kind": "string",
+              "value": "-"
+            }
+          },
+          {
+            "name": "x",
+            "value": {
+              "kind": "integer",
+              "value": 1
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "ServiceTask_Charge",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "UserTask_Price",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Correct the price",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "complete-price",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 2000,
+        "variables": [
+          {
+            "name": "undone",
+            "value": {
+              "kind": "string",
+              "value": "-"
+            }
+          },
+          {
+            "name": "x",
+            "value": {
+              "kind": "integer",
+              "value": 2
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "ServiceTask_Charge",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
+              "operation": "urn:bpmn-lean:effect-operation:probe-v1",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "charge-succeeds",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 3000,
+        "variables": [
+          {
+            "name": "undone",
+            "value": {
+              "kind": "string",
+              "value": "-CP"
+            }
+          },
+          {
+            "name": "x",
+            "value": {
+              "kind": "integer",
+              "value": 2
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "UserTask_Close",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Close the order",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "complete-close",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "completed",
+        "logicalTimeMs": 4000,
+        "variables": [
+          {
+            "name": "undone",
+            "value": {
+              "kind": "string",
+              "value": "-CP"
+            }
+          },
+          {
+            "name": "x",
+            "value": {
+              "kind": "integer",
+              "value": 2
+            }
+          }
+        ],
+        "openWaits": []
+      }
+    ]
+  }
+}

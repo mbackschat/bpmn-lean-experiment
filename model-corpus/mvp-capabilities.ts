@@ -744,6 +744,7 @@ export const mvpBpmnRestrictions: ReadonlyArray<MvpBpmnRestriction> = Object.fre
   refusal("listener.task.profile", "A camunda:taskListener of a User Task other than a timeout or script one: the kernel carries each in the IL, in document order, but runs none yet.", "WORK-SEMANTICS-SPEC; CIB-LIM-0178"),
   refusal("listener.task.script", "A User Task's task listener implemented by a camunda:script: its writes cannot be declared before it runs.", "WORK-SEMANTICS-SPEC; CIB-LIM-0178"),
   refusal("mapping.local", "A Call's camunda:in or camunda:out copy written local=\"true\", whose scope rule the kernel does not decide yet.", "WORK-SEMANTICS-SPEC; DATA-SEMANTICS-SPEC"),
+  refusal("mapping.parameter.script", "A camunda:script as the value of an input or output parameter, whole or nested in a camunda:list or camunda:map: CIB runs a script engine inside the mapping, where the kernel evaluates no script.", "DATA-SEMANTICS-SPEC; CIB-LIM-0085"),
   refusal("message.correlation.modeled", "A correlated catch under messageCorrelation = apiCriteria: CIB executes no modeled correlation key.", "SUBSCRIPTIONS-SEMANTICS-SPEC; CIB-LIM-0002"),
   refusal("message.duplicateName", "Two Message subscriptions of one CIB event scope and start mark with one name, a literal by its text and an expression by its parsed form.", "SUBSCRIPTIONS-SEMANTICS-SPEC; CIB-LIM-0022"),
   refusal("message.unnamed", "A Message without a name or with a blank one, where Messages are addressed by name.", "SUBSCRIPTIONS-SEMANTICS-SPEC; CIB-LIM-0022"),
