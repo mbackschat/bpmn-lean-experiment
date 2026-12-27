@@ -91,7 +91,7 @@ import {
 } from "./host.js";
 import {
   addDoubles, decimalOfDouble, divideDoubles, doubleOfDecimal, doubleOfText, multiplyDoubles, negateDouble, orderDoubles, remainderDoubles,
-  subtractDoubles, textOfDouble,
+  subtractDoubles, textOfDouble, wholeOfDouble,
 } from "./il/double.js";
 import { ResolvedTag, cron, periodMs, type Resolved } from "./il/timer.js";
 import { runStimuli as runInstances } from "./population.js";
@@ -1102,6 +1102,7 @@ function doubleAnswer(batchCase: unknown): JsonValue {
     write: [1, () => textOfDouble(bits(first))],
     ofDecimal: [2, () => doubleOfDecimal(number(first), number(second)).toString()],
     toDecimal: [1, () => decimalOfDouble(bits(first))?.map(String) ?? null],
+    whole: [2, () => wholeOfDouble(bits(first), number(second)).toString()],
   };
   const rule = Object.hasOwn(answers, operation) ? answers[operation] : undefined;
   if (rule === undefined || rule[0] !== operands.length) throw new Error(`double-operation-unknown: ${operation}`);

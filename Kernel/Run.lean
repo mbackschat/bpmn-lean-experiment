@@ -747,6 +747,8 @@ def doubleAnswer (case : Json) : Except String Json := do
   | "toDecimal", [value] =>
     return nullable (Double.decimalOfDouble? (← bits value)) fun (coefficient, scale) =>
       Json.arr #[Json.str (toString coefficient), Json.str (toString scale)]
+  | "whole", [value, bound] =>
+    return Json.str (toString (Double.wholeOfDouble (← bits value) (← number bound).toNat))
   | operation, _ => throw s!"double-operation-unknown: {operation}"
 
 /-- The strict codecs' answer for a program text: its refusal, or `null` and the program's canonical encoding. -/

@@ -48,6 +48,7 @@ export function intClassInRange(carrier: IntClass, value: number): boolean {
  * whose type it keeps, beside the untyped `null` of every other source. No expression observes the type; every typed
  * null is outside the admitted value domain until Product 2's forms deliver one.
  */
+// guard-exception(3): the type a typed null keeps, which no expression reads, not a copy of JUEL's `JVal`.
 export enum NullTypeTag {
   Untyped = "untyped",
   Boolean = "boolean",

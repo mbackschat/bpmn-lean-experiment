@@ -24,10 +24,9 @@ const str = (value: string): Json => ({ kind: "string", value });
 /** A String as the kernel state holds it. */
 const held = (value: string): unknown => ({ tag: "string", value });
 const reads = (name: string): Json => juel({ identifier: { name } });
-/** `${'1.5' + 1 > 2}`: admitted, but its Double sum is `unsupported` when it runs. */
-const doubleAtRunTime = juel(
-  { stringLiteral: { value: "1.5" } }, { integer: { digits: "1" } }, { binary: { payload: { op: "add", left: 0, right: 1 } } },
-  { integer: { digits: "2" } }, { binary: { payload: { op: "gt", left: 2, right: 3 } } },
+/** `${'é'.toUpperCase()}`: admitted, but `unsupported` when it runs. */
+const unsupportedAtRunTime = juel(
+  { stringLiteral: { value: "é" } }, { call: { payload: { receiver: 0, target: "toUpperCase", args: [] } } },
 );
 
 function cib(outputContext: string): Json {
@@ -74,9 +73,9 @@ const root = (outcome: Outcome): unknown => outcome.ok
 const chained = [mapping("total", reads("amount")), mapping("summary", reads("total"))];
 
 test("an input that fails ends the entry before a later unsupported one is reached", () => {
-  const inputs = [mapping("a", reads("missing")), mapping("b", doubleAtRunTime)];
+  const inputs = [mapping("a", reads("missing")), mapping("b", unsupportedAtRunTime)];
   assert.deepEqual(root(run(userTask("activityScope", { inputs }))), { tag: "rolledBack", code: "unknown-variable" });
-  assert.deepEqual(root(run(userTask("activityScope", { inputs: [...inputs].reverse() }))), { tag: "unsupported", code: "juel.double" });
+  assert.deepEqual(root(run(userTask("activityScope", { inputs: [...inputs].reverse() }))), { tag: "unsupported", code: "juel.nonAsciiText" });
 });
 
 test("an input target named twice holds the value written last", () => {
@@ -106,8 +105,8 @@ test("an output target named twice holds the value written last", () => {
 });
 
 test("a Data Association source that is unavailable does not hide a later unsupported one", () => {
-  const inputs = [mapping("a", variable("missing"), "dataAssociation"), mapping("b", doubleAtRunTime)];
-  assert.deepEqual(root(run(userTask("activityScope", { inputs }))), { tag: "unsupported", code: "juel.double" });
+  const inputs = [mapping("a", variable("missing"), "dataAssociation"), mapping("b", unsupportedAtRunTime)];
+  assert.deepEqual(root(run(userTask("activityScope", { inputs }))), { tag: "unsupported", code: "juel.nonAsciiText" });
 });
 
 test("under the CIB output context a User Task's later output reads an earlier one's target", () => {

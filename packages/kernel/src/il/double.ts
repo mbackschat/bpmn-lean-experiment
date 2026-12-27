@@ -174,7 +174,7 @@ export function remainderDoubles(left: bigint, right: bigint): bigint {
 }
 
 /**
- * The order of Java's `<` and `>`, negative, zero or positive: none beside a NaN, and the two zeros are equal, which
+ * The order of Java's `<` and `>`, −1, 0 or 1: none beside a NaN, and the two zeros are equal, which
  * `Double.equals`, equality of bits, tells apart.
  */
 export function orderDoubles(left: bigint, right: bigint): number | null {
@@ -211,6 +211,27 @@ export function decimalOfDouble(bits: bigint): readonly [coefficient: bigint, sc
   }
   const coefficient = significand * 5n ** BigInt(scale);
   return [negative ? -coefficient : coefficient, BigInt(scale)];
+}
+
+/**
+ * The double as a whole number of a signed Java type whose least value is `-bound`, as `longValue` (`2^63`) and `intValue`
+ * (`2^31`) give it: cut toward zero and held at the type's bounds, a NaN 0.
+ */
+export function wholeOfDouble(bits: bigint, bound: bigint): bigint {
+  const decoded = decode(bits);
+  switch (decoded.tag) {
+    case DecodedTag.Nan:
+      return 0n;
+    case DecodedTag.Infinite:
+      return decoded.negative ? -bound : bound - 1n;
+    case DecodedTag.Finite: {
+      const { negative, significand, exponent } = decoded.value;
+      const magnitude = raised(significand, exponent) / raised(1n, -exponent);
+      if (negative) return magnitude > bound ? -bound : -magnitude;
+      return magnitude >= bound ? bound - 1n : magnitude;
+    }
+  }
+  return assertNever(decoded);
 }
 
 // `Double.valueOf(String)`
@@ -273,7 +294,7 @@ export function digitCount(numeral: DoubleNumeral): number {
 }
 
 /** The double nearest the number the text spells. */
-function nearestDouble(numeral: DoubleNumeral): bigint {
+export function nearestDouble(numeral: DoubleNumeral): bigint {
   switch (numeral.tag) {
     case DoubleNumeralTag.Nan:
       return nanBits;
