@@ -168,6 +168,32 @@ test("decodes exact source-bound structured detail and refuses identity drift", 
   }), /exact catalog binding/u);
 });
 
+test("an Integer outside its field's range is of the field's type, and only another type is incompatible", () => {
+  const amount = {
+    key: "amount", label: "Amount", helpText: null, defaultValue: null, visibleForActions: "all", requiredForActions: [],
+    kind: "integer", minimum: 0, maximum: 100,
+  } as const;
+  const detail = (currentValue: object, compatibility: string) => ({
+    workTask,
+    form: {
+      schemaVersion: "bpmn-lean-structured-task-form/v1",
+      catalogIdentity: {
+        processId: definition.processId, version: definition.version, sourceSha256: definition.source.sha256,
+        semanticProfile: definition.semanticProfile,
+      },
+      taskDefinition: { ...taskDefinition, form: { ...taskDefinition.form, fields: [amount] } },
+      fields: [{ key: "amount", currentValue, compatibility }],
+    },
+  });
+  for (const value of [-3, 101]) {
+    const outside = detail({ kind: "integer", value }, "compatible");
+    assert.deepEqual(decodePublicTaskDetail(outside), outside);
+    assert.throws(() => decodePublicTaskDetail(detail({ kind: "integer", value }, "incompatible")));
+  }
+  const text = detail({ kind: "string", value: "-3" }, "incompatible");
+  assert.deepEqual(decodePublicTaskDetail(text), text);
+});
+
 test("decodes only the issue-first form validation error envelope", () => {
   const response = {
     error: {

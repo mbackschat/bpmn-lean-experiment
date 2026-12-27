@@ -109,7 +109,7 @@ export function StructuredWorkForm({
           <ul>
             {effectiveIssues.map((issue, index) => (
               <li key={`${issue.code}-${issueTargetKey(issue)}-${index}`}>
-                {validationIssueMessage(issue.code)}
+                {issueMessage(issue, form)}
               </li>
             ))}
           </ul>
@@ -122,7 +122,7 @@ export function StructuredWorkForm({
           );
           const errorMessage = fieldIssues[0] === undefined
             ? undefined
-            : validationIssueMessage(fieldIssues[0].code);
+            : issueMessage(fieldIssues[0], form);
           const required = field.requiredForActions.includes(selectedActionId);
           const value = draft[field.key];
           return (
@@ -224,7 +224,8 @@ function StructuredFieldControl({
           name={field.key}
           type="number"
           inputProps={{
-            inputMode: "numeric",
+            // Safari's numeric keypad has no minus sign.
+            ...(field.minimum < 0 ? {} : { inputMode: "numeric" as const }),
             min: field.minimum,
             max: field.maximum,
             step: 1,
@@ -272,12 +273,10 @@ function StructuredFieldControl({
 export function initialStructuredFormDraft(
   form: PublicStructuredTaskFormV1,
 ): Readonly<Record<string, unknown>> {
-  const draft: Record<string, unknown> = {};
-  form.taskDefinition.form.fields.forEach((field, index) => {
-    const current = form.fields[index]!;
-    draft[field.key] = initialFieldValue(current.currentValue, field.defaultValue);
-  });
-  return Object.freeze(draft);
+  // `Object.fromEntries` defines each key, so a field named `__proto__` is one like any other.
+  return Object.freeze(Object.fromEntries(form.taskDefinition.form.fields.map((field, index) =>
+    [field.key, initialFieldValue(form.fields[index]!.currentValue, field.defaultValue)] as const
+  )));
 }
 
 export function visibleStructuredFields(
@@ -300,7 +299,7 @@ export function prepareStructuredFormSubmission(
     return rejected([issue(FormValidationIssueCode.UnknownResolutionAction, { kind: "resolutionAction" })]);
   }
   const issues: FormValidationIssue[] = [];
-  const fields: Record<string, unknown> = {};
+  const fields: (readonly [string, unknown])[] = [];
   form.taskDefinition.form.fields.forEach((field, index) => {
     const current = form.fields[index]!;
     if (current.compatibility === "incompatible") {
@@ -311,7 +310,7 @@ export function prepareStructuredFormSubmission(
     const result = normalizeDraftField(field, draft[field.key], resolutionActionId);
     switch (result.kind) {
       case "accepted":
-        fields[field.key] = result.value;
+        fields.push([field.key, result.value]);
         return;
       case "rejected":
         issues.push(issue(result.code, { kind: "field", key: field.key }));
@@ -323,7 +322,7 @@ export function prepareStructuredFormSubmission(
     kind: "accepted" as const,
     submission: Object.freeze({
       resolutionActionId,
-      fields: Object.freeze(structuredClone(fields)),
+      fields: Object.freeze(structuredClone(Object.fromEntries(fields))),
     }),
   });
 }
@@ -500,6 +499,14 @@ function issueTargetKey(issue: FormValidationIssue): string {
     case "form":
       return "form";
   }
+}
+
+function issueMessage(issue: FormValidationIssue, form: PublicStructuredTaskFormV1): string {
+  const { target } = issue;
+  const field = target.kind === "field" ? form.taskDefinition.form.fields.find(({ key }) => key === target.key) : undefined;
+  return issue.code === FormValidationIssueCode.ValueOutOfRange && field?.kind === "integer"
+    ? `Enter a whole number from ${field.minimum} to ${field.maximum}.`
+    : validationIssueMessage(issue.code);
 }
 
 function validationIssueMessage(code: FormValidationIssueCode): string {

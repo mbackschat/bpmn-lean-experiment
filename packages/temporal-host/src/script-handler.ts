@@ -28,7 +28,12 @@ export class UnsupportedScriptFormat extends Error {
   override readonly name = "UnsupportedScriptFormat";
 }
 
-/** Java's `int` range within the portable Integer domain, the result CIB stores as an `Integer` (P1). */
+/**
+ * Java's `int` range, the integer-valued results the profile stores as an Integer. The number alone decides: CIB may
+ * store the same number as a `Double`, which the source does not tell (CIB-LIM-0052). Nothing after this host checks
+ * the range of a Script Task's result again.
+ */
+const minResultInteger = -(2 ** 31);
 const maxResultInteger = 2 ** 31 - 1;
 
 /**
@@ -78,7 +83,8 @@ function resultValue(value: unknown): JsonValue | null | undefined {
     case "undefined": return null;
     case "boolean": return { kind: "boolean", value };
     case "number":
-      return Number.isInteger(value) && value >= 0 && value <= maxResultInteger ? { kind: "integer", value: value + 0 } : undefined;
+      // Adding 0 makes negative zero the Integer 0.
+      return Number.isInteger(value) && value >= minResultInteger && value <= maxResultInteger ? { kind: "integer", value: value + 0 } : undefined;
     case "string":
       return value.isWellFormed() && Buffer.byteLength(value, "utf8") <= defaultBounds.textBytes ? { kind: "string", value } : undefined;
     case "object": return value === null ? null : undefined;

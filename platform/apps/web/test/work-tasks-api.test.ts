@@ -45,6 +45,12 @@ test("rejects escaped-equivalent duplicate keys in a Work response", async () =>
   await assert.rejects(client.listTasks(), WorkProtocolError);
 });
 
+test("reads the negative Integers of a structured form, and none beside them", async () => {
+  const detail = structuredDetail({ minimum: -10, maximum: -1, defaultValue: -3 }, 50);
+  assert.deepEqual(await clientReturning(detail).getTask(taskId), detail);
+  await assert.rejects(clientReturning(structuredDetail({ minimum: 0, maximum: 1, defaultValue: 0 }, -50)).getTask(taskId), WorkProtocolError);
+});
+
 test("refuses Boolean stringification in strict task detail", async () => {
   const client = clientReturning({
     workTask: {
@@ -135,4 +141,45 @@ function clientReturning(body: unknown): WorkApiClient {
     JSON.stringify(body),
     { status: 200, headers: { "content-type": "application/json" } },
   ));
+}
+
+function structuredDetail(amount: Readonly<{ minimum: number; maximum: number; defaultValue: number }>, worklistPriority: number) {
+  const version = { processId: "Review_Process", version: 1, semanticProfile: "profile-1" };
+  return {
+    workTask: {
+      task: { id: taskId, name: "Review", state: "active", metadata: { assignment: { candidates: [{ kind: "group", id: "reviewers" }] } } },
+      hostingInstance: {
+        processInstanceId: "host-1",
+        definition: {
+          ...version,
+          source: { kind: "bpmnSource", id: "review.bpmn", sha256: "a".repeat(64), byteLength: 42, declaredEncoding: null, decodedAs: "UTF-8" },
+          sourceOverlay: null,
+          startCapabilities: { messageStarts: [], timerStarts: [] },
+        },
+      },
+      claimGeneration: 1,
+      claim: { actorId: "demo-user", generation: 1 },
+      claimableByCurrentActor: false,
+      catalogPresentation: { worklistPriority },
+    },
+    form: {
+      schemaVersion: "bpmn-lean-structured-task-form/v1",
+      catalogIdentity: { ...version, sourceSha256: "a".repeat(64) },
+      taskDefinition: {
+        elementId: "Review",
+        description: "Review",
+        worklistPriority,
+        form: {
+          schemaVersion: "bpmn-lean-structured-form/v1",
+          fields: [{ key: "amount", label: "Amount", helpText: null, visibleForActions: "all", requiredForActions: [], kind: "integer", ...amount }],
+          actions: [
+            { id: "approve", label: "Approve", intent: "primary", resolutionValue: "approved" },
+            { id: "abort", label: "Abort", intent: "destructive", resolutionValue: "aborted" },
+          ],
+          resolutionVariable: "resolution",
+        },
+      },
+      fields: [{ key: "amount", currentValue: { kind: "integer", value: -3 }, compatibility: "compatible" }],
+    },
+  };
 }

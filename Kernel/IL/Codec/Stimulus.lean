@@ -399,12 +399,12 @@ def hostRequestToJson : HostRequest → Json
   | .listener payload => Json.mkObj [("kind", "listener"), ("request", listenerRequestToJson payload)]
 
 /-- Whether an answered value lies in the Script value domain (SCRIPT-SEMANTICS-SPEC, selected contract, item 5): null,
-for `undefined` and `null` alike, a Boolean, an Integer in Java's non-negative `int` range, or a String within the
-portable String bound. -/
+for `undefined` and `null` alike, a Boolean, an Integer in Java's `int` range, or a String within the portable String
+bound. -/
 def scriptDomain (value : Value) : Bool :=
   match value with
   | .null _ | .bool _ => true
-  | .int number _ => decide (0 ≤ number) && withinJavaInt number
+  | .int number _ => withinJavaInt number
   | .string text => text.utf8ByteSize ≤ ({} : Bounds).textBytes
   | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ | .opaque _ => false
 

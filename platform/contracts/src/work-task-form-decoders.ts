@@ -4,7 +4,7 @@ import {
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
-import { decodeHumanTaskCatalogV1 } from "./human-task-catalog-decoders.js";
+import { decodeHumanTaskCatalogV1, structuredFormSignedPositions } from "./human-task-catalog-decoders.js";
 import { humanTaskCatalogSchemaVersion } from "./human-task-catalog.js";
 import type { StructuredFieldV1 } from "./human-task-catalog.js";
 import { serializeCanonicalJsonValue } from "./canonical-json.js";
@@ -39,6 +39,9 @@ type TextEncoderConstructor = new () => Readonly<{
 const RuntimeTextEncoder = (
   globalThis as typeof globalThis & Readonly<{ TextEncoder: TextEncoderConstructor }>
 ).TextEncoder;
+
+/** Where a task detail holds its structured form's own Integers; the fields' current values are tagged. */
+export const publicTaskDetailSignedPositions = /* @__PURE__ */ structuredFormSignedPositions(["form", "taskDefinition", "form"]);
 
 /** Decodes legacy or structured form state without weakening the exact M3 arm. */
 export function decodePublicTaskDetail(value: unknown): PublicTaskDetail {
@@ -285,6 +288,10 @@ function hasLegacyForm(
   return metadata !== undefined && "form" in metadata;
 }
 
+/**
+ * An Integer outside its field's range counts as compatible: the actor can replace it, so completion refuses the field
+ * (`valueOutOfRange`) while the form stays usable.
+ */
 function isCompatible(field: StructuredFieldV1, value: PublicFormValue): boolean {
   if (value.kind === "absent" || value.kind === "null") return true;
   switch (field.kind) {
@@ -294,7 +301,7 @@ function isCompatible(field: StructuredFieldV1, value: PublicFormValue): boolean
     case "boolean":
       return value.kind === "boolean";
     case "integer":
-      return value.kind === "integer" && value.value >= field.minimum && value.value <= field.maximum;
+      return value.kind === "integer";
     case "date":
       return value.kind === "string" && isCalendarDate(value.value);
     case "singleChoice":

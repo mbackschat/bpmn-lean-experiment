@@ -20,6 +20,7 @@ import {
   parseWireJson,
   projectionFreshnessResponseHeaders,
   reportInternalFailure,
+  workCompletionRequestSignedPositions,
 } from "@bpmn-lean/platform-contracts";
 import type {
   PublicApiErrorResponse,
@@ -280,8 +281,7 @@ async function readCompletionJson(request: Request): Promise<WorkCompletionReque
   if (bytes.byteLength === 0) throw invalidTransport();
   let decoded: WorkCompletionRequest;
   try {
-    // Structured fields are wire values too, and an integer field's declared range starts at 0 (SHW-DATA-01).
-    decoded = decodeWorkCompletionRequest(parseWireJson(bytes));
+    decoded = decodeWorkCompletionRequest(parseWireJson(bytes, workCompletionRequestSignedPositions));
   } catch {
     throw invalidTransport();
   }

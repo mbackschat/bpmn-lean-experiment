@@ -57,6 +57,26 @@ test("rejects scalar, spacing, and trailing-byte mutations", () => {
   }
 });
 
+test("the export holds an Integer below zero only as a tagged value, whatever else its open objects look like", () => {
+  const withState = (members: Readonly<Record<string, unknown>>) => {
+    const publication = executionPublicationExport();
+    return new TextEncoder().encode(new TextDecoder().decode(serializeExecutionPublicationExport({
+      ...publication, current: { ...publication.current, state: { ...publication.current.state, ...members } },
+    }, publicationIdentity)));
+  };
+  const decode = (bytes: Uint8Array) => decodeCanonicalExecutionPublicationExport(bytes, publicationIdentity);
+  assert.deepEqual(decode(withState({ variables: [{ name: "n", value: { kind: "integer", value: -1 } }] })).current.state.variables,
+    [{ name: "n", value: { kind: "integer", value: -1 } }]);
+  for (const members of [
+    { variables: [{ name: "n", value: { kind: "integer", value: 1, minimum: -1 } }] },
+    { scopes: [{ schemaVersion: "bpmn-lean-structured-work-completion/v1", fields: { activation: -1 } }] },
+    { scopes: [{ tasks: [{ form: { fields: [{ kind: "integer", minimum: -1 }] } }] }] },
+  ]) {
+    const bytes = withState(members);
+    assert.throws(() => decode(bytes), causedBy(/negative integer outside an Integer value/u), JSON.stringify(members));
+  }
+});
+
 test("refuses to emit or accept bytes for another identity or a retired format", () => {
   const publication = executionPublicationExport();
   const other = { ...publicationIdentity, processInstanceId: "other-instance" };

@@ -11,6 +11,7 @@ import type {
   StructuredFieldV1,
   StructuredFormDefinitionV1,
 } from "./human-task-catalog.js";
+import type { WirePosition } from "./strict-json.js";
 
 export const HumanTaskCatalogMaximumCanonicalBytes = 524_288;
 export const StructuredFormMaximumFields = 32;
@@ -63,6 +64,11 @@ const boundedNonnegativeInteger = z.number().refine(
   "must be a nonnegative safe integer other than negative zero",
 );
 
+const formInteger = z.number().refine(
+  (value) => Number.isSafeInteger(value) && !Object.is(value, -0),
+  "must be a safe integer other than negative zero",
+);
+
 const calendarDateString = processString.refine(
   isCalendarDate,
   "must be an exact YYYY-MM-DD calendar date",
@@ -105,9 +111,9 @@ const booleanFieldSchema = z.object({
 const integerFieldSchema = z.object({
   ...fieldBase,
   kind: z.literal("integer"),
-  defaultValue: boundedNonnegativeInteger.nullable(),
-  minimum: boundedNonnegativeInteger,
-  maximum: boundedNonnegativeInteger,
+  defaultValue: formInteger.nullable(),
+  minimum: formInteger,
+  maximum: formInteger,
 }).strict();
 
 const dateFieldSchema = z.object({
@@ -188,6 +194,11 @@ export function decodeStructuredFormDefinitionV1(
   value: unknown,
 ): StructuredFormDefinitionV1 {
   return deepFreeze(structuredFormSchema.parse(value));
+}
+
+/** The Integers a structured form at `form` states for its own fields, which may lie below zero (`parseWireJson`). */
+export function structuredFormSignedPositions(form: WirePosition): readonly WirePosition[] {
+  return ["defaultValue", "minimum", "maximum"].map((member) => [...form, "fields", null, member]);
 }
 
 /** Strictly decodes a complete source-bound catalog and enforces its canonical byte ceiling. */

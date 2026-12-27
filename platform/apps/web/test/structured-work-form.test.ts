@@ -133,6 +133,30 @@ test("canonicalizes multiple-choice selections into catalog order and preserves 
   if (empty.kind === "accepted") assert.deepEqual(empty.submission.fields.riskFlags, []);
 });
 
+test("submits every catalog key as a field of its own, also one that names a member of Object.prototype", () => {
+  for (const key of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
+    const renamed: PublicStructuredTaskFormV1 = {
+      ...form,
+      taskDefinition: {
+        ...form.taskDefinition,
+        form: {
+          ...form.taskDefinition.form,
+          fields: form.taskDefinition.form.fields.map((field) => field.kind === "integer" ? { ...field, key } : field),
+        },
+      },
+      fields: form.fields.map((field) => field.key === "approvedAmount" ? { key, currentValue: { kind: "integer", value: 7 }, compatibility: "compatible" } : field),
+    };
+    const draft = module.initialStructuredFormDraft(renamed);
+    assert.equal(Object.getOwnPropertyDescriptor(draft, key)?.value, 7, key);
+    const result = module.prepareStructuredFormSubmission(renamed, "approve", {
+      ...draft, requestReference: "EXP-17", expenseDate: "2026-08-16", costCenter: "engineering",
+    });
+    assert.ok(result.kind === "accepted", key);
+    assert.equal(Object.getOwnPropertyDescriptor(result.submission.fields, key)?.value, 7, key);
+    assert.match(JSON.stringify(result.submission.fields), new RegExp(`"${key}":7`, "u"));
+  }
+});
+
 test("answers an integer below the field's minimum as out of range, as the server does, and never as another type", () => {
   for (const approvedAmount of ["-5", -5, "1000001"]) {
     assert.deepEqual(module.prepareStructuredFormSubmission(form, "approve", {
@@ -146,6 +170,33 @@ test("answers an integer below the field's minimum as out of range, as the serve
       issues: [{ code: "valueOutOfRange", target: { kind: "field", key: "approvedAmount" } }],
     }, JSON.stringify(approvedAmount));
   }
+});
+
+test("a field whose minimum lies below zero shows, takes and submits a negative Integer", () => {
+  const signed = withAmount({ minimum: -10 }, -3);
+  const draft = { ...module.initialStructuredFormDraft(signed), requestReference: "EXP-17", expenseDate: "2026-08-16", costCenter: "engineering" };
+  for (const [approvedAmount, value] of [[-3, -3], ["-10", -10]] as const) {
+    const result = module.prepareStructuredFormSubmission(signed, "approve", { ...draft, approvedAmount });
+    assert.equal(result.kind === "accepted" ? result.submission.fields.approvedAmount : result, value);
+  }
+  const input = (of: PublicStructuredTaskFormV1) => renderToStaticMarkup(createElement(module.StructuredWorkForm, {
+    form: of, issues: [], onSubmit: () => undefined,
+  })).match(/<input[^>]*name="approvedAmount"[^>]*>/u)?.[0] ?? "";
+  assert.match(input(signed), /value="-3"/u);
+  assert.match(input(signed), /min="-10"/u);
+  assert.doesNotMatch(input(signed), /inputMode="numeric"/iu, "the numeric keypad of a telephone may have no minus sign");
+  assert.match(input(form), /inputMode="numeric"/iu);
+});
+
+test("a current Integer below the field's minimum leaves the form open and the field says its range", () => {
+  const outside = withAmount({}, -3);
+  const issue = { code: "valueOutOfRange", target: { kind: "field", key: "approvedAmount" } } as const;
+  assert.deepEqual(module.prepareStructuredFormSubmission(outside, "approve", {
+    ...module.initialStructuredFormDraft(outside), requestReference: "EXP-17", expenseDate: "2026-08-16", costCenter: "engineering",
+  }), { kind: "rejected", issues: [issue] });
+  const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, { form: outside, issues: [issue], onSubmit: () => undefined }));
+  assert.match(html, /Enter a whole number from 0 to 1000000\./u);
+  assert.doesNotMatch(html, /unavailable/u);
 });
 
 test("renders every field kind and ordered action without leaking server details", () => {
@@ -219,6 +270,22 @@ test("changes the state key when exact task or catalog identity changes", () => 
     catalogIdentity: { ...form.catalogIdentity, sourceSha256: "b".repeat(64) },
   }));
 });
+
+/** The form with `bounds` on its *Approved amount* field and `value` as the field's current value. */
+function withAmount(bounds: Readonly<{ minimum?: number }>, value: number): PublicStructuredTaskFormV1 {
+  const { taskDefinition } = form;
+  return {
+    ...form,
+    taskDefinition: {
+      ...taskDefinition,
+      form: {
+        ...taskDefinition.form,
+        fields: taskDefinition.form.fields.map((field) => field.kind === "integer" ? { ...field, ...bounds } : field),
+      },
+    },
+    fields: form.fields.map((field) => field.key === "approvedAmount" ? current("approvedAmount", { kind: "integer", value }) : field),
+  };
+}
 
 function structuredForm(): PublicStructuredTaskFormV1 {
   return {

@@ -41,17 +41,21 @@ test("undefined and null write nothing", () => {
   for (const source of ["undefined", "null", "void 0"]) assert.deepEqual(run(source), { kind: EffectResultKind.Success, outputs: [] }, source);
 });
 
-test("a result inside the portable domain: a boolean, an integer in 0..2^31-1 and a well-formed String of at most 1,024 UTF-8 bytes", () => {
+test("a result inside the portable domain: a boolean, an integer of Java's int range and a well-formed String of at most 1,024 UTF-8 bytes", () => {
   assert.deepEqual(run("true"), written({ kind: "boolean", value: true }));
   assert.deepEqual(run("2147483647"), written({ kind: "integer", value: 2147483647 }));
   assert.deepEqual(run("0"), written({ kind: "integer", value: 0 }));
+  for (const [source, value] of [["-1", -1], ["price - 8", -5], ["-price", -3], ["-2147483648", -2147483648], ["0.5 - 1.5", -1]] as const) {
+    assert.deepEqual(run(source), written({ kind: "integer", value }), source);
+  }
+  assert.deepEqual(run("-0"), written({ kind: "integer", value: 0 }), "negative zero is the Integer 0");
   assert.deepEqual(run("'x'.repeat(1024)"), written({ kind: "string", value: "x".repeat(1024) }));
   assert.deepEqual(run("'\\u00e9'.repeat(512)"), written({ kind: "string", value: "é".repeat(512) }));
 });
 
 test("any other result is unsupported, never a technical failure", () => {
   for (const source of [
-    "-1", "1.5", "2147483648", "NaN", "1 / 0", "'a\\uD800b'", "'x'.repeat(1025)", "'\\u00e9'.repeat(513)", "({})", "[1]",
+    "1.5", "-1.5", "2147483648", "-2147483649", "NaN", "1 / 0", "'a\\uD800b'", "'x'.repeat(1025)", "'\\u00e9'.repeat(513)", "({})", "[1]",
     "(function () {})", "Symbol('s')", "10n", "Promise.resolve(1)",
   ]) assert.deepEqual(run(source), unsupported("script-result-unrepresentable"), source);
 });

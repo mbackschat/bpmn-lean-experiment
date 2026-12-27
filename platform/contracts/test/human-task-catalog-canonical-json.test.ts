@@ -49,6 +49,19 @@ test("emits fixed canonical catalog bytes and revalidates the exact representati
   assert.deepEqual(decodeCanonicalHumanTaskCatalogV1(bytes), catalog);
 });
 
+test("a form's Integer bounds and default below zero keep their canonical bytes, and no other number of the catalog goes below zero", () => {
+  const [task] = catalog.tasks;
+  const { kind: _kind, ...field } = task.form.fields[0];
+  const signed = {
+    ...catalog,
+    tasks: [{ ...task, form: { ...task.form, fields: [{ ...field, kind: "integer", minimum: -10, maximum: -1, defaultValue: -3 }] } }],
+  };
+  const bytes = serializeHumanTaskCatalogV1(signed);
+  assert.deepEqual(decodeCanonicalHumanTaskCatalogV1(bytes), signed);
+  const priority = new TextDecoder().decode(bytes).replace('"worklistPriority":50', '"worklistPriority":-50');
+  assert.throws(() => decodeCanonicalHumanTaskCatalogV1(new TextEncoder().encode(priority)), /canonical Human Task catalog/u);
+});
+
 test("rejects noncanonical bytes, duplicate keys, malformed Unicode, and unknown fields", () => {
   const canonical = new TextDecoder().decode(serializeHumanTaskCatalogV1(catalog));
   const mutations = [
