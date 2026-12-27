@@ -41,7 +41,7 @@ import { Order, inAWord, orderInstances, orderProgram, orderPublication, reached
 const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as typeof import("../src/not-taken.ts");
 const { commandRecordWorkflowId, populationCommandDigest, populationIngressWorkflowId } =
   await import(new URL("../dist/population-address.js", import.meta.url).href) as typeof import("../src/population-address.ts");
-const { commandRecordMemo, readCommandRecord } = await import(new URL("../dist/population-client.js", import.meta.url).href) as
+const { readCommandRecord } = await import(new URL("../dist/population-client.js", import.meta.url).href) as
   typeof import("../src/population-client.ts");
 const { commandRecordWorkflowType } = await import(new URL("../dist/population-contract.js", import.meta.url).href) as
   typeof import("../src/population-contract.ts");
@@ -667,7 +667,7 @@ test("a command sent again after the ingress rolled over without it is answered 
   assert.deepEqual(await waits(two), [reachedTask], "past its retention the same command is a new one");
 });
 
-test("a record of the widest answer, its Workflow terminated and never run, still answers its command", async () => {
+test("a record of the widest answer, its Workflow's input, answers its command though that was terminated and never ran", async () => {
   const { population, ingress, start, waits } = await forgetful("record-wide", 200_000, 10_000);
   const publication = orderPublication(0, "wide");
   const waitsAt = await start();
@@ -677,7 +677,7 @@ test("a record of the widest answer, its Workflow terminated and never run, stil
   // No Worker serves this Task Queue, so the record stays open until it is terminated.
   const record = await environment.client.workflow.start(commandRecordWorkflowType, {
     workflowId: commandRecordWorkflowId(population, "wide"), taskQueue: `${taskQueue}-unserved`, workflowIdReusePolicy: "REJECT_DUPLICATE",
-    args: [{ population }], memo: commandRecordMemo({ digest: populationCommandDigest("publish", publication), answer: widest }),
+    args: [{ population, record: { digest: populationCommandDigest("publish", publication), answer: widest } }],
   });
   await record.terminate("an operator ended it");
   assert.deepEqual(await ingress.result("wide"), { kind: "settled", answer: widest });

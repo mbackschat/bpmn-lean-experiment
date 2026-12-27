@@ -50,9 +50,10 @@ const step: Load = { bytes: 1_024, events: 6 };
 
 /**
  * What recording the command's answer writes once its last receiver was reached, an Activity whose request holds the
- * answer (`population-record.ts`): an answer fits the Query bound, and a hand-off, which writes less, counts as much.
+ * answer and whose result the record that stands (`population-record.ts`): an answer fits the Query bound, and a
+ * hand-off, which writes less, counts as much.
  */
-const recordLoad = (frame: IngressFrame): Load => ({ bytes: frame.queryBytes + step.bytes, events: step.events });
+const recordLoad = (frame: IngressFrame): Load => ({ bytes: 2 * frame.queryBytes + step.bytes, events: step.events });
 
 /** An address key as a shard takes it at its widest, a Message's channel and name, and its comma. */
 const addressKeyBytes = 102;

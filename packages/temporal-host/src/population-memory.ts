@@ -203,11 +203,10 @@ export class MemoryPopulation<P, S, M> {
       : [{ ...emit, accepted: !this.waiting.some((waiting) => sameEmit(waiting, { workflowId, revision: emit.revision })) }]);
   }
 
-  /** A command's answer from the ingress or, once that forgot it, from its record, as `PopulationClient.result` reads it. */
+  /** A command's first answer from its record, and without one what the ingress holds, as `PopulationClient.result` reads it. */
   result(commandId: string): PopulationResult {
-    const held = populationResult(this.ingress, commandId) as unknown as PopulationResult;
-    const record = held.kind === "unknown" ? this.records.get(commandId) : undefined;
-    return record === undefined ? held : { kind: "settled", answer: record.answer };
+    const record = this.records.get(commandId);
+    return record === undefined ? populationResult(this.ingress, commandId) as unknown as PopulationResult : { kind: "settled", answer: record.answer };
   }
 
   /** Submit a population command; its answer once the driver ran it at `atMs`, or the code the ingress refused it with. */
@@ -316,9 +315,12 @@ export class MemoryPopulation<P, S, M> {
     switch (action.kind) {
       case "readRecord":
         return { kind: "record", record: this.records.get(action.commandId) ?? null };
-      case "writeRecord":
-        this.records.set(action.record.answer.commandId, action.record);
-        return { kind: "recorded" };
+      case "writeRecord": {
+        const { commandId } = action.record.answer;
+        const record = this.records.get(commandId) ?? action.record;
+        this.records.set(commandId, record);
+        return { kind: "recorded", record };
+      }
       case "readIntents": {
         const emit = this.unsettled.get(JSON.stringify([action.workflowId, action.revision]));
         return emit === undefined ? { kind: "intents", instanceId: null, intents: [] } : { kind: "intents", ...emit.held };

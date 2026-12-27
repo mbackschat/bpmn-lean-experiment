@@ -1,16 +1,22 @@
 /**
  * A population command's first answer and where it is kept ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)).
  * Before the ingress settles a command it has the first answer written into a small Workflow of the command's own, whose
- * memo holds it for the Namespace's retention period; before it begins a command its ledger does not hold, it looks
+ * input holds it for the Namespace's retention period; before it begins a command its ledger does not hold, it looks
  * there. The ledger may therefore forget any entry.
  *
- * The invariant: an answer is in the ledger or with a caller only if the record of its identifier exists, and a command
- * begins only if none does. The ingress runs one item at a time, so nothing comes between looking and writing. Two types
- * enforce it, which only this module makes: a ledger entry (`SettledCommand`), from an answer whose record was written or
- * from what an identifier already answered, and the evidence that a command may begin (`Unrecorded`).
+ * The invariant: an answer is in the ledger or with a caller only if it is the one the record of its identifier gives,
+ * and a command begins only if the look found none. The ingress runs one item at a time, so nothing of its own comes
+ * between looking and writing; the write of an ingress that ended may, and the record that stands then answers both. Two
+ * types enforce it, which only this module makes: a ledger entry (`SettledCommand`), from the record that stands after a
+ * write or from what an identifier already answered, and the evidence that a command may begin (`Unrecorded`).
  *
- * An identifier belongs to the first command settled under it: the same content gets that answer again, and other content
- * is refused. Such a refusal is recorded nowhere, so it never answers for the identifier.
+ * An identifier belongs to the first command recorded under it: the same content gets that answer again, and other
+ * content is refused. Such a refusal is recorded nowhere, so it never answers for the identifier.
+ *
+ * No type holds two rules for whoever changes the ingress. Every resolution is recorded, a refusal too, and answers its
+ * identifier until retention ends; so a refusal that time alone ends belongs in the Update's validator
+ * (`NotTakenError`), never in a resolution (`rejected` in `population.ts`). And a record outlives the version that wrote
+ * it, so a changed `CommandRecord` or resolution form must still read the records written before.
  */
 import type { Answer, IngressState, Queued } from "./population.js";
 import type { JsonValue, PopulationPort } from "./port.js";
@@ -56,11 +62,6 @@ const contentMismatchCode = "command-content-mismatch";
 const entry = ({ digest, answer }: CommandRecord): SettledCommand =>
   ({ kind: "command", commandId: answer.commandId, digest, answer }) as SettledCommand;
 
-/** The ledger entry of a first answer, once its record was `written`. */
-export function firstSettled(record: CommandRecord, _written: Extract<Answer, { readonly kind: "recorded" }>): SettledCommand {
-  return entry(record);
-}
-
 /**
  * The ledger entry of `item`, whose identifier `first` already answered: the same content gets the first resolution under
  * its own ordinal and time, other content is refused. Neither changes anything (population contract §7).
@@ -69,6 +70,15 @@ export function repeated<P, S, M>(port: PopulationPort<P, S, M>, first: CommandR
   const { digest } = item;
   return entry({ digest, answer: first.digest === digest ? { ...first.answer, ordinal, atMs }
     : { commandId: first.answer.commandId, ordinal, atMs, resolution: port.renderResolution({ kind: "rejected", code: contentMismatchCode }), chain: null } });
+}
+
+/**
+ * The ledger entry of `item`, whose first answer was written: by the record that stands since, its own answer again or
+ * the one an earlier ingress recorded for the identifier, which `item` then repeats.
+ */
+export function firstSettled<P, S, M>(port: PopulationPort<P, S, M>, written: Extract<Answer, { readonly kind: "recorded" }>, item: CommandItem,
+  ordinal: number, atMs: number): SettledCommand {
+  return repeated(port, written.record, item, ordinal, atMs);
 }
 
 /** The record the look found, or the evidence that there is none. */

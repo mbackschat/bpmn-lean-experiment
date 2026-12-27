@@ -8,6 +8,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { WorkflowUpdateFailedError } from "@temporalio/client";
+import { MockActivityEnvironment } from "@temporalio/testing";
+
 import type { HostConfig } from "../src/host-contract.ts";
 import type { CommandAnswer, PopulationRefusal, PopulationResult } from "../src/population-contract.ts";
 import type { SettledCommand, Unrecorded } from "../src/population-record.ts";
@@ -20,7 +23,7 @@ const workflows = { ...await load("workflows") as object } as ConstructorParamet
 const { createHostActivities } = await load("activities") as typeof import("../src/activities.ts");
 const { ProcessClient, PopulationClient } = await load("client") as typeof import("../src/client.ts");
 const { createMemoryProcessHost } = await load("memory-host") as typeof import("../src/memory-host.ts");
-const { populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
+const { commandRecordWorkflowId, populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
 const { answerReserve, fittedIngress, ingressContinuationBytes, restingIngressBytes } = await load("population-carry") as typeof import("../src/population-carry.ts");
 const driver = await load("population") as typeof import("../src/population.ts");
 const { emptyIngress, populationCapacity } = driver;
@@ -260,6 +263,112 @@ for (const fault of faults) {
   });
 }
 
+/**
+ * An ingress was terminated while its write of the first answer to `m1` was on its way, a second one looked before that
+ * write arrived and ran the command again, and then both writes arrived, the older first.
+ */
+async function writtenTwice(second: Command) {
+  let holding = true;
+  const host = hosted({ pick: (open) => {
+    const free = open.findIndex(({ timer, label }) => !timer && !(holding && label === "start CommandRecord"));
+    return free >= 0 ? free : Math.max(0, open.findIndex(({ timer }) => timer));
+  } });
+  const { temporal, population, run } = host;
+  const looks = () => temporal.history.filter((past) => past.startsWith("answer of readCommandRecord of Ingress")).length;
+  await host.deploy(await waits("message"));
+  await host.start("One");
+  void temporal.as("the first caller", () => population.command("publish", publication("m1"))).catch(() => undefined);
+  assert.ok(await temporal.settle(() => temporal.history.some((past) => past.startsWith("writeCommandRecord of Ingress begins")), { patient: false }));
+  assert.ok(host.reached("One"));
+  temporal.terminate(ingressId);
+  // The closed Run still answers an Update it took, so another command begins the second ingress.
+  void temporal.as("another caller", () => population.command("publish", publication("another", "nobody"))).catch(() => undefined);
+  assert.ok(await temporal.settle(() => run().status === "RUNNING", { patient: false }));
+  const looked = looks();
+  let answer: CommandAnswer | PopulationRefusal | undefined;
+  void temporal.as("the second caller", () => population.command("publish", second)).then((given) => { answer = given; });
+  // The other command's look, and then the look for `m1`: the older write arrives before the one that follows it.
+  await temporal.settle(() => looks() > looked + 1, { patient: false });
+  holding = false;
+  assert.ok(await temporal.settle(() => answer !== undefined));
+  return { ...host, answer: answer! };
+}
+
+test("a write that finds the record of an ingress ended meanwhile settles with that one, so its command has one answer", async () => {
+  const { command, answer, forget, population, answered } = await writtenTwice(publication("m1"));
+  assert.equal(targetOf(answer), "One", "the first ingress delivered it");
+  const result = await answered(() => population.result("m1"));
+  assert.ok(result.kind === "settled");
+  assert.deepEqual(result.answer.resolution, resolutionOf(answer));
+  await forget("m1");
+  assert.deepEqual(resolutionOf(await command("publish", publication("m1"))), resolutionOf(answer));
+});
+
+test("a write that finds the record of other content refuses its own", async () => {
+  const { command, answer, forget } = await writtenTwice(publication("m1", "nobody"));
+  assert.deepEqual(resolutionOf(answer), mismatch);
+  await forget("m1");
+  assert.deepEqual(resolutionOf(await command("publish", publication("m1", "nobody"))), mismatch);
+  assert.equal(targetOf(await command("publish", publication("m1"))), "One");
+});
+
+test("a second write of a record leaves the first standing and answers it", async () => {
+  const { temporal, answered } = hosted();
+  const { writeCommandRecord } = createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 });
+  const record = (digest: string) => ({ digest, answer: { commandId: "m1", ordinal: 1, atMs: 0, resolution: { kind: digest }, chain: null } });
+  const write = (digest: string) => answered(() => new MockActivityEnvironment({ taskQueue: "q" }, { client: temporal.client() })
+    .run(writeCommandRecord, { population: "P", record: record(digest) }));
+  assert.deepEqual(await write("first"), record("first"));
+  assert.deepEqual(await write("second"), record("first"));
+  assert.equal(temporal.executions.get(commandRecordWorkflowId("P", "m1"))?.length, 1);
+});
+
+test("a command's result stays its first answer while a repeat waits, and once the ingress is ended for good", async () => {
+  const { temporal, deploy, start, command, forget, population, answered } = hosted();
+  await deploy(await waits("message"));
+  await start("One");
+  const first = settledAs(await command("publish", publication("m1")));
+  await forget("m1");
+  const result = () => answered(() => population.result("m1"));
+  assert.deepEqual(await result(), { kind: "settled", answer: first });
+  let read: PopulationResult | undefined;
+  const looks = temporal.history.length;
+  void temporal.as("a caller", () => population.command("publish", publication("m1"))).catch(() => undefined);
+  assert.ok(await temporal.settle(() => temporal.history.slice(looks).some((past) => past.startsWith("readCommandRecord of Ingress")), { patient: false }));
+  assert.deepEqual(temporal.peek(ingressId, "populationResult", "m1", null), { kind: "pending" });
+  void temporal.as("a reader", () => population.result("m1")).then((given) => { read = given; });
+  temporal.terminate(ingressId);
+  await temporal.settle(() => read !== undefined);
+  assert.deepEqual(read, { kind: "settled", answer: first });
+  assert.deepEqual(temporal.peek(ingressId, "populationResult", "m1", null), { kind: "pending" }, "a closed ingress says so for ever");
+  assert.deepEqual(await result(), { kind: "settled", answer: first });
+});
+
+test("the memory population answers a command's result from its first answer after a repeat", async () => {
+  const { publish, start, others, population } = await memory();
+  await start("One");
+  const first = await publish("m1");
+  await others(900);
+  assert.deepEqual(resolutionOf(await publish("m1")), resolutionOf(first));
+  assert.deepEqual(await population.result("m1"), { kind: "settled", answer: first });
+});
+
+test("a caller whose ingress is ended after the command's record was written gets the answer, and an error without a record", async () => {
+  for (const written of [true, false]) {
+    const { temporal, deploy, start, population } = hosted();
+    await deploy(await waits("message"));
+    await start("One");
+    let told: unknown;
+    void temporal.as("a caller", () => population.command("publish", publication("m1"))).then((answer) => { told = targetOf(answer); }, (error: unknown) => { told = error; });
+    const reached = written ? "answer of start CommandRecord" : "answer of deliverPopulation of Ingress";
+    assert.ok(await temporal.settle(() => temporal.history.some((past) => past.startsWith(reached)), { patient: false }));
+    temporal.terminate(ingressId);
+    await temporal.settle(() => told !== undefined);
+    if (written) assert.equal(told, "One");
+    else assert.ok(told instanceof WorkflowUpdateFailedError, String(told));
+  }
+});
+
 test("other content stays refused while the ingress holds the first answer, though its record is gone", async () => {
   const population = new MemoryPopulation(populationPort, kernelPort.hostView, populationCapacity.receivers, heldChains(new Map()), {
     population: "P", config, rolloverEvents: null, continuationBytes: chainCapacity.continuationBytes, historyBytes: historyBudget.bytes, queryBytes: chainCapacity.queryBytes });
@@ -300,7 +409,7 @@ test("the widest answer waits for its record beside all the ingress admits, and 
   const over = ingressContinuationBytes(port, frame, writing) - frame.continuationBytes;
   assert.ok(over > 0 && over < 256, `the whole passes the bound by ${String(over)} bytes, so its rollover waits for the write`);
   assert.equal(fittedIngress(port, frame, writing), null);
-  const settled = driver.answer(port, frame, writing, { kind: "recorded" }, 1);
+  const settled = driver.answer(port, frame, writing, { kind: "recorded", record: write.record }, 1);
   assert.deepEqual(settled.ledger, [{ kind: "command", commandId: "c", digest, answer: widest }]);
   assert.ok(ingressContinuationBytes(port, frame, settled) <= frame.continuationBytes);
   assert.ok("state" in queued({ ...settled, queue: [] }, "largest", chainCapacity.stimulusBytes - canonicalBytes({ pad: "" })), "the largest command is admitted");

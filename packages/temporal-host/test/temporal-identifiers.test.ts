@@ -38,9 +38,9 @@ function refusal(code: number): ServiceError {
 
 /**
  * A Temporal client that records every identifier a call names (a handle's Workflow ID, an Update ID, a started
- * Workflow's ID) and answers every service call with `failure`.
+ * Workflow's ID) and answers every service call with `failure`, the service itself with the failure the client wraps.
  */
-function recordingClient(failure: Error): { readonly client: Client; readonly identifiers: string[] } {
+function recordingClient(failure: ServiceError): { readonly client: Client; readonly identifiers: string[] } {
   const identifiers: string[] = [];
   const named = (value: unknown): void => {
     if (typeof value === "string") identifiers.push(value);
@@ -62,7 +62,11 @@ function recordingClient(failure: Error): { readonly client: Client; readonly id
       throw failure;
     },
   };
-  return { client: { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow } as unknown as Client, identifiers };
+  const workflowService = {
+    getWorkflowExecutionHistory: async ({ execution }: { readonly execution: { readonly workflowId: string } }) => { named(execution.workflowId); throw failure.cause; },
+  };
+  return { client: { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow, workflowService,
+    options: { namespace: "default" } } as unknown as Client, identifiers };
 }
 
 const requests: { readonly [Name in keyof PopulationActivities]: Parameters<PopulationActivities[Name]>[0] } = {

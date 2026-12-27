@@ -28,7 +28,7 @@ export const deploymentWorkflowType = "runDeployment";
 export const registryShardWorkflowType = "runRegistryShard";
 /** The Workflow type of one key shard of a population (`population-keys.ts`). */
 export const keyShardWorkflowType = "runKeyShard";
-/** The Workflow type that keeps one command's first answer in its memo (`population-record.ts`). */
+/** The Workflow type that keeps one command's first answer as its input (`population-record.ts`). */
 export const commandRecordWorkflowType = "runCommandRecord";
 /** The Workflow type a Timer start's Schedule action starts: it fires one occurrence through the population. */
 export const timerFiringWorkflowType = "runTimerStartFiring";
@@ -63,9 +63,10 @@ export interface DeploymentArgs {
   readonly summary: Wire;
 }
 
-/** A command record's argument; the record itself is in the Workflow's memo, which a reader gets without a Worker. */
+/** A command record's argument, which is all it is: a reader takes it from the first Event of the Workflow's history. */
 export interface CommandRecordArgs {
   readonly population: string;
+  readonly record: CommandRecord;
 }
 
 /** One registry shard's argument; `carried` its state across Continue-As-New. */
@@ -342,8 +343,11 @@ export interface PopulationActivities {
   readonly writeKeyShard: (request: KeyShardWrite) => Promise<string | null>;
   /** A command's first answer, `null` when none is recorded, or no longer. */
   readonly readCommandRecord: (request: CommandRecordRead) => Promise<CommandRecord | null>;
-  /** Records a command's first answer; an existing record is an earlier attempt's, since the ingress looked before. */
-  readonly writeCommandRecord: (request: CommandRecordWrite) => Promise<void>;
+  /**
+   * Records a command's first answer and answers the record that stands. One that exists already is an earlier attempt's,
+   * or that of an ingress terminated with its write on the way, which arrived after this one had looked; it stands.
+   */
+  readonly writeCommandRecord: (request: CommandRecordWrite) => Promise<CommandRecord>;
   /** Submits a firing's `timerStart`; its answer, or `pending` when the firing reads it later (`readTimerStart`). */
   readonly fireTimerStart: (request: TimerFiringRequest) => Promise<PopulationCommandOutcome>;
   /** One read of a pending firing's answer, which fails for good once none can come. */

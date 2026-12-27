@@ -14,12 +14,13 @@ export function advancedPastRecords<P, S, M>(driver: Driver, port: PopulationPor
   for (let state = initial; ;) {
     const [next, action] = driver.advance(port, frame, state, atMs);
     if (action?.kind !== "readRecord" && action?.kind !== "writeRecord") return [next, action];
-    state = driver.answer(port, frame, next, action.kind === "readRecord" ? { kind: "record", record: null } : { kind: "recorded" }, 0);
+    state = driver.answer(port, frame, next, action.kind === "readRecord" ? { kind: "record", record: null } : { kind: "recorded", record: action.record }, 0);
   }
 }
 
 /** `answer`, and the record of the command it answered written. */
 export function answeredAndRecorded<P, S, M>(driver: Driver, port: PopulationPort<P, S, M>, frame: Frame, state: State<M>, given: Answer, receivers: number): State<M> {
   const next = driver.answer(port, frame, state, given, receivers);
-  return next.current?.phase.kind === "record" ? driver.answer(port, frame, next, { kind: "recorded" }, receivers) : next;
+  const phase = next.current?.phase;
+  return phase?.kind === "record" ? driver.answer(port, frame, next, { kind: "recorded", record: phase.record }, receivers) : next;
 }

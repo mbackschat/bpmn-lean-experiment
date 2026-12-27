@@ -116,10 +116,23 @@ test("a state that needs more receivers than the Run has Updates for is told, wh
   assert.equal(fence.needed(registered), fence.needed(state), "a shard's count is held at its widest");
 });
 
-test("the Run's history is kept for the receivers still needed, the addresses they may register, the answer's record and what its handlers may write", async () => {
+/** What the write of the widest answer takes, which stands in the Activity's request and in its result. */
+const record = { bytes: 2 * chainCapacity.queryBytes + 1_024, events: 6 };
+
+test("the next receiver is reached exactly while the Run's history holds it and the answer's record after it", () => {
+  const state = scanned(36, 85);
+  const delivery = { deliver: "x".repeat(500) };
+  const lacksNext = (bytes: number, events: number) => fenceOf(state, { bytes, events }).lacksNext(delivery);
+  const bytes = historyBudget.bytes - record.bytes - receiverLoad.each.bytes - canonicalBytes(delivery);
+  const events = historyBudget.events - record.events - receiverLoad.each.events;
+  assert.equal(lacksNext(bytes, events), null);
+  assert.equal(lacksNext(bytes + 1, events), historyBudgetCode);
+  assert.equal(lacksNext(bytes, events + 1), historyBudgetCode);
+});
+
+test("the Run's history is kept for the receivers still needed, the addresses they may register, the answer's record in its request and its result, and what its handlers may write", async () => {
   const state = scanned(36, 85);
   const receivers = fenceOf(state).needed(state);
-  const record = { bytes: chainCapacity.queryBytes + 1_024, events: 6 };
   const kept = record.bytes + receiverLoad.addresses + receivers * (receiverLoad.each.bytes + canonicalBytes(state.current!.item));
   const program = { bytes: historyBudget.bytes - kept, events: 0 };
   assert.equal(fenceOf(state, program).lacks(state, 0, noLoad, "receiver"), null);

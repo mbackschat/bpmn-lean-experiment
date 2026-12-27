@@ -8,10 +8,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ApplicationFailure, ServiceError, WorkflowNotFoundError, WorkflowUpdateFailedError, type Client } from "@temporalio/client";
+import { ApplicationFailure, ServiceError, WorkflowNotFoundError, WorkflowUpdateFailedError, defaultPayloadConverter, type Client } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
-const { AnswerLostError, PopulationClient } = await import(new URL("../dist/population-client.js", import.meta.url).href) as
+const { AnswerLostError, PopulationClient, readCommandRecord } = await import(new URL("../dist/population-client.js", import.meta.url).href) as
   typeof import("../src/population-client.ts");
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
   typeof import("../src/population-activities.ts");
@@ -32,13 +32,25 @@ function failingClient(failure: Error): Client {
   } as unknown as Client;
 }
 
-/** What describing the ingress, whose status is `status`, or the record of the command `commandId` of `P` answers. */
-const describing = (status: string, commandId: string, record: unknown) => (workflowId: string) => async (): Promise<unknown> => {
-  if (workflowId === populationIngressWorkflowId("P")) return { status: { name: status } };
-  assert.equal(workflowId, commandRecordWorkflowId("P", commandId));
-  if (record === null) throw new WorkflowNotFoundError("no such Workflow", workflowId, undefined);
-  return { status: { name: "TERMINATED" }, memo: { commandRecord: record } };
-};
+type Payload = ReturnType<typeof defaultPayloadConverter.toPayload>;
+type Codec = Client["options"]["loadedDataConverter"]["payloadCodecs"][number];
+
+/**
+ * The parts of a client that read a command's record, the Workflow of `commandId` of `P` begun with `record`, `null` for
+ * none; `codecs` are the data converter's.
+ */
+const recordReader = (commandId: string, record: unknown, codecs: readonly Codec[] = []) => ({
+  options: { namespace: "N", loadedDataConverter: { payloadConverter: defaultPayloadConverter, payloadCodecs: codecs } },
+  workflowService: {
+    getWorkflowExecutionHistory: async ({ namespace, execution: { workflowId } }: { namespace: string; execution: { workflowId: string } }) => {
+      assert.deepEqual([namespace, workflowId], ["N", commandRecordWorkflowId("P", commandId)]);
+      if (record === null) throw Object.assign(new Error("workflow not found"), { code: 5, details: "workflow not found", metadata: {} });
+      let payloads: Payload[] = [defaultPayloadConverter.toPayload({ population: "P", record })];
+      for (const codec of codecs) payloads = await codec.encode(payloads, { type: "workflow", namespace, workflowId });
+      return { history: { events: [{ workflowExecutionStartedEventAttributes: { input: { payloads } } }] }, nextPageToken: null };
+    },
+  },
+});
 
 const rejected = (code: string): Error =>
   new WorkflowUpdateFailedError("Workflow Update failed", ApplicationFailure.create({ message: code, type: rejectionType, nonRetryable: true }));
@@ -128,14 +140,13 @@ test("a pending command's client notices that the ingress closed, and that its a
   const lost = (error: unknown): boolean => error instanceof AnswerLostError;
   const answer = { commandId: "b", ordinal: 1, atMs: 0, resolution: { kind: "noMatch" }, chain: null };
   const asking = (status: string, reply: (reads: number) => unknown, record: unknown = null) => {
-    const describe = describing(status, "b", record);
     const calls = { updates: 0, reads: 0 };
-    const client = { workflow: {
+    const client = { ...recordReader("b", record), workflow: {
       executeUpdateWithStart: async () => {
         calls.updates += 1;
         return { kind: "pending" };
       },
-      getHandle: (workflowId: string) => ({ describe: describe(workflowId), query: async () => reply(calls.reads += 1) }),
+      getHandle: () => ({ describe: async () => ({ status: { name: status } }), query: async () => reply(calls.reads += 1) }),
     } } as unknown as Client;
     return { calls, answer: new PopulationClient(client, "queue", "P", config, null, null, null, 0).command("broadcast", { commandId: "b" }) };
   };
@@ -158,29 +169,63 @@ test("a pending command's client notices that the ingress closed, and that its a
   await assert.rejects(asking("RUNNING", () => ({ kind: "unknown" }), { digest: "another", answer }).answer, lost);
 });
 
-test("a command's result is read from its record once the ingress holds it no longer, or runs no longer", async () => {
+test("a command's result is read from its record, and from the ingress only without one", async () => {
   const answer = { commandId: "b", ordinal: 1, atMs: 0, resolution: { kind: "noMatch" }, chain: null };
-  const result = (reply: () => unknown, record: unknown) => new PopulationClient({ workflow: {
-    getHandle: (workflowId: string) => ({ describe: describing("RUNNING", "b", record)(workflowId), query: async () => reply() }),
-  } } as unknown as Client, "queue", "P", config).result("b");
+  const result = (reply: () => unknown, record: unknown) => new PopulationClient({
+    ...recordReader("b", record), workflow: { getHandle: () => ({ query: async () => reply() }) },
+  } as unknown as Client, "queue", "P", config).result("b");
   const unknown = () => ({ kind: "unknown" });
   const none = () => { throw new WorkflowNotFoundError("no ingress", populationIngressWorkflowId("P"), undefined); };
-  for (const reply of [unknown, none]) {
-    assert.deepEqual(await result(reply, { digest: "d", answer }), { kind: "settled", answer });
-    assert.deepEqual(await result(reply, null), { kind: "unknown" });
-  }
-  assert.deepEqual(await result(() => ({ kind: "pending" }), null), { kind: "pending" });
+  const pending = () => ({ kind: "pending" });
+  for (const reply of [unknown, none, pending]) assert.deepEqual(await result(reply, { digest: "d", answer }), { kind: "settled", answer });
+  for (const reply of [unknown, none]) assert.deepEqual(await result(reply, null), { kind: "unknown" });
+  assert.deepEqual(await result(pending, null), { kind: "pending" });
   await assert.rejects(result(unknown, undefined), /holds no answer/u, "a record that cannot be read is never taken for none");
+});
+
+test("a record written and forgotten by the ingress between the two reads of a result is found", async () => {
+  const answer = { commandId: "b", ordinal: 1, atMs: 0, resolution: { kind: "noMatch" }, chain: null };
+  let settled = false;
+  const reader = (record: unknown) => recordReader("b", record);
+  const client = {
+    options: reader(null).options,
+    workflowService: { getWorkflowExecutionHistory: (request: never) => reader(settled ? { digest: "d", answer } : null).workflowService.getWorkflowExecutionHistory(request) },
+    workflow: { getHandle: () => ({ query: async () => {
+      settled = true;
+      return { kind: "unknown" };
+    } }) },
+  } as unknown as Client;
+  assert.deepEqual(await new PopulationClient(client, "queue", "P", config).result("b"), { kind: "settled", answer });
+});
+
+test("a record is decoded as the client's own data converter encodes a Workflow's input", async () => {
+  const record = { digest: "d", answer: { commandId: "b", ordinal: 1, atMs: 0, resolution: { kind: "noMatch" }, chain: null } };
+  /** Wraps each payload's data in `mark` and the Workflow it belongs to, and takes off nothing else. */
+  const wrapping = (mark: string): Codec => {
+    const seal = (context: unknown): Buffer => Buffer.from(`${mark}${JSON.stringify(context)}`);
+    return {
+      encode: async (payloads, context) => payloads.map((payload) => ({ ...payload, data: Buffer.concat([seal(context), payload.data!]) })),
+      decode: async (payloads, context) => payloads.map((payload) => {
+        const sealed = seal(context);
+        assert.ok(Buffer.from(payload.data!).subarray(0, sealed.length).equals(sealed), `${mark} is outermost`);
+        return { ...payload, data: Buffer.from(payload.data!).subarray(sealed.length) };
+      }),
+    };
+  };
+  const read = (codecs: readonly Codec[]) => readCommandRecord(recordReader("b", record, codecs) as unknown as Client, "P", "b");
+  assert.deepEqual(await read([]), record);
+  assert.deepEqual(await read([wrapping("inner"), wrapping("outer")]), record);
 });
 
 test("a Timer firing's Activities answer whether it is pending without waiting, and a lost answer fails it for good", async () => {
   const firing = { population: "P", config, deploymentId: 1, startEvent: "Start", dueMs: 0, commandId: "firing" };
   let reply: unknown = { kind: "pending" };
   const client = {
+    ...recordReader("firing", null),
     withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
     workflow: {
       executeUpdateWithStart: async () => ({ kind: "pending" }),
-      getHandle: (workflowId: string) => ({ describe: describing("TERMINATED", "firing", null)(workflowId), query: async () => reply }),
+      getHandle: () => ({ describe: async () => ({ status: { name: "TERMINATED" } }), query: async () => reply }),
     },
   } as unknown as Client;
   const { fireTimerStart, readTimerStart } = createPopulationActivities();

@@ -37,7 +37,7 @@ export async function runKeyShard(args: KeyShardArgs): Promise<void> {
   return keyShard(args);
 }
 
-/** It does nothing and ends in its first Workflow Task: what it keeps is its memo, and it keeps it closed as well. */
+/** It does nothing and ends in its first Workflow Task: what it keeps is its input, and it keeps it closed as well. */
 export async function runCommandRecord(_args: CommandRecordArgs): Promise<void> {}
 
 export async function runTimerStartFiring(args: TimerFiringArgs): Promise<CommandAnswer> {

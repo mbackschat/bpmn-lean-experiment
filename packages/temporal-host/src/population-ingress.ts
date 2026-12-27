@@ -199,8 +199,7 @@ async function perform(population: PopulationIngressArgs, action: Action, run: S
     case "readRecord":
       return { kind: "record", record: await activities.readCommandRecord({ population: population.population, commandId: action.commandId }) };
     case "writeRecord":
-      await activities.writeCommandRecord({ population: population.population, record: action.record });
-      return { kind: "recorded" };
+      return { kind: "recorded", record: await activities.writeCommandRecord({ population: population.population, record: action.record }) };
     case "readIntents": {
       const held = await activities.readPopulationIntents({ workflowId: action.workflowId, revision: action.revision });
       return held === null ? { kind: "intents", instanceId: null, intents: [] } : { kind: "intents", ...held };

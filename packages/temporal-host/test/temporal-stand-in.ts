@@ -30,7 +30,7 @@ import { registerHooks } from "node:module";
 
 import {
   ActivityFailure, ApplicationFailure, CancelledFailure, ServiceError, TemporalFailure, WorkflowExecutionAlreadyStartedError,
-  WorkflowNotFoundError, WorkflowUpdateFailedError, type Client,
+  WorkflowNotFoundError, WorkflowUpdateFailedError, defaultPayloadConverter, type Client,
 } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 import { DefaultLogger } from "@temporalio/worker";
@@ -54,8 +54,8 @@ export const serverUpdates = 2_000;
 const suggested = { updates: 1_800, events: 4_096, bytes: 4_194_304 } as const;
 /** About what an event takes beside the payload it carries. */
 const eventBytes = 200;
-/** gRPC's RESOURCE_EXHAUSTED, FAILED_PRECONDITION and UNAVAILABLE. */
-const grpc = { resourceExhausted: 8, failedPrecondition: 9, unavailable: 14 } as const;
+/** gRPC's NOT_FOUND, RESOURCE_EXHAUSTED, FAILED_PRECONDITION and UNAVAILABLE. */
+const grpc = { notFound: 5, resourceExhausted: 8, failedPrecondition: 9, unavailable: 14 } as const;
 /** How often a client's call repeats a request the server had no room for (`@temporalio/client` `grpc-retry.js`). */
 const clientAttempts = 10;
 
@@ -125,7 +125,7 @@ export interface Run {
   readonly memo: unknown;
   /** Its place among the Runs of its Workflow ID, from 1. */
   readonly ordinal: number;
-  status: "RUNNING" | "COMPLETED" | "FAILED" | "CONTINUED_AS_NEW";
+  status: "RUNNING" | "COMPLETED" | "FAILED" | "TERMINATED" | "CONTINUED_AS_NEW";
   /** The result or the failure it closed with. */
   closed: Settled | null;
   /** The error a Workflow Task failed with, which the server repeats without end: the Run stands still. */
@@ -347,7 +347,20 @@ export class TemporalStandIn {
           ({ outcome: this.admit(this.begin(type, options, updateId ?? null), definition.name, args, updateId) }));
       },
     };
-    return { workflow, withAbortSignal: (_signal: AbortSignal, call: () => Promise<unknown>) => call(), options: { namespace: "default" } } as unknown as Client;
+    // The service itself throws the call's own error, which the SDK's handles turn into theirs.
+    const workflowService = {
+      getWorkflowExecutionHistory: ({ execution: { workflowId } }: { readonly execution: { readonly workflowId: string } }) =>
+        this.exchange(`history of ${this.name(workflowId)}`, () => {
+          const run = this.run(workflowId);
+          if (run === undefined) throw Object.assign(new Error("workflow not found"), { code: grpc.notFound, details: "workflow not found", metadata: {} });
+          const started = { workflowExecutionStartedEventAttributes: { input: { payloads: [defaultPayloadConverter.toPayload(run.args)] } } };
+          return { outcome: { history: { events: [started] }, nextPageToken: null } };
+        }),
+    };
+    return {
+      workflow, workflowService, withAbortSignal: (_signal: AbortSignal, call: () => Promise<unknown>) => call(),
+      options: { namespace: "default", loadedDataConverter: { payloadConverter: defaultPayloadConverter, payloadCodecs: [] } },
+    } as unknown as Client;
   }
 
   /** Starts a Run as a client's request does, without the move a client's request is. */
@@ -362,6 +375,14 @@ export class TemporalStandIn {
       }
     }
     return this.open(workflowId, type, (options["args"] as readonly unknown[])[0], copy(options["memo"]));
+  }
+
+  /** Ends the current Run of `workflowId` as an operator does, whatever it is at. */
+  terminate(workflowId: string): void {
+    const run = this.known(workflowId);
+    run.status = "TERMINATED";
+    this.history.push(`  terminated: ${this.name(workflowId)}`);
+    this.endUpdates(run);
   }
 
   /** `workflowId`'s name in labels. */
@@ -607,12 +628,7 @@ export class TemporalStandIn {
     for (const finish of run.finished.splice(0)) finish();
     for (const command of run.commands.splice(0)) command();
     if (run.closed === null && run.end.continued === null) return;
-    // The server ends the accepted Updates of a Run that closes before their handlers returned.
-    for (const update of run.updates.values()) {
-      update.answer({ error: new WorkflowUpdateFailedError("Workflow Update failed", ApplicationFailure.create({
-        message: "Workflow Update failed because the Workflow completed before the Update completed.",
-        type: "AcceptedUpdateCompletedWorkflow", nonRetryable: true })) });
-    }
+    this.endUpdates(run);
     run.conditions.clear();
     const name = this.name(run.info.workflowId);
     if (run.end.continued === null) {
@@ -623,6 +639,15 @@ export class TemporalStandIn {
     run.status = "CONTINUED_AS_NEW";
     this.history.push(`  continued as new: ${name}`);
     this.open(run.info.workflowId, run.type, run.end.continued.args, run.memo);
+  }
+
+  /** The server ends the accepted Updates of a Run that closes before their handlers returned. */
+  private endUpdates(run: Run): void {
+    for (const update of run.updates.values()) {
+      update.answer({ error: new WorkflowUpdateFailedError("Workflow Update failed", ApplicationFailure.create({
+        message: "Workflow Update failed because the Workflow completed before the Update completed.",
+        type: "AcceptedUpdateCompletedWorkflow", nonRetryable: true })) });
+    }
   }
 
   /** A command the Workflow Task under way sends when it completes, unless it was withdrawn by then. */

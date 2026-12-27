@@ -30,6 +30,8 @@ function unansweredClient(): Client {
   return {
     withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
     workflow: unanswered,
+    workflowService: unanswered,
+    options: { namespace: "default" },
   } as unknown as Client;
 }
 

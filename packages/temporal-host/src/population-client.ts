@@ -7,10 +7,11 @@
  * `pending`, since the ingress lets only a few Updates wait for their answers, is read back from `populationResult`.
  *
  * A pending command that the ingress holds no longer has settled, and its first answer stands in its record
- * (`population-record.ts`), which the client then reads; so it does once the ingress closed for good. Without a record,
- * or with the record of other content, the answer is lost (`AnswerLostError`): the Namespace's retention period removed
- * the record, the ingress closed before it settled the command, or the answer was a refusal of other content. The client
- * never submits it again by itself, since without a record the command would act a second time.
+ * (`population-record.ts`), which the client then reads; so it does once the ingress closed for good, or ended while the
+ * command waited in its Update. Without a record, or with the record of other content, the answer is lost
+ * (`AnswerLostError`, or the Update's own failure): the Namespace's retention period removed the record, the ingress
+ * closed before it settled the command, or the answer was a refusal of other content. The client never submits it again
+ * by itself, since without a record the command would act a second time.
  *
  * The server's refusal of an Update past the ingress's unfinished ones is no such answer but transport's, which the SDK's
  * client retries (RESOURCE_EXHAUSTED, ten attempts over about forty seconds) before it throws; a call that threw may be
@@ -21,6 +22,7 @@
  */
 import {
   ApplicationFailure,
+  ServiceError,
   WithStartWorkflowOperation,
   WorkflowNotFoundError,
   WorkflowUpdateFailedError,
@@ -42,6 +44,7 @@ import {
 import {
   populationIngressWorkflowType,
   type CommandAnswer,
+  type CommandRecordArgs,
   type DeploymentAnswer,
   type DeploymentRequest,
   type PopulationCommandOutcome,
@@ -54,6 +57,7 @@ import {
 import type { JsonValue } from "./port.js";
 import { nextRunCode } from "./population.js";
 import { keyShardOf } from "./population-keys.js";
+import { runHistoryEvents, type RunHistoryEvent } from "./run-history.js";
 import type { PopulationHost } from "./process-port.js";
 import {
   deploymentProgramQuery,
@@ -97,7 +101,8 @@ const longestPollMs = 5_000;
 /** With the pauses `longestPollMs` caps, over 40 s: longer than an ending Run stays for its unread answers. */
 const nextRunAttempts = 15;
 
-/** gRPC's RESOURCE_EXHAUSTED ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)). */
+/** gRPC's NOT_FOUND and RESOURCE_EXHAUSTED ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)). */
+const grpcNotFound = 5;
 const grpcResourceExhausted = 8;
 
 /**
@@ -119,26 +124,42 @@ export class AnswerLostError extends Error {
   override readonly name = "AnswerLostError";
 }
 
-/** The memo a command's record is written with, and read from by `readCommandRecord`. */
-export function commandRecordMemo(record: CommandRecord): { readonly commandRecord: CommandRecord } {
-  return { commandRecord: record };
+/**
+ * The first answer recorded for the command `commandId` of `population`, `null` when none is, or no longer. It is the
+ * input of the record's Workflow, read from the first Event of its history, which takes no Worker and stands for one that
+ * ended or was terminated as well.
+ */
+export async function readCommandRecord(client: Client, population: string, commandId: string): Promise<CommandRecord | null> {
+  const workflowId = commandRecordWorkflowId(population, commandId);
+  let started: RunHistoryEvent | undefined;
+  try {
+    ({ value: started = undefined } = await runHistoryEvents(client, workflowId).next());
+  } catch (error) {
+    if (!isGrpcServiceError(error)) throw error;
+    if (error.code === grpcNotFound) return null;
+    // The service throws the bare failure, which the SDK's own calls wrap.
+    throw new ServiceError(`the command record ${workflowId} could not be read`, { cause: error });
+  }
+  // Read as none, it would let the command act a second time; an operator finds the record by the Workflow ID.
+  const args = await workflowInput<Partial<CommandRecordArgs>>(client, workflowId, started).catch((cause: unknown): never => {
+    throw new TypeError(`the command record ${workflowId} cannot be decoded`, { cause });
+  });
+  if (args?.record?.answer?.commandId !== commandId) throw new TypeError(`the command record ${workflowId} holds no answer`);
+  return args.record;
 }
 
 /**
- * The first answer recorded for the command `commandId` of `population`, `null` when none is, or no longer. It describes
- * the record's Workflow, which takes no Worker and answers for one that ended or was terminated as well.
+ * The argument the Workflow `workflowId` began with, by its first Event, decoded as the SDK's client encoded it: the
+ * codecs in opposite order, then the converter, each told the Workflow the payload belongs to. The SDK exports no
+ * function for it. A payload the converter offloaded to external storage does not decode, which throws.
  */
-export async function readCommandRecord(client: Client, population: string, commandId: string): Promise<CommandRecord | null> {
-  try {
-    const { memo } = await client.workflow.getHandle(commandRecordWorkflowId(population, commandId)).describe();
-    const record = (memo as Partial<ReturnType<typeof commandRecordMemo>> | undefined)?.commandRecord;
-    // Read as none, it would let the command act a second time.
-    if (record === undefined) throw new TypeError(`the record of population command ${commandId} holds no answer`);
-    return record;
-  } catch (error) {
-    if (error instanceof WorkflowNotFoundError) return null;
-    throw error;
-  }
+async function workflowInput<T>(client: Client, workflowId: string, started: RunHistoryEvent | undefined): Promise<T | undefined> {
+  const { namespace, loadedDataConverter: { payloadCodecs, payloadConverter } } = client.options;
+  const context = { type: "workflow", namespace, workflowId } as const;
+  let payloads = [...started?.workflowExecutionStartedEventAttributes?.input?.payloads ?? []];
+  for (const codec of payloadCodecs.toReversed()) payloads = await codec.decode(payloads, context);
+  const [payload] = payloads;
+  return payload === undefined ? undefined : payloadConverter.fromPayload<T>(payload, context);
 }
 
 export class PopulationClient implements PopulationHost {
@@ -210,8 +231,24 @@ export class PopulationClient implements PopulationHost {
     })));
   }
 
-  /** Submit a command in the population scenario contract's form, `kind` its step kind; its answer once it settled. */
+  /**
+   * Submit a command in the population scenario contract's form, `kind` its step kind; its answer once it settled. An
+   * ingress that ends fails the Updates that wait, a command's too whose record it wrote before, so any failure but that
+   * it took nothing is judged by the record first.
+   */
   async command(kind: string, command: PopulationCommand): Promise<CommandAnswer | PopulationRefusal> {
+    try {
+      return await this.settled(kind, command);
+    } catch (error) {
+      if (error instanceof NotTakenError) throw error;
+      const answer = await this.recordedAnswer(kind, command).catch(() => null);
+      if (answer === null) throw error;
+      return answer;
+    }
+  }
+
+  /** The command's answer from the ingress, by its Update or by reading it once it settled. */
+  private async settled(kind: string, command: PopulationCommand): Promise<CommandAnswer | PopulationRefusal> {
     const outcome = await this.taken(() => this.update(kind, command));
     if ("refused" in outcome) return outcome;
     if (outcome.kind === "answered") return outcome.answer;
@@ -245,10 +282,16 @@ export class PopulationClient implements PopulationHost {
     }
     if (held.kind === "settled") return held.answer;
     // The record is written before the ingress settles the command, so an ingress that holds it no longer left it.
-    const record = await readCommandRecord(this.client, this.population, command.commandId);
-    if (record !== null && record.digest === populationCommandDigest(kind, command)) return record.answer;
+    const answer = await this.recordedAnswer(kind, command);
+    if (answer !== null) return answer;
     throw new AnswerLostError(held.kind === "pending" ? `the population ingress closed before it answered command ${command.commandId}`
       : `neither the ingress nor a record holds the answer of population command ${command.commandId}`);
+  }
+
+  /** The answer the command's record holds for its content, `null` without a record or with other content's. */
+  private async recordedAnswer(kind: string, command: PopulationCommand): Promise<CommandAnswer | null> {
+    const record = await readCommandRecord(this.client, this.population, command.commandId);
+    return record !== null && record.digest === populationCommandDigest(kind, command) ? record.answer : null;
   }
 
   private update(kind: string, command: PopulationCommand): Promise<PopulationCommandOutcome> {
@@ -266,12 +309,21 @@ export class PopulationClient implements PopulationHost {
     return closedStatuses.has(status.name);
   }
 
-  /** What the ingress holds of the command, else its record, which outlasts the ingress's ledger and the ingress itself. */
+  /**
+   * The command's first answer from its record, and without one what the ingress holds. The record goes first since it
+   * alone stays the same: the ingress says `pending` while a repeat waits, for ever once it closed, and answers with the
+   * repeat's ordinal after it. It costs a command not settled yet one read more, and a settled one no Query and so no
+   * Worker. An `unknown` command may have settled and been forgotten since the first look, so its record is read again.
+   */
   async result(commandId: string): Promise<PopulationResult> {
+    const settled = async (): Promise<PopulationResult | null> => {
+      const record = await readCommandRecord(this.client, this.population, commandId);
+      return record === null ? null : { kind: "settled", answer: record.answer };
+    };
+    const first = await settled();
+    if (first !== null) return first;
     const held = await this.recorded(commandId, null);
-    if (held.kind !== "unknown") return held;
-    const record = await readCommandRecord(this.client, this.population, commandId);
-    return record === null ? held : { kind: "settled", answer: record.answer };
+    return held.kind === "unknown" ? await settled() ?? held : held;
   }
 
   /**

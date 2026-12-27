@@ -65,9 +65,10 @@ export enum EngineMessagePublicationMode {
 
 /**
  * `commandId` identifies the publication across retries for the retention period of the engine's Temporal Namespace: a
- * repeat answers the recorded result, and other content under it is an identity conflict. `payload` reaches the wait's Data Output or the start's, `variables` are installed in the
- * receiving scope as the profile allows (CIB-EXT-0025), and `businessKey` restricts the waits to instances with that key
- * and is a started instance's key.
+ * repeat answers the recorded result, a refusal, `noMatch` or `ambiguous` as well, so a new attempt after one of those
+ * needs a new `commandId`; other content under it is an identity conflict. `payload` reaches the wait's Data Output or
+ * the start's, `variables` are installed in the receiving scope as the profile allows (CIB-EXT-0025), and `businessKey`
+ * restricts the waits to instances with that key and is a started instance's key.
  */
 export type EngineMessagePublicationRequest = Readonly<{
   host: EngineHost;

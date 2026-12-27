@@ -28,7 +28,7 @@ import {
   registryShardOf,
   registryShardWorkflowId,
 } from "./population-address.js";
-import { AnswerLostError, PopulationClient, commandRecordMemo, readCommandRecord } from "./population-client.js";
+import { AnswerLostError, PopulationClient, readCommandRecord } from "./population-client.js";
 import {
   commandRecordWorkflowType,
   deploymentWorkflowType,
@@ -429,11 +429,16 @@ export function createPopulationActivities(): PopulationActivities {
       try {
         await client.workflow.start<(args: CommandRecordArgs) => Promise<void>>(commandRecordWorkflowType, {
           workflowId: commandRecordWorkflowId(population, record.answer.commandId), taskQueue: info.taskQueue,
-          workflowIdReusePolicy: "REJECT_DUPLICATE", args: [{ population }], memo: commandRecordMemo(record),
+          workflowIdReusePolicy: "REJECT_DUPLICATE", args: [{ population, record }],
         });
+        return record;
       } catch (error) {
         if (!(error instanceof WorkflowExecutionAlreadyStartedError)) throw error;
       }
+      // Whoever wrote it (`PopulationActivities.writeCommandRecord`), it stands.
+      const standing = await readCommandRecord(client, population, record.answer.commandId);
+      if (standing === null) throw new Error("the command's record was removed since it refused this write");
+      return standing;
     },
     fireTimerStart: async (request) => {
       const outcome = await firingPopulation(request).submit("timerStart", firingCommand(request));

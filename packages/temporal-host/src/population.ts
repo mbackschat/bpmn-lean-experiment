@@ -300,7 +300,7 @@ export const emptyIngress: IngressState<never> = {
  */
 export type Action =
   | { readonly kind: "readRecord"; readonly commandId: string }
-  /** Writes a command's first answer; a record that exists already is an earlier attempt of the same write. */
+  /** Writes a command's first answer unless a record of its identifier exists already, which then stands. */
   | { readonly kind: "writeRecord"; readonly record: CommandRecord }
   | { readonly kind: "readIntents"; readonly workflowId: string; readonly revision: number }
   | { readonly kind: "settleEmit"; readonly workflowId: string; readonly revision: number }
@@ -350,7 +350,8 @@ export type ReachAnswer = ReachOutcome | { readonly kind: "gone" } | { readonly 
 export type Answer =
   /** What an identifier first answered, `null` for none. */
   | { readonly kind: "record"; readonly record: CommandRecord | null }
-  | { readonly kind: "recorded" }
+  /** The record that stands after a write: the one written, or an earlier one. */
+  | { readonly kind: "recorded"; readonly record: CommandRecord }
   | { readonly kind: "intents"; readonly instanceId: string | null; readonly intents: readonly Wire[] }
   | { readonly kind: "settled" }
   | SignalScan
@@ -1093,8 +1094,8 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
         : settle(state, repeated(port, found, current.item, current.ordinal, current.atMs));
     }
     case "record": {
-      if (given.kind !== "recorded") break;
-      return settle(state, firstSettled(phase.record, given));
+      if (given.kind !== "recorded" || current.item.kind !== "command") break;
+      return settle(state, firstSettled(port, given, current.item, current.ordinal, current.atMs));
     }
     case "intents": {
       if (given.kind !== "intents" || current.item.kind !== "emit") break;

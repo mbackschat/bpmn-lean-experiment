@@ -83,7 +83,10 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
   const records = new Map<string, import("../src/population-contract.ts").CommandRecord>();
   const activities: Partial<Contract> = {
     readCommandRecord: async ({ commandId }) => records.get(commandId) ?? null,
-    writeCommandRecord: async ({ record }) => { records.set(record.answer.commandId, record); },
+    writeCommandRecord: async ({ record }) => {
+      records.set(record.answer.commandId, record);
+      return record;
+    },
     readDeploymentRequest: async () => null,
     readKeyShard: async () => noRecords,
     keyShardRoom: async () => null,
