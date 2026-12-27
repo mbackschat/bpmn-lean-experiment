@@ -410,31 +410,35 @@ if (baseUrl === undefined) {
       processId: first.processId,
     });
     const calls: number[] = [];
-    let unavailable = true;
+    let secondAnswer: "unavailable" | "undecided" | "refused" = "unavailable";
     const recovery = new PostgresqlEngineRegistrationRecoveryStep({
       runtime,
       artifacts,
       registrar: {
         registerDefinitionVersion: async (request) => {
           calls.push(request.version);
-          if (unavailable && request.version === second.version) throw new Error("engine transport unavailable");
-          return request.version === first.version
-            ? { status: DefinitionRegistrationStatus.Registered }
+          if (request.version === first.version) return { status: DefinitionRegistrationStatus.Registered };
+          if (secondAnswer === "unavailable") throw new Error("engine transport unavailable");
+          return secondAnswer === "undecided"
+            ? { status: DefinitionRegistrationStatus.Undecided, failure: { code: "host.population.configurationConflict", evidence: "refused" } }
             : { status: DefinitionRegistrationStatus.Refused, failure: { code: "definition-host-unsupported", evidence: "refused" } };
         },
       },
     });
     const pending = async () => (await definitions.listPendingEngineRegistrations(first.processId)).map(({ version }) => version);
 
-    assert.deepEqual(await recovery.prepare(key), {
-      kind: PostgresqlDefinitionsRecoveryStepKind.Retry,
-      reason: PostgresqlDefinitionsRecoveryRetryReason.HostUnavailable,
-    });
-    assert.deepEqual(await pending(), [1, 2]);
+    for (const undecided of ["unavailable", "undecided"] as const) {
+      secondAnswer = undecided;
+      assert.deepEqual(await recovery.prepare(key), {
+        kind: PostgresqlDefinitionsRecoveryStepKind.Retry,
+        reason: PostgresqlDefinitionsRecoveryRetryReason.HostUnavailable,
+      });
+      assert.deepEqual(await pending(), [1, 2]);
+    }
 
-    unavailable = false;
+    secondAnswer = "refused";
     const step = await recovery.prepare(key);
-    assert.deepEqual(calls, [1, 2, 1, 2]);
+    assert.deepEqual(calls, [1, 2, 1, 2, 1, 2]);
     assert.deepEqual(await pending(), [1, 2]);
     await apply(runtime, step);
     assert.deepEqual(await pending(), []);
@@ -446,7 +450,7 @@ if (baseUrl === undefined) {
     ]);
 
     await apply(runtime, await recovery.prepare(key));
-    assert.deepEqual(calls, [1, 2, 1, 2]);
+    assert.deepEqual(calls, [1, 2, 1, 2, 1, 2]);
   });
 
   registerMessageStartSentRowsContract("the shared platform", async () => {

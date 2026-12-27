@@ -63,7 +63,7 @@ export {
 export { PageKind, type Batch, type ExecutionTransition, type OccurrenceTransition, type PublicationPage } from "./publication.js";
 export type { HostView, JsonValue, OccurrenceId, Requirements, WaitView } from "./port.js";
 export type { PopulationHost, ProcessDescription, ProcessHost, StartRequest } from "./process-port.js";
-export { NotTakenError } from "./not-taken.js";
+export { EarlierUnreadError, NotTakenError } from "./not-taken.js";
 export { ScheduleClient } from "./schedule-client.js";
 export { PopulationClient } from "./population-client.js";
 export type { PopulationRefusal, PopulationResult } from "./population-contract.js";

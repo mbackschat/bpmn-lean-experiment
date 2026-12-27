@@ -156,7 +156,7 @@ test("a population lists its registered deployments in deploy order with their p
   assert.deepEqual(await population.deployments(), []);
   assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "a", digest: "a", program: tasks }));
   assert.deepEqual(await population.registerDeployment({ deploymentRequestId: "b", digest: "b", program: refused }),
-    { refused: "work.call.calledProcessMissing" });
+    { refused: "work.call.calledProcessMissing", earlier: { refused: "work.call.calledProcessMissing" } }, "its record holds the refusal");
   assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "c", digest: "c", program: tasks }));
   assert.deepEqual(await population.deployments(), [{ deploymentId: 1, program: tasks }, { deploymentId: 3, program: tasks }]);
 });

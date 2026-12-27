@@ -63,6 +63,8 @@ export {
   serializeEngineProcessLocator,
   type EngineProcessLocator,
 } from "./process-locator.js";
+/** The refusal of a sending whose settings are not those its population runs with (`EngineHostRuntimeOptions.effectStartToCloseMs`). */
+export { configurationConflictCode as engineConfigurationConflictCode } from "@bpmn-lean/temporal-host/host";
 export { EngineStartDescriptionStatus } from "./start-dispatch.js";
 export {
   EngineDefinitionStartIntegrityCode,

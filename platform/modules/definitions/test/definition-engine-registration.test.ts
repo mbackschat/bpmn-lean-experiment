@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import {
   DefinitionCompilationStatus,
   DefinitionRegistrationStatus,
@@ -22,14 +23,17 @@ import type {
 import {
   DefinitionDeploymentService,
   DefinitionEngineRegistrationError,
+  DefinitionRegistrationUndecidedError,
   SqliteDefinitionRepository,
 } from "@bpmn-lean/platform-definitions";
 import type { ExactArtifactStore } from "@bpmn-lean/platform-definitions";
 
 const encoder = new TextEncoder();
+/** A recovery that is to report nothing. */
+const unreported = { reportFailure: (error: unknown): never => { throw error; } };
 
 /** What the scripted engine does with the next registration of `processId/version`. */
-type Answer = "register" | "refuse" | "busy" | "unavailable";
+type Answer = "register" | "refuse" | "undecide" | "busy" | "unavailable";
 
 /** A compiler that admits every source as the process its text names before `:`, and a scripted engine registrar. */
 class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
@@ -68,6 +72,8 @@ class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
         return { status: DefinitionRegistrationStatus.Registered };
       case "refuse":
         return { status: DefinitionRegistrationStatus.Refused, failure: { code: "deployment.messageStartName", evidence: "refused" } };
+      case "undecide":
+        return { status: DefinitionRegistrationStatus.Undecided, failure: { code: "host.population.configurationConflict", evidence: "refused" } };
       case "busy":
         return { status: DefinitionRegistrationStatus.NotTaken, code: "host.population.queueFull" };
       case "unavailable":
@@ -124,7 +130,7 @@ test("a deploy first registers its process's earlier pending versions, in versio
     assert.deepEqual(await listedVersions(service, "P"), [1]);
     await deploy(service, "P", "2");
     assert.deepEqual(engine.requests, ["P/1", "P/1", "P/2"]);
-    await service.reconcileAll();
+    await service.reconcileAll(unreported);
     assert.deepEqual(engine.requests, ["P/1", "P/1", "P/2"]);
   });
 });
@@ -149,9 +155,46 @@ test("a version the engine refuses is recorded, no longer listed, and never regi
     assert.deepEqual(await service.listLatestDefinitions(), []);
     assert.equal((await service.getDefinitionMetadata({ processId: "P", version: 1 }))?.version, 1);
     await deploy(service, "P", "2");
-    await service.reconcileAll();
+    await service.reconcileAll(unreported);
     assert.deepEqual(engine.requests, ["P/1", "P/2"]);
     assert.deepEqual((await service.listLatestDefinitions()).map(({ version }) => version), [2]);
+  });
+});
+
+const undecided = (diagnosis: string) => (error: unknown): boolean =>
+  error instanceof DefinitionRegistrationUndecidedError && error instanceof DiagnosedFailure && error.diagnosis === diagnosis;
+
+// The engine refused what this sending named and not the version, whose earlier sending may be registering meanwhile.
+test("a version whose registration a setting refuses stays pending, is told to the operator, and registers once the setting is right", async () => {
+  await withService(async (service, engine) => {
+    const settings = undecided(FailureDiagnosis.EngineSettings);
+    engine.answer("P/1", "undecide", "undecide", "undecide");
+    await assert.rejects(deploy(service, "P", "1"), settings);
+    await assert.rejects(deploy(service, "P", "2"), settings, "no later version registers before the pending one");
+    assert.deepEqual(await listedVersions(service, "P"), [1, 2]);
+    engine.requests.length = 0;
+    const reported: unknown[] = [];
+    await service.reconcileAll({ reportFailure: (error) => reported.push(error) });
+    assert.deepEqual(engine.requests, ["P/1"]);
+    assert.deepEqual(reported.map(settings), [true]);
+    assert.deepEqual(await listedVersions(service, "P"), [1, 2]);
+    engine.requests.length = 0;
+    await service.reconcileAll(unreported);
+    assert.deepEqual(engine.requests, ["P/1", "P/2"]);
+  });
+});
+
+test("recovery asks once for a version a setting refuses, though it waits for another the engine had no room for", async () => {
+  await withService(async (service, engine) => {
+    engine.answer("P/1", "undecide", "undecide");
+    engine.answer("Q/1", "unavailable", "busy", "busy");
+    await assert.rejects(deploy(service, "P", "1"), DefinitionRegistrationUndecidedError);
+    await assert.rejects(deploy(service, "Q", "1"), /engine unavailable/u);
+    engine.requests.length = 0;
+    const reported: unknown[] = [];
+    await service.reconcileAll({ reportFailure: (error) => reported.push(error) });
+    assert.deepEqual(engine.requests, ["P/1", "Q/1", "Q/1", "Q/1"]);
+    assert.equal(reported.length, 1);
   });
 });
 
@@ -163,9 +206,9 @@ test("recovery registers every pending version, each process's in version order"
     await assert.rejects(deploy(service, "A", "2"), /engine unavailable/u);
     await assert.rejects(deploy(service, "B", "1"), /engine unavailable/u);
     engine.requests.length = 0;
-    await service.reconcileAll();
+    await service.reconcileAll(unreported);
     assert.deepEqual(engine.requests, ["A/1", "A/2", "B/1"]);
-    await service.reconcileAll();
+    await service.reconcileAll(unreported);
     assert.deepEqual(engine.requests, ["A/1", "A/2", "B/1"]);
   });
 });
@@ -176,9 +219,9 @@ test("recovery stops at a version the engine cannot reach, so no later version r
     await assert.rejects(deploy(service, "P", "1"), /engine unavailable/u);
     await assert.rejects(deploy(service, "P", "2"), /engine unavailable/u);
     engine.requests.length = 0;
-    await assert.rejects(service.reconcileAll(), /engine unavailable/u);
+    await assert.rejects(service.reconcileAll(unreported), /engine unavailable/u);
     assert.deepEqual(engine.requests, ["P/1"]);
-    await service.reconcileAll();
+    await service.reconcileAll(unreported);
     assert.deepEqual(engine.requests, ["P/1", "P/1", "P/2"]);
   });
 });
@@ -191,7 +234,7 @@ test("recovery asks again, after a wait, for a version the engine had no room fo
     engine.answer("Q/1", "unavailable");
     await assert.rejects(deploy(service, "Q", "1"), /engine unavailable/u);
     engine.requests.length = 0;
-    await service.reconcileAll();
+    await service.reconcileAll(unreported);
     assert.deepEqual(engine.requests, ["P/1", "Q/1", "P/1", "P/1", "P/2"], "no later version of P registers before P/1");
     assert.equal(waits.length, 2);
   });
@@ -202,12 +245,12 @@ test("recovery ends with the versions pending when the engine stays full, and th
     engine.answer("P/1", ...Array.from({ length: 7 }, () => "busy" as const));
     await assert.rejects(deploy(service, "P", "1"), /host\.population\.queueFull/u);
     engine.requests.length = 0;
-    await service.reconcileAll();
+    await service.reconcileAll(unreported);
     assert.deepEqual(engine.requests, Array.from({ length: 6 }, () => "P/1"));
     assert.ok(waits.reduce((sum, delayMs) => sum + delayMs, 0) <= 10_000, "a server's start waits a bounded time");
     assert.deepEqual(await listedVersions(service, "P"), [1]);
     engine.requests.length = 0;
-    await service.reconcileAll();
+    await service.reconcileAll(unreported);
     assert.deepEqual(engine.requests, ["P/1"]);
   });
 });

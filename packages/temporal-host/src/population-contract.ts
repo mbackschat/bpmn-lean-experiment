@@ -132,15 +132,20 @@ export type PopulationResult = TakenCommand | { readonly kind: "unknown" };
  * A request the ingress refused before acceptance, with its code: a full queue, a capacity bound, a malformed request
  * or a configuration conflict. It is an answer, never an error, so a caller tells it from a transport failure. It speaks
  * of one sending, which took no effect and recorded nothing. `earlier` is what is known of an earlier sending of the same
- * content, absent when neither the ingress nor a record knows one: such a one may still be on its way.
+ * content, absent when neither the ingress nor a record knows one: such a one may still be on its way. A client that could
+ * not find out answers no refusal, but fails with it (`EarlierUnreadError`).
  */
 export type PopulationRefusal<Earlier = TakenCommand> = { readonly refused: string; readonly earlier?: Earlier };
 
 /** A deployment as it was registered. */
 export type RegisteredAnswer = Extract<DeploymentAnswer, { readonly deploymentId: number }>;
 
-/** What a registration is told: the request's answer, or a refusal of this sending beside the deployment of an earlier one. */
-export type RegistrationAnswer = RegisteredAnswer | PopulationRefusal<RegisteredAnswer>;
+/**
+ * What a registration is told: the request's deployment, or a refusal of this sending, `earlier` then the answer the
+ * request's record holds, a deployment or the refusal it was recorded with, this sending's own included. Without one an
+ * earlier sending may still be registering, or on its way (`registrationRefusedForGood`).
+ */
+export type RegistrationAnswer = RegisteredAnswer | PopulationRefusal<DeploymentAnswer>;
 
 /** One delivery to a chain; `deliveryId` is its Update ID and its key in the chain's delivery ledger. */
 export interface PopulationDelivery {

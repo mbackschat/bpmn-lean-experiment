@@ -104,7 +104,8 @@ export interface PopulationHost {
   readonly population: string;
   /**
    * Registers a deployment; the same request identifier answers as before, with another digest it is refused. A refusal
-   * before acceptance answers in the same `{ refused }` form, unrecorded.
+   * before acceptance answers in the same `{ refused }` form, unrecorded; `earlier` beside a refusal is the request's
+   * recorded answer.
    */
   registerDeployment(request: Omit<DeploymentRequest, "config">): Promise<RegistrationAnswer>;
   /**
@@ -116,7 +117,8 @@ export interface PopulationHost {
   deployments(): Promise<readonly RegisteredDeployment[]>;
   /**
    * Submits a command in the population scenario contract's form, `kind` its step kind; its answer once it settled, or
-   * the ingress's refusal before acceptance.
+   * the ingress's refusal before acceptance. Refused for good while an earlier sending could not be looked for, it fails
+   * with the refusal instead (`EarlierUnreadError`), and so does a registration.
    */
   command(kind: string, command: JsonValue & { readonly commandId: string }): Promise<CommandAnswer | PopulationRefusal>;
   /** A command's recorded answer; `unknown` when never submitted or no longer retained. */

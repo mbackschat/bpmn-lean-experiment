@@ -17,7 +17,7 @@ const { createPopulationActivities } = await import(new URL("../dist/population-
   typeof import("../src/population-activities.ts");
 const { commandRecordWorkflowId, populationCommandDigest, populationIngressWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
-const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as
+const { EarlierUnreadError, NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as
   typeof import("../src/not-taken.ts");
 const { Scheduling, rejectionType } = await import(new URL("../dist/protocol.js", import.meta.url).href) as
   typeof import("../src/protocol.ts");
@@ -140,11 +140,9 @@ test("a command refused for the moment that a look saw waiting is never told as 
 test("Queries the busy ingress has no room for are no sign of an earlier sending, and end after four in a row as their own failure", async () => {
   const busy = queryRefused(8);
   await assert.rejects(refusedCommand(passing[0]!, [busy, busy, busy, unknownReply]).answer, notTaken(passing[0]!), "a look at last found none");
-  for (const code of [passing[0]!, conflict]) {
-    const throttled = refusedCommand(code, [busy]);
-    await assert.rejects(throttled.answer, (error: unknown) => error === busy, "whether an earlier sending waits is not known");
-    assert.equal(throttled.asked.times, 4);
-  }
+  const throttled = refusedCommand(passing[0]!, [busy]);
+  await assert.rejects(throttled.answer, (error: unknown) => error === busy, "whether an earlier sending waits is not known");
+  assert.equal(throttled.asked.times, 4);
   const interrupted = refusedCommand(passing[0]!, [busy, busy, busy, pendingReply, busy, busy, busy, settledReply]);
   assert.deepEqual(await interrupted.answer, earlier, "an answered look between them counts anew");
 });
@@ -161,11 +159,48 @@ test("a command refused for good stays refused and tells what is known of an ear
     assert.equal(refused.asked.times, 1);
   }
   assert.deepEqual(await refusedCommand(conflict, [unknownReply], { record: { digest: "another", answer: earlier } }).answer, { refused: conflict });
-  const unasked = new Error("no Worker answers");
-  await assert.rejects(refusedCommand(conflict, [unasked]).answer, (error: unknown) => error === unasked);
 });
 
-test("a registration refused though an earlier sending was taken answers that one's deployment, or tells it beside a refusal for good", async () => {
+/** The failure of a look behind the refusal `code`, which names both. */
+const earlierUnread = (code: string, cause: unknown) => (error: unknown): boolean =>
+  error instanceof EarlierUnreadError && error.code === code && error.cause === cause;
+
+// A record answers a sending of which nothing is known. Of a refused one it only tells what an earlier one came to.
+test("a refusal for good is never answered as a success, whatever the look behind it meets, and is told with its failure when that found nothing", async () => {
+  const [busy, internal, unasked] = [queryRefused(8), queryRefused(13), new Error("no Worker answers")];
+  const record = { digest: broadcastDigest, answer: earlier };
+  for (const [reply, times] of [[settledReply, 1], [internal, 1], [unasked, 1], [busy, 4]] as const) {
+    const recorded = refusedCommand(conflict, [reply], { record });
+    assert.deepEqual(await recorded.answer, { refused: conflict, earlier: settledReply });
+    assert.equal(recorded.asked.times, times);
+  }
+  for (const [cause, times] of [[internal, 1], [unasked, 1], [busy, 4]] as const) {
+    for (const none of [null, { digest: "another", answer: earlier }]) {
+      const unread = refusedCommand(conflict, [cause], { record: none });
+      await assert.rejects(unread.answer, earlierUnread(conflict, cause));
+      assert.equal(unread.asked.times, times);
+    }
+  }
+  const undecodable = refusedCommand(conflict, [unknownReply], { record: { digest: broadcastDigest } });
+  await assert.rejects(undecodable.answer, (error: unknown) => error instanceof EarlierUnreadError && error.cause instanceof TypeError);
+  const registering = new PopulationClient({ workflow: {
+    executeUpdateWithStart: () => Promise.reject(rejected(conflict)), getHandle: () => ({ query: () => Promise.reject(internal) }),
+  } } as unknown as Client, "queue", "P", config).registerDeployment(deployment);
+  await assert.rejects(registering, earlierUnread(conflict, internal));
+});
+
+test("a command of whose sending nothing is known is answered from its record, and otherwise fails as the sending did", async () => {
+  const transport = new Error("connection lost");
+  const command = (record: unknown) => new PopulationClient({ ...recordReader("b", record), workflow: {
+    executeUpdateWithStart: () => Promise.reject(transport),
+  } } as unknown as Client, "queue", "P", config).command("broadcast", { commandId: "b" });
+  assert.deepEqual(await command({ digest: broadcastDigest, answer: earlier }), earlier);
+  for (const record of [null, undefined, { digest: "another", answer: earlier }]) {
+    await assert.rejects(command(record), (error: unknown) => error === transport);
+  }
+});
+
+test("a registration refused though an earlier sending was answered gets that one's answer, or is told it beside a refusal for good", async () => {
   const held = { deploymentId: 7, versions: [], deployedAtMs: 1 };
   const register = (code: string, digest: string, answer: unknown = held) => new PopulationClient({ workflow: {
     executeUpdateWithStart: () => Promise.reject(rejected(code)),
@@ -175,7 +210,9 @@ test("a registration refused though an earlier sending was taken answers that on
   await assert.rejects(register("host.capacity.continuation", "another"), notTaken("host.capacity.continuation"));
   assert.deepEqual(await register(conflict, "d"), { refused: conflict, earlier: held });
   assert.deepEqual(await register(conflict, "another"), { refused: conflict });
-  assert.deepEqual(await register(conflict, "d", { refused: "work.call.calledProcessMissing" }), { refused: conflict });
+  const recorded = { refused: "work.call.calledProcessMissing" };
+  assert.deepEqual(await register(conflict, "d", recorded), { refused: conflict, earlier: recorded }, "a recorded refusal is the request's answer too");
+  assert.deepEqual(await register("host.capacity.continuation", "d", recorded), recorded);
 });
 
 test("a request an ending ingress Run refuses is made again until the next Run takes it, a bounded number of times", async () => {
@@ -261,6 +298,74 @@ test("a pending command's client notices that the ingress closed, and that its a
   assert.deepEqual(await asking("RUNNING", () => ({ kind: "unknown" }), { digest, answer }).answer, answer);
   assert.deepEqual(await asking("FAILED", () => ({ kind: "pending" }), { digest, answer }).answer, answer);
   await assert.rejects(asking("RUNNING", () => ({ kind: "unknown" }), { digest: "another", answer }).answer, lost);
+});
+
+// The server throttles by its load, not by the count of a client's reads, but a check that a throttled read uses up may be skipped each time.
+test("the check whether a pending command's ingress still runs stays due when its read or the check itself is throttled", async () => {
+  const closedIngress = (query: (reads: number) => unknown, describe: (checks: number) => string) => {
+    const calls = { reads: 0, checks: 0 };
+    const reply = <R>(value: R | Error): R => {
+      if (value instanceof Error) throw value;
+      return value;
+    };
+    const client = { ...recordReader("b", null), workflow: {
+      executeUpdateWithStart: async () => ({ kind: "pending" }),
+      getHandle: () => ({
+        describe: async () => ({ status: { name: describe(calls.checks += 1) } }),
+        query: async () => {
+          assert.ok(calls.reads < 100, "the client reads on without end");
+          return reply(query(calls.reads += 1));
+        },
+      }),
+    } } as unknown as Client;
+    return { calls, answer: new PopulationClient(client, "queue", "P", config, null, null, null, 0).command("broadcast", { commandId: "b" }) };
+  };
+  const terminated = () => "TERMINATED";
+  const eighth = closedIngress((reads) => reads % 8 === 0 ? queryRefused(8) : { kind: "pending" }, terminated);
+  await assert.rejects(eighth.answer, lostAnswer);
+  assert.deepEqual(eighth.calls, { reads: 10, checks: 1 });
+  const secondLook = closedIngress((reads) => reads === 9 ? queryRefused(8) : { kind: "pending" }, terminated);
+  await assert.rejects(secondLook.answer, lostAnswer);
+  assert.deepEqual(secondLook.calls, { reads: 11, checks: 2 }, "the read after the check was throttled, so the check is made again");
+  const throttledCheck = closedIngress(() => ({ kind: "pending" }), (checks) => {
+    if (checks === 1) throw queryRefused(8);
+    return "TERMINATED";
+  });
+  await assert.rejects(throttledCheck.answer, lostAnswer);
+  assert.deepEqual(throttledCheck.calls, { reads: 10, checks: 2 });
+  const running = closedIngress((reads) => reads < 40 ? { kind: "pending" } : { kind: "settled", answer: earlier }, () => "RUNNING");
+  assert.deepEqual(await running.answer, earlier);
+  assert.equal(running.calls.checks, 4, "a check that was made is due again after eight reads");
+});
+
+// The firing counts its reads itself, so a due read it was told nothing of must fail, which repeats that same read.
+test("a Timer firing's due read that the server had no room for is made again, and any other throttled read is passed over", async () => {
+  const firing = { population: "P", config, deploymentId: 1, startEvent: "Start", dueMs: 0, commandId: "firing" };
+  const busy = queryRefused(8);
+  let throttled: "query" | "describe" | null = "query";
+  const client = {
+    ...recordReader("firing", null),
+    withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
+    workflow: { getHandle: () => ({
+      describe: async () => {
+        if (throttled === "describe") throw busy;
+        return { status: { name: "TERMINATED" } };
+      },
+      query: async () => {
+        if (throttled === "query") throw busy;
+        return { kind: "pending" };
+      },
+    }) },
+  } as unknown as Client;
+  const read = (reads: number) => new MockActivityEnvironment(undefined, { client }).run(createPopulationActivities().readTimerStart, { ...firing, reads });
+  assert.deepEqual(await read(7), { kind: "pending" });
+  for (const refused of ["query", "describe"] as const) {
+    throttled = refused;
+    // Temporal retries every error an Activity throws unless it is an ApplicationFailure marked otherwise.
+    await assert.rejects(read(8), (error: unknown) => error === busy);
+  }
+  throttled = null;
+  await assert.rejects(read(8), (error: unknown) => error instanceof ApplicationFailure && error.type === "PopulationAnswerLost");
 });
 
 test("a command's result is read from its record, and from the ingress only without one", async () => {

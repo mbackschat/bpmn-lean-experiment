@@ -3,9 +3,9 @@
  * which numbers it and versions its keys as the kernel deploys (`Kernel.Population.deploy`). Every engine start of the
  * version runs under the deployment the registration answered, and a publication reaches only registered deployments'
  * instances. The registration is keyed by the version's definition identity and its program's digest, so a repeated
- * registration answers as the first and another program under the same identity is refused.
+ * registration answers as the first, once that one is recorded, and another program under the same identity is refused.
  */
-import { assembleProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
+import { ReadRefusalCode, assembleProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
 import { admit, decodeProgram } from "@bpmn-lean/kernel";
 import {
   CapacityBound,
@@ -14,6 +14,7 @@ import {
   canonicalJson,
   capacityCode,
   chainCapacity,
+  registrationRefusedForGood,
   type DeploymentAnswer,
   type PopulationHost,
   type PopulationScope,
@@ -67,10 +68,16 @@ const calledProcessMissingCode = "work.call.calledProcessMissing";
 export enum EngineDeploymentStatus {
   Registered = "registered",
   /**
-   * The population refused the registration with the kernel's code (`deployment.messageStartName`) or its own, and knows no
-   * earlier one of the same version and program that it took. One whose answer was lost and is still on its way is not seen.
+   * The population refuses the version for good: with the kernel's code (`deployment.messageStartName`), which the
+   * request's record keeps, or for its content or its identity, as it would every sending of it.
    */
   Refused = "refused",
+  /**
+   * This sending was refused, or the stored source not read, for the settings it came with or for what the population
+   * held at that moment, and no record tells what became of the version: an earlier sending may be registering, or still
+   * arrive and be taken. So it is no verdict to store. The same registration may be made again, once its cause is gone.
+   */
+  Undecided = "undecided",
   /** The population had no room for the registration at that moment; the same registration may be made again. */
   NotTaken = "notTaken",
   IntegrityFailure = "integrityFailure",
@@ -102,7 +109,10 @@ export type EngineDeploymentResult =
       versions: readonly (readonly [string, number])[];
       deployedAtMs: number;
     }>
-  | Readonly<{ status: EngineDeploymentStatus.Refused | EngineDeploymentStatus.IntegrityFailure; failure: EngineFailure }>
+  | Readonly<{
+      status: EngineDeploymentStatus.Refused | EngineDeploymentStatus.Undecided | EngineDeploymentStatus.IntegrityFailure;
+      failure: EngineFailure;
+    }>
   | Readonly<{ status: EngineDeploymentStatus.NotTaken; code: string }>;
 
 /** Recompiles the stored version, checks it is what the platform stored, and registers it with the population. */
@@ -125,13 +135,14 @@ export async function registerEngineDeployment(request: EngineDeploymentRequest)
     if (error instanceof NotTakenError) return { status: EngineDeploymentStatus.NotTaken, code: error.code };
     throw error;
   }
-  // A registration names no settings of the population's, so one that was completed stands though this sending named others.
-  const registered = "refused" in answer ? answer.earlier ?? { refused: answer.refused } : answer;
-  if ("refused" in registered) {
-    return {
-      status: EngineDeploymentStatus.Refused,
-      failure: { code: registered.refused, evidence: `The population refused the deployment (${registered.refused}).` },
-    };
+  // A registration names no settings of the population's, so the recorded answer stands though this sending named others.
+  const registered = "refused" in answer ? answer.earlier ?? null : answer;
+  if (registered === null || "refused" in registered) {
+    const code = registered?.refused ?? (answer as { readonly refused: string }).refused;
+    return registered !== null || registrationRefusedForGood(code)
+      ? { status: EngineDeploymentStatus.Refused, failure: { code, evidence: `The population refused the deployment (${code}).` } }
+      : { status: EngineDeploymentStatus.Undecided, failure: { code,
+          evidence: `The population refused this sending of the registration (${code}), which decides nothing about the version.` } };
   }
   return {
     status: EngineDeploymentStatus.Registered,
@@ -267,6 +278,12 @@ export async function engineStartDeployment(request: EngineDeploymentRequest): P
 
 type Failed = Extract<EngineDeploymentResult, { readonly failure: EngineFailure }>;
 
+/**
+ * The reader's refusals that this engine's limits cause: its byte limit, and its deadline, which a slow moment passes and
+ * whose code the parser's other failures share. The version was read under the limits it was deployed with.
+ */
+const readingLimitCodes: ReadonlySet<string> = new Set([ReadRefusalCode.SourceTooLarge, ReadRefusalCode.ParserFailure]);
+
 async function compileStored(request: EngineDeploymentRequest): Promise<CompiledDefinition | Failed> {
   if (!(request.bytes instanceof Uint8Array)) throw new TypeError("bytes must be a Uint8Array");
   const sourceId = requireWireString(request.sourceId, "sourceId");
@@ -279,7 +296,9 @@ async function compileStored(request: EngineDeploymentRequest): Promise<Compiled
     limits: { maxBytes: request.limits.maxBytes, parserDeadlineMs: request.limits.parserDeadlineMs },
   });
   if (!("program" in read)) {
-    return integrityFailure(EngineDeploymentIntegrityCode.CompilationRejected, read.diagnostics[0].evidence);
+    const { code, evidence } = read.diagnostics[0];
+    return readingLimitCodes.has(code) ? { status: EngineDeploymentStatus.Undecided, failure: { code, evidence } }
+      : integrityFailure(EngineDeploymentIntegrityCode.CompilationRejected, evidence);
   }
   const compiled = atVersion(read, version);
   const { source, definition } = compiled.compilation;

@@ -102,13 +102,16 @@ test("a command is not told that it conflicts with itself after a refusal of its
 const smallLedger = restingIngressBytes({ population: "P", config, rolloverEvents: null, continuationBytes: 0, historyBytes: 0,
   queryBytes: chainCapacity.queryBytes }, emptyIngress) + answerReserve({ queryBytes: chainCapacity.queryBytes } as never) + 1_200;
 
-/** The host over the stand-in, `scheduler` deciding what is lost and which Workflow Task tells its Run to continue as new. */
-function hosted(scheduler: Partial<Scheduler> = {}) {
+/**
+ * The host over the stand-in, `scheduler` deciding what is lost and which Workflow Task tells its Run to continue as new,
+ * its ingress's continuation bound lowered to `continuationBytes`, `null` for the real one.
+ */
+function hosted(scheduler: Partial<Scheduler> = {}, continuationBytes: number | null = smallLedger) {
   const temporal = new TemporalStandIn({ workflows, scheduler: { ...inOrder, ...scheduler },
     nameOf: (type) => type === "runPopulationIngress" ? "Ingress" : type === "runCommandRecord" ? "CommandRecord" : null,
     activities: { ...createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 }) } });
   const processes = new ProcessClient(temporal.client(), "q");
-  const population = new PopulationClient(temporal.client(), "q", "P", config, null, smallLedger);
+  const population = new PopulationClient(temporal.client(), "q", "P", config, null, continuationBytes);
   /** What `call` answers, everything it set going over. */
   const answered = async <T>(call: () => Promise<T>): Promise<T> => {
     let settled: { readonly value: T } | { readonly error: unknown } | undefined;
@@ -351,6 +354,54 @@ test("the memory population answers a command's result from its first answer aft
   await others(900);
   assert.deepEqual(resolutionOf(await publish("m1")), resolutionOf(first));
   assert.deepEqual(await population.result("m1"), { kind: "settled", answer: first });
+});
+
+/** One population of a host: a command sent to it under the settings it runs with, and under `other` ones, which it refuses. */
+interface RefusingHost {
+  readonly name: string;
+  readonly command: (content: Command) => Promise<CommandAnswer | PopulationRefusal>;
+  readonly underOther: (content: Command) => Promise<CommandAnswer | PopulationRefusal>;
+  /** Lets a next Run of the ingress take what follows: in the Run that took a command, Temporal joins its repeat to it before any validator. */
+  readonly nextRun: () => Promise<void>;
+}
+const other: HostConfig = { ...config, effectStartToCloseMs: 30_000 };
+
+async function refusingHosts(): Promise<readonly RefusingHost[]> {
+  const { deploy, command, answered, temporal, run } = hosted({}, null);
+  await deploy(await waits("message"));
+  const second = new PopulationClient(temporal.client(), "q", "P", other);
+  const nextRun = async (): Promise<void> => {
+    const { ordinal } = run();
+    run().info.continueAsNewSuggested = true;
+    await command("publish", publication(`ends Run ${String(ordinal)}`, "nobody"));
+    assert.equal(run().ordinal, ordinal + 1);
+  };
+  const inMemory = createMemoryProcessHost({ taskQueue: "q", now: () => 0 });
+  const [first, conflicting] = [inMemory.population("P", config), inMemory.population("P", other)];
+  assert.ok("deploymentId" in await first.registerDeployment({ deploymentRequestId: "r", digest: "d", program: await waits("message") }));
+  return [
+    { name: "Temporal", command: (content) => command("publish", content), underOther: (content) => answered(() => second.command("publish", content)), nextRun },
+    { name: "memory", command: (content) => first.command("publish", content), underOther: (content) => conflicting.command("publish", content),
+      nextRun: async () => undefined },
+  ];
+}
+
+// Each content is a sending of its own: what is known of one is no news of the other, though they share the identifier.
+test("both hosts tell a command refused under other settings what became of its own earlier sending, a refusal of its content included", async () => {
+  const refused = "host.population.configurationConflict";
+  for (const { name, command, underOther, nextRun } of await refusingHosts()) {
+    assert.deepEqual(await underOther(publication("m1")), { refused }, `${name}: nothing was sent before`);
+    const first = settledAs(await command(publication("m1")));
+    assert.deepEqual(first.resolution, { kind: "noMatch" }, name);
+    await nextRun();
+    assert.deepEqual(await underOther(publication("m1")), { refused, earlier: { kind: "settled", answer: first } }, name);
+    assert.deepEqual(await underOther(publication("m1", "another")), { refused }, `${name}: the other content was never sent`);
+    const second = settledAs(await command(publication("m1", "another")));
+    assert.deepEqual(second.resolution, mismatch, name);
+    await nextRun();
+    assert.deepEqual(await underOther(publication("m1", "another")), { refused, earlier: { kind: "settled", answer: second } }, name);
+    assert.deepEqual(await underOther(publication("m1")), { refused, earlier: { kind: "settled", answer: first } }, name);
+  }
 });
 
 test("a caller whose ingress is ended after the command's record was written gets the answer, and an error without a record", async () => {

@@ -93,7 +93,9 @@ export enum EngineMessagePublicationStatus {
    * cannot read, a configuration conflict), so this sending took no effect. That is no verdict on the publication: an
    * earlier sending whose answer was lost may have settled or wait still, which the evidence says as far as the
    * population knows, or be on its way, which nobody knows. The same request may be made again: it answers an earlier
-   * one's result, and takes effect only once none was taken and what refused it, as a full queue, ended.
+   * one's result, and takes effect only once none was taken and what refused it, as a full queue, ended. Where the
+   * population could not find out about an earlier one, `publishEngineMessage` throws instead (`EarlierUnreadError`), as
+   * for any outcome it does not know.
    */
   Refused = "refused",
 }

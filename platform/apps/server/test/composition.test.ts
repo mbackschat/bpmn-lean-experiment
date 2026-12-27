@@ -466,6 +466,54 @@ test("a restarted server decides a completion whose answer was lost before anyon
   }
 });
 
+// The engine refused what this deployment names, not the version: once the setting is right the same version registers.
+test("a server whose engine settings are wrong starts, tells its operator so and keeps the deployed version pending", { timeout: 20_000 }, async () => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-registration-recovery-"));
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const memory = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic", now: Date.now });
+  let conflicting = true;
+  const { population } = memory.host;
+  const engineHostRuntime = { ...memory, host: { ...memory.host, population: {
+    ...population,
+    registerDeployment: async (request: Parameters<typeof population.registerDeployment>[0]) =>
+      conflicting ? { refused: "host.population.configurationConflict" } : await population.registerDeployment(request),
+  } } };
+  const reports: InternalFailureReport[] = [];
+  const overrides = { engineHostRuntime, reportInternalFailure: (report: InternalFailureReport) => { reports.push(report); } };
+  const versions = async (): Promise<number> => {
+    const response = await fetch(`${origin}/api/v1/definitions`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(2_000) });
+    return (await response.json() as Readonly<{ definitions: readonly unknown[] }>).definitions.length;
+  };
+  let runtime = await createPlatformServer(platformConfig(origin, port, dataDirectory), overrides);
+  try {
+    await runtime.listen();
+    const deploy = await fetch(`${origin}/api/v1/definitions?sourceId=timer.bpmn&semanticProfile=cibseven-2.2.0`, {
+      method: "POST",
+      headers: { "content-type": "application/bpmn+xml" },
+      body: await readFile(timerStartSourcePath),
+      signal: AbortSignal.timeout(2_000),
+    });
+    assert.equal(deploy.status, 500);
+    assert.equal(await versions(), 1);
+    await runtime.close();
+    runtime = await createPlatformServer(platformConfig(origin, port, dataDirectory), overrides);
+    await runtime.listen();
+    assert.equal(await versions(), 1);
+    assert.deepEqual(reports.map(({ route, error }) => [route, error instanceof DiagnosedFailure && error.diagnosis]),
+      [["DefinitionHttpRoutes", FailureDiagnosis.EngineSettings], ["definitionRegistrationRecovery", FailureDiagnosis.EngineSettings]]);
+    await runtime.close();
+    assert.equal((await population.deployments()).length, 0);
+    conflicting = false;
+    runtime = await createPlatformServer(platformConfig(origin, port, dataDirectory), overrides);
+    assert.equal((await population.deployments()).length, 1);
+    assert.equal(reports.length, 2);
+  } finally {
+    await runtime.close();
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
 test("a server starts after the engine compiles a scheduled version otherwise, and reports a Schedule it cannot recover", async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-schedule-recovery-"));
   const port = await allocatePort();

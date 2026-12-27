@@ -4,7 +4,7 @@
  * or, outside executions-only, starts the one Message start candidate; none is `noMatch`, several `ambiguous`. A
  * repeated command identifier answers the recorded result, other content under it is an identity conflict, and every
  * settled publication is read back by its command identifier. A population that refuses a request before accepting it
- * answers the typed refusal, never a host error.
+ * answers the typed refusal, and throws only where it could not find out about an earlier sending.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -33,7 +33,7 @@ import {
   type EngineProfile,
   type EngineValue,
 } from "@bpmn-lean/engine-api";
-import { NotTakenError, Scheduling } from "@bpmn-lean/temporal-host/host";
+import { EarlierUnreadError, NotTakenError, Scheduling } from "@bpmn-lean/temporal-host/host";
 
 import { cibProfile, deployed, limits, scenarioBytes, servesEverything, sha256, testHost, testPopulation, type TestHost } from "./support.ts";
 
@@ -308,8 +308,8 @@ test("a population running under another chain configuration refuses a registrat
     host: conflicting, bytes, sourceId: intake.sourceId, expectedSha256: await sha256(bytes), profile: intake.profile,
     expectedProcessId: intake.processId, version: 1, limits,
   }), {
-    status: EngineDeploymentStatus.Refused,
-    failure: { code, evidence: `The population refused the deployment (${code}).` },
+    status: EngineDeploymentStatus.Undecided,
+    failure: { code, evidence: `The population refused this sending of the registration (${code}), which decides nothing about the version.` },
   });
   assert.deepEqual(await publishEngineMessage(request(host, { host: conflicting, criteria: onOrder("A-1") })), {
     status: EngineMessagePublicationStatus.Refused,
@@ -342,9 +342,55 @@ test("under another chain configuration a registered version is registered still
     failure: { code, evidence: `The population refused this sending of the publication (${code}). An earlier one settled, and its result stands.` },
   });
   const waiting: EngineHost = { ...host, population: { ...host.population, command: async () => ({ refused: code, earlier: { kind: "pending" } }) } };
+  const unread = new EarlierUnreadError(code, new Error("no Worker answers"));
+  const unknowing: EngineHost = { ...host, population: { ...host.population, command: () => Promise.reject(unread) } };
+  await assert.rejects(publishEngineMessage(request(host, { ...publication, host: unknowing })), (error: unknown) => error === unread);
   const refused = await publishEngineMessage(request(host, { ...publication, host: waiting }));
   assert.equal(refused.status === EngineMessagePublicationStatus.Refused && refused.failure.evidence,
     `The population refused this sending of the publication (${code}). An earlier one waits for its result.`);
+});
+
+// Whoever stores a refusal stores it for good, while an earlier sending may be registering or arrive later and be taken.
+test("a registration is refused for good by its content or its record alone, and undecided by the settings or the moment of a sending", async () => {
+  const host = await waitingOrders();
+  const bytes = await scenarioBytes(intake.path);
+  const registration = {
+    bytes, sourceId: intake.sourceId, expectedSha256: await sha256(bytes), profile: intake.profile,
+    expectedProcessId: intake.processId, version: 1, limits,
+  };
+  const answered = async (answer: Awaited<ReturnType<EngineHost["population"]["registerDeployment"]>>) => {
+    const result = await registerEngineDeployment({ ...registration,
+      host: { ...host, population: { ...host.population, registerDeployment: async () => answer } } });
+    return [result.status, "failure" in result ? result.failure.code : null];
+  };
+  const conflict = "host.population.configurationConflict";
+  for (const code of [conflict, "host.population.messageStartSubscribersBound", "host.population.registryKeysFull", "host.population.unheardOf"]) {
+    assert.deepEqual(await answered({ refused: code }), [EngineDeploymentStatus.Undecided, code]);
+  }
+  for (const code of ["host.capacity.program", "host.capacity.elementIdentifier", "malformed-program: no process", "host.population.deploymentCapacity",
+    "host.population.deploymentRequestConflict", "host.population.deploymentRequestIdBound", "host.population.deploymentDigestBound",
+    "host.population.processKeyBound", "host.population.messageStartNameBound", "host.population.deploymentKeysBound",
+    "host.population.deploymentMessageStartsBound"]) {
+    assert.deepEqual(await answered({ refused: code }), [EngineDeploymentStatus.Refused, code]);
+  }
+  const recorded = "deployment.messageStartName";
+  assert.deepEqual(await answered({ refused: recorded, earlier: { refused: recorded } }), [EngineDeploymentStatus.Refused, recorded]);
+  assert.deepEqual(await answered({ refused: conflict, earlier: { refused: recorded } }), [EngineDeploymentStatus.Refused, recorded], "the request's own answer");
+  assert.deepEqual(await answered({ refused: conflict, earlier: { deploymentId: 7, versions: [], deployedAtMs: 1 } }), [EngineDeploymentStatus.Registered, null]);
+});
+
+// The stored bytes were read when they were deployed, so a lower byte limit or a slow parse now says nothing about them.
+test("a stored version this engine's limits keep it from reading is undecided, and one it does not accept fails its integrity", async () => {
+  const host = testHost();
+  const bytes = await scenarioBytes(intake.path);
+  const registration = {
+    host, bytes, sourceId: intake.sourceId, expectedSha256: await sha256(bytes), profile: intake.profile,
+    expectedProcessId: intake.processId, version: 1, limits,
+  };
+  const unread = await registerEngineDeployment({ ...registration, limits: { ...limits, maxBytes: 10 } });
+  assert.deepEqual([unread.status, "failure" in unread && unread.failure.code], [EngineDeploymentStatus.Undecided, "source.tooLarge"]);
+  assert.equal((await registerEngineDeployment({ ...registration, expectedSha256: "0".repeat(64) })).status, EngineDeploymentStatus.IntegrityFailure);
+  assert.equal((await registerEngineDeployment(registration)).status, EngineDeploymentStatus.Registered);
 });
 
 // The registration is no refusal of the program, so a caller that records refusals must be able to tell the two apart.

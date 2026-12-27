@@ -221,8 +221,13 @@ export class MemoryPopulation<P, S, M> {
     return record === undefined ? populationResult(this.ingress, commandId) as unknown as PopulationResult : { kind: "settled", answer: record.answer };
   }
 
-  /** That a command of this content settled, with its first answer; `null` without a record or with other content's. */
+  /**
+   * What is known of a sending of this content, `null` for nothing, as `PopulationClient` finds it: the answer the
+   * ingress still holds, which alone knows that the content was refused under another's identifier, and then the record's.
+   */
   recorded(commandId: string, digest: string): TakenCommand | null {
+    const held = populationResult(this.ingress, commandId, digest) as unknown as PopulationResult;
+    if (held.kind !== "unknown") return held;
     const record = this.records.get(commandId);
     return record?.digest === digest ? { kind: "settled", answer: record.answer } : null;
   }
