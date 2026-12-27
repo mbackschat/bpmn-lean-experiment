@@ -13,6 +13,7 @@ export enum FixtureIncidentCollectionState {
   Error = "error",
   Unavailable = "unavailable",
   Unsupported = "unsupported",
+  Incomplete = "incomplete",
 }
 
 export enum FixtureIncidentActionState {
@@ -196,6 +197,14 @@ async function fulfillIncidentCollection(
     case FixtureIncidentCollectionState.Unsupported: {
       const { hostingInstance, incident: { id: { effectId: { processInstanceId, elementId } } } } = primaryIncident;
       return json(route, { incidents: [], unsupportedIncidents: [{ hostingInstance, entry: { processInstanceId, elementId, reason: "timer" } }] });
+    }
+    case FixtureIncidentCollectionState.Incomplete: {
+      const sinceEpochMs = 1_798_372_800_000;
+      const unread = {
+        causes: [{ cause: "unreadable", processInstances: 1, sinceEpochMs }],
+        instances: [{ hostingInstance: primaryIncident.hostingInstance, cause: "unreadable", sinceEpochMs }],
+      };
+      return json(route, { incidents: [], unread });
     }
     case FixtureIncidentCollectionState.Loading:
       await delay(500);

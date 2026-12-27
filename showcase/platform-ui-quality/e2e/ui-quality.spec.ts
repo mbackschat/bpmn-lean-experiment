@@ -280,6 +280,16 @@ test("a task that cannot be shown is told with its step and reason, and the inbo
   await expect(page.getByText("No current tasks.")).toHaveCount(0);
 });
 
+test("an incomplete inbox says so above its tasks without naming the instance @responsive", async ({ page }) => {
+  await openFixture(page, { work: FixtureWorkState.Incomplete });
+  const note = page.getByRole("region", { name: "This list is incomplete" });
+  await expect(note).toContainText("1 Process instance does not answer, since");
+  await expect(note.getByRole("table")).toHaveCount(0);
+  const tasks = page.getByRole("table", { name: "Current tasks" });
+  await expect(tasks).toBeVisible();
+  expect((await note.boundingBox())!.y).toBeLessThan((await tasks.boundingBox())!.y);
+});
+
 test("empty task snapshots keep Refresh content-sized in narrow containers @responsive", async ({ page }) => {
   await openFixture(page, { work: FixtureWorkState.Empty });
   await expect(page.getByText("No current tasks.", { exact: true })).toBeVisible();

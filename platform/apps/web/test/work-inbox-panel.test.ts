@@ -414,6 +414,26 @@ test("an inbox whose only open task cannot be shown says so with step and reason
   assert.equal(html.match(/It is assigned to one person/gu)?.length, 2);
 });
 
+test("an incomplete inbox says so beside its tasks, and never that it is empty; it names instances only when it is told them", () => {
+  const sinceEpochMs = Date.UTC(2026, 11, 27, 12);
+  const causes = [{ cause: "unanswered", processInstances: 1, sinceEpochMs }, { cause: "unreadable", processInstances: 2, sinceEpochMs }];
+  const render = (snapshot: object) => {
+    const client = new QueryClient();
+    client.setQueryData(["work", "tasks"], snapshot);
+    return renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, { api: inertApi() }) }));
+  };
+  const empty = render({ tasks: [], unread: { causes } });
+  assert.match(empty, /This list is incomplete/u);
+  assert.match(empty, /1 Process instance does not answer, since .*2026-12-27T12:00:00\.000Z/su);
+  assert.match(empty, /The state of 2 Process instances cannot be read/u);
+  assert.doesNotMatch(empty, /No current tasks|<table/u);
+
+  const instances = [{ hostingInstance: task.hostingInstance, cause: "unanswered", sinceEpochMs }];
+  const operations = render({ tasks: [task], unread: { causes, instances } });
+  assert.match(operations, /Process instances that could not be read.*host-1.*It does not answer/su);
+  assert.ok(operations.indexOf("This list is incomplete") < operations.indexOf("Current tasks"), "the note stands above the tasks");
+});
+
 test("falls back to the collection heading when the selected task disappears", () => {
   assert.match(
     workInboxSource,

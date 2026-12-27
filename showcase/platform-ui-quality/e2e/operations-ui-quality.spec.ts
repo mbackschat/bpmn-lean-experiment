@@ -56,6 +56,15 @@ test("an incident that cannot be shown is told with its step and reason, and the
   await assertNoOverflow(page.locator('[data-ui="incident-collection"]'), "incident collection with notices");
 });
 
+test("an incomplete incident list names the instance it could not read and is not called empty @responsive", async ({ page }) => {
+  await openIncidents(page, { incidents: FixtureIncidentCollectionState.Incomplete });
+  const note = page.getByRole("region", { name: "This list is incomplete" });
+  await expect(note).toContainText("The state of 1 Process instance cannot be read, since");
+  await expect(note.getByRole("table", { name: "Process instances that could not be read" })).toContainText("Its state cannot be read");
+  await expect(page.getByText("No current incidents.")).toHaveCount(0);
+  await assertNoOverflow(page.locator('[data-ui="incident-collection"]'), "incomplete incident collection");
+});
+
 test("incident collection and full-width detail remain contained and focus-safe @responsive", async ({ page }) => {
   await openIncidents(page);
   const workspace = page.locator('[data-ui="operations-workspace"]');
