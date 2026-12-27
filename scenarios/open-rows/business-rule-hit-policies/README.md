@@ -56,7 +56,7 @@ The tables of [value-outputs.dmn](value-outputs.dmn) witness output values of ea
 | `anyNull` | ANY | `score` | `< 50` → String `note` `null`; `[40..70]` → `null` |
 | `untyped` | UNIQUE | `score` | `< 50` → `label` `"seen"`, an output with no `typeRef` |
 
-[result-bounds.dmn](result-bounds.dmn) and [negative-output.dmn](negative-output.dmn) witness a result outside the kernel's value domain ([CIB-LIM-0140](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-lim-0140--a-decision-result-outside-the-value-domain-is-refused-or-unsupported)); each reads the Integer `score`.
+[result-bounds.dmn](result-bounds.dmn) witnesses a result outside the kernel's value domain ([CIB-LIM-0140](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-lim-0140--a-decision-result-outside-the-value-domain-is-refused-or-unsupported)), and [negative-output.dmn](negative-output.dmn) a negative Integer inside it; each reads the Integer `score`.
 
 | Table | Hit policy | Input | Rules (test → output) |
 |---|---|---|---|
