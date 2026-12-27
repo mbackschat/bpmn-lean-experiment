@@ -79,6 +79,10 @@ export interface RecoveryLeaseStore {
  * a candidate afterwards is asked for again at the next poll, without end. An item the attempt could not decide is
  * therefore `Undecided`: it keeps its lease row, and the loop lets it wait longer after every attempt. `Retry` is for an
  * attempt that could not do its work, at the family's own delay.
+ *
+ * The count is of leases taken since the item last completed, not of questions the engine was asked: a `Retry`, a handler
+ * that threw and a lease that expired raise it as well. An item that turns out undecided only after many of those, as
+ * after an outage, therefore waits the longest delay at once.
  */
 export enum RecoveryHandlerOutcomeKind {
   Complete = "complete",
