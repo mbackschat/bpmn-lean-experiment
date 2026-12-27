@@ -1,3 +1,4 @@
+import { InvalidAuditCursorError } from "@bpmn-lean/platform-contracts";
 import type { WorkAuditPage } from "@bpmn-lean/platform-contracts";
 
 import type {
@@ -53,16 +54,16 @@ function encodeCursor(ordinal: number): string {
 
 function decodeCursor(cursor: string): number {
   if (!/^v1\.[A-Za-z0-9_-]+$/.test(cursor)) {
-    throw new TypeError("audit cursor must be a nonempty unpadded v1 base64url cursor");
+    throw new InvalidAuditCursorError("audit cursor must be a nonempty unpadded v1 base64url cursor");
   }
   const encoded = cursor.slice(3);
   const decoded = Buffer.from(encoded, "base64url").toString("utf8");
   if (Buffer.from(decoded, "utf8").toString("base64url") !== encoded || !/^[1-9][0-9]*$/.test(decoded)) {
-    throw new TypeError("audit cursor payload is invalid");
+    throw new InvalidAuditCursorError("audit cursor payload is invalid");
   }
   const ordinal = Number(decoded);
   if (!Number.isSafeInteger(ordinal) || ordinal <= 0) {
-    throw new TypeError("audit cursor ordinal is invalid");
+    throw new InvalidAuditCursorError("audit cursor ordinal is invalid");
   }
   return ordinal;
 }

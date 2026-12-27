@@ -1,6 +1,7 @@
 import {
   IncidentMutationBodyByteLimit,
   IncidentSnapshotUnavailableMessage,
+  InvalidAuditCursorError,
   PublicApiErrorCode,
   decodeIncidentActionRequest,
   decodeIncidentActionResult,
@@ -128,6 +129,7 @@ export class IncidentHttpRoutes {
       if (error instanceof IncidentHttpRequestError) {
         return errorResponse(error.status, error.code, error.message);
       }
+      if (error instanceof InvalidAuditCursorError) return invalidRequest();
       if (error instanceof IncidentSnapshotUnavailableError) {
         if (error.cause !== undefined) this.#report(request, error);
         return snapshotUnavailable();

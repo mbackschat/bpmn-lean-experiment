@@ -1,4 +1,5 @@
 import {
+  InvalidAuditCursorError,
   PublicApiErrorCode,
   StructuredWorkCompletionRequestBodyByteLimit,
   WorkMutationBodyByteLimit,
@@ -107,7 +108,8 @@ type MatchedRoute =
 /**
  * Strict Fetch-compatible boundary for current Work, mutations, and self-audit.
  *
- * Only matching the route and reading the request blame the caller, and reading says so with a `WorkHttpRequestError`.
+ * Only matching the route and reading the request blame the caller, and reading says so with a `WorkHttpRequestError`,
+ * or with an `InvalidAuditCursorError` for a cursor only the audit search can judge.
  * Whatever else the work throws is the platform's own failure, a `TypeError` too: the gateway and the stored-value
  * decoders throw one for a fact they cannot present.
  */
@@ -136,6 +138,7 @@ export class WorkHttpRoutes {
         return snapshotUnavailable();
       }
       if (error instanceof WorkAuditForbiddenError) return forbidden();
+      if (error instanceof InvalidAuditCursorError) return invalidRequest();
       return this.#internalFailure(request, error);
     }
   }
