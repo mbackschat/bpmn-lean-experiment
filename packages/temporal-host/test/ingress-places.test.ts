@@ -87,9 +87,9 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     if (!("summary" in held)) throw new Error(held.refused);
     return { deploymentId: index + 1, refusesVariables: false, summary: held.summary, receivers: [populationPort.startReceiver(index + 1, "Start")] };
   });
-  const calls = { scans: 0, deliveries: 0, deployments: 0 };
+  const calls = { scans: 0, deliveries: 0, deployments: 0, requestRecords: 0 };
   /** What a delivery waits for before it registers, so a test holds a fan-out under way, and what the shard and a deployment's start wait for. */
-  const gate = { opened: Promise.resolve(), shard: Promise.resolve(), deployment: Promise.resolve() };
+  const gate = { opened: Promise.resolve(), shard: Promise.resolve(), deployment: Promise.resolve(), keys: Promise.resolve() };
   /** The chain that offered an emit, told that it was handed back or settled. */
   const emitter = { wake: (_wake: import("../src/population-contract.ts").EmitWake): void => undefined, settle: (_revision: number): void => undefined };
   /** The commands' records, as their Workflows keep them. */
@@ -107,7 +107,11 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
       calls.deployments += 1;
       await gate.deployment;
     },
-    writeKeyShard: async () => null,
+    writeKeyShard: async ({ writes }) => {
+      if (writes.requests.length > 0) calls.requestRecords += 1;
+      else await gate.keys;
+      return null;
+    },
     registerInShard: async ({ registration, admitsNew, keyRoom }) => {
       await gate.shard;
       const [next, outcome] = shardRegister({ population: "P", shard: 0 }, shard, registration, admitsNew, registrationCapacityCode, keyRoom);
@@ -409,6 +413,65 @@ test("a command sent again while its first sending waits in the queue takes no o
     await settled([...queued, again, told]);
     assert.deepEqual(await again, await queued[2]);
   }
+});
+
+// The repeat's caller and the first sending's, whose Run told it `pending`, both read the one answer. A repeat that took it
+// away left the first caller nothing once the ledger forgot the command: a refusal of other content is in no record.
+for (const [content, bytes, told] of [["other content under its identifier", 10, "command-content-mismatch"], ["the same content", 60_000, "noMatch"]] as const) {
+  test(`a repeat that joins a queued command leaves its answer to the caller told pending before, though the identifier answered ${content}`, async () => {
+    const { temporal, call, publish, settled, until, run, backlog, hold, calls } = await ingress(3);
+    const command = wide("wide", 60_000);
+    await settled([call((client) => client.command("publish", wide("wide", bytes)))]);
+    // In the same Run the server itself joins a repeat to the first Update.
+    run().info.continueAsNewSuggested = true;
+    await settled([call((client) => client.command("publish", wide("before", 1)))]);
+    await until("the second Run", () => run().ordinal === 2);
+    const open = hold();
+    const orders: Promise<unknown>[] = [publish(0), publish(1)];
+    const submit = () => call((client) => client.submit("publish", command));
+    const original = submit();
+    await until("the queue behind the first delivery", () => backlog() === 3 && calls.deliveries === 1);
+    run().info.continueAsNewSuggested = true;
+    const openNext = hold();
+    open();
+    await until("the third Run's first delivery", () => run().ordinal === 3 && calls.deliveries === 2);
+    assert.deepEqual(await original, { kind: "pending" });
+    const again = submit();
+    await until("the repeat at the ingress", () => run().updates.size > 0);
+    openNext();
+    await settled([...orders, again]);
+    // As many commands as the ingress takes behind a delivery, for whose room its ledger yields every entry.
+    const openLast = hold();
+    const last = publish(2);
+    await until("the last delivery", () => calls.deliveries === 3);
+    const later: Promise<unknown>[] = [];
+    for (const width of [...Array.from({ length: 8 }, () => 60_000), ...Array.from({ length: 100 }, (_, index) => 10_000 - 100 * index)]) {
+      later.push(call((client) => client.submit("publish", wide(`later-${String(later.length)}`, width)))
+        .catch((error: unknown) => { assert.ok(error instanceof NotTakenError); }));
+      await temporal.settle(() => false, { patient: false });
+    }
+    const [answer] = await settled([call((client) => client.answered("publish", command, 1))]);
+    assert.ok(answer != null, "settled");
+    assert.equal(JSON.stringify(answer.resolution).includes(told), true, JSON.stringify(answer.resolution));
+    assert.deepEqual(await again, { kind: "pending" }, "the repeat reads the answer as the first caller does");
+    openLast();
+    await settled([last, ...later]);
+  });
+}
+
+// Whoever finds the request's record takes the registration for complete, so it says so of every other shard too.
+test("a deployment request is recorded only once every other key shard took the deployment's records", async () => {
+  const { temporal, call, settled, program, calls, gate } = await ingress(1);
+  const { deployments, requestRecords } = calls;
+  let open = (): void => undefined;
+  gate.keys = new Promise((resolve) => { open = resolve; });
+  const registering = call((client) => client.registerDeployment({ deploymentRequestId: "request", digest: "d", program }));
+  await temporal.settle(() => false, { patient: false });
+  assert.deepEqual([calls.deployments - deployments, calls.requestRecords - requestRecords], [1, 0]);
+  open();
+  const [answer] = await settled([registering]);
+  assert.ok(answer !== undefined && "deploymentId" in answer);
+  assert.equal(calls.requestRecords - requestRecords, 1);
 });
 
 test("a Run ends though deployers who never pause keep registering, and each request is answered", async () => {

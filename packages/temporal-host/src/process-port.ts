@@ -7,12 +7,12 @@ import type { CommandResult, HostConfig, HostSnapshot } from "./host-contract.js
 import type { PublicationPage } from "./publication.js";
 import type {
   CommandAnswer,
-  DeploymentAnswer,
   DeploymentRequest,
   PopulationRefusal,
   PopulationResult,
   PopulationScope,
   RegisteredDeployment,
+  RegistrationAnswer,
 } from "./population-contract.js";
 import type { DeploymentRequestRecord } from "./population-keys.js";
 import type { JsonValue } from "./port.js";
@@ -95,7 +95,10 @@ export interface ProcessHost {
  * command under another configuration than the running ingress's is refused (`host.population.configurationConflict`),
  * as is a command past the stimulus bound. Such a refusal before acceptance is answered as `{ refused }`; a refusal time
  * alone ends, as a full queue's, is thrown as `NotTakenError`, and any other thrown error is the infrastructure's. Either
- * way the caller may make the same request again. Readings take no configuration, as the ingress's Queries do.
+ * way the caller may make the same request again. A refusal speaks of one sending: one that time alone ends is told only
+ * when no earlier sending is known, whose answer it is otherwise, and one for good tells what is known of an earlier one
+ * (`PopulationRefusal.earlier`), so nobody records it as the verdict of a request that took effect. Readings take no
+ * configuration, as the ingress's Queries do.
  */
 export interface PopulationHost {
   readonly population: string;
@@ -103,7 +106,7 @@ export interface PopulationHost {
    * Registers a deployment; the same request identifier answers as before, with another digest it is refused. A refusal
    * before acceptance answers in the same `{ refused }` form, unrecorded.
    */
-  registerDeployment(request: Omit<DeploymentRequest, "config">): Promise<DeploymentAnswer>;
+  registerDeployment(request: Omit<DeploymentRequest, "config">): Promise<RegistrationAnswer>;
   /**
    * The digest a deployment request was registered with and the answer it received, `null` when it was never registered.
    * A caller that holds a program compares the digest: the deployment runs the registered one.

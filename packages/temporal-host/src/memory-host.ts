@@ -182,17 +182,23 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   }
 
   population(name: string, config: HostConfig): PopulationHost {
-    /** The population a request reaches, or the ingress validator's refusal of a caller under another configuration. */
-    const checked = (): HeldPopulation<P, S, M> | PopulationRefusal => {
-      const held = this.#population(name, config);
-      const conflict = configurationConflict(held.config, config);
-      return conflict === null ? held : { refused: conflict };
+    const held = (): HeldPopulation<P, S, M> => this.#population(name, config);
+    /** The ingress validator's refusal of a caller under another configuration, beside what is known of an `earlier` sending, `null` for none. */
+    const conflicting = <E>(earlier: () => E | null): PopulationRefusal<E> | null => {
+      const conflict = configurationConflict(held().config, config);
+      if (conflict === null) return null;
+      const known = earlier();
+      return { refused: conflict, ...(known === null ? {} : { earlier: known }) };
     };
     return {
       population: name,
       registerDeployment: async (request) => {
-        const held = checked();
-        if ("refused" in held) return held;
+        const { driver, programs } = held();
+        const conflict = conflicting(() => {
+          const recorded = driver.requested(request.deploymentRequestId);
+          return recorded?.digest === request.digest && "deploymentId" in recorded.answer ? recorded.answer : null;
+        });
+        if (conflict !== null) return conflict;
         if (canonicalBytes(request.program) > chainCapacity.programBytes) return { refused: capacityCode(CapacityBound.Program) };
         const received = readOrRefusal("malformed-program", () => this.port.decodeProgram(request.program));
         if ("refused" in received) return received;
@@ -201,9 +207,9 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
           return { refused: capacityCode(CapacityBound.ElementIdentifier) };
         }
         const refusal = this.port.admit(program);
-        const answer = held.driver.deploy(request.deploymentRequestId, request.digest,
+        const answer = driver.deploy(request.deploymentRequestId, request.digest,
           refusal === null ? program : { refused: refusal }, this.now(),
-          (deploymentId) => { held.programs.set(deploymentId, { wire: request.program, bytes: canonicalBytes(request.program) }); });
+          (deploymentId) => { programs.set(deploymentId, { wire: request.program, bytes: canonicalBytes(request.program) }); });
         return unlessNotTaken(Refuser.Ingress, answer);
       },
       deployment: async (deploymentRequestId): Promise<DeploymentRequestRecord | null> => {
@@ -216,12 +222,14 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
           ({ deploymentId, program: held.programs.get(deploymentId)?.wire ?? null }));
       },
       command: async (kind, command): Promise<CommandAnswer | PopulationRefusal> => {
-        const held = checked();
-        if ("refused" in held) return held;
+        const { driver } = held();
+        const digest = populationCommandDigest(kind, command);
+        const conflict = conflicting(() => driver.recorded(command.commandId, digest));
+        if (conflict !== null) return conflict;
         // The ingress's validator: a command the kernel's codec cannot read is refused before acceptance.
         const received = readOrRefusal("malformed-command", () => this.populationPort.decodeCommand(kind, command));
         if ("refused" in received) return received;
-        const answered = held.driver.command(command.commandId, kind, command, populationCommandDigest(kind, command), this.now());
+        const answered = driver.command(command.commandId, kind, command, digest, this.now());
         return unlessNotTaken(Refuser.Ingress,
           "refused" in answered ? { refused: answered.refused } : answered.answer as unknown as CommandAnswer);
       },

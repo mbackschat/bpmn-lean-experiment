@@ -364,7 +364,7 @@ async function kernelPopulation(wire: JsonValue) {
       if ("refused" in enqueued) throw new Error(enqueued.refused);
       memory.ingress = enqueued.state;
       await run();
-      const [state, answer] = takeAnswer(memory.ingress, enqueued.ticket)!;
+      const [state, answer] = takeAnswer(memory.ingress, enqueued.ticket!)!;
       memory.ingress = state;
       return (answer as unknown as { resolution: never }).resolution;
     },

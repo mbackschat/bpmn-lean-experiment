@@ -15,7 +15,13 @@
  *
  * A refusal speaks of one sending only: an earlier one of the same content may wait in the queue or have settled, its
  * caller's connection lost since. So before a caller is told that a command or a registration was refused, the client
- * asks for that one, waits for its answer while it is pending, and fails otherwise than by the refusal if it cannot tell.
+ * asks for that one, which costs a refused command one Query and one read of its record. Behind a refusal for the moment
+ * it waits for that one's answer while it is pending, and answers it. A refusal for good, as of another configuration,
+ * stays one, and tells what the look found (`PopulationRefusal.earlier`). If it cannot tell, it fails otherwise than by the
+ * refusal: once a read saw the command pending and nothing holds its answer any more (`AnswerLostError`), and after
+ * `refusedReads` reads in a row that the server had no room for, of which none is a sign of an earlier sending. It cannot
+ * see a sending still on its way to the ingress, and a caller that submits and reads by itself (`submit`, `answered`), as a
+ * Timer's firing does, is told of the one sending alone.
  *
  * The server's refusal of an Update past the ingress's unfinished ones is no such answer but transport's, which the SDK's
  * client retries (RESOURCE_EXHAUSTED, ten attempts over about forty seconds) before it throws; a call that threw may be
@@ -57,6 +63,7 @@ import {
   type PopulationRefusal,
   type PopulationResult,
   type RegisteredDeployment,
+  type RegistrationAnswer,
 } from "./population-contract.js";
 import type { JsonValue } from "./port.js";
 import { nextRunCode } from "./population.js";
@@ -122,6 +129,15 @@ function queryRefused(error: unknown): boolean {
 
 /** After how many reads of a pending command's answer its client asks each time whether the ingress still runs. */
 const readsPerCheck = 8;
+
+/**
+ * How many reads in a row the server may have no room for before their caller is told so. The SDK's client made each ten
+ * times, over about forty seconds, so the client waits minutes for a look and never without end.
+ */
+const refusedReads = 4;
+
+/** What a read of a command found, or that the server had no room for it, which says nothing of the command. */
+type Look = PopulationResult | { readonly kind: "unread"; readonly error: unknown };
 
 /** A pending command's answer that can no longer be read; whether the command acted is not known from here. */
 export class AnswerLostError extends Error {
@@ -199,9 +215,14 @@ export class PopulationClient implements PopulationHost {
     }
   }
 
-  async registerDeployment(request: Omit<DeploymentRequest, "config">): Promise<DeploymentAnswer> {
+  /**
+   * Registers a deployment. A request's record is written after every other record of its deployment, so one that is found
+   * after a refusal shows a complete registration: its answer stands for a refusal for the moment and beside one for good.
+   */
+  async registerDeployment(request: Omit<DeploymentRequest, "config">): Promise<RegistrationAnswer> {
+    let answer: DeploymentAnswer;
     try {
-      return await this.taken(() => this.client.workflow.executeUpdateWithStart(registerDeploymentUpdate, {
+      answer = await this.taken(() => this.client.workflow.executeUpdateWithStart(registerDeploymentUpdate, {
         args: [{ ...request, config: this.config }], startWorkflowOperation: this.start(),
       }));
     } catch (error) {
@@ -210,6 +231,9 @@ export class PopulationClient implements PopulationHost {
       if (recorded?.digest !== request.digest) throw error;
       return recorded.answer;
     }
+    if (!("refused" in answer)) return answer;
+    const recorded = await this.deployment(request.deploymentRequestId);
+    return recorded?.digest === request.digest && "deploymentId" in recorded.answer ? { ...answer, earlier: recorded.answer } : answer;
   }
 
   /** What a deployment request's key shard records of it, `null` when it was never registered or its shard never started. */
@@ -244,35 +268,61 @@ export class PopulationClient implements PopulationHost {
   /**
    * Submit a command in the population scenario contract's form, `kind` its step kind; its answer once it settled. An
    * ingress that ends fails the Updates that wait, a command's too whose record it wrote before, so any failure is judged
-   * by the record first, and a refusal by what the ingress holds as well.
+   * by the record first, and a refusal for the moment by what the ingress holds as well.
    */
   async command(kind: string, command: PopulationCommand): Promise<CommandAnswer | PopulationRefusal> {
     try {
       return await this.settled(kind, command);
     } catch (error) {
-      const answer = error instanceof NotTakenError ? await this.earlierAnswer(kind, command)
-        : await this.recordedAnswer(kind, command).catch(() => null);
-      if (answer === null) throw error;
-      return answer;
+      if (!(error instanceof NotTakenError)) {
+        const answer = await this.recordedAnswer(kind, command).catch(() => null);
+        if (answer === null) throw error;
+        return answer;
+      }
+      const earlier = await this.fate(kind, command, { taken: false, waits: true });
+      if (earlier.kind !== "settled") throw error;
+      return earlier.answer;
     }
   }
 
   /** The command's answer from the ingress, by its Update or by reading it once it settled. */
   private async settled(kind: string, command: PopulationCommand): Promise<CommandAnswer | PopulationRefusal> {
     const outcome = await this.taken(() => this.update(kind, command));
-    if ("refused" in outcome) return await this.earlierAnswer(kind, command) ?? outcome;
+    if ("refused" in outcome) {
+      // The settings a sending names are no part of the command's content, so an earlier answer never stands for their refusal.
+      const earlier = await this.fate(kind, command, { taken: false, waits: false });
+      return earlier.kind === "unknown" ? outcome : { ...outcome, earlier };
+    }
     if (outcome.kind === "answered") return outcome.answer;
-    const answer = await this.earlierAnswer(kind, command);
-    if (answer === null) throw answerGone(command);
-    return answer;
+    const fate = await this.fate(kind, command, { taken: true, waits: true });
+    if (fate.kind !== "settled") throw answerGone(command);
+    return fate.answer;
   }
 
-  /** The answer of the command an ingress took, read until it settled, `null` when neither the ingress nor a record holds it. */
-  private async earlierAnswer(kind: string, command: PopulationCommand): Promise<CommandAnswer | null> {
+  /**
+   * What became of a command: `waits` reads on while it is pending, a pause apart. One that was `taken`, or that a read
+   * saw pending, is never `unknown` after it: its answer is lost then. `refusedReads` reads in a row that the server had
+   * no room for fail as the last of them, since whether an ingress took the command stays open.
+   */
+  private async fate(kind: string, command: PopulationCommand, { taken, waits }: { readonly taken: boolean; readonly waits: boolean }): Promise<PopulationResult> {
+    let accepted = taken;
+    let unread = 0;
     for (let pauseMs = this.pollMs, reads = 1; ; pauseMs = Math.min(longestPollMs, pauseMs * 1.5), reads += 1) {
       const held = await this.look(kind, command, reads);
-      if (held.kind === "settled") return held.answer;
-      if (held.kind === "unknown") return null;
+      switch (held.kind) {
+        case "settled": return held;
+        case "unknown":
+          if (accepted) throw answerGone(command);
+          return held;
+        case "pending":
+          if (!waits) return held;
+          [accepted, unread] = [true, 0];
+          break;
+        case "unread":
+          unread += 1;
+          if (unread === refusedReads) throw held.error;
+          break;
+      }
       // The commands of one burst turn pending together, so each spreads its reads over the second half of its pause.
       await new Promise((resolve) => setTimeout(resolve, pauseMs * (1 + Math.random()) / 2));
     }
@@ -284,7 +334,8 @@ export class PopulationClient implements PopulationHost {
   }
 
   /**
-   * Read number `reads`, from 1, of the answer of a command that was `pending`; `null` while it still is.
+   * Read number `reads`, from 1, of the answer of a command that was `pending`; `null` while it still is, or while the
+   * server had no room for the read.
    */
   async answered(kind: string, command: PopulationCommand, reads: number): Promise<CommandAnswer | null> {
     const held = await this.look(kind, command, reads);
@@ -293,12 +344,12 @@ export class PopulationClient implements PopulationHost {
   }
 
   /**
-   * Read number `reads`, from 1, of what became of a command: `unknown` when neither the ingress nor a record holds it. A
-   * closed ingress answers Queries as it stood, `pending` for ever, so every `readsPerCheck`th read asks whether it runs.
+   * Read number `reads`, from 1, of what became of a command: `unknown` when neither the ingress nor a record holds it,
+   * `unread` when the server had no room for it. A closed ingress answers Queries as it stood, `pending` for ever, so every `readsPerCheck`th read asks whether it runs.
    */
-  private async look(kind: string, command: PopulationCommand, reads: number): Promise<PopulationResult> {
-    const read = () => this.recorded(command.commandId, populationCommandDigest(kind, command)).catch((error: unknown): PopulationResult => {
-      if (queryRefused(error)) return { kind: "pending" };
+  private async look(kind: string, command: PopulationCommand, reads: number): Promise<Look> {
+    const read = () => this.recorded(command.commandId, populationCommandDigest(kind, command)).catch((error: unknown): Look => {
+      if (queryRefused(error)) return { kind: "unread", error };
       throw error;
     });
     let held = await read();
@@ -307,7 +358,7 @@ export class PopulationClient implements PopulationHost {
       // It may have settled the command and closed since that read.
       held = await read();
     }
-    if (held.kind === "settled") return held;
+    if (held.kind === "settled" || held.kind === "unread") return held;
     // The record is written before the ingress settles the command, so an ingress that holds it no longer left it.
     const answer = await this.recordedAnswer(kind, command);
     if (answer !== null) return { kind: "settled", answer };

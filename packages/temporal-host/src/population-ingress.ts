@@ -347,8 +347,14 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       const writes = registered.writes;
       if (writes !== null) {
         if (canonicalJson(writes) !== canonicalJson(measured)) throw new TypeError("a deployment applied writes the key shards did not measure");
-        const refusals = await Promise.all(writesByShard(writes, keyShardOf).map(([shard, part]) =>
-          activities.writeKeyShard({ population: args.population, shard, writes: part })));
+        // The request's record last: whoever finds it, a repeat refused for the moment included, takes the registration for
+        // complete (`PopulationClient.registerDeployment`), which it is once every other shard took its records.
+        const parts = writesByShard(writes, keyShardOf);
+        const refusals: (string | null)[] = [];
+        for (const group of [parts.filter(([, part]) => part.requests.length === 0), parts.filter(([, part]) => part.requests.length > 0)]) {
+          if (refusals.some((refusal) => refusal !== null)) break;
+          refusals.push(...await Promise.all(group.map(([shard, part]) => activities.writeKeyShard({ population: args.population, shard, writes: part }))));
+        }
         // The shards measured these writes and only serialized deployments write, so a refusal marks a broken invariant:
         // the shard kept its records, and the ingress fails closed rather than hold a deployment whose records are missing.
         const refused = refusals.find((refusal) => refusal !== null);
@@ -430,7 +436,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     if ("refused" in enqueued) throw new TypeError(`a command its validator took is refused: ${enqueued.refused}`);
     const { ticket } = enqueued;
     state = enqueued.state;
-    if (commandsWaiting >= populationCapacity.commandsWaiting) return { kind: "pending" };
+    if (ticket === null || commandsWaiting >= populationCapacity.commandsWaiting) return { kind: "pending" };
     commandsWaiting += 1;
     try {
       await condition(() => rolling || state.answers.some(([held]) => held === ticket));

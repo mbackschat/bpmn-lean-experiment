@@ -159,26 +159,27 @@ test("an ingress filled to its ceiling while a hand-off is in flight settles tha
   assert.deepEqual(population.enqueueEmit(frame, state, reference(commandId(2), chainId(2)), []), { deferred: true });
 });
 
-test("three repeats of a command whose answer filled the Query bound settle in one driver step, each within the bound", () => {
+test("three repeats of a command whose answer filled the Query bound take one place and settle in one driver step within the bound", () => {
   const answer = (pad: number) => ({ commandId: "c", ordinal: 1, atMs: 0, resolution: "r".repeat(pad), chain: null });
   const full = answer(chainCapacity.queryBytes - canonicalBytes({ kind: "settled", answer: answer(0) }));
   assert.equal(canonicalBytes({ kind: "settled", answer: full }), chainCapacity.queryBytes);
   let state: IngressState = { ...population.emptyIngress, ordinal: 1, ledger: [{ kind: "command", commandId: "c", digest: "d", answer: full } as import("../src/population.ts").Settled] };
-  const tickets: number[] = [];
+  const tickets: (number | null)[] = [];
   for (let index = 0; index < 3; index += 1) {
     const enqueued = population.enqueueCommand(frame, state, "c", "publish", { kind: "publish", commandId: "c" }, "d", []);
     assert.ok("state" in enqueued);
     state = enqueued.state;
     tickets.push(enqueued.ticket);
   }
+  const [ticket, ...joined] = tickets;
+  assert.ok(ticket != null);
+  assert.deepEqual(joined, [null, null]);
   assert.equal(state.ledger.length, 1, "admission kept the recorded answer");
   const repeating = port({ decodeCommand: () => ({ view: { kind: "publish", commandId: "c" } as CommandView, command: null as unknown as Wire }) });
   const [after, action] = population.advance(repeating, frame, state, 5);
   assert.equal(action, null);
   assert.ok(ingressBytes(after) <= chainCapacity.continuationBytes);
-  for (const ticket of tickets) {
-    assert.equal((takeAnswer(after, ticket)?.[1] as { resolution: JsonValue } | undefined)?.resolution, full.resolution);
-  }
+  assert.equal((takeAnswer(after, ticket)?.[1] as { resolution: JsonValue } | undefined)?.resolution, full.resolution);
 });
 
 // The cold audit's A5: a deployment request is evaluated again once its Workflow started, since the ingress took other

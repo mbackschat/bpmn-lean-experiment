@@ -289,7 +289,7 @@ test("a payload the value codec cannot read is refused before acceptance with a 
   assert.equal(published.status, EngineMessagePublicationStatus.Refused);
   if (published.status !== EngineMessagePublicationStatus.Refused) return;
   assert.match(published.failure.code, /^malformed-command: /u);
-  assert.equal(published.failure.evidence, `The population refused the publication before accepting it (${published.failure.code}).`);
+  assert.equal(published.failure.evidence, `The population refused this sending of the publication (${published.failure.code}). No earlier one is known.`);
   assert.deepEqual(await observeEnginePopulationResult({ host, commandId: "publication-1" }), { status: EnginePopulationResultStatus.Unknown });
   const retried = await publishEngineMessage(request(host, { criteria: onOrder("A-1") }));
   assert.equal(retried.status === EngineMessagePublicationStatus.Resolved && retried.result.resolution.kind,
@@ -313,13 +313,38 @@ test("a population running under another chain configuration refuses a registrat
   });
   assert.deepEqual(await publishEngineMessage(request(host, { host: conflicting, criteria: onOrder("A-1") })), {
     status: EngineMessagePublicationStatus.Refused,
-    failure: { code, evidence: `The population refused the publication before accepting it (${code}).` },
+    failure: { code, evidence: `The population refused this sending of the publication (${code}). No earlier one is known.` },
   });
   assert.deepEqual(await observeEnginePopulationResult({ host: conflicting, commandId: "publication-1" }),
     { status: EnginePopulationResultStatus.Unknown }, "a reading takes no configuration, as the ingress's Query does");
   const published = await publishEngineMessage(request(host, { criteria: onOrder("A-1") }));
   assert.equal(published.status === EngineMessagePublicationStatus.Resolved && published.result.resolution.kind,
     EnginePopulationResolutionKind.Committed, "the refused requests left the population unchanged");
+});
+
+// Whoever records a refusal of the retry of an answer that was lost would deny a registration or publication that took effect.
+test("under another chain configuration a registered version is registered still, and a refused publication tells of an earlier sending", async () => {
+  const host = await waitingOrders();
+  const conflicting: EngineHost = {
+    ...host,
+    population: host.processes.population(testPopulation, { scheduling: Scheduling.Durable, effectStartToCloseMs: 2_000, historyEventBudget: null }),
+  };
+  const code = "host.population.configurationConflict";
+  const bytes = await scenarioBytes(orders.path);
+  const registration = { bytes, sourceId: orders.sourceId, expectedSha256: await sha256(bytes), profile: orders.profile,
+    expectedProcessId: orders.processId, version: 1, limits };
+  assert.deepEqual(await registerEngineDeployment({ ...registration, host: conflicting }), await registerEngineDeployment({ ...registration, host }));
+  const publication = { criteria: onOrder("A-1") };
+  const published = await publishEngineMessage(request(host, publication));
+  assert.equal(published.status, EngineMessagePublicationStatus.Resolved);
+  assert.deepEqual(await publishEngineMessage(request(host, { ...publication, host: conflicting })), {
+    status: EngineMessagePublicationStatus.Refused,
+    failure: { code, evidence: `The population refused this sending of the publication (${code}). An earlier one settled, and its result stands.` },
+  });
+  const waiting: EngineHost = { ...host, population: { ...host.population, command: async () => ({ refused: code, earlier: { kind: "pending" } }) } };
+  const refused = await publishEngineMessage(request(host, { ...publication, host: waiting }));
+  assert.equal(refused.status === EngineMessagePublicationStatus.Refused && refused.failure.evidence,
+    `The population refused this sending of the publication (${code}). An earlier one waits for its result.`);
 });
 
 // The registration is no refusal of the program, so a caller that records refusals must be able to tell the two apart.
@@ -343,7 +368,7 @@ test("a publication the population could not take at that moment is refused with
   const full = { ...host, population: { ...host.population, command: () => Promise.reject(new NotTakenError(code)) } };
   assert.deepEqual(await publishEngineMessage(request(host, { host: full, criteria: onOrder("A-1") })), {
     status: EngineMessagePublicationStatus.Refused,
-    failure: { code, evidence: `The population refused the publication before accepting it (${code}).` },
+    failure: { code, evidence: `The population refused this sending of the publication (${code}). No earlier one is known.` },
   });
   const lost = new Error("connection lost");
   await assert.rejects(publishEngineMessage(request(host, { host: { ...full, population: { ...full.population, command: () => Promise.reject(lost) } } })),

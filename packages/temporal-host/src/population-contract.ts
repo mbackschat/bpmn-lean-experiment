@@ -111,8 +111,8 @@ export interface PopulationCommandRequest {
 
 /**
  * A command's answer, or `pending` when its Update did not wait for it, since enough others do
- * (`populationCapacity.commandsWaiting`) or the ingress continued as new: the caller then reads the answer from
- * `populationResult`.
+ * (`populationCapacity.commandsWaiting`), the ingress continued as new, or an earlier sending of it still waits, whose
+ * answer it is: the caller then reads the answer from `populationResult`.
  */
 export type PopulationCommandOutcome =
   | { readonly kind: "answered"; readonly answer: CommandAnswer }
@@ -120,17 +120,27 @@ export type PopulationCommandOutcome =
 
 export type { Action, Answer, ChainRegistration, CommandAnswer, CommandRecord, DeploymentAnswer, EmitReference, IngressState };
 
-/** A recorded command answer, or whether the command is still queued or in flight (`pending`) or `unknown`. */
-export type PopulationResult =
+/** A command an ingress took: its recorded answer, or that it is still queued or in flight (`pending`). */
+export type TakenCommand =
   | { readonly kind: "settled"; readonly answer: CommandAnswer }
-  | { readonly kind: "pending" | "unknown" };
+  | { readonly kind: "pending" };
+
+/** What became of a command, `unknown` when neither the ingress nor a record holds it. */
+export type PopulationResult = TakenCommand | { readonly kind: "unknown" };
 
 /**
  * A request the ingress refused before acceptance, with its code: a full queue, a capacity bound, a malformed request
- * or a configuration conflict. It is an answer, never an error, so a caller tells it from a transport failure; it took
- * no effect and recorded nothing, and a full queue or held room may take the same request later.
+ * or a configuration conflict. It is an answer, never an error, so a caller tells it from a transport failure. It speaks
+ * of one sending, which took no effect and recorded nothing. `earlier` is what is known of an earlier sending of the same
+ * content, absent when neither the ingress nor a record knows one: such a one may still be on its way.
  */
-export type PopulationRefusal = { readonly refused: string };
+export type PopulationRefusal<Earlier = TakenCommand> = { readonly refused: string; readonly earlier?: Earlier };
+
+/** A deployment as it was registered. */
+export type RegisteredAnswer = Extract<DeploymentAnswer, { readonly deploymentId: number }>;
+
+/** What a registration is told: the request's answer, or a refusal of this sending beside the deployment of an earlier one. */
+export type RegistrationAnswer = RegisteredAnswer | PopulationRefusal<RegisteredAnswer>;
 
 /** One delivery to a chain; `deliveryId` is its Update ID and its key in the chain's delivery ledger. */
 export interface PopulationDelivery {

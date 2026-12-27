@@ -611,20 +611,23 @@ export function withRegistered<M>(state: IngressState<M>, shard: number, outcome
 
 // Queue and ledger.
 
-/** An accepted command's state and the ticket its answer is kept under, or the code it was refused with. */
-export type Enqueued<M> = { readonly state: IngressState<M>; readonly ticket: number } | { readonly refused: string };
+/**
+ * An accepted command's state and the ticket its answer is kept under, `null` for one that joined the command of an
+ * earlier ticket, or the code it was refused with. A ticket's answer is taken once, and whoever sent the command first may
+ * still read it, told `pending` by the Run before; so the one that joined is told `pending` too and takes nothing.
+ */
+export type Enqueued<M> = { readonly state: IngressState<M>; readonly ticket: number | null } | { readonly refused: string };
 
 /**
  * Accept a command for the queue, or refuse it before acceptance: a command beyond the stimulus bound, a full queue,
  * or one the ingress could no longer carry across Continue-As-New. While emitted hand-offs wait (`waiting`, see
  * `enqueueEmit`) every command is refused with `handOffsWaitingCode`: the room that frees is theirs first, in arrival
  * order. One that is queued or in flight already is that command sent again to a later Run, which knows no Update of the
- * Run before: it takes no other place, whatever room is left, and its Update waits under the same ticket.
+ * Run before: it takes no other place, whatever room is left, and joins the one that waits.
  */
 export function enqueueCommand<M>(frame: IngressFrame, state: IngressState<M>, commandId: string, commandKind: string, command: JsonValue,
   digest: string, waiting: readonly EmitReference[]): Enqueued<M> {
-  const held = heldCommand(state, commandId, digest);
-  if (held !== null) return { state, ticket: held.ticket };
+  if (heldCommand(state, commandId, digest) !== null) return { state, ticket: null };
   const refusal = commandRefusal(state, command);
   if (refusal !== null) return { refused: refusal };
   if (waiting.length > 0) return { refused: handOffsWaitingCode };
