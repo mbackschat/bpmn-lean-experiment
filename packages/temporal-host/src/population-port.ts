@@ -172,8 +172,19 @@ type StartRequest = Readonly<{
   issuer: Issuer | null;
 }>;
 
-/** A fan-out machine on the wire: its stacks as arrays, top first. */
-type FlatMachine = Readonly<{ commandId: string; pending: readonly Pending[]; reversed: readonly FanOutEntry[]; budget: number; stopped: boolean }>;
+/**
+ * A pending item on the wire: a receiver names its emission by position in `FlatMachine.emissions`, since the receivers
+ * of one snapshot share it, variables included.
+ */
+type FlatPending =
+  | Extract<Pending, { tag: PendingTag.Intent }>
+  | Readonly<{ tag: PendingTag.Receiver; emission: number | null; receiver: Receiver }>;
+
+/** A fan-out machine on the wire: its stacks as arrays, top first, and each emission its receivers share once. */
+type FlatMachine = Readonly<{
+  commandId: string; emissions: readonly Emission[]; pending: readonly FlatPending[]; reversed: readonly FanOutEntry[];
+  budget: number; stopped: boolean;
+}>;
 
 type Stack<T> = Readonly<{ head: T; tail: Stack<T> }> | null;
 
@@ -189,11 +200,24 @@ function itemsOf<T>(stack: Stack<T>): T[] {
   return items;
 }
 
+/** The machine's pending items as the wire writes them, and the emissions they name. */
+function flatPending(machine: FanOutMachine): readonly [readonly FlatPending[], readonly Emission[]] {
+  const positions = new Map<Emission, number>();
+  const pending = itemsOf(machine.pending as Stack<Pending>).map((item): FlatPending => {
+    if (item.tag === PendingTag.Intent) return item;
+    if (item.emission !== null && !positions.has(item.emission)) positions.set(item.emission, positions.size);
+    return { ...item, emission: item.emission === null ? null : positions.get(item.emission)! };
+  });
+  return [pending, [...positions.keys()]];
+}
+
 /** A machine's wire form; `machineFromWire` inverts it. */
 export function machineToWire(machine: FanOutMachine): Wire {
+  const [pending, emissions] = flatPending(machine);
   const flat: FlatMachine = {
     commandId: machine.commandId,
-    pending: itemsOf(machine.pending as Stack<Pending>),
+    emissions,
+    pending,
     reversed: itemsOf(machine.reversed as Stack<FanOutEntry>),
     budget: machine.budget,
     stopped: machine.stopped,
@@ -202,8 +226,14 @@ export function machineToWire(machine: FanOutMachine): Wire {
 }
 
 export function machineFromWire(wire: Wire): FanOutMachine {
-  const flat = fromWire(wire) as FlatMachine;
-  return { ...flat, pending: stackOf(flat.pending), reversed: stackOf(flat.reversed) } as FanOutMachine;
+  const { emissions, pending, reversed, ...rest } = fromWire(wire) as FlatMachine;
+  const items = pending.map((item): Pending => {
+    if (item.tag === PendingTag.Intent) return item;
+    const emission = item.emission === null ? null : emissions[item.emission];
+    if (emission === undefined) throw new TypeError("a pending receiver names no emission of its machine");
+    return { ...item, emission };
+  });
+  return { ...rest, pending: stackOf(items), reversed: stackOf(reversed) } as FanOutMachine;
 }
 
 const decode = <T>(wire: Wire): T => fromWire(wire) as T;
@@ -493,6 +523,8 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     intents.map((intent) => decode<BroadcastIntent>(intent)), emitter),
   machineWire: machineToWire,
   machineOf: machineFromWire,
+  fanOutAhead: (machine) => flatPending(machine)[0].map((item) =>
+    ({ receiver: item.tag === PendingTag.Receiver ? toWire(item.receiver) : null, bytes: canonicalBytes(toWire(item)) })),
   fanOutSpent: (machine) => ({ ...machine, budget: 0 }),
   fanOutReach: (machine) => machine.budget,
   stopEntryBytes,

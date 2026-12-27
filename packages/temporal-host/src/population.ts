@@ -757,7 +757,7 @@ function withPhase<M>(state: IngressState<M>, phase: Phase<M>, extra: Partial<Pi
 }
 
 /** An occurrence's key, its role only when it names one, so an instance's key keeps its bytes. */
-function occurrenceKey(occurrence: OccurrenceId): string {
+export function occurrenceKey(occurrence: OccurrenceId): string {
   return canonicalJson([
     occurrence.processInstanceId, occurrence.elementId, occurrence.activation, ...(occurrence.role === undefined ? [] : [occurrence.role]),
   ]);
@@ -1074,6 +1074,18 @@ function overBudget<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<
   }
   if (least === null && unreachedScans.has(phase.kind)) return rejected(port, state, historyBudgetCode);
   throw new TypeError(`no ${phase.kind} step scans that far`);
+}
+
+/** The command in flight refused with `code` before it reached a receiver, as its Run could not hold its fan-out. */
+export function refuseUnreached<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>, code: string): IngressState<M> {
+  return settledFit(frame, state, rejected(port, state, code));
+}
+
+/** The fan-out in flight stopped at the receiver it was about to reach, which records `code`; what it reached stays. */
+export function stopFanOut<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, code: string): IngressState<M> {
+  const phase = inFlight(state).phase;
+  if (phase.kind !== "fanOut") throw new TypeError(`a ${phase.kind} step reaches no receiver`);
+  return withPhase(state, spent(port, phase, code));
 }
 
 /**

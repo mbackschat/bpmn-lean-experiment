@@ -62,6 +62,7 @@ import type {
   DeploymentAnswer,
   DeploymentArgs,
   EmitReference,
+  EmitVerdict,
   IngressState,
   KeyShardArgs,
   PopulationActivities,
@@ -82,9 +83,12 @@ import {
   emptyIngress,
   enqueueCommand,
   enqueueEmit,
+  fanOutCapacityCode,
+  historyBudgetCode,
   nextRunCode,
   populationCapacity,
   populationResult,
+  refuseUnreached,
   registerDeployment,
   registeredDeploymentIds,
   registrationCapacityCode,
@@ -93,6 +97,7 @@ import {
   requestAnswered,
   sameEmit,
   startedDeployment,
+  stopFanOut,
   takeAnswer,
   withRegistered,
   type Action,
@@ -108,6 +113,7 @@ import {
   holdingRoom,
   ingressContinuationCode,
   loweredContinuation,
+  receiversUntilCarried,
   resumedState,
   unreadUntil,
   withUnread,
@@ -120,6 +126,7 @@ import {
   registrationReads, withRecords, writesByShard, type KeyWrites, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
 import { emptyShard, shardIdentityLookup, shardLookup, shardRegister, type KeyedRegistration } from "./population-registry.js";
+import { runLacks, takesOthers, updateBudget } from "./population-fence.js";
 import { budgetedScan, historyBound, historyRoom, loweredHistory, type ScanRun } from "./population-history.js";
 import { scanPages } from "./population-scan.js";
 import type { JsonValue, KernelPort, PopulationPort } from "./port.js";
@@ -157,8 +164,8 @@ function rejection(code: string): ApplicationFailure {
 }
 
 /**
- * The failure of an Activity's Update that reached a Run continuing as new: a transport failure its retry repeats until
- * the next Run takes it.
+ * The failure of an Activity's Update that reached a Run continuing as new, or past its fence: a transport failure its
+ * retry repeats until the next Run takes it.
  */
 function rollingOver(workflow = "the population ingress"): ApplicationFailure {
   return ApplicationFailure.create({ message: `${workflow} is continuing as new`, type: "PopulationIngressRollingOver" });
@@ -269,11 +276,31 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       activities.wakePopulationEmit({ workflowId, wake: { run: workflowInfo().runId, commandIds } })));
   };
 
+  /** The Updates this Run accepted, which Temporal bounds (`population-fence.ts`). */
+  let accepted = 0;
+  const counted = <A extends unknown[], R>(handler: (...given: A) => Promise<R> | R) => async (...given: A): Promise<R> => {
+    accepted += 1;
+    return handler(...given);
+  };
+  /** Whether the Run completed an action; one that began with an item in flight and did not, is resuming it. */
+  let acted = false;
+  const resumed = state.current !== null;
+  /**
+   * The receivers the item in flight must still reach before the ingress could carry it, 0 when none or not measured, and
+   * the item measured.
+   */
+  let ahead = 0;
+  let measured: Queued | null = null;
+  /** The chain the action under way reaches, by its Workflow ID or, for a start, by its instance until it registers. */
+  let reaching: { workflowId: string | null; readonly instanceId: string | null } | null = null;
+  /** Whether the Run takes an Update that the fan-out in flight does not wait for. */
+  const open = (): boolean => !rolling && takesOthers(accepted, ahead, resumed && !acted);
+
   setHandler(populationResultQuery, (commandId, digest) => populationResult(state, commandId, digest));
   setHandler(populationDeploymentsQuery, () => registeredDeploymentIds(state));
   setHandler(populationBacklogQuery, () => state.queue.length + (state.current === null ? 0 : 1) + waiting.length);
 
-  setHandler(registerDeploymentUpdate, (request) => {
+  setHandler(registerDeploymentUpdate, counted((request) => {
     return serialized(async (): Promise<DeploymentAnswer> => {
       const program = kernel.decodeProgram(request.program);
       const refusal = kernel.admit(program);
@@ -323,7 +350,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       admitNow();
       return registered.answer;
     });
-  }, {
+  }), {
     validator: (request) => {
       const conflict = configurationConflict(args.config, request.config);
       if (conflict !== null) throw rejection(conflict);
@@ -337,13 +364,15 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       if (!port.publishedWithinBound(program)) {
         throw rejection(capacityCode(CapacityBound.ElementIdentifier));
       }
-      if (rolling) throw rejection(nextRunCode);
+      if (!open()) throw rejection(nextRunCode);
     },
   });
 
   /** Registrations at their shards, which may each add a chain to the count, and the address keys they hold. */
   let pending: PendingRegistrations = { registrations: 0, keys: 0 };
-  setHandler(populationRegisterUpdate, async (registration) => {
+  setHandler(populationRegisterUpdate, counted(async (registration) => {
+    // A chain registers before it offers an emit, so the Workflow ID of the one being started is known by then.
+    if (reaching !== null && reaching.instanceId === registration.processInstanceId) reaching.workflowId = registration.workflowId;
     const refused = registrationRefusal(state, registration);
     if (refused !== null) return refused;
     // Near either count a registration waits for those at their shards, so the count decides what it adds exactly.
@@ -359,24 +388,25 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     } finally {
       pending = { registrations: pending.registrations - 1, keys: pending.keys - keys };
     }
-  }, {
-    // A registration may grow the carry the rollover measured; its chain's Activity retries into the next Run.
-    validator: (_registration: KeyedRegistration) => {
-      if (rolling) throw rollingOver();
+  }), {
+    // Its chain's Activity retries into the next Run, except the chain's the fan-out waits for, which the Run took first.
+    validator: ({ workflowId, processInstanceId }: KeyedRegistration) => {
+      if (!open() && reaching?.workflowId !== workflowId && reaching?.instanceId !== processInstanceId) throw rollingOver();
     },
   });
 
-  setHandler(populationEmitUpdate, (reference) => {
+  setHandler(populationEmitUpdate, counted((reference): EmitVerdict => {
     const offered = enqueueEmit(admission, state, reference, waiting);
     if ("state" in offered) {
       state = offered.state;
-      return { kind: "accepted" } as const;
+      return { kind: "accepted" };
     }
     if (!waiting.some((held) => sameEmit(held, reference))) waiting = [...waiting, reference];
-    return { kind: "deferred", run: workflowInfo().runId } as const;
-  }, {
-    validator: (_reference: EmitReference) => {
-      if (rolling) throw rollingOver();
+    return { kind: "deferred", run: workflowInfo().runId };
+  }), {
+    // A chain offers its emits one at a time before it registers again, so the one being reached may offer.
+    validator: ({ workflowId }: EmitReference) => {
+      if (!open() && reaching?.workflowId !== workflowId) throw rollingOver();
     },
   });
 
@@ -384,7 +414,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     enqueueCommand(admission, state, request.commandId, request.kind, request.command, request.digest, waiting);
   /** The command handlers waiting for their answers, each holding one of the execution's places for Updates. */
   let commandsWaiting = 0;
-  setHandler(populationCommandUpdate, async (request) => {
+  setHandler(populationCommandUpdate, counted(async (request) => {
     const enqueued = accept(request);
     if ("refused" in enqueued) throw new TypeError(`a command its validator took is refused: ${enqueued.refused}`);
     const { ticket } = enqueued;
@@ -400,7 +430,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     if (taken === null) return { kind: "pending" };
     state = taken[0];
     return { kind: "answered", answer: taken[1] as unknown as CommandAnswer };
-  }, {
+  }), {
     validator: (request) => {
       const conflict = configurationConflict(args.config, request.config);
       if (conflict !== null) throw rejection(conflict);
@@ -409,24 +439,26 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       } catch (error) {
         throw rejection(`malformed-command: ${error instanceof Error ? error.message : String(error)}`);
       }
-      if (rolling) throw rejection(nextRunCode);
+      if (!open()) throw rejection(nextRunCode);
       const judged = accept(request);
       if ("refused" in judged) throw rejection(judged.refused);
     },
   });
 
-  // A Run rolls over by the override only after one action, so an override below a fresh Run's history still progresses.
-  let acted = false;
-  const rolloverDue = (): boolean => workflowInfo().continueAsNewSuggested ||
+  /**
+   * Whether the Run is due to end: the server suggests it, or it takes no Update of another chain any more. A Run rolls
+   * over by the override only after one action, so an override below a fresh Run's history still progresses.
+   */
+  const rolloverDue = (): boolean => workflowInfo().continueAsNewSuggested || !takesOthers(accepted, 0, false) ||
     (acted && args.rolloverEvents !== null && workflowInfo().historyLength >= args.rolloverEvents);
-  /** The item in flight the ingress could not carry, measured once: its fan-out only grows until it settles. */
-  let unfit: Queued | null = null;
+  /**
+   * Whether the ingress could carry its state now. An item in flight that it could not carry shrinks as its receivers are
+   * reached, so it is measured again after as many as the last measure told.
+   */
   const carriable = (): boolean => {
     if (state.current === null) return true;
-    if (state.current.item === unfit) return false;
-    if (fittedIngress(port, frame, state) !== null) return true;
-    unfit = state.current.item;
-    return false;
+    if (ahead === 0) ahead = receiversUntilCarried(port, frame, state);
+    return ahead === 0;
   };
   /**
    * A driver step, whose settled item the ingress could not carry even with an empty ledger, fails the ingress closed:
@@ -440,13 +472,29 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       throw error;
     }
   };
-  const scanRun: ScanRun = {
-    room: (bytes, events) => historyRoom(frame.historyBytes, { bytes: workflowInfo().historySize, events: workflowInfo().historyLength },
-      bytes, events),
-    mayRoll: () => acted && carriable(),
+  const historyHolds = (bytes: number, events: number): boolean =>
+    historyRoom(frame.historyBytes, { bytes: workflowInfo().historySize, events: workflowInfo().historyLength }, bytes, events);
+  const scanRun: ScanRun = { room: historyHolds, mayRoll: () => acted && carriable() };
+  /** The action under way needs more than this Run has left, and runs again in the next Run. */
+  let rollsFirst = false;
+  /**
+   * The state once the scan `action` answered as `next`. A fan-out the ingress cannot carry yet must find in this Run
+   * what it needs until then, or it would wait in the end for a registration the Run can no longer take. If a fresh Run
+   * holds more, the ingress rolls over and scans again; if none holds enough, a command is refused, having reached
+   * nothing, and a cascade, which nothing may refuse, goes on and stops where the Run's last Updates end.
+   */
+  const scanned = (action: Action, next: IngressState<M>): IngressState<M> => {
+    if (next.current?.phase.kind !== "fanOut") return next;
+    const receivers = receiversUntilCarried(port, frame, next);
+    const lacking = receivers === 0 ? null : runLacks(accepted, receivers, canonicalBytes(next.current.item), historyHolds);
+    if (lacking !== null) {
+      rollsFirst = (acted || accepted > updateBudget.resumed) && carriable();
+      if (rollsFirst) return state;
+      if (action.kind !== "scanSnapshot") return refuseUnreached(port, frame, state, lacking);
+    }
+    ahead = receivers;
+    return next;
   };
-  /** A scan asked for more room than this Run's history leaves (`budgetedScan`); its action runs again in the next Run. */
-  let scanRollover = false;
   /** When this Run settled each answer no Update has returned, by ticket; a carried one counts from the Run's start. */
   const settledAt = new Map<number, number>();
   const stampSettled = (): void => {
@@ -456,7 +504,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   for (;;) {
     // An item in flight that the ingress could not carry holds the rollover until it settles; with none, nothing left
     // could shrink the state, which admission should have made impossible, so the ingress fails closed.
-    if ((scanRollover || rolloverDue()) && carriable()) {
+    if ((rollsFirst || rolloverDue()) && carriable()) {
       rolling = true;
       // Hands the waiting emits back before the Run ends; no emit is deferred again while it rolls (the validator).
       await handBack();
@@ -479,23 +527,51 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       // needs beside it: the Run goes on until the item left enough again.
       rolling = false;
     }
-    const [next, action] = closed(() => advance(port, frame, state, Date.now()));
-    state = next;
+    rollsFirst = false;
+    const [advanced, action] = closed(() => advance(port, frame, state, Date.now()));
+    state = advanced;
+    if (state.current?.item !== measured) {
+      ahead = 0;
+      measured = state.current?.item ?? null;
+    }
     stampSettled();
     admitNow();
     if (action === null) {
       await condition(() => state.queue.length > 0 || rolloverDue());
       continue;
     }
+    const reaches = action.kind === "deliver" || action.kind === "start";
+    if (reaches && state.current?.phase.kind === "fanOut") {
+      const lacking = accepted > updateBudget.perRun - updateBudget.margin ? fanOutCapacityCode
+        : historyHolds(canonicalBytes(action) + updateBudget.receiverBytes, updateBudget.receiverEvents) ? null : historyBudgetCode;
+      if (lacking !== null) {
+        // The Run holds no further receiver. What the receivers threw may have made the fan-out need more of them than its
+        // scan told; if it still cannot be carried it ends here, since a receiver reached now might never be answered.
+        ahead = 0;
+        rollsFirst = carriable();
+        if (!rollsFirst) state = stopFanOut(port, state, lacking);
+        continue;
+      }
+    }
+    reaching = action.kind === "deliver" ? { workflowId: action.workflowId, instanceId: null }
+      : action.kind === "start" ? { workflowId: null, instanceId: action.instanceId } : null;
     // A key record read waits for the deployment under way, which writes the records after the ingress holds it, so
     // the records read agree with the current deployments the ingress holds when it applies them.
     const answered = await (action.kind === "readRegistry" ? serialized(() => perform(args, action, scanRun)) : perform(args, action, scanRun));
+    reaching = null;
     // The unanswered action leaves the state as `advance` left it, so the next Run's driver asks for it again.
     if (answered === null) {
-      scanRollover = true;
+      rollsFirst = true;
       continue;
     }
-    state = closed(() => answer(port, frame, state, answered, populationCapacity.receivers));
+    const next = closed(() => answer(port, frame, state, answered, populationCapacity.receivers));
+    const scans = action.kind === "scanSignal" || action.kind === "scanConditionalStarts" || action.kind === "scanSnapshot";
+    state = scans ? closed(() => scanned(action, next)) : next;
+    if (rollsFirst) continue;
+    if (reaches && ahead > 0) {
+      ahead -= 1;
+      if (ahead === 0) carriable();
+    }
     stampSettled();
     admitNow();
     acted = true;

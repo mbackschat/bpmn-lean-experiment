@@ -7,6 +7,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { WorkflowUpdateFailedError } from "@temporalio/client";
+
 import { Order, inAWord, orderInstances, orderProgram, orderPublication, reachedBy, recall } from "./fixtures/order-burst.ts";
 import { WorkflowRuntime, serverPlaces } from "./ingress-runtime.ts";
 import type { JsonValue } from "../src/port.ts";
@@ -30,10 +32,11 @@ const config = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, h
 const deadlineMs = 5_000;
 
 /**
- * An ingress, its continuation bound lowered to `continuationBytes`, with `published` orders waiting for their Messages and
- * `recalled` for the Signal, all registered (`orderInstances`).
+ * An ingress, its continuation and history bounds lowered to `lowered`, with `published` orders waiting for their
+ * Messages and `recalled` for the Signal, all registered (`orderInstances`), these under Workflow IDs of `idLength` characters.
  */
-async function ingress(published: number, recalled = 0, continuationBytes: number | null = null) {
+async function ingress(published: number, recalled = 0, continuationBytes: number | null = null,
+  lowered: { readonly idLength?: number; readonly historyBytes?: number } = {}) {
   const deployments = new Map(await Promise.all(Object.values(Order).map(async (order, index) => {
     const json = await orderProgram(order);
     return [order, { deploymentId: index + 1, json, program: kernelPort.decodeProgram(json) }] as const;
@@ -42,19 +45,29 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     const { deploymentId, program } = deployments.get(order)!;
     const started = kernelPort.step(program, null, kernelPort.decodeStimulus(start).input);
     if (!started.committed) throw new Error(`the start did not commit: ${started.code}`);
-    return [instanceId, { deploymentId, program, state: started.state }] as const;
+    return [order === Order.Recalled ? instanceId.padEnd(lowered.idLength ?? 0, "w") : instanceId, { instanceId, deploymentId, program, state: started.state }] as const;
   }));
   const chain = (workflowId: string) => chains.get(workflowId)!;
   let shard = emptyShard;
   let revision = 0;
   const register = async (workflowId: string): Promise<void> => {
-    const { deploymentId, program, state } = chain(workflowId);
+    const { instanceId, deploymentId, program, state } = chain(workflowId);
     const view = kernelPort.hostView(program, state);
     revision += 1;
-    const registration = keyedRegistration({ workflowId, processInstanceId: workflowId, deploymentId, revision,
+    const registration = keyedRegistration({ workflowId, processInstanceId: instanceId, deploymentId, revision,
       addresses: view.status === "running" ? distinctAddresses(view.addresses ?? []) : [] });
-    assert.equal(await runtime.retried("register", [registration]), null);
+    for (;;) {
+      try {
+        assert.equal(await runtime.retried("register", [registration]), null);
+        return;
+      } catch (error) {
+        // The Activity's retry, after the ingress's validator refused it.
+        if (!(error instanceof WorkflowUpdateFailedError)) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    }
   };
+  const calls = { scans: 0, deliveries: 0 };
   /** What a delivery waits for before it registers, so a test holds a fan-out under way. */
   const gate = { opened: Promise.resolve() };
   const activities: Partial<Contract> = {
@@ -71,15 +84,17 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     },
     scanPopulation: async ({ action }) => {
       if (action.kind !== "scanMessage" && action.kind !== "scanSignal") throw new Error(`unexpected ${action.kind}`);
+      calls.scans += 1;
       const found = shardLookupAll(shard, keyedLookup(action.lookup)).map((workflowId) => ({ workflowId, ...chain(workflowId) }));
       return { next: null, answer: action.kind === "scanMessage"
         ? { kind: "messageScan", chains: found.map(({ workflowId, program, state }) =>
           ({ workflowId, scan: packMessageScan(populationPort.messageReceivers(program, state, action.publication)) })) }
-        : { kind: "signalScan", starts: [], chains: found.map(({ workflowId, program, state }) => ({ workflowId, instanceId: workflowId,
+        : { kind: "signalScan", starts: [], chains: found.map(({ workflowId, instanceId, program, state }) => ({ workflowId, instanceId,
           refusesVariables: populationPort.refusesSignalVariables(program),
           receivers: packReceivers(populationPort.signalReceivers(program, state, action.address, action.emitter) as readonly JsonValue[]) })) } };
     },
     deliverPopulation: async ({ workflowId, delivery }) => {
+      calls.deliveries += 1;
       const reached = chain(workflowId);
       const step = populationPort.populationReach(reached.program, reached.state, delivery, Date.now());
       if (step.kind !== "committed") throw new Error(`the delivery ${step.kind}`);
@@ -87,12 +102,12 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
       await gate.opened;
       // The registration barrier of `populationDeliver` (`workflow-host.ts`).
       await register(workflowId);
-      return { kind: "committed", instanceId: workflowId, intents: [] };
+      return { kind: "committed", instanceId: reached.instanceId, intents: [] };
     },
   };
   const runtime = new WorkflowRuntime(activities as unknown as ConstructorParameters<typeof WorkflowRuntime>[0]);
   runtime.start(createRunPopulationIngress(kernelPort, populationPort), {
-    population: "P", config, rolloverEvents: null, continuationBytes, historyBytes: null, carried: null,
+    population: "P", config, rolloverEvents: null, continuationBytes, historyBytes: lowered.historyBytes ?? null, carried: null,
   });
   const client = () => new PopulationClient(runtime.client(), "queue", "P", config);
   for (const [order, { deploymentId, json }] of deployments) {
@@ -108,7 +123,7 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     });
     return open;
   };
-  return { runtime, client, hold, register, registered: () => shard.registrations.length, program: deployments.get(Order.GoesOn)!.json };
+  return { runtime, client, hold, register, calls, chains: [...chains.keys()], registered: () => shard.registrations.length, program: deployments.get(Order.GoesOn)!.json };
 }
 
 /** How many of `answers` settled within the deadline, and what they settled to; a hang ends the wait, not the test. */
@@ -321,6 +336,62 @@ test("a Run ends though deployers who never pause keep registering, and each req
       stop = true;
     });
     assert.ok((await Promise.all(deployers)).every((deployed) => deployed > 0));
+  } finally {
+    runtime.close();
+  }
+});
+
+/** A bound with room for the answer in flight and `bytes` more. */
+const boundWith = (bytes: number): number => {
+  const frame = { population: "P", config, rolloverEvents: null, continuationBytes: 0, historyBytes: 0, queryBytes: 196_608 };
+  return restingIngressBytes(frame, emptyIngress) + answerReserve(frame) + bytes;
+};
+
+test("a fan-out no Run could carry yet ends though registrations of others would use up the Run's Updates", async () => {
+  const recalled = 30;
+  // The Workflow IDs of the receivers still to reach take 360,000 bytes, which the next Run could not carry.
+  const { runtime, client, hold, register, chains } = await ingress(serverPlaces, recalled, boundWith(60_000), { idLength: 12_000 });
+  let stop = false;
+  try {
+    const open = hold();
+    const broadcast = client().command("broadcast", recall);
+    await until("the fan-out", async () => await client().backlog() === 1);
+    const others = chains.slice(0, serverPlaces);
+    const registering = Promise.all(others.map(async (workflowId) => {
+      while (!stop) await register(workflowId);
+    }));
+    registering.catch(() => undefined);
+    // The Run takes no more of them once its count stands.
+    for (let last = -1; last !== runtime.updates;) {
+      last = runtime.updates;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    open();
+    const [answer] = await settledWithin([broadcast]);
+    assert.ok(answer !== undefined, `not answered; the Run took ${String(runtime.updates)} Updates`);
+    assert.deepEqual(reachedBy(answer), Array.from({ length: recalled }, () => "delivered"));
+    await until("the next Run", () => runtime.runs > 1);
+    stop = true;
+    await registering;
+  } finally {
+    stop = true;
+    runtime.close();
+  }
+});
+
+test("a broadcast whose fan-out no Run can bring to where it is carried is refused before its first receiver", async () => {
+  const { runtime, client, calls } = await ingress(0, 34, boundWith(90_000), { idLength: 12_000, historyBytes: 1_300_000 });
+  try {
+    // The next Run's history begins without the registrations.
+    runtime.suggested = true;
+    await until("the next Run", () => runtime.runs === 2);
+    // Each of the deliveries needed records the broadcast's variables.
+    const [answer] = await settledWithin([client().command("broadcast",
+      { ...recall, variables: [{ name: "note", value: { kind: "string", value: "n".repeat(60_000) } }] })]);
+    assert.ok(answer !== undefined && "resolution" in answer, JSON.stringify(answer));
+    assert.deepEqual(answer.resolution, { kind: "rejected", code: "host.population.historyBudget" });
+    assert.ok(calls.scans > 0);
+    assert.equal(calls.deliveries, 0);
   } finally {
     runtime.close();
   }
