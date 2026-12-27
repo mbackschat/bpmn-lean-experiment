@@ -50,6 +50,33 @@ test("an action nobody can decide stays undecided with its claim, however often 
   });
 });
 
+test("a refusal after a lost answer stays undecided unless the task is still open", async () => {
+  await withStep(async ({ repository, handle }) => {
+    const refused = async (commandId: string): Promise<EngineAnswer> => ({ kind: "semantic", commandId, outcome: "rejected" });
+    await handle(async () => { throw new Error("response lost"); });
+    assert.equal((await handle(refused)).kind, RecoveryHandlerOutcomeKind.Undecided);
+    assert.equal((await repository.getCompletionAction("complete-1"))?.state, "indeterminate");
+    assert.equal((await handle(refused, { read: async () => ({ status: "found" }) })).kind, RecoveryHandlerOutcomeKind.Complete);
+    assert.equal((await repository.getCompletionAction("complete-1"))?.state, "rejected");
+  });
+});
+
+test("an engine that refuses and is then silent about the task leaves the action undecided within the attempt", async (context) => {
+  await withStep(async ({ repository, handle }) => {
+    await handle(async () => { throw new Error("response lost"); });
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+    const outcome = await handle(async (commandId) => ({ kind: "semantic", commandId, outcome: "rejected" }), {
+      deadlineMs: 200,
+      read: () => {
+        setImmediate(() => context.mock.timers.tick(150));
+        return new Promise(() => undefined);
+      },
+    });
+    assert.equal(outcome.kind, RecoveryHandlerOutcomeKind.Undecided);
+    assert.equal((await repository.getCompletionAction("complete-1"))?.state, "indeterminate");
+  });
+});
+
 test("a silent engine counts as a lost answer before the attempt itself runs out", async (context) => {
   await withStep(async ({ repository, handle }) => {
     context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
@@ -93,7 +120,7 @@ test("an action whose hosting registration is gone fails for good with its reaso
 
 type Handle = (
   engine: (commandId: string) => Promise<EngineAnswer>,
-  options?: Readonly<{ deadlineMs?: number; registered?: boolean }>,
+  options?: Readonly<{ deadlineMs?: number; registered?: boolean; read?: Gateway["readWorkDetail"] }>,
 ) => ReturnType<PostgresqlWorkCompletionRecoveryStep["handle"]>;
 
 /** Runs over one reserved action. The SQLite transitions stand in for the PostgreSQL ones, each behind the step's fence. */
@@ -116,10 +143,10 @@ async function withStep(run: (harness: Readonly<{
       repository,
       lose: () => { owned = false; },
       outcomes: async () => (await repository.listUndeliveredAuditEvents()).map(({ event }) => event.action.outcome),
-      handle: (engine, { deadlineMs = 5_000, registered = true } = {}) => {
+      handle: (engine, { deadlineMs = 5_000, registered = true, read = async () => ({ status: "notFound" as const }) } = {}) => {
         const step = new PostgresqlWorkCompletionRecoveryStep({
           runtime: { query: () => assert.fail("unused"), transaction: () => assert.fail("unfenced") } as unknown as RecoveryDatabase,
-          gateway: { completeWork: ({ stimulus }) => engine(stimulus.commandId) },
+          gateway: { completeWork: ({ stimulus }) => engine(stimulus.commandId), readWorkDetail: read },
           auditEvents: {
             create: (seed) => ({ ...structuredClone(seed), eventId: `recovered-${events += 1}`, recordedAt: "2026-12-27T10:00:00.000Z" }),
           },

@@ -8,7 +8,6 @@ import type {
   StoredWorkCompletionAction,
   WorkAuditEventFactory,
   WorkCompletionBinding,
-  WorkCompletionOutcome,
   WorkCompletionOutcomeInput,
   WorkCompletionOutcomeResult,
   WorkCompletionSubmissionResult,
@@ -49,6 +48,13 @@ export type WorkCompletionGateway = Readonly<{
       }>[];
     }>;
   }>): Promise<EngineCompletionResult>;
+  /** Asked only whether the task is still open, so every answer but `found` is alike. */
+  readWorkDetail(request: Readonly<{
+    locator: string;
+    hostingProcessInstanceId: string;
+    taskId: PublicWorkTaskId;
+    inputVariableNames: readonly string[];
+  }>): Promise<Readonly<{ status: "found" | "notFound" | "closed" | "unknown" | "unavailable" | "unreadable" }>>;
 }>;
 
 type EngineCompletionResult =
@@ -121,7 +127,7 @@ export class WorkCompletionSubmission {
       case "retained":
         return retainedSubmissionResult(submission.action);
       case "acquired":
-        return this.#submit(submission.action.binding, locator);
+        return this.#submit(submission.action, locator);
     }
   }
 
@@ -136,7 +142,7 @@ export class WorkCompletionSubmission {
   }
 
   async #submit(
-    binding: WorkCompletionBinding,
+    { binding, result: lostBefore }: StoredWorkCompletionAction,
     locator: string,
   ): Promise<WorkCompletionResult> {
     try {
@@ -161,16 +167,7 @@ export class WorkCompletionSubmission {
         outcome = { kind: "indeterminate" };
       }
       const recorded = await this.options.repository.recordCompletionOutcome(
-        outcome.kind === "notTaken"
-          ? {
-              binding,
-              outcome,
-              audit: {
-                nothingTaken: this.#outcomeAudit(binding, "rejected"),
-                answerLostBefore: this.#outcomeAudit(binding, "indeterminate"),
-              },
-            }
-          : { binding, outcome, audit: this.#outcomeAudit(binding, auditOutcomeFor(outcome)) },
+        await this.#outcomeInput(binding, outcome, lostBefore === null ? null : locator),
       );
       await this.options.outbox.reconcileAll();
       switch (recorded.kind) {
@@ -182,6 +179,50 @@ export class WorkCompletionSubmission {
       }
     } finally {
       this.#active.delete(binding.actionId);
+    }
+  }
+
+  /** `lostBeforeAt` is the instance's address where an answer to an earlier submission was lost. */
+  async #outcomeInput(
+    binding: WorkCompletionBinding,
+    outcome: WorkCompletionOutcomeInput["outcome"],
+    lostBeforeAt: string | null,
+  ): Promise<WorkCompletionOutcomeInput> {
+    switch (outcome.kind) {
+      case "committed":
+      case "indeterminate":
+        return { binding, outcome, audit: this.#outcomeAudit(binding, outcome.kind) };
+      case "semanticRejected":
+        if (lostBeforeAt !== null && await this.#taskIsOpen(binding, lostBeforeAt)) {
+          return { binding, outcome, audit: this.#outcomeAudit(binding, "rejected") };
+        }
+        break;
+      case "processClosed":
+      case "notTaken":
+        break;
+    }
+    return {
+      binding,
+      outcome,
+      audit: {
+        nothingTaken: this.#outcomeAudit(binding, "rejected"),
+        answerLostBefore: this.#outcomeAudit(binding, "indeterminate"),
+      },
+    };
+  }
+
+  /** A task that is open was never completed, since no commit opens the same occurrence again. */
+  async #taskIsOpen({ task }: WorkCompletionBinding, locator: string): Promise<boolean> {
+    try {
+      const { status } = await this.options.gateway.readWorkDetail({
+        locator,
+        hostingProcessInstanceId: task.hostingProcessInstanceId,
+        taskId: structuredClone(task.taskId),
+        inputVariableNames: [],
+      });
+      return status === "found";
+    } catch {
+      return false;
     }
   }
 
@@ -240,20 +281,6 @@ function classifyEngineResult(
       return { kind: "indeterminate" };
     case "notTaken":
       return { kind: "notTaken" };
-  }
-}
-
-function auditOutcomeFor(
-  outcome: WorkCompletionOutcome,
-): "committed" | "rejected" | "indeterminate" {
-  switch (outcome.kind) {
-    case "committed":
-      return "committed";
-    case "semanticRejected":
-    case "processClosed":
-      return "rejected";
-    case "indeterminate":
-      return "indeterminate";
   }
 }
 

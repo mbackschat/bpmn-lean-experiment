@@ -27,10 +27,14 @@ import {
 } from "./support/work-repository-contract.ts";
 
 type EngineAnswer = Awaited<ReturnType<WorkCompletionServiceOptions["gateway"]["completeWork"]>>;
+type TaskReading = "found" | "notFound" | "closed" | "unknown" | "unavailable" | "unreadable" | "throws";
 type Engine = (commandId: string, call: number) => Promise<EngineAnswer>;
 
 const committed = async (commandId: string): Promise<EngineAnswer> => ({ kind: "semantic", commandId, outcome: "committed" });
 const lost = async (): Promise<EngineAnswer> => { throw new Error("response lost"); };
+const refused = async (commandId: string): Promise<EngineAnswer> => ({ kind: "semantic", commandId, outcome: "rejected" });
+const closed = async (commandId: string): Promise<EngineAnswer> =>
+  ({ kind: "processClosed", commandId, receipt: { processInstanceId: task.hostingProcessInstanceId } });
 
 test("a completion whose answer was lost is decided at the next start without its user", async () => {
   await withPlatform(async ({ claim, reserve, start, audited, repository }) => {
@@ -76,6 +80,65 @@ test("a start takes over a submission that stopped in the middle as one whose an
     assert.equal((await repository.getCompletionAction("complete-1"))?.state, "committed");
   });
 });
+
+for (const [answer, engine] of [["refuses it", refused], ["has closed its instance", closed]] as const) {
+  for (const first of ["its answer was lost", "its server stopped in the middle"] as const) {
+    test(`a completion that may have committed is not recorded as rejected when ${first} and the engine ${answer} later`, async () => {
+      await withPlatform(async ({ claim, reserve, start, audited, repository }) => {
+        await claim();
+        const binding = await reserve("complete-1");
+        if (first === "its answer was lost") await start(lost);
+        else await repository.beginCompletionSubmission("complete-1", binding);
+        // The first submission committed, and the engine has forgotten it since.
+        await start(engine);
+        const undecided = await repository.getCompletionAction("complete-1");
+        assert.deepEqual([undecided?.state, undecided?.result?.state], ["indeterminate", "indeterminate"]);
+        assert.deepEqual((await repository.getClaim(task)).claim, { actorId: "actor\u0000a", generation: 1 });
+        assert.equal((await repository.releaseTask(releaseInput("release", "actor\u0000a", 1, "release"))).kind, "conflict");
+        assert.equal((await start(engine)).requests.length, 1, "it is asked for again");
+        assert.deepEqual(audited().map(([, outcome]) => outcome), ["claimed", "reserved", "indeterminate", "conflict"]);
+      });
+    });
+  }
+  test(`a completion sent once is rejected when the engine ${answer}`, async () => {
+    await withPlatform(async ({ claim, reserve, start, repository, reads }) => {
+      await claim();
+      await reserve("complete-1");
+      await start(engine);
+      assert.equal((await repository.getCompletionAction("complete-1"))?.state, "rejected");
+      assert.equal(reads(), 0);
+    });
+  });
+}
+
+for (const outcome of ["rejected", "rolledBack", "semanticFailure", "unsupported"] as const) {
+  test(`a completion the engine answers with ${outcome} while its task is still open never committed and gives its place free`, async () => {
+    await withPlatform(async ({ claim, reserve, start, repository, show }) => {
+      await claim();
+      await reserve("complete-1");
+      await start(lost);
+      show("found");
+      await start(async (commandId) => ({ kind: "semantic", commandId, outcome }));
+      const action = await repository.getCompletionAction("complete-1");
+      assert.deepEqual(action?.result?.state === "rejected" ? action.result.engineResult : action?.state, { kind: "semantic", outcome });
+      await reserve("complete-2");
+    });
+  });
+}
+
+for (const status of ["closed", "unknown", "unavailable", "unreadable", "throws"] as const) {
+  test(`a refusal proves nothing while the read of the task answers ${status}`, async () => {
+    await withPlatform(async ({ claim, reserve, start, repository, show, reported }) => {
+      await claim();
+      await reserve("complete-1");
+      await start(lost);
+      show(status);
+      await start(refused);
+      assert.equal((await repository.getCompletionAction("complete-1"))?.state, "indeterminate");
+      assert.deepEqual(reported, []);
+    });
+  });
+}
 
 test("a completion never sent is sent only while its user still holds the claim", async () => {
   await withPlatform(async ({ claim, reserve, start, repository }) => {
@@ -175,6 +238,9 @@ async function withPlatform(
       pending(): number;
     }>>;
     audited(): readonly (readonly [string, string])[];
+    /** What the engine answers from now on when it is asked for the task itself, at first that it has none. */
+    show(status: TaskReading): void;
+    reads(): number;
   }>) => Promise<void>,
 ): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-work-recovery-"));
@@ -183,6 +249,8 @@ async function withPlatform(
   const audit: WorkAuditEvent[] = [];
   const reported: unknown[] = [];
   let events = 0;
+  let reading: TaskReading = "notFound";
+  let reads = 0;
   try {
     await repository.recordConfirmedProcessInstance(publication);
     await run({
@@ -224,6 +292,14 @@ async function withPlatform(
                 pending -= 1;
               }
             },
+            readWorkDetail: async (request) => {
+              reads += 1;
+              assert.deepEqual(request, {
+                locator: publication.locator, hostingProcessInstanceId: task.hostingProcessInstanceId, taskId: task.taskId, inputVariableNames: [],
+              });
+              if (reading === "throws") throw new Error("no Worker answers");
+              return { status: reading };
+            },
           },
           outbox,
           auditEvents: {
@@ -236,6 +312,8 @@ async function withPlatform(
         return { requests, pending: () => pending };
       },
       audited: () => audit.map(({ actorId, action }) => [actorId, action.outcome] as const),
+      show: (status) => { reading = status; },
+      reads: () => reads,
     });
   } finally {
     await repository.close();

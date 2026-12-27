@@ -229,18 +229,50 @@ export function registerWorkRepositoryContract(
     }
   });
 
+  for (const outcome of [{ kind: "semanticRejected", outcome: "rejected" }, { kind: "processClosed" }] as const) {
+    test(`${label}: ${outcome.kind} settles a completion only while no earlier answer was lost`, async () => {
+      const harness = await create();
+      const once = completionBinding("completion-once");
+      const reserve = (binding: WorkCompletionBinding) =>
+        harness.first.reserveCompletion({ binding, audit: completionAudit(binding, "reserved") });
+      try {
+        await harness.first.recordConfirmedProcessInstance(publication);
+        await harness.first.claimTask(claimInput("claim", "actor\u0000a", 0, "claim"));
+        const uncertain = completionBinding("completion-uncertain");
+        await reserve(uncertain);
+        await harness.first.beginCompletionSubmission(uncertain.actionId, uncertain);
+        // Another server takes the submission over while the answer to it is still on its way.
+        assert.equal((await harness.second.resumeCompletionSubmission(uncertain.actionId, uncertain)).kind, "acquired");
+        const kept = await harness.first.recordCompletionOutcome(unproven(uncertain, outcome));
+        assert.equal(kept.kind === "recorded" ? kept.action.state : kept.kind, "indeterminate");
+        assert.equal((await harness.second.recordCompletionOutcome(unproven(uncertain, outcome))).kind, "retained");
+        assert.deepEqual((await harness.first.getClaim(task)).claim, { actorId: "actor\u0000a", generation: 1 });
+        assert.equal((await harness.first.getProcessRegistration(task.hostingProcessInstanceId))?.observation, "indeterminate");
+        assert.equal((await reserve(once)).kind, "conflict");
+
+        const proven = await harness.first.recordCompletionOutcome({
+          binding: uncertain, outcome: { kind: "semanticRejected", outcome: "rejected" }, audit: completionAudit(uncertain, "rejected"),
+        });
+        assert.equal(proven.kind === "recorded" ? proven.action.state : proven.kind, "rejected");
+        assert.equal((await reserve(once)).kind, "reserved");
+        await harness.first.beginCompletionSubmission(once.actionId, once);
+        const settled = await harness.first.recordCompletionOutcome(unproven(once, outcome));
+        assert.equal(settled.kind === "recorded" ? settled.action.state : settled.kind, "rejected");
+        assert.deepEqual(
+          (await harness.first.listUndeliveredAuditEvents()).map(({ event }) => event.action.outcome),
+          ["claimed", "reserved", "indeterminate", "rejected", "reserved", "rejected"],
+        );
+      } finally {
+        await harness.dispose();
+      }
+    });
+  }
+
   test(`${label}: a completion not taken frees its slot only while no earlier answer was lost`, async () => {
     const harness = await create();
     const first = completionBinding("completion-first");
     const later = completionBinding("completion-later");
-    const notTaken = (binding: WorkCompletionBinding): WorkCompletionOutcomeInput => ({
-      binding,
-      outcome: { kind: "notTaken" },
-      audit: {
-        nothingTaken: completionAudit(binding, "rejected"),
-        answerLostBefore: completionAudit(binding, "indeterminate"),
-      },
-    });
+    const notTaken = (binding: WorkCompletionBinding): WorkCompletionOutcomeInput => unproven(binding, { kind: "notTaken" });
     const reserve = (repository: ContractWorkRepository, binding: WorkCompletionBinding) =>
       repository.reserveCompletion({ binding, audit: completionAudit(binding, "reserved") });
     try {
@@ -338,8 +370,7 @@ export function registerWorkRepositoryContract(
       ({ binding, outcome: { kind: "committed" }, audit: completionAudit(binding, "committed") });
     const refused = (binding: WorkCompletionBinding): WorkCompletionOutcomeInput =>
       ({ binding, outcome: { kind: "semanticRejected", outcome: "rejected" }, audit: completionAudit(binding, "rejected") });
-    const closed = (binding: WorkCompletionBinding): WorkCompletionOutcomeInput =>
-      ({ binding, outcome: { kind: "processClosed" }, audit: completionAudit(binding, "rejected") });
+    const closed = (binding: WorkCompletionBinding): WorkCompletionOutcomeInput => unproven(binding, { kind: "processClosed" });
     try {
       await harness.first.recordConfirmedProcessInstance(publication);
       await harness.first.claimTask(claimInput("claim", "actor\u0000a", 0, "claim"));
@@ -376,6 +407,18 @@ export function registerWorkRepositoryContract(
       await harness.dispose();
     }
   });
+}
+
+/** An outcome that settles the action only if no answer to an earlier submission was lost. */
+function unproven(
+  binding: WorkCompletionBinding,
+  outcome: Extract<WorkCompletionOutcomeInput, { audit: { nothingTaken: unknown } }>["outcome"],
+): WorkCompletionOutcomeInput {
+  return {
+    binding,
+    outcome,
+    audit: { nothingTaken: completionAudit(binding, "rejected"), answerLostBefore: completionAudit(binding, "indeterminate") },
+  };
 }
 
 export function claimInput(
