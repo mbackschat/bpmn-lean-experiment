@@ -1,0 +1,78 @@
+/** Makes a failing run short enough to read: fewer steps, fewer decisions, and then the events that are left. */
+import { commandIdOf, following, grouped, isDeploy, run, type Json, type Plan, type Workload } from "./host-interleavings.ts";
+import { judge, type Judged, type Verdict } from "./interleaving-oracle.ts";
+
+export interface Failing {
+  readonly workload: Workload;
+  readonly plan: Plan;
+}
+
+/** How many runs one shrinking may take; it stops with what it has then. */
+const shrinkRuns = 300;
+
+/** Runs `failing` as its plan says and judges it. */
+export async function replay({ workload, plan }: Failing): Promise<Judged & { readonly history: readonly string[] }> {
+  const outcome = await run(workload, following(plan));
+  return { ...judge(workload, outcome), history: outcome.history };
+}
+
+/** `workload` without its step `index`, `null` for a deployment, which others name by its ordinal. */
+function withoutStep(workload: Workload, index: number): Workload | null {
+  const steps = workload.document.steps as readonly Json[];
+  if (isDeploy(steps[index]!)) return null;
+  const inGroup = index >= workload.from && index < workload.to;
+  const from = index < workload.from ? workload.from - 1 : workload.from;
+  const to = index < workload.from || inGroup ? workload.to - 1 : workload.to;
+  return grouped({ ...workload, document: { ...workload.document, steps: steps.filter((_, other) => other !== index) } }, from, to);
+}
+
+/** `list` without `count` entries from `index` on, as `failing`'s `part`. */
+function withoutDecisions({ workload, plan }: Failing, part: keyof Plan, index: number, count: number): Failing {
+  return { workload, plan: { ...plan, [part]: (plan[part] as readonly unknown[]).filter((_, other) => other < index || other >= index + count) } };
+}
+
+/** The smallest case found from `failing` that still gets `verdict`: none a step or a decision smaller does, unless the runs ran out. */
+export async function shrink(failing: Failing, verdict: Verdict): Promise<Failing> {
+  let least = failing;
+  let runs = 0;
+  /** Takes `next` for the smallest if it still gets the verdict. */
+  const taken = async (next: Failing | null): Promise<boolean> => {
+    if (next === null || runs === shrinkRuns) return false;
+    runs += 1;
+    if ((await replay(next)).verdict !== verdict) return false;
+    least = next;
+    return true;
+  };
+  for (let before: Failing | null = null; before !== least;) {
+    before = least;
+    // The decisions first, in halves: most of them decide nothing, and the fewer are left the more steps can go.
+    for (const part of ["suggested", "lost", "held", "ranks"] as const) {
+      for (let count = least.plan[part].length; count >= 1; count = Math.floor(count / 2)) {
+        for (let index = least.plan[part].length - count; index > -count; index -= count) {
+          const start = Math.max(0, index);
+          await taken(withoutDecisions(least, part, start, count + index - start));
+        }
+      }
+    }
+    for (let index = least.workload.document.steps.length - 1; index >= 0; index -= 1) {
+      const shorter = withoutStep(least.workload, index);
+      if (shorter !== null) await taken({ workload: shorter, plan: least.plan });
+    }
+  }
+  return least;
+}
+
+/** `failing` for a reader: its steps, the decisions that matter, what stood against it and the events since the steps sent at once. */
+export async function told(failing: Failing): Promise<string> {
+  const { workload, plan } = failing;
+  const { verdict, why, history } = await replay(failing);
+  const steps = workload.document.steps as readonly Json[];
+  const names = (from: number, to: number): string => steps.slice(from, to).map(commandIdOf).join("; ") || "nothing";
+  const first = steps.slice(workload.from, workload.to).map((step) => history.indexOf(`${commandIdOf(step)} is sent`)).filter((index) => index >= 0);
+  return [
+    `${verdict}: ${workload.id}`, `  ${why}`,
+    `  first: ${names(0, workload.from)}`, `  at once: ${names(workload.from, workload.to)}`, `  then: ${names(workload.to, steps.length)}`,
+    `  plan: ${JSON.stringify(plan)}`, "  events:",
+    ...history.slice(first.length === 0 ? 0 : Math.min(...first)).map((line) => `    ${line}`),
+  ].join("\n");
+}
