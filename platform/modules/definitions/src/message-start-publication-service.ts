@@ -285,8 +285,11 @@ export class MessageStartPublicationService {
         return await this.#accept(starting);
       case "rejected":
       case "integrityFailure":
-        // The one dispatch itself was refused, so unlike a refused preparation this ends a row past its reservation.
-        return await this.#invalidate(starting, result.evidence);
+        // The one dispatch itself was refused, so unlike a refused preparation this ends a row past its reservation, also
+        // one that a reader who found no start yet moved on meanwhile: only this process sent one, and it knows its fate.
+        await this.#invalidate(starting, result.evidence);
+        return await this.#invalidate(
+          { ...starting, state: MessageStartPublicationState.Indeterminate }, result.evidence);
       default:
         return assertNever(result);
     }
@@ -348,7 +351,7 @@ export class MessageStartPublicationService {
     return await this.#invalidate(record, fault.evidence);
   }
 
-  /** Ends the observed row, or answers `null` when another process moved it, whose newer row this evidence did not judge. */
+  /** Ends the observed row and throws its evidence, or answers `null` when another process moved it, whose newer row this evidence did not judge. */
   async #invalidate(record: MessageStartPublicationRecord, evidence: string): Promise<null> {
     if (await this.#move(record, MessageStartPublicationState.IntegrityFailure) === null) return null;
     throw new MessageStartPublicationIntegrityError(evidence);
