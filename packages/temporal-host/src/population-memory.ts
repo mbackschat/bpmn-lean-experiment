@@ -225,7 +225,8 @@ export class MemoryPopulation<P, S, M> {
     if ("refused" in enqueued) return { refused: enqueued.refused };
     this.ingress = enqueued.state;
     this.run(atMs);
-    const taken = takeAnswer(this.ingress, enqueued.ticket);
+    // Every command runs within its call, so none waits that another could join.
+    const taken = enqueued.ticket === null ? null : takeAnswer(this.ingress, enqueued.ticket);
     if (taken === null) throw new TypeError(`command ${commandId} did not settle`);
     this.ingress = taken[0];
     return { answer: taken[1] };

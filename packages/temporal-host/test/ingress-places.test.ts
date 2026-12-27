@@ -411,6 +411,50 @@ test("a command sent again while its first sending waits in the queue takes no o
   }
 });
 
+// The repeat's caller and the first sending's, whose Run told it `pending`, both read the one answer. A repeat that took it
+// away left the first caller nothing once the ledger forgot the command: a refusal of other content is in no record.
+for (const [content, bytes, told] of [["other content under its identifier", 10, "command-content-mismatch"], ["the same content", 60_000, "noMatch"]] as const) {
+  test(`a repeat that joins a queued command leaves its answer to the caller told pending before, though the identifier answered ${content}`, async () => {
+    const { temporal, call, publish, settled, until, run, backlog, hold, calls } = await ingress(3);
+    const command = wide("wide", 60_000);
+    await settled([call((client) => client.command("publish", wide("wide", bytes)))]);
+    // In the same Run the server itself joins a repeat to the first Update.
+    run().info.continueAsNewSuggested = true;
+    await settled([call((client) => client.command("publish", wide("before", 1)))]);
+    await until("the second Run", () => run().ordinal === 2);
+    const open = hold();
+    const orders: Promise<unknown>[] = [publish(0), publish(1)];
+    const submit = () => call((client) => client.submit("publish", command));
+    const original = submit();
+    await until("the queue behind the first delivery", () => backlog() === 3 && calls.deliveries === 1);
+    run().info.continueAsNewSuggested = true;
+    const openNext = hold();
+    open();
+    await until("the third Run's first delivery", () => run().ordinal === 3 && calls.deliveries === 2);
+    assert.deepEqual(await original, { kind: "pending" });
+    const again = submit();
+    await until("the repeat at the ingress", () => run().updates.size > 0);
+    openNext();
+    await settled([...orders, again]);
+    // As many commands as the ingress takes behind a delivery, for whose room its ledger yields every entry.
+    const openLast = hold();
+    const last = publish(2);
+    await until("the last delivery", () => calls.deliveries === 3);
+    const later: Promise<unknown>[] = [];
+    for (const width of [...Array.from({ length: 8 }, () => 60_000), ...Array.from({ length: 100 }, (_, index) => 10_000 - 100 * index)]) {
+      later.push(call((client) => client.submit("publish", wide(`later-${String(later.length)}`, width)))
+        .catch((error: unknown) => { assert.ok(error instanceof NotTakenError); }));
+      await temporal.settle(() => false, { patient: false });
+    }
+    const [answer] = await settled([call((client) => client.answered("publish", command, 1))]);
+    assert.ok(answer != null, "settled");
+    assert.equal(JSON.stringify(answer.resolution).includes(told), true, JSON.stringify(answer.resolution));
+    assert.deepEqual(await again, { kind: "pending" }, "the repeat reads the answer as the first caller does");
+    openLast();
+    await settled([last, ...later]);
+  });
+}
+
 test("a Run ends though deployers who never pause keep registering, and each request is answered", async () => {
   const { call, settled, until, run, program } = await ingress(1);
   let stop = false;

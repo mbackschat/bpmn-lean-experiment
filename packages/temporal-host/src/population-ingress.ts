@@ -430,7 +430,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     if ("refused" in enqueued) throw new TypeError(`a command its validator took is refused: ${enqueued.refused}`);
     const { ticket } = enqueued;
     state = enqueued.state;
-    if (commandsWaiting >= populationCapacity.commandsWaiting) return { kind: "pending" };
+    if (ticket === null || commandsWaiting >= populationCapacity.commandsWaiting) return { kind: "pending" };
     commandsWaiting += 1;
     try {
       await condition(() => rolling || state.answers.some(([held]) => held === ticket));
