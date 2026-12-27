@@ -48,6 +48,10 @@ interface Rules {
   honest: boolean;
   /** A proposal, no part of version 7: an action left to the next Run keeps its reach, so its answer still hands the registration over. */
   keepsReach: boolean;
+  /** A proposal, no part of version 7: a registration that comes due does not wait behind an offer under way; the offer is dropped and made again after it. */
+  regFirst: boolean;
+  /** Which of its reports W's main loop awaits before it applies the next effect or Timer: today's code awaits all (`reportPopulation`). */
+  awaits: "none" | "registration" | "all";
   // Known faults, put back to see that the model finds them.
   /** The ingress makes a registration whatever reach its answer was for (before fdc5965b2). */
   anyReach: boolean;
@@ -238,6 +242,7 @@ function edges(c: Case, from: State): Edge[] {
           roll = true;
           continue;
         }
+        if (rules.regFirst && w.act?.t === "off" && regOwed(w)) w.act = null;
         if (w.act === null && regOwed(w)) { w.act = { t: "reg", r: w.r, a: due(w), ans: null, dirty: false }; continue; }
         if (w.act === null && offers.length > 0) {
           const { r } = offers[0]!;
@@ -487,7 +492,8 @@ function edges(c: Case, from: State): Edge[] {
       }
     }
     // Its effects and Timers.
-    if (w.open && w.born === 2 && !over(w)) {
+    const held = rules.awaits === "all" ? w.act !== null : rules.awaits === "registration" && w.act?.t === "reg";
+    if (w.open && w.born === 2 && !over(w) && !held) {
       for (const id of w.eff) go(`effect ${id} ends`, true, (s) => { const w2 = s.ws[k]!; w2.eff = w2.eff.filter((q) => q !== id); w2.took = true; commit(w2, stepOf(id)); });
       for (const id of from.left) if (chainOf(id) === k) go(`Timer ${id} fires`, true, (s) => { s.left = s.left.filter((q) => q !== id); s.ws[k]!.took = true; commit(s.ws[k]!, stepOf(id)); });
     }
@@ -973,7 +979,7 @@ function components(n: number, starts: Ints, next: Ints): Int32Array {
 
 // The rules compared.
 const today: Rules = { offer: "defer", end: "all", caller: "hold", own: false, regPasses: false, settle: "update", leaves: false, closedRecord: false, verify: false, withdraws: false, progress: "any", honest: false,
-  keepsReach: false, anyReach: false, keepsAck: false, forgetsDeliveries: false, answerWaits: false, losesPlace: false, startUnkept: false, startByKind: false };
+  keepsReach: false, regFirst: false, awaits: "none", anyReach: false, keepsAck: false, forgetsDeliveries: false, answerWaits: false, losesPlace: false, startUnkept: false, startByKind: false };
 const v4: Rules = { ...today, offer: "refuse", end: "nothing", caller: "unconfirmed" };
 const v5: Rules = { ...today, offer: "refuse", end: "registration", regPasses: true, progress: "news", honest: true };
 const variants: Record<string, Rules> = {
@@ -988,20 +994,26 @@ const parts: Record<string, Partial<Rules>> = {
   news: { progress: "news" }, hold: { caller: "hold" }, carry: { caller: "carry" }, unconfirmed: { caller: "unconfirmed" }, fence: { offer: "fence", caller: "hold" }, own: { own: true }, ownHold: { own: true, caller: "hold" }, ownFence: { own: true, offer: "fence", caller: "hold" },
   endsAtOnce: { end: "nothing" }, defers: { offer: "defer" },
 };
-// Version 7 with a known fault put back, by which an addition to the model shows that it finds one.
+// Version 7 with both proposals and a known fault put back, by which an addition to the model shows that it finds one.
 const plants: Record<string, Partial<Rules>> = {
-  anyReach: { anyReach: true, verify: false }, keepsAck: { keepsAck: true }, forgetsDeliveries: { forgetsDeliveries: true },
+  anyReach: { anyReach: true, keepsReach: false, verify: false }, keepsAck: { keepsAck: true }, forgetsDeliveries: { forgetsDeliveries: true },
   answerWaits: { answerWaits: true, regPasses: false, leaves: false }, losesPlace: { losesPlace: true },
   startUnkept: { startUnkept: true }, startByKind: { startByKind: true },
 };
-for (const [name, part] of Object.entries(plants)) variants[`plant-${name}`] = { ...variants.v7!, ...part };
 // The proposal, no part of version 7.
 variants["v7+reach"] = { ...variants.v7!, keepsReach: true };
+variants["today+first"] = { ...today, regFirst: true };
+variants["v7+reach+first"] = { ...variants["v7+reach"]!, regFirst: true };
+for (const [name, part] of Object.entries(plants)) variants[`plant-${name}`] = { ...variants["v7+reach+first"]!, ...part };
+// The same as a main loop that awaits its registrations, and one that awaits its offers too.
+variants["v7+reach+first+loop"] = { ...variants["v7+reach+first"]!, awaits: "registration" };
+variants["plant-awaitsOffers"] = { ...variants["v7+reach+first"]!, awaits: "all" };
+variants["today+loop"] = { ...today, awaits: "all" };
 // The same with one of the changes taken away, or the registration's way past the fence.
 const lacking: Record<string, Partial<Rules>> = {
-  1: { leaves: false }, 2: { closedRecord: false }, 3: { verify: false }, 4: { withdraws: false }, 5: { honest: false }, fence: { regPasses: false },
+  1: { leaves: false }, 2: { closedRecord: false }, 3: { verify: false }, 4: { withdraws: false }, 5: { honest: false }, fence: { regPasses: false }, reach: { keepsReach: false }, first: { regFirst: false },
 };
-for (const [name, part] of Object.entries(lacking)) variants[`less-${name}`] = { ...variants["v7+reach"]!, ...part };
+for (const [name, part] of Object.entries(lacking)) variants[`less-${name}`] = { ...variants["v7+reach+first"]!, ...part };
 for (const [name, part] of Object.entries(parts)) variants[`v7-${name}`] = { ...variants.v7!, ...part };
 
 // The situations, each small enough to be searched whole.
@@ -1022,6 +1034,12 @@ const situations: Record<string, Partial<Case> & { steps: Step[] }> = {
   delivery: { steps: [x("x", { throws: true }), x("y", { a: 1 }), effect("e", { a: 3 })], deliveries: 1, plain: 1, commands: false },
   deliveryMany: { steps: [x("x", { throws: true }), x("y", { a: 1 }), effect("e", { a: 3 }), effect("f", { a: 4 }), effect("g", { a: 5 })], deliveries: 1, commands: false },
   deliveriesFull: { steps: [x("x"), x("y", { a: 1 }), effect("e", { a: 3 }), effect("f", { a: 4 }), effect("g", { a: 5 })], deliveries: 2, commands: false },
+  // W is full, owes a registration behind an offer, and holds the ingress's only place: by a delivery, and by a settlement alone.
+  offerFirst: { steps: [x("x", { throws: true }), x("y", { a: 1 }), timer("t", { throws: true })], deliveries: 1, room: 1, commands: false },
+  offerFirstSettles: { steps: [x("x", { throws: true }), x("y"), timer("t", { throws: true }), timer("u", { throws: true }), effect("e", { a: 1 })], room: 1, commands: false },
+  offerFirstExact: { steps: [x("x", { throws: true }), x("y", { a: 1 }), timer("t", { throws: true })], exact: true, deliveries: 2, room: 1, drops: 1, commands: false },
+  offerFirstPair: { steps: [x("x", { throws: true }), timer("t", { throws: true }), effect("e", { a: 2 }), x("v", { k: 1, throws: true }), effect("f", { k: 1, a: 2 })], exact: true, chains: 2, wCallers: 1, wServer: 2,
+    receivers: [[{ to: 1, a: 1 }], [{ to: 0, a: 1 }]], room: 1, commands: false },
   lateReg: { steps: [x("x", { a: 1 }), x("y", { a: 0 })], late: 1, iRolls: 1, sRolls: 1 },
   lateEnd: { steps: [x("x", { a: 1 }), x("y", { ends: true, throws: true })], late: 1, iRolls: 1, sRolls: 1 },
   refusedReg: { steps: [x("x", { a: 1 }), x("y", { a: 0 }), x("z")], noKeys: true, iRolls: 1 },

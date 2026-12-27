@@ -8,6 +8,10 @@ on:
         description: Seconds for each of the large situations
         type: string
         default: "9000"
+      large_rules:
+        description: Rules searched in the large situations
+        type: string
+        default: v7+reach+first+loop
 
 permissions:
   contents: read
@@ -65,12 +69,12 @@ jobs:
           node-version: ${{ needs.situations.outputs.node }}
           package-manager-cache: false
 
-      - name: Search today's rules, version 7, its parts and the planted faults
+      - name: Search today's rules, version 7 with its proposals, its parts and the planted faults
         env:
           SITUATION: ${{ matrix.situation }}
         run: |
           set -euo pipefail
-          node protocol-search/protocol-model.ts 'today,v7,v7+reach,less-*,plant-*' "$SITUATION" 1800 | tee result.txt
+          node protocol-search/protocol-model.ts 'today,today+loop,v7+reach,v7+reach+first,v7+reach+first+loop,less-*,plant-*' "$SITUATION" 1800 | tee result.txt
           { echo '```'; grep -E '^[^ ]' result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   large:
@@ -93,11 +97,12 @@ jobs:
           node-version: ${{ needs.situations.outputs.node }}
           package-manager-cache: false
 
-      - name: Search version 7 with its proposed cure
+      - name: Search version 7 with its proposals
         env:
           SITUATION: ${{ matrix.situation }}
           SECONDS_EACH: ${{ inputs.large_seconds }}
+          RULES: ${{ inputs.large_rules }}
         run: |
           set -euo pipefail
-          node protocol-search/protocol-model.ts 'v7+reach' "$SITUATION" "$SECONDS_EACH" | tee result.txt
+          node protocol-search/protocol-model.ts "$RULES" "$SITUATION" "$SECONDS_EACH" | tee result.txt
           { echo '```'; grep -E '^[^ ]' result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
