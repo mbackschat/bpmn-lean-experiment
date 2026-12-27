@@ -229,6 +229,9 @@
   "error-catch-conditional-order": [
     "PC-ERROR-01"
   ],
+  "error-catch-reported-names": [
+    "PC-ERROR-01"
+  ],
   "error-catch-variables": [
     "PC-ERROR-01"
   ],
