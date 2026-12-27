@@ -191,8 +191,8 @@ def isHex (char : Char) : Bool := char.isDigit || ('a' ≤ char && char ≤ 'f')
 def hexDigit (char : Char) : Nat :=
   if char.isDigit then char.toNat - '0'.toNat else 10 + (char.toNat - (if 'a' ≤ char then 'a' else 'A').toNat)
 
-/-- A hexadecimal floating literal as a coefficient and a power of two; its binary exponent is required. -/
-def hexNumeral? : List Char → Option (Nat × Int)
+/-- A hexadecimal floating literal as its digits and a power of two; its binary exponent is required. -/
+def hexNumeral? : List Char → Option (List Char × Int)
   | '0' :: marker :: chars =>
     let (whole, afterWhole) := digitRun chars isHex
     let (fraction, rest) := fractionRun afterWhole isHex
@@ -200,26 +200,50 @@ def hexNumeral? : List Char → Option (Nat × Int)
     else match rest with
       | power :: tail =>
         if power != 'p' && power != 'P' then none
-        else (signedDigits? tail).map fun exponent =>
-          ((whole ++ fraction).foldl (fun total char => total * 16 + hexDigit char) 0, exponent - 4 * fraction.length)
+        else (signedDigits? tail).map fun exponent => (whole ++ fraction, exponent - 4 * fraction.length)
       | [] => none
   | _ => none
 
-/-- `Double.valueOf(String)`: the text between blanks, an optional sign, then `NaN`, `Infinity`, or a decimal or
-hexadecimal floating literal that may end in a type suffix; the double nearest the number, or none where Java throws
-`NumberFormatException`. Unlike `Long.valueOf` it reads ASCII digits only. -/
-def doubleOfText? (text : String) : Option UInt64 :=
+/-- A text `Double.valueOf` accepts, read but not converted: a NaN, an infinity, or digits, as written, before a power of
+ten or of two. -/
+inductive DoubleNumeral where
+  | nan
+  | infinite (negative : Bool)
+  | decimal (negative : Bool) (digits : List Char) (exponent : Int)
+  | hexadecimal (negative : Bool) (digits : List Char) (exponent : Int)
+
+/-- What `Double.valueOf(String)` reads: the text between blanks, an optional sign, then `NaN`, `Infinity`, or a decimal
+or hexadecimal floating literal that may end in a type suffix; none where Java throws `NumberFormatException`. Unlike
+`Long.valueOf` it reads ASCII digits only. -/
+def doubleNumeral? (text : String) : Option DoubleNumeral :=
   let (negative, body) := unsign (javaTrim text.toList)
-  if body == "NaN".toList then some nan
-  else if body == "Infinity".toList then some (infinity negative)
+  if body == "NaN".toList then some .nan
+  else if body == "Infinity".toList then some (.infinite negative)
   else
     let numeral := match body.getLast? with
       | some suffix => if ['f', 'F', 'd', 'D'].contains suffix then body.dropLast else body
       | none => body
     match decimalNumeral? numeral, hexNumeral? numeral with
-    | some (coefficient, exponent), _ => some (ofPower negative coefficient 10 exponent)
-    | none, some (coefficient, exponent) => some (ofPower negative coefficient 2 exponent)
+    | some (digits, exponent), _ => some (.decimal negative digits exponent)
+    | none, some (digits, exponent) => some (.hexadecimal negative digits exponent)
     | none, none => none
+
+/-- How many digits the text writes before its exponent, every zero included: the work of `DoubleNumeral.nearest` grows
+with them. -/
+def DoubleNumeral.digitCount : DoubleNumeral → Nat
+  | .nan | .infinite _ => 0
+  | .decimal _ digits _ | .hexadecimal _ digits _ => digits.length
+
+/-- The double nearest the number the text spells. -/
+def DoubleNumeral.nearest : DoubleNumeral → UInt64
+  | .nan => Double.nan
+  | .infinite negative => infinity negative
+  | .decimal negative digits exponent => ofPower negative (decimalNumber digits) 10 exponent
+  | .hexadecimal negative digits exponent =>
+    ofPower negative (digits.foldl (fun total char => total * 16 + hexDigit char) 0) 2 exponent
+
+/-- `Double.valueOf(String)`, or none where Java throws `NumberFormatException`. -/
+def doubleOfText? (text : String) : Option UInt64 := (doubleNumeral? text).map (·.nearest)
 
 /-! ## `Double.toString` -/
 

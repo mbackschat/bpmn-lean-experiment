@@ -66,17 +66,21 @@ def fractionRun (chars : List Char) (digit : Char → Bool) : List Char × List 
   | '.' :: rest => digitRun rest digit
   | rest => ([], rest)
 
-/-- The unsigned number `new BigDecimal(String)` and `Double.valueOf` share, as a coefficient and a power of ten: ASCII
-digits with at most one point and at least one digit, then an optional exponent. -/
-def decimalNumeral? (chars : List Char) : Option (Nat × Int) :=
+/-- The unsigned number `new BigDecimal(String)` and `Double.valueOf` share, as its digits and a power of ten: ASCII
+digits with at most one point and at least one digit, then an optional exponent. The digits are as written, every zero
+included, so that a caller can refuse a long text before it computes their number. -/
+def decimalNumeral? (chars : List Char) : Option (List Char × Int) :=
   let (whole, afterWhole) := digitRun chars Char.isDigit
   let (fraction, rest) := fractionRun afterWhole Char.isDigit
   let exponent? : Option Int := match rest with
     | [] => some 0
     | marker :: tail => if marker == 'e' || marker == 'E' then signedDigits? tail else none
   if whole.isEmpty && fraction.isEmpty then none
-  else exponent?.map fun exponent =>
-    ((whole ++ fraction).foldl (fun total char => total * 10 + (char.toNat - '0'.toNat)) 0, exponent - fraction.length)
+  else exponent?.map fun exponent => (whole ++ fraction, exponent - fraction.length)
+
+/-- The number ASCII digits spell in base ten. -/
+def decimalNumber (digits : List Char) : Nat :=
+  digits.foldl (fun total char => total * 10 + (char.toNat - '0'.toNat)) 0
 
 /-- The number the `count` ASCII digits of `chars` from `start` spell, when they are all digits. -/
 def digitsAt (chars : List Char) (start count : Nat) : Option Nat :=

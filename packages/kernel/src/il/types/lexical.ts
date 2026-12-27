@@ -56,14 +56,15 @@ export function javaTrim(value: string): string {
 }
 
 /**
- * The unsigned number `new BigDecimal(String)` and `Double.valueOf` share, as a coefficient and a power of ten: ASCII
- * digits with at most one point and at least one digit, then an optional exponent.
+ * The unsigned number `new BigDecimal(String)` and `Double.valueOf` share, as its digits and a power of ten: ASCII digits
+ * with at most one point and at least one digit, then an optional exponent. The digits are as written, every zero
+ * included, so that a caller can refuse a long text before it computes their number.
  */
-export function decimalNumeral(text: string): readonly [coefficient: bigint, exponent: bigint] | null {
+export function decimalNumeral(text: string): readonly [digits: string, exponent: bigint] | null {
   const match = /^([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/u.exec(text);
   if (match === null) return null;
   const [, whole = "", fraction = "", exponent = "0"] = match;
-  return whole.length + fraction.length === 0 ? null : [BigInt(whole + fraction), BigInt(exponent) - BigInt(fraction.length)];
+  return whole.length + fraction.length === 0 ? null : [whole + fraction, BigInt(exponent) - BigInt(fraction.length)];
 }
 
 /** The number the `count` ASCII digits of `chars` from `start` spell, when they are all digits. */

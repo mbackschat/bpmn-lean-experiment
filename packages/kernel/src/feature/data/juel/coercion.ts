@@ -2,8 +2,8 @@
  * Data: Java's carriers for portable values and the EL coercions between them (`TypeConverterImpl`, EL §1.18), for
  * the Core JUEL evaluator; transcribed from `Kernel/Feature/Data/Juel/Coercion.lean`.
  */
-import { IntClass, ValueTag, assertNever, carrierOf, intValue, isAscii, parseJavaLong, untypedNull, utf8ByteSize, type Bounds, type Value } from "../../../il/types.js";
-import { canonicalDecimal, doubleOfText, portableInteger } from "../../../hooks.js";
+import { IntClass, ValueTag, assertNever, carrierOf, decimalNumeral, intValue, isAscii, parseJavaLong, untypedNull, utf8ByteSize, type Bounds, type Value } from "../../../il/types.js";
+import { canonicalDecimal, digitCount, doubleNumeral, portableInteger } from "../../../hooks.js";
 
 export enum JValTag {
   Null = "null",
@@ -247,42 +247,52 @@ export function toDecimal(value: JVal): Eval<Decimal> {
 
 /** `new BigDecimal(String)`: sign, digits with at most one point and at least one digit, an optional exponent. */
 function decimalText(source: string): Eval<Decimal> {
-  const match = /^([+-]?)([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/u.exec(source);
-  if (match === null) return fail(elError);
-  const [, sign = "", whole = "", fraction = "", exponent = "0"] = match;
-  const digits = whole.length + fraction.length;
-  if (digits === 0) return fail(elError);
+  const numeral = decimalNumeral(source.replace(/^[+-]/u, ""));
+  if (numeral === null) return fail(elError);
+  const [digits, exponent] = numeral;
   // dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them.
-  if (digits > decimalBound) return unsupported("juel.decimalRange");
-  const scale = BigInt(fraction.length) - BigInt(exponent);
+  if (digits.length > decimalBound) return unsupported("juel.decimalRange");
+  const scale = -exponent;
   if (scale < -2147483648n || scale > 2147483647n) return fail(elError);
   // dynamic-only(capacity CIB-LIM-0010): a scale this large is exact in Java but unbounded work here.
   if (scale > decimalBound || scale < -decimalBound) return unsupported("juel.decimalRange");
-  const coefficient = BigInt(whole + fraction);
-  return ok([sign === "-" ? -coefficient : coefficient, scale]);
+  const magnitude = BigInt(digits);
+  return ok([source.startsWith("-") ? -magnitude : magnitude, scale]);
 }
 
-function convertsToDouble(value: JVal): boolean {
-  if (isBlank(value)) return true;
+/** Whether `value` converts to a Double, which no evaluation holds: the conversion fails as Java's does. */
+function convertsToDouble(value: JVal): Eval<null> {
+  if (isBlank(value)) return ok(null);
   switch (value.tag) {
     case JValTag.Int:
     case JValTag.Decimal:
-      return true;
-    case JValTag.String:
-      return doubleOfText(value.value) !== null;
+      return ok(null);
+    case JValTag.String: {
+      const numeral = doubleNumeral(value.value);
+      if (numeral === null) return fail(elError);
+      // dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them.
+      return digitCount(numeral) > decimalBound ? unsupported("juel.decimalRange") : ok(null);
+    }
     case JValTag.Null:
     case JValTag.Bool:
     case JValTag.List:
     case JValTag.Map:
-      return false;
+      return fail(elError);
   }
   return assertNever(value);
 }
 
-/** A rule whose result is a Double: either conversion fails as Java's does, or the Double is a kernel limit. */
+/**
+ * A rule whose result is a Double: a conversion fails as Java's does, the left one first, or the Double is a kernel
+ * limit.
+ */
 export function double(left: JVal, right: JVal): Eval<JVal> {
+  for (const operand of [left, right]) {
+    const converted = convertsToDouble(operand);
+    if (!converted.ok) return stopped(converted);
+  }
   // dynamic-only(mechanism PLAN:A3): whether an operand converts to a Double depends on the run's data.
-  return convertsToDouble(left) && convertsToDouble(right) ? unsupported("juel.double") : fail(elError);
+  return unsupported("juel.double");
 }
 
 export function toText(value: JVal): Eval<string> {

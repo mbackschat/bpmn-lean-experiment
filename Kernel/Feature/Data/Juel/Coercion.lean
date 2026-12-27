@@ -123,23 +123,17 @@ def joinText (left right : String) : Eval String :=
 /-- `new BigDecimal(String)`: sign, digits with at most one point and at least one digit, an optional exponent. -/
 def decimalText (text : String) : Eval (Int × Int) :=
   let (negative, body) := unsign text.toList
-  let (whole, afterWhole) := digitRun body Char.isDigit
-  let (fraction, rest) := fractionRun afterWhole Char.isDigit
-  let exponent? : Option Int := match rest with
-    | [] => some 0
-    | marker :: tail => if marker == 'e' || marker == 'E' then signedDigits? tail else none
-  match exponent? with
+  match decimalNumeral? body with
   | none => fail elError
-  | some exponent =>
-    let scale : Int := fraction.length - exponent
-    if whole.isEmpty && fraction.isEmpty then fail elError
+  | some (digits, exponent) =>
+    let scale := -exponent
     -- dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them.
-    else if whole.length + fraction.length > decimalBound then limit "juel.decimalRange"
+    if digits.length > decimalBound then limit "juel.decimalRange"
     else if scale < -2147483648 || scale > 2147483647 then fail elError
     -- dynamic-only(capacity CIB-LIM-0010): a scale this large is exact in Java but unbounded work here.
     else if scale > decimalBound || scale < -decimalBound then limit "juel.decimalRange"
     else
-      let magnitude : Int := (whole ++ fraction).foldl (fun total char => total * 10 + (char.toNat - '0'.toNat)) 0
+      let magnitude : Int := decimalNumber digits
       .ok (if negative then -magnitude else magnitude, scale)
 
 /-! ## Values -/
@@ -251,17 +245,25 @@ def toDecimal (value : JVal) : Eval (Int × Int) :=
       if !isAscii text then limit "juel.nonAsciiText" else decimalText text
     | .null | .bool _ | .list _ | .map _ => fail elError
 
-def convertsToDouble (value : JVal) : Bool :=
-  if isBlank value then true
+/-- Whether `value` converts to a Double, which no evaluation holds: the conversion fails as Java's does. -/
+def convertsToDouble (value : JVal) : Eval Unit :=
+  if isBlank value then .ok ()
   else match value with
-    | .int _ _ | .decimal _ _ => true
-    | .string text => (Double.doubleOfText? text).isSome
-    | .null | .bool _ | .list _ | .map _ => false
+    | .int _ _ | .decimal _ _ => .ok ()
+    | .string text =>
+      match Double.doubleNumeral? text with
+      | none => fail elError
+      -- dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them.
+      | some numeral => if numeral.digitCount > decimalBound then limit "juel.decimalRange" else .ok ()
+    | .null | .bool _ | .list _ | .map _ => fail elError
 
-/-- A rule whose result is a Double: either conversion fails as Java's does, or the Double is a kernel limit. -/
-def double (left right : JVal) : Eval JVal :=
+/-- A rule whose result is a Double: a conversion fails as Java's does, the left one first, or the Double is a kernel
+limit. -/
+def double (left right : JVal) : Eval JVal := do
+  convertsToDouble left
+  convertsToDouble right
   -- dynamic-only(mechanism PLAN:A3): whether an operand converts to a Double depends on the run's data.
-  if convertsToDouble left && convertsToDouble right then limit "juel.double" else fail elError
+  limit "juel.double"
 
 /-- `BigDecimal.toString`: plain notation unless the scale is negative or the adjusted exponent is below −6. -/
 def decimalString (coefficient scale : Int) : String :=

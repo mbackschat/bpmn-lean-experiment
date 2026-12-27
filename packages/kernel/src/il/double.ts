@@ -215,30 +215,82 @@ export function decimalOfDouble(bits: bigint): readonly [coefficient: bigint, sc
 
 // `Double.valueOf(String)`
 
-/** A hexadecimal floating literal as a coefficient and a power of two; its binary exponent is required. */
-function hexNumeral(text: string): readonly [coefficient: bigint, exponent: bigint] | null {
+/** A hexadecimal floating literal as its digits and a power of two; its binary exponent is required. */
+function hexNumeral(text: string): readonly [digits: string, exponent: bigint] | null {
   const match = /^0[xX]([0-9a-fA-F]*)(?:\.([0-9a-fA-F]*))?[pP]([+-]?[0-9]+)$/u.exec(text);
   if (match === null) return null;
   const [, whole = "", fraction = "", exponent = "0"] = match;
-  return whole.length + fraction.length === 0 ? null : [BigInt(`0x${whole}${fraction}`), BigInt(exponent) - 4n * BigInt(fraction.length)];
+  return whole.length + fraction.length === 0 ? null : [whole + fraction, BigInt(exponent) - 4n * BigInt(fraction.length)];
 }
 
+export enum DoubleNumeralTag { Nan = "nan", Infinite = "infinite", Decimal = "decimal", Hexadecimal = "hexadecimal" }
+
 /**
- * `Double.valueOf(String)`: the text between blanks, an optional sign, then `NaN`, `Infinity`, or a decimal or
- * hexadecimal floating literal that may end in a type suffix; the double nearest the number, or null where Java throws
- * `NumberFormatException`. Unlike `Long.valueOf` it reads ASCII digits only.
+ * A text `Double.valueOf` accepts, read but not converted: a NaN, an infinity, or digits, as written, before a power of
+ * ten or of two.
  */
-export function doubleOfText(text: string): bigint | null {
+export type DoubleNumeral =
+  | { readonly tag: DoubleNumeralTag.Nan }
+  | { readonly tag: DoubleNumeralTag.Infinite; readonly negative: boolean }
+  | {
+    readonly tag: DoubleNumeralTag.Decimal | DoubleNumeralTag.Hexadecimal;
+    readonly negative: boolean; readonly digits: string; readonly exponent: bigint;
+  };
+
+/**
+ * What `Double.valueOf(String)` reads: the text between blanks, an optional sign, then `NaN`, `Infinity`, or a decimal or
+ * hexadecimal floating literal that may end in a type suffix; null where Java throws `NumberFormatException`. Unlike
+ * `Long.valueOf` it reads ASCII digits only.
+ */
+export function doubleNumeral(text: string): DoubleNumeral | null {
   const trimmed = javaTrim(text);
   const negative = trimmed.startsWith("-");
   const body = trimmed.replace(/^[+-]/u, "");
-  if (body === "NaN") return nanBits;
-  if (body === "Infinity") return infinity(negative);
+  if (body === "NaN") return { tag: DoubleNumeralTag.Nan };
+  if (body === "Infinity") return { tag: DoubleNumeralTag.Infinite, negative };
   const numeral = body.replace(/[fFdD]$/u, "");
   const decimal = decimalNumeral(numeral);
-  if (decimal !== null) return doubleOfPower(negative, decimal[0], 10n, decimal[1]);
+  if (decimal !== null) return { tag: DoubleNumeralTag.Decimal, negative, digits: decimal[0], exponent: decimal[1] };
   const hexadecimal = hexNumeral(numeral);
-  return hexadecimal === null ? null : doubleOfPower(negative, hexadecimal[0], 2n, hexadecimal[1]);
+  return hexadecimal === null
+    ? null
+    : { tag: DoubleNumeralTag.Hexadecimal, negative, digits: hexadecimal[0], exponent: hexadecimal[1] };
+}
+
+/**
+ * How many digits the text writes before its exponent, every zero included: the work of `nearestDouble` grows with them.
+ */
+export function digitCount(numeral: DoubleNumeral): number {
+  switch (numeral.tag) {
+    case DoubleNumeralTag.Nan:
+    case DoubleNumeralTag.Infinite:
+      return 0;
+    case DoubleNumeralTag.Decimal:
+    case DoubleNumeralTag.Hexadecimal:
+      return numeral.digits.length;
+  }
+  return assertNever(numeral);
+}
+
+/** The double nearest the number the text spells. */
+function nearestDouble(numeral: DoubleNumeral): bigint {
+  switch (numeral.tag) {
+    case DoubleNumeralTag.Nan:
+      return nanBits;
+    case DoubleNumeralTag.Infinite:
+      return infinity(numeral.negative);
+    case DoubleNumeralTag.Decimal:
+      return doubleOfPower(numeral.negative, BigInt(numeral.digits), 10n, numeral.exponent);
+    case DoubleNumeralTag.Hexadecimal:
+      return doubleOfPower(numeral.negative, BigInt(`0x${numeral.digits}`), 2n, numeral.exponent);
+  }
+  return assertNever(numeral);
+}
+
+/** `Double.valueOf(String)`, or null where Java throws `NumberFormatException`. */
+export function doubleOfText(text: string): bigint | null {
+  const numeral = doubleNumeral(text);
+  return numeral === null ? null : nearestDouble(numeral);
 }
 
 // `Double.toString`

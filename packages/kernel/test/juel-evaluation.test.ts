@@ -133,6 +133,14 @@ const rows: readonly Row[] = [
   { name: "a sign, a point and an exponent are no digits", build: (t) => t.bin("gt", t.id("price"), t.str(`-${"9".repeat(4000)}.${"0".repeat(96)}e-4000`)), expect: { value: bool(true) } },
   { name: "a text of 4,097 digits before another letter is no number", build: (t) => t.bin("lt", t.id("price"), t.str("9".repeat(4097) + "x")), expect: { failure: "juel.error" } },
   { name: "a text of 4,097 digits is still compared as a text", build: (t) => t.bin("eq", t.str("9".repeat(4097)), t.str("9".repeat(4097))), expect: { value: bool(true) } },
+  // The same capacity where an operation reads the text as a Double, whose result the evaluator refuses under its own code.
+  { name: "a text of 4,096 digits is read as a Double", build: (t) => t.bin("add", t.str("1." + "3".repeat(4095)), t.int("1")), expect: { unsupported: "juel.double" } },
+  { name: "a text of 4,097 digits is not read as a Double", build: (t) => t.bin("add", t.str("1." + "0".repeat(4096)), t.int("1")), expect: tooManyDigits },
+  { name: "nor as the right operand", build: (t) => t.bin("mul", t.int("2"), t.str("0".repeat(4096) + ".5")), expect: tooManyDigits },
+  { name: "a hexadecimal text of 4,096 digits is read as a Double", build: (t) => t.bin("add", t.str(`0x${"f".repeat(4095)}.Ep-9`), t.int("1")), expect: { unsupported: "juel.double" } },
+  { name: "a hexadecimal text of 4,097 digits is not", build: (t) => t.bin("add", t.str(`0x${"f".repeat(4096)}.Ep-9`), t.int("1")), expect: tooManyDigits },
+  { name: "blanks, a sign, an exponent and a suffix are no digits of a Double", build: (t) => t.un("neg", t.str(` -${"9".repeat(4095)}.0e-400d `)), expect: { unsupported: "juel.double" } },
+  { name: "a text of 4,098 digits before another letter is no Double", build: (t) => t.bin("add", t.str("1." + "0".repeat(4097) + "x"), t.int("1")), expect: { failure: "juel.error" } },
   // Relational and equality (BooleanOperations; EL §1.8)
   { name: "text order is by code unit", build: (t) => t.bin("lt", t.str("10"), t.str("9")), expect: { value: bool(true) } },
   { name: "Integer against text compares numbers", build: (t) => t.bin("lt", t.int("10"), t.str("9")), expect: { value: bool(false) } },
