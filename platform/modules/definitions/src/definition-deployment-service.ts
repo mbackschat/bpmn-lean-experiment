@@ -10,17 +10,13 @@ import type {
   HumanTaskCatalogProjectionBinding,
   HumanTaskCatalogProjectionResult,
 } from "@bpmn-lean/platform-bpmn-definition-projection";
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
-import { recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
 import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   DefinitionArtifactIntegrityError,
   DefinitionDeploymentStatus,
   DefinitionEngineRegistrationError,
-  DefinitionRegistrationNotTakenError,
-  DefinitionRegistrationUndecidedError,
   DefinitionDeploymentIntegrityError,
 } from "./contracts.js";
 import type {
@@ -34,7 +30,6 @@ import type {
   DefinitionReference,
   DefinitionRepository,
   ExactArtifactStore,
-  PendingDefinitionReference,
 } from "./contracts.js";
 import {
   cloneDefinitionMetadata,
@@ -45,15 +40,10 @@ import {
 import { cloneDefinitionStartCapabilities } from "./definition-capabilities.js";
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { UnproducibleVersion, readPendingVersion, registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
+import { recoverPendingRegistrations } from "./definition-registration-recovery.js";
 
 // guard-exception(7): PLAN P1: the platform selects the human-work catalog by profile identity until the catalog property lands
 const structuredHumanWorkProfile = "bpmn-2.0.2";
-
-/**
- * How long reconciliation waits before each further round over the versions the engine had no room for or did not answer,
- * so that a full population queue can drain meanwhile; 7.75 s in all, since the local server's start waits for it.
- */
-const registrationRetryDelaysMs = [250, 500, 1_000, 2_000, 4_000] as const;
 
 type HumanTaskCatalogProjector = Readonly<{
   project(
@@ -61,9 +51,6 @@ type HumanTaskCatalogProjector = Readonly<{
     binding: HumanTaskCatalogProjectionBinding,
   ): HumanTaskCatalogProjectionResult | Promise<HumanTaskCatalogProjectionResult>;
 }>;
-
-/** `unanswered` holds the failures of the registrations the engine gave no answer to or whose answer was not stored. */
-type RegistrationRound = Readonly<{ complete: boolean; unanswered: readonly unknown[] }>;
 
 /**
  * Admission and accepted-only persistence for one exact BPMN definition source, then its registration with the engine,
@@ -184,78 +171,19 @@ export class DefinitionDeploymentService {
   }
 
   /**
-   * Registers every pending version with the engine, each process's in version order, as recovery does before any
-   * start, Schedule or publication of a version is reconciled. A version the engine has no room for or did not answer
-   * holds up only its own process: it is asked for again after each of `registrationRetryDelaysMs`, and one still not
-   * decided stays pending without failing the caller, `reportFailure` being told of the unanswered one. One the engine refused without deciding about the version, as for a wrong setting, holds
-   * up its own process too, but no wait ends that: `reportFailure` is told of it once, and the next recovery asks again.
-   * The same holds for a version whose row or retained source cannot be read or registered as it is. One of no usable
-   * number holds up every version of its process, and while one does not even tell its process, no version registers. A
-   * silent engine ends the caller's wait but not the reconciliation, which records an answer that comes later.
+   * Registers every pending version with the engine (`recoverPendingRegistrations`). A version the engine has no room for
+   * or did not answer holds up only its own process, is asked for again and stays pending without failing the caller. One
+   * the engine refused without deciding about the version, as for a wrong setting, or whose row or retained source cannot
+   * be read or registered as it is, is not asked for again before the next recovery. One of no usable number holds up
+   * every version of its process, and while one does not even tell its process, no version registers. A silent engine
+   * ends the caller's wait but not the reconciliation, which records an answer that comes later.
    */
-  async reconcileAll({ reportFailure, ...options }: StartRecoveryOptions): Promise<void> {
-    let ended = false;
-    await recoverAtStart([null], async () => {
-      try {
-        await this.#registerAllPending(reportFailure);
-      } finally {
-        ended = true;
-      }
-    }, { reportFailure, ...options });
-    if (!ended) reportFailure(new DiagnosedFailure(FailureDiagnosis.EngineRegistrationUnanswered));
-  }
-
-  async #registerAllPending(reportFailure: (error: unknown) => void): Promise<void> {
-    const held = new Set<string>();
-    let round = await this.#registerPending(held, reportFailure);
-    for (const delayMs of registrationRetryDelaysMs) {
-      if (round.complete) return;
-      await this.#wait(delayMs);
-      round = await this.#registerPending(held, reportFailure);
-    }
-    for (const cause of round.unanswered) {
-      reportFailure(new DiagnosedFailure(FailureDiagnosis.EngineRegistrationUnanswered, { cause }));
-    }
-  }
-
-  /**
-   * One round over the pending versions of every process but the `held` ones, to which it adds. It is not complete when
-   * the engine had no room for one or failed to answer for it, so that another round may register it.
-   */
-  async #registerPending(held: Set<string>, reportFailure: (error: unknown) => void): Promise<RegistrationRound> {
-    const notTaken = new Set<string>();
-    const unanswered: unknown[] = [];
-    let versions: ReadonlyArray<PendingDefinitionReference>;
-    try {
-      versions = await this.#repository.listPendingEngineRegistrations();
-    } catch (error: unknown) {
-      reportFailure(error);
-      return { complete: true, unanswered };
-    }
-    for (const pending of versions) {
-      if (notTaken.has(pending.processId) || held.has(pending.processId)) continue;
-      let definition: DefinitionMetadata;
-      try {
-        definition = await readPendingVersion(this.#repository, pending);
-      } catch (error: unknown) {
-        held.add(pending.processId);
-        reportFailure(error);
-        continue;
-      }
-      try {
-        await this.#register(definition, UnproducibleVersion.LeavePending);
-      } catch (error: unknown) {
-        if (error instanceof DefinitionRegistrationNotTakenError) notTaken.add(pending.processId);
-        else if (error instanceof DefinitionRegistrationUndecidedError || error instanceof DefinitionArtifactIntegrityError) {
-          held.add(pending.processId);
-          reportFailure(error);
-        } else {
-          notTaken.add(pending.processId);
-          unanswered.push(error);
-        }
-      }
-    }
-    return { complete: notTaken.size === 0, unanswered };
+  async reconcileAll(options: StartRecoveryOptions): Promise<void> {
+    await recoverPendingRegistrations({
+      definitions: this.#repository,
+      register: async (definition) => await this.#register(definition, UnproducibleVersion.LeavePending),
+      wait: this.#wait,
+    }, options);
   }
 
   async listLatestDefinitions(): Promise<ReadonlyArray<DefinitionMetadata>> {

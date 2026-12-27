@@ -306,7 +306,8 @@ async function createLocalPlatformServer(
       repository,
       { project: projectHumanTaskCatalog },
     );
-    // Every start, Schedule and publication reconciled below needs its version registered with the engine.
+    // Every start, Schedule and publication reconciled below needs its version registered with the engine; one whose
+    // version is still pending when this wait ends stays as it is stored.
     await service.reconcileAll({
       reportFailure: (error) => reportInternalFailure({
         route: "definitionRegistrationRecovery",
