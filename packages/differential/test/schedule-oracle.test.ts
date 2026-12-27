@@ -742,10 +742,12 @@ test("schedule oracle: an own order that commits what no explored order does fai
   const short = shortOfOwnOrder();
   const verdict = checkModel(short, { depth: 0, cap: fixedBounds.cap, total: fixedBounds.total }, [overlapped]);
   assert.match(verdict.apart ?? "", /completeUserTask\(W\)$/u);
+  assert.deepEqual(verdict.prefixes.map(({ own }) => own), [true, true, true, true, true, false]);
   assert.equal(classify(short, { code: null, refusals: [] }, verdict).action, Action.Fail);
   // Cut off after its first order, the search cannot say that no other order commits the same, only that these two differ.
   const cut = checkModel(short, { depth: 0, cap: 1, total: fixedBounds.total }, [overlapped]);
   assert.deepEqual([cut.truncated, cut.apart, cut.tier], [true, null, RaceTier.Data]);
+  assert.equal(cut.prefixes.at(-1)!.own, null);
   assert.match(cut.racing ?? "", /completeUserTask\(W\), picks \[[\d,]*\] against own$/u);
   assert.equal(classify(short, { code: null, refusals: [] }, cut).action, Action.Fail);
   assert.equal(classify(short, admissionOf(programOf(declared(signalBeforeSplit(true)))), { ...verdict, tier: RaceTier.None }).action, Action.Fail);
@@ -960,6 +962,10 @@ test("schedule oracle: a hunt reaches each family, counts every model it draws, 
   // The deadline may cut the last model's search, which then names the two orders it saw differ.
   for (const failure of ran.failures) assert.match(failure, /^apart, seed \d+: one: (?:the own order commits what no other does on |data race on .* against own$)/u);
   assert.deepEqual(emptyFamilies(ran), ["apart", "elsewhere"]);
+  // One result by other steps is counted apart from a result no order commits.
+  assert.ok(ran.covered.get("sound")!.own.otherSteps > 0);
+  assert.equal(ran.covered.get("sound")!.own.missing, 0);
+  assert.ok(ran.covered.get("apart")!.own.missing > 0);
   for (const [name, covered] of ran.covered) {
     assert.ok(covered.drawn > 1, name);
     assert.equal(covered.drawn, covered.admitted + covered.refused + covered.elsewhere, name);

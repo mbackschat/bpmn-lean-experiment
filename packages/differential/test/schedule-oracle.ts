@@ -26,7 +26,9 @@
  * that queued it has drained). Its result counts as one order's, and it has to be some explored order's (`own`).
  *
  * The verdict is relative to K3's choice relation, the commands tried and the values they write: it falsifies a refusal
- * or an admission, never proves one. Commands adapt to the model (`commandsFor`): start variants, each open User Task's
+ * or an admission, never proves one. A bound that stops it names itself (`Cut`): the orders of one input, those of the model or
+ * the time, with the first choice no order took, or the first input none ran. An observer (`Observer`) may read each explored run,
+ * before its key is formed, and decides nothing. Commands adapt to the model (`commandsFor`): start variants, each open User Task's
  * completion, `setVariables` of every name the model reads and of each alone, aimed at the first open wait, a Signal
  * broadcast to each open Signal subscription, `removeVariables` of the read names as `setVariables` writes them, the
  * run of each standing job, each Timer's firing and each effect's success and business Errors, to a bounded depth, each under every ranking where it raises a contest of Conditional items (`tries`); one the own order does not commit ends its sequence, since another order may; each value is the literal an equality condition on its name compares with, so a condition that a
@@ -44,6 +46,7 @@ import { runStepScheduled, runViewJson, runViewOf, ScheduleTag, type Schedule } 
 
 import { decodeProgram, DeliveryTriggerTag, HaltTag, InputTag, SignalReach } from "../../kernel/test/lean-paired.ts";
 import { splitFacts } from "./schedule-agreement.ts";
+import { type Choice, type Observer, type Reach, ReachTally } from "./schedule-oracle-reach.ts";
 
 type Json = Record<string, unknown>;
 export type Stimulus = Json;
@@ -165,11 +168,27 @@ export type OrderVerdict = Readonly<{
 /** How `everyOrder` runs a sequence near a bound of its last closure. */
 type Edge = Readonly<{ last: Program; committing: boolean }>;
 
+/** The bound that stopped a search: the orders of one input, those of the whole model, or the time. */
+export const CutCause = Object.freeze({ Cap: "orders of one input", Total: "orders in all", Time: "time" });
+export type CutCause = typeof CutCause[keyof typeof CutCause];
+
+/**
+ * Where a bound stopped the orders of one input: `from` are the picks that led to the result it was run from, and `next` those of the
+ * first order not run, whose last is the first choice not taken, or `null` where no order of the input ran from that result at all.
+ */
+export type Cut = Readonly<{ cause: CutCause; from: readonly number[]; next: readonly number[] | null }>;
+
 /** What the orders of a sequence of inputs lead to; `states` are its different committed results, each with the first order that led there, and `own` the kernel's own order's, `null` once it commits none. */
 type Layer = Omit<OrderVerdict, "orders" | "own"> & Readonly<{
   states: ReadonlyArray<Readonly<{ state: State | null; picks: readonly number[] }>>;
   own: State | null;
   met: boolean | null;
+  /** Whether the kernel's own order ran the last input, which it does not once it failed an earlier one. */
+  compared: boolean;
+  /** Where a bound stopped the last input's orders, or `null`; `truncated` tells of an earlier input's too. */
+  cut: Cut | null;
+  /** What the last input's explored runs reach, `null` where no observer read them. */
+  reach: Reach | null;
 }>;
 
 /** The layers explored so far, by the text of the stimuli that lead to each. */
@@ -177,6 +196,7 @@ export type Layers = Map<string, Layer>;
 
 const unexplored: Layer = {
   tier: RaceTier.None, lastOrders: 0, truncated: false, witness: null, met: true, ownRun: true, stopped: 0, ownStopped: false, states: [{ state: null, picks: [] }], own: null,
+  compared: false, cut: null, reach: null,
 };
 
 /** The units a committed input ran, in run order. */
@@ -282,7 +302,7 @@ export function textAfter(json: Json, stimuli: readonly Stimulus[], name: string
 }
 
 /** Every order of one input after `before`: from each of its results, up to `cap` runs in all, and the kernel's own order after its own. */
-function extended(program: Program, [input, firing]: readonly [Input, TimerFiring | null], before: Layer, first: boolean, cap: number, deadline: number, committing: boolean): Layer {
+function extended(program: Program, [input, firing]: readonly [Input, TimerFiring | null], before: Layer, first: boolean, cap: number, deadline: number, committing: boolean, observe: Observer | undefined): Layer {
   /** The first order that led to each key, by the key's kind. */
   const seen: Readonly<Record<keyof Keys, Map<string, Order>>> = { exact: new Map(), unordered: new Map(), data: new Map() };
   const note = (outcome: Outcome, order: Order): string => {
@@ -293,14 +313,22 @@ function extended(program: Program, [input, firing]: readonly [Input, TimerFirin
   const states = new Map<string, Layer["states"][number]>();
   const ran = new Set<string>();
   let [orders, stopped, { truncated }] = [0, 0, before];
+  let cut: Cut | null = null;
+  const reach = observe === undefined ? null : new ReachTally();
   for (const from of before.states) {
     for (let prefix: number[] | null = []; prefix !== null;) {
-      if (orders > 0 && (orders >= cap || performance.now() >= deadline)) { truncated = true; break; }
+      if (orders > 0 && (orders >= cap || performance.now() >= deadline)) {
+        truncated = true;
+        cut ??= { cause: orders >= cap ? CutCause.Cap : CutCause.Time, from: from.picks, next: prefix.length === 0 ? null : prefix };
+        break;
+      }
       const replayed: readonly number[] = prefix;
       const counts: number[] = [];
       const taken: number[] = [];
-      const pick = (options: number): number => {
+      const choices: Choice[] = [];
+      const pick = (options: number, round: number): number => {
         if (options <= 1) return 0;
+        choices.push({ options, round });
         const picked = replayed[counts.length] ?? 0;
         counts.push(options);
         taken.push(picked);
@@ -311,6 +339,7 @@ function extended(program: Program, [input, firing]: readonly [Input, TimerFirin
       if (codeOf(outcome) === "closure-bound") stopped += 1;
       ran.add(unitsOf(outcome));
       const picks = [...from.picks, ...taken];
+      if (observe !== undefined) reach?.add(observe({ program, from: from.state, outcome, choices }), picks);
       const key = note(outcome, picks);
       if (outcome.ok && !states.has(key)) states.set(key, { state: outcome.value, picks });
       let point: number = counts.length - 1;
@@ -321,7 +350,8 @@ function extended(program: Program, [input, firing]: readonly [Input, TimerFirin
   const both = (earlier: boolean | null, among: boolean): boolean | null => (among ? earlier : truncated ? null : false);
   let own: State | null = null;
   let [met, ownRun, ownStopped] = [before.met, before.ownRun, false];
-  if (first || before.own !== null) {
+  const compared = first || before.own !== null;
+  if (compared) {
     const outcome = runStepScheduled(program, before.own, input, firing, { tag: ScheduleTag.Default });
     if (outcome.ok) own = outcome.value;
     ownStopped = codeOf(outcome) === "closure-bound";
@@ -334,7 +364,7 @@ function extended(program: Program, [input, firing]: readonly [Input, TimerFirin
   const earlier = higherTier(before.tier, tier) === before.tier;
   return {
     tier: earlier ? before.tier : tier, witness: earlier ? before.witness : [left!, right!], lastOrders: orders, truncated, met, ownRun, stopped, ownStopped,
-    states: [...states.values()], own,
+    states: [...states.values()], own, compared, cut, reach,
   };
 }
 
@@ -343,9 +373,12 @@ function extended(program: Program, [input, firing]: readonly [Input, TimerFirin
  * marking the verdict truncated (see the module comment), and the kernel's own order beside them, a schedule of the whole
  * sequence. A call reads and extends the `layers` of the sequences other calls explored. Of an `edge`, `last` is the program the
  * last input runs, whose closure alone then meets its bounds, and `committing` leaves the orders that stop at a bound out of
- * every comparison but the two counts of them.
+ * every comparison but the two counts of them. `observe` reads each run this call makes; what it read stays with the layer, so a
+ * prefix two sequences share is read once (`prefixesOf`).
  */
-export function everyOrder(program: Program, stimuli: readonly Stimulus[], cap: number, deadline = Infinity, layers: Layers = new Map(), edge?: Edge): OrderVerdict {
+export function everyOrder(
+  program: Program, stimuli: readonly Stimulus[], cap: number, deadline = Infinity, layers: Layers = new Map(), edge?: Edge, observe?: Observer,
+): OrderVerdict {
   let layer = unexplored;
   let orders = 0;
   let text = "";
@@ -354,7 +387,7 @@ export function everyOrder(program: Program, stimuli: readonly Stimulus[], cap: 
     text += `${JSON.stringify(stimulus)}\n`;
     const bounded = index === stimuli.length - 1 ? edge : undefined;
     const known = bounded === undefined ? layers.get(text) : undefined;
-    layer = known ?? extended(bounded?.last ?? program, inputOf(stimulus, index), layer, index === 0, cap, deadline, bounded?.committing ?? false);
+    layer = known ?? extended(bounded?.last ?? program, inputOf(stimulus, index), layer, index === 0, cap, deadline, bounded?.committing ?? false, observe);
     if (known !== undefined) continue;
     orders += layer.lastOrders;
     if (bounded === undefined) layers.set(text, layer);
@@ -362,6 +395,30 @@ export function everyOrder(program: Program, stimuli: readonly Stimulus[], cap: 
   const { tier, witness, truncated, met, ownRun, stopped, ownStopped, lastOrders } = layer;
   return { tier, witness, truncated, own: met, ownRun, stopped, ownStopped, orders, lastOrders };
 }
+
+/** What was found of one explored sequence of inputs, each a prefix of a searched one. */
+export type Prefix = Readonly<{
+  sequence: string;
+  inputs: number;
+  tier: RaceTier;
+  /** Whether every order of every input ran. */
+  complete: boolean;
+  cut: Cut | null;
+  /** Whether an explored order commits what the kernel's own order commits, and whether one also runs its units in that order: yes, no though all ran, or `null` for unknown since a bound cut some off; both `undefined` where the own order ran no such input. */
+  own: boolean | null | undefined;
+  ownRun: boolean | null | undefined;
+  reach: Reach | null;
+}>;
+
+/** Each prefix `layers` hold, whose searches ran up to `cap` orders of one input; one stopped at fewer met the bound of the whole model. */
+export const prefixesOf = (layers: Layers, cap: number): Prefix[] => [...layers].map(([text, { tier, truncated, cut, lastOrders, compared, met, ownRun, reach }]) => {
+  const stimuli = text.trimEnd().split("\n").map((line) => JSON.parse(line) as Stimulus);
+  return {
+    sequence: describe(stimuli), inputs: stimuli.length, tier, complete: !truncated, reach,
+    cut: cut !== null && cut.cause === CutCause.Cap && lastOrders < cap ? { ...cut, cause: CutCause.Total } : cut,
+    own: compared ? met : undefined, ownRun: compared ? ownRun : undefined,
+  };
+});
 
 /** What the orders of one closure do near its two bounds (`atBounds`). */
 export type BoundVerdict = Readonly<{
@@ -638,13 +695,18 @@ export type ModelVerdict = Readonly<{
   unlisted: number;
   /** The sequences with more than one order, by the kind of their last input (`kindOf`), `failing` those the own order does not commit. */
   chosen: ReadonlyMap<string, number>;
+  /** What each explored prefix showed, a sequence's earlier inputs among them. */
+  prefixes: readonly Prefix[];
+  /** The first sequence of which a bound let no order run, with that bound, or `null`; those after it did not run either. */
+  skipped: Readonly<{ cause: CutCause; sequence: string }> | null;
 }>;
 
 /**
  * Every command sequence of `json` (wired and decoded as given) up to `bounds.depth` commands after a start, each run
- * under every order; `scripted` sequences run besides the adaptive ones. Exploration stops at the first data race.
+ * under every order; `scripted` sequences run besides the adaptive ones. Exploration stops at the first data race. `observe` reads
+ * the explored runs (`everyOrder`).
  */
-export function checkModel(json: Json, bounds: Bounds, scripted: readonly (readonly Stimulus[])[] = []): ModelVerdict {
+export function checkModel(json: Json, bounds: Bounds, scripted: readonly (readonly Stimulus[])[] = [], observe?: Observer): ModelVerdict {
   const program = programOf(json);
   const vocabulary = vocabularyOf(json);
   let tier: RaceTier = RaceTier.None;
@@ -654,12 +716,17 @@ export function checkModel(json: Json, bounds: Bounds, scripted: readonly (reado
   let sequences = 0;
   let orders = 0;
   let truncated = false;
+  let skipped: ModelVerdict["skipped"] = null;
   const chosen = new Map<string, number>();
   const layers: Layers = new Map();
   const deadline = bounds.deadline ?? Infinity;
   const visit = (sequence: readonly Stimulus[], failing = false): boolean => {
-    if (orders >= bounds.total || performance.now() >= deadline) { truncated = true; return false; }
-    const result = everyOrder(program, sequence, Math.min(bounds.cap, bounds.total - orders), deadline, layers);
+    if (orders >= bounds.total || performance.now() >= deadline) {
+      truncated = true;
+      skipped ??= { cause: orders >= bounds.total ? CutCause.Total : CutCause.Time, sequence: describe(sequence) };
+      return false;
+    }
+    const result = everyOrder(program, sequence, Math.min(bounds.cap, bounds.total - orders), deadline, layers, undefined, observe);
     sequences += 1;
     orders += result.orders;
     truncated ||= result.truncated;
@@ -672,7 +739,7 @@ export function checkModel(json: Json, bounds: Bounds, scripted: readonly (reado
     }
     return tier !== RaceTier.Data;
   };
-  const verdict = (): ModelVerdict => ({ tier, sequences, orders, truncated, racing, apart, unlisted, chosen });
+  const verdict = (): ModelVerdict => ({ tier, sequences, orders, truncated, racing, apart, unlisted, chosen, prefixes: prefixesOf(layers, bounds.cap), skipped });
   for (const sequence of scripted) if (!visit(sequence)) return verdict();
   // Each sequence carries the state the kernel's own order commits after it, which its commands extend.
   let frontier: Array<readonly [Stimulus[], State | null]> = startsFor(vocabulary)
