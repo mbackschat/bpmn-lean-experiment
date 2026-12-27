@@ -107,9 +107,11 @@ const fallen = (): Json => declared([
   throwing("M4", "none", "P1"), throwing("M5", "none", "P1"), gateway("J6", "parallel", {}, "P1"), end("E7", "none", "P1"), end("X8", throws("A")), catchEvent("C9", hears("A")), end("E10"),
 ], along("S F U P1 X8", "F C9 E10", "S2 F3 M4 J6 E7", "F3 M5 J6"));
 
-test("schedule oracle reach: the admitted model on which the statement about merging branches fell fires one join in both holders at one rest, and its orders agree", () => {
+test("schedule oracle reach: the admitted model on which the statement about merging branches fell fires one join in both holders at one rest, and the orders compared agree", () => {
   assert.equal(admissionOf(programOf(fallen())).code, null);
   const verdict = observed(fallen(), twice);
+  // Its orders are more than the bound lets run here, so this says nothing of the rest.
+  assert.equal(verdict.truncated, true);
   assert.equal(verdict.tier, RaceTier.None, verdict.racing ?? "");
   assert.equal(verdict.apart, null);
   assert.ok(met(verdict, Reached.Round)! >= 2);
