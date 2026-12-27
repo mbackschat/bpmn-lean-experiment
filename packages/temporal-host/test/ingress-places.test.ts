@@ -87,9 +87,9 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     if (!("summary" in held)) throw new Error(held.refused);
     return { deploymentId: index + 1, refusesVariables: false, summary: held.summary, receivers: [populationPort.startReceiver(index + 1, "Start")] };
   });
-  const calls = { scans: 0, deliveries: 0, deployments: 0 };
+  const calls = { scans: 0, deliveries: 0, deployments: 0, requestRecords: 0 };
   /** What a delivery waits for before it registers, so a test holds a fan-out under way, and what the shard and a deployment's start wait for. */
-  const gate = { opened: Promise.resolve(), shard: Promise.resolve(), deployment: Promise.resolve() };
+  const gate = { opened: Promise.resolve(), shard: Promise.resolve(), deployment: Promise.resolve(), keys: Promise.resolve() };
   /** The chain that offered an emit, told that it was handed back or settled. */
   const emitter = { wake: (_wake: import("../src/population-contract.ts").EmitWake): void => undefined, settle: (_revision: number): void => undefined };
   /** The commands' records, as their Workflows keep them. */
@@ -107,7 +107,11 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
       calls.deployments += 1;
       await gate.deployment;
     },
-    writeKeyShard: async () => null,
+    writeKeyShard: async ({ writes }) => {
+      if (writes.requests.length > 0) calls.requestRecords += 1;
+      else await gate.keys;
+      return null;
+    },
     registerInShard: async ({ registration, admitsNew, keyRoom }) => {
       await gate.shard;
       const [next, outcome] = shardRegister({ population: "P", shard: 0 }, shard, registration, admitsNew, registrationCapacityCode, keyRoom);
@@ -454,6 +458,21 @@ for (const [content, bytes, told] of [["other content under its identifier", 10,
     await settled([last, ...later]);
   });
 }
+
+// Whoever finds the request's record takes the registration for complete, so it says so of every other shard too.
+test("a deployment request is recorded only once every other key shard took the deployment's records", async () => {
+  const { temporal, call, settled, program, calls, gate } = await ingress(1);
+  const { deployments, requestRecords } = calls;
+  let open = (): void => undefined;
+  gate.keys = new Promise((resolve) => { open = resolve; });
+  const registering = call((client) => client.registerDeployment({ deploymentRequestId: "request", digest: "d", program }));
+  await temporal.settle(() => false, { patient: false });
+  assert.deepEqual([calls.deployments - deployments, calls.requestRecords - requestRecords], [1, 0]);
+  open();
+  const [answer] = await settled([registering]);
+  assert.ok(answer !== undefined && "deploymentId" in answer);
+  assert.equal(calls.requestRecords - requestRecords, 1);
+});
 
 test("a Run ends though deployers who never pause keep registering, and each request is answered", async () => {
   const { call, settled, until, run, program } = await ingress(1);
