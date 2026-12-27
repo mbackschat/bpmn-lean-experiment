@@ -28,9 +28,10 @@ import {
   sortPublicWorkTasks,
 } from "./work-task-projection.js";
 
+/** `cause` is set only when a caught failure made the snapshot unavailable, which the HTTP boundary then reports. */
 export class WorkSnapshotUnavailableError extends Error {
-  constructor() {
-    super("complete Work snapshot is unavailable");
+  constructor(cause?: unknown) {
+    super("complete Work snapshot is unavailable", { cause });
     this.name = "WorkSnapshotUnavailableError";
   }
 }
@@ -124,6 +125,8 @@ export class WorkService {
       const observation = await this.#options.gateway.observeOpenWork({
         locator: registration.locator,
         hostingProcessInstanceId: registration.instance.processInstanceId,
+      }).catch((error: unknown) => {
+        throw unreadableTasks(registration, error);
       });
       switch (observation.status) {
         case "closed":
@@ -148,10 +151,7 @@ export class WorkService {
             if (tasks.length >= this.#options.limits.maxTasks) {
               throw new WorkSnapshotUnavailableError();
             }
-            const exactTask = projectEngineOpenWorkTask(
-              task,
-              registration.instance,
-            );
+            const exactTask = projectOpenTask(task, registration);
             const reference = {
               hostingProcessInstanceId: registration.instance.processInstanceId,
               taskId: exactTask.id,
@@ -213,6 +213,19 @@ export class WorkService {
       elementId,
     );
   }
+}
+
+function projectOpenTask(task: unknown, registration: WorkProcessRegistration): SystemWorkTask["task"] {
+  try {
+    return projectEngineOpenWorkTask(task, registration.instance);
+  } catch (error: unknown) {
+    throw unreadableTasks(registration, error);
+  }
+}
+
+/** Names the instance, because one instance fails the read of every other one's tasks. */
+function unreadableTasks(registration: WorkProcessRegistration, cause: unknown): Error {
+  return new Error(`Process instance ${registration.instance.processInstanceId} has open tasks that cannot be read`, { cause });
 }
 
 function sameTaskId(left: PublicWorkTaskId, right: PublicWorkTaskId): boolean {
