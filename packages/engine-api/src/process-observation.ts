@@ -89,10 +89,12 @@ export function requireOccurrence(value: EngineOccurrenceId, name: string): Engi
 /**
  * A command's verdict as Product 2 records it: the kernel's outcome; the chain having ended before it arrived, with
  * the instance's final status (`null` when the ended chain's state could not be read, and still `running` after a halt,
- * which the result does not name); no chain the host can describe holding the instance at that address (`processUnknown`),
- * never started, no longer retained or the address of another one, which says nothing about the instance's fate; or the chain having no room for the command at that
- * moment (`notTaken`, `code` names what was full). The last speaks of this submission alone: an earlier one of the same
- * command may have been taken.
+ * which the result does not name); no chain the host can describe holding the instance at that address
+ * (`processUnknown`), never started, no longer retained or the address of another one, which says nothing about the
+ * instance's fate; or the chain having no room for the command at that moment (`notTaken`, `code` names what was full)
+ * and remembering no commit of it. A full chain that does remember one is no verdict but an answer still owed, which is
+ * thrown as a lost one. `notTaken` speaks of this submission: an earlier one whose answer was lost may have committed in a
+ * chain whose memory of it yielded.
  */
 export type EngineCommandResult =
   | Readonly<{ kind: "semantic"; commandId: string; outcome: string; code: string | null }>
@@ -109,7 +111,7 @@ export type EngineCommandResult =
  * never got the answer or by a second one, it is told the first answer, its instance ended since or not. So it is asked
  * nothing beforehand, and every input the engine API sends an instance goes through here. A locator of another instance
  * than `processInstanceId` sends nothing: an instance's address derives from its identity, so no chain need be asked. A
- * lost answer is thrown; one the chain had no room for is no answer, and the chain remembers nothing of it.
+ * lost answer is thrown, and so is one still owed; a command the chain had no room for is `notTaken`.
  */
 export async function submitCommand(
   host: EngineHost,

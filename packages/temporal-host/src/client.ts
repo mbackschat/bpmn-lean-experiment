@@ -3,8 +3,9 @@
  * addresses the Workflow ID, never a Run ID, so it reaches whichever Run of the chain is current.
  *
  * A refused Update comes back as the kernel's `rejected` outcome with the validator's code, unless the chain only had no
- * room for it at that moment, which is thrown (`NotTakenError`); an Update sent to a chain that has ended is `rejected` too, since no instance is running to take it, and one sent to an address that
- * holds no chain Temporal can describe is `rejected` as unknown.
+ * room for it at that moment, which is thrown (`NotTakenError`); an Update sent to a chain that has ended is `rejected`
+ * too, since no instance is running to take it, and one sent to an address that holds no chain Temporal can describe is
+ * `rejected` as unknown.
  */
 import {
   ApplicationFailure,
@@ -71,8 +72,14 @@ type ProcessWorkflow = (args: RunProcessArgs) => Promise<ProcessResult>;
 /**
  * Submits `stimulus` as `update` to the chain `workflowId`. `updateId`, when given, makes a repeated submission the
  * same Update: Temporal answers it with its first result within a Run, also the last one once the chain closed, and the
- * chain's own ledger does for an earlier Run's, which a closed chain is asked for here. The chain's fence refuses in its
- * validator, which leaves no trace, so a submission it did not take is judged anew when repeated.
+ * chain's own ledger does for an earlier Run's, which a closed chain is asked for here.
+ *
+ * The chain's fence refuses in its validator, which leaves no trace, so a submission it did not take is judged anew when
+ * repeated. It refuses a repeat too, and the first submission may be one no caller knows of: SDK 1.27.0 sends a request
+ * whose answer was lost again by itself (`grpc-retry.js`). So a chain that refused a named input for the moment is asked
+ * whether it remembers it, and one that does still owes its answer. The recorded answer is not returned
+ * here, since a Query answers before the waits of that commit are registered, and the caller may send its next population
+ * command on it. An ordinary error, as for a lost answer, has the caller repeat the input, which waits for them.
  */
 export async function submitUpdate(
   client: Client,
@@ -87,7 +94,12 @@ export async function submitUpdate(
   } catch (error) {
     if (error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
         error.cause.type === rejectionType) {
-      if (endsByItself(Refuser.Chain, error.cause.message)) throw new NotTakenError(error.cause.message);
+      if (endsByItself(Refuser.Chain, error.cause.message)) {
+        if (updateId !== undefined && await recordedAnswerOf(client, workflowId, updateId) !== null) {
+          throw new Error(`the input committed and its answer is still owed: ${workflowId} has no room to give it (${error.cause.message})`);
+        }
+        throw new NotTakenError(error.cause.message);
+      }
       return { outcome: "rejected", code: error.cause.message, revision: null };
     }
     if (error instanceof WorkflowNotFoundError) {

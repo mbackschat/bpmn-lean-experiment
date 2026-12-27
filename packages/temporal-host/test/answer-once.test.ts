@@ -110,7 +110,7 @@ test("a refused input is judged anew when sent again", async () => {
   committed(await once(completing("T2")));
 });
 
-test("a repeat that meets a full fence after a rollover is not taken, no verdict, and is answered as the first time once there is room", async () => {
+test("a repeat that meets a full fence after a rollover is an answer still owed, no verdict, and is answered as the first time once there is room", async () => {
   const tasks = Array.from({ length: chainCapacity.updatesInFlight + 2 }, (_, index) => `T${String(index)}`);
   /** The registrations not answered yet, `null` while each is answered at once. */
   let held: (() => void)[] | null = null;
@@ -142,8 +142,11 @@ test("a repeat that meets a full fence after a rollover is not taken, no verdict
   await temporal.settle();
   assert.deepEqual(waiters.map(({ answer }) => answer), waiters.map(() => null), "every place is taken");
   const refused = await once(completing("T0"));
-  assert.ok(refused instanceof NotTakenError, `no answer anybody records: ${JSON.stringify(refused)}`);
-  assert.equal(refused.code, "host.capacity.updatesInFlight");
+  assert.ok(refused instanceof Error && !(refused instanceof NotTakenError), `no answer anybody records: ${String(refused)}`);
+  assert.match(refused.message, /committed.*still owed/u);
+  const other = await once(completing("T0", "another"));
+  assert.ok(other instanceof NotTakenError, "an input the chain does not remember is not taken");
+  assert.equal(other.code, "host.capacity.updatesInFlight");
 
   const waited = held;
   held = null;
