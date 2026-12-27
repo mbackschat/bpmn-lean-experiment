@@ -27,7 +27,8 @@ test("requires two-sided mutation evidence inside production-backed user journey
   assert.match(fixedFixtureJourney, /test\("known completion conflicts are not presented as unknown delivery"/u);
   assert.match(workInbox, /cell: \(row\) => <span>\{row\.task\.name \?\? row\.task\.id\.elementId\}<\/span>/u);
   assert.match(fixedFixtureJourney, /test\("unclaimed tasks cannot enter the completion flow"[\s\S]*name: "Edit task: Validate corporate ownership evidence"[\s\S]*toHaveCount\(0\)/u);
-  assert.match(workInbox, /error instanceof WorkApiError && error\.status >= 400 && error\.status < 500/u);
+  assert.match(workInbox, /resolveCompletionError\(operation, error\)/u);
+  assert.match(completionOperation, /!refusesSubmission\(error, operation\.submittedBefore\)\) \{[\s\S]*WorkCompletionViewKind\.TransportFailed[\s\S]*WorkCompletionViewKind\.NotAccepted/u);
   assert.match(completionOperation, /if \(claim === null\)[\s\S]*must claim the task before completion/u);
   assert.deepEqual(workAuditIsolationViolations(productionJourney), []);
   assert.deepEqual(workAuditIsolationViolations(
