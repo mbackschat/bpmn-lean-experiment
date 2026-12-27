@@ -491,7 +491,10 @@ async function failTasks(queue: string, times: number): Promise<void> {
   const { options: { namespace }, workflowService } = environment.client;
   const identity = "a Worker that cannot run the chain";
   for (let failed = 0; failed < times; failed += 1) {
-    const { taskToken } = await workflowService.pollWorkflowTaskQueue({ namespace, taskQueue: { name: queue }, identity });
+    // The server refuses a poll without a deadline, and answers one that found no task with an empty token.
+    const { taskToken } = await environment.client.withDeadline(Date.now() + 30_000, () =>
+      workflowService.pollWorkflowTaskQueue({ namespace, taskQueue: { name: queue }, identity }));
+    assert.ok(taskToken.length > 0, `no Workflow Task to fail after ${failed}`);
     await workflowService.respondWorkflowTaskFailed({ namespace, taskToken, identity, cause: nonDeterministicError });
   }
 }
