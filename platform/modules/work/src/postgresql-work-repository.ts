@@ -183,6 +183,14 @@ export class PostgresqlWorkRepository {
     return result.rows.map(decodePostgresqlRegistration);
   }
 
+  async getProcessRegistration(processInstanceId: string): Promise<WorkProcessRegistration | null> {
+    return await readRegistration(
+      this.runtime,
+      requireString(processInstanceId, "processInstanceId"),
+      false,
+    );
+  }
+
   async recordObservation(
     processInstanceId: string,
     observation: WorkProcessObservation,

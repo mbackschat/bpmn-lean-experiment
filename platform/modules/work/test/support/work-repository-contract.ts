@@ -26,6 +26,7 @@ import type {
 export type ContractWorkRepository = Readonly<{
   recordConfirmedProcessInstance(publication: ConfirmedProcessWorkPublication): Promise<void>;
   listProcessRegistrations(): Promise<ReadonlyArray<WorkProcessRegistration>>;
+  getProcessRegistration(processInstanceId: string): Promise<WorkProcessRegistration | null>;
   recordObservation(processInstanceId: string, observation: WorkProcessObservation): Promise<void>;
   getClaim(task: WorkTaskReference): Promise<WorkClaimSnapshot>;
   getClaimReleaseAction(actionId: string): Promise<StoredWorkClaimReleaseAction | null>;
@@ -95,6 +96,13 @@ export function registerWorkRepositoryContract(
       await harness.first.recordConfirmedProcessInstance(publication);
       await harness.second.recordConfirmedProcessInstance(structuredClone(publication));
       const listed = await harness.second.listProcessRegistrations();
+      for (const registration of listed) {
+        assert.deepEqual(
+          await harness.second.getProcessRegistration(registration.instance.processInstanceId),
+          registration,
+        );
+      }
+      assert.equal(await harness.second.getProcessRegistration("nobody"), null);
       assert.deepEqual(listed.map(({ instance }) => instance.processInstanceId), [
         task.hostingProcessInstanceId,
         later.instance.processInstanceId,

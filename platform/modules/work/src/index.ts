@@ -79,10 +79,8 @@ export type {
   WorkCompletionServiceResult,
   WorkReleaseServiceResult,
 } from "./work-mutation-service.js";
-export {
-  WorkCompletionIntegrityError,
-  WorkCompletionService,
-} from "./work-completion-service.js";
+export { WorkCompletionService } from "./work-completion-service.js";
+export { WorkCompletionIntegrityError } from "./work-completion-submission.js";
 export type {
   WorkCompletionServiceOptions,
 } from "./work-completion-service.js";

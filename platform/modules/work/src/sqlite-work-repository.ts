@@ -110,6 +110,15 @@ export class SqliteWorkRepository {
     ));
   }
 
+  async getProcessRegistration(processInstanceId: string): Promise<WorkProcessRegistration | null> {
+    const exactId = requireString(processInstanceId, "processInstanceId");
+    const row = this.#database.prepare(`
+      SELECT public_instance_json, work_locator, observation FROM work_processes
+      WHERE process_instance_id = ?
+    `).get(exactId);
+    return row === undefined ? null : decodeRegistrationRow(exactId, row);
+  }
+
   async recordObservation(
     processInstanceId: string,
     observation: WorkProcessObservation,

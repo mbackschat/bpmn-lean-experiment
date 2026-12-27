@@ -11,18 +11,17 @@ import type { ActorResolver } from "@bpmn-lean/platform-identity-policy";
 
 import type {
   StoredWorkCompletionAction,
-  WorkAuditEventFactory,
   WorkCompletionBinding,
-  WorkCompletionOutcome,
-  WorkCompletionOutcomeInput,
-  WorkCompletionOutcomeResult,
   WorkCompletionReservationInput,
   WorkCompletionReservationResult,
-  WorkCompletionSubmissionResult,
-  WorkProcessRegistration,
   WorkSubmittedField,
   WorkTaskReference,
 } from "./work-contracts.js";
+import { WorkCompletionSubmission } from "./work-completion-submission.js";
+import type {
+  WorkCompletionSubmissionOptions,
+  WorkCompletionSubmissionRepository,
+} from "./work-completion-submission.js";
 import type { WorkStructuredTaskReader } from "./work-service.js";
 import type {
   ActorVisibleWorkTaskDetail,
@@ -41,86 +40,27 @@ export type WorkCompletionServiceResult =
       issues: readonly [FormValidationIssue, ...FormValidationIssue[]];
     }>;
 
-export type WorkCompletionRepository = Readonly<{
-  listProcessRegistrations(): Promise<ReadonlyArray<WorkProcessRegistration>>;
+export type WorkCompletionRepository = WorkCompletionSubmissionRepository & Readonly<{
   getCompletionAction(actionId: string): Promise<StoredWorkCompletionAction | null>;
   reserveCompletion(
     input: WorkCompletionReservationInput,
   ): Promise<WorkCompletionReservationResult>;
-  beginCompletionSubmission(
-    actionId: string,
-    binding: WorkCompletionBinding,
-  ): Promise<WorkCompletionSubmissionResult>;
-  resumeCompletionSubmission(
-    actionId: string,
-    binding: WorkCompletionBinding,
-  ): Promise<WorkCompletionSubmissionResult>;
-  recordCompletionOutcome(
-    input: WorkCompletionOutcomeInput,
-  ): Promise<WorkCompletionOutcomeResult>;
 }>;
 
-export type WorkCompletionGateway = Readonly<{
-  completeWork(request: Readonly<{
-    locator: string;
-    hostingProcessInstanceId: string;
-    stimulus: Readonly<{
-      kind: "completeUserTaskInstance";
-      commandId: string;
-      taskId: PublicWorkTaskId;
-      submittedValues: readonly Readonly<{
-        name: string;
-        value:
-          | Readonly<{ kind: "null" }>
-          | Readonly<{ kind: "string"; value: string }>
-          | Readonly<{ kind: "boolean"; value: boolean }>
-          | Readonly<{ kind: "integer"; value: number }>
-          | Readonly<{ kind: "stringList"; value: readonly string[] }>;
-      }>[];
-    }>;
-  }>): Promise<EngineCompletionResult>;
-}>;
-
-type EngineCompletionResult =
-  | Readonly<{
-      kind: "semantic";
-      commandId: string;
-      outcome: "committed" | "rolledBack" | "rejected" | "semanticFailure" | "unsupported";
-    }>
-  | Readonly<{
-      kind: "processClosed";
-      commandId: string;
-      receipt: Readonly<{ processInstanceId: string }>;
-    }>
-  | Readonly<{
-      kind: "processUnknown";
-      commandId: string;
-      processInstanceId: string;
-    }>
-  | Readonly<{ kind: "notTaken"; commandId: string }>;
-
-export type WorkCompletionServiceOptions = Readonly<{
+export type WorkCompletionServiceOptions = WorkCompletionSubmissionOptions & Readonly<{
   work: WorkStructuredTaskReader;
   details: Pick<WorkTaskDetailService, "findVisibleTaskDetail">;
   actors: ActorResolver;
   repository: WorkCompletionRepository;
-  gateway: WorkCompletionGateway;
-  outbox: Readonly<{ reconcileAll(): Promise<void> }>;
-  auditEvents: WorkAuditEventFactory;
 }>;
 
-export class WorkCompletionIntegrityError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "WorkCompletionIntegrityError";
-  }
-}
-
-/** Owns durable completion binding, validation, dispatch, and retained recovery. */
+/** Owns who may complete a task with which values, and binds that durably before the submission takes over. */
 export class WorkCompletionService {
-  readonly #activeSubmissions = new Set<string>();
+  readonly #submission: WorkCompletionSubmission;
 
-  constructor(private readonly options: WorkCompletionServiceOptions) {}
+  constructor(private readonly options: WorkCompletionServiceOptions) {
+    this.#submission = new WorkCompletionSubmission(options);
+  }
 
   async completeTask(
     actionId: string,
@@ -134,10 +74,7 @@ export class WorkCompletionService {
       if (!await this.#requestMatches(retained.binding, actionId, request)) {
         return { kind: "conflict" };
       }
-      return this.#advanceCompletion(
-        retained,
-        await this.#locatorFor(retained.binding.task.hostingProcessInstanceId),
-      );
+      return { kind: "result", result: await this.#submission.advanceRetained(retained) };
     }
 
     const visible = await this.options.details.findVisibleTaskDetail(
@@ -203,89 +140,10 @@ export class WorkCompletionService {
       case "reserved":
       case "retained":
         await this.options.outbox.reconcileAll();
-        return this.#advanceCompletion(reservation.action, visible.registration.locator);
-    }
-  }
-
-  async #advanceCompletion(
-    action: StoredWorkCompletionAction,
-    locator: string,
-  ): Promise<WorkCompletionServiceResult> {
-    const { repository } = this.options;
-    const { actionId } = action.binding;
-    let submission: WorkCompletionSubmissionResult;
-    switch (action.state) {
-      case "committed":
-      case "rejected":
-        return { kind: "result", result: requireCompletionResult(action) };
-      case "submitting":
-        if (this.#activeSubmissions.has(actionId)) {
-          return { kind: "result", result: indeterminateResult(action.binding) };
-        }
-        submission = await repository.resumeCompletionSubmission(actionId, action.binding);
-        break;
-      case "reserved":
-      case "indeterminate":
-        submission = await repository.beginCompletionSubmission(actionId, action.binding);
-        break;
-    }
-    switch (submission.kind) {
-      case "conflict":
-        throw new WorkCompletionIntegrityError("completion action changed before submission");
-      case "retained":
-        return retainedSubmissionResult(submission.action);
-      case "acquired":
-        return this.#submitCompletion(submission.action.binding, locator);
-    }
-  }
-
-  async #submitCompletion(
-    binding: WorkCompletionBinding,
-    locator: string,
-  ): Promise<WorkCompletionServiceResult> {
-    try {
-      this.#activeSubmissions.add(binding.actionId);
-      let outcome: WorkCompletionOutcomeInput["outcome"];
-      try {
-        const result = await this.options.gateway.completeWork({
-          locator,
-          hostingProcessInstanceId: binding.task.hostingProcessInstanceId,
-          stimulus: {
-            kind: "completeUserTaskInstance",
-            commandId: binding.actionId,
-            taskId: binding.task.taskId,
-            submittedValues: submittedValuesFor(binding).map(({ key, value }) => ({
-              name: key,
-              value,
-            })),
-          },
-        });
-        outcome = classifyEngineResult(result, binding);
-      } catch {
-        outcome = { kind: "indeterminate" };
-      }
-      const recorded = await this.options.repository.recordCompletionOutcome(
-        outcome.kind === "notTaken"
-          ? {
-              binding,
-              outcome,
-              audit: {
-                nothingTaken: this.#outcomeAudit(binding, "rejected"),
-                answerLostBefore: this.#outcomeAudit(binding, "indeterminate"),
-              },
-            }
-          : { binding, outcome, audit: this.#outcomeAudit(binding, auditOutcomeFor(outcome)) },
-      );
-      await this.options.outbox.reconcileAll();
-      switch (recorded.kind) {
-        case "conflict":
-          throw new WorkCompletionIntegrityError("completion outcome conflicted with retained action");
-        case "recorded":
-        case "retained":
-          return { kind: "result", result: requireCompletionResult(recorded.action) };
-      }
-    } finally {
-      this.#activeSubmissions.delete(binding.actionId);
+        return {
+          kind: "result",
+          result: await this.#submission.advance(reservation.action, visible.registration.locator),
+        };
     }
   }
 
@@ -332,27 +190,6 @@ export class WorkCompletionService {
     );
   }
 
-  async #locatorFor(hostingProcessInstanceId: string): Promise<string> {
-    const matches = (await this.options.repository.listProcessRegistrations()).filter(
-      (registration) => registration.instance.processInstanceId === hostingProcessInstanceId,
-    );
-    if (matches.length !== 1) {
-      throw new WorkCompletionIntegrityError("completion action has no exact hosting registration");
-    }
-    return matches[0]!.locator;
-  }
-
-  #outcomeAudit(
-    binding: WorkCompletionBinding,
-    outcome: "committed" | "rejected" | "indeterminate",
-  ): WorkAuditEvent {
-    return this.#audit(binding.actorId, binding.task, {
-      kind: "completion",
-      actionId: binding.actionId,
-      outcome,
-    });
-  }
-
   #audit(
     actorId: string,
     task: WorkTaskReference,
@@ -391,82 +228,6 @@ function projectSubmittedField(
         ? { key: field.key, declaredType: "boolean", value: submitted.value }
         : null;
   }
-}
-
-function submittedValuesFor(binding: WorkCompletionBinding) {
-  return "submittedField" in binding
-    ? [{ key: binding.submittedField.key, value: binding.submittedField.value }]
-    : binding.structuredCompletion.submittedValues;
-}
-
-function retainedSubmissionResult(
-  action: StoredWorkCompletionAction,
-): WorkCompletionServiceResult {
-  switch (action.state) {
-    case "committed":
-    case "rejected":
-      return { kind: "result", result: requireCompletionResult(action) };
-    case "reserved":
-    case "submitting":
-    case "indeterminate":
-      return { kind: "result", result: indeterminateResult(action.binding) };
-  }
-}
-
-function classifyEngineResult(
-  result: EngineCompletionResult,
-  binding: WorkCompletionBinding,
-): WorkCompletionOutcomeInput["outcome"] {
-  if (result.commandId !== binding.actionId) return { kind: "indeterminate" };
-  switch (result.kind) {
-    case "semantic":
-      switch (result.outcome) {
-        case "committed":
-          return { kind: "committed" };
-        case "rolledBack":
-        case "rejected":
-        case "semanticFailure":
-        case "unsupported":
-          return { kind: "semanticRejected", outcome: result.outcome };
-      }
-    case "processClosed":
-      return result.receipt.processInstanceId === binding.task.hostingProcessInstanceId
-        ? { kind: "processClosed" }
-        : { kind: "indeterminate" };
-    case "processUnknown":
-      return { kind: "indeterminate" };
-    case "notTaken":
-      return { kind: "notTaken" };
-  }
-}
-
-function auditOutcomeFor(
-  outcome: WorkCompletionOutcome,
-): "committed" | "rejected" | "indeterminate" {
-  switch (outcome.kind) {
-    case "committed":
-      return "committed";
-    case "semanticRejected":
-    case "processClosed":
-      return "rejected";
-    case "indeterminate":
-      return "indeterminate";
-  }
-}
-
-function requireCompletionResult(action: StoredWorkCompletionAction): WorkCompletionResult {
-  if (action.result === null) {
-    throw new WorkCompletionIntegrityError("retained completion state has no result");
-  }
-  return structuredClone(action.result);
-}
-
-function indeterminateResult(binding: WorkCompletionBinding): WorkCompletionResult {
-  return {
-    state: "indeterminate",
-    actionId: binding.actionId,
-    taskId: structuredClone(binding.task.taskId),
-  };
 }
 
 function sameTaskId(left: PublicWorkTaskId, right: PublicWorkTaskId): boolean {
