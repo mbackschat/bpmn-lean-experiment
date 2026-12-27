@@ -22,8 +22,9 @@ const scan = await import(new URL("../dist/population-scan.js", import.meta.url)
 const snapshot = await import(new URL("../dist/population-snapshot.js", import.meta.url).href) as
   typeof import("../src/population-snapshot.ts");
 const history = await import(new URL("../dist/population-history.js", import.meta.url).href) as typeof import("../src/population-history.ts");
-const { registrationCapacityCode, populationCapacity } = await import(new URL("../dist/population.js", import.meta.url).href) as
-  typeof import("../src/population.ts");
+const { populationCapacity } = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
+const { registrationCapacityCode } = await import(new URL("../dist/population-registration.js", import.meta.url).href) as
+  typeof import("../src/population-registration.ts");
 
 type Ref = Readonly<{ processInstanceId: string; element: string; activation: number }>;
 interface Chain {

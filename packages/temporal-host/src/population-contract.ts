@@ -8,11 +8,10 @@ import type { RecordedInput } from "./input-ledger.js";
 import type {
   Action,
   Answer,
-  ChainRegistration,
-  DeploymentAnswer,
   EmitReference,
   IngressState,
 } from "./population.js";
+import type { ChainRegistration, DeploymentAnswer } from "./population-registration.js";
 import type { JsonValue, ReachOutcome, Wire } from "./port.js";
 import type { DeploymentRequestRecord, KeyShardState, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
 import type { CommandAnswer, CommandRecord } from "./population-record.js";

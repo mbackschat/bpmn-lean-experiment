@@ -11,6 +11,8 @@ import type { CommandView, JsonValue, PopulationPort, Wire } from "../src/port.t
 
 const capacity = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
 const population = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
+const registrations = await import(new URL("../dist/population-registration.js", import.meta.url).href) as
+  typeof import("../src/population-registration.ts");
 const carry = await import(new URL("../dist/population-carry.js", import.meta.url).href) as typeof import("../src/population-carry.ts");
 const { noRecords } = await import(new URL("../dist/population-keys.js", import.meta.url).href) as typeof import("../src/population-keys.ts");
 const { canonicalBytes, chainCapacity } = capacity;
@@ -192,7 +194,7 @@ test("a deployment the ingress no longer takes once its Workflow started is refu
     registerSummary: (registry: Wire, _id: number, summary: Wire) => ({ summary, key: "k", versions: [], registry: `${String(registry)}${String(summary)}` }) });
   const candidate = { summary: "s".repeat(1_000), identifierBytes: 1, identityBytes: 1 };
   const base = restingAt(admissible - 5_000);
-  const first = population.registerDeployment(registry, frame, base, noRecords, "late", "d", candidate, 0);
+  const first = registrations.registerDeployment(registry, frame, base, noRecords, "late", "d", candidate, 0);
   const deployed = first.answer;
   assert.ok(first.state !== base && "deploymentId" in deployed, "the first evaluation registers it");
   // During the start, emits take all the room `admission` leaves.
@@ -206,17 +208,17 @@ test("a deployment the ingress no longer takes once its Workflow started is refu
   };
   const held = filledUnder(carry.holdingRoom(frame, base, first.state));
   assert.ok(held.queue.length > 0);
-  assert.deepEqual(population.startedDeployment(registry, frame, held, noRecords, "late", "d", candidate, 0, deployed.deploymentId).answer,
+  assert.deepEqual(registrations.startedDeployment(registry, frame, held, noRecords, "late", "d", candidate, 0, deployed.deploymentId).answer,
     deployed, "its room held back from them, the request is taken");
   const filled = filledUnder(frame);
-  const settled = population.startedDeployment(registry, frame, filled, noRecords, "late", "d", candidate, 0, deployed.deploymentId);
+  const settled = registrations.startedDeployment(registry, frame, filled, noRecords, "late", "d", candidate, 0, deployed.deploymentId);
   assert.deepEqual(settled.answer, { refused: carry.ingressContinuationCode });
   assert.equal(settled.state.deployments, deployed.deploymentId, "the started Workflow's ordinal is consumed");
   assert.deepEqual([settled.writes, settled.summary], [null, null], "nothing was registered or recorded");
-  assert.deepEqual(population.registeredDeploymentIds(settled.state), [], "the consumed ordinal names no deployment");
-  const next = population.registerDeployment(registry, frame, { ...settled.state, queue: [] }, noRecords, "next", "n", candidate, 0).answer;
+  assert.deepEqual(registrations.registeredDeploymentIds(settled.state), [], "the consumed ordinal names no deployment");
+  const next = registrations.registerDeployment(registry, frame, { ...settled.state, queue: [] }, noRecords, "next", "n", candidate, 0).answer;
   assert.ok("deploymentId" in next && next.deploymentId === deployed.deploymentId + 1, "the next request takes a fresh ordinal");
-  const taken = population.startedDeployment(registry, frame, base, noRecords, "late", "d", candidate, 0, deployed.deploymentId);
+  const taken = registrations.startedDeployment(registry, frame, base, noRecords, "late", "d", candidate, 0, deployed.deploymentId);
   assert.deepEqual(taken, first, "one that still fits is registered as first answered");
 });
 
@@ -236,10 +238,10 @@ test("a deployment's key writes measured while the ingress has no room are the o
     if (!("state" in offered)) break;
     filled = offered.state;
   }
-  assert.equal(population.registerDeployment(registry, frame, filled, noRecords, "r", "d", candidate, 0).writes, null,
+  assert.equal(registrations.registerDeployment(registry, frame, filled, noRecords, "r", "d", candidate, 0).writes, null,
     "with no room at rest the ingress refuses the request for now");
-  const measured = population.deploymentWrites(registry, filled, noRecords, "r", "d", candidate, 0);
-  const applied = population.registerDeployment(registry, frame, base, noRecords, "r", "d", candidate, 0).writes;
+  const measured = registrations.deploymentWrites(registry, filled, noRecords, "r", "d", candidate, 0);
+  const applied = registrations.registerDeployment(registry, frame, base, noRecords, "r", "d", candidate, 0).writes;
   assert.notEqual(applied, null, "once the emits settle it takes the request");
   assert.deepEqual(measured, applied);
 });

@@ -10,8 +10,10 @@ import type { HostConfig } from "./host-contract.js";
 import { entryBytes, roomFor, withEntry } from "./population-answer.js";
 import { loweredHistory } from "./population-history.js";
 import {
-  identityFailure, isFanningOut, occurrenceKey, populationCapacity, type FanningOut, type InFlight, type IngressState, type Phase, type Settled, type ShardCount,
+  identityFailure, isFanningOut, occurrenceKey, populationCapacity, type FanningOut, type InFlight, type IngressState,
+  type Phase, type Settled,
 } from "./population.js";
+import type { ShardCount } from "./population-registration.js";
 import type { PopulationPort, ReceiverView, Wire } from "./port.js";
 import { registryCapacity } from "./population-registry.js";
 

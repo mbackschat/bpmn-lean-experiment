@@ -24,8 +24,9 @@ const { canonicalBytes } = await import(new URL("../dist/capacity.js", import.me
 const history = await import(new URL("../dist/population-history.js", import.meta.url).href) as
   typeof import("../src/population-history.ts");
 const { compareStrings } = await import("@bpmn-lean/kernel");
-const { populationCapacity, registrationCapacityCode } = await import(new URL("../dist/population.js", import.meta.url).href) as
-  typeof import("../src/population.ts");
+const { populationCapacity } = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
+const { registrationCapacityCode } = await import(new URL("../dist/population-registration.js", import.meta.url).href) as
+  typeof import("../src/population-registration.ts");
 
 /** Temporal's limit on one payload, an Activity's result among them (`limit.blobSize.error`, 2 MB). */
 const payloadLimit = 2 * 1024 * 1024;
