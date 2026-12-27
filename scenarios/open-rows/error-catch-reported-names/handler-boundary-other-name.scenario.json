@@ -1,0 +1,69 @@
+{
+  "kind": "scenario",
+  "id": "error-catch-reported-names-handler-boundary-other-name",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "error-catch-reported-names-handler-boundary",
+    "relativePath": "scenarios/open-rows/error-catch-reported-names/handler-boundary.bpmn",
+    "sha256": "3d6ead8a3065f1ca8120d1029f329ac2f1da797cd00aa40816fbf576fc488a72",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "s02-charge-fails",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "ServiceTask_Charge",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "businessFailure",
+        "code": "CHARGE_FAILED",
+        "outputs": [
+          {
+            "name": "note",
+            "value": {
+              "kind": "string",
+              "value": "reported"
+            }
+          }
+        ],
+        "message": "Card declined"
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-recover",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_Recover",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 \u00a710.5.1",
+      "BPMN 2.0.2 \u00a710.5.5",
+      "BPMN 2.0.2 \u00a713.5.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/helper/BpmnExceptionHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/scope/AbstractVariableScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/mapping/OutputParameter.java"
+    ]
+  }
+}
