@@ -45,7 +45,8 @@ export function registerUnreadIncidentSnapshotContract(label: string, create: ()
       },
     });
     const reader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs, maxProcesses: 10, maxIncidentsPerProcess: 10, maxIncidents: 10 });
-    const list = async () => await candidates.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentSnapshot, 10, maxAgeMs);
+    const list = async (refreshAfterMs = maxAgeMs, limit = 10) =>
+      await candidates.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentSnapshot, limit, refreshAfterMs);
     const prepare = async (key: Uint8Array) => await step.prepare(key, { deadlineEpochMs: Date.now() + 10_000 });
     return {
       runtime, answers, list, prepare, pass,
@@ -54,13 +55,13 @@ export function registerUnreadIncidentSnapshotContract(label: string, create: ()
         answers.set(id, answer);
       },
       /** Prepares every candidate once, applies each result, and settles what that decided; returns the instances it asked. */
-      turn: async () => {
-        for (const key of await list()) {
+      turn: async (refreshAfterMs = maxAgeMs) => {
+        for (const key of await list(refreshAfterMs)) {
           const result = await prepare(key);
           if ("apply" in result && result.apply !== undefined) await runtime.transaction(result.apply);
           else assert.fail(`the step ended as ${result.kind}`);
         }
-        await list();
+        await list(refreshAfterMs);
         return asked.splice(0).toSorted();
       },
       read: async () => (await reader.read()).value,
@@ -181,6 +182,43 @@ export function registerUnreadIncidentSnapshotContract(label: string, create: ()
     assert.equal((await p.list()).length, 2);
     await p.turn();
     assert.deepEqual(await p.read(), { incidents: [] });
+  });
+
+  test(`${label}: the first answer of an instance goes to the next list and leaves the one being served readable`, async () => {
+    const p = await platform();
+    await p.start("silent", silent);
+    await p.start("good");
+    await p.turn();
+    await p.pass(unansweredGraceMs + 1);
+    await p.turn();
+    assert.deepEqual(await p.unread(), [["silent", "unanswered"]]);
+
+    // The worker replaces a list well before it is too old to be served, and this successor still waits for "good".
+    p.answers.set("silent", readNothing);
+    p.answers.set("good", silent);
+    await p.pass(1_000);
+    assert.deepEqual(await p.turn(500), ["good", "silent"]);
+    assert.deepEqual(await p.unread(), [["silent", "unanswered"]]);
+  });
+
+  test(`${label}: a population that grows as fast as it is read still completes a list`, async () => {
+    const p = await platform();
+    for (const id of ["a", "b", "c"]) await p.start(id);
+    const completed = async () => (await p.runtime.query({
+      text: "SELECT completed_generation FROM bpmn_platform.operate_incident_snapshot_control",
+    })).rows[0]?.completed_generation ?? null;
+    // Every pass takes one instance in and reads one, and one more has started before it.
+    let passes = 0;
+    while (await completed() === null) {
+      passes += 1;
+      assert.ok(passes <= 4, "the list waits for instances that started after its first answer");
+      await p.start(`later-${String(passes)}`);
+      const [key] = await p.list(maxAgeMs, 1);
+      assert.ok(key);
+      const result = await p.prepare(key);
+      assert.equal(result.kind, PostgresqlOperateRecoveryStepKind.Complete);
+      if (result.kind === PostgresqlOperateRecoveryStepKind.Complete) await p.runtime.transaction(result.apply);
+    }
   });
 
   test(`${label}: an item another worker settled after it was listed is done, not damaged`, async () => {

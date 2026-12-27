@@ -222,13 +222,21 @@ async function createGeneration(
   return control.nextGeneration;
 }
 
-/** The reader takes no list that covers less than the population, and one whose instances are all silent would wait for good. */
+/**
+ * Lets a generation for which the engine has answered nothing take in the instances started since. One whose instances are
+ * all silent could otherwise never complete, because no later instance could give the answer it waits for. The first answer
+ * fixes the target, so that starts which come as fast as they are read cannot keep a generation open.
+ */
 async function coverPopulation(session: PostgresqlSession, generation: number, populationHead: number): Promise<void> {
   await session.query({
     text: `
       UPDATE bpmn_platform.operate_incident_snapshot_generations
       SET target_population_head = $2
       WHERE generation = $1 AND state = 'building' AND target_population_head < $2
+        AND NOT EXISTS (
+          SELECT 1 FROM bpmn_platform.operate_incident_snapshot_generation_items AS answered
+          WHERE answered.generation = $1 AND answered.observed_at IS NOT NULL
+        )
     `,
     values: [generation, populationHead],
   });
