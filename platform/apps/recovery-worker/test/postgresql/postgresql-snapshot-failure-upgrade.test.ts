@@ -1,4 +1,4 @@
-/** Migration 0022 over a database whose snapshot items an earlier worker failed for good. */
+/** Migration 0026 over a database whose snapshot items an earlier worker failed for good. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
@@ -55,9 +55,7 @@ type SnapshotStep = PostgresqlIncidentSnapshotRecoveryStep | PostgresqlWorkSnaps
 
 function outcome(result: Awaited<ReturnType<SnapshotStep["prepare"]>>): RecoveryHandlerOutcome {
   if (result.kind === "complete") return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
-  if (result.kind === "retry") return { kind: RecoveryHandlerOutcomeKind.Retry };
-  if (result.kind === "undecided") return assert.fail("a snapshot step leaves nothing undecided");
-  return { kind: RecoveryHandlerOutcomeKind.Fail, failureCode: result.code, failureEvidence: new TextEncoder().encode(result.evidence) };
+  return assert.fail(`the engine answers for every instance, and the step ended as ${result.kind}`);
 }
 
 if (baseUrl === undefined) {
@@ -79,7 +77,7 @@ if (baseUrl === undefined) {
     const prefix = await mkdtemp(join(tmpdir(), "snapshot-upgrade-prefix-"));
     try {
       for (const directory of migrationDirectories) for (const name of await readdir(directory)) {
-        if (Number(name.slice(0, 4)) <= 21) await copyFile(join(directory, name), join(prefix, name));
+        if (Number(name.slice(0, 4)) <= 25) await copyFile(join(directory, name), join(prefix, name));
       }
       await runPostgresqlMigrations({ connectionString, migrationDirectories: [prefix] });
     } finally { await rm(prefix, { recursive: true, force: true }); }
@@ -118,9 +116,9 @@ if (baseUrl === undefined) {
     });
     const runs = [
       await loop("operate.incident-snapshot", async () => await incidents.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentSnapshot, 10, 60_000),
-        async ({ itemKey }) => outcome(await incidentStep.prepare(itemKey))).runOnce(),
+        async ({ itemKey }, context) => outcome(await incidentStep.prepare(itemKey, context))).runOnce(),
       await loop("work.snapshot", async () => await work.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 10, 60_000),
-        async ({ itemKey }) => outcome(await workStep.prepare(itemKey))).runOnce(),
+        async ({ itemKey }, context) => outcome(await workStep.prepare(itemKey, context))).runOnce(),
     ];
     return runs.map(({ claimed, completed, permanentlyFailed }) => ({ claimed, completed, permanentlyFailed }));
   }
@@ -135,7 +133,7 @@ if (baseUrl === undefined) {
   })).rows;
   const epoch = async () => (await runtime.query({ text: "SELECT epoch FROM bpmn_platform_meta.schema_epoch" })).rows;
 
-  test("each failed snapshot item is read once more, its diagnosis is kept and real damage stays failed", async () => {
+  test("each failed snapshot item is read again, its diagnosis is kept and real damage is told as unread", async () => {
     assert.ok("reason" in unshowableTask && "reason" in unshowableIncident);
     const operate = new PostgresqlProcessInstanceRepository(runtime);
     const work = new PostgresqlWorkRepository(runtime);
@@ -167,23 +165,30 @@ if (baseUrl === undefined) {
       values: [randomUUID()],
     });
     await assert.rejects(runPostgresqlMigrations({ connectionString, migrationDirectories }), /still holds a snapshot item/u);
-    assert.deepEqual(await epoch(), [{ epoch: 21 }]);
+    assert.deepEqual(await epoch(), [{ epoch: 25 }]);
     await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases WHERE state = 'leased'" });
 
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
-    assert.deepEqual(await epoch(), [{ epoch: 23 }]);
+    assert.deepEqual(await epoch(), [{ epoch: 26 }]);
     assert.deepEqual(await leases(snapshotFamilies), []);
-    const setAside = snapshotFamilies.map((family) => `${family}.before-epoch-22`);
-    const diagnoses = failedBefore.map((row) => ({ ...row, family: `${String(row.family)}.before-epoch-22` }));
+    const setAside = snapshotFamilies.map((family) => `${family}.before-epoch-26`);
+    const diagnoses = failedBefore.map((row) => ({ ...row, family: `${String(row.family)}.before-epoch-26` }));
     assert.deepEqual(await leases(setAside), diagnoses);
 
-    const once = { claimed: 2, completed: 1, permanentlyFailed: 1 };
-    assert.deepEqual(await runLoops(), [once, once]);
-    assert.deepEqual(await runLoops(), [nothing, nothing], "the damaged item stays failed");
-    assert.deepEqual((await leases(snapshotFamilies)).filter(({ state }) => state === "failed").map(({ family, item, failure_code: code }) => [family, item, code]), [
-      ["operate.incident-snapshot", damaged, "decoderDivergence"],
-      ["work.snapshot", damaged, "producerDivergence"],
-    ]);
+    const both = { claimed: 2, completed: 2, permanentlyFailed: 0 };
+    assert.deepEqual(await runLoops(), [both, both]);
+    assert.deepEqual(await runLoops(), [nothing, nothing], "both lists are complete");
+    assert.deepEqual(await leases(snapshotFamilies), []);
+    const unread = await runtime.query({
+      text: `
+        SELECT convert_from(process_instance_id, 'UTF8') AS item, unread_cause
+        FROM bpmn_platform.operate_incident_snapshot_generation_items WHERE state = 'unread'
+        UNION ALL
+        SELECT convert_from(process_instance_id, 'UTF8'), unread_cause
+        FROM bpmn_platform.work_snapshot_generation_items WHERE state = 'unread'
+      `,
+    });
+    assert.deepEqual(unread.rows, [{ item: damaged, unread_cause: "unreadable" }, { item: damaged, unread_cause: "unreadable" }]);
     assert.deepEqual(await leases(setAside), diagnoses);
     assert.deepEqual(await leases(["operate.committed-execution"]), otherBefore);
     const read = await runtime.query({
