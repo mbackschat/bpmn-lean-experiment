@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DoubleProbes" targetNamespace="urn:bpmn-lean:scenarios:juel-evaluation-failures:double-probes">
+  <process id="Process_DoubleProbes" name="One form with a Double per probe, selected by the start variable probe" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Hold" sourceRef="StartEvent_Start" targetRef="SubProcess_Hold" />
+    <subProcess id="SubProcess_Hold" name="Hold a Double in its own scope">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="own">${1.5}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="StartEvent_Hold" />
+      <sequenceFlow id="Flow_Hold_Select" sourceRef="StartEvent_Hold" targetRef="Gateway_Select" />
+      <exclusiveGateway id="Gateway_Select" name="Select probe" gatewayDirection="Diverging" default="Flow_NoProbe" />
+      <userTask id="UserTask_DoubleEqualsBoolean" name="double equals boolean">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="value">${own == flag}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <userTask id="UserTask_DoubleBelowBoolean" name="double below boolean">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="value">${own &lt; flag}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <userTask id="UserTask_DoubleBelowWord" name="double below word">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="value">${own &lt; word}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <userTask id="UserTask_DoubleEqualsWord" name="double equals word">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="value">${own == word}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <userTask id="UserTask_DoubleEqualsList" name="double equals list">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="value">${own == words}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <userTask id="UserTask_BooleanByDouble" name="boolean by double">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="value">v=${flag / own}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <userTask id="UserTask_NotDouble" name="not double">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="value">${!own}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <userTask id="UserTask_InfinityBesideDecimal" name="infinity beside decimal">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="value">v=${price + 1.0 / 0}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <userTask id="UserTask_NanBelowDecimal" name="nan below decimal">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="value">${0.0 / 0 &lt; price}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <userTask id="UserTask_DecimalByZero" name="decimal by zero">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="value">v=${price / zero}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <userTask id="UserTask_DoubleMethodArgument" name="double method argument">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="value">v=${word.substring(own)}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <userTask id="UserTask_DoubleListGet" name="double list get">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="value">v=${words.get(own)}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <userTask id="UserTask_DoublePropertyNan" name="double property nan">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="value">${own.naN}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <userTask id="UserTask_DoublePropertyInfinite" name="double property infinite">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="value">${own.infinite}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <endEvent id="EndEvent_Held" />
+      <sequenceFlow id="Flow_NoProbe" sourceRef="Gateway_Select" targetRef="EndEvent_Held" />
+      <sequenceFlow id="Flow_Select_DoubleEqualsBoolean" sourceRef="Gateway_Select" targetRef="UserTask_DoubleEqualsBoolean">
+        <conditionExpression xsi:type="tFormalExpression">${probe == 'double-equals-boolean'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="Flow_DoubleEqualsBoolean_Held" sourceRef="UserTask_DoubleEqualsBoolean" targetRef="EndEvent_Held" />
+      <sequenceFlow id="Flow_Select_DoubleBelowBoolean" sourceRef="Gateway_Select" targetRef="UserTask_DoubleBelowBoolean">
+        <conditionExpression xsi:type="tFormalExpression">${probe == 'double-below-boolean'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="Flow_DoubleBelowBoolean_Held" sourceRef="UserTask_DoubleBelowBoolean" targetRef="EndEvent_Held" />
+      <sequenceFlow id="Flow_Select_DoubleBelowWord" sourceRef="Gateway_Select" targetRef="UserTask_DoubleBelowWord">
+        <conditionExpression xsi:type="tFormalExpression">${probe == 'double-below-word'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="Flow_DoubleBelowWord_Held" sourceRef="UserTask_DoubleBelowWord" targetRef="EndEvent_Held" />
+      <sequenceFlow id="Flow_Select_DoubleEqualsWord" sourceRef="Gateway_Select" targetRef="UserTask_DoubleEqualsWord">
+        <conditionExpression xsi:type="tFormalExpression">${probe == 'double-equals-word'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="Flow_DoubleEqualsWord_Held" sourceRef="UserTask_DoubleEqualsWord" targetRef="EndEvent_Held" />
+      <sequenceFlow id="Flow_Select_DoubleEqualsList" sourceRef="Gateway_Select" targetRef="UserTask_DoubleEqualsList">
+        <conditionExpression xsi:type="tFormalExpression">${probe == 'double-equals-list'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="Flow_DoubleEqualsList_Held" sourceRef="UserTask_DoubleEqualsList" targetRef="EndEvent_Held" />
+      <sequenceFlow id="Flow_Select_BooleanByDouble" sourceRef="Gateway_Select" targetRef="UserTask_BooleanByDouble">
+        <conditionExpression xsi:type="tFormalExpression">${probe == 'boolean-by-double'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="Flow_BooleanByDouble_Held" sourceRef="UserTask_BooleanByDouble" targetRef="EndEvent_Held" />
+      <sequenceFlow id="Flow_Select_NotDouble" sourceRef="Gateway_Select" targetRef="UserTask_NotDouble">
+        <conditionExpression xsi:type="tFormalExpression">${probe == 'not-double'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="Flow_NotDouble_Held" sourceRef="UserTask_NotDouble" targetRef="EndEvent_Held" />
+      <sequenceFlow id="Flow_Select_InfinityBesideDecimal" sourceRef="Gateway_Select" targetRef="UserTask_InfinityBesideDecimal">
+        <conditionExpression xsi:type="tFormalExpression">${probe == 'infinity-beside-decimal'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="Flow_InfinityBesideDecimal_Held" sourceRef="UserTask_InfinityBesideDecimal" targetRef="EndEvent_Held" />
+      <sequenceFlow id="Flow_Select_NanBelowDecimal" sourceRef="Gateway_Select" targetRef="UserTask_NanBelowDecimal">
+        <conditionExpression xsi:type="tFormalExpression">${probe == 'nan-below-decimal'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="Flow_NanBelowDecimal_Held" sourceRef="UserTask_NanBelowDecimal" targetRef="EndEvent_Held" />
+      <sequenceFlow id="Flow_Select_DecimalByZero" sourceRef="Gateway_Select" targetRef="UserTask_DecimalByZero">
+        <conditionExpression xsi:type="tFormalExpression">${probe == 'decimal-by-zero'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="Flow_DecimalByZero_Held" sourceRef="UserTask_DecimalByZero" targetRef="EndEvent_Held" />
+      <sequenceFlow id="Flow_Select_DoubleMethodArgument" sourceRef="Gateway_Select" targetRef="UserTask_DoubleMethodArgument">
+        <conditionExpression xsi:type="tFormalExpression">${probe == 'double-method-argument'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="Flow_DoubleMethodArgument_Held" sourceRef="UserTask_DoubleMethodArgument" targetRef="EndEvent_Held" />
+      <sequenceFlow id="Flow_Select_DoubleListGet" sourceRef="Gateway_Select" targetRef="UserTask_DoubleListGet">
+        <conditionExpression xsi:type="tFormalExpression">${probe == 'double-list-get'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="Flow_DoubleListGet_Held" sourceRef="UserTask_DoubleListGet" targetRef="EndEvent_Held" />
+      <sequenceFlow id="Flow_Select_DoublePropertyNan" sourceRef="Gateway_Select" targetRef="UserTask_DoublePropertyNan">
+        <conditionExpression xsi:type="tFormalExpression">${probe == 'double-property-nan'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="Flow_DoublePropertyNan_Held" sourceRef="UserTask_DoublePropertyNan" targetRef="EndEvent_Held" />
+      <sequenceFlow id="Flow_Select_DoublePropertyInfinite" sourceRef="Gateway_Select" targetRef="UserTask_DoublePropertyInfinite">
+        <conditionExpression xsi:type="tFormalExpression">${probe == 'double-property-infinite'}</conditionExpression>
+      </sequenceFlow>
+      <sequenceFlow id="Flow_DoublePropertyInfinite_Held" sourceRef="UserTask_DoublePropertyInfinite" targetRef="EndEvent_Held" />
+    </subProcess>
+    <sequenceFlow id="Flow_Hold_Done" sourceRef="SubProcess_Hold" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

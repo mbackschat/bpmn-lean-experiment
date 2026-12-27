@@ -1,0 +1,76 @@
+{
+  "kind": "scenario",
+  "id": "script-task-javascript-number-types",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "script-number-types",
+    "relativePath": "scenarios/open-rows/script-task-javascript/script-number-types.bpmn",
+    "sha256": "831efe4b16fab7dd42090bec1fb45d8a8169cbe484180f31df8ec4948e501c6e",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Run_1",
+      "variables": [
+        {
+          "name": "eight",
+          "value": {
+            "kind": "integer",
+            "value": 8,
+            "carrier": "integer"
+          }
+        },
+        {
+          "name": "integers",
+          "value": {
+            "kind": "list",
+            "value": [
+              {
+                "kind": "integer",
+                "value": 1,
+                "carrier": "integer"
+              },
+              {
+                "kind": "integer",
+                "value": 3,
+                "carrier": "integer"
+              },
+              {
+                "kind": "integer",
+                "value": 4,
+                "carrier": "integer"
+              },
+              {
+                "kind": "integer",
+                "value": 5,
+                "carrier": "integer"
+              }
+            ]
+          }
+        },
+        {
+          "name": "seven",
+          "value": {
+            "kind": "integer",
+            "value": 7,
+            "carrier": "integer"
+          }
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ScriptTaskActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/scripting/engine/ScriptBindings.java",
+      "juel/src/main/java/org/cibseven/bpm/impl/juel/TypeConverterImpl.java"
+    ]
+  }
+}

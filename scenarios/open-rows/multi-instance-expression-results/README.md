@@ -25,6 +25,7 @@ The earlier [expression-cardinality-and-collections](../expression-cardinality-a
 | [cardinality-boolean-expression](cardinality-boolean-expression.bpmn) | parallel | `loopCardinality` `${count > 1}` |
 | [cardinality-decimal-sum](cardinality-decimal-sum.bpmn) | parallel | `loopCardinality` `${count + 0}` |
 | [cardinality-decimal-exponent](cardinality-decimal-exponent.bpmn) | parallel | `loopCardinality` `${count * '1e1'}` |
+| [cardinality-quotient](cardinality-quotient.bpmn) | parallel | `loopCardinality` `${count / divisor}` on a User Task, so the count is a Double |
 | [cardinality-product-over-safe](cardinality-product-over-safe.bpmn) | parallel | `loopCardinality` `${count * count}` |
 
 ## Schedules
@@ -43,6 +44,11 @@ The earlier [expression-cardinality-and-collections](../expression-cardinality-a
 | [count-integer-negative](count-integer-negative.scenario.json) | cardinality-variable | `count` is the Integer `-1` | PC-DATA-08, PC-DATA-09 |
 | [count-boolean](count-boolean.scenario.json) | cardinality-variable | `count` is a Boolean | PC-DATA-09 |
 | [count-null](count-null.scenario.json) | cardinality-variable | `count` is a present Null | PC-DATA-09 |
+| [count-quotient-exact](count-quotient-exact.scenario.json) | cardinality-quotient | `4 / 2`, the Double 2.0. Predicted CIB answer: two instances. | PC-DATA-09 |
+| [count-quotient-fraction](count-quotient-fraction.scenario.json) | cardinality-quotient | `29 / 10`, the Double 2.9. Predicted CIB answer: two instances. | PC-DATA-09 |
+| [count-quotient-negative-fraction](count-quotient-negative-fraction.scenario.json) | cardinality-quotient | `-9 / 10`, the Double -0.9. Predicted CIB answer: no instance, so the loop is passed. | PC-DATA-09 |
+| [count-quotient-nan](count-quotient-nan.scenario.json) | cardinality-quotient | `0 / 0`, a NaN. Predicted CIB answer: no instance. | PC-DATA-09 |
+| [count-quotient-negative](count-quotient-negative.scenario.json) | cardinality-quotient | `-1 / 1`, the Double -1.0. Predicted CIB answer: the evaluation fails. | PC-DATA-09 |
 | [count-map](count-map.scenario.json) | cardinality-variable | `count` is a Map | PC-DATA-09 |
 | [count-absent](count-absent.scenario.json) | cardinality-variable | no `count` variable | PC-DATA-09 |
 | [count-computed-negative](count-computed-negative.scenario.json) | cardinality-computed | `count = 3`, so the count is computed below zero | PC-DATA-08, PC-DATA-09 |
