@@ -30,7 +30,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 52 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 63 | 4 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 144 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 145 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation within its clauses; a default flow on a looping Activity, outside them, is the candidate CIB-DEV-0017. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2914,13 +2914,27 @@ A Signal reaches the receivers that wait when its delivery begins, and a Message
 
 The Temporal host asks 256 registry shards for the chains that wait and then each chain for its receivers, one Query each. While no instance commits and every committed wait is registered, the answers are those of one instant. The gap has two sources. The first is a commit during the scan: the chains then answer from different instants, whether an instance begins or ends a wait or writes a variable the publication's criteria read. A publication may then answer `ambiguous` although two receivers never matched at once, answer `noMatch` or start an instance although at least one receiver matched at every instant, or be delivered to a receiver that was never the only one. A Signal may in the same way miss a receiver, or reach none although one waited at every instant. A Message and a Signal's receiver are still each checked against the receiver's own state before they are applied, which finds a receiver that has gone, never one that was missed.
 
-The second source is the registration's lag. A chain commits a wait first and registers its address after that, so until the registry holds the address, a scan does not ask that chain and misses its receiver, even if no instance commits during the scan. The caller whose input opened the wait is answered only once it is registered, but a reader of the instance's state, or another instance's command, may come before that.
+The second source is the registration's lag. A chain commits a wait first and registers its address after that, so until the registry holds the address, a scan does not ask that chain and misses its receiver, even if no instance commits during the scan. The caller whose input opened the wait is answered only once it is registered, but a caller whose input to the instance was refused, a reader of its state, or another instance's command may come before that.
 
 What the host does keep is one answer a chain: a discovery keeps at most one answer of each chain and gives each occurrence in that snapshot one turn, also when a chain leaves its registry shard and returns during the scan. Separate emissions, and several catches of one chain, may act on the same chain.
 
 **Evidence:** Pinned `runtime/DefaultCorrelationHandler.java:46-72` (executions, then starts) and `:87-147` (`correlateMessageToExecutions`, one query), `persistence/entity/EventSubscriptionManager.java:94-106`; `settings/maven/init-mssql.sql:4` (`READ_COMMITTED_SNAPSHOT ON`). A probe of the compiled scan Activities, ingress and kernel over the memory population (2026-12-27) started an instance although a receiver matched throughout, delivered to a receiver that was never the only one, and answered `ambiguous` for two receivers that never matched at once, each with two commits between two shards' lookups. A probe of the compiled chain Workflow (2026-12-27) held a registration back and found the committed wait open in the chain and absent from its shard. The Signal's case of the first source follows from the same reads and was not probed, and no witness of the gap is retained. `packages/temporal-host/test/population-churn.test.ts` holds the one answer a chain.
 
 **Boundary:** Publications, broadcasts and Signal cascades of a Temporal-hosted population whose instances commit during the scan or hold a committed wait that is not registered. The memory host registers with each commit and runs a command's scan with no commit between its reads, and a Signal's receivers inside the throwing instance are read in its own step, so neither has the gap.
+
+### CIB-LIM-0206 — on the Temporal host a Message publication may fail at a receiver that took another input meanwhile
+
+**Status:** Limitation of the Temporal host under every profile; not a deviation: CIB's own command fails without effect in the same place
+
+The kernel finds a publication's receiver and delivers to it in one step (`Population.publish`), so no order of whole commands gives a publication whose only receiver was gone. The Temporal host finds the receiver in a scan and delivers to it afterwards with an Update of its own, and an input to that instance may commit between the two. The receiver checks the delivery against its own state and refuses it, and the publication answers `failed` with that receiver, the outcome `rejected` and the receiver's code, `workflow-closed` when the instance has ended. Nothing changed, and no other receiver and no start is tried. The ledger holds that answer, so a repeat under the same command identifier is answered with it; a new attempt takes a new identifier.
+
+BPMN 2.0.2 names no instant for finding and none for delivering. CIB Seven `2.2.0` finds the execution and then reads its subscription again in the same command: it throws when there is none, and it deletes the subscription only at the revision it read, so when another transaction was faster the command fails and rolls back. A discovery whose answers all hold at one instant, which closes CIB-LIM-0205, does not close this, since the delivery still comes after it.
+
+A Signal's receiver that is gone at its turn is `skipped`, which the engine contract allows ([POPULATION-SEMANTICS-SPEC](kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts), item 4), and is not this limitation.
+
+**Evidence:** Pinned `impl/cmd/MessageEventReceivedCmd.java:78-87` (the second read) and `mapping/entity/EventSubscription.xml:26-28` (the delete by revision), read and not run. `packages/differential/test/interleaving-known.ts`, "receiver gone", runs the compiled host over a stand-in for Temporal: a publication found the boundary Message of a User Task, the task was completed before the delivery came, and the publication answered `failed` with `unknown-message-subscription` (2026-12-27).
+
+**Boundary:** Message publications of a Temporal-hosted population to an instance that takes another input between the scan's answer and the delivery. The memory host has no commit between the two.
 
 ## Extension register
 
