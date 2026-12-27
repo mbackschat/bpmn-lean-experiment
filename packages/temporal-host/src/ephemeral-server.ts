@@ -22,10 +22,18 @@ export interface CachedEnvironmentOptions {
   readonly downloadDirectory: string;
 }
 
+export interface LocalEnvironmentOptions extends CachedEnvironmentOptions {
+  /** Further arguments of the CLI's `server start-dev`, such as a dynamic configuration value a test lowers. */
+  readonly serverArguments?: readonly string[];
+}
+
 /** Starts a local ephemeral server that advances time with the host clock. */
-export async function createCachedLocalEnvironment(options: CachedEnvironmentOptions): Promise<TestWorkflowEnvironment> {
+export async function createCachedLocalEnvironment(options: LocalEnvironmentOptions): Promise<TestWorkflowEnvironment> {
   return TestWorkflowEnvironment.createLocal({
-    server: { executable: await cachedExecutable(options.downloadDirectory, temporalCliVersion, `temporal-${temporalCliVersion}`) },
+    server: {
+      executable: await cachedExecutable(options.downloadDirectory, temporalCliVersion, `temporal-${temporalCliVersion}`),
+      extraArgs: [...options.serverArguments ?? []],
+    },
     client: { identity: options.identity },
   });
 }

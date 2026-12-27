@@ -1,0 +1,81 @@
+/** Small Workflows that show what the Temporal server does, apart from anything this host does with it. */
+import {
+  allHandlersFinished, condition, continueAsNew, defineQuery, defineSignal, defineUpdate, proxyActivities, setHandler,
+} from "@temporalio/workflow";
+
+/** One call of the ledger's handlers: the name it was given and the Run it ran in, counted from 1. */
+export type LedgerCall = Readonly<{ name: string; run: number }>;
+
+/** `calls` counts every call; `applied` holds a name once, however often it is offered. */
+export type LedgerState = Readonly<{ run: number; applied: ReadonlyArray<string>; calls: ReadonlyArray<LedgerCall> }>;
+
+export type LedgerInput = LedgerState & Readonly<{
+  /** Whether this Run holds an Activity that is still under way when the Run ends. */
+  holdsActivity: boolean;
+}>;
+
+/** What a sender's Activity offers, under an Update ID that is `name`. */
+export type Offer = Readonly<{ target: string; update: "add" | "held"; name: string }>;
+
+export type PremiseActivities = {
+  /** Sends the Update of an offer and returns its answer. */
+  offer(offer: Offer): Promise<string>;
+  /** Ends when the test lets it. */
+  linger(): Promise<void>;
+};
+
+/** Applies a name once and answers which call of which Run took it. The validator refuses names that begin with "refused". */
+export const add = defineUpdate<string, [string]>("add");
+/** As `add`, but answers only once `release` or `releaseAndRoll` came. */
+export const held = defineUpdate<string, [string]>("held");
+/** As `add`, and continues the ledger as new in the Workflow Task that answers. */
+export const addAndRoll = defineUpdate<string, [string]>("addAndRoll");
+export const note = defineSignal<[string]>("note");
+export const release = defineSignal("release");
+export const roll = defineSignal("roll");
+export const releaseAndRoll = defineSignal("releaseAndRoll");
+export const state = defineQuery<LedgerState>("state");
+
+const { offer, linger } = proxyActivities<PremiseActivities>({
+  startToCloseTimeout: "30s", retry: { initialInterval: "100ms", backoffCoefficient: 1 },
+});
+
+/** The target of every Update: it names what it applied, and a Run hands that to the next. */
+export async function ledger(input: LedgerInput): Promise<never> {
+  const { run } = input;
+  const applied = [...input.applied];
+  const calls = [...input.calls];
+  let released = false;
+  let rolling = false;
+  const take = (name: string): string => {
+    calls.push({ name, run });
+    if (!applied.includes(name)) applied.push(name);
+    return `call ${String(calls.length)} in run ${String(run)}`;
+  };
+  setHandler(state, () => ({ run, applied, calls }));
+  setHandler(note, (name) => { take(name); });
+  setHandler(release, () => { released = true; });
+  setHandler(roll, () => { rolling = true; });
+  setHandler(releaseAndRoll, () => { released = true; rolling = true; });
+  setHandler(add, take, { validator: (name) => { if (name.startsWith("refused")) throw new Error(`${name} is refused`); } });
+  setHandler(addAndRoll, (name) => { rolling = true; return take(name); });
+  setHandler(held, async (name) => {
+    const answer = take(name);
+    await condition(() => released);
+    return answer;
+  });
+  if (input.holdsActivity) void linger().catch(() => undefined);
+  await condition(() => rolling && allHandlersFinished());
+  return continueAsNew<typeof ledger>({ run: run + 1, applied, calls, holdsActivity: false });
+}
+
+/** Offers, and with `rolls` continues as new on `roll`, its offer still under way, to offer the same again. */
+export async function sender(request: Offer, rolls: boolean): Promise<string> {
+  let rolling = false;
+  setHandler(roll, () => { rolling = true; });
+  const answer = offer(request);
+  if (!rolls) return answer;
+  void answer.catch(() => undefined);
+  await condition(() => rolling);
+  return continueAsNew<typeof sender>(request, false);
+}

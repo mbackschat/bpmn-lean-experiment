@@ -1,0 +1,337 @@
+/**
+ * What this host's protocols take the Temporal server to do, shown on the pinned server with small Workflows of the
+ * test's own, so that a server or SDK upgrade which changes one of these answers is seen here and not in a protocol.
+ *
+ * The server's limit of Updates in one Run is lowered by its dynamic configuration, so that no test has to send the
+ * default of 2,000; the limit of Updates in flight keeps its default of 10. Both are namespace settings of the server
+ * (`history.maxTotalUpdates` and `history.maxInFlightUpdates`, `common/dynamicconfig/constants.go` of Temporal 1.31.2).
+ */
+import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
+import { after, before, test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { Context } from "@temporalio/activity";
+import { Client, Connection, WorkflowUpdateFailedError, WorkflowUpdateStage, isGrpcServiceError } from "@temporalio/client";
+import type { TestWorkflowEnvironment } from "@temporalio/testing";
+import { DefaultLogger, Worker, bundleWorkflowCode } from "@temporalio/worker";
+
+import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
+
+import {
+  add, addAndRoll, held, ledger, note, release, releaseAndRoll, roll, sender, state, type LedgerInput, type Offer, type PremiseActivities,
+} from "./fixtures/premise-workflows.ts";
+
+const projectRoot = new URL("../../../", import.meta.url);
+const taskQueue = "temporal-premises";
+const deadlineMs = 20_000;
+/** Each test's own bound, which ends a wait the server never answers. */
+const bounded = { timeout: 40_000 };
+const totalLimit = 20;
+const inFlightLimit = 10;
+
+/** `temporal.api.enums.v1.UpdateWorkflowExecutionLifecycleStage`, an Update whose outcome is known. */
+const updateCompleted = 3;
+/** gRPC statuses the server refuses with. */
+const Refusal = { NotFound: 5, ResourceExhausted: 8, FailedPrecondition: 9 } as const;
+
+type Status = Readonly<{ code: number; details: string }>;
+/** One attempt of a sender's Activity and, once it sent, what came of it. */
+type Attempt = { readonly runId: string; readonly attempt: number; answer?: string; refusal?: Status };
+
+let environment: TestWorkflowEnvironment;
+/** A client whose calls are not repeated, so a refusal is the server's own; the SDK's default repeats some itself. */
+let direct: Client;
+let worker: Worker;
+let polling: Promise<void>;
+const attempts = new Map<string, Attempt[]>();
+/** What an attempt of a sender, by Workflow ID, does before it sends. */
+const beforeSending = new Map<string, (attempt: Attempt) => Promise<void>>();
+const lingering = Promise.withResolvers<void>();
+
+const attemptsOf = (workflowId: string): Attempt[] => attempts.get(workflowId) ?? [];
+
+function statusOf(error: unknown): Status {
+  const cause = error instanceof Error && !isGrpcServiceError(error) ? error.cause : error;
+  if (!isGrpcServiceError(cause)) throw error;
+  return { code: cause.code, details: cause.details };
+}
+
+const activities: PremiseActivities = {
+  async offer({ target, update, name }) {
+    const { attempt, workflowExecution } = Context.current().info;
+    assert(workflowExecution !== undefined, "a Workflow schedules every offer");
+    const { runId, workflowId } = workflowExecution;
+    const made: Attempt = { runId, attempt };
+    attempts.set(workflowId, [...attemptsOf(workflowId), made]);
+    await beforeSending.get(workflowId)?.(made);
+    try {
+      return made.answer = await direct.workflow.getHandle(target).executeUpdate(update === "add" ? add : held, { args: [name], updateId: name });
+    } catch (error) {
+      made.refusal = statusOf(error);
+      throw error;
+    }
+  },
+  linger: () => lingering.promise,
+};
+
+before(async () => {
+  environment = await createCachedLocalEnvironment({
+    identity: taskQueue,
+    downloadDirectory: fileURLToPath(new URL(".cache/temporal-cli/", projectRoot)),
+    serverArguments: ["--dynamic-config-value", `history.maxTotalUpdates=${String(totalLimit)}`],
+  });
+  direct = new Client({ connection: await Connection.connect({ address: environment.address, interceptors: [] }) });
+  worker = await Worker.create({
+    connection: environment.nativeConnection,
+    taskQueue,
+    workflowBundle: await bundleWorkflowCode({
+      workflowsPath: fileURLToPath(new URL("fixtures/premise-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR"),
+    }),
+    activities,
+  });
+  polling = worker.run();
+}, { timeout: 60_000 });
+
+after(async () => {
+  lingering.resolve();
+  worker.shutdown();
+  await polling;
+  await direct.connection.close();
+  await environment.teardown();
+}, { timeout: 60_000 });
+
+async function until<T>(label: string, read: () => T | Promise<T>, done: (value: T) => boolean): Promise<T> {
+  const stop = Date.now() + deadlineMs;
+  for (;;) {
+    const value = await read();
+    if (done(value)) return value;
+    if (Date.now() > stop) throw new Error(`${label} not reached within ${String(deadlineMs)} ms`);
+    await delay(20);
+  }
+}
+
+const startLedger = (workflowId: string, input: Partial<LedgerInput> = {}) => environment.client.workflow.start(ledger, {
+  taskQueue, workflowId, args: [{ run: 1, applied: [], calls: [], holdsActivity: false, ...input }],
+});
+
+const startSender = (workflowId: string, request: Offer, rolls: boolean) =>
+  environment.client.workflow.start(sender, { taskQueue, workflowId, args: [request, rolls] });
+
+/** The current Run of a chain, whichever Run that is. */
+const chain = (workflowId: string) => environment.client.workflow.getHandle(workflowId);
+
+const runOf = async (workflowId: string): Promise<string> => (await chain(workflowId).describe()).runId;
+
+async function eventsOf(workflowId: string, runId: string) {
+  return (await environment.client.workflow.getHandle(workflowId, runId).fetchHistory()).events ?? [];
+}
+
+const typesOf = async (workflowId: string, runId: string) => (await eventsOf(workflowId, runId)).map(({ eventType }) => eventType);
+
+type HistoryEvent = Awaited<ReturnType<typeof eventsOf>>[number];
+
+/** The Update IDs a Run's history accepted, in its order. */
+const accepted = (events: ReadonlyArray<HistoryEvent>): string[] => events.flatMap((event) => {
+  const id = event.workflowExecutionUpdateAcceptedEventAttributes?.acceptedRequest?.meta?.updateId;
+  return typeof id === "string" ? [id] : [];
+});
+
+const addNamed = (workflowId: string, name: string): Promise<string> =>
+  direct.workflow.getHandle(workflowId).executeUpdate(add, { args: [name], updateId: name });
+
+async function statusOfCall(call: Promise<unknown>): Promise<Status> {
+  try {
+    await call;
+  } catch (error) {
+    return statusOf(error);
+  }
+  return assert.fail("the server took a call it was to refuse");
+}
+
+async function fill(workflowId: string, from: number): Promise<void> {
+  for (let index = from; index <= totalLimit; index += 1) await addNamed(workflowId, `taken-${String(index)}`);
+}
+
+const totalReached = `The limit on the total number of distinct updates in this workflow has been reached (${String(totalLimit)}).`;
+const inFlightReached = `limit on number of concurrent in-flight updates has been reached (${String(inFlightLimit)})`;
+
+test("an Update its validator refuses leaves no Event and does not count towards the limit of a Run", bounded, async () => {
+  const target = "refused-updates";
+  const { firstExecutionRunId: runId } = await startLedger(target);
+  await addNamed(target, "taken-1");
+  const written = await typesOf(target, runId);
+  for (let index = 0; index <= totalLimit; index += 1) await assert.rejects(addNamed(target, `refused-${String(index)}`), WorkflowUpdateFailedError);
+  assert.deepEqual(await typesOf(target, runId), written);
+  await fill(target, 2);
+  assert.equal((await statusOfCall(addNamed(target, "one-too-many"))).code, Refusal.FailedPrecondition);
+  assert.equal(accepted(await eventsOf(target, runId)).length, totalLimit);
+});
+
+test("an Update beyond the limit of a Run is refused without a trace, and the next Run takes its repeat", bounded, async (t: TestContext) => {
+  const [target, from] = ["full-run", "full-run-sender"];
+  const { firstExecutionRunId: runId } = await startLedger(target);
+  await fill(target, 1);
+  const written = await typesOf(target, runId);
+  const sending = await startSender(from, { target, update: "add", name: "late" }, false);
+  const refused = (await until("two refusals", () => attemptsOf(from).filter(({ refusal }) => refusal !== undefined), ({ length }) => length >= 2)).slice(0, 2);
+  for (const { refusal } of refused) {
+    assert.equal(refusal?.code, Refusal.FailedPrecondition);
+    assert(refusal.details.startsWith(totalReached), refusal.details);
+  }
+  t.diagnostic(`refused beyond the total: ${JSON.stringify(refused[0]?.refusal)}`);
+  assert.deepEqual(await typesOf(target, runId), written);
+  assert.equal((await chain(target).query(state)).calls.length, totalLimit);
+
+  await chain(target).signal(roll);
+  assert.equal(await sending.result(), `call ${String(totalLimit + 1)} in run 2`);
+  assert(!accepted(await eventsOf(target, runId)).includes("late"));
+  assert.deepEqual(accepted(await eventsOf(target, await runOf(target))), ["late"]);
+});
+
+test("an Update beyond those in flight is refused without a trace, and the next Run takes its repeat", bounded, async (t: TestContext) => {
+  const [target, from] = ["crowded-run", "crowded-run-sender"];
+  const { firstExecutionRunId: runId } = await startLedger(target);
+  const waiting = await Promise.all(Array.from({ length: inFlightLimit }, (_, index) => chain(target).startUpdate(held, {
+    args: [`held-${String(index)}`], updateId: `held-${String(index)}`, waitForStage: WorkflowUpdateStage.ACCEPTED,
+  })));
+  const written = await typesOf(target, runId);
+  const sending = await startSender(from, { target, update: "add", name: "late" }, false);
+  const refused = (await until("two refusals", () => attemptsOf(from).filter(({ refusal }) => refusal !== undefined), ({ length }) => length >= 2)).slice(0, 2);
+  for (const { refusal } of refused) assert.deepEqual(refusal, { code: Refusal.ResourceExhausted, details: inFlightReached });
+  t.diagnostic(`refused beyond those in flight: ${JSON.stringify(refused[0]?.refusal)}`);
+  assert.deepEqual(await typesOf(target, runId), written);
+
+  await chain(target).signal(releaseAndRoll);
+  assert.equal(await sending.result(), `call ${String(inFlightLimit + 1)} in run 2`);
+  assert.equal(new Set(await Promise.all(waiting.map((update) => update.result()))).size, inFlightLimit);
+  assert(!accepted(await eventsOf(target, runId)).includes("late"));
+});
+
+test("an Activity's attempt outlives the Run that scheduled it, and its late Update meets the target's own ledger", bounded, async () => {
+  const [target, from] = ["outlived", "outlived-sender"];
+  const gate = Promise.withResolvers<void>();
+  const { firstExecutionRunId: targetRun } = await startLedger(target);
+  beforeSending.set(from, async (made) => { if (made === attemptsOf(from)[0]) await gate.promise; });
+  const { firstExecutionRunId: first } = await startSender(from, { target, update: "add", name: "once" }, true);
+  await until("the first attempt under way", () => attemptsOf(from).length, (length) => length === 1);
+  await chain(from).signal(roll);
+  assert.equal(await chain(from).result(), "call 1 in run 1", "the next Run offers the same, and it is taken");
+  assert.equal(attemptsOf(from)[0]?.answer, undefined, "the first Run's attempt is still under way");
+
+  await chain(target).signal(roll);
+  await until("the target's next Run", () => runOf(target), (runId) => runId !== targetRun);
+  gate.resolve();
+  const late = await until("the late attempt's end", () => attemptsOf(from)[0], (made) => (made?.answer ?? made?.refusal) !== undefined);
+  assert.deepEqual(late, { runId: first, attempt: 1, answer: "call 2 in run 2" }, "the server forgets an Update ID with its Run, so the late Update reaches the handler");
+  assert.deepEqual((await chain(target).query(state)).applied, ["once"]);
+  assert.equal(attemptsOf(from).filter(({ runId }) => runId === first).length, 1);
+});
+
+test("an Activity whose Run ended is not tried again, and a heartbeat tells its attempt so", bounded, async (t: TestContext) => {
+  const [target, from] = ["untried", "untried-sender"];
+  const gate = Promise.withResolvers<void>();
+  let told: string | undefined;
+  await startLedger(target);
+  beforeSending.set(from, async (made) => {
+    if (made !== attemptsOf(from)[0]) return;
+    await gate.promise;
+    const context = Context.current();
+    context.heartbeat();
+    await Promise.race([context.cancelled.catch(() => undefined), delay(5_000)]);
+    told = JSON.stringify(context.cancellationDetails ?? {});
+    throw new Error("the attempt fails after its Run ended");
+  });
+  const { firstExecutionRunId: first } = await startSender(from, { target, update: "add", name: "once" }, true);
+  await until("the first attempt under way", () => attemptsOf(from).length, (length) => length === 1);
+  await chain(from).signal(roll);
+  assert.equal(await chain(from).result(), "call 1 in run 1");
+  gate.resolve();
+  await until("the late attempt's failure", () => told, (details) => details !== undefined);
+  t.diagnostic(`a heartbeat after the Run's end was told: ${String(told)}`);
+  assert.equal((JSON.parse(told ?? "{}") as { notFound?: boolean }).notFound, true);
+  // Twenty times the retry interval: an attempt the server still owed would have come.
+  await delay(2_000);
+  assert.deepEqual(attemptsOf(from).filter(({ runId }) => runId === first).map(({ attempt }) => attempt), [1]);
+});
+
+test("a second sender of an Update ID gets the first answer within a Run, also when the first sender's Run is gone", bounded, async () => {
+  const [target, from] = ["same-answer", "same-answer-sender"];
+  const { firstExecutionRunId: runId } = await startLedger(target);
+  const { firstExecutionRunId: first } = await startSender(from, { target, update: "held", name: "once" }, true);
+  await until("the first Run's Update", () => chain(target).query(state), ({ calls }) => calls.length === 1);
+  await chain(from).signal(roll);
+  await until("the next Run's attempt", () => attemptsOf(from), (made) => made.some((attempt) => attempt.runId !== first));
+  await chain(target).signal(release);
+  assert.equal(await chain(from).result(), "call 1 in run 1");
+  assert.equal((await until("the first Run's answer", () => attemptsOf(from)[0], (attempt) => attempt?.answer !== undefined))?.answer, "call 1 in run 1");
+
+  const again = await startSender(`${from}-later`, { target, update: "held", name: "once" }, false);
+  assert.equal(await again.result(), "call 1 in run 1", "an Update long completed answers another Workflow's sender");
+  assert.equal((await chain(target).query(state)).calls.length, 1);
+  assert.deepEqual(accepted(await eventsOf(target, runId)), ["once"]);
+});
+
+test("a Run continues as new in the Workflow Task that answers its waiting Updates, an Activity still under way", bounded, async () => {
+  const target = "answering-roll";
+  const { firstExecutionRunId: runId } = await startLedger(target, { holdsActivity: true });
+  const waiting = [
+    chain(target).executeUpdate(held, { args: ["first"], updateId: "first" }),
+    chain(target).executeUpdate(held, { args: ["second"], updateId: "second" }),
+  ];
+  await until("both Updates waiting", () => chain(target).query(state), ({ calls }) => calls.length === 2);
+  await until("the Activity under way", async () => (await chain(target).describe()).raw.pendingActivities ?? [], ({ length }) => length === 1);
+  await chain(target).signal(releaseAndRoll);
+  assert.deepEqual((await Promise.all(waiting)).sort(), ["call 1 in run 1", "call 2 in run 1"]);
+
+  const events = await eventsOf(target, runId);
+  const closing = events.at(-1)?.workflowExecutionContinuedAsNewEventAttributes;
+  assert(closing?.workflowTaskCompletedEventId != null, "the Run ended by continuing as new");
+  const task = String(closing.workflowTaskCompletedEventId);
+  const completed = events.filter((event) => event.workflowExecutionUpdateCompletedEventAttributes != null);
+  assert.equal(completed.length, 2);
+  const taskCompleted = events.findIndex(({ eventId }) => String(eventId) === task);
+  assert(completed.every((event) => events.indexOf(event) > taskCompleted), "one Workflow Task wrote both answers and the Run's end");
+  assert(events.every((event) => event.activityTaskCompletedEventAttributes == null), "the Activity is still under way");
+  assert.equal((await chain(target).query(state)).run, 2);
+});
+
+test("a Query sent after an answer sees its effect, also right after the Run continued as new", bounded, async () => {
+  const target = "seen";
+  await startLedger(target);
+  for (let round = 1; round <= 5; round += 1) {
+    await addNamed(target, `added-${String(round)}`);
+    assert((await chain(target).query(state)).applied.includes(`added-${String(round)}`));
+    await chain(target).signal(note, `noted-${String(round)}`);
+    assert((await chain(target).query(state)).applied.includes(`noted-${String(round)}`), "a Signal the server took is seen as well");
+    await chain(target).executeUpdate(addAndRoll, { args: [`rolled-${String(round)}`], updateId: `rolled-${String(round)}` });
+    const seen = await chain(target).query(state);
+    assert(seen.applied.includes(`rolled-${String(round)}`));
+    assert.equal(seen.run, round + 1);
+  }
+});
+
+test("a Workflow terminated before its first Workflow Task is described at once and refuses a Query and an Update", bounded, async (t: TestContext) => {
+  const workflowId = "untasked";
+  const handle = await environment.client.workflow.start(ledger, {
+    taskQueue: `${taskQueue}-nobody-polls`, workflowId, args: [{ run: 1, applied: [], calls: [], holdsActivity: false }],
+  });
+  await handle.terminate("closed before a Worker took it");
+  const { workflowService, options: { namespace } } = direct;
+  const timed = async <T>(label: string, call: Promise<T>): Promise<T> => {
+    const from = performance.now();
+    const result = await call;
+    const took = performance.now() - from;
+    t.diagnostic(`${label}: ${took.toFixed(1)} ms, ${JSON.stringify(result)}`);
+    assert(took < 2_000, `${label} took ${took.toFixed(0)} ms`);
+    return result;
+  };
+  assert.equal(await timed("describe", direct.workflow.getHandle(workflowId).describe().then(({ status }) => status.name)), "TERMINATED");
+  assert.deepEqual(await timed("Query", statusOfCall(workflowService.queryWorkflow({
+    namespace, execution: { workflowId }, query: { queryType: state.name },
+  }))), { code: Refusal.FailedPrecondition, details: "Workflow execution closed before WorkflowTaskStarted event" });
+  assert.deepEqual(await timed("Update", statusOfCall(workflowService.updateWorkflowExecution({
+    namespace, workflowExecution: { workflowId }, request: { meta: { updateId: "late" }, input: { name: add.name } },
+    waitPolicy: { lifecycleStage: updateCompleted },
+  }))), { code: Refusal.NotFound, details: "workflow execution already completed" });
+});
