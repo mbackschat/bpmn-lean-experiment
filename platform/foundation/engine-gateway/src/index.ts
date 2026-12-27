@@ -160,7 +160,8 @@ export {
 export type DefinitionVersionRegistrationResult =
   | Readonly<{ status: EngineDeploymentStatus.Registered }>
   | Readonly<{
-      status: EngineDeploymentStatus.Refused | EngineDeploymentStatus.Undecided | EngineDeploymentStatus.IntegrityFailure;
+      status: EngineDeploymentStatus.Refused | EngineDeploymentStatus.Undecided | EngineDeploymentStatus.Unproducible |
+        EngineDeploymentStatus.IntegrityFailure;
       failure: Readonly<{ code: string; evidence: string }>;
     }>
   | Readonly<{ status: EngineDeploymentStatus.NotTaken; code: string }>;

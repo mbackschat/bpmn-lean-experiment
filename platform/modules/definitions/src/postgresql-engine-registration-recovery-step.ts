@@ -4,7 +4,7 @@ import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { DefinitionArtifactIntegrityError } from "./contracts.js";
 import type { DefinitionEngineRegistration, DefinitionMetadata, ExactArtifactStore } from "./contracts.js";
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
-import { registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
+import { UnproducibleVersion, registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
 import {
   PostgresqlDefinitionRepository,
   recordPostgresqlEngineRegistration,
@@ -63,7 +63,7 @@ export class PostgresqlEngineRegistrationRecoveryStep {
       try {
         answers.push({
           definition,
-          registration: await registerRetainedDefinitionVersion(this.#options.registrar, definition, retained),
+          registration: await registerRetainedDefinitionVersion(this.#options.registrar, definition, retained, UnproducibleVersion.LeavePending),
         });
       } catch {
         return retryHostUnavailable();
