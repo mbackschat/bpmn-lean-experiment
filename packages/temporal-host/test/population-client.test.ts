@@ -1,7 +1,7 @@
 /**
- * A population ingress's refusal before acceptance is an answer of the population port, never an error: the client
- * answers it as `{ refused }`, any other failure propagates as the infrastructure's, and the Timer firing Activity
- * retries only a full queue. A pending command's answer is read by a Query until it settled. The Temporal client here is a
+ * A population ingress's refusal before acceptance is an answer of the population port, `{ refused }`, unless time alone
+ * ends it: then the client throws that the ingress did not take the request, as any other failure propagates as the
+ * infrastructure's, and the Timer firing Activity retries it. A pending command's answer is read by a Query until it settled. The Temporal client here is a
  * stub of the calls each makes, so this runs without a server.
  */
 import assert from "node:assert/strict";
@@ -16,6 +16,8 @@ const { createPopulationActivities } = await import(new URL("../dist/population-
   typeof import("../src/population-activities.ts");
 const { populationCommandDigest } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
+const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as
+  typeof import("../src/not-taken.ts");
 const { Scheduling, rejectionType } = await import(new URL("../dist/protocol.js", import.meta.url).href) as
   typeof import("../src/protocol.ts");
 
@@ -32,12 +34,30 @@ function failingClient(failure: Error): Client {
 const rejected = (code: string): Error =>
   new WorkflowUpdateFailedError("Workflow Update failed", ApplicationFailure.create({ message: code, type: rejectionType, nonRetryable: true }));
 
-test("a command or registration the ingress refuses before acceptance answers the refusal", async () => {
-  const population = new PopulationClient(failingClient(rejected("host.population.queueFull")), "queue", "P", config);
-  assert.deepEqual(await population.command("broadcast", { commandId: "b" }), { refused: "host.population.queueFull" });
-  const registering = new PopulationClient(failingClient(rejected("host.population.configurationConflict")), "queue", "P", config);
-  assert.deepEqual(await registering.registerDeployment({ deploymentRequestId: "d", digest: "d", program: {} }),
-    { refused: "host.population.configurationConflict" });
+const conflict = "host.population.configurationConflict";
+/** What the ingress refuses only for the moment: its queue, waiting hand-offs or its room at rest or while it rolls over. */
+const passing = ["host.population.queueFull", "host.population.handOffsWaiting", "host.capacity.continuation"];
+const deployment = { deploymentRequestId: "d", digest: "d", program: {} };
+
+const notTaken = (code: string) => (error: unknown): boolean => error instanceof NotTakenError && error.code === code;
+
+test("a command or registration the ingress refuses for good answers the refusal", async () => {
+  const population = new PopulationClient(failingClient(rejected(conflict)), "queue", "P", config);
+  assert.deepEqual(await population.command("broadcast", { commandId: "b" }), { refused: conflict });
+  assert.deepEqual(await population.registerDeployment(deployment), { refused: conflict });
+});
+
+// The ingress answers a registration's refusal after its validator as the Update's result, a command's as its failure.
+test("a command or registration the ingress could not take at that moment is a not-taken error, never an answer", async () => {
+  const answering = (code: string) => ({ workflow: { executeUpdateWithStart: async () => ({ refused: code }) } }) as unknown as Client;
+  for (const code of passing) {
+    const population = new PopulationClient(failingClient(rejected(code)), "queue", "P", config);
+    await assert.rejects(population.command("broadcast", { commandId: "b" }), notTaken(code));
+    await assert.rejects(population.registerDeployment(deployment), notTaken(code));
+    await assert.rejects(new PopulationClient(answering(code), "queue", "P", config).registerDeployment(deployment), notTaken(code));
+  }
+  assert.deepEqual(await new PopulationClient(answering("host.population.deploymentCapacity"), "queue", "P", config)
+    .registerDeployment(deployment), { refused: "host.population.deploymentCapacity" });
 });
 
 test("any other failure of the Update propagates, never as a refusal", async () => {
@@ -76,17 +96,16 @@ test("a pending command's client reads on past a Query the busy ingress had no r
   await assert.rejects(pending([failing(internal)]).command(), (error: unknown) => error === internal);
 });
 
-test("a Timer firing retries the refusals a drain ends, a full queue and waiting hand-offs, and fails for good on any other", async () => {
+test("a Timer firing retries a refusal that ends by itself and fails for good on any other", async () => {
   const firing = { population: "P", config, deploymentId: 1, startEvent: "Start", dueMs: 0, commandId: "firing" };
   const fire = (code: string) => new MockActivityEnvironment(undefined, { client: failingClient(rejected(code)) })
     .run(createPopulationActivities().fireTimerStart, firing);
-  for (const [code, nonRetryable] of [
-    ["host.population.queueFull", false], ["host.population.handOffsWaiting", false], ["host.population.configurationConflict", true],
-    ["host.capacity.continuation", true],
-  ] as const) {
+  // Temporal retries every error an Activity throws unless it is an ApplicationFailure marked otherwise.
+  for (const code of passing) await assert.rejects(fire(code), notTaken(code));
+  for (const code of [conflict, "host.capacity.stimulus"]) {
     await assert.rejects(fire(code), (error: unknown) => {
       assert.ok(error instanceof ApplicationFailure, `${code}: ${String(error)}`);
-      assert.deepEqual([error.message, error.type, error.nonRetryable], [code, "PopulationRefused", nonRetryable]);
+      assert.deepEqual([error.message, error.type, error.nonRetryable], [code, "PopulationRefused", true]);
       return true;
     });
   }

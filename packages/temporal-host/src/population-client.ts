@@ -2,7 +2,8 @@
  * A population's client: it registers deployments with the population ingress and submits population commands to it,
  * each by Update-with-Start, so the first call starts the ingress and every later one reaches the running one. Every
  * call names the chain configuration it expects, and an ingress running with another refuses it
- * (`host.population.configurationConflict`). A refusal before acceptance is answered as `{ refused }`. A command answered
+ * (`host.population.configurationConflict`). A refusal before acceptance is answered as `{ refused }`, unless time alone
+ * ends it: then the ingress did not take the request, which is thrown (`NotTakenError`). A command answered
  * `pending`, since the ingress lets only a few Updates wait for their answers, is read back from `populationResult`.
  *
  * The server's refusal of an Update past the ingress's unfinished ones is no such answer but transport's, which the SDK's
@@ -18,7 +19,9 @@ import {
   type Client,
 } from "@temporalio/client";
 
+import { Refuser } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
+import { unlessNotTaken } from "./not-taken.js";
 import {
   deploymentWorkflowId,
   keyShardWorkflowId,
@@ -52,17 +55,18 @@ import {
 
 type Ingress = (args: PopulationIngressArgs) => Promise<void>;
 
-/** The Update's answer, or the refusal the ingress's validator or handler raised before it took the request. */
-async function refusing<T>(call: () => Promise<T>): Promise<T | PopulationRefusal> {
-  try {
-    return await call();
-  } catch (error) {
+/**
+ * The Update's answer, or the refusal the ingress's validator or handler raised or answered before it took the request,
+ * thrown when it ends by itself.
+ */
+async function refusing<T extends object>(call: () => Promise<T>): Promise<T | PopulationRefusal> {
+  return unlessNotTaken<T>(Refuser.Ingress, await call().catch((error: unknown): PopulationRefusal => {
     if (error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
         error.cause.type === rejectionType) {
       return { refused: error.cause.message };
     }
     throw error;
-  }
+  }));
 }
 
 /**

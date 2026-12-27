@@ -75,6 +75,37 @@ export function capacityCode(bound: CapacityBound): string {
   return `${capacityCodePrefix}${bound}`;
 }
 
+/** Who refuses a request under a bound: an instance's process chain, or its population's ingress. */
+export enum Refuser {
+  Chain = "chain",
+  Ingress = "ingress",
+}
+
+/**
+ * Whose refusal under a bound time alone ends, `null` where only another request, or none, would be taken: a chain's
+ * Update fence opens as its Updates answer and its Run continues as new. The continuation bound differs by refuser. A
+ * chain refuses a step whose own result is too large, which every repeat meets again; an ingress refuses for the room
+ * its queue, ledger or rollover takes at that moment, since what it always holds leaves room for the largest request
+ * (`population-capacity.test.ts`). `endsByItself` (`not-taken.ts`) reads this table with the population's own codes.
+ */
+export const passingRefuser: Readonly<Record<CapacityBound, Refuser | null>> = {
+  [CapacityBound.Program]: null,
+  [CapacityBound.ElementIdentifier]: null,
+  [CapacityBound.Start]: null,
+  [CapacityBound.Stimulus]: null,
+  [CapacityBound.State]: null,
+  [CapacityBound.PublicationBatch]: null,
+  [CapacityBound.PendingActivities]: null,
+  [CapacityBound.EffectRequest]: null,
+  [CapacityBound.PendingTimers]: null,
+  [CapacityBound.EffectResult]: null,
+  [CapacityBound.EffectFailure]: null,
+  [CapacityBound.Continuation]: Refuser.Ingress,
+  [CapacityBound.Runs]: null,
+  [CapacityBound.Updates]: Refuser.Chain,
+  [CapacityBound.UpdatesInFlight]: Refuser.Chain,
+};
+
 /** The UTF-8 length of `text`, counted without encoding it; a lone surrogate counts as the three bytes of U+FFFD. */
 export function utf8Bytes(text: string): number {
   let bytes = 0;

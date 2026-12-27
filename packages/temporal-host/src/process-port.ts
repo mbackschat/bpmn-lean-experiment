@@ -40,6 +40,10 @@ export interface ProcessDescription {
   readonly memo: Readonly<Record<string, JsonValue>> | null;
 }
 
+/**
+ * The process chains by Workflow ID. A chain's refusal of an input is its `rejected` verdict; an input the chain only had
+ * no room for at that moment is thrown as `NotTakenError`, since a verdict is recorded and that input was never judged.
+ */
 export interface ProcessHost {
   start(request: StartRequest): Promise<CommandResult>;
   command(workflowId: string, stimulus: JsonValue): Promise<CommandResult>;
@@ -54,8 +58,9 @@ export interface ProcessHost {
 /**
  * One population's ingress as its caller uses it, under the chain configuration the caller gave: a registration or
  * command under another configuration than the running ingress's is refused (`host.population.configurationConflict`),
- * as is a command the full queue cannot take. Such a refusal before acceptance is answered as `{ refused }`; a thrown
- * error is the infrastructure's. Readings take no configuration, as the ingress's Queries do.
+ * as is a command past the stimulus bound. Such a refusal before acceptance is answered as `{ refused }`; a refusal time
+ * alone ends, as a full queue's, is thrown as `NotTakenError`, and any other thrown error is the infrastructure's. Either
+ * way the caller may make the same request again. Readings take no configuration, as the ingress's Queries do.
  */
 export interface PopulationHost {
   readonly population: string;

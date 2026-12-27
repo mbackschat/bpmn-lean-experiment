@@ -14,7 +14,7 @@
  * needs them uses the hosted witnesses.
  */
 import { canonicalJson } from "./canonical-json.js";
-import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
+import { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
 import { judgeCommitted, type ChainFrame, type Judged } from "./chain-candidate.js";
 import {
   Scheduling,
@@ -29,6 +29,7 @@ import {
 } from "./host-contract.js";
 import { applyInput, assertNever, clockStimulus, hostOwnsLogicalTime } from "./host-machine.js";
 import { kernelPort } from "./kernel-port.js";
+import { unlessNotTaken } from "./not-taken.js";
 import { populationCommandDigest, processInstanceWorkflowId } from "./population-address.js";
 import type {
   CommandAnswer,
@@ -183,7 +184,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         const answer = held.driver.deploy(request.deploymentRequestId, request.digest,
           refusal === null ? program : { refused: refusal }, this.now());
         if ("deploymentId" in answer) held.programs.set(answer.deploymentId, request.program);
-        return answer;
+        return unlessNotTaken(Refuser.Ingress, answer);
       },
       deployment: async (deploymentRequestId): Promise<DeploymentAnswer | null> => {
         return this.#populations.get(name)?.driver.requested(deploymentRequestId) ?? null;
@@ -203,7 +204,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
           return { refused: `malformed-command: ${error instanceof Error ? error.message : String(error)}` };
         }
         const answered = held.driver.command(command.commandId, kind, command, populationCommandDigest(kind, command), this.now());
-        return "refused" in answered ? { refused: answered.refused } : answered.answer as unknown as CommandAnswer;
+        return unlessNotTaken(Refuser.Ingress,
+          "refused" in answered ? { refused: answered.refused } : answered.answer as unknown as CommandAnswer);
       },
       result: async (commandId): Promise<PopulationResult> => {
         const held = ingress();

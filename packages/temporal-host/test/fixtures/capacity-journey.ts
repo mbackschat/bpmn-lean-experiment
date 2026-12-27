@@ -17,6 +17,8 @@ import type { HostConfig } from "../../src/protocol.ts";
 
 const { canonicalBytes, chainCapacity } = await import(new URL("../../dist/capacity.js", import.meta.url).href) as
   typeof import("../../src/capacity.ts");
+const { NotTakenError } = await import(new URL("../../dist/not-taken.js", import.meta.url).href) as
+  typeof import("../../src/not-taken.ts");
 
 const projectRoot = new URL("../../../../", import.meta.url);
 
@@ -404,7 +406,16 @@ function freeableProgram(key: string, startEvent: string): Promise<JsonValue> {
  * once, so the ingress's ledger holds an entry for each (`freeHandoffRoom`). Answers whether the ingress took every
  * deployment and firing.
  */
-export async function handoffPopulation(host: ProcessHost, population: PopulationHost, config: HostConfig, chains: HandoffChains,
+export async function handoffPopulation(...setup: Parameters<typeof populated>): Promise<boolean> {
+  try {
+    return await populated(...setup);
+  } catch (error) {
+    if (error instanceof NotTakenError) return false;
+    throw error;
+  }
+}
+
+async function populated(host: ProcessHost, population: PopulationHost, config: HostConfig, chains: HandoffChains,
   emitter: keyof Omit<HandoffPrograms, "receiver" | "collector"> = "emitter",
   receiver: "receiver" | "collector" = "receiver"): Promise<boolean> {
   const programs = await handoffPrograms();

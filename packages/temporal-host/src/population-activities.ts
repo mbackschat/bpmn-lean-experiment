@@ -47,7 +47,6 @@ import { expandStrings } from "./wire-codec.js";
 import { PageFill, type PackedChainSignals, type ScanCursor, type ScanPage } from "./population-scan.js";
 import { snapshotPage, type SnapshotPage } from "./population-snapshot.js";
 import { readPages } from "./capacity.js";
-import { drainingCodes } from "./population.js";
 import type { JsonValue, ReachOutcome } from "./port.js";
 import {
   deploymentConditionalStartsQuery,
@@ -412,11 +411,9 @@ export function createPopulationActivities(): PopulationActivities {
         commandId: request.commandId, deploymentId: request.deploymentId, startEvent: request.startEvent, dueMs: request.dueMs,
       });
       if (!("refused" in answer)) return answer;
-      // A full queue and waiting hand-offs drain, so their refusals are retried; any other refusal before acceptance
-      // answers every retry alike.
-      throw ApplicationFailure.create({
-        message: answer.refused, type: "PopulationRefused", nonRetryable: !drainingCodes.has(answer.refused),
-      });
+      // The client throws a refusal that ends by itself (`NotTakenError`), which Temporal retries; this one answers every
+      // retry alike.
+      throw ApplicationFailure.create({ message: answer.refused, type: "PopulationRefused", nonRetryable: true });
     },
   });
 }

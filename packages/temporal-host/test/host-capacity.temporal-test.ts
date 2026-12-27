@@ -37,6 +37,7 @@ import type { PopulationActivities } from "../src/population-contract.ts";
 import * as fx from "./fixtures/capacity-journey.ts";
 import { Order, inAWord, orderInstances, orderProgram, orderPublication, reachedBy, reachedTask, recall } from "./fixtures/order-burst.ts";
 
+const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as typeof import("../src/not-taken.ts");
 const { populationIngressWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
 
@@ -350,8 +351,9 @@ test("start barrier: a start whose Signal the full ingress defers answers after 
   assert.equal(deployed.deploymentId, 1);
   const started = await within("the late start", lateStart(client, deployed.deploymentId));
   assert.equal(started.outcome, "committed");
-  assert.deepEqual(await ingress.command("broadcast", { kind: "broadcast", commandId: "after-start", address: { kind: "named", name: "go" }, variables: [] } as never),
-    { refused: "host.population.handOffsWaiting" }, "the caller's next command waits behind the start's Signal");
+  await assert.rejects(ingress.command("broadcast", { kind: "broadcast", commandId: "after-start", address: { kind: "named", name: "go" }, variables: [] } as never),
+    (error: unknown) => error instanceof NotTakenError && error.code === "host.population.handOffsWaiting",
+    "the caller's next command waits behind the start's Signal");
   await fx.freeHandoffRoom(ingress);
   await until("the start's hand-off settled", () => ingress.backlog(), (backlog) => backlog === 0);
 });

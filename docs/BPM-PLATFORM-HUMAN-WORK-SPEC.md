@@ -281,7 +281,7 @@ reserved      -> submitting -> committed
 indeterminate -> submitting
 ```
 
-Only `reserved` may initiate the first engine call. Reconciliation may move `indeterminate` back to `submitting` only for the byte-equivalent retained action. A possibly transmitted action never becomes a different dispatchable action. Exact retries use the same content-bound engine command, so response loss or platform restart cannot create a second semantic completion.
+Only `reserved` may initiate the first engine call. Reconciliation may move `indeterminate` back to `submitting` only for the byte-equivalent retained action. A possibly transmitted action never becomes a different dispatchable action. Exact retries use the same content-bound engine command, so response loss or platform restart cannot create a second semantic completion. A chain that had no room for the completion at that moment (`host.capacity.updatesInFlight`, `host.capacity.updates`) judged nothing: the engine throws, as for a lost connection, and the action is `indeterminate`, never `rejected`.
 
 The retained-action lookup and actor/content binding run before current-task authorization only when `actionId` already exists. That rule applies equally to retained `committed`, `rejected`, `indeterminate`, and `processClosed` results. It lets an exact response-loss retry observe the original result after the engine task and platform claim have disappeared, while a new action still requires a fresh visible task and live claim.
 
@@ -292,7 +292,7 @@ The existing engine result maps exactly:
 | `semantic/committed` with matching command identity | `committed` | increment the claim generation, clear the claim, retain the terminal action result, and await the next fresh task observation |
 | `semantic/rolledBack`, `semantic/rejected`, `semantic/semanticFailure`, or `semantic/unsupported` | `rejected` preserving the exact semantic outcome | retain the current claim, retain the terminal action result, clear its active-action slot, and permit a new action after refresh |
 | `processClosed` with an exact matching retained receipt | `rejected` preserving `processClosed` | close the registration, increment the generation, clear the claim, and retain the terminal action result |
-| `processUnknown`, retention-indistinguishable absence, or infrastructure loss after possible transmission | `indeterminate` | retain the claim and active-action slot; permit only the same action to reconcile |
+| `processUnknown`, retention-indistinguishable absence, infrastructure loss after possible transmission, or a chain without room at that moment | `indeterminate` | retain the claim and active-action slot; permit only the same action to reconcile |
 
 The `processClosed` receipt is checked against the exact hosting Process before classification and remains engine evidence rather than a new Work HTTP field. Its public engine discriminator is preserved as `processClosed`; success is never inferred from a closed Process.
 

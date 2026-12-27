@@ -33,7 +33,7 @@ import {
   type EngineProfile,
   type EngineValue,
 } from "@bpmn-lean/engine-api";
-import { Scheduling } from "@bpmn-lean/temporal-host/host";
+import { NotTakenError, Scheduling } from "@bpmn-lean/temporal-host/host";
 
 import { cibProfile, deployed, limits, scenarioBytes, servesEverything, sha256, testHost, testPopulation, type TestHost } from "./support.ts";
 
@@ -302,4 +302,21 @@ test("a population running under another chain configuration refuses a registrat
   const published = await publishEngineMessage(request(host, { criteria: onOrder("A-1") }));
   assert.equal(published.status === EngineMessagePublicationStatus.Resolved && published.result.resolution.kind,
     EnginePopulationResolutionKind.Committed, "the refused requests left the population unchanged");
+});
+
+// The population takes the publication once its queue drained, so the caller is told so and nothing is recorded.
+test("a publication the population could not take at that moment is refused with its code and takes effect when repeated", async () => {
+  const host = await waitingOrders();
+  const code = "host.population.queueFull";
+  const full = { ...host, population: { ...host.population, command: () => Promise.reject(new NotTakenError(code)) } };
+  assert.deepEqual(await publishEngineMessage(request(host, { host: full, criteria: onOrder("A-1") })), {
+    status: EngineMessagePublicationStatus.Refused,
+    failure: { code, evidence: `The population refused the publication before accepting it (${code}).` },
+  });
+  const lost = new Error("connection lost");
+  await assert.rejects(publishEngineMessage(request(host, { host: { ...full, population: { ...full.population, command: () => Promise.reject(lost) } } })),
+    (error: unknown) => error === lost);
+  const published = await publishEngineMessage(request(host, { criteria: onOrder("A-1") }));
+  assert.equal(published.status === EngineMessagePublicationStatus.Resolved && published.result.resolution.kind,
+    EnginePopulationResolutionKind.Committed);
 });

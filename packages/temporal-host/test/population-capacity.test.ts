@@ -357,7 +357,8 @@ test("4,096 Timer ledger entries of 255-character start identifiers reach the le
 // What the ingress holds at rest between commands is numbers and counts its capacity rows bound, so no input within the
 // declared bounds fills it: only queued commands and emits, which settle, take the room an admission measures. Each
 // figure is its widest: ordinals, tickets and instants at the largest safe integer, a start's position below 100,000,
-// since a program within the program bound holds fewer start events, and every ledger entry a start of its own.
+// since a program within the program bound holds fewer start events, and every ledger entry a start of its own. So an
+// ingress's continuation refusal ends by itself (`passingRefuser`): without a queue it takes the largest command.
 test("the ingress's widest state at rest between commands leaves room for an admission beside the answer reserve", () => {
   const widest = Number.MAX_SAFE_INTEGER;
   const deployments = populationCapacity.deployments;
@@ -373,7 +374,9 @@ test("the ingress's widest state at rest between commands leaves room for an adm
   const room = frame.continuationBytes - carry.answerReserve(frame) - resting;
   // The widest state, measured 2026-12-09: 171,927 bytes at rest with 256 registry shards' counts, leaving 90,194 for queued items.
   assert.ok(room > 64 * 1_024, `${String(room)} bytes of room beside ${String(resting)} at rest`);
-  assert.ok(carry.admittedAtRest(frame, state) !== null);
+  const shell = { kind: "broadcast", commandId: "00000000-0000-4000-8000-000000000000", variables: "" };
+  const largest = { ...shell, variables: "v".repeat(chainCapacity.stimulusBytes - JSON.stringify(shell).length) };
+  assert.ok("state" in population.enqueueCommand(frame, state, shell.commandId, "broadcast", largest, "d".repeat(64), []));
 });
 
 test("a key shard whose records would pass its room refuses the deployment with its own code before it takes an ordinal", async () => {
