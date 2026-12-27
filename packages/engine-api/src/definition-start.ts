@@ -103,19 +103,20 @@ export type EngineDefinitionStartDescriptionRequest = Readonly<{
 export async function prepareBpmnDefinitionVersionStart(
   request: EngineDefinitionStartPreparationRequest & Readonly<{ host: EngineHost }>,
 ): Promise<EngineDefinitionStartPreparationResult> {
-  const prepared = await prepare(snapshot(request), request.host);
+  const { host } = request;
+  const prepared = await prepare(snapshot(request), host);
   if ("failure" in prepared) return prepared;
   const { source, definition } = prepared.compiled.compilation;
-  const deployment = await registeredDeployment(request.host, prepared.compiled);
+  const deployment = await registeredDeployment(host, prepared.compiled);
   if ("code" in deployment) return { status: EngineDefinitionStartStatus.Rejected, source, definition, failure: deployment };
   return {
     status: EngineDefinitionStartStatus.Admitted,
     source,
     definition,
     processInstanceId: prepared.processInstanceId,
-    locator: engineProcessLocatorForCanonicalProcess(request.host.population.population, prepared.processInstanceId),
+    locator: engineProcessLocatorForCanonicalProcess(host.population.population, prepared.processInstanceId),
     intent: prepared.intent,
-    deployment: deploymentScope(request.host, deployment),
+    deployment: deploymentScope(host, deployment),
   };
 }
 
@@ -124,7 +125,9 @@ export async function startPreparedBpmnDefinitionVersion(
   request: EnginePreparedDefinitionStartRequest,
 ): Promise<EngineDefinitionStartResult> {
   const expected = { protocol: request.expectedIntent.protocol, intentSha256: request.expectedIntent.intentSha256 };
-  const prepared = await prepare(snapshot(request), request.host);
+  const { host } = request;
+  const deployment = { ...request.deployment };
+  const prepared = await prepare(snapshot(request), host);
   if ("failure" in prepared) return prepared;
   const { source, definition } = prepared.compiled.compilation;
   if (!sameIntent(prepared.intent, expected)) {
@@ -138,7 +141,7 @@ export async function startPreparedBpmnDefinitionVersion(
       },
     };
   }
-  const dispatched = await dispatchStart(request.host, prepared, request.deployment);
+  const dispatched = await dispatchStart(host, prepared, deployment);
   switch (dispatched.kind) {
     case StartDispatchKind.Started:
       return { status: EngineDefinitionStartStatus.Started, source, definition, processInstanceId: prepared.processInstanceId };
@@ -151,9 +154,10 @@ export async function startPreparedBpmnDefinitionVersion(
 
 /** Preparation followed by its own prepared start. */
 export async function startBpmnDefinitionVersion(request: EngineDefinitionStartRequest): Promise<EngineDefinitionStartResult> {
-  const prepared = await prepareBpmnDefinitionVersionStart(request);
+  const start = { ...snapshot(request), host: request.host };
+  const prepared = await prepareBpmnDefinitionVersionStart(start);
   if (prepared.status !== EngineDefinitionStartStatus.Admitted) return prepared;
-  return startPreparedBpmnDefinitionVersion({ ...request, expectedIntent: prepared.intent, deployment: prepared.deployment });
+  return startPreparedBpmnDefinitionVersion({ ...start, expectedIntent: prepared.intent, deployment: prepared.deployment });
 }
 
 /** Compares the intent the host retained for the instance with the expected one. */

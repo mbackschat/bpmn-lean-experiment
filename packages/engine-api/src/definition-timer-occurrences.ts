@@ -108,6 +108,7 @@ export async function listEngineTimerStartOccurrences(
   if (!Number.isSafeInteger(request.limit) || request.limit <= 0 || request.limit > engineTimerOccurrenceListLimit) {
     throw new RangeError(`limit must be an integer from 1 to ${String(engineTimerOccurrenceListLimit)}`);
   }
+  const { fromEpochMs, limit } = request;
   const prepared = await prepareTimerStart(request);
   if ("refusal" in prepared) {
     return {
@@ -117,7 +118,7 @@ export async function listEngineTimerStartOccurrences(
       failure: prepared.failure,
     };
   }
-  return { status: EngineTimerStartOccurrencesStatus.Listed, occurrences: prepared.occurrences(request.fromEpochMs, request.limit) };
+  return { status: EngineTimerStartOccurrencesStatus.Listed, occurrences: prepared.occurrences(fromEpochMs, limit) };
 }
 
 /** The occurrence due at `dueAtEpochMs`, or `timer-occurrence-unknown` when none is. */
@@ -142,14 +143,16 @@ export async function prepareTimerStart(request: EngineTimerStartDefinitionReque
   const profile = snapshotProfile(request.profile);
   const expectedProcessId = requireWireString(request.expectedProcessId, "expectedProcessId");
   const timerStart = structuredClone(request.timerStart);
+  const expectedStarts = structuredClone(request.expectedStarts);
+  const { host, version, expectedByteLength } = request;
   const read = await compileProgram({
     bytes: Uint8Array.from(request.bytes), sourceId, expectedSha256, profile, sourceOverlay: snapshotOverlay(request.sourceOverlay),
     limits: { maxBytes: request.limits.maxBytes, parserDeadlineMs: request.limits.parserDeadlineMs },
   });
   if (!("program" in read)) return integrityFailure(EngineDefinitionScheduleIntegrityCode.CompilationRejected, read.diagnostics[0].evidence);
-  const compiled = atVersion(read, request.version);
+  const compiled = atVersion(read, version);
   const { source, definition } = compiled.compilation;
-  if (source.id !== sourceId || source.sha256 !== expectedSha256 || source.byteLength !== request.expectedByteLength ||
+  if (source.id !== sourceId || source.sha256 !== expectedSha256 || source.byteLength !== expectedByteLength ||
       definition.ref.definitionKey !== expectedProcessId || definition.profile !== profile.id) {
     return integrityFailure(EngineDefinitionScheduleIntegrityCode.IdentityDrift,
       "Compiled source and definition identity did not match the stored definition version.");
@@ -157,15 +160,15 @@ export async function prepareTimerStart(request: EngineTimerStartDefinitionReque
   const starts = compiled.compilation.capabilities.starts;
   const selected = starts.filter((start) =>
     start.startEventId === timerStart.startEventId && start.schedule !== null && sameJson(start.schedule, timerStart.schedule));
-  if (!sameJson(starts, request.expectedStarts) || selected.length !== 1) {
+  if (!sameJson(starts, expectedStarts) || selected.length !== 1) {
     return integrityFailure(EngineDefinitionScheduleIntegrityCode.CapabilityDrift,
       "The compiled Timer start did not match the stored definition version.");
   }
-  const refusal = engineHostRefusal(compiled.compilation.hostRequirements, request.host.served);
+  const refusal = engineHostRefusal(compiled.compilation.hostRequirements, host.served);
   if (refusal !== null) {
     return rejected({ code: refusal, evidence: `The deployment does not serve what the definition requires (${refusal}).` });
   }
-  const deployment = await registeredDeployment(request.host, compiled);
+  const deployment = await registeredDeployment(host, compiled);
   if ("code" in deployment) return rejected(deployment);
   const program = decodeProgram(compiled.program);
   if (!program.ok) throw new TypeError(`a compiled program decodes: ${program.refusal}`);
@@ -178,7 +181,7 @@ export async function prepareTimerStart(request: EngineTimerStartDefinitionReque
   const startEventId = timerStart.startEventId;
   return {
     compiled,
-    population: request.host.population.population,
+    population: host.population.population,
     deployment,
     startEventId,
     occurrences: (fromMs, limit) => (timerOccurrences(summary, startEventId, fromMs, limit) ?? []).map((dueAtEpochMs) =>

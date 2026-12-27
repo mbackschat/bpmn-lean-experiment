@@ -203,7 +203,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         return unlessNotTaken(Refuser.Ingress, answer);
       },
       deployment: async (deploymentRequestId): Promise<DeploymentRequestRecord | null> => {
-        return this.#populations.get(name)?.driver.requested(deploymentRequestId) ?? null;
+        // A copy, as a Query answers one: the caller's record is not the registry's.
+        return structuredClone(this.#populations.get(name)?.driver.requested(deploymentRequestId) ?? null);
       },
       deployments: async (): Promise<readonly RegisteredDeployment[]> => {
         const held = this.#populations.get(name);

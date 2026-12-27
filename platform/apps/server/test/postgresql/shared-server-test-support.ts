@@ -136,9 +136,9 @@ export function createCrossReplicaEngineRuntime(
         processInstanceId: request.processInstanceId,
         locator: `shared:${request.processInstanceId}`,
         intent: directIntent,
-        deployment: { population: "test-population", deploymentId: 1, programSha256: "0".repeat(64) },
+        deployment: { population: "test-population", deploymentId: 1, deploymentRequestId: "test-registration", programSha256: "0".repeat(64) },
       }),
-      definitionVersionDeployment: async () => ({ population: "test-population", deploymentId: 1, programSha256: "0".repeat(64) }),
+      definitionVersionDeployment: async () => ({ population: "test-population", deploymentId: 1, deploymentRequestId: "test-registration", programSha256: "0".repeat(64) }),
       startPreparedDefinitionVersion: async (request: Readonly<{
         bytes: Uint8Array;
         sourceId: string;
@@ -212,7 +212,7 @@ export function createCrossReplicaEngineRuntime(
         source("message-prepare", request);
         return { status: "admitted", intent: messageIntent };
       },
-      deployment: async () => ({ population: "test-population", deploymentId: 1, programSha256: "0".repeat(64) }),
+      deployment: async () => ({ population: "test-population", deploymentId: 1, deploymentRequestId: "test-registration", programSha256: "0".repeat(64) }),
       start: async (request: SourceBoundRequest & Readonly<{
         expectedIntent: typeof messageIntent;
       }>) => {

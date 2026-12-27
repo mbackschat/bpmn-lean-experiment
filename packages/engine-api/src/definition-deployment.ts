@@ -103,6 +103,7 @@ export type EngineDeploymentResult =
 
 /** Recompiles the stored version, checks it is what the platform stored, and registers it with the population. */
 export async function registerEngineDeployment(request: EngineDeploymentRequest): Promise<EngineDeploymentResult> {
+  const { host } = request;
   const compiled = await compileStored(request);
   if ("status" in compiled) return compiled;
   if (canonicalBytes(compiled.program) > chainCapacity.programBytes) {
@@ -111,7 +112,7 @@ export async function registerEngineDeployment(request: EngineDeploymentRequest)
   }
   let answer;
   try {
-    answer = await request.host.population.registerDeployment({
+    answer = await host.population.registerDeployment({
       deploymentRequestId: engineDeploymentRequestId(compiled.compilation.definition),
       digest: programSha256(compiled),
       program: compiled.program,
@@ -169,9 +170,9 @@ async function admittedWithRegistered(host: EngineHost, program: JsonValue): Pro
   return decoded.ok && admit(decoded.value) === null;
 }
 
-/** A definition version's registered deployment with the digest of the program it runs. */
+/** A definition version's registered deployment with the registration that answered it and the digest of the program it runs. */
 export type EngineRegisteredDeployment =
-  Extract<DeploymentAnswer, { readonly deploymentId: number }> & Readonly<{ programSha256: string }>;
+  Extract<DeploymentAnswer, { readonly deploymentId: number }> & Readonly<{ deploymentRequestId: string; programSha256: string }>;
 
 /**
  * The registered deployment of `definition`, or `definition-not-deployed` when no registration holds it or the
@@ -183,7 +184,7 @@ export async function engineDeployment(host: EngineHost, definition: EngineDefin
   const record = await host.population.deployment(engineDeploymentRequestId(definition));
   return record === null || "refused" in record.answer
     ? { code: engineDefinitionNotDeployedCode, evidence: "No population registration holds the definition version." }
-    : { ...record.answer, programSha256: record.digest };
+    : { ...record.answer, deploymentRequestId: record.deploymentRequestId, programSha256: record.digest };
 }
 
 /** The digest a program registers under, which every comparison with the registration uses. */
@@ -209,14 +210,20 @@ export async function registeredDeployment(host: EngineHost, compiled: CompiledD
 }
 
 /**
- * The registered deployment a start runs under and the digest of the program it registered, which the dispatch compares
- * with the program it sends. A registration is never withdrawn or replaced, so one read before a start is stored or
- * dispatched serves that start whenever it is sent.
+ * The registered deployment a start runs under, with the registration it was read from (`engineDeploymentRequestId`) and
+ * the digest of the program that registered. The dispatch compares both with the start it sends: two versions of the same
+ * bytes register the same digest, so the digest alone does not name the version. A registration is never withdrawn or
+ * replaced, so one read before a start is stored or dispatched serves that start whenever it is sent.
  */
-export type EngineDeploymentScope = PopulationScope & Readonly<{ programSha256: string }>;
+export type EngineDeploymentScope = PopulationScope & Readonly<{ deploymentRequestId: string; programSha256: string }>;
 
 export function deploymentScope(host: EngineHost, deployment: EngineRegisteredDeployment): EngineDeploymentScope {
-  return { population: host.population.population, deploymentId: deployment.deploymentId, programSha256: deployment.programSha256 };
+  return {
+    population: host.population.population,
+    deploymentId: deployment.deploymentId,
+    deploymentRequestId: deployment.deploymentRequestId,
+    programSha256: deployment.programSha256,
+  };
 }
 
 /** The deployment a stored start of `definition` runs under, or `definition-not-deployed`; its dispatch compares the program. */
@@ -231,10 +238,11 @@ export async function engineDeploymentScope(host: EngineHost, definition: Engine
  * before its caller stores the start. A direct start's preparation answers the same.
  */
 export async function engineStartDeployment(request: EngineDeploymentRequest): Promise<EngineDeploymentScope | EngineFailure> {
+  const { host } = request;
   const compiled = await compileStored(request);
   if ("status" in compiled) return compiled.failure;
-  const deployment = await registeredDeployment(request.host, compiled);
-  return "code" in deployment ? deployment : deploymentScope(request.host, deployment);
+  const deployment = await registeredDeployment(host, compiled);
+  return "code" in deployment ? deployment : deploymentScope(host, deployment);
 }
 
 type Failed = Extract<EngineDeploymentResult, { readonly failure: EngineFailure }>;
@@ -245,6 +253,7 @@ async function compileStored(request: EngineDeploymentRequest): Promise<Compiled
   const expectedSha256 = requireWireString(request.expectedSha256, "expectedSha256");
   const profile = snapshotProfile(request.profile);
   const expectedProcessId = requireWireString(request.expectedProcessId, "expectedProcessId");
+  const { version } = request;
   const read = await compileProgram({
     bytes: Uint8Array.from(request.bytes), sourceId, expectedSha256, profile, sourceOverlay: snapshotOverlay(request.sourceOverlay),
     limits: { maxBytes: request.limits.maxBytes, parserDeadlineMs: request.limits.parserDeadlineMs },
@@ -252,7 +261,7 @@ async function compileStored(request: EngineDeploymentRequest): Promise<Compiled
   if (!("program" in read)) {
     return integrityFailure(EngineDeploymentIntegrityCode.CompilationRejected, read.diagnostics[0].evidence);
   }
-  const compiled = atVersion(read, request.version);
+  const compiled = atVersion(read, version);
   const { source, definition } = compiled.compilation;
   if (source.id !== sourceId || source.sha256 !== expectedSha256 || definition.ref.definitionKey !== expectedProcessId ||
       definition.profile !== profile.id) {

@@ -22,7 +22,9 @@ import {
   compileBpmnDefinition,
   createBpmnDefinitionSchedule,
   engineDefinitionMessageStartWorkflowId,
+  engineDeploymentRequestId,
   engineDeploymentScope,
+  engineStartDeployment,
   inspectBpmnDefinitionSchedule,
   listEngineTimerStartOccurrences,
   pauseBpmnDefinitionSchedule,
@@ -37,6 +39,7 @@ import {
   type EngineHost,
   type EngineProfile,
 } from "@bpmn-lean/engine-api";
+import { createMemoryEngineHost } from "@bpmn-lean/engine-api/testing";
 import { deployed, limits, scenarioBytes, sha256, standardProfile, testHost, testPopulation } from "./support.ts";
 
 const programChanged = "host.deployment.programChanged";
@@ -106,19 +109,67 @@ test("a start stored before the change keeps its own refusal, and a registration
   assert.equal(await started(host), null);
 });
 
-test("a dispatch is bound to the program its deployment was verified for, and reads nothing to judge it", async () => {
+/** A prepared direct start of `request`, or the test ends. */
+async function admitted(request: Parameters<typeof prepareBpmnDefinitionVersionStart>[0]) {
+  const prepared = await prepareBpmnDefinitionVersionStart(request);
+  return prepared.status === EngineDefinitionStartStatus.Admitted ? prepared : assert.fail("not admitted");
+}
+
+for (const profile of [standardProfile, changedProfile]) {
+  test(`a dispatch takes only the deployment of its own version, of ${profile === standardProfile ? "the same" : "another"} program, and reads nothing to judge it`, async () => {
+    const host = testHost();
+    const first = await deployed(await stored(host, "user-task-preserved-notation/process.bpmn"));
+    const prepared = await admitted(first);
+    const other = await admitted(await deployed({ ...first, version: 2, profile }));
+    const elsewhere = await admitted(await deployed({ ...first, host: createMemoryEngineHost({ taskQueue: "elsewhere", now: () => 1_000 }) }));
+    const unreadable = { ...host.population, deployment: () => Promise.reject(new Error("the registry could not be read")) };
+    for (const { deployment } of [other, elsewhere]) {
+      const answer = await startPreparedBpmnDefinitionVersion({
+        ...first, host: { ...host, population: unreadable }, expectedIntent: prepared.intent, deployment });
+      assert.equal(answer.status === EngineDefinitionStartStatus.IntegrityFailure && answer.failure.code, "startDeploymentMismatch");
+    }
+    assert.equal(await started(host), null);
+  });
+}
+
+test("a start runs the request it was called with, whatever becomes of the caller's object", async () => {
   const host = testHost();
   const first = await deployed(await stored(host, "user-task-preserved-notation/process.bpmn"));
-  const prepared = await prepareBpmnDefinitionVersionStart(first);
-  const other = await prepareBpmnDefinitionVersionStart(await deployed({ ...first, version: 2, profile: changedProfile }));
-  if (prepared.status !== EngineDefinitionStartStatus.Admitted || other.status !== EngineDefinitionStartStatus.Admitted) {
-    throw new Error("not admitted");
-  }
-  const unreadable = { ...host.population, deployment: () => Promise.reject(new Error("the registry could not be read")) };
-  const answer = await startPreparedBpmnDefinitionVersion({
-    ...first, host: { ...host, population: unreadable }, expectedIntent: prepared.intent, deployment: other.deployment });
-  assert.equal(answer.status === EngineDefinitionStartStatus.Rejected && answer.failure.code, programChanged);
-  assert.equal(await started(host), null);
+  await deployed({ ...first, version: 2, profile: changedProfile });
+  const other = testHost();
+  /** Calls `operation` and then lets its request name the second version on a host that holds none. */
+  const changing = async <Q extends object, A>(operation: (request: Q) => Promise<A>, request: Q): Promise<A> => {
+    const input = { ...request };
+    const answer = operation(input);
+    Object.assign(input, { version: 2, host: other, deployment: null, expectedByteLength: 0, expectedStarts: [], fromEpochMs: -1, limit: 0 });
+    return await answer;
+  };
+  assert.deepEqual(await changing(engineStartDeployment, first), await engineStartDeployment(first));
+  assert.deepEqual(await changing(registerEngineDeployment, first), await registerEngineDeployment(first));
+  const prepared = await changing(prepareBpmnDefinitionVersionStart, first);
+  assert.deepEqual(prepared, await admitted(first));
+  if (prepared.status !== EngineDefinitionStartStatus.Admitted) return;
+  assert.equal((await changing(startPreparedBpmnDefinitionVersion,
+    { ...first, expectedIntent: prepared.intent, deployment: prepared.deployment })).status, EngineDefinitionStartStatus.Started);
+  assert.equal((await changing(startBpmnDefinitionVersion, { ...first, processInstanceId: "second" })).status, EngineDefinitionStartStatus.Started);
+
+  const timer = await reserved(testHost());
+  const listing = { ...timer, fromEpochMs: 0, limit: 1 };
+  assert.deepEqual(await changing(listEngineTimerStartOccurrences, listing), await listEngineTimerStartOccurrences(listing));
+  assert.deepEqual(await changing(createBpmnDefinitionSchedule, timer), pending(false));
+});
+
+test("a caller cannot change what the in-process registry answers the next one", async () => {
+  const host = testHost();
+  const first = await deployed(await stored(host, "user-task-preserved-notation/process.bpmn"));
+  const { definition } = await admitted(first);
+  const requestId = engineDeploymentRequestId(definition);
+  const record = await host.population.deployment(requestId);
+  const kept = structuredClone(record);
+  assert.ok(record !== null);
+  Object.assign(record, { digest: "changed" });
+  Object.assign(record.answer, { deploymentId: 9 });
+  assert.deepEqual(await host.population.deployment(requestId), kept);
 });
 
 test("the registered digest judges a start in the engine and is not sent with it", async () => {
@@ -135,9 +186,10 @@ test("the registered digest judges a start in the engine and is not sent with it
   assert.deepEqual(sent, [{ population: testPopulation, deploymentId: 1 }]);
 });
 
-test("a Message start whose program is not the registered one starts nothing", async () => {
+test("a Message start whose program is not the registered one starts nothing, under no version's deployment", async () => {
   const host = testHost();
   const model = await deployed(await stored(host, "message-start-event/process.bpmn"));
+  await deployed({ ...model, version: 2, profile: changedProfile });
   const changed = {
     ...model, profile: changedProfile, commandId: "publication",
     messageStart: { startEventId: "MessageStart_ApprovalRequest", channel: messageChannel },
@@ -145,11 +197,16 @@ test("a Message start whose program is not the registered one starts nothing", a
   };
   const prepared = await prepareBpmnDefinitionMessageStart(changed);
   if (prepared.status !== EngineDefinitionMessageStartStatus.Admitted) throw new Error("not admitted");
-  const deployment = await engineDeploymentScope(host, {
-    ref: { definitionKey: model.expectedProcessId, version: 1, sha256: model.expectedSha256 }, profile: standardProfile.id, sourceOverlay: null });
-  if ("code" in deployment) throw new Error(deployment.code);
-  const answer = await startBpmnDefinitionMessageStart({ ...changed, expectedIntent: prepared.intent, deployment });
-  assert.equal(answer.status === EngineDefinitionMessageStartStatus.Rejected && answer.failure.code, programChanged);
+  for (const [version, status, code] of [
+    [1, EngineDefinitionMessageStartStatus.Rejected, programChanged],
+    [2, EngineDefinitionMessageStartStatus.IntegrityFailure, "startDeploymentMismatch"],
+  ] as const) {
+    const deployment = await engineDeploymentScope(host, {
+      ref: { definitionKey: model.expectedProcessId, version, sha256: model.expectedSha256 }, profile: standardProfile.id, sourceOverlay: null });
+    if ("code" in deployment) throw new Error(deployment.code);
+    const answer = await startBpmnDefinitionMessageStart({ ...changed, expectedIntent: prepared.intent, deployment });
+    assert.deepEqual([answer.status, "failure" in answer && answer.failure.code], [status, code]);
+  }
   assert.equal(await started(host), null);
 });
 

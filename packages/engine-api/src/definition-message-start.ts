@@ -109,13 +109,15 @@ export async function startBpmnDefinitionMessageStart(
   request: EngineDefinitionMessageStartRequest,
 ): Promise<EngineDefinitionMessageStartResult> {
   const expected = { protocol: request.expectedIntent.protocol, intentSha256: request.expectedIntent.intentSha256 };
-  const prepared = await prepare(snapshot(request), request.host);
+  const { host } = request;
+  const deployment = { ...request.deployment };
+  const prepared = await prepare(snapshot(request), host);
   if ("failure" in prepared) return prepared;
   if (!sameIntent(prepared.intent, expected)) {
     return integrityFailure(EngineDefinitionMessageStartFailureCode.ConstructorDrift,
       "The recomputed Message start differs from the prepared intent.");
   }
-  const dispatched = await dispatchStart(request.host, prepared, request.deployment);
+  const dispatched = await dispatchStart(host, prepared, deployment);
   switch (dispatched.kind) {
     case StartDispatchKind.Started:
       return { status: EngineDefinitionMessageStartStatus.Started };
