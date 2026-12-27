@@ -50,7 +50,7 @@ test("a failed shared start keeps its first error when closing fails too, and cl
   const started = createPlatformServer(sharedConfig(), {
     createSharedServer: (config) => createSharedPlatformServer(config, {
       createPostgresqlRuntime: () => fakeDatabase([], events),
-      createEngineRuntime: () => ({ ...fakeEngine(events), close: async () => { throw closing; } }),
+      createEngineRuntime: () => Object.assign(fakeEngine(events), { close: async () => { throw closing; } }),
       checkReadiness: async () => { throw first; },
     }),
   });
