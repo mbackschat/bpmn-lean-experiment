@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ApplicationFailure, WorkflowNotFoundError, WorkflowUpdateFailedError, type Client } from "@temporalio/client";
+import { ApplicationFailure, ServiceError, WorkflowNotFoundError, WorkflowUpdateFailedError, type Client } from "@temporalio/client";
 
 const { ProcessClient } = await import(new URL("../dist/client.js", import.meta.url).href) as
   typeof import("../src/client.ts");
@@ -119,6 +119,8 @@ interface StubRun {
   readonly asked?: () => Promise<unknown>;
   /** How often the Run is still described by its ID; without it, always. */
   readonly described?: number;
+  /** How often the Run is described as running by its ID before it has `status`; without it, never. */
+  readonly running?: number;
 }
 
 type Reads = Readonly<{
@@ -150,6 +152,7 @@ function chainRead({ remembered = () => Promise.reject(new Error("no Worker answ
         }
         const times = (described.get(index) ?? 0) + 1;
         described.set(index, times);
+        if (times <= (run.running ?? 0)) return { status: { name: "RUNNING", code: statusCodes.RUNNING } };
         return times > (run.described ?? Infinity) ? missing() : description(index);
       },
       startUpdate: async (_update: unknown, { updateId, waitForStage }: { readonly updateId: string; readonly waitForStage: string }) => {
@@ -202,6 +205,69 @@ for (const [what, runs, told] of [
     assert.equal(chain.sent.length, 1);
   });
 }
+
+/** What a Run answers that is closing, or that continued as new without the Update (`runIsClosing`). */
+const closing = (): Promise<never> => {
+  const details = "workflow operation can not be applied because workflow is closing";
+  const failure = Buffer.from("type.googleapis.com/temporal.api.errordetails.v1.ResourceExhaustedFailure");
+  const detail = Buffer.concat([Buffer.of(10, failure.length), failure, Buffer.of(18, 4, 8, 5, 16, 1)]);
+  const status = Buffer.concat([Buffer.of(8, 8, 26, detail.length), detail]);
+  return Promise.reject(new ServiceError("Workflow Update failed", { cause: Object.assign(new Error(details), { code: 8, details, metadata: { get: () => [status] } }) }));
+};
+const inTurn = (...answers: readonly (() => Promise<unknown>)[]): (() => Promise<unknown>) => {
+  let next = 0;
+  return () => answers[Math.min(next++, answers.length - 1)]!();
+};
+const runsSent = (chain: ReturnType<typeof chainOf>): readonly string[] => chain.sent.map((line) => line.split(" ")[0]!);
+
+for (const [what, asked] of [["and says so again", closing], ["and forgot it since", undefined]] as const) {
+  test(`an input whose Run continued as new without it, ${what}, goes on to the next Run at once`, async (context) => {
+    const waits = context.mock.method(globalThis, "setTimeout");
+    const chain = chainOf({ status: "CONTINUED_AS_NEW", sent: closing, ...(asked === undefined ? {} : { asked }) }, { status: "RUNNING", sent: taking });
+    assert.deepEqual(await chain.command("a name"), answered);
+    assert.deepEqual([runsSent(chain), waits.mock.callCount()], [["run-0", "run-1"], 0]);
+  });
+}
+
+test("an input that a closing Run had accepted from an earlier transmission is answered by that Run", async () => {
+  const chain = chainOf({ status: "CONTINUED_AS_NEW", sent: closing, asked: () => Promise.resolve(answered) }, { status: "RUNNING", sent: taking });
+  assert.deepEqual(await chain.command("a name"), answered);
+  assert.deepEqual(runsSent(chain), ["run-0"]);
+});
+
+test("a Run that says it is closing and still runs is asked again, and no other Run while it does", async () => {
+  const goesOn = chainOf({ status: "RUNNING", sent: inTurn(closing, taking) }, { status: "RUNNING", sent: taking });
+  assert.deepEqual(await goesOn.command("a name"), answered);
+  assert.deepEqual(goesOn.sent, ["run-0 a name", "run-0 a name"]);
+  const closes = chainOf({ status: "CONTINUED_AS_NEW", running: 1, sent: closing, asked: closing }, { status: "RUNNING", sent: taking });
+  assert.deepEqual(await closes.command("a name"), answered);
+  assert.deepEqual(runsSent(closes), ["run-0", "run-0", "run-1"]);
+});
+
+test("a Run that says it is closing for longer than a Workflow Task lasts leaves the input in doubt, and no other Run is sent it", async (context) => {
+  const waits: number[] = [];
+  context.mock.method(globalThis, "setTimeout", (again: () => void, ms: number) => { waits.push(ms); queueMicrotask(again); });
+  const chain = chainOf({ status: "RUNNING", sent: closing }, { status: "RUNNING", sent: taking });
+  await assert.rejects(chain.command("a name"), (error: Error) => error instanceof ServiceError && !(error instanceof NotTakenError));
+  assert.equal(chain.sent.length, waits.length + 1);
+  assert.deepEqual([...new Set(runsSent(chain))], ["run-0"]);
+  const waitedMs = waits.reduce((sum, ms) => sum + ms, 0);
+  assert.ok(waitedMs > 10_000 && waitedMs < 15_000, String(waitedMs));
+});
+
+test("a closing Run is asked no more once the caller no longer waits", async () => {
+  const chain = chainOf({ status: "RUNNING", sent: closing }, { status: "RUNNING", sent: taking });
+  const began = Date.now();
+  await assert.rejects(chain.command("a name", began + 50), /no longer waits/u);
+  assert.ok(Date.now() - began < 1_000);
+  assert.deepEqual([...new Set(runsSent(chain))], ["run-0"]);
+});
+
+test("an input three Runs continued as new without, each while it came, is not taken", async () => {
+  const chain = chainOf(...Array.from({ length: 4 }, () => ({ status: "CONTINUED_AS_NEW", sent: closing, asked: closing }) as const));
+  await assert.rejects(chain.command("a name"), (error: Error) => error instanceof NotTakenError && error.code === "host.chain.movedOn");
+  assert.equal(chain.sent.length, 3);
+});
 
 test("an input three Runs closed without is not taken, by a code no refuser gives", async () => {
   const chain = chainOf(...Array.from({ length: 4 }, () => ({ status: "CONTINUED_AS_NEW" }) as const));

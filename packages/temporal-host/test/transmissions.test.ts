@@ -7,7 +7,7 @@ import { test } from "node:test";
 
 import { Connection } from "@temporalio/client";
 
-const { Transmissions, recordingRetries } = await import(new URL("../dist/transmissions.js", import.meta.url).href) as
+const { Transmissions, recordingRetries, runIsClosing } = await import(new URL("../dist/transmissions.js", import.meta.url).href) as
   typeof import("../src/transmissions.ts");
 
 type Listener = Readonly<{ onReceiveMessage(message: unknown): void; onReceiveStatus(status: unknown): void }>;
@@ -39,7 +39,8 @@ const status = ({ code = resourceExhausted as number, type = failure, value = Ui
   Buffer.concat([Buffer.of(8, code), field(2, "busy"), field(3, Buffer.concat([field(1, type), field(2, value)]))]);
 const typed = [status()];
 
-type Ended = readonly [code: number, details: readonly (string | Buffer)[]];
+type Ended = readonly [code: number, details: readonly (string | Buffer)[], message?: string];
+const closing = "workflow operation can not be applied because workflow is closing";
 
 /** Sends one request of `call` whose transmissions end with `statuses` in turn and then well, and tells what came of it. */
 async function requestOf(call: InstanceType<typeof Transmissions>, ...statuses: readonly Ended[]) {
@@ -54,11 +55,11 @@ async function requestOf(call: InstanceType<typeof Transmissions>, ...statuses: 
       sendMessage: () => undefined,
       sendMessageWithContext: () => undefined,
       halfClose: () => {
-        const [code, details] = statuses[sent] ?? [0, []];
+        const [code, details, message = ""] = statuses[sent] ?? [0, []];
         sent += 1;
         setImmediate(() => {
           listener.onReceiveMessage({});
-          listener.onReceiveStatus({ code, details: "", metadata: { get: (key: string) => key === "grpc-status-details-bin" ? details : [] } });
+          listener.onReceiveStatus({ code, details: message, metadata: { get: (key: string) => key === "grpc-status-details-bin" ? details : [] } });
         });
       },
     };
@@ -114,6 +115,25 @@ test("a detail that is not the server's readable word of what was exhausted leav
   ] as const).map(async ([what, ...details]) => {
     assert.equal(await refusedAfter([resourceExhausted, details]), "in doubt", what);
   }));
+});
+
+test("a Run that is closing is not asked again by the connection, which leaves no transmission in doubt, and one that is only busy is", async (context) => {
+  context.mock.method(Math, "random", () => 0);
+  const call = new Transmissions();
+  assert.deepEqual(await requestOf(call, [resourceExhausted, typed, closing]), { sent: 1, ended: resourceExhausted, deadlines: [undefined] });
+  call.requireWholeAnswer("refused");
+  for (const [what, ...ended] of [["busy", resourceExhausted, typed, "Workflow is busy."], ["the words without the server's detail", resourceExhausted, [], closing]] as const) {
+    const { sent, ended: last } = await requestOf(new Transmissions(), ended);
+    assert.deepEqual([sent, last], [2, 0], what);
+  }
+});
+
+test("only the server's own words tell that a Run is closing", () => {
+  const failed = (code: number, details: string, bytes: readonly (string | Buffer)[]): Error => new Error("the SDK's error", {
+    cause: Object.assign(new Error(details), { code, details, metadata: { get: () => bytes } }) });
+  assert.equal(runIsClosing(failed(resourceExhausted, closing, typed)), true);
+  for (const other of [failed(resourceExhausted, "Workflow is busy.", typed), failed(resourceExhausted, closing, []), failed(unavailable, closing, typed),
+    new Error(closing), null]) assert.equal(runIsClosing(other), false);
 });
 
 test("a call whose time is over sends nothing, and one that runs out of it is not repeated", async (context) => {

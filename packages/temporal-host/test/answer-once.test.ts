@@ -82,6 +82,21 @@ test("an input sent again after its chain continued as new is answered as the fi
   assert.deepEqual(await once(completing("T1")), first);
 });
 
+test("an input that comes while its Run ends goes on to the next Run at once, and is taken by that one alone", async () => {
+  const late = ({ label }: { readonly label: string }): boolean => label === "command W #2";
+  const { temporal, answers, send } = await begun({ ...rolling,
+    pick: (open) => Math.max(0, open.findIndex((move) => !move.timer && !late(move))),
+    meets: (request, { label }) => late(request) && label.startsWith("task W") });
+  await temporal.settle();
+  const began = temporal.now;
+  const [first, second] = await answers(send(completing("T1")), send(completing("T2")));
+  assert.ok(committed(second!).revision! > committed(first!).revision!);
+  assert.ok(temporal.now - began < 1_000, "the client does not ask the closed Run for the forty seconds the SDK would");
+  const sent = temporal.history.filter((label) => /^command W/u.test(label));
+  assert.deepEqual(sent, ["command W", "command W #2", "command W #3"]);
+  assert.ok(temporal.history.indexOf("command W #2") < temporal.history.indexOf("command W #3"));
+});
+
 test("an input sent again after its instance ended is answered as the first time, whichever Run took it", async () => {
   const { temporal, once } = await begun(rolling);
   const answers = [];
