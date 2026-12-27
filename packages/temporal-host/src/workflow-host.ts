@@ -89,6 +89,8 @@ import {
   hostFailureHalt,
   hostInstant,
   hostOwnsLogicalTime,
+  hostScheduled,
+  hostScheduledInput,
   nextArrival,
   planHost,
   readOrRefusal,
@@ -218,20 +220,6 @@ type Registry =
   | { readonly kind: "acknowledged"; readonly addresses: string }
   | { readonly kind: "outstanding"; readonly registration: string }
   | { readonly kind: "unsure" };
-
-/** Whether the host itself submits the inputs of `route` under `scheduling`. */
-function hostScheduled(route: Route, scheduling: Scheduling): boolean {
-  switch (route) {
-    case Route.TimerFire:
-    case Route.EffectResult:
-      return scheduling === Scheduling.Durable;
-    case Route.Start:
-    case Route.Command:
-    case Route.Deliver:
-      return false;
-  }
-  return assertNever(route);
-}
 
 /** An answer to the population with no registration beside it. */
 const alone = <O>(outcome: O): Told<O> => ({ outcome, handOver: null });
@@ -554,7 +542,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   /** The decoded input an Update may carry, or the refusal its validator throws. */
   const admitted = (route: Route, stimulus: JsonValue): DecodedStimulus<I> => {
     if (over()) throw rejection(workflowClosed);
-    if (hostScheduled(route, config.scheduling)) throw rejection("host-scheduled-input");
+    if (hostScheduled(route, config.scheduling)) throw rejection(hostScheduledInput);
     if (canonicalBytes(stimulus) > chainCapacity.stimulusBytes) throw rejection(capacityCode(CapacityBound.Stimulus));
     const clocked = timed(stimulus);
     if (clocked === null) throw rejection(hostOwnsLogicalTime);

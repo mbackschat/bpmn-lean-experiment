@@ -8,15 +8,13 @@
  * judges every candidate against the same capacity bounds (`chain-candidate.ts`) and halts a chain as the Workflow does
  * when a registration is refused or a host arrival whose wait is open does not commit. An arrival names no run of its work, as a
  * host that runs none has none under way: it is taken for the run now open, so the late answer of an earlier run, which the
- * Workflow drops, cannot be told here. `arrive` is the host's own arrival under either scheduling, where a Workflow whose
- * caller submits arrivals (`Scheduling.External`) refuses one and stays open. A population runs its driver at the host clock as soon as a command or
+ * Workflow drops, cannot be told here. A population runs its driver at the host clock as soon as a command or
  * a chain's committed input gives it work, so a thrown Signal reaches its receivers before the input's caller resumes,
  * unless the ingress deferred its hand-off: the chain then carries it, as the Workflow does, and it is delivered once a
  * later input frees room. The caller resumes without waiting for that acceptance, where the Workflow's Update waits. It
  * drives no timers or Activities; a test that needs them uses the hosted witnesses. It has no Runs and answers every call
  * before the next, so it never refuses one for the Updates or the Event History of a Run (`host.capacity.updates`,
- * `host.capacity.updatesInFlight`, `host.capacity.history`), and `arrive` does not refuse a stimulus over 64 KiB, which
- * that Workflow does. A continuation drops the answers of refused
+ * `host.capacity.updatesInFlight`, `host.capacity.history`). A continuation drops the answers of refused
  * deliveries it has no room for; this host never continues, so once a chain answered more than the ledger's 1,024
  * deliveries, most of them refusals, it can hold fewer committed ones than the Workflow and take a larger input.
  */
@@ -36,7 +34,7 @@ import {
   workflowUnknown,
 } from "./host-contract.js";
 import {
-  ArrivalKind, applyInput, arrivalCommandId, arrivalInstant, awaited, clockStimulus, decodeRouted, effectKey, hostFailureHalt, hostInstant, hostOwnsLogicalTime, readOrRefusal,
+  ArrivalKind, applyInput, arrivalCommandId, arrivalInstant, awaited, clockStimulus, decodeRouted, effectKey, hostFailureHalt, hostInstant, hostOwnsLogicalTime, hostScheduled, hostScheduledInput, readOrRefusal,
   timerKey, type InputArrival, type ReadOrRefused,
 } from "./host-machine.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
@@ -106,9 +104,14 @@ export interface MemoryProcessHost extends ProcessHost {
    * Applies a `timerFire` or `effectResult` stimulus as the host's own arrival, at the host clock under durable scheduling:
    * the Timer due at its `logicalTimeMs`, or the run of the effect that is open now. One whose wait is gone is answered
    * unread and changes nothing; any other that does not commit halts the instance, an outcome the kernel cannot read
-   * included. The stimulus around the outcome is the test's own, so one the codec cannot read throws.
+   * included. The stimulus around the outcome is the test's own, so one the codec cannot read throws. On Temporal only a
+   * chain under durable scheduling has such arrivals; a caller that owns the schedule submits `timerFire` and `effectResult`.
    */
   arrive(workflowId: string, stimulus: JsonValue): Promise<CommandResult>;
+  /** A caller's Timer firing, as `ProcessClient.timerFire`: accepted only by a chain started with `Scheduling.External`. */
+  timerFire(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult>;
+  /** A caller's effect result, as `ProcessClient.effectResult`: accepted only by a chain started with `Scheduling.External`. */
+  effectResult(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult>;
   /** The chain's encoded kernel state, `null` before a committed start, as the Workflow's `state` query answers it. */
   state(workflowId: string): Promise<JsonValue>;
   /** The population `name` over this host's chains, whose chains run under `config`. */
@@ -171,6 +174,14 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
 
   deliver(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult> {
     return this.#submit(workflowId, stimulus, Route.Deliver, updateId);
+  }
+
+  timerFire(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult> {
+    return this.#submit(workflowId, stimulus, Route.TimerFire, updateId);
+  }
+
+  effectResult(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult> {
+    return this.#submit(workflowId, stimulus, Route.EffectResult, updateId);
   }
 
   async arrive(workflowId: string, stimulus: JsonValue): Promise<CommandResult> {
@@ -413,6 +424,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     const first = answeredInput(chain.inputs, updateId);
     if (first !== null) return first;
     if (!this.#open(workflowId, chain)) return { outcome: "rejected", code: workflowClosed, revision: null };
+    if (hostScheduled(route, chain.config.scheduling)) return { outcome: "rejected", code: hostScheduledInput, revision: null };
     if (canonicalBytes(stimulus) > chainCapacity.stimulusBytes) {
       return { outcome: "rejected", code: capacityCode(CapacityBound.Stimulus), revision: null };
     }

@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 
 import type { JsonValue } from "../src/port.ts";
-import type { HostConfig } from "../src/protocol.ts";
+import type { CommandResult, HostConfig } from "../src/protocol.ts";
 import { handoffPrograms } from "./fixtures/capacity-journey.ts";
 import { flows, model, retried, service, timer, user } from "./fixtures/service-tasks.ts";
 
@@ -21,7 +21,7 @@ const { ChainState } = await import(new URL("../dist/process-port.js", import.me
   typeof import("../src/process-port.ts");
 const { PageKind } = await import(new URL("../dist/publication.js", import.meta.url).href) as
   typeof import("../src/publication.ts");
-const { processInstanceWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
+const { inputUpdateId, processInstanceWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
 
 const durable: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 1_000, historyEventBudget: null };
@@ -188,6 +188,43 @@ test("work that is done while the clock has not reached its due time is applied 
   for (const { host, halt, waits } of [waiting, retrying]) {
     assert.deepEqual([await halt(), await waits(), (await host.observation("W") as { readonly logicalTimeMs: number }).logicalTimeMs], [null, ["V"], 65_000]);
   }
+});
+
+/** What the Updates `timerFire` and `effectResult` of `ProcessClient` answer, whose validator refuses and leaves the instance as it is. */
+test("a caller that owns the schedule is refused an input the kernel or a bound refuses, and the instance takes the next one", async () => {
+  const external: HostConfig = { ...durable, scheduling: Scheduling.External };
+  const host = createMemoryProcessHost({ taskQueue: "queue" });
+  const program = await model(`<bpmn:intermediateCatchEvent id="Wait">${timer("PT1M")}</bpmn:intermediateCatchEvent>`, service("S"), user("V"),
+    flows(["Start", "Wait"], ["Wait", "S"], ["S", "V"], ["V", "End"]));
+  assert.equal((await host.start({ workflowId: "W", program, config: external, start })).outcome, "committed");
+  const refuses = async (answer: Promise<CommandResult>, code: RegExp, before: JsonValue) => {
+    const refused = await answer;
+    assert.deepEqual([refused.outcome, refused.revision], ["rejected", null]);
+    assert.match(refused.code ?? "", code);
+    assert.deepEqual([await host.state("W"), (await host.hostView("W")).halt], [before, null]);
+  };
+  const waiting = await host.state("W");
+  await refuses(host.timerFire("W", fires("Wait", 59_999)), /^timer-not-due$/, waiting);
+  await refuses(host.timerFire("W", completes("V")), /^wrong-update$/, waiting);
+  assert.equal((await host.timerFire("W", fires("Wait", 60_000))).outcome, "committed");
+  const running = await host.state("W");
+  await refuses(host.effectResult("W", answered("S", { kind: "success", outputs: [text("report", "x".repeat(2_000))] })), /^value-outside-domain$/, running);
+  await refuses(host.effectResult("W", answered("S", { kind: "success", outputs: [text("report", "x".repeat(70_000))] })), /^host\.capacity\.stimulus$/, running);
+  await refuses(host.effectResult("W", answered("S", twice)), /^malformed-/, running);
+  const named = inputUpdateId("effectResult", answered("S", success));
+  const taken = await host.effectResult("W", answered("S", success), named);
+  assert.equal(taken.outcome, "committed");
+  assert.deepEqual(await host.effectResult("W", answered("S", success), named), taken, "a repeat under its content's name gets the first answer");
+  assert.equal((await host.effectResult("W", answered("S", success))).code, "unknown-effect");
+});
+
+test("a caller is refused the inputs the host schedules itself, which the host's own arrival still makes", async () => {
+  const { host, halt } = await arrivalHost(await serviceThenUser());
+  const refused = { outcome: "rejected", code: "host-scheduled-input", revision: null };
+  assert.deepEqual(await host.effectResult("W", answered("S", success)), refused);
+  assert.deepEqual(await host.timerFire("W", fires("S", 5_000)), refused);
+  assert.equal(await halt(), null);
+  assert.equal((await host.arrive("W", answered("S", success))).outcome, "committed");
 });
 
 test("two populations of one host that derive the same kernel instance identity start two chains", async () => {
