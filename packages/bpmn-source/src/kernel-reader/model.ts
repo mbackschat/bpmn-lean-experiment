@@ -40,6 +40,13 @@ export enum ReadRefusalCode {
   DecisionSchema = "decision.schema",
 }
 
+/**
+ * What an accepted read ignored of the source, for the author to see: `reader.dataArrowIgnored` is a data arrow drawn
+ * into the task `element` from the Data Object, Data Object Reference, Property or Data Store (Reference) `detail`, one
+ * notice per arrow (`drawn-data.ts`). The arrow itself is not named: BPMN lets a Data Association have no id.
+ */
+export type ReaderNotice = Readonly<{ code: "reader.dataArrowIgnored"; element: string; detail: string }>;
+
 export class ReadRefusal extends Error {
   constructor(
     readonly code: ReadRefusalCode,
@@ -262,13 +269,18 @@ export type ReadContext = Readonly<{
   extensions: (element: ElementRecord, localName: string) => ReadonlyArray<ElementRecord>;
   /**
    * Records that a reading carried the standard property `property` of `element`, which the containment walk then does
-   * not retain: a `PropertyClassTag.Retained` row whose property some readings carry and others leave unread.
+   * not retain: a `PropertyClassTag.Retained` row whose property some readings carry and others leave unread; nor refuse, a
+   * `PropertyClassTag.Carried` one.
    */
   readStandard: (element: ElementRecord, property: string) => void;
   /** Records a source form CIB refuses deploying (`Program.deploymentFacts`), once per form and element. */
   noteDeploymentFact: (kind: DeploymentForm, element: string | null) => void;
   /** Records a resource name a script site reads, which may name a deployment resource (`readScriptResources`). */
   noteScriptResource: (name: string) => void;
+  /** The Data Input Associations of `activity` a reading reads: all but the drawn arrows ignored (`drawn-data.ts`). */
+  dataInputAssociations: (activity: ElementRecord) => ReadonlyArray<ElementRecord>;
+  /** The `bpmn:property` elements of a User Task a reading carries (`drawn-data.ts`), none where the task has a refused one. */
+  taskProperties: (task: ElementRecord) => ReadonlyArray<ElementRecord>;
   /** Whether the profile selects `EmptyCodeReading`, which reads an empty Error or Escalation code. */
   readsEmptyCodes: boolean;
 }>;

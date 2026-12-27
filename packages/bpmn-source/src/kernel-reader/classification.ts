@@ -52,6 +52,8 @@ export enum PropertyClassTag {
    * elsewhere; one some readings carry is retained only where none did (`ReadContext.readStandard`).
    */
   Retained = "retained",
+  /** Refused unless a reading carried it (`ReadContext.readStandard`): only one form of it has an IL field. */
+  Carried = "carried",
 }
 
 export type PropertyClass =
@@ -60,12 +62,14 @@ export type PropertyClass =
   | { readonly tag: PropertyClassTag.Checked; readonly check: Check }
   | { readonly tag: PropertyClassTag.Refused }
   | { readonly tag: PropertyClassTag.Typing; readonly contract: TypingContract }
-  | { readonly tag: PropertyClassTag.Retained };
+  | { readonly tag: PropertyClassTag.Retained }
+  | { readonly tag: PropertyClassTag.Carried };
 
 const consumed: PropertyClass = { tag: PropertyClassTag.Consumed };
 const refused: PropertyClass = { tag: PropertyClassTag.Refused };
 const typing = (contract: TypingContract): PropertyClass => ({ tag: PropertyClassTag.Typing, contract });
 const retained: PropertyClass = { tag: PropertyClassTag.Retained };
+const carried: PropertyClass = { tag: PropertyClassTag.Carried };
 const inert = (group: InertGroup): PropertyClass => ({ tag: PropertyClassTag.Inert, group });
 const checked = (check: Check): PropertyClass => ({ tag: PropertyClassTag.Checked, check });
 
@@ -548,5 +552,6 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["UserTask.id", consumed],
   ["UserTask.implementation", retained],
   ["UserTask.name", consumed],
+  ["UserTask.properties", carried],
   ["UserTask.renderings", inert(InertGroup.Rendering)],
 ]);

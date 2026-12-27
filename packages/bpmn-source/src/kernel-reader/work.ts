@@ -99,6 +99,13 @@ function description(element: ElementRecord): KernelJson {
   return valueSource(joined);
 }
 
+/** The task's Properties, each without a write: the reader refuses one whose `camunda:` attributes declare a write (R-51). */
+function taskProperties(ctx: ReadContext, element: ElementRecord): KernelJson[] {
+  const properties = ctx.taskProperties(element);
+  if (properties.length > 0) ctx.readStandard(element, "properties");
+  return properties.map((property) => ({ id: requireId(property), name: text(property, "name"), write: null }));
+}
+
 function userWork(ctx: ReadContext, element: ElementRecord): KernelJson {
   return ctor("user", { payload: {
     name: optionalSource(text(element, "name")),
@@ -111,9 +118,7 @@ function userWork(ctx: ReadContext, element: ElementRecord): KernelJson {
     priority: optionalSource(ctx.attribute(element, "priority")),
     description: description(element),
     taskListeners: taskListeners(ctx, element),
-    // None is read until the task's entry writes them (R-51): the reader refuses a `bpmn:property`
-    // (`reader.unknownProperty`).
-    properties: [],
+    properties: taskProperties(ctx, element),
   } });
 }
 
@@ -335,9 +340,10 @@ function workOf(ctx: ReadContext, element: ElementRecord, kind: ActivityKind): R
 export function readActivityData(ctx: ReadContext, element: ElementRecord, withAssociations: boolean): Readonly<Record<string, KernelJson>> {
   const loop = readMultiInstance(ctx, element);
   const parameters = inputOutputParameters(ctx, element);
-  const open = (key: string): ElementRecord[] => withAssociations ? list(element, key).filter((association) => !loop.folded.has(association)) : [];
-  const inputs = associationMappings(ctx, open("dataInputAssociations"));
-  const outputs = associationMappings(ctx, open("dataOutputAssociations"));
+  const open = (associations: ReadonlyArray<ElementRecord>): ElementRecord[] =>
+    withAssociations ? associations.filter((association) => !loop.folded.has(association)) : [];
+  const inputs = associationMappings(ctx, open(ctx.dataInputAssociations(element)));
+  const outputs = associationMappings(ctx, open(list(element, "dataOutputAssociations")));
   return {
     inputs: [...inputs, ...parameters.inputs],
     outputs: [...outputs, ...parameters.outputs],

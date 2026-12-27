@@ -428,6 +428,15 @@ export const rows: readonly Row[] = [
     control: { xml: model(`<bpmn:userTask id="T" camunda:assignee="ann"/>`) },
   },
   {
+    // The bare Property Camunda Modeler's input arrow needs is refused without CIB-LIM-0202; `kernel-reader-drawn-data.test.ts`
+    // holds the relation's reading and the forms it refuses as well.
+    code: "reader.unknownProperty",
+    description: "a User Task's Property, which only a profile relation lets the reader carry",
+    evidence: "UserTask.properties",
+    refused: { xml: model(`<bpmn:userTask id="T"><bpmn:property id="TP" name="__targetRef_placeholder"/></bpmn:userTask>`) },
+    control: { xml: model(`<bpmn:userTask id="T"/>`) },
+  },
+  {
     // BPMN 2.0.2 Table 10.55; a limited Data Store without a capacity states no bound and is inert (CIB-AGR-0041).
     code: "reader.unknownProperty",
     description: "a Data Store with a capacity, a bound the IL cannot carry",

@@ -389,10 +389,10 @@ export const itemDecl = (element: ElementRecord): KernelJson => ({
  * name (`ItemDecl.unassociated`): BPMN 2.0.2 §10.4.2 fills an input only through its associations and copies an output
  * only through them. A Receive Task's Data Outputs stay on its record (`ReceiveWork.dataOutputs`).
  */
-function unassociatedData(activity: ElementRecord): ReadonlySet<ElementRecord> {
+function unassociatedData(ctx: ReadContext, activity: ElementRecord): ReadonlySet<ElementRecord> {
   const specification = asElement(activity.ioSpecification) ?? {};
   const loop = asElement(activity.loopCharacteristics) ?? {};
-  const targets = [...list(activity, "dataInputAssociations").map((association) => association.targetRef), loop.loopDataInputRef];
+  const targets = [...ctx.dataInputAssociations(activity).map((association) => association.targetRef), loop.loopDataInputRef];
   const sources = [...list(activity, "dataOutputAssociations").flatMap((association) => list(association, "sourceRef")), loop.loopDataOutputRef];
   return new Set([...list(specification, "dataInputs").filter((input) => !targets.includes(input)),
     ...list(specification, "dataOutputs").filter((output) => !sources.includes(output))]);
@@ -412,8 +412,8 @@ const storeDecl = (element: ElementRecord): KernelJson => ({
 });
 
 /** The item-aware elements an element's Data Associations and its loop's data references name, where `itemName` reads them. */
-const namedItems = (element: ElementRecord): ElementRecord[] => {
-  const associations = [...list(element, "dataInputAssociations"), ...list(element, "dataOutputAssociations")];
+const namedItems = (ctx: ReadContext, element: ElementRecord): ElementRecord[] => {
+  const associations = [...ctx.dataInputAssociations(element), ...list(element, "dataOutputAssociations")];
   const loop = asElement(element.loopCharacteristics);
   return [
     ...associations.flatMap((association) => [...list(association, "sourceRef"), ...[asElement(association.targetRef)].filter((end) => end !== undefined)]),
@@ -431,7 +431,7 @@ const namedItems = (element: ElementRecord): ElementRecord[] => {
  * a Data Store or Data Store Reference such an end names in its own name with its Data Store (`storeDecl`), and an
  * Activity's Data Input or Output no association or loop reference binds is marked so (`unassociatedData`).
  */
-export function processDeclarations(process: ElementRecord): KernelJson[] {
+export function processDeclarations(ctx: ReadContext, process: ElementRecord): KernelJson[] {
   const found: ElementRecord[] = [];
   const unbound = new Map<string, ElementRecord>();
   const stores = new Map<string, ElementRecord>();
@@ -445,12 +445,12 @@ export function processDeclarations(process: ElementRecord): KernelJson[] {
     for (const element of list(owner, "flowElements")) {
       const type = String(element.$type);
       if (type === "bpmn:DataObject") found.push(element);
-      for (const named of namedItems(element)) {
+      for (const named of namedItems(ctx, element)) {
         if (isUnboundReference(named)) unbound.set(requireId(named), named);
         if (dataStoreOf(named) !== null) stores.set(requireId(named), named);
       }
       if (element.ioSpecification !== undefined) specification(element, type !== "bpmn:ReceiveTask");
-      if (element.ioSpecification !== undefined && type !== "bpmn:ReceiveTask") for (const item of unassociatedData(element)) unassociated.add(item);
+      if (element.ioSpecification !== undefined && type !== "bpmn:ReceiveTask") for (const item of unassociatedData(ctx, element)) unassociated.add(item);
       const loop = asElement(element.loopCharacteristics);
       if (loop !== undefined) found.push(...[asElement(loop.inputDataItem), asElement(loop.outputDataItem)].filter((item) => item !== undefined));
       if (type === "bpmn:IntermediateThrowEvent" || type === "bpmn:EndEvent") found.push(...list(element, "dataInputs"));

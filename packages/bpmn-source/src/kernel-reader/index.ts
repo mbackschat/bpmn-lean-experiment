@@ -3,8 +3,9 @@
  * one module per mechanism. The reader chooses no semantics: it refuses only what it cannot read faithfully (parse,
  * preservation, unknown or unrepresentable source), and every semantic refusal belongs to `Kernel.Admission`. A profile
  * decides only what counts as readable source: the parser warnings a relation proves safe (`ParserWarningException`),
- * whether the Activiti namespace reads as Camunda's (`ActivitiAlias`) and whether an empty Error or Escalation code
- * reads as pinned CIB parses it (`EmptyCodeReading`); the reader never reads a profile identifier.
+ * whether the Activiti namespace reads as Camunda's (`ActivitiAlias`), whether an empty Error or Escalation code
+ * reads as pinned CIB parses it (`EmptyCodeReading`) and whether a data arrow drawn into a User Task is ignored as CIB
+ * ignores it (`DrawnDataArrows`); the reader never reads a profile identifier.
  */
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
@@ -12,6 +13,8 @@ import { executionListeners } from "./binding.js";
 import { priorities } from "./build.js";
 import { indexCompensation } from "./compensation.js";
 import { flowCondition, processDeclarations } from "./data.js";
+import { DrawnDataArrows, drawnData } from "./drawn-data.js";
+import type { DrawnData } from "./drawn-data.js";
 import { isEventDefinition, readEvent } from "./events.js";
 import { readGateway } from "./flow.js";
 import {
@@ -32,7 +35,7 @@ import {
   targetNamespaceOf,
   text,
 } from "./model.js";
-import type { Built, ModelNode, ReadContext } from "./model.js";
+import type { Built, ModelNode, ReadContext, ReaderNotice } from "./model.js";
 import { requireClassified } from "./containment.js";
 import { childIds, readScope } from "./scopes.js";
 import { parseKernelSource } from "./source.js";
@@ -47,11 +50,12 @@ import { readScriptResources } from "./script-resource.js";
 export { defaultKernelProfileOptions, kernelProfileOptions } from "./wire.js";
 export type { KernelJson, KernelProfileOptions } from "./wire.js";
 export { ReadRefusalCode } from "./model.js";
+export type { ReaderNotice } from "./model.js";
 export { declaredSourceEncoding, ParserWarningException } from "./source.js";
 export type { KernelSource } from "./source.js";
 
 export type KernelRead =
-  | Readonly<{ kind: "read"; program: KernelJson }>
+  | Readonly<{ kind: "read"; program: KernelJson; notices: readonly ReaderNotice[] }>
   | Readonly<{ kind: "refused"; code: ReadRefusalCode; element: string | null; evidence: string }>;
 
 type Scan = Readonly<{
@@ -93,7 +97,7 @@ function selectRootProcess(definitions: ElementRecord, processes: ReadonlyArray<
 
 function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<typeof parseKernelSource>>, scan: Scan,
   processes: ReadonlyArray<ElementRecord>, namespaces: ReadonlySet<string | undefined>,
-  deploymentFacts: DeploymentFactJson[], readsEmptyCodes: boolean, scriptResourceNames: Set<string>,
+  deploymentFacts: DeploymentFactJson[], readsEmptyCodes: boolean, scriptResourceNames: Set<string>, drawn: DrawnData,
 ): ReadContext & { consumedBy: (element: ElementRecord) => ReadonlySet<string>; standardReadBy: (element: ElementRecord) => ReadonlySet<string> } {
   const compensation = indexCompensation(scan.nodes, scan.containers);
   // Flows keep document order, never the identifiers', so every `outgoing` list is declaration order: CIB's branch
@@ -124,6 +128,8 @@ function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<ty
     noteScriptResource: (name) => {
       scriptResourceNames.add(name);
     },
+    dataInputAssociations: (activity) => list(activity, "dataInputAssociations").filter((association) => !drawn.ignored.has(association)),
+    taskProperties: (task) => drawn.properties.get(task) ?? [],
     readsEmptyCodes,
   };
 }
@@ -334,7 +340,7 @@ async function readDecisionResources(source: KernelSource): Promise<KernelJson[]
 
 /**
  * Reads one BPMN source to the kernel IL; `options` are copied into the Program, and their relations select here only
- * what counts as readable source (the parser-warning exceptions, the extension namespaces and the empty codes).
+ * what counts as readable source (the parser-warning exceptions, the extension namespaces, the empty codes and the drawn data arrows).
  */
 export async function readKernelProgram(source: KernelSource, options: KernelProfileOptions = defaultKernelProfileOptions): Promise<KernelRead> {
   try {
@@ -349,8 +355,9 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     const deploymentFacts: DeploymentFactJson[] = [];
     const extensionNamespaces = extensionNamespacesOf(options.relations);
     const scriptResourceNames = new Set<string>();
+    const drawn = drawnData(parsed.definitions, scan.nodes, options.relations.includes(DrawnDataArrows));
     const ctx = createContext(parsed.definitions, parsed, scan, processes, extensionNamespaces, deploymentFacts,
-      options.relations.includes(EmptyCodeReading), scriptResourceNames);
+      options.relations.includes(EmptyCodeReading), scriptResourceNames, drawn);
     rootDeploymentFacts(rootElements, ctx.noteDeploymentFact);
     processDeploymentFacts(ctx, processes);
     const targetNamespace = targetNamespaceOf(parsed.definitions);
@@ -364,7 +371,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       .sort((left, right) => compareIds(requireId(left), requireId(right)))
       .map((process) => ({ definition: processDefinition(requireId(process), targetNamespace, ctx.attribute(process, "versionTag")),
         children: childIds(ctx, process), variables: declaredItems(process), executable: process.isExecutable === true,
-        declarations: processDeclarations(process), priorities: priorities(ctx, process, true),
+        declarations: processDeclarations(ctx, process), priorities: priorities(ctx, process, true),
         listeners: executionListeners(ctx, process) }));
     const retainedExtensions = requireClassified({
       definitions: ctx.definitions, consumedBy: ctx.consumedBy, standardReadBy: ctx.standardReadBy, inertAttributes: ctx.inertAttributes,
@@ -386,14 +393,14 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       decisionResources: await readDecisionResources(source),
       scriptResources: await readScriptResources(source, scriptResourceNames),
       retainedExtensions: retainedExtensions.map((extension) => ({ ...extension, name: { ...extension.name } })),
-      declarations: processDeclarations(ctx.rootProcess),
+      declarations: processDeclarations(ctx, ctx.rootProcess),
       deploymentFacts: deploymentFacts.map((fact) => ({ ...fact })),
       priorities: rootPriorities,
       listeners: rootListeners,
       // No deployment carries an override: CIB sets one only through its job-definition API (CIB-LIM-0173).
       jobPriorityOverrides: [],
     };
-    return { kind: "read", program };
+    return { kind: "read", program, notices: drawn.notices };
   } catch (error: unknown) {
     if (error instanceof ReadRefusal) return { kind: "refused", code: error.code, element: error.element, evidence: error.evidence };
     throw error;
