@@ -109,7 +109,7 @@ import {
   updateFence,
   type RunUsage,
 } from "./capacity.js";
-import { judgeCommitted, successorCarry, type ChainFrame, type Judged } from "./chain-candidate.js";
+import { InputOrigin, committedOutcome, heldOf, judgeCommitted, noCarry, successorCarry, withDelivery, type ChainFrame, type HeldCarry, type Judged, type Origin } from "./chain-candidate.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
 import { allAnswered, dueOffers, handedBack, noOffers, offered } from "./emit-offers.js";
 import type {
@@ -234,8 +234,6 @@ function commandResult(applied: Judged<unknown>, revision: number): CommandResul
 /** The code of a population start whose Conditional predicate did not hold, so that no instance started. */
 const conditionNotHeldCode = "conditional-start-not-held";
 
-/** How many population deliveries a chain remembers, so a delivery retried across Continue-As-New applies once. */
-const deliveryLedgerCapacity = 1_024;
 
 export function createRunProcess<P, S, I, M>(
   port: KernelPort<P, S, I>,
@@ -268,10 +266,11 @@ async function programRefused(args: Exclude<RunProcessArgs, { readonly kind: Run
 async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort: PopulationPort<P, S, M>, args: RunProcessArgs): Promise<ProcessResult> {
   const config: HostConfig = args.config;
   const carried: PopulationCarry | null = args.kind === RunKind.Continue ? args.carry : null;
-  let deliveries: (readonly [string, ReachOutcome])[] = [...(carried?.deliveries ?? [])];
+  /** What the chain holds beside its state, but for the addresses the registry holds and the callers' inputs. */
+  let held: HeldCarry = carried === null ? noCarry : heldOf(carried);
   /** The callers' inputs that committed, in commit order (`input-ledger.ts`). */
   let inputs: readonly RecordedInput[] = carried?.inputs ?? [];
-  const delivered = (deliveryId: string): ReachOutcome | undefined => deliveries.find(([held]) => held === deliveryId)?.[1];
+  const delivered = (deliveryId: string): ReachOutcome | undefined => held.deliveries.find(([known]) => known === deliveryId)?.[1];
   // Before anything ends the Run: the client asks every closed chain this, one whose program was refused included.
   setHandler(recordedAnswerQuery, (id, from) => textPage(delivered(id) ?? answeredInput(inputs, id), from));
   const received = admittedProgram(port, args.program);
@@ -285,7 +284,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const program = received.read;
   const budget = eventBudget(historyBudget(port.requirements(program)), config.historyEventBudget);
   const frame: ChainFrame<P, S, I> = {
-    port, program, programBytes: canonicalBytes(args.program), config, population: args.population,
+    port, populationPort, program, programBytes: canonicalBytes(args.program), config, population: args.population,
   };
   const durable = config.scheduling === Scheduling.Durable;
   /** The stimulus as the kernel receives it, `null` when it states a time the host owns. */
@@ -308,8 +307,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const scope: PopulationScope | null = args.population;
   /** A chain the registry never held holds no address there; a carried value was acknowledged (`successor`). */
   let registry: Registry = { kind: "acknowledged", addresses: canonicalJson(carried === null ? [] : carried.registeredAddresses) };
-  let emits: readonly UnsettledEmit[] = carried?.emits ?? [];
-  let startOutcome: ReachOutcome | null = carried?.startOutcome ?? null;
+  /** What a population start is answered: what the chain holds, or why this Run's committed nothing. */
+  let startOutcome: ReachOutcome | null = held.startOutcome;
   const ended = (): boolean => instance === null || instance.view.status !== running;
   /**
    * Whether the instance took its last input. Its Workflow may run on for the Signals it owes, which changes no answer:
@@ -331,7 +330,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
    * behind it at the ingress. A population Update waits for the registration alone (`populationOwed`): its step's Signals
    * go back in its answer, and the ingress that sent it may be busy with that very command.
    */
-  const answerOwed = (): boolean => populationOwed() || !allAnswered(emits, offers);
+  const answerOwed = (): boolean => populationOwed() || !allAnswered(held.emits, offers);
   /**
    * The barrier before every answer: `answer`, taken in the turn in which nothing is `owed`. Waking says only that nothing
    * was owed when the condition was evaluated: a later job of the same activation may have committed since, and what one
@@ -344,14 +343,14 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return answer();
   };
   /** Whether an emit waits to be offered. */
-  const offerDue = (): boolean => scope !== null && dueOffers(emits, offers).length > 0;
+  const offerDue = (): boolean => scope !== null && dueOffers(held.emits, offers).length > 0;
 
   setHandler(observationQuery, (from) =>
     textPage(instance === null ? null : port.observation(program, instance.state), from));
   setHandler(stateQuery, (from) => textPage(instance === null ? null : port.encodeState(instance.state), from));
   setHandler(hostViewQuery, (from) => textPage({
     revision: log.cursor.revision, view: instance === null ? null : snapshotView(instance.view), halt,
-    owed: over() ? owedSignals(emits) : null,
+    owed: over() ? owedSignals(held.emits) : null,
   } satisfies HostSnapshot, from));
   setHandler(populationSignalQuery, (question) => instance === null || over()
     ? { instanceId: null, receivers: packReceivers([]), refusesVariables: false }
@@ -363,7 +362,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   setHandler(populationMessageQuery, (publication) => packMessageScan(instance === null || over() ? { kind: "receivers", receivers: [] }
     : populationPort.messageReceivers(program, instance.state, publication)));
   setHandler(pendingIntentsQuery, (revision, from) =>
-    textPage(emits.find((emit) => emit.revision === revision)?.held ?? null, from));
+    textPage(held.emits.find((emit) => emit.revision === revision)?.held ?? null, from));
   setHandler(populationStartOutcomeQuery, (from) => textPage(startOutcome, from));
   /** Every Update this Run accepted, which the table bounds per Run, and the caller inputs running now, `settle` included. */
   let accepted = 0;
@@ -394,7 +393,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     retainedPublicationBytes: log.retainedBytes,
   });
   setHandler(emitSettledUpdate, counted((revision: number) => {
-    emits = emits.filter((emit) => emit.revision !== revision);
+    held = { ...held, emits: held.emits.filter((emit) => emit.revision !== revision) };
   }));
   setHandler(emitWakeUpdate, counted((wake: EmitWake) => {
     offers = handedBack(offers, wake);
@@ -412,29 +411,16 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return answeredOnce(answerOwed, () => log.cursor.revision);
   }), { validator: fence });
 
-  /** What the chain carries beside its state once a candidate with `view` commits, with its ledger and emit entries. */
-  const carryOf = (view: HostView, delivery: readonly [string, ReachOutcome] | null, emit: UnsettledEmit | null): Omit<PopulationCarry, "inputs"> => ({
-    registeredAddresses: scope === null || view.status !== running ? [] : distinctAddresses(view.addresses ?? []) as unknown as JsonValue,
-    deliveries: delivery === null ? deliveries : [...deliveries, delivery].slice(-deliveryLedgerCapacity),
-    emits: emit === null ? emits : [...emits, emit],
-    startOutcome,
-  });
-  /** The emit a non-population input leaves whose commit reaches `revision`, `null` when it threw no Signal or the chain has no population. */
-  const emitOf = (commandId: string, state: S, revision: number): UnsettledEmit | null => {
-    if (scope === null) return null;
-    const intents = populationPort.intentsOf(program, state);
-    return intents.length === 0 ? null : { revision, commandId, held: { instanceId: populationPort.instanceIdOf(state), intents }, accepted: false };
-  };
   /** One input through the kernel, judged against the chain's bounds; nothing is committed. */
   const judge = (commandId: string, input: I): Judged<S> => {
     const applied = applyInput(port, program, instance?.state ?? null, input);
     if (!applied.committed) return { ...applied, capacity: false };
-    return judgeCommitted(frame, log, commandId, applied.state, applied.view,
-      (view, revision) => carryOf(view, null, emitOf(commandId, applied.state, revision)));
+    return judgeCommitted(frame, log, held, { kind: InputOrigin.Chain }, commandId, applied.state, applied.view);
   };
   const commitJudged = (judged: Extract<Judged<S>, { committed: true }>): void => {
     instance = { state: judged.state, view: judged.view };
     log = judged.log;
+    held = judged.carry;
     commits += 1;
   };
   /**
@@ -443,27 +429,19 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
    */
   const commit = (commandId: string, input: I): Judged<S> => {
     const judged = judge(commandId, input);
-    if (judged.committed) {
-      commitJudged(judged);
-      const emit = emitOf(commandId, judged.state, judged.log.cursor.revision);
-      if (emit !== null) emits = [...emits, emit];
-    }
+    if (judged.committed) commitJudged(judged);
     return judged;
   };
   /**
    * A population step's committed state, its intents returned to the fan-out; a candidate over a bound fails with the
-   * bound's code and commits nothing. `entry` makes the outcome the delivery ledger's entry under that identifier; without
-   * one it is the start's, which the chain carries for as long as it lasts.
+   * bound's code and commits nothing.
    */
-  const reached = (commandId: string, step: ReturnType<PopulationPort<P, S, M>["populationStart"]>, entry: string | null): ReachOutcome => {
+  const reached = (commandId: string, step: ReturnType<PopulationPort<P, S, M>["populationStart"]>, origin: Origin): ReachOutcome => {
     if (step.kind !== "committed") return step;
-    const intents = populationPort.intentsOf(program, step.state);
-    const outcome: ReachOutcome = { kind: "committed", instanceId: populationPort.instanceIdOf(step.state), intents };
-    const judged = judgeCommitted(frame, log, commandId, step.state, port.hostView(program, step.state),
-      (view) => entry === null ? { ...carryOf(view, null, null), startOutcome: outcome } : carryOf(view, [entry, outcome], null));
+    const judged = judgeCommitted(frame, log, held, origin, commandId, step.state, port.hostView(program, step.state));
     if (!judged.committed) return { kind: "failed", failure: populationPort.capacityFailure(judged.code) };
     commitJudged(judged);
-    return outcome;
+    return committedOutcome(frame, judged.state);
   };
   /** A stimulus the population derived, refused whole when it exceeds the bound a caller's input has. */
   const derivedRefusal = (bound: CapacityBound, stimulus: JsonValue, limit: number): ReachOutcome | null =>
@@ -476,9 +454,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (instance === null || over()) return { kind: "skipped" } as const;
     const outcome = derivedRefusal(CapacityBound.Stimulus, delivery, chainCapacity.stimulusBytes) ?? (() => {
       const step = populationPort.populationReach(program, instance.state, delivery, instant());
-      return step.kind === "skipped" ? step : reached(deliveryId, step, deliveryId);
+      return step.kind === "skipped" ? step : reached(deliveryId, step, { kind: InputOrigin.Delivery, deliveryId });
     })();
-    deliveries = [...deliveries, [deliveryId, outcome] as const].slice(-deliveryLedgerCapacity);
+    if (outcome.kind !== "committed") held = withDelivery(held, deliveryId, outcome);
     return answeredOnce(populationOwed, () => outcome);
   }));
   setHandler(populationStartedUpdate, counted(async () => {
@@ -507,7 +485,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const refused = startRefusal(args.request);
     startOutcome = refused !== null
       ? { kind: "failed", failure: populationPort.capacityFailure(capacityCode(refused)) }
-      : reached(`population:${workflowInfo().workflowId}`, populationPort.populationStart(program, args.request, Date.now()), null);
+      : reached(`population:${workflowInfo().workflowId}`, populationPort.populationStart(program, args.request, Date.now()), { kind: InputOrigin.PopulationStart });
     if (startOutcome.kind !== "committed") {
       return startFailed(startOutcome.kind, startOutcome.kind === "failed" ? populationPort.failureCode(startOutcome.failure) : conditionNotHeldCode);
     }
@@ -606,13 +584,15 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
         registry = { kind: "acknowledged", addresses: canonicalJson(addresses) };
       }
     }
-    for (const emit of dueOffers(emits, offers)) {
+    for (const emit of dueOffers(held.emits, offers)) {
       const verdict = await populationActivities().emitPopulation({
         population: scope.population,
         reference: { workflowId: workflowInfo().workflowId, revision: emit.revision, commandId: emit.commandId, count: emit.held.intents.length, digest: "" },
         handedBack: offers.handedBack,
       });
-      ({ emits, offers } = offered(emits, offers, emit.revision, verdict));
+      const answered = offered(held.emits, offers, emit.revision, verdict);
+      held = { ...held, emits: answered.emits };
+      offers = answered.offers;
     }
   };
   const timers = new Map<string, CancellationScope>();
@@ -689,7 +669,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const state = port.encodeState(current.state);
     const registeredAddresses = JSON.parse(registry.addresses) as JsonValue;
     return { kind: RunKind.Continue, program: args.program, config, population: scope, state, cursor: log.cursor,
-      ...successorCarry(frame, canonicalBytes(state), log.cursor, { registeredAddresses, deliveries, emits, startOutcome }, halt, inputs) };
+      ...successorCarry(frame, canonicalBytes(state), log.cursor, { ...held, registeredAddresses }, halt, inputs) };
   };
   // The input that began the first Run is its progress; its work starts in the next one should a trigger have fired.
   if (args.kind !== RunKind.Continue) taken += 1;
@@ -729,12 +709,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
 
   for (const scope of [...timers.values(), ...effects.values()]) scope.cancel();
   await reportPopulation();
-  while (scope !== null && instance !== null && emits.length > 0) {
-    await condition(() => offerDue() || emits.length === 0 || rolloverDue());
-    if (!offerDue() && emits.length > 0) {
+  while (scope !== null && instance !== null && held.emits.length > 0) {
+    await condition(() => offerDue() || held.emits.length === 0 || rolloverDue());
+    if (!offerDue() && held.emits.length > 0) {
       // As in the drain, a handler may wait on an offer only this loop makes.
-      await condition(() => allHandlersFinished() || offerDue() || emits.length === 0);
-      if (!offerDue() && emits.length > 0) {
+      await condition(() => allHandlersFinished() || offerDue() || held.emits.length === 0);
+      if (!offerDue() && held.emits.length > 0) {
         return continueAsNew<(next: RunProcessArgs) => Promise<ProcessResult>>(successor(instance));
       }
     }

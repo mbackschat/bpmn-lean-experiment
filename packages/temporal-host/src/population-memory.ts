@@ -8,6 +8,7 @@
  * ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)). Its registry shards and
  * deployment summaries are held here as the shard and deployment Workflows hold them.
  */
+import { InputOrigin, type Origin } from "./chain-candidate.js";
 import {
   admitWaiting,
   addressKeyRoom,
@@ -60,7 +61,9 @@ export interface PopulationChains<P, S> {
   /** Whether a start used the Workflow ID, one that committed nothing or belongs to no population included. */
   taken(workflowId: string): boolean;
   get(workflowId: string): PopulationChain<P, S> | undefined;
-  set(workflowId: string, chain: PopulationChain<P, S>, commandId: string): string | null;
+  set(workflowId: string, chain: PopulationChain<P, S>, commandId: string, origin: Origin): string | null;
+  /** Notes that the delivery `deliveryId` to the chain was answered with `outcome`, which committed nothing. */
+  answered(workflowId: string, deliveryId: string, outcome: ReachOutcome): void;
 }
 
 /**
@@ -75,6 +78,7 @@ export function heldChains<P, S>(chains: Map<string, PopulationChain<P, S>>): Po
       chains.set(workflowId, chain);
       return null;
     },
+    answered: () => undefined,
   };
 }
 
@@ -298,14 +302,14 @@ export class MemoryPopulation<P, S, M> {
     return program;
   }
 
-  private reached(workflowId: string, commandId: string, deploymentId: number, program: P,
+  private reached(workflowId: string, commandId: string, origin: Origin, deploymentId: number, program: P,
     outcome: ReturnType<PopulationPort<P, S, M>["populationStart"]>): ReachOutcome {
     switch (outcome.kind) {
       case "passed":
       case "failed":
         return outcome;
       case "committed": {
-        const refused = this.chains.set(workflowId, { deploymentId, program, state: outcome.state }, commandId);
+        const refused = this.chains.set(workflowId, { deploymentId, program, state: outcome.state }, commandId, origin);
         if (refused !== null) return { kind: "failed", failure: this.port.capacityFailure(refused) };
         this.settle(workflowId, deploymentId, program, outcome.state);
         return { kind: "committed", instanceId: this.port.instanceIdOf(outcome.state), intents: this.port.intentsOf(program, outcome.state) };
@@ -383,12 +387,12 @@ export class MemoryPopulation<P, S, M> {
       case "deliver": {
         const chain = this.chains.get(action.workflowId);
         if (chain === undefined) return { kind: "reached", outcome: { kind: "gone" } };
-        const outcome = port.populationReach(chain.program, chain.state, action.delivery, atMs);
-        return {
-          kind: "reached",
-          outcome: outcome.kind === "skipped" ? outcome
-            : this.reached(action.workflowId, action.deliveryId, chain.deploymentId, chain.program, outcome),
-        };
+        const { workflowId, deliveryId } = action;
+        const step = port.populationReach(chain.program, chain.state, action.delivery, atMs);
+        const outcome = step.kind === "skipped" ? step
+          : this.reached(workflowId, deliveryId, { kind: InputOrigin.Delivery, deliveryId }, chain.deploymentId, chain.program, step);
+        if (outcome.kind !== "committed") this.chains.answered(workflowId, deliveryId, outcome);
+        return { kind: "reached", outcome };
       }
       case "start": {
         const program = this.deployment(action.deploymentId);
@@ -397,7 +401,7 @@ export class MemoryPopulation<P, S, M> {
         if (recorded !== undefined) return { kind: "reached", outcome: recorded };
         if (this.chains.taken(workflowId)) return { kind: "reached", outcome: { kind: "identityInUse" } };
         const started = port.populationStart(program, action.request, atMs);
-        const outcome = this.reached(workflowId, `population:${workflowId}`, action.deploymentId, program, started);
+        const outcome = this.reached(workflowId, `population:${workflowId}`, { kind: InputOrigin.PopulationStart }, action.deploymentId, program, started);
         this.starts.set(workflowId, outcome);
         return { kind: "reached", outcome };
       }

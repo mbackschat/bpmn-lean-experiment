@@ -2,31 +2,66 @@
  * A process chain's capacity check, shared by the Workflow and the memory host: the candidate the kernel's step
  * produced, measured as the host would hand it to Temporal (its encoded state, its publication batches, the Activities
  * and Timers its open waits need, and the Continue-As-New argument that would carry it), before anything is committed,
- * published or started. A candidate over a bound is refused whole (`capacity.ts`).
+ * published or started. A candidate over a bound is refused whole (`capacity.ts`). What the chain carries once the
+ * candidate commits is composed here alone (`carryAfter`) and comes with the verdict, so a host holds what was judged.
  */
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, chainRefusal, objectBytes, textWithin } from "./capacity.js";
 import { RunKind, Scheduling, type Halt, type HostConfig } from "./host-contract.js";
 import { planHost } from "./host-machine.js";
 import { carriedInputs, inputLedgerReserveBytes, type RecordedInput } from "./input-ledger.js";
 import type { PopulationCarry, PopulationScope } from "./population-contract.js";
-import type { HostView, KernelPort } from "./port.js";
+import { distinctAddresses } from "./population-registry.js";
+import type { HostView, JsonValue, KernelPort, PopulationPort, ReachOutcome } from "./port.js";
 import { appendJournal, lastBatchBytes, type PublicationCursor, type PublicationLog } from "./publication.js";
 
 /** What every candidate of one Run shares; `programBytes` is the wire program's, measured once. */
 export interface ChainFrame<P, S, I> {
   readonly port: KernelPort<P, S, I>;
+  readonly populationPort: Pick<PopulationPort<P, S, never>, "intentsOf" | "instanceIdOf">;
   readonly program: P;
   readonly programBytes: number;
   readonly config: HostConfig;
   readonly population: PopulationScope | null;
 }
 
+/** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
+const running = "running";
+
 /** The bytes every admission counts for a halt beside the `null` it replaces: it comes unjudged and may still have to be carried. */
 export const haltReserveBytes = 4_096;
 
-/** A candidate the host may commit with its view and appended log, or why not; `capacity` marks a host refusal. */
+/** How many population deliveries a chain remembers, so a delivery retried across Continue-As-New applies once. */
+const deliveryLedgerCapacity = 1_024;
+
+/**
+ * What a chain holds beside its state that its commits change, whole: a host keeps it as one value and takes the next one
+ * from the verdict. The input ledger is apart, as no candidate is judged by it, and so are the registered addresses,
+ * which follow from the view.
+ */
+export type HeldCarry = Omit<PopulationCarry, "inputs" | "registeredAddresses">;
+
+/** What a chain that was handed `carry` holds. */
+export function heldOf({ inputs: _inputs, registeredAddresses: _addresses, ...held }: PopulationCarry): HeldCarry {
+  return held;
+}
+
+export const noCarry: HeldCarry = { deliveries: [], emits: [], startOutcome: null };
+
+export enum InputOrigin {
+  /** A caller or the host itself: the Signals its commit throws are handed to the population ingress. */
+  Chain = "chain",
+  /** The population's start, which is told its Signals in its answer; the chain keeps that for as long as it lasts. */
+  PopulationStart = "populationStart",
+  /** The population's delivery `deliveryId`, told likewise; the chain's ledger keeps the answer. */
+  Delivery = "delivery",
+}
+export type Origin =
+  | { readonly kind: InputOrigin.Chain | InputOrigin.PopulationStart }
+  | { readonly kind: InputOrigin.Delivery; readonly deliveryId: string };
+
+/** A candidate the host may commit with its view, appended log and carry, or why not; `capacity` marks a host refusal. */
 export type Judged<S> =
-  | { readonly committed: true; readonly state: S; readonly view: HostView; readonly log: PublicationLog }
+  | { readonly committed: true; readonly state: S; readonly view: HostView; readonly log: PublicationLog; readonly carry: HeldCarry }
   | { readonly committed: false; readonly rejected: boolean; readonly outcome: string; readonly code: string; readonly capacity: boolean };
 
 /** A capacity refusal: no kernel verdict, so `unsupported`; a caller's Update is refused with it in its validator. */
@@ -47,6 +82,31 @@ export function continuationBytes<P, S, I>(frame: ChainFrame<P, S, I>, stateByte
     carry: canonicalBytes(carry),
     halt: canonicalBytes(null),
   });
+}
+
+/** `held` once the delivery `deliveryId` was answered with `outcome`, whether that committed or not. */
+export function withDelivery(held: HeldCarry, deliveryId: string, outcome: ReachOutcome): HeldCarry {
+  return { ...held, deliveries: [...held.deliveries, [deliveryId, outcome] as const].slice(-deliveryLedgerCapacity) };
+}
+
+/** What the population is told of its input that left `state`: the Signals it threw, which its fan-out goes on with. */
+export function committedOutcome<P, S, I>(frame: ChainFrame<P, S, I>, state: S): ReachOutcome {
+  return { kind: "committed", instanceId: frame.populationPort.instanceIdOf(state), intents: frame.populationPort.intentsOf(frame.program, state) };
+}
+
+/** What a chain that held `held` holds once the input `commandId` of `origin` left `state` at `revision`. */
+function carryAfter<P, S, I>(frame: ChainFrame<P, S, I>, held: HeldCarry, origin: Origin, commandId: string, state: S, revision: number): HeldCarry {
+  switch (origin.kind) {
+    case InputOrigin.Chain: {
+      const intents = frame.population === null ? [] : frame.populationPort.intentsOf(frame.program, state);
+      return intents.length === 0 ? held : { ...held,
+        emits: [...held.emits, { revision, commandId, held: { instanceId: frame.populationPort.instanceIdOf(state), intents }, accepted: false }] };
+    }
+    case InputOrigin.PopulationStart:
+      return { ...held, startOutcome: committedOutcome(frame, state) };
+    case InputOrigin.Delivery:
+      return withDelivery(held, origin.deliveryId, committedOutcome(frame, state));
+  }
 }
 
 /** What admission counts of `carry`: a delivery that committed nothing was never judged, so its answer takes only room that is left. */
@@ -104,16 +164,19 @@ export function successorCarry<P, S, I>(frame: ChainFrame<P, S, I>, stateBytes: 
 }
 
 /**
- * The committed `state` of input `commandId`, whose host view is `view`, judged against every chain bound. `carryOf` is
- * what the chain would carry beside the state once the candidate committed, given its view and the revision it reaches,
- * its input ledger left out: that one counts at a constant width, so no input is refused for what the chain remembers
- * (`input-ledger.ts`), and so does the halt that may follow (`haltReserveBytes`). Activities and Timers count only under durable scheduling, the only one that starts them. The
- * caller passes the view it took when the step committed (`applyInput`): a view renders the whole input's journal, and
+ * The committed `state` of input `commandId` of `origin`, whose host view is `view`, judged against every chain bound by
+ * what the chain, which holds `held`, would then carry beside the state. The input ledger is left out: it counts at a
+ * constant width, so no input is refused for what the chain remembers (`input-ledger.ts`), and so does the halt that may
+ * follow (`haltReserveBytes`). Activities and Timers count only under durable scheduling, the only one that starts them.
+ * The caller passes the view it took when the step committed (`applyInput`): a view renders the whole input's journal, and
  * taking it again here was a long closure's second largest host cost (`automatic-loop-tail-at-closure-bound`, 2026-11-29).
  */
-export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: PublicationLog, commandId: string, state: S,
-  view: HostView, carryOf: (view: HostView, revision: number) => Omit<PopulationCarry, "inputs">): Judged<S> {
+export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: PublicationLog, held: HeldCarry, origin: Origin,
+  commandId: string, state: S, view: HostView): Judged<S> {
   const next = appendJournal(log, commandId, view.journal);
+  const carry = carryAfter(frame, held, origin, commandId, state, next.cursor.revision);
+  const registeredAddresses = frame.population === null || view.status !== running ? []
+    : distinctAddresses(view.addresses ?? []) as unknown as JsonValue;
   const stateBytes = canonicalBytes(frame.port.encodeState(state));
   const plan = frame.config.scheduling === Scheduling.Durable
     // Every effect counts as the Activity it needs, one whose run is due later included.
@@ -124,8 +187,8 @@ export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: Publica
     batchBytes: lastBatchBytes(log, next),
     activityRequestBytes: plan === null ? [] : [...plan.startEffects, ...plan.evaluateScripts].map(canonicalBytes),
     timers: plan?.armTimers.length ?? 0,
-    continuationBytes: continuationBytes(frame, stateBytes, next.cursor, judgedPart(carryOf(view, next.cursor.revision))) +
+    continuationBytes: continuationBytes(frame, stateBytes, next.cursor, judgedPart({ ...carry, registeredAddresses })) +
       inputLedgerReserveBytes + haltReserveBytes,
   });
-  return refused === null ? { committed: true, state, view, log: next } : capacityRefusal(refused);
+  return refused === null ? { committed: true, state, view, log: next, carry } : capacityRefusal(refused);
 }
