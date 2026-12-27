@@ -44,8 +44,12 @@ export type Observed =
   | Readonly<{ kind: ObservedKind.Running; workflowId: string; description: ProcessDescription; state: EngineStateObservation }>
   | Readonly<{ kind: ObservedKind.Closed | ObservedKind.Unknown | ObservedKind.Unavailable }>;
 
+/** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
+const running = "running";
+
 /**
- * The running chain's description and state. A chain neither the engine nor its population started for
+ * The open instance's description and state. One that ended or halted is closed even while its chain still runs for the
+ * Signals it owes (`HostSnapshot.owed`), so the kernel's status and the halt decide, not Temporal's. A chain neither the engine nor its population started for
  * `processInstanceId`, or whose instance never committed a start, is unknown.
  */
 export async function observeProcess(host: EngineHost, locator: EngineProcessLocator, processInstanceId: string): Promise<Observed> {
@@ -59,6 +63,9 @@ export async function observeProcess(host: EngineHost, locator: EngineProcessLoc
     const state = await host.processes.observation(workflowId);
     if (state === null) return { kind: ObservedKind.Unknown };
     const observation = state as unknown as EngineStateObservation;
+    if (observation.status !== running) return { kind: ObservedKind.Closed };
+    // Asked second: a halt is never taken back, so an instance without one now had none when its state was read.
+    if ((await host.processes.hostView(workflowId)).halt !== null) return { kind: ObservedKind.Closed };
     return { kind: ObservedKind.Running, workflowId, description, state: observation };
   } catch {
     return { kind: ObservedKind.Unavailable };

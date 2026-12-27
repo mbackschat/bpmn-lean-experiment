@@ -14,6 +14,7 @@ import {
   observeEngineProcessIncidents,
   startBpmnDefinitionVersion,
   submitEngineIncidentOperation,
+  type EngineHost,
 } from "@bpmn-lean/engine-api";
 
 import { deployed, incidentProfile, limits, sha256, testHost, testPopulation, type TestHost } from "./support.ts";
@@ -110,6 +111,28 @@ test("an operation for an instance the locator does not name is unknown, sent to
   assert.deepEqual(await host.processes.hostView(workflowId), before);
   assert.deepEqual(await cancel("incident-instance", "cancel-2"), { kind: "semantic", commandId: "cancel-2", outcome: "committed", code: null });
   assert.deepEqual(await cancel("another", "cancel-3"), { kind: "processUnknown", commandId: "cancel-3", processInstanceId: "another" });
+});
+
+test("an instance that ended or halted is closed though its chain still runs, and a halt that could not be read is no answer", async () => {
+  /** What the incidents of `host`'s instance read as while its chain runs on for Signals it owes, `hostView` answering so. */
+  const observed = async (host: TestHost, hostView: TestHost["processes"]["hostView"]) => {
+    const { processes } = host;
+    const running: EngineHost["processes"] = {
+      start: (request) => processes.start(request), command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
+      observation: (id) => processes.observation(id), publication: (...given) => processes.publication(...given), hostView,
+      describe: async (id) => { const described = await processes.describe(id); return described && { ...described, running: true }; },
+    };
+    return (await observeEngineProcessIncidents({ host: { ...host, processes: running }, locator, hostingProcessInstanceId: "incident-instance" })).status;
+  };
+  const open = await failed();
+  const halt = { commandId: "host:population", outcome: "unsupported", code: "host.population.registrationCapacity" };
+  assert.equal(await observed(open, (id) => open.processes.hostView(id)), EngineIncidentObservationStatus.Observed);
+  assert.equal(await observed(open, async (id) => ({ ...await open.processes.hostView(id), halt })), EngineIncidentObservationStatus.Closed);
+  assert.equal(await observed(open, () => Promise.reject(new Error("no Worker answers"))), EngineIncidentObservationStatus.Unavailable);
+  const ended = await failed();
+  await submitEngineIncidentOperation({ host: ended, locator, hostingProcessInstanceId: "incident-instance",
+    operation: { kind: EngineIncidentOperationKind.CancelIncidentProcess, commandId: "cancel", incident: { occurrence, generation: 1 } } });
+  assert.equal(await observed(ended, (id) => ended.processes.hostView(id)), EngineIncidentObservationStatus.Closed);
 });
 
 test("Cancel ends the process when the profile lets an incident cancel it, and sent again is told so", async () => {
