@@ -236,7 +236,7 @@ for (const [run, historyEventBudget] of [["the Run that closed", null], ["an ear
     const deliveryId = `${id}#1`;
     const deliver = () => new MockActivityEnvironment(undefined, { client: environment.client }).run(createPopulationActivities().deliverPopulation, {
       workflowId: id, deliveryId,
-      delivery: { signal: { address: { tag: "named", name: "signal-one" }, variables: [],
+      delivery: { signal: { address: { tag: "named", name: "signal-one" }, variables: [], issuer: null,
         target: { processInstanceId: instanceId, element: "CatchRelaySignalOne", activation: 1 } } },
     });
     const lost = await deliver();
