@@ -2,28 +2,41 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
+import type { DeploymentNotice } from "@bpmn-lean/platform-contracts";
+import { createElement } from "react";
+import type { ComponentType } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { DefinitionDeploymentInput } from "../src/definitions-api.ts";
+import type { DefinitionWorkspaceProps } from "../src/definition-workspace.tsx";
 import { build } from "vite";
 
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-ui-kit", "@bpmn-lean/platform-contracts", "@tanstack/react-router"] as const;
-const built = await build({
-  configFile: false, logLevel: "silent",
-  build: {
-    minify: false, write: false, target: "esnext",
-    ssr: fileURLToPath(new URL("../src/deferred-definition-workspace.tsx", import.meta.url)),
-    rollupOptions: { external: (id) => dependencies.includes(id as typeof dependencies[number]) },
-  },
-});
-if (Array.isArray(built) || !("output" in built)) throw new Error("Unexpected deployment form test bundle.");
-const chunk = built.output.find((entry) => entry.type === "chunk");
-if (chunk === undefined) throw new Error("Deployment form test bundle is missing.");
-let runnable = chunk.code;
-for (const dependency of dependencies) {
-  runnable = runnable.replaceAll(`'${dependency}'`, JSON.stringify(import.meta.resolve(dependency)));
-  runnable = runnable.replaceAll(`"${dependency}"`, JSON.stringify(import.meta.resolve(dependency)));
+
+async function bundled(source: string): Promise<unknown> {
+  const built = await build({
+    configFile: false, logLevel: "silent",
+    build: {
+      minify: false, write: false, target: "esnext",
+      ssr: fileURLToPath(new URL(source, import.meta.url)),
+      rollupOptions: { external: (id) => dependencies.includes(id as typeof dependencies[number]) },
+    },
+  });
+  if (Array.isArray(built) || !("output" in built)) throw new Error("Unexpected definition workspace test bundle.");
+  const chunk = built.output.find((entry) => entry.type === "chunk" && entry.isEntry);
+  if (chunk === undefined || chunk.type !== "chunk") throw new Error("Definition workspace test bundle is missing.");
+  let runnable = chunk.code;
+  for (const dependency of dependencies) {
+    runnable = runnable.replaceAll(`'${dependency}'`, JSON.stringify(import.meta.resolve(dependency)));
+    runnable = runnable.replaceAll(`"${dependency}"`, JSON.stringify(import.meta.resolve(dependency)));
+  }
+  return await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`);
 }
-const module = await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as Readonly<{
+
+const module = await bundled("../src/deferred-definition-workspace.tsx") as Readonly<{
   readDefinitionDeploymentInput: (form: FormData) => Promise<DefinitionDeploymentInput>;
+}>;
+const { DefinitionWorkspace } = await bundled("../src/definition-workspace.tsx") as Readonly<{
+  DefinitionWorkspace: ComponentType<DefinitionWorkspaceProps>;
 }>;
 
 function deploymentForm(): FormData {
@@ -76,4 +89,49 @@ test("refuses partial triples, empty selected overlays, malformed identities and
     mutate(form);
     await assert.rejects(module.readDefinitionDeploymentInput(form), TypeError);
   }
+});
+
+/** The workspace with no definition selected, as it first shows the answer to a deployment. */
+function deployedWorkspace(notices: readonly DeploymentNotice[]): string {
+  const unused = {} as never;
+  return renderToStaticMarkup(createElement(DefinitionWorkspace, {
+    api: unused, correlatedMessageApi: unused, messageStartPublicationApi: unused, scheduleApi: unused,
+    definitions: [], versions: [], selected: null, error: null, loading: false,
+    onDeploy: async () => false, onOpenDefinition: async () => undefined, onSelectVersion: () => undefined,
+    deployment: {
+      status: "deployed",
+      definition: {
+        processId: "Process_Review", version: 3, semanticProfile: "literal-profile", sourceOverlay: null,
+        source: {
+          kind: "bpmnSource", id: "review.bpmn", sha256: "a".repeat(64), byteLength: 1,
+          declaredEncoding: null, decodedAs: "UTF-8",
+        },
+        startCapabilities: { messageStarts: [], timerStarts: [] },
+      },
+      notices,
+    },
+  }));
+}
+
+test("lists a deployment's notices as sentences, not as an error", () => {
+  const html = deployedWorkspace([
+    { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataInputAssociation_1" },
+    { code: "reader.futureNotice", element: "Task_Approve", detail: "Flow_9" },
+  ]);
+
+  assert.match(html, /Admitted and deployed/u);
+  const labelled = /<p id="([^"]+)"><strong>2 notices about this model<\/strong><\/p><ul aria-labelledby="([^"]+)">/u.exec(html);
+  assert.ok(labelled !== null && labelled[1] === labelled[2], "the list is named by its visible heading");
+  assert.equal(html.match(/<li>/gu)?.length, 2);
+  assert.match(html, /<li>Task <code>Task_Review<\/code>: the drawn data arrow <code>DataInputAssociation_1<\/code> has no effect on execution, in both CIB Seven and this engine\.<\/li>/u);
+  // A code this page does not know is shown with what it names, never dropped and never a crash.
+  assert.match(html, /<li>Element <code>Task_Approve<\/code>:[^<]*<code>reader\.futureNotice<\/code>[^<]*<code>Flow_9<\/code>/u);
+  assert.doesNotMatch(html, /role="alert"|Not deployed|rejected/u);
+});
+
+test("a deployment without notices shows no list", () => {
+  const html = deployedWorkspace([]);
+
+  assert.match(html, /Admitted and deployed/u);
+  assert.doesNotMatch(html, /notice|<ul/u);
 });

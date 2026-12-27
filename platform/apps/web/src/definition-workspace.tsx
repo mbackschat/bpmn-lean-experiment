@@ -4,9 +4,10 @@ import { DefinitionDeployStatus } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionDeployResult,
   DeployedDefinitionVersion,
+  DeploymentNotice,
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import { DefinitionDiagram } from "./definition-diagram";
@@ -227,6 +228,30 @@ function DefinitionDetails({
   );
 }
 
+/** What the deployment accepted but will not execute; it is part of a success, so it carries no error role or color. */
+function DeploymentNotices({ notices }: Readonly<{ notices: ReadonlyArray<DeploymentNotice> }>) {
+  const heading = useId();
+  if (notices.length === 0) return null;
+  return (
+    <div className={styles.notices}>
+      <p id={heading}><strong>{notices.length} notice{notices.length === 1 ? "" : "s"} about this model</strong></p>
+      <ul aria-labelledby={heading}>
+        {notices.map((notice, index) => <li key={`${notice.code}:${index}`}>{noticeSentence(notice)}</li>)}
+      </ul>
+    </div>
+  );
+}
+
+/** A code this page does not know still names what the engine reported, so a newer engine loses nothing here. */
+function noticeSentence({ code, element, detail }: DeploymentNotice) {
+  switch (code) {
+    case "reader.dataArrowIgnored":
+      return <>Task <code>{element}</code>: the drawn data arrow <code>{detail}</code> has no effect on execution, in both CIB Seven and this engine.</>;
+    default:
+      return <>Element <code>{element}</code>: the engine reported a notice this page cannot explain, <code>{code}</code> about <code>{detail}</code>.</>;
+  }
+}
+
 function DeploymentResult({ result }: Readonly<{ result: DefinitionDeployResult | null }>) {
   if (result === null) return null;
   switch (result.status) {
@@ -235,6 +260,7 @@ function DeploymentResult({ result }: Readonly<{ result: DefinitionDeployResult 
         <section className={`${styles.result} ${styles.accepted}`} aria-live="polite">
           <strong>Admitted and deployed</strong>
           <span>{result.definition.processId}, version {result.definition.version}</span>
+          <DeploymentNotices notices={result.notices} />
         </section>
       );
     case DefinitionDeployStatus.Rejected:
