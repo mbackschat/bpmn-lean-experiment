@@ -15,11 +15,12 @@ The CIB schedules run under `cibseven-2.2.0` with no source overlay; their CIB a
 | [confirmation-intake](confirmation-intake.bpmn) | A Message Start on the Message name `order-confirmed` into the User Task *Record the confirmation*. |
 | [failing-confirmation-catch](failing-confirmation-catch.bpmn) | A None Start and the Message catch *Await confirmation* (`order-confirmed`) into the Exclusive Gateway *Choose the audit*, whose flow to *Audit in depth* reads `${auditLevel > 1}` over a variable no step supplies and whose default flow leads to *Check routinely*. |
 
-The schedules also bind three models of other directories:
+The schedules also bind four models of other directories:
 
 - [order-intake](../message-start-compositions/order-intake.bpmn): two Message Starts, `order-placed` and `order-amended`, each to its own User Task.
 - [order-confirmation](../message-correlation-criteria/order-confirmation.bpmn): a None Start, the Message catch *Await confirmation* (`order-confirmed`) and the User Task *Fulfil the order*.
 - [duplicate-message-starts](../message-start-compositions/duplicate-message-starts.bpmn): two Message Starts of one process on the one Message `order-placed`.
+- [initiator](../initiator/process.bpmn): a None Start with `camunda:initiator="starter"` and a Message Start on the Message name `Request`.
 
 ## Population schedules
 
@@ -44,5 +45,6 @@ The schedules also bind three models of other directories:
 | [start-replay-different-content](start-replay-different-content.population-scenario.json) | order-intake | kernel-only, `bpmn-2.0.2` | A start-only publication, then the same `commandId` on the direct Message `Message_OrderAmended`. |
 | [kernel-start-refusals-standards](kernel-start-refusals-standards.population-scenario.json) | order-intake, duplicate-message-starts, order-confirmation | kernel-only, `bpmn-2.0.2` | A start-only publication with a payload to a start that writes none, one that reaches both starts of one process, one selecting a missing process key, then a caller's delivery that carries variables. |
 | [kernel-business-key-and-criteria](kernel-business-key-and-criteria.population-scenario.json) | order-confirmation | kernel-only, `cibseven-2.2.0` | An instance under the business key `ORD-7`: a publication under `ORD-9`, one naming the criterion `orderId` twice, one under `ORD-7`, then one on the channel while the instance waits at its task. |
+| [kernel-issuer-publication](kernel-issuer-publication.population-scenario.json) | initiator | kernel-only, `cibseven-2.2.0` | `Request` is published as `alice`, without an issuer, as the reserved user `*`, then as `alice` with the reserved group `*`. |
 
 The schedules carry no expected deployment, instance, task, variable or resolution.

@@ -1,0 +1,105 @@
+{
+  "kind": "populationScenario",
+  "id": "signal-broadcast-population-kernel-issuer-broadcast",
+  "profile": "cibseven-2.2.0",
+  "definitions": [
+    {
+      "definitionRef": "shift-log",
+      "bpmn": {
+        "id": "signal-broadcast-population-shift-log",
+        "relativePath": "scenarios/open-rows/signal-broadcast-population/shift-log.bpmn",
+        "sha256": "5c113e0f21303341c090eb17f44bb96f7347a766f6b5a134d56c71ecd66d1604",
+        "sourceOverlay": null
+      }
+    },
+    {
+      "definitionRef": "shift-ending-relay",
+      "bpmn": {
+        "id": "signal-broadcast-population-shift-ending-relay",
+        "relativePath": "scenarios/open-rows/signal-broadcast-population/shift-ending-relay.bpmn",
+        "sha256": "836d0c6c4b4257a43d7f0f98a4599a74c7baa93b453d3fa75b47978f97a190ff",
+        "sourceOverlay": null
+      }
+    }
+  ],
+  "steps": [
+    {
+      "kind": "broadcast",
+      "commandId": "s01-broadcast-shift-closed",
+      "address": {
+        "name": "shift-closed"
+      },
+      "variables": [],
+      "issuer": {
+        "userId": "alice",
+        "groupIds": [
+          "clerks"
+        ]
+      },
+      "at": 0
+    },
+    {
+      "kind": "broadcast",
+      "commandId": "s02-broadcast-unauthenticated",
+      "address": {
+        "name": "shift-closed"
+      },
+      "variables": [],
+      "at": 10
+    },
+    {
+      "kind": "broadcast",
+      "commandId": "s03-broadcast-reserved-user",
+      "address": {
+        "name": "shift-closed"
+      },
+      "variables": [],
+      "issuer": {
+        "userId": "*"
+      },
+      "at": 20
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "shift-ending-relay",
+      "instanceId": "Watch_1",
+      "at": 30,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s04-start-watch-1",
+        "instanceId": "Watch_1",
+        "variables": [],
+        "issuer": {
+          "userId": "bob"
+        }
+      }
+    },
+    {
+      "kind": "broadcast",
+      "commandId": "s05-broadcast-shift-ending",
+      "address": {
+        "name": "shift-ending"
+      },
+      "variables": [],
+      "issuer": {
+        "userId": "carol"
+      },
+      "at": 40
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 10.5.2",
+      "BPMN 2.0.2 Clause 10.5.4",
+      "BPMN 2.0.2 Clause 10.5.5",
+      "BPMN 2.0.2 Clause 13.2",
+      "BPMN 2.0.2 Clause 13.5.1",
+      "BPMN 2.0.2 Clause 13.5.2",
+      "BPMN 2.0.2 Table 10.84",
+      "BPMN 2.0.2 Table 10.89",
+      "BPMN 2.0.2 Table 10.100"
+    ],
+    "cibRevision": "not-applicable",
+    "cibRefs": []
+  }
+}

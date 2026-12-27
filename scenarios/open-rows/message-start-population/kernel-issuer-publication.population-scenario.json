@@ -1,0 +1,87 @@
+{
+  "kind": "populationScenario",
+  "id": "message-start-population-kernel-issuer-publication",
+  "profile": "cibseven-2.2.0",
+  "definitions": [
+    {
+      "definitionRef": "initiator",
+      "bpmn": {
+        "id": "message-start-population-initiator",
+        "relativePath": "scenarios/open-rows/initiator/process.bpmn",
+        "sha256": "a1723b97b3c35696681d5b9d9c24ee7adb03c5728a910420e75a87dcb92bcd5b",
+        "sourceOverlay": null
+      }
+    }
+  ],
+  "steps": [
+    {
+      "kind": "publish",
+      "commandId": "s01-publish-request",
+      "address": {
+        "name": "Request"
+      },
+      "criteria": [],
+      "variables": [],
+      "mode": "any",
+      "issuer": {
+        "userId": "alice"
+      },
+      "at": 0
+    },
+    {
+      "kind": "publish",
+      "commandId": "s02-publish-unauthenticated",
+      "address": {
+        "name": "Request"
+      },
+      "criteria": [],
+      "variables": [],
+      "mode": "any",
+      "at": 10
+    },
+    {
+      "kind": "publish",
+      "commandId": "s03-publish-reserved-user",
+      "address": {
+        "name": "Request"
+      },
+      "criteria": [],
+      "variables": [],
+      "mode": "any",
+      "issuer": {
+        "userId": "*"
+      },
+      "at": 20
+    },
+    {
+      "kind": "publish",
+      "commandId": "s04-publish-reserved-group",
+      "address": {
+        "name": "Request"
+      },
+      "criteria": [],
+      "variables": [],
+      "mode": "any",
+      "issuer": {
+        "userId": "alice",
+        "groupIds": [
+          "clerks",
+          "*"
+        ]
+      },
+      "at": 30
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 8.4.11",
+      "BPMN 2.0.2 Clause 10.5.2",
+      "BPMN 2.0.2 Table 8.31",
+      "BPMN 2.0.2 Table 8.35",
+      "BPMN 2.0.2 Table 10.84",
+      "BPMN 2.0.2 Table 10.87"
+    ],
+    "cibRevision": "not-applicable",
+    "cibRefs": []
+  }
+}

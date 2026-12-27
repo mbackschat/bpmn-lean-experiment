@@ -2,7 +2,7 @@
  * Hosted witnesses of the population ingress ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)):
  * population scenarios replayed through the Temporal ingress, its deployment Workflows and process chains answer every
  * command with the kernel population runner's resolution and leave each instance in the runner's status with the same
- * open waits. Receivers step at host time, so logical times are not compared. One replay runs with an ingress forced to
+ * variables and open waits. Receivers step at host time, so logical times are not compared. One replay runs with an ingress forced to
  * continue as new every few events, so commands settle across its Runs, mid-fan-out included.
  */
 import assert from "node:assert/strict";
@@ -47,12 +47,17 @@ const witnesses = [
   "scenarios/open-rows/conditional-start-population/one-start-fails-others-start.population-scenario.json",
   "scenarios/open-rows/conditional-start-population/two-definitions-one-request.population-scenario.json",
   "scenarios/message-key-correlation/unique.population-scenario.json",
+  // The issuer: `camunda:initiator` variables hold the user each start was made as, whichever Workflow handed it on.
+  "scenarios/open-rows/signal-broadcast-population/kernel-issuer-broadcast.population-scenario.json",
+  "scenarios/open-rows/signal-broadcast-population/kernel-issuer-thrown-signal.population-scenario.json",
+  "scenarios/open-rows/message-start-population/kernel-issuer-publication.population-scenario.json",
+  "scenarios/open-rows/conditional-start-population/kernel-issuer-evaluation.population-scenario.json",
 ];
 
 type Step = Readonly<Record<string, JsonValue>>;
 type Expected = Readonly<{
   steps: readonly Readonly<{ commandId: string; resolution: JsonValue }>[];
-  processStates: readonly Readonly<{ instanceId: string; status: string; openWaits: readonly Readonly<{ id: Readonly<{ elementId: string }> }>[] }>[];
+  processStates: readonly Readonly<{ instanceId: string; status: string; variables: JsonValue; openWaits: readonly Readonly<{ id: Readonly<{ elementId: string }> }>[] }>[];
 }>;
 
 let environment: Awaited<ReturnType<typeof createCachedLocalEnvironment>>;
@@ -169,8 +174,8 @@ async function witnessed(rolloverEvents: number | null, only: readonly string[])
     assert.deepEqual(resolutions, expected.steps.map((step) => step.resolution), scenario.relativePath);
     for (const state of expected.processStates) {
       const observed = await processes.observation(chains.get(state.instanceId) ?? processInstanceWorkflowId(name, state.instanceId)) as Expected["processStates"][number];
-      assert.deepEqual([observed.status, observed.openWaits.map((wait) => wait.id.elementId)],
-        [state.status, state.openWaits.map((wait) => wait.id.elementId)], `${scenario.relativePath}: ${state.instanceId}`);
+      assert.deepEqual([observed.status, observed.variables, observed.openWaits.map((wait) => wait.id.elementId)],
+        [state.status, state.variables, state.openWaits.map((wait) => wait.id.elementId)], `${scenario.relativePath}: ${state.instanceId}`);
     }
     compared += 1;
   }
@@ -182,7 +187,8 @@ test("each population mechanism answers through the hosted ingress as through th
 });
 
 test("commands settle with the runner's resolutions while the ingress continues as new between their receivers", async () => {
-  const fanOuts = witnesses.filter((witness) => witness.includes("broadcast-two-definitions") || witness.includes("one-start-fails"));
+  const fanOuts = witnesses.filter((witness) =>
+    witness.includes("broadcast-two-definitions") || witness.includes("one-start-fails") || witness.includes("kernel-issuer-broadcast"));
   assert.equal(await witnessed(12, fanOuts), fanOuts.length);
 });
 

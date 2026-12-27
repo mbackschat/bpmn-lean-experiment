@@ -1,0 +1,78 @@
+{
+  "kind": "populationScenario",
+  "id": "conditional-start-population-kernel-issuer-evaluation",
+  "profile": "cibseven-2.2.0",
+  "definitions": [
+    {
+      "definitionRef": "requested-large-order",
+      "bpmn": {
+        "id": "conditional-start-population-requested-large-order",
+        "relativePath": "scenarios/open-rows/conditional-start-population/requested-large-order.bpmn",
+        "sha256": "2e9c403c061c24abf6e825e65c5c7af431955cfe3e6a77f708dfb55b178aaebd",
+        "sourceOverlay": null
+      }
+    }
+  ],
+  "steps": [
+    {
+      "kind": "evaluateConditions",
+      "commandId": "s01-evaluate",
+      "variables": [
+        {
+          "name": "amount",
+          "value": {
+            "kind": "integer",
+            "value": 2500
+          }
+        }
+      ],
+      "issuer": {
+        "userId": "alice"
+      },
+      "at": 0
+    },
+    {
+      "kind": "evaluateConditions",
+      "commandId": "s02-evaluate-unauthenticated",
+      "variables": [
+        {
+          "name": "amount",
+          "value": {
+            "kind": "integer",
+            "value": 2500
+          }
+        }
+      ],
+      "at": 10
+    },
+    {
+      "kind": "evaluateConditions",
+      "commandId": "s03-evaluate-reserved-user",
+      "variables": [
+        {
+          "name": "amount",
+          "value": {
+            "kind": "integer",
+            "value": 2500
+          }
+        }
+      ],
+      "issuer": {
+        "userId": "*"
+      },
+      "at": 20
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 10.5.2",
+      "BPMN 2.0.2 Clause 10.5.5",
+      "BPMN 2.0.2 Clause 13.2",
+      "BPMN 2.0.2 Clause 13.5.1",
+      "BPMN 2.0.2 Table 10.84",
+      "BPMN 2.0.2 Table 10.95"
+    ],
+    "cibRevision": "not-applicable",
+    "cibRefs": []
+  }
+}
