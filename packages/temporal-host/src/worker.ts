@@ -13,7 +13,7 @@ import {
   type WorkflowBundleWithSourceMap,
 } from "@temporalio/worker";
 
-import { createEffectActivities, createHostActivities, type EffectRegistration } from "./activities.js";
+import { createEffectActivities, createEngineActivities, type EffectRegistration } from "./activities.js";
 import { engineQueueRefusal, handlerKeysRefusal, handlerQueue } from "./handler-queue.js";
 import { workerGroup, type GroupedWorker } from "./worker-group.js";
 
@@ -124,19 +124,11 @@ export function workerParts(options: Omit<HostWorkerOptions, "connection">): { r
   const refusal = engineQueueRefusal(options.taskQueue) ?? handlerKeysRefusal(options.effects) ??
     (Number.isSafeInteger(calls) && calls > 0 ? null : "callsPerHandler must be a positive integer");
   if (refusal !== null) throw new TypeError(refusal);
-  const byQueue = new Map(options.effects.map((effect) => [handlerQueue(options.taskQueue, effect), effect.handler]));
   return {
-    engine: { taskQueue: options.taskQueue, activities: createHostActivities({
-      scriptTimeoutMs: options.scriptTimeoutMs,
-      effects: async (request, context) => {
-        const handler = byQueue.get(handlerQueue(options.taskQueue, request));
-        if (handler === undefined) throw new Error(`no effect handler is registered for ${request.protocol}/${request.operation}`);
-        return handler(request, context);
-      },
-    }) },
-    handlers: [...byQueue].map(([taskQueue, handler]) => ({
-      taskQueue,
-      activities: createEffectActivities(handler),
+    engine: { taskQueue: options.taskQueue, activities: createEngineActivities({ scriptTimeoutMs: options.scriptTimeoutMs }) },
+    handlers: options.effects.map((effect) => ({
+      taskQueue: handlerQueue(options.taskQueue, effect),
+      activities: createEffectActivities(effect.handler),
       maxConcurrentActivityTaskExecutions: calls,
       maxConcurrentActivityTaskPolls: Math.min(pollersPerHandler, calls),
     })),

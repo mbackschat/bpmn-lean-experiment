@@ -98,6 +98,7 @@ import {
   type ReadOrRefused,
   type ScriptRequest,
 } from "./host-machine.js";
+import { handlerQueue } from "./handler-queue.js";
 import { canonicalJson } from "./canonical-json.js";
 import {
   CapacityBound,
@@ -701,14 +702,16 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     for (const { key, dueMs } of plan.awaitDue) {
       own(timers, key, () => sleep(timerDelayMs(dueMs, Date.now())), () => { timers.delete(key); reconciled = -1; });
     }
-    const perform = (activity: keyof HostActivities, request: EffectRequest | ScriptRequest): void => {
-      own(effects, request.key, () => scheduleActivity<EffectResult>(activity, [request], activityOptions),
+    const perform = (activity: keyof HostActivities, taskQueue: string, request: EffectRequest | ScriptRequest): void => {
+      own(effects, request.key, () => scheduleActivity<EffectResult>(activity, [request], { ...activityOptions, taskQueue }),
         (result) => { arrivals.push({ kind: ArrivalKind.Effect, key: request.key, effect: request.occurrence, result }); },
         // Temporal retries every other failure (`transportRetry`).
         (error) => { arrivals.push({ kind: ArrivalKind.EffectFailure, key: request.key, halt: effectFailureHalt(request.key, error) }); });
     };
-    for (const request of plan.startEffects) perform("executeEffect", request);
-    for (const request of plan.evaluateScripts) perform("evaluateScript", request);
+    const { taskQueue: engineQueue } = workflowInfo();
+    // `judgeCommitted` refused every key whose queue's name Temporal would not take.
+    for (const request of plan.startEffects) perform("executeEffect", handlerQueue(engineQueue, request), request);
+    for (const request of plan.evaluateScripts) perform("evaluateScript", engineQueue, request);
   };
 
   const ownerOf = (arrival: Arrival): Map<string, CancellationScope> => {

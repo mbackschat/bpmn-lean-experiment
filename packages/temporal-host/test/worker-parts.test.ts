@@ -18,6 +18,7 @@ const parts = (change: Partial<Parameters<typeof workerParts>[0]> = {}) =>
 test("each handler has a Worker on its own queue that serves nothing but effects, with places of its own", () => {
   const { engine, handlers } = parts();
   assert.equal(engine.taskQueue, "q");
+  assert.ok("evaluateScript" in engine.activities && !("executeEffect" in engine.activities), "the engine's Worker takes no effect");
   assert.deepEqual(handlers.map(({ activities, ...rest }) => ({ ...rest, serves: Object.keys(activities) })), [ship, bill].map((key) => ({
     taskQueue: handlerQueue("q", key), serves: ["executeEffect"], maxConcurrentActivityTaskExecutions: 100, maxConcurrentActivityTaskPolls: 2 })));
   assert.deepEqual(parts({ effects: [] }).handlers, [], "a process may serve no handler");

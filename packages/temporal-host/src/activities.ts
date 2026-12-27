@@ -126,11 +126,10 @@ export function createEffectActivities(handler: EffectHandler): Pick<HostActivit
   };
 }
 
-/** Every Activity of the host, for a single Worker that serves them all, whose `effects` answers each request it gets. */
-export function createHostActivities(options: HostActivityOptions): HostActivities {
+/** The Activities the engine's own Worker serves: the population's and the evaluation of Scripts, but no effect. */
+export function createEngineActivities(options: Pick<HostActivityOptions, "scriptTimeoutMs">): Omit<HostActivities, "executeEffect"> {
   return {
     ...createPopulationActivities(),
-    ...createEffectActivities(options.effects),
     evaluateScript: async (request) => {
       try {
         return accepted(evaluateScript(request, { timeoutMs: scriptLimit(options.scriptTimeoutMs) }));
@@ -141,4 +140,9 @@ export function createHostActivities(options: HostActivityOptions): HostActiviti
       }
     },
   };
+}
+
+/** Every Activity of the host in one, for a server that keeps no Task Queues apart; `effects` answers each effect it gets. */
+export function createHostActivities(options: HostActivityOptions): HostActivities {
+  return { ...createEngineActivities(options), ...createEffectActivities(options.effects) };
 }

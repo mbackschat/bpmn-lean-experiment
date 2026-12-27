@@ -35,12 +35,12 @@ import {
 } from "@bpmn-lean/temporal-host/client";
 import { ScheduleCreation, timerFiringWorkflowType, type CommandAnswer, type StoredSchedule } from "@bpmn-lean/temporal-host/host";
 import { chainHistories, createCachedLocalEnvironment, replayClosedRuns, runScenario } from "@bpmn-lean/temporal-host/testing";
-import { EffectResultKind, createHostActivities, createHostWorker, loadWorkflowBundle, replayHistory, type HandlerRequest, type HostWorker } from "@bpmn-lean/temporal-host/worker";
+import { EffectResultKind, createHostActivities, createHostWorker, loadWorkflowBundle, replayHistory, type EffectHandler, type HandlerRequest, type HostWorker } from "@bpmn-lean/temporal-host/worker";
 
 import { boundarySequence, startedBy } from "./fixtures/boundary-sequence.ts";
 import { completeTask, instanceId, scenarioProgram } from "./fixtures/capacity-journey.ts";
 import * as closing from "./fixtures/closed-receiver.ts";
-import { asyncAfter, asyncBefore, failingJob, flows, model, retryBeside, user } from "./fixtures/service-tasks.ts";
+import { asyncAfter, asyncBefore, failingJob, flows, model, retryBeside, service, user } from "./fixtures/service-tasks.ts";
 import { firstDisagreement } from "./large-values.ts";
 
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
@@ -51,6 +51,7 @@ const { deliveryUpdateId, deploymentWorkflowId } = await import(new URL("../dist
   typeof import("../src/population-address.ts");
 const { deliverUpdate, emitSettledUpdate, populationDeliverUpdate, settleUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
 
+const { handlerQueue } = await import(new URL("../dist/handler-queue.js", import.meta.url).href) as typeof import("../src/handler-queue.ts");
 const { populationPort } = await import(new URL("../dist/population-port.js", import.meta.url).href) as typeof import("../src/population-port.ts");
 
 const projectRoot = new URL("../../../", import.meta.url);
@@ -63,6 +64,8 @@ const refusedQuery = (error: unknown, details: string): boolean =>
   error instanceof ServiceError && isGrpcServiceError(error.cause) && error.cause.code === failedPrecondition && error.cause.details === details;
 /** `temporal.api.enums.v1.WorkflowTaskFailedCause`, what a Worker reports whose code does not replay a history. */
 const nonDeterministicError = 24;
+/** `temporal.api.enums.v1.PendingActivityState`, an Activity no Worker has taken. */
+const pendingScheduled = 1;
 
 /** JSON serialization erases what a wire value cannot carry, as every Temporal payload does. */
 const wire = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value)) as JsonValue;
@@ -327,7 +330,76 @@ test("chain handoff beside a waiting retry: Runs continue as new and start other
   assert.equal(slowRuns().length, 2, "no run is lost and none made twice");
   const histories = await chainHistories(environment.client, id);
   assert.ok(histories.length > 2, "the retry's wait crossed Runs");
+  assert.deepEqual(histories.flatMap(({ events }) => events.flatMap(({ activityTaskScheduledEventAttributes: scheduled }) =>
+    scheduled?.activityType?.name === "executeEffect" ? [scheduled.taskQueue?.name] : [])),
+  [1, 2, 3].map(() => handlerQueue(taskQueue, probe)), "every run in every Run went to the handler's queue");
   await replayClosedRuns(id, histories);
+});
+
+/** Lets a Worker with `effects`, one call of each at once, serve `queue` while `work` goes on. */
+async function servedBy(queue: string, effects: Parameters<typeof createHostWorker>[0]["effects"], work: () => Promise<void>): Promise<void> {
+  const serving = await createHostWorker({ connection: environment.nativeConnection, taskQueue: queue, scriptTimeoutMs: 1_000, callsPerHandler: 1, effects });
+  const over = serving.run();
+  try {
+    await work();
+  } finally {
+    serving.shutdown();
+    await over;
+  }
+}
+
+test("handler queues: an effect waits without an attempt while no Worker serves its handler, runs once one does, and a handler that hangs holds back no other", async () => {
+  const queue = `${taskQueue}-handlers-${randomUUID()}`;
+  // A topic with characters that part names elsewhere.
+  const shipping = { protocol: "urn:bpmn-lean:effect-protocol:camunda-external-task-v1", operation: 'ship/order:1 "ü"' };
+  const program = await model(`<bpmn:parallelGateway id="Split"/><bpmn:parallelGateway id="Join"/>`, service("Probe"), user("U"),
+    `<bpmn:serviceTask id="Ship" camunda:type="external" camunda:topic="ship/order:1 &quot;ü&quot;"/>`, user("V"),
+    flows(["Start", "Split"], ["Split", "Probe"], ["Probe", "U"], ["U", "Join"], ["Split", "Ship"], ["Ship", "V"], ["V", "Join"], ["Join", "End"]));
+  const processes = new ProcessClient(environment.client, queue);
+  const start = async (label: string): Promise<string> => {
+    const id = workflowId(label);
+    assert.equal((await processes.start({ workflowId: id, program, config: { ...withoutScenario, effectStartToCloseMs: 60_000 }, start: firstStart })).outcome, "committed");
+    return id;
+  };
+  const succeeds: EffectHandler = async () => ({ kind: EffectResultKind.Success, outputs: [] });
+
+  let first = "";
+  await servedBy(queue, [{ ...probe, handler: succeeds }], async () => {
+    first = await start("unserved");
+    await until("the served effect", () => processes.hostView(first), hasUserTask("U"));
+    const { raw } = await environment.client.workflow.getHandle(first).describe();
+    const pending = raw.pendingActivities ?? [];
+    assert.deepEqual(pending.map(({ activityType, attempt, state, lastFailure }) => [activityType?.name, attempt, state, lastFailure ?? null]),
+      [["executeEffect", 1, pendingScheduled, null]], "it stands scheduled for its first attempt");
+  });
+
+  let shipped = 0;
+  let probed = 0;
+  let release = (): void => undefined;
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  await servedBy(queue, [
+    { ...probe, handler: async () => { probed += 1; await released; return { kind: EffectResultKind.Success, outputs: [] }; } },
+    { ...shipping, handler: async () => { shipped += 1; return { kind: EffectResultKind.Success, outputs: [] }; } },
+  ], async () => {
+    try {
+      await until("the effect whose handler started", () => processes.hostView(first), hasUserTask("V"));
+      const others = [await start("hanging"), await start("behind")];
+      for (const id of others) await until("the other handler's effect", () => processes.hostView(id), hasUserTask("V"));
+      assert.deepEqual([shipped, probed], [3, 1], "the hanging handler has its one place, and the other handler its own");
+      release();
+      for (const id of [first, ...others]) {
+        await until("the released effect", () => processes.hostView(id), hasUserTask("U"));
+        for (const task of ["U", "V"]) assert.equal((await processes.command(id, completeTask(`complete-${task}`, task, 1))).outcome, "committed");
+        assert.equal((await processes.result(id)).kind, ResultKind.Ended);
+        finished.push(id);
+      }
+    } finally {
+      release();
+    }
+  });
+  const queues = (await environment.client.workflow.getHandle(first).fetchHistory()).events?.flatMap((event) =>
+    event.activityTaskScheduledEventAttributes?.taskQueue?.name ?? []);
+  assert.deepEqual([...queues ?? []].sort(), [handlerQueue(queue, probe), handlerQueue(queue, shipping)].sort());
 });
 
 // The ingress repeats a delivery whose answer it never received with the same request, so running the Activity twice and
