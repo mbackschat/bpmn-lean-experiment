@@ -9,6 +9,7 @@ import {
   inputUpdateId,
   workflowClosed,
   workflowUnknown,
+  ChainState,
   type ProcessDescription,
 } from "@bpmn-lean/temporal-host/host";
 
@@ -45,7 +46,7 @@ export type Observed =
   | Readonly<{ kind: ObservedKind.Closed | ObservedKind.Unknown | ObservedKind.Unavailable }>;
 
 /** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
-const running = "running";
+export const running = "running";
 
 /**
  * The open instance's description and state. One that ended or halted is closed even while its chain still runs for the
@@ -59,7 +60,7 @@ export async function observeProcess(host: EngineHost, locator: EngineProcessLoc
     const description = await host.processes.describe(workflowId);
     if (description === null) return { kind: ObservedKind.Unknown };
     if (retainedInstanceId(description.memo) !== processInstanceId) return { kind: ObservedKind.Unknown };
-    if (!description.running) return { kind: ObservedKind.Closed };
+    if (description.chain !== ChainState.Running) return { kind: ObservedKind.Closed };
     const state = await host.processes.observation(workflowId);
     if (state === null) return { kind: ObservedKind.Unknown };
     const observation = state as unknown as EngineStateObservation;

@@ -64,6 +64,7 @@ test("returns an exact available empty aggregate for zero retained members", asy
       population: {
         processInstances: 0,
         label: "allRetainedEvidence",
+        stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 },
       },
       flowNodes: [],
     });
@@ -223,6 +224,7 @@ test("counts only the hosting instance's element occurrences and publishes no co
         running: 0,
         completed: 3,
         cancelled: 0,
+        stopped: 0,
         completedDuration: null,
       },
       {
@@ -231,6 +233,7 @@ test("counts only the hosting instance's element occurrences and publishes no co
         running: 1,
         completed: 0,
         cancelled: 0,
+        stopped: 0,
         completedDuration: null,
       },
       {
@@ -239,6 +242,7 @@ test("counts only the hosting instance's element occurrences and publishes no co
         running: 0,
         completed: 0,
         cancelled: 1,
+        stopped: 0,
         completedDuration: null,
       },
     ]);

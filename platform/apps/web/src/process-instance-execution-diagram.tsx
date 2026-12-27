@@ -38,6 +38,7 @@ export function ProcessInstanceExecutionDiagram({
         <p className={styles.eyebrow}>Current committed position</p>
         <h3 id="execution-diagram-heading">Diagram</h3>
         <p>Highlights mark every open wait of this Process instance on the presentation whose source digest matches this confirmed definition. Waits of called instances are listed, never drawn on this diagram.</p>
+        {current.stopped === undefined ? null : <p>This Process instance goes on no more: its open waits are those of its last state.</p>}
       </div>
       <div className={styles.guide} aria-label="Diagram position guide">
         <span><span className={styles.waitKey} aria-hidden="true" />Open wait</span>

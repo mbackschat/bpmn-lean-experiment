@@ -60,7 +60,7 @@ export { MemoryPopulation, heldChains, type PopulationChain, type PopulationChai
 export { populationPort } from "./population-port.js";
 import { Route, type HostView, type JsonValue, type KernelPort, type PopulationPort } from "./port.js";
 import { initialCursor, openLog, readPage, type PublicationLog, type PublicationPage } from "./publication.js";
-import { populationStartMemo, type PopulationHost, type ProcessDescription, type ProcessHost, type StartRequest } from "./process-port.js";
+import { ChainState, populationStartMemo, type PopulationHost, type ProcessDescription, type ProcessHost, type StartRequest } from "./process-port.js";
 
 /** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
 const running = "running";
@@ -281,7 +281,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     if (!this.#taken(workflowId)) return null;
     return { workflowId, firstRunId: workflowId, workflowType, taskQueue: this.taskQueue,
       // As on Temporal, a chain whose instance is over still runs while the ingress has Signals of it to take.
-      running: chain !== undefined && (this.#open(workflowId, chain) || this.#held(workflowId, chain).length > 0),
+      chain: chain !== undefined && (this.#open(workflowId, chain) || this.#held(workflowId, chain).length > 0) ? ChainState.Running : ChainState.Ended,
       memo: chain?.memo ?? this.#unstarted.get(workflowId) ?? null };
   }
 

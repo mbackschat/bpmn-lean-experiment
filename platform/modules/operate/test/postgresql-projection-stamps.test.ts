@@ -70,7 +70,7 @@ const finished: Row = (() => {
     process_instance_id: Buffer.from(instance.processInstanceId), process_id: Buffer.from(instance.definition.processId), definition_version: "1",
     source_sha256: digest, public_identity_json: JSON.stringify(instance), process_locator: Buffer.from(registration.locator), observation: "closed",
     execution_identity_json: canonical(identity), execution_status: "healthy", execution_head_revision: "3", execution_producer_head_revision: "3",
-    execution_current_json: canonical(failedPage().current), execution_observed_at_epoch_ms: "900", current_process_status: "failed",
+    execution_current_json: canonical(failedPage().current), execution_observed_at_epoch_ms: "900", current_process_status: "failed", current_stopped: null,
     occurrence_identity_json: JSON.stringify(identity), occurrence_status: "healthy", occurrence_head_revision: "3", occurrence_producer_head_revision: "3",
     occurrence_observed_at_epoch_ms: "900",
     execution_batches: batches.map((batch) => ({ ...stored(batch), batch_json: canonical(batch) })),
@@ -92,4 +92,32 @@ test("the metrics count a finished instance that nobody observed since the schem
   assert.deepEqual(await read(unstamped), stamped);
   assert.equal((await read({ ...unstamped, observation: "active" })).kind, "unavailable");
   assert.equal((await read({ observation: "active" })).kind, "available");
+});
+
+test("the metrics count the open step of an instance that stopped without an end as stopped, however old its reading is", async () => {
+  const { batches, current } = firstPage();
+  const stored = batches[0]!;
+  const range = { from_revision: "0", through_revision: "2", command_id_hex: Buffer.from(stored.commandId).toString("hex") };
+  const read = async (changed: Row) => await new PostgresqlFlowNodeMetricsReader({
+    runtime: { query: async () => ({ rows: [{
+      ...finished, now_epoch_ms: "100000", current_process_status: "running",
+      execution_head_revision: "2", execution_producer_head_revision: "2", occurrence_head_revision: "2", occurrence_producer_head_revision: "2",
+      execution_current_json: canonical({ ...current, stopped: "stoppedByEngine" }), current_stopped: "stoppedByEngine",
+      execution_batches: [{ ...range, batch_json: canonical(stored) }],
+      execution_records: stored.transitions.map((record) => ({ revision: String(record.revision), batch_from_revision: "0", record_json: canonical(record) })),
+      occurrence_batches: [{ ...range, batch_json: JSON.stringify(occurrenceFirstPage().batches[0]) }],
+      occurrence_rows: [[startEventOccurrence, 1, "startEvent", "completed"], [taskOccurrence, 2, "userTask", null]].map(([occurrence, startRevision, sourceType, terminal]) => ({
+        start_revision: String(startRevision), start_index: "0", occurrence_json: JSON.stringify({ occurrence, startRevision, startIndex: 0, sourceType, terminal }) })),
+      ...changed,
+    }] }) } as never, maxAgeMs: 1_000,
+  }).read(instance.definition);
+  const stopped = await read({});
+  if (stopped.kind !== "available" || stopped.read.value.kind !== "available") return assert.fail(JSON.stringify(stopped));
+  const { population, flowNodes } = stopped.read.value.snapshot;
+  assert.deepEqual(population.stopped, { stoppedByEngine: 1, endedOutsideEngine: 0, stoppedUnknown: 0 });
+  assert.deepEqual(flowNodes.map(({ elementId, frequency, running, stopped }) => [elementId, frequency, running, stopped]),
+    [["StartEvent_1", 1, 0, 0], ["Task_1", 1, 0, 1]]);
+  const unmarked = { execution_current_json: canonical(current), current_stopped: null };
+  assert.equal((await read(unmarked)).kind, "unavailable", "its last reading may be from before it closed");
+  assert.equal((await read({ current_stopped: null })).kind, "unavailable", "the column disagrees with the stored state");
 });

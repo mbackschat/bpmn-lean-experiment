@@ -22,6 +22,7 @@ import {
 } from "./execution-publication-reconciliation-service.js";
 import {
   createEmptyExecutionPublicationProjection,
+  isOver,
   projectionIdentityFromRegistration,
 } from "./execution-publication-projection.js";
 import { FlowNodeMetricsAggregationService } from "./flow-node-metrics-aggregation-service.js";
@@ -140,6 +141,7 @@ const metricsReadSql = `
     e.current_json AS execution_current_json,
     e.last_complete_observed_at_epoch_ms::text AS execution_observed_at_epoch_ms,
     e.current_process_status,
+    e.current_stopped,
     o.identity_json AS occurrence_identity_json,
     o.status AS occurrence_status,
     o.head_revision::text AS occurrence_head_revision,
@@ -236,19 +238,16 @@ async function decodeMetricsRead(
       snapshot.occurrence.headRevision !== snapshot.occurrence.producerHeadRevision ||
       snapshot.occurrence.headRevision !== snapshot.execution.headRevision ||
       row.current_process_status !== snapshot.execution.current.state.status ||
+      row.current_stopped !== (snapshot.execution.current.stopped ?? null) ||
       stamps.some((stamp) => stamp !== null && nonnegative(stamp) > nowEpochMs)
     ) {
       throw new TypeError("metrics projection pair is not complete and aligned");
     }
-    const terminal = snapshot.registration.observation === "closed" &&
-      (snapshot.execution.current.state.status === "completed" ||
-        snapshot.execution.current.state.status === "cancelled" ||
-        snapshot.execution.current.state.status === "failed" ||
-        snapshot.execution.current.state.status === "terminated") &&
-      snapshot.occurrence.occurrences.every((occurrence) => occurrence.terminal !== null);
-    if (snapshot.registration.observation === "closed" && !terminal) {
-      throw new TypeError("closed metrics projection pair is not terminal");
-    }
+    const { current } = snapshot.execution;
+    const closed = snapshot.registration.observation === "closed";
+    const terminal = closed && isOver(current) && (current.stopped !== undefined ||
+      snapshot.occurrence.occurrences.every((occurrence) => occurrence.terminal !== null));
+    if (closed && !terminal) throw new TypeError("closed metrics projection pair is not terminal");
     // A finished pair needs no observation, and rows older than the stamps have none (`PostgresqlExecutionProjectionReader`).
     if (!terminal) observedAt.push(...stamps.map(nonnegative));
     snapshots.push(snapshot);
@@ -413,4 +412,5 @@ type MetricsReadRow = PostgresqlRow & Readonly<{
   execution_observed_at_epoch_ms: unknown;
   occurrence_observed_at_epoch_ms: unknown;
   current_process_status: unknown;
+  current_stopped: unknown;
 }>;

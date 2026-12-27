@@ -17,6 +17,8 @@ import {
   type EngineHost,
 } from "@bpmn-lean/engine-api";
 
+import { ChainState } from "@bpmn-lean/temporal-host/host";
+
 import { deployed, incidentProfile, limits, sha256, testHost, testPopulation, type TestHost } from "./support.ts";
 
 const occurrence = { processInstanceId: "incident-instance", elementId: "ServiceTask_Record", activation: 1 };
@@ -120,7 +122,7 @@ test("an instance that ended or halted is closed though its chain still runs, an
     const running: EngineHost["processes"] = {
       start: (request) => processes.start(request), command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
       observation: (id) => processes.observation(id), publication: (...given) => processes.publication(...given), hostView,
-      describe: async (id) => { const described = await processes.describe(id); return described && { ...described, running: true }; },
+      describe: async (id) => { const described = await processes.describe(id); return described && { ...described, chain: ChainState.Running }; },
     };
     return (await observeEngineProcessIncidents({ host: { ...host, processes: running }, locator, hostingProcessInstanceId: "incident-instance" })).status;
   };

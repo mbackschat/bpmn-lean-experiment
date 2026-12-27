@@ -324,6 +324,17 @@ test("carries the current state only on the page that reaches the head, and may 
   rejectPage(withoutCurrent, /public fields/u);
 });
 
+test("names why an instance stopped only beside a running state", () => {
+  const page = { ...executionPublicationPage(), current: { revision: 3, state: runningState } };
+  const stopped = { ...page, current: { ...page.current, stopped: "endedOutsideEngine" } };
+  assert.deepEqual(decodePage(stopped), stopped);
+  for (const current of [
+    { ...stopped.current, stopped: "somebodyDidIt" },
+    { ...stopped.current, stopped: undefined },
+    { ...stopped.current, state: { ...runningState, status: "completed", openWaits: [] } },
+  ]) rejectPage({ ...page, current }, /stopped is no reason of a running state/u);
+});
+
 test("keeps the current state exact: kind, instance, status and the failure only when failed", () => {
   for (const status of ["running", "completed", "cancelled", "terminated"]) {
     const page = pageWithState({ ...runningState, status });

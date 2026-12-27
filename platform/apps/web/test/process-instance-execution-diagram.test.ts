@@ -102,6 +102,15 @@ test("highlights every open wait of the root instance once, with no token or sco
   assert.doesNotMatch(markup, /control token|Live scopes/iu);
 });
 
+test("says of an instance that stopped that its waits are those of its last state", () => {
+  const running = executionCurrent([openWait({ processInstanceId: "Instance_Order", elementId: "Task_Review" }, "userTask")]);
+  const markup = (current: CurrentCommittedExecution) => renderToStaticMarkup(createElement(diagramModule.ProcessInstanceExecutionDiagram, {
+    api: diagramApi, current, definition: diagramDefinition,
+  }));
+  assert.match(markup({ ...running, stopped: "stoppedByEngine" }), /goes on no more: its open waits are those of its last state/u);
+  assert.doesNotMatch(markup(running), /last state/u);
+});
+
 test("lists a called-instance open wait without drawing it on this diagram", () => {
   const current = executionCurrent([
     openWait({ processInstanceId: "Instance_Order", elementId: "BoundaryTimer_Fulfilment" }, "timer"),

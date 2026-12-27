@@ -16,6 +16,8 @@ The ordinal-0009 migration adds database-clock completion watermarks to the appe
 
 The [failed-Process increment](../../../docs/BPM-PLATFORM-FAILED-PROCESS-SPEC.md) adds the ordinal-0012 status-constraint migration and schema epoch 12. The SQLite repository and PostgreSQL recovery preserve exact failure bytes. Closed execution caching requires complete healthy E1 and an aligned occurrence head with no open occurrence; closed registration alone supplies no metrics. Matching late incident-action closure records a definite rejected result, including `failed`, without creating a repair action.
 
+The ordinal-0021 migration adds the reason an instance stopped for without a BPMN end, redundantly to its stored state, so that recovery stops reading it and the shared execution and metrics reads serve it without an age limit. A closed registration whose stored state is still running and has no reason yet stays unavailable until recovery has read it once more.
+
 ## Quick start
 
 ```sh

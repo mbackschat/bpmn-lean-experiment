@@ -45,6 +45,8 @@ import { firstDisagreement } from "./large-values.ts";
 
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
   typeof import("../src/population-activities.ts");
+const { ChainState } = await import(new URL("../dist/process-port.js", import.meta.url).href) as
+  typeof import("../src/process-port.ts");
 const { deliveryUpdateId, deploymentWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
 const { deliverUpdate, emitSettledUpdate, populationDeliverUpdate, settleUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
@@ -206,7 +208,7 @@ test("malformed start: a value or a program the codec cannot read is refused to 
     const answer = await client.start({ workflowId: id, config: durable(scenario), ...sent });
     assert.deepEqual([answer.outcome, answer.revision], [outcome, null]);
     assert.match(answer.code ?? "", code);
-    assert.equal((await client.describe(id))?.running, false);
+    assert.equal((await client.describe(id))?.chain, ChainState.Ended);
     assert.equal((await client.start({ workflowId: id, program, config: durable(scenario), start })).code, "workflow-already-started");
     finished.push(id);
   }
@@ -398,6 +400,7 @@ test("closed scan: a publication finds no receiver in a registered instance that
     const { start, publish } = await receivers(queue);
     const dead = await start("dead");
     await dead.terminate("an operator ends it");
+    assert.equal((await new ProcessClient(environment.client, queue).describe(dead.workflowId))?.chain, ChainState.EndedOutside);
     assert.deepEqual(await publish("alone"), ["noMatch", undefined]);
     await start("live");
     assert.deepEqual(await publish("beside"), ["committed", "live"]);

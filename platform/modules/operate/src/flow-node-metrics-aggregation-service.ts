@@ -3,6 +3,7 @@ import {
   FlowNodeMetricsResultKind,
   FlowNodeOccurrenceRole,
   FlowNodeOccurrenceTerminalKind,
+  ProcessStop,
 } from "@bpmn-lean/platform-contracts";
 import type {
   DeployedDefinitionVersion,
@@ -23,6 +24,7 @@ import {
 import type {
   FlowNodeOccurrenceReconciliationService,
 } from "./flow-node-occurrence-reconciliation-service.js";
+import { isFinal } from "./execution-publication-projection.js";
 import type { ProjectedFlowNodeOccurrence } from "./flow-node-occurrence-projection.js";
 
 export type FlowNodeMetricsDefinitionReference = Readonly<{
@@ -61,7 +63,8 @@ export class FlowNodeMetricsAggregationService {
     }
     if (population.length > 100) return unavailable();
 
-    const projected: ProjectedFlowNodeOccurrence[] = [];
+    const metrics = new Map<string, MutableMetric>();
+    const stopped = { [ProcessStop.StoppedByEngine]: 0, [ProcessStop.EndedOutsideEngine]: 0, [ProcessStop.StoppedUnknown]: 0 };
     for (const registration of population) {
       try {
         const execution = await this.options.executions.reconcile(
@@ -70,13 +73,19 @@ export class FlowNodeMetricsAggregationService {
         if (execution.kind !== ExecutionPublicationReconciliationKind.Available) {
           return unavailable();
         }
-        const occurrences = await this.options.occurrences.reconcile(registration);
+        const { projection } = execution;
+        const occurrences = await this.options.occurrences.reconcile(
+          registration, isFinal(projection) ? projection.headRevision : undefined);
         if (occurrences.kind !== FlowNodeOccurrenceReconciliationKind.Available) {
           return unavailable();
         }
-        projected.push(...occurrences.projection.occurrences
-          .filter((value) => counted(value, registration.instance.processInstanceId))
-          .map((value) => structuredClone(value)));
+        const reason = projection.current?.stopped;
+        if (reason !== undefined) stopped[reason] += 1;
+        for (const occurrence of occurrences.projection.occurrences) {
+          if (counted(occurrence, registration.instance.processInstanceId)) {
+            count(metrics, occurrence, reason === undefined ? "running" : "stopped");
+          }
+        }
       } catch {
         return unavailable();
       }
@@ -89,8 +98,9 @@ export class FlowNodeMetricsAggregationService {
           population: {
             processInstances: population.length,
             label: "allRetainedEvidence",
+            stopped,
           },
-          flowNodes: aggregate(projected),
+          flowNodes: publicMetrics(metrics),
         },
       };
       return decodeFlowNodeMetricsResult(result, definition);
@@ -104,6 +114,7 @@ type MutableMetric = {
   running: bigint;
   completed: bigint;
   cancelled: bigint;
+  stopped: bigint;
 };
 
 /**
@@ -116,24 +127,25 @@ function counted(occurrence: ProjectedFlowNodeOccurrence, hostingProcessInstance
     occurrence.occurrence.role === FlowNodeOccurrenceRole.Element;
 }
 
-function aggregate(occurrences: readonly ProjectedFlowNodeOccurrence[]): FlowNodeMetric[] {
-  const metrics = new Map<string, MutableMetric>();
-  for (const occurrence of occurrences) {
-    const elementId = occurrence.occurrence.elementId;
-    const metric = metrics.get(elementId) ?? emptyMetric();
-    switch (occurrence.terminal) {
-      case null:
-        metric.running += 1n;
-        break;
-      case FlowNodeOccurrenceTerminalKind.Completed:
-        metric.completed += 1n;
-        break;
-      case FlowNodeOccurrenceTerminalKind.Cancelled:
-        metric.cancelled += 1n;
-        break;
-    }
-    metrics.set(elementId, metric);
+/** Counts one occurrence, as `open` where it has not ended. */
+function count(metrics: Map<string, MutableMetric>, occurrence: ProjectedFlowNodeOccurrence, open: "running" | "stopped"): void {
+  const elementId = occurrence.occurrence.elementId;
+  const metric = metrics.get(elementId) ?? emptyMetric();
+  switch (occurrence.terminal) {
+    case null:
+      metric[open] += 1n;
+      break;
+    case FlowNodeOccurrenceTerminalKind.Completed:
+      metric.completed += 1n;
+      break;
+    case FlowNodeOccurrenceTerminalKind.Cancelled:
+      metric.cancelled += 1n;
+      break;
   }
+  metrics.set(elementId, metric);
+}
+
+function publicMetrics(metrics: ReadonlyMap<string, MutableMetric>): FlowNodeMetric[] {
   return [...metrics.entries()]
     .sort(([left], [right]) => compareCanonicalStrings(left, right))
     .map(([elementId, metric]) => toPublicMetric(elementId, metric));
@@ -144,17 +156,19 @@ function emptyMetric(): MutableMetric {
     running: 0n,
     completed: 0n,
     cancelled: 0n,
+    stopped: 0n,
   };
 }
 
 function toPublicMetric(elementId: string, metric: MutableMetric): FlowNodeMetric {
-  const frequency = metric.running + metric.completed + metric.cancelled;
+  const frequency = metric.running + metric.completed + metric.cancelled + metric.stopped;
   return {
     elementId,
     frequency: safeNumber(frequency),
     running: safeNumber(metric.running),
     completed: safeNumber(metric.completed),
     cancelled: safeNumber(metric.cancelled),
+    stopped: safeNumber(metric.stopped),
     // Neither publication carries a timestamp, so no elapsed duration can be derived from the projection.
     completedDuration: null,
   };

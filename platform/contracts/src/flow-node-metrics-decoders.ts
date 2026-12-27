@@ -8,6 +8,7 @@ import {
 } from "./decoder-primitives.js";
 import { decodeDeployedDefinitionVersion } from "./deployed-definition-decoder.js";
 import type { DeployedDefinitionVersion } from "./definitions.js";
+import { ProcessStop } from "./execution-publications.js";
 import { FlowNodeMetricsResultKind } from "./flow-node-metrics.js";
 import type {
   CompletedFlowNodeDuration,
@@ -73,6 +74,7 @@ function requireSnapshot(
   requireExactKeys(population, "flow-node metrics snapshot.population", [
     "processInstances",
     "label",
+    "stopped",
   ]);
   const processInstances = requireNonnegativeSafeInteger(
     readOwn(population, "processInstances"),
@@ -83,6 +85,10 @@ function requireSnapshot(
   }
   if (readOwn(population, "label") !== "allRetainedEvidence") {
     throw new TypeError("flow-node metrics snapshot.population.label must be allRetainedEvidence");
+  }
+  const stoppedInstances = requireStoppedInstances(readOwn(population, "stopped"));
+  if (stoppedInstances > processInstances) {
+    throw new TypeError("flow-node metrics snapshot.population.stopped counts more than the process instances");
   }
   const flowNodes = readOwn(value, "flowNodes");
   if (!isDenseFlowNodeArray(flowNodes)) {
@@ -96,6 +102,18 @@ function requireSnapshot(
     index === 0 || compareFlowNodeCanonicalStrings(decoded[index - 1]!.elementId, metric.elementId) < 0)) {
     throw new TypeError("flow-node metrics snapshot.flowNodes must use canonical elementId order");
   }
+  if (stoppedInstances === 0 && decoded.some(({ stopped }) => stopped > 0)) {
+    throw new TypeError("flow-node metrics snapshot.flowNodes count stopped steps without a stopped instance");
+  }
+}
+
+function requireStoppedInstances(value: unknown): number {
+  const label = "flow-node metrics snapshot.population.stopped";
+  const reasons = Object.values(ProcessStop);
+  requireObject(value, label);
+  requireExactKeys(value, label, reasons);
+  return reasons.reduce((sum, reason) =>
+    sum + requireNonnegativeSafeInteger(readOwn(value, reason), `${label}.${reason}`), 0);
 }
 
 function requireMetric(value: unknown, label: string): FlowNodeMetric {
@@ -106,6 +124,7 @@ function requireMetric(value: unknown, label: string): FlowNodeMetric {
     "running",
     "completed",
     "cancelled",
+    "stopped",
     "completedDuration",
   ]);
   const elementId = requireNonemptyString(readOwn(value, "elementId"), `${label}.elementId`);
@@ -113,8 +132,9 @@ function requireMetric(value: unknown, label: string): FlowNodeMetric {
   const running = requireNonnegativeSafeInteger(readOwn(value, "running"), `${label}.running`);
   const completed = requireNonnegativeSafeInteger(readOwn(value, "completed"), `${label}.completed`);
   const cancelled = requireNonnegativeSafeInteger(readOwn(value, "cancelled"), `${label}.cancelled`);
-  if (frequency !== running + completed + cancelled ||
-    !Number.isSafeInteger(running + completed + cancelled)) {
+  const stopped = requireNonnegativeSafeInteger(readOwn(value, "stopped"), `${label}.stopped`);
+  const counted = running + completed + cancelled + stopped;
+  if (frequency !== counted || !Number.isSafeInteger(counted)) {
     throw new TypeError(`${label}.frequency must equal its safe status-count sum`);
   }
   const durationValue = readOwn(value, "completedDuration");
@@ -134,6 +154,7 @@ function requireMetric(value: unknown, label: string): FlowNodeMetric {
     running,
     completed,
     cancelled,
+    stopped,
     completedDuration: durationValue as CompletedFlowNodeDuration | null,
   };
 }

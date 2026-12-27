@@ -103,13 +103,13 @@ async function writeExecutionPublicationHeader(
       INSERT INTO bpmn_platform.operate_execution_publications (
         process_instance_id, identity_json, status, head_revision,
         producer_head_revision, current_json, last_complete_observed_at_epoch_ms,
-        current_process_status
+        current_process_status, current_stopped
       ) VALUES (
         $1, $2, $3, $4, $5, $6,
         CASE WHEN $7 THEN
           floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint
         ELSE NULL END,
-        $8
+        $8, $9
       )
       ON CONFLICT (process_instance_id) DO UPDATE SET
         identity_json = excluded.identity_json,
@@ -118,7 +118,8 @@ async function writeExecutionPublicationHeader(
         producer_head_revision = excluded.producer_head_revision,
         current_json = excluded.current_json,
         last_complete_observed_at_epoch_ms = excluded.last_complete_observed_at_epoch_ms,
-        current_process_status = excluded.current_process_status
+        current_process_status = excluded.current_process_status,
+        current_stopped = excluded.current_stopped
     `,
     values: [
       encodeByteText(image.identity.processInstanceId),
@@ -129,6 +130,7 @@ async function writeExecutionPublicationHeader(
       image.current === null ? null : canonicalText(image.current),
       isWhole(image),
       image.current?.state.status ?? null,
+      image.current?.stopped ?? null,
     ],
   });
 }

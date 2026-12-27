@@ -1,8 +1,10 @@
 import type {
+  CurrentCommittedExecution,
   ExecutionPublicationPage,
   PublicationIdentity,
 } from "@bpmn-lean/platform-contracts";
 import {
+  ProcessStatus,
   publicationIdentityForPublicProcessInstance,
   serializeCanonicalExecutionPublicationValue,
 } from "@bpmn-lean/platform-contracts";
@@ -27,6 +29,17 @@ export function createEmptyExecutionPublicationProjection(
     batches: [],
     current: null,
   };
+}
+
+/** Whether nothing more can come: the instance ended, or stopped without a BPMN end. */
+export function isOver({ state, stopped }: CurrentCommittedExecution): boolean {
+  return state.status !== ProcessStatus.Running || stopped !== undefined;
+}
+
+/** Whether `image` holds all of an instance that is over, so that no later reading of the engine adds to it. */
+export function isFinal(image: ExecutionPublicationProjectionImage): boolean {
+  return image.status === ExecutionPublicationProjectionStatus.Healthy && image.current !== null &&
+    image.headRevision === image.producerHeadRevision && isOver(image.current);
 }
 
 /** Validates one complete authoritative page against the retained prefix before advancing. */
@@ -85,13 +98,12 @@ export function applyExecutionPublicationPage(
   const retainedCurrent = headRevision === page.headRevision && prior.current?.revision === headRevision
     ? prior.current
     : null;
-  const current = page.current === null ? retainedCurrent : structuredClone(page.current);
+  const current = page.current === null || retainedCurrent === null
+    ? page.current ?? retainedCurrent
+    : withRetainedStop(retainedCurrent, page.current);
   if (current !== null) {
     if (current.revision !== headRevision) {
       throw integrity("publication current is not the projected head");
-    }
-    if (retainedCurrent !== null && !sameJson(retainedCurrent, current)) {
-      throw integrity("publication current state changed at an accepted revision");
     }
   }
   return {
@@ -102,6 +114,19 @@ export function applyExecutionPublicationPage(
     batches,
     current,
   };
+}
+
+/**
+ * What two readings of the state at one revision amount to. Why an instance stopped may be known only to the later of
+ * them, and it never goes on again, so a reading that names no reason takes none back.
+ */
+function withRetainedStop(retained: CurrentCommittedExecution, read: CurrentCommittedExecution): CurrentCommittedExecution {
+  const { stopped } = retained;
+  if (!sameJson(retained.state, read.state) ||
+      (stopped !== undefined && read.stopped !== undefined && stopped !== read.stopped)) {
+    throw integrity("publication current state changed at an accepted revision");
+  }
+  return stopped === undefined ? read : retained;
 }
 
 export function projectionIdentityFromRegistration(

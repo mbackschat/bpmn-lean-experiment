@@ -1,9 +1,11 @@
+import { ProcessStop } from "@bpmn-lean/platform-contracts";
 import type {
   FlowNodeMetric,
   FlowNodeMetricsSnapshot,
 } from "@bpmn-lean/platform-contracts";
 
 import type { FlowNodeMetricBadge } from "./flow-node-metric-overlay.ts";
+import { processStopLabels } from "./process-stop-label.ts";
 
 export const FlowNodeMetricMode = {
   Frequency: "frequency",
@@ -40,4 +42,11 @@ export function projectFlowNodeMetrics(
     }
   }
   return { badges, rows: snapshot.flowNodes };
+}
+
+/** One text for each reason that stopped at least one of the counted instances. */
+export function stoppedInstanceTexts({ population: { stopped } }: FlowNodeMetricsSnapshot): readonly string[] {
+  return Object.values(ProcessStop)
+    .filter((reason) => stopped[reason] > 0)
+    .map((reason) => `${processStopLabels[reason]}: ${stopped[reason]}`);
 }

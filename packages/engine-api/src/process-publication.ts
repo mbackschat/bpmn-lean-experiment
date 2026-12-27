@@ -5,11 +5,11 @@
  * a requested revision answers with a gap. The caller names the definition and instance it expects; a chain that
  * retains another is an integrity failure, never a page.
  */
-import { PageKind, type Batch, type ExecutionTransition, type OccurrenceTransition } from "@bpmn-lean/temporal-host/host";
+import { ChainState, PageKind, type Batch, type ExecutionTransition, type OccurrenceTransition } from "@bpmn-lean/temporal-host/host";
 
 import { requireWireString, type EngineDefinitionIdentity } from "./common.js";
 import type { EngineHost } from "./host.js";
-import type { EngineStateObservation } from "./process-observation.js";
+import { running, type EngineStateObservation } from "./process-observation.js";
 import { engineProcessLocatorWorkflowId, parseEngineProcessLocator, type EngineProcessLocator } from "./process-locator.js";
 import { retainedStartRuns } from "./start-dispatch.js";
 
@@ -24,8 +24,21 @@ export enum EnginePublicationStatus {
   IntegrityFailure = "integrityFailure",
 }
 
-/** The canonical state observation (`Kernel.Run.observationJson`) as committed at `revision`. */
-export type EngineCommittedState = Readonly<{ revision: number; state: EngineStateObservation }>;
+/** Why an instance whose committed state is still `running` goes on no more. */
+export enum EngineStop {
+  /** Its chain halted (`HostSnapshot.halt`). */
+  StoppedByEngine = "stoppedByEngine",
+  /** Its chain was terminated (`ChainState.EndedOutside`), by a request or by the Temporal server itself. */
+  EndedOutsideEngine = "endedOutsideEngine",
+  /** Its chain closed and nothing tells why. */
+  StoppedUnknown = "stoppedUnknown",
+}
+
+/**
+ * The canonical state observation (`Kernel.Run.observationJson`) as committed at `revision`. `stopped` is there exactly
+ * when the instance went no further without a BPMN end, and then the state is its last one.
+ */
+export type EngineCommittedState = Readonly<{ revision: number; state: EngineStateObservation; stopped?: EngineStop }>;
 
 export type EnginePublicationResult<B, Head = Readonly<Record<never, never>>> =
   | (Readonly<{ status: EnginePublicationStatus.Available; headRevision: number; batches: readonly B[] }> & Head)
@@ -55,9 +68,10 @@ export async function observeEngineProcessExecution(
   const through = observed.batches.at(-1)?.throughRevision ?? named.afterRevision;
   try {
     const current = through === observed.headRevision && observed.headRevision > 0
-      ? await headState(named.host, named.workflowId, observed.headRevision)
+      ? await headState(named.host, named.workflowId, observed.headRevision, observed.chain)
       : null;
-    return { ...observed, current };
+    const { chain: _chain, ...page } = observed;
+    return { ...page, current };
   } catch {
     return { status: EnginePublicationStatus.Unavailable };
   }
@@ -66,7 +80,10 @@ export async function observeEngineProcessExecution(
 export async function observeEngineProcessFlowNodeOccurrences(
   request: EnginePublicationRequest,
 ): Promise<EnginePublicationResult<EngineOccurrenceBatch>> {
-  return observe(snapshot(request), (page) => page.occurrences);
+  const observed = await observe(snapshot(request), (page) => page.occurrences);
+  if (observed.status !== EnginePublicationStatus.Available) return observed;
+  const { chain: _chain, ...page } = observed;
+  return page;
 }
 
 /** What a request named when it was made: its caller may change it while its several reads run, which must read one instance. */
@@ -83,20 +100,28 @@ function snapshot(request: EnginePublicationRequest) {
 
 /**
  * The state at `headRevision`. The host answers the state and the publication as separate reads, so the state counts
- * as the head's only when the head has not moved after it was read.
+ * as the head's only when the head has not moved after it was read. `chain` was described before all of it, so what a
+ * closed one published by then is everything.
  */
-async function headState(host: EngineHost, workflowId: string, headRevision: number): Promise<EngineCommittedState | null> {
-  const state = await host.processes.observation(workflowId);
-  const confirmed = await host.processes.publication(workflowId, headRevision, 1);
-  if (state === null || confirmed.kind !== PageKind.Available || confirmed.headRevision !== headRevision) return null;
-  return { revision: headRevision, state: state as unknown as EngineStateObservation };
+async function headState(
+  host: EngineHost, workflowId: string, headRevision: number, chain: ChainState,
+): Promise<EngineCommittedState | null> {
+  const state = await host.processes.observation(workflowId) as unknown as EngineStateObservation | null;
+  const { revision, halt } = await host.processes.hostView(workflowId);
+  if (state === null || revision !== headRevision) return null;
+  const stopped = state.status !== running ? null
+    : halt !== null ? EngineStop.StoppedByEngine
+    : chain === ChainState.EndedOutside ? EngineStop.EndedOutsideEngine
+    : chain === ChainState.Ended ? EngineStop.StoppedUnknown
+    : null;
+  return { revision, state, ...(stopped === null ? {} : { stopped }) };
 }
 
 async function observe<B>(
   { host, workflowId, processInstanceId, definition, afterRevision, limit }: ReturnType<typeof snapshot>,
   select: (page: Readonly<{ execution: readonly EngineExecutionBatch[]; occurrences: readonly EngineOccurrenceBatch[] }>) =>
     readonly B[],
-): Promise<EnginePublicationResult<B>> {
+): Promise<EnginePublicationResult<B, Readonly<{ chain: ChainState }>>> {
   try {
     const described = await host.processes.describe(workflowId);
     if (described === null) return { status: EnginePublicationStatus.Unknown };
@@ -109,7 +134,7 @@ async function observe<B>(
     const page = await host.processes.publication(workflowId, afterRevision, limit);
     switch (page.kind) {
       case PageKind.Available:
-        return { status: EnginePublicationStatus.Available, headRevision: page.headRevision, batches: select(page) };
+        return { status: EnginePublicationStatus.Available, headRevision: page.headRevision, batches: select(page), chain: described.chain };
       case PageKind.Gap:
         return { status: EnginePublicationStatus.Gap, retainedAfterRevision: page.retainedAfterRevision };
     }

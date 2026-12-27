@@ -18,12 +18,12 @@ import {
 } from "@temporalio/client";
 
 import { Refuser, readPages } from "./capacity.js";
-import { committedBy } from "./closed-chain.js";
+import { closedForGood, committedBy } from "./closed-chain.js";
 import { answeredInput } from "./input-ledger.js";
 import { NotTakenError, endsByItself } from "./not-taken.js";
 import type { PublicationPage } from "./publication.js";
 import type { JsonValue } from "./port.js";
-import type { ProcessDescription, ProcessHost, StartRequest } from "./process-port.js";
+import { ChainState, type ProcessDescription, type ProcessHost, type StartRequest } from "./process-port.js";
 import {
   ResultKind,
   RunKind,
@@ -282,7 +282,8 @@ export class ProcessClient implements ProcessHost {
         firstRunId: description.raw.workflowExecutionInfo?.firstRunId || description.runId,
         workflowType: description.type,
         taskQueue: description.taskQueue,
-        running: description.status.name === "RUNNING",
+        chain: !closedForGood[description.status.code] ? ChainState.Running
+          : description.status.name === "TERMINATED" ? ChainState.EndedOutside : ChainState.Ended,
         memo: (description.memo ?? null) as Readonly<Record<string, JsonValue>> | null,
       };
     } catch (error) {

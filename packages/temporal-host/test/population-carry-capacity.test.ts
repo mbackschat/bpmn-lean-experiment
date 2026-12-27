@@ -24,6 +24,7 @@ const { canonicalBytes, chainCapacity } = await load("capacity") as typeof impor
 const { InputOrigin, derivedRefusal } = await load("chain-candidate") as typeof import("../src/chain-candidate.ts");
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
 const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
+const { ChainState } = await load("process-port") as typeof import("../src/process-port.ts");
 const { EffectResultKind } = await load("port") as typeof import("../src/port.ts");
 const { Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
 
@@ -220,7 +221,7 @@ test("a start the population derived past its own bound is refused at the same b
     const workflowId = processInstanceWorkflowId("P", populationPort.startedInstanceId("m", 1, `Start${"t".repeat(200)}`));
     const again = await hosts.ask(() => hosts.processes.start({ workflowId, program, config, start: { kind: "start", commandId: "s", instanceId: "I", variables: [] } }));
     assert.deepEqual(again, { outcome: "rejected", code: "workflow-already-started", revision: null }, "a start that committed nothing used its Workflow ID");
-    assert.equal((await hosts.ask(() => hosts.processes.describe(workflowId)))?.running, false);
+    assert.equal((await hosts.ask(() => hosts.processes.describe(workflowId)))?.chain, ChainState.Ended);
   }
 });
 

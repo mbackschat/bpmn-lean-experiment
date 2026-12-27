@@ -197,6 +197,7 @@ export {
 } from "./process-operations.js";
 export {
   EnginePublicationStatus,
+  EngineStop,
   observeEngineProcessExecution,
   observeEngineProcessFlowNodeOccurrences,
   type EngineCommittedState,
