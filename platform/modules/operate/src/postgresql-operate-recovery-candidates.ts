@@ -1,11 +1,11 @@
-import type {
-  PostgresqlRow,
-  PostgresqlRuntime,
-} from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { columnKey, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
 
 import { PostgresqlIncidentSnapshotGeneration } from "./postgresql-incident-snapshot-generation.js";
 
 const maximumCandidateLimit = 1_000;
+const auditStreamKey = new TextEncoder().encode("stream");
 
 export enum OperatePostgresqlRecoveryFamily {
   IncidentAction = "operate.incident-action",
@@ -18,45 +18,47 @@ export enum OperatePostgresqlRecoveryFamily {
 /**
  * Discovers one bounded, deterministic candidate page over a caller-owned PostgreSQL runtime.
  *
- * Limits are validated before SQL and capped at 1,000. Population families sort their bytea identity
- * keys bytewise, the audit family returns the exact `stream` singleton at cardinality zero or one,
- * and incident snapshots additionally require an explicit positive freshness threshold. Every key is
- * returned as a detached byte array. The source does not claim leases, mutate domain state, scan
+ * Limits are validated before SQL and capped at 1,000. A population family walks its bytea identity
+ * keys bytewise with the shared pager, whose place lives with this source. The audit family returns the
+ * exact `stream` singleton at cardinality zero or one, and incident snapshots additionally require an
+ * explicit positive freshness threshold. Every key is returned as a detached byte array. The source does not claim leases, mutate domain state, scan
  * Product 1, or close the supplied runtime; database and retained-value failures propagate.
  */
 export class PostgresqlOperateRecoveryCandidateSource {
-  constructor(private readonly runtime: PostgresqlRuntime) {}
+  readonly #pager = new RecoveryCandidatePager();
+  readonly #incidentSnapshots: PostgresqlIncidentSnapshotGeneration;
+
+  constructor(private readonly runtime: PostgresqlRuntime) {
+    this.#incidentSnapshots = new PostgresqlIncidentSnapshotGeneration(runtime);
+  }
 
   async listCandidateKeys(
     family: OperatePostgresqlRecoveryFamily,
     limitValue: number,
     incidentSnapshotMaxAgeMs?: number,
-  ): Promise<ReadonlyArray<Uint8Array>> {
+  ): Promise<RecoveryCandidatePage> {
     const limit = requirePositiveSafeInteger(limitValue);
     switch (family) {
       case OperatePostgresqlRecoveryFamily.IncidentAction:
-        return await this.#queryPopulation(
-          `
+        return await this.#pager.page(this.runtime, {
+          family,
+          text: `
             SELECT action_id AS candidate_key
             FROM bpmn_platform.operate_incident_actions
             WHERE state IN ('reserved', 'submitting', 'indeterminate')
-            ORDER BY action_id ASC
-            LIMIT $1
           `,
-          limit,
-        );
+          key: columnKey("candidate_key"),
+        }, limit);
       case OperatePostgresqlRecoveryFamily.IncidentAudit:
-        return await this.#querySingleton(`
-          SELECT decode('73747265616d', 'hex') AS candidate_key
-          WHERE EXISTS (
-            SELECT 1
-            FROM bpmn_platform.operate_incident_action_audit_outbox
-            WHERE delivered = false
-          )
+        return await this.#pager.singleton(this.runtime, auditStreamKey, `
+          SELECT 1
+          FROM bpmn_platform.operate_incident_action_audit_outbox
+          WHERE delivered = false
         `);
       case OperatePostgresqlRecoveryFamily.CommittedExecution:
-        return await this.#queryPopulation(
-          `
+        return await this.#pager.page(this.runtime, {
+          family,
+          text: `
             SELECT process.process_instance_id AS candidate_key
             FROM bpmn_platform.operate_process_instances AS process
             LEFT JOIN bpmn_platform.operate_execution_publications AS execution
@@ -67,14 +69,13 @@ export class PostgresqlOperateRecoveryCandidateSource {
                OR execution.current_json IS NULL
                OR execution.head_revision <> execution.producer_head_revision
                OR execution.current_process_status NOT IN ('completed', 'cancelled', 'failed', 'terminated')
-            ORDER BY process.process_instance_id ASC
-            LIMIT $1
           `,
-          limit,
-        );
+          key: columnKey("candidate_key"),
+        }, limit);
       case OperatePostgresqlRecoveryFamily.FlowNodeOccurrence:
-        return await this.#queryPopulation(
-          `
+        return await this.#pager.page(this.runtime, {
+          family,
+          text: `
             SELECT process.process_instance_id AS candidate_key
             FROM bpmn_platform.operate_process_instances AS process
             INNER JOIN bpmn_platform.operate_execution_publications AS execution
@@ -100,46 +101,18 @@ export class PostgresqlOperateRecoveryCandidateSource {
                    )
                  )
                )
-            ORDER BY process.process_instance_id ASC
-            LIMIT $1
           `,
-          limit,
-        );
+          key: columnKey("candidate_key"),
+        }, limit);
       case OperatePostgresqlRecoveryFamily.IncidentSnapshot:
         if (incidentSnapshotMaxAgeMs === undefined) {
           throw new TypeError("incident snapshot maximum age is required");
         }
-        return await new PostgresqlIncidentSnapshotGeneration(this.runtime)
-          .listCandidateKeys(limit, incidentSnapshotMaxAgeMs);
+        return await this.#incidentSnapshots.listCandidateKeys(limit, incidentSnapshotMaxAgeMs);
       default:
         throw new TypeError(`unknown Operate PostgreSQL recovery family: ${String(family)}`);
     }
   }
-
-  async #queryPopulation(
-    text: string,
-    limit: number,
-  ): Promise<ReadonlyArray<Uint8Array>> {
-    const result = await this.runtime.query<CandidateRow>({
-      text,
-      values: [limit],
-    });
-    return result.rows.map(decodeCandidateKey);
-  }
-
-  async #querySingleton(text: string): Promise<ReadonlyArray<Uint8Array>> {
-    const result = await this.runtime.query<CandidateRow>({ text });
-    return result.rows.map(decodeCandidateKey);
-  }
-}
-
-type CandidateRow = PostgresqlRow & Readonly<{ candidate_key: unknown }>;
-
-function decodeCandidateKey(row: CandidateRow): Uint8Array {
-  if (!(row.candidate_key instanceof Uint8Array) || row.candidate_key.byteLength === 0) {
-    throw new TypeError("Operate PostgreSQL recovery candidate key must be nonempty bytea");
-  }
-  return Uint8Array.from(row.candidate_key);
 }
 
 /**

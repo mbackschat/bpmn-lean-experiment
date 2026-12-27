@@ -7,8 +7,9 @@ export interface Failing {
   readonly plan: Plan;
 }
 
-/** How many runs one shrinking may take; it stops with what it has then. */
+/** How many runs one shrinking may take, and how often their judging may run the kernel; it stops with what it has then. */
 const shrinkRuns = 300;
+const shrinkKernelRuns = 20_000;
 
 /** Runs `failing` as its plan says and judges it. */
 export async function replay({ workload, plan }: Failing): Promise<Judged & { readonly history: readonly string[] }> {
@@ -23,7 +24,7 @@ function withoutStep(workload: Workload, index: number): Workload | null {
   const inGroup = index >= workload.from && index < workload.to;
   const from = index < workload.from ? workload.from - 1 : workload.from;
   const to = index < workload.from || inGroup ? workload.to - 1 : workload.to;
-  return grouped({ ...workload, document: { ...workload.document, steps: steps.filter((_, other) => other !== index) } }, from, to);
+  return grouped({ ...workload, callers: workload.callers?.filter((_, other) => other !== index) ?? null, document: { ...workload.document, steps: steps.filter((_, other) => other !== index) } }, from, to);
 }
 
 /** `list` without `count` entries from `index` on, as `failing`'s `part`. */
@@ -31,15 +32,21 @@ function withoutDecisions({ workload, plan }: Failing, part: keyof Plan, index: 
   return { workload, plan: { ...plan, [part]: (plan[part] as readonly unknown[]).filter((_, other) => other < index || other >= index + count) } };
 }
 
-/** The smallest case found from `failing` that still gets `verdict`: none a step or a decision smaller does, unless the runs ran out. */
-export async function shrink(failing: Failing, verdict: Verdict): Promise<Failing> {
+/** The smallest case found from `failing` that still gets `verdict`; `spent` names the bound that ended the search, `null` when nothing smaller does. */
+export async function shrink(failing: Failing, verdict: Verdict): Promise<Failing & { readonly spent: string | null }> {
   let least = failing;
   let runs = 0;
+  let kernelRuns = 0;
+  let spent: string | null = null;
   /** Takes `next` for the smallest if it still gets the verdict. */
   const taken = async (next: Failing | null): Promise<boolean> => {
-    if (next === null || runs === shrinkRuns) return false;
+    if (next === null || spent !== null) return false;
     runs += 1;
-    if ((await replay(next)).verdict !== verdict) return false;
+    const judged = await replay(next);
+    kernelRuns += judged.kernelRuns;
+    if (runs === shrinkRuns) spent = `shrinkRuns, ${String(shrinkRuns)}`;
+    else if (kernelRuns >= shrinkKernelRuns) spent = `shrinkKernelRuns, ${String(shrinkKernelRuns)}`;
+    if (judged.verdict !== verdict) return false;
     least = next;
     return true;
   };
@@ -59,7 +66,7 @@ export async function shrink(failing: Failing, verdict: Verdict): Promise<Failin
       if (shorter !== null) await taken({ workload: shorter, plan: least.plan });
     }
   }
-  return least;
+  return { ...least, spent };
 }
 
 /** `failing` for a reader: its steps, the decisions that matter, what stood against it and the events since the steps sent at once. */
@@ -71,6 +78,7 @@ export async function told(failing: Failing): Promise<string> {
   const first = steps.slice(workload.from, workload.to).map((step) => history.indexOf(`${commandIdOf(step)} is sent`)).filter((index) => index >= 0);
   return [
     `${verdict}: ${workload.id}`, `  ${why}`,
+    ...(workload.callers === null ? [] : [`  callers: ${workload.callers.slice(workload.from, workload.to).join(", ")}`]), `  registry: ${JSON.stringify(workload.registry)}`,
     `  first: ${names(0, workload.from)}`, `  at once: ${names(workload.from, workload.to)}`, `  then: ${names(workload.to, steps.length)}`,
     `  plan: ${JSON.stringify(plan)}`, "  events:",
     ...history.slice(first.length === 0 ? 0 : Math.min(...first)).map((line) => `    ${line}`),

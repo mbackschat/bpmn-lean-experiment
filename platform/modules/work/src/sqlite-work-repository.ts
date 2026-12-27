@@ -46,6 +46,8 @@ import {
   isStoredClaimAction,
   isStoredReleaseAction,
   requireCompletionAudit,
+  settledCompletion,
+  validateCompletionOutcome,
   sameAuditLogicalEvent,
   validateClaimInput,
   validateReleaseInput,
@@ -299,6 +301,22 @@ export class SqliteWorkRepository {
     actionId: string,
     expectedBinding: WorkCompletionBinding,
   ): Promise<WorkCompletionSubmissionResult> {
+    return this.#acquireSubmission(actionId, expectedBinding, false);
+  }
+
+  /** Takes over a submission nobody answers for any more, and stores that its answer was lost. */
+  async resumeCompletionSubmission(
+    actionId: string,
+    expectedBinding: WorkCompletionBinding,
+  ): Promise<WorkCompletionSubmissionResult> {
+    return this.#acquireSubmission(actionId, expectedBinding, true);
+  }
+
+  #acquireSubmission(
+    actionId: string,
+    expectedBinding: WorkCompletionBinding,
+    interrupted: boolean,
+  ): WorkCompletionSubmissionResult {
     const binding = snapshotCompletionBinding(expectedBinding);
     if (binding.actionId !== actionId) return { kind: "conflict" };
     return this.#transaction(() => {
@@ -314,7 +332,14 @@ export class SqliteWorkRepository {
             WHERE action_id = ? AND state = ?
           `).run(actionId, action.state);
           return { kind: "acquired", action: { ...action, state: "submitting" } };
-        case "submitting":
+        case "submitting": {
+          if (!interrupted) return { kind: "retained", action };
+          const result = completionResult(binding, { kind: "indeterminate" });
+          this.#database.prepare(`
+            UPDATE work_completions SET result_json = ? WHERE action_id = ?
+          `).run(JSON.stringify(result), actionId);
+          return { kind: "acquired", action: { ...action, result } };
+        }
         case "committed":
         case "rejected":
           return { kind: "retained", action };
@@ -326,20 +351,20 @@ export class SqliteWorkRepository {
     input: WorkCompletionOutcomeInput,
   ): Promise<WorkCompletionOutcomeResult> {
     const binding = snapshotCompletionBinding(input.binding);
-    const result = completionResult(binding, input.outcome);
-    requireCompletionAudit(input.audit, binding, result.state);
+    validateCompletionOutcome(input, binding);
     return this.#transaction(() => {
       const row = this.#readCompletionAction(binding.actionId);
       if (row === undefined) return { kind: "conflict" };
       const current = decodeCompletionRow(row);
       if (!sameJson(current.binding, binding)) return { kind: "conflict" };
+      const { result, audit } = settledCompletion(input, binding, current);
       if (current.state === "committed" || current.state === "rejected") {
         return sameJson(current.result, result)
           ? { kind: "retained", action: current }
           : { kind: "conflict" };
       }
       if (current.state === "indeterminate" && result.state === "indeterminate") {
-        this.#outbox(input.audit);
+        this.#outbox(audit);
         return { kind: "retained", action: current };
       }
       if (current.state !== "submitting") return { kind: "conflict" };
@@ -357,7 +382,7 @@ export class SqliteWorkRepository {
       if (state === "rejected" && result.engineResult.kind === "processClosed") {
         this.#recordObservation(binding.task.hostingProcessInstanceId, "closed");
       }
-      this.#outbox(input.audit);
+      this.#outbox(audit);
       return {
         kind: "recorded",
         action: { binding, state, result },

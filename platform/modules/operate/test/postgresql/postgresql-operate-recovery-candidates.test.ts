@@ -86,6 +86,29 @@ if (baseUrl === undefined) {
     );
   });
 
+  test("a page smaller than the open instances reaches each of them in turn", async () => {
+    await resetOperateDatabase(runtime);
+    for (const processInstanceId of ["a", "b", "c"]) {
+      await insertProcess(runtime, processInstanceId, "active");
+      await insertExecution(runtime, processInstanceId, "healthy");
+    }
+    const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
+    for (const family of [
+      OperatePostgresqlRecoveryFamily.CommittedExecution,
+      OperatePostgresqlRecoveryFamily.FlowNodeOccurrence,
+    ]) {
+      const pages = [];
+      for (let round = 0; round < 3; round += 1) pages.push(textKeys(await source.listCandidateKeys(family, 2)));
+      assert.deepEqual(pages, [["a", "b"], ["a", "c"], ["b", "c"]], family);
+    }
+    await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentSnapshot, 10, 5_000);
+    const snapshots = [];
+    for (let round = 0; round < 3; round += 1) {
+      snapshots.push(textKeys(await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentSnapshot, 2, 5_000)));
+    }
+    assert.deepEqual(snapshots, [["a", "b"], ["a", "c"], ["b", "c"]]);
+  });
+
   for (const terminal of ["completed", "cancelled", "failed", "terminated"] as const) {
     test(`retains a ${terminal} Process as a candidate until both final projections are complete`, async () => {
       await resetOperateDatabase(runtime);

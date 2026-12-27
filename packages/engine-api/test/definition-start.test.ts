@@ -1,5 +1,5 @@
 /**
- * Direct start: preparation binds the exact start into an intent with no host call, the prepared start dispatches at
+ * Direct start: preparation binds the exact start into an intent and starts nothing, the prepared start dispatches at
  * most once, a retry after a lost response is recognized by the retained intent, and recovery compares that intent.
  */
 import assert from "node:assert/strict";
@@ -40,7 +40,7 @@ async function request(host: EngineHost, processInstanceId = "instance-1"): Prom
   });
 }
 
-test("preparation yields an intent and an opaque locator without touching the host", async () => {
+test("preparation yields an intent and an opaque locator and starts no chain", async () => {
   const host = testHost();
   const prepared = await prepareBpmnDefinitionVersionStart(await request(host));
   assert.equal(prepared.status, EngineDefinitionStartStatus.Admitted);
@@ -57,10 +57,10 @@ test("the prepared start runs once; a retried dispatch is the same start; recove
   const host = testHost();
   const prepared = await prepareBpmnDefinitionVersionStart(await request(host));
   if (prepared.status !== EngineDefinitionStartStatus.Admitted) throw new Error("not admitted");
-  const started = await startPreparedBpmnDefinitionVersion({ ...await request(host), expectedIntent: prepared.intent });
+  const started = await startPreparedBpmnDefinitionVersion({ ...await request(host), expectedIntent: prepared.intent, deployment: prepared.deployment });
   assert.equal(started.status, EngineDefinitionStartStatus.Started);
   assert.equal(started.definition.ref.version, 3);
-  const retried = await startPreparedBpmnDefinitionVersion({ ...await request(host), expectedIntent: prepared.intent });
+  const retried = await startPreparedBpmnDefinitionVersion({ ...await request(host), expectedIntent: prepared.intent, deployment: prepared.deployment });
   assert.equal(retried.status, EngineDefinitionStartStatus.Started);
   assert.equal(await describeBpmnDefinitionVersionStart({ host, processInstanceId: "instance-1", expectedIntent: prepared.intent }),
     EngineStartDescriptionStatus.Matching);
@@ -78,7 +78,7 @@ for (const verdict of ["commits", "refuses"] as const) {
     if (prepared.status !== EngineDefinitionStartStatus.Admitted) throw new Error("not admitted");
     const describe = () =>
       describeBpmnDefinitionVersionStart({ host: held.host, processInstanceId: "instance-1", expectedIntent: prepared.intent });
-    const started = startPreparedBpmnDefinitionVersion({ ...await request(held.host), expectedIntent: prepared.intent });
+    const started = startPreparedBpmnDefinitionVersion({ ...await request(held.host), expectedIntent: prepared.intent, deployment: prepared.deployment });
     await held.reached;
     assert.equal(await describe(), EngineStartDescriptionStatus.Pending);
     held.release(verdict);
@@ -99,12 +99,12 @@ test("a direct start the kernel refuses is retained yet described notCommitted, 
   });
   const prepared = await prepareBpmnDefinitionVersionStart(refusedRequest);
   if (prepared.status !== EngineDefinitionStartStatus.Admitted) throw new Error("not admitted");
-  const refused = await startPreparedBpmnDefinitionVersion({ ...refusedRequest, expectedIntent: prepared.intent });
+  const refused = await startPreparedBpmnDefinitionVersion({ ...refusedRequest, expectedIntent: prepared.intent, deployment: prepared.deployment });
   assert.equal(refused.status, EngineDefinitionStartStatus.Rejected);
   if (refused.status === EngineDefinitionStartStatus.Rejected) assert.equal(refused.failure.code, "no-start-event");
   assert.equal(await describeBpmnDefinitionVersionStart({ host, processInstanceId: "refused-instance", expectedIntent: prepared.intent }),
     EngineStartDescriptionStatus.NotCommitted);
-  const retried = await startPreparedBpmnDefinitionVersion({ ...refusedRequest, expectedIntent: prepared.intent });
+  const retried = await startPreparedBpmnDefinitionVersion({ ...refusedRequest, expectedIntent: prepared.intent, deployment: prepared.deployment });
   assert.equal(retried.status, EngineDefinitionStartStatus.Rejected);
   if (retried.status === EngineDefinitionStartStatus.Rejected) assert.equal(retried.failure.code, "startNotCommitted");
 });
@@ -113,7 +113,7 @@ test("a retried dispatch racing its undecided start never answers that start ref
   const held = heldStart(testHost());
   const prepared = await prepareBpmnDefinitionVersionStart(await request(held.host));
   if (prepared.status !== EngineDefinitionStartStatus.Admitted) throw new Error("not admitted");
-  const dispatch = async () => startPreparedBpmnDefinitionVersion({ ...await request(held.host), expectedIntent: prepared.intent });
+  const dispatch = async () => startPreparedBpmnDefinitionVersion({ ...await request(held.host), expectedIntent: prepared.intent, deployment: prepared.deployment });
   const first = dispatch();
   await held.reached;
   await assert.rejects(dispatch(), /no verdict yet/u);
@@ -127,7 +127,7 @@ test("a start whose content differs from its intent is refused, and so is a diff
   const prepared = await prepareBpmnDefinitionVersionStart(await request(host));
   if (prepared.status !== EngineDefinitionStartStatus.Admitted) throw new Error("not admitted");
   const drifted = await startPreparedBpmnDefinitionVersion({
-    ...await request(host), initialVariables: [], expectedIntent: prepared.intent });
+    ...await request(host), initialVariables: [], expectedIntent: prepared.intent, deployment: prepared.deployment });
   assert.equal(drifted.status, EngineDefinitionStartStatus.IntegrityFailure);
   if (drifted.status === EngineDefinitionStartStatus.IntegrityFailure) {
     assert.equal(drifted.failure.code, EngineDefinitionStartIntegrityCode.ConstructorDrift);
@@ -144,12 +144,18 @@ test("a deployment that does not serve the definition's needs refuses it with th
   if (prepared.status === EngineDefinitionStartStatus.Rejected) assert.equal(prepared.failure.code, "host.userTasks");
 });
 
-test("a start of a definition version no registration holds is rejected before any chain starts", async () => {
-  const unregistered = testHost();
-  const result = await startBpmnDefinitionVersion({ ...await request(testHost()), host: unregistered });
-  assert.equal(result.status, EngineDefinitionStartStatus.Rejected);
-  if (result.status === EngineDefinitionStartStatus.Rejected) assert.equal(result.failure.code, "definition-not-deployed");
-  assert.equal(await unregistered.processes.describe(engineDefinitionMessageStartWorkflowId(testPopulation, "instance-1")), null);
+test("a start of a definition version no registration holds is refused at its preparation, and prepares once it registers", async () => {
+  const host = testHost();
+  const early = { ...await request(testHost()), host };
+  const refused = await prepareBpmnDefinitionVersionStart(early);
+  assert.equal(refused.status, EngineDefinitionStartStatus.Rejected);
+  if (refused.status === EngineDefinitionStartStatus.Rejected) assert.equal(refused.failure.code, "definition-not-deployed");
+  assert.equal((await startBpmnDefinitionVersion(early)).status, EngineDefinitionStartStatus.Rejected);
+  assert.equal(await host.processes.describe(engineDefinitionMessageStartWorkflowId(testPopulation, "instance-1")), null);
+
+  await deployed(early);
+  assert.equal((await prepareBpmnDefinitionVersionStart(early)).status, EngineDefinitionStartStatus.Admitted);
+  assert.equal((await startBpmnDefinitionVersion(early)).status, EngineDefinitionStartStatus.Started);
 });
 
 test("a stored definition that no longer compiles, or compiles to another identity, is an integrity failure", async () => {

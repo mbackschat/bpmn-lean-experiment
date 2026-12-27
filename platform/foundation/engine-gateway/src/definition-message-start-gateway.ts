@@ -3,17 +3,19 @@ import {
   EngineDefinitionMessageStartStatus,
   EngineStartDescriptionStatus,
   describeBpmnDefinitionMessageStart,
+  engineDeploymentScope,
   prepareBpmnDefinitionMessageStart,
   startBpmnDefinitionMessageStart,
   type EngineDefinitionMessageStartPreparationRequest,
   type EngineDefinitionMessageStartPreparationResult,
   type EngineDefinitionMessageStartResult,
+  type EngineDeploymentScope,
   type EngineIntent,
   type EngineSourceOverlaySelection,
 } from "@bpmn-lean/engine-api";
 
 import type { DefinitionMessageStartCapability } from "./definition-capabilities.js";
-import { storedProfile, type GatewayContext } from "./gateway-context.js";
+import { engineDefinitionIdentity, storedProfile, type GatewayContext } from "./gateway-context.js";
 import { recompileStoredDefinition, type StoredDefinitionVersion } from "./stored-definition.js";
 
 export type DefinitionMessageStartIntent = EngineIntent;
@@ -30,6 +32,7 @@ export type DefinitionMessageStartRequest = Readonly<{
 
 export type DefinitionMessageStartDispatchRequest = DefinitionMessageStartRequest & Readonly<{
   expectedIntent: DefinitionMessageStartIntent;
+  deployment: EngineDeploymentScope;
 }>;
 
 export type DefinitionMessageStartDescribeRequest = Readonly<{
@@ -59,6 +62,8 @@ export type DefinitionMessageStartDescriptionResult = Readonly<{ status: EngineS
 
 export interface DefinitionMessageStartHost {
   prepare(request: DefinitionMessageStartRequest): Promise<DefinitionMessageStartPreparationResult>;
+  /** The deployment the engine registered the stored version under, which every start of it needs; `null` for none. */
+  deployment(request: Pick<DefinitionMessageStartRequest, "definition" | "sourceOverlay">): Promise<EngineDeploymentScope | null>;
   start(request: DefinitionMessageStartDispatchRequest): Promise<DefinitionMessageStartResult>;
   describe(request: DefinitionMessageStartDescribeRequest): Promise<DefinitionMessageStartDescriptionResult>;
 }
@@ -75,10 +80,24 @@ export class BpmnDefinitionMessageStartGateway implements DefinitionMessageStart
     return "evidence" in bound ? bound : mapPreparation(await prepareBpmnDefinitionMessageStart(bound));
   }
 
+  async deployment(
+    request: Pick<DefinitionMessageStartRequest, "definition" | "sourceOverlay">,
+  ): Promise<EngineDeploymentScope | null> {
+    const { processId, version, source, semanticProfile } = request.definition;
+    const scope = await engineDeploymentScope(this.#context.host, engineDefinitionIdentity({
+      ref: { definitionKey: processId, version, sha256: source.sha256 },
+      profile: semanticProfile,
+      sourceOverlay: request.sourceOverlay ?? null,
+    }));
+    return "code" in scope ? null : scope;
+  }
+
   async start(request: DefinitionMessageStartDispatchRequest): Promise<DefinitionMessageStartResult> {
     const bound = await this.#bound(request);
     if ("evidence" in bound) return bound;
-    return mapStart(await startBpmnDefinitionMessageStart({ ...bound, expectedIntent: request.expectedIntent }));
+    return mapStart(await startBpmnDefinitionMessageStart({
+      ...bound, expectedIntent: request.expectedIntent, deployment: request.deployment,
+    }));
   }
 
   async describe(request: DefinitionMessageStartDescribeRequest): Promise<DefinitionMessageStartDescriptionResult> {

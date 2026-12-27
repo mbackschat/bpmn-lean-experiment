@@ -522,6 +522,28 @@ test("clears a committed operation and closes detail while rendering rejection h
   }
 });
 
+test("tells the user plainly that a busy instance took nothing and lets the task be completed again", () => {
+  const detail = claimedBooleanDetail();
+  const operation = createRetainedCompletionOperation(detail, { kind: "boolean", value: true }, () => "completion-busy");
+  const { operation: retained, closeDetail, view } = resolveCompletionResult(operation, {
+    state: "rejected",
+    actionId: operation.actionId,
+    taskId: task.task.id,
+    engineResult: { kind: "notTaken" },
+  });
+  assert.equal(retained, null);
+  assert.equal(closeDetail, false);
+  const html = renderToStaticMarkup(createElement(WorkTaskForm, {
+    detail,
+    completionView: view,
+    onComplete: async () => undefined,
+    onRetry: () => undefined,
+  }));
+  assert.match(html, /The Process instance is busy and did not take the completion\. Nothing was changed; you can complete the task again\./u);
+  assert.match(html, />Complete task</u);
+  assert.doesNotMatch(html, /rejected/u);
+});
+
 function inertApi() {
   return {
     listTasks: async () => ({ tasks: [] }),

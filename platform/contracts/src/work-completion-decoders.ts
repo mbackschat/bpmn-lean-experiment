@@ -233,6 +233,7 @@ function decodeRejectedEngineResult(
   const kind = readOwn(value, "kind");
   switch (kind) {
     case "processClosed":
+    case "notTaken":
       requireExactKeys(value, "Work completion result.engineResult", ["kind"]);
       return { kind };
     case "semantic": {

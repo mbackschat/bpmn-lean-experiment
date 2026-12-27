@@ -2,8 +2,8 @@
  * Starts a process instance as one Workflow chain, submits its inputs as Updates, and reads its queries. Every call
  * addresses the Workflow ID, never a Run ID, so it reaches whichever Run of the chain is current.
  *
- * A refused Update comes back as the kernel's `rejected` outcome with the validator's code; an Update sent to a
- * chain that has ended is `rejected` too, since no instance is running to take it, and one sent to an address that
+ * A refused Update comes back as the kernel's `rejected` outcome with the validator's code, unless the chain only had no
+ * room for it at that moment, which is thrown (`NotTakenError`); an Update sent to a chain that has ended is `rejected` too, since no instance is running to take it, and one sent to an address that
  * holds no chain Temporal can describe is `rejected` as unknown.
  */
 import {
@@ -16,7 +16,8 @@ import {
   type WorkflowHandle,
 } from "@temporalio/client";
 
-import { readPages } from "./capacity.js";
+import { Refuser, readPages } from "./capacity.js";
+import { NotTakenError, endsByItself } from "./not-taken.js";
 import type { PublicationPage } from "./publication.js";
 import type { JsonValue } from "./port.js";
 import type { ProcessDescription, ProcessHost, StartRequest } from "./process-port.js";
@@ -59,6 +60,7 @@ export {
 export { PageKind, type Batch, type ExecutionTransition, type OccurrenceTransition, type PublicationPage } from "./publication.js";
 export type { HostView, JsonValue, OccurrenceId, Requirements, WaitView } from "./port.js";
 export type { PopulationHost, ProcessDescription, ProcessHost, StartRequest } from "./process-port.js";
+export { NotTakenError } from "./not-taken.js";
 export { ScheduleClient } from "./schedule-client.js";
 export { PopulationClient } from "./population-client.js";
 export type { PopulationRefusal, PopulationResult } from "./population-contract.js";
@@ -69,7 +71,8 @@ type ProcessWorkflow = (args: RunProcessArgs) => Promise<ProcessResult>;
 /**
  * Submits `stimulus` as `update` to the chain `workflowId`. `updateId`, when given, makes a repeated submission the
  * same Update: Temporal answers it with its first result within a Run, also the last one once the chain closed, and the
- * chain's own ledger does for an earlier Run's, which a closed chain is asked for here.
+ * chain's own ledger does for an earlier Run's, which a closed chain is asked for here. The chain's fence refuses in its
+ * validator, which leaves no trace, so a submission it did not take is judged anew when repeated.
  */
 export async function submitUpdate(
   client: Client,
@@ -84,6 +87,7 @@ export async function submitUpdate(
   } catch (error) {
     if (error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
         error.cause.type === rejectionType) {
+      if (endsByItself(Refuser.Chain, error.cause.message)) throw new NotTakenError(error.cause.message);
       return { outcome: "rejected", code: error.cause.message, revision: null };
     }
     if (error instanceof WorkflowNotFoundError) {

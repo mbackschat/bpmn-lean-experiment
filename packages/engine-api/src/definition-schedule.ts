@@ -8,7 +8,8 @@
  *
  * A Schedule whose action ran reports the firing's verdict: the instance it started under the kernel-derived identity,
  * or the kernel's refusal (a redeploy supersedes the deployment, `timer-start-superseded`; another firing consumed the
- * occurrence, `timer-start-occurrence-consumed`). Until the firing answers, the Schedule is `firing`.
+ * occurrence, `timer-start-occurrence-consumed`). From the action's start until the firing answers, the Schedule is
+ * `firing`.
  */
 import {
   SchedulePhase,
@@ -164,6 +165,7 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, expectedPau
     case SchedulePhase.InvalidPhase:
       return integrityFailure(EngineDefinitionScheduleIntegrityCode.InvalidSchedulePhase, assessment.evidence);
     case SchedulePhase.Pending:
+    case SchedulePhase.Firing:
     case SchedulePhase.Started:
     case SchedulePhase.Missed:
       break;
@@ -176,6 +178,8 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, expectedPau
   switch (assessment.phase) {
     case SchedulePhase.Pending:
       return { status: EngineDefinitionScheduleStatus.Pending, paused };
+    case SchedulePhase.Firing:
+      return { status: EngineDefinitionScheduleStatus.Firing, paused };
     case SchedulePhase.Missed:
       return { status: EngineDefinitionScheduleStatus.Missed, paused };
     case SchedulePhase.Started: {

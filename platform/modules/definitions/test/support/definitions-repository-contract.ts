@@ -29,6 +29,7 @@ import type {
   MessageStartPublicationRepository,
   NewDefinitionMetadata,
 } from "@bpmn-lean/platform-definitions";
+import { testDeployment } from "./direct-start-host.ts";
 
 export type DefinitionsRepositoryContractFixture = Readonly<{
   definitions: DefinitionRepository & DefinitionEngineRegistrationRepository & HumanTaskCatalogRepository;
@@ -420,6 +421,7 @@ export function registerRetainedOverlayRecoveryContract(
     const starter: DefinitionVersionStarter = {
       prepareDefinitionVersion: async () => { assert.fail("recovery must not prepare again"); },
       startDefinitionVersion: async () => { assert.fail("recovery must not use an unbound start"); },
+      definitionVersionDeployment: async () => testDeployment,
       startPreparedDefinitionVersion: async (selected) => {
         calls.push(structuredClone(selected));
         return { status: DefinitionStartStatus.Started, processInstanceId: selected.processInstanceId, source: definition.source, definition: { processId: definition.processId, semanticProfile: definition.semanticProfile, sourceOverlay: selected.sourceOverlay === undefined || selected.sourceOverlay === null ? null : { id: selected.sourceOverlay.id, sha256: selected.sourceOverlay.sha256 } } };

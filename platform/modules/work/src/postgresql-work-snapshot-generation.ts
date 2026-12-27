@@ -3,6 +3,8 @@ import type {
   PostgresqlRuntime,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { columnKey, noRecoveryCandidates, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
 
 import { WorkRepositoryIntegrityError } from "./work-contracts.js";
 import {
@@ -17,12 +19,14 @@ const maximumCandidateLimit = 1_000;
 
 /** Owns bounded Work snapshot generation creation, materialization, and pointer swaps. */
 export class PostgresqlWorkSnapshotGeneration {
+  readonly #pager = new RecoveryCandidatePager();
+
   constructor(private readonly runtime: PostgresqlRuntime) {}
 
   async listCandidateKeys(
     limitValue: number,
     maxAgeMsValue: number,
-  ): Promise<ReadonlyArray<Uint8Array>> {
+  ): Promise<RecoveryCandidatePage> {
     const limit = requireCandidateLimit(limitValue);
     const maxAgeMs = requireMaximumAge(maxAgeMsValue);
     return await this.runtime.transaction(async (session) => {
@@ -39,10 +43,11 @@ export class PostgresqlWorkSnapshotGeneration {
           generation = await createGeneration(session, control);
         }
       }
-      if (generation === null) return [];
+      if (generation === null) return noRecoveryCandidates;
       await materializeNextBatch(session, generation, limit);
       await completeWorkSnapshotGenerationIfReady(session, generation);
-      const pending = await session.query<CandidateRow>({
+      return await this.#pager.page(session, {
+        family: "work.snapshot",
         text: `
           SELECT item.process_instance_id AS candidate_key
           FROM bpmn_platform.work_snapshot_control AS control
@@ -50,17 +55,9 @@ export class PostgresqlWorkSnapshotGeneration {
             ON item.generation = control.building_generation
           WHERE control.singleton = true
             AND item.state = 'pending'
-          ORDER BY item.process_instance_id ASC
-          LIMIT $1
         `,
-        values: [limit],
-      });
-      return pending.rows.map(({ candidate_key: candidateKey }) => {
-        if (!(candidateKey instanceof Uint8Array) || candidateKey.byteLength === 0) {
-          throw new PostgresqlWorkSnapshotStoredValueError();
-        }
-        return Uint8Array.from(candidateKey);
-      });
+        key: columnKey("candidate_key"),
+      }, limit);
     });
   }
 }
@@ -139,8 +136,6 @@ type SnapshotControl = Readonly<{
   buildingGeneration: number | null;
   completedGeneration: number | null;
 }>;
-
-type CandidateRow = PostgresqlRow & Readonly<{ candidate_key: unknown }>;
 
 async function lockControl(session: PostgresqlSession): Promise<SnapshotControl> {
   const result = await session.query<PostgresqlRow & Readonly<{

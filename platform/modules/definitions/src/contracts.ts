@@ -259,6 +259,22 @@ export class DefinitionEngineRegistrationError extends Error {
   }
 }
 
+/**
+ * Raised when the engine had no room for a registration at that moment (`code`). It decides nothing about the version,
+ * which stays pending, with every later version of its process, until the engine takes a repeated registration.
+ */
+export class DefinitionRegistrationNotTakenError extends Error {
+  readonly definition: DefinitionReference;
+  readonly code: string;
+
+  constructor(definition: DefinitionReference, code: string) {
+    super(`the engine could not register definition ${definition.processId}/${definition.version} at that moment: ${code}`);
+    this.name = "DefinitionRegistrationNotTakenError";
+    this.definition = { processId: definition.processId, version: definition.version };
+    this.code = code;
+  }
+}
+
 /** Raised before publication when compilation changes the captured content selection. */
 export class DefinitionDeploymentIntegrityError extends Error {
   constructor() {

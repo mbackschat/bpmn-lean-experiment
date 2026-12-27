@@ -1,4 +1,4 @@
-import type { DefinitionSourceOverlaySelection } from "@bpmn-lean/platform-engine-gateway";
+import type { DefinitionDeploymentScope, DefinitionSourceOverlaySelection } from "@bpmn-lean/platform-engine-gateway";
 import type {
   MessageStartPublication,
   PutMessageStartPublicationRequest,
@@ -129,9 +129,17 @@ export interface MessageStartPublicationHost {
   readonly prepare: (
     request: MessageStartPublicationHostRequest,
   ) => Promise<MessageStartPublicationPreparationResult>;
+  /**
+   * The deployment the engine registered the request's definition version under, `null` when it holds none. A stored
+   * publication is dispatched once only, so this reading, which may fail, precedes the dispatch.
+   */
+  readonly deployment: (
+    request: MessageStartPublicationHostRequest,
+  ) => Promise<DefinitionDeploymentScope | null>;
   readonly start: (
     request: MessageStartPublicationHostRequest & Readonly<{
       expectedIntent: MessageStartPublicationIntent;
+      deployment: DefinitionDeploymentScope;
     }>,
   ) => Promise<MessageStartPublicationHostStartResult>;
   readonly describe: (request: Readonly<{
@@ -183,6 +191,17 @@ export class MessageStartPublicationValidationError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "MessageStartPublicationValidationError";
+  }
+}
+
+/**
+ * The engine does not hold the version's registration, so nothing was reserved: the same publication succeeds once the
+ * version is registered, and never for a version the engine refused.
+ */
+export class MessageStartPublicationUnregisteredError extends Error {
+  constructor() {
+    super("The engine does not hold the definition version's registration.");
+    this.name = "MessageStartPublicationUnregisteredError";
   }
 }
 

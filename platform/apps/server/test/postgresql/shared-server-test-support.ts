@@ -136,7 +136,9 @@ export function createCrossReplicaEngineRuntime(
         processInstanceId: request.processInstanceId,
         locator: `shared:${request.processInstanceId}`,
         intent: directIntent,
+        deployment: { population: "test-population", deploymentId: 1 },
       }),
+      definitionVersionDeployment: async () => ({ population: "test-population", deploymentId: 1 }),
       startPreparedDefinitionVersion: async (request: Readonly<{
         bytes: Uint8Array;
         sourceId: string;
@@ -210,6 +212,7 @@ export function createCrossReplicaEngineRuntime(
         source("message-prepare", request);
         return { status: "admitted", intent: messageIntent };
       },
+      deployment: async () => ({ population: "test-population", deploymentId: 1 }),
       start: async (request: SourceBoundRequest & Readonly<{
         expectedIntent: typeof messageIntent;
       }>) => {

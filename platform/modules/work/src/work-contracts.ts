@@ -173,11 +173,21 @@ export type WorkCompletionOutcome =
   | DeepReadonly<{ kind: "processClosed" }>
   | DeepReadonly<{ kind: "indeterminate" }>;
 
-export type WorkCompletionOutcomeInput = DeepReadonly<{
-  binding: WorkCompletionBinding;
-  outcome: WorkCompletionOutcome;
-  audit: WorkAuditEvent;
-}>;
+/**
+ * What one submission learned. That the engine did not take it settles the action only if no answer to an earlier
+ * submission was lost, which the stored action alone knows, so `notTaken` brings the audit event of either case.
+ */
+export type WorkCompletionOutcomeInput =
+  | DeepReadonly<{
+      binding: WorkCompletionBinding;
+      outcome: WorkCompletionOutcome;
+      audit: WorkAuditEvent;
+    }>
+  | DeepReadonly<{
+      binding: WorkCompletionBinding;
+      outcome: { kind: "notTaken" };
+      audit: { nothingTaken: WorkAuditEvent; answerLostBefore: WorkAuditEvent };
+    }>;
 
 export type WorkCompletionOutcomeResult =
   | DeepReadonly<{ kind: "recorded"; action: StoredWorkCompletionAction }>

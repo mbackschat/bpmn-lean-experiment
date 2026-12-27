@@ -161,6 +161,23 @@ test("a taken action is firing until its firing answers, and unanswered when no 
   assert.deepEqual(await inspectBpmnDefinitionSchedule(selected), { status: EngineDefinitionScheduleStatus.Firing, paused: false });
 });
 
+test("a Schedule read while its action runs is firing, and unanswered for good only once that start cannot be under way", async () => {
+  let now = 1_000;
+  const host = testHost(undefined, () => now);
+  const selected = await request(host);
+  await createBpmnDefinitionSchedule(selected);
+  now = due;
+  // Temporal spends the remaining action before it starts the firing Workflow, and counts it as taken only after.
+  host.schedules.stored = (created) => ({ ...pendingSchedule(created, host.taskQueue), remainingActions: 0, nextActionEpochMs: [] });
+  assert.deepEqual(await inspectBpmnDefinitionSchedule(selected), { status: EngineDefinitionScheduleStatus.Firing, paused: false });
+  now = due + 600_000;
+  const lost = await inspectBpmnDefinitionSchedule(selected);
+  assert.equal(lost.status, EngineDefinitionScheduleStatus.IntegrityFailure);
+  if (lost.status === EngineDefinitionScheduleStatus.IntegrityFailure) {
+    assert.equal(lost.failure.code, EngineDefinitionScheduleIntegrityCode.InvalidSchedulePhase);
+  }
+});
+
 test("a stored Schedule whose action no longer matches the definition is drift; an absent one is missing", async () => {
   const host = testHost();
   host.schedules.stored = (created) => ({ ...pendingSchedule(created, host.taskQueue), memo: { intent: "other" } });

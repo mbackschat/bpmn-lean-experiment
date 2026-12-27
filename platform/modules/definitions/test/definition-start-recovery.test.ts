@@ -43,6 +43,7 @@ import type {
   ExactArtifactStore,
   NewDefinitionMetadata,
 } from "@bpmn-lean/platform-definitions";
+import { testDeployment } from "./support/direct-start-host.ts";
 
 const source = new TextEncoder().encode("direct start recovery");
 const definition: DefinitionMetadata = {
@@ -124,6 +125,7 @@ test("restart dispatches one durable reserved direct start and never redispatche
       prepareDefinitionVersion: async () => {
         throw new Error("restart must use the durable reservation");
       },
+      definitionVersionDeployment: async () => testDeployment,
       startPreparedDefinitionVersion: async (request) => {
         starts += 1;
         return {
@@ -193,7 +195,9 @@ test("restart dispatches the exact command captured before a caller mutation", a
         protocol: "bpmn-direct-start-v1",
         intentSha256: "9".repeat(64),
       },
+      deployment: testDeployment,
     }),
+    definitionVersionDeployment: async () => testDeployment,
     startPreparedDefinitionVersion: async (request) => {
       dispatchedVariables.push(structuredClone(request.initialVariables));
       return {
@@ -258,6 +262,7 @@ test("composition obtains the artifact-validating direct recovery host", async (
     prepareDefinitionVersion: async () => {
       throw new Error("recovery must not prepare the retained intent again");
     },
+    definitionVersionDeployment: async () => testDeployment,
     startPreparedDefinitionVersion: async (request) => {
       starts += 1;
       assert.deepEqual(request.bytes, source);
@@ -305,7 +310,10 @@ test("composition obtains the artifact-validating direct recovery host", async (
     startCommandBytes: new TextEncoder().encode('{"initialVariables":[]}'),
   };
 
-  assert.deepEqual(await host.start(reservation), { status: "started" });
+  const readiness = await host.ready(reservation);
+  assert.equal(starts, 0);
+  assert.ok(readiness.status === "ready");
+  assert.deepEqual(await readiness.start(), { status: "started" });
   assert.deepEqual(await host.describe(reservation), { status: "matching" });
   assert.equal(starts, 1);
   assert.equal(describes, 1);
@@ -428,6 +436,63 @@ test("recovery dispatches a reserved engine start the crashed API left behind", 
   })).status, ProcessWorkObservationStatus.Open);
 });
 
+test("a start before its version is registered reserves nothing, and the version starts once it is registered", async () => {
+  const repository = new InMemoryConfirmedProcessInstanceRepository();
+  const engine = await engineStartFixture(repository, "unregistered");
+  const service = engine.service(engine.processes, () => "early-engine-instance");
+
+  const early = await service.start(engine.reference, { initialVariables: [] });
+  assert.equal(early.status, DefinitionVersionStartStatus.Rejected);
+  if (early.status === DefinitionVersionStartStatus.Rejected) assert.equal(early.failure.code, "definition-not-deployed");
+  assert.equal(await repository.get("early-engine-instance"), null);
+
+  await engine.register();
+  assert.equal((await service.start(engine.reference, { initialVariables: [] })).status, DefinitionVersionStartStatus.Started);
+});
+
+// A stored start is dispatched once only, so nothing that can fail without having sent it may come after its dispatch.
+test("a prepared start is sent although the registry cannot be read any more once it is stored", async () => {
+  const engine = await engineStartFixture();
+  let readings = 0;
+  const service = engine.service(engine.processes, () => "prepared-engine-instance",
+    registryReadable(engine.population, () => { readings += 1; return readings === 1; }));
+
+  assert.equal((await service.start(engine.reference, { initialVariables: [] })).status, DefinitionVersionStartStatus.Started);
+});
+
+for (const unreadable of ["registry", "source"] as const) {
+  for (const recovery of ["worker", "server"] as const) {
+    test(`${recovery} recovery that cannot read the ${unreadable} leaves the start reserved, and a later one sends it`, async () => {
+      const engine = await engineStartFixture(new CrashAfterDirectReservationRepository());
+      const instanceId = "unsent-engine-instance";
+      await assert.rejects(
+        engine.service(engine.processes, () => instanceId).start(engine.reference, { initialVariables: [] }),
+        /simulated crash after durable reservation/u,
+      );
+      let readable = false;
+      const service = engine.service(engine.processes, () => "unused",
+        registryReadable(engine.population, () => readable || unreadable === "source"), () => {
+          if (!readable && unreadable === "source") throw new Error("the artifact store could not be read");
+          return Uint8Array.from(engine.bytes);
+        });
+      const recover = async (ends: PostgresqlDefinitionsRecoveryStepKind): Promise<void> => {
+        if (recovery === "server") return await service.reconcileAll();
+        const step = new PostgresqlDirectStartRecoveryStep({
+          runtime: recoveryRuntime(engine.repository), host: service.directStartRecoveryHost(),
+        });
+        await runRecoveryStep(step, engine.repository, instanceId, ends);
+      };
+
+      await recover(PostgresqlDefinitionsRecoveryStepKind.Retry);
+      assert.equal((await engine.repository.get(instanceId))?.state, ConfirmedProcessInstanceState.Reserved);
+
+      readable = true;
+      await recover(PostgresqlDefinitionsRecoveryStepKind.Complete);
+      assert.equal((await engine.repository.get(instanceId))?.state, ConfirmedProcessInstanceState.Confirmed);
+    });
+  }
+}
+
 test("recovery leaves an intent the engine does not compute to the engine's refusal", async () => {
   const engine = await engineStartFixture();
   await engine.repository.reserveDirect({
@@ -455,10 +520,23 @@ test("recovery leaves an intent the engine does not compute to the engine's refu
 });
 
 type EngineProcesses = EngineHostRuntime["host"]["processes"];
+type EnginePopulation = EngineHostRuntime["host"]["population"];
 
-/** A real engine gateway on the in-process host, with one stored version registered and the platform's own lifecycle. */
+/** `population` whose registry reading answers only while `readable` does. */
+function registryReadable(population: EnginePopulation, readable: () => boolean): EnginePopulation {
+  return {
+    ...population,
+    deployment: async (deploymentRequestId) => {
+      if (!readable()) throw new Error("the registry could not be read");
+      return await population.deployment(deploymentRequestId);
+    },
+  };
+}
+
+/** A real engine gateway on the in-process host, with one stored version and the platform's own lifecycle. */
 async function engineStartFixture(
   repository: InMemoryConfirmedProcessInstanceRepository = new InMemoryConfirmedProcessInstanceRepository(),
+  version: "registered" | "unregistered" = "registered",
 ) {
   const bytes = new Uint8Array(await readFile(new URL(
     "../../../../scenarios/user-task-preserved-notation/process.bpmn",
@@ -485,17 +563,20 @@ async function engineStartFixture(
     startCapabilities: structuredClone(compiled.startCapabilities),
     sourceOverlay: null,
   };
-  const registered = await registrar.registerDefinitionVersion({
-    bytes,
-    sourceId: stored.source.id,
-    expectedSha256: stored.source.sha256,
-    semanticProfile: stored.semanticProfile,
-    expectedProcessId: stored.processId,
-    version: stored.version,
-  });
-  if (registered.status !== DefinitionRegistrationStatus.Registered) {
-    throw new Error("the witness version must register");
-  }
+  const register = async (): Promise<void> => {
+    const registered = await registrar.registerDefinitionVersion({
+      bytes,
+      sourceId: stored.source.id,
+      expectedSha256: stored.source.sha256,
+      semanticProfile: stored.semanticProfile,
+      expectedProcessId: stored.processId,
+      version: stored.version,
+    });
+    if (registered.status !== DefinitionRegistrationStatus.Registered) {
+      throw new Error("the witness version must register");
+    }
+  };
+  if (version === "registered") await register();
   const publications = new ConfirmedProcessInstancePublicationService({
     repository,
     operate: { recordConfirmedProcessInstance: async () => undefined },
@@ -503,16 +584,24 @@ async function engineStartFixture(
   });
   return {
     repository,
+    register,
+    bytes,
     host: runtime.host,
     processes: runtime.host.processes,
+    population: runtime.host.population,
     stored,
     reference: { processId: stored.processId, version: stored.version },
-    service: (processes: EngineProcesses, processInstanceId: () => string) =>
+    service: (
+      processes: EngineProcesses,
+      processInstanceId: () => string,
+      population: EnginePopulation = runtime.host.population,
+      readSource: () => Uint8Array = () => Uint8Array.from(bytes),
+    ) =>
       new DefinitionStartService(
-        new BpmnEngineGateway({ ...limits, host: { ...runtime.host, processes }, profileRelations }),
+        new BpmnEngineGateway({ ...limits, host: { ...runtime.host, processes, population }, profileRelations }),
         {
           put: async () => ({ status: ArtifactPutStatus.Stored }),
-          get: async () => Uint8Array.from(bytes),
+          get: async () => readSource(),
         },
         {
           allocateNext: async () => {
@@ -692,7 +781,9 @@ function createFixture(initialDescription: "missing" | "matching") {
         protocol: "bpmn-direct-start-v1",
         intentSha256: "f".repeat(64),
       },
+      deployment: testDeployment,
     }),
+    definitionVersionDeployment: async () => testDeployment,
     startPreparedDefinitionVersion: async () => {
       preparedStarts += 1;
       throw new Error("host accepted but its response was lost");

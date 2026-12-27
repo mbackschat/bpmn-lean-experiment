@@ -8,13 +8,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { exploring, numbers, run } from "./host-interleavings.ts";
+import { cured } from "./interleaving-cured.ts";
 import { known } from "./interleaving-known.ts";
 import { Verdict, judge } from "./interleaving-oracle.ts";
-import { shrink, told, type Failing } from "./interleaving-shrink.ts";
+import { replay, shrink, told, type Failing } from "./interleaving-shrink.ts";
 import { anyWorkload, corpusWorkloads } from "./interleaving-workloads.ts";
 
-/** About the moves of one run, over which `exploring` spreads the places where the leading actor falls behind. */
-const movesOfARun = 150;
+/** What fails the test: no order explains the run, or the judge or the run came to a bound counted in work. */
+const failingVerdicts: ReadonlySet<Verdict> = new Set([Verdict.Unexplained, Verdict.Undecided, Verdict.Unfinished, Verdict.Stuck]);
 
 const range = /^(\d+)-(\d+)$/u.exec(process.env["BPMN_INTERLEAVING_SEEDS"] ?? "1-300");
 if (range === null) throw new Error("BPMN_INTERLEAVING_SEEDS is <first>-<last>");
@@ -26,23 +27,42 @@ for (const { id, what, shows } of known) {
   });
 }
 
+for (const { what, failing } of cured) {
+  test(`an order that once failed: ${what}`, async () => {
+    const { verdict, why } = await replay(await failing());
+    assert.equal(verdict, Verdict.Serial, why);
+  });
+}
+
 test("some order of the steps explains what came of every interleaving", async (context) => {
   const corpus = await corpusWorkloads();
   const counts = new Map<Verdict, number>(Object.values(Verdict).map((verdict) => [verdict, 0]));
+  const happened = new Map<string, number>();
+  const most = { moves: [0, 0], kernelRuns: [0, 0] };
   const failures: { readonly seed: number; readonly verdict: Verdict; readonly failing: Failing }[] = [];
   const startedAt = performance.now();
   for (let seed = first; seed <= last; seed += 1) {
     const random = numbers(seed);
     const workload = await anyWorkload(corpus, random);
-    const { scheduler, plan } = exploring(random, movesOfARun);
-    const { verdict } = judge(workload, await run(workload, scheduler));
+    const { scheduler, atOnce, plan } = exploring(random);
+    const outcome = await run(workload, scheduler, atOnce);
+    const { verdict, why, kernelRuns } = judge(workload, outcome);
     counts.set(verdict, counts.get(verdict)! + 1);
-    if (verdict === Verdict.Unexplained || verdict === Verdict.Stuck) failures.push({ seed, verdict, failing: { workload, plan: plan() } });
+    for (const event of outcome.happened) happened.set(event, (happened.get(event) ?? 0) + 1);
+    if (outcome.history.length > most.moves[0]!) most.moves = [outcome.history.length, seed];
+    if (kernelRuns > most.kernelRuns[0]!) most.kernelRuns = [kernelRuns, seed];
+    // At once, so that the log names the seed though the process should die in a later one.
+    if (verdict !== Verdict.Serial) console.log(`seed ${String(seed)} ${verdict}: ${workload.id}: ${why.split("\n")[0]!.slice(0, 300)}`);
+    if (failingVerdicts.has(verdict)) failures.push({ seed, verdict, failing: { workload, plan: plan() } });
   }
   context.diagnostic(`seeds ${String(first)}-${String(last)} in ${String(Math.round(performance.now() - startedAt))} ms: ${
-    [...counts].map(([verdict, count]) => `${verdict} ${String(count)}`).join(", ")}`);
+    [...counts].map(([verdict, count]) => `${verdict} ${String(count)}`).join(", ")}; most moves ${most.moves.join(" at seed ")}, most kernel runs ${
+    most.kernelRuns.join(" at seed ")}`);
+  // In how many runs each kind of event happened: a bound of the host whose event is not here was never reached.
+  context.diagnostic(`happened: ${[...happened].sort(([left], [right]) => left < right ? -1 : 1).map(([event, count]) => `${event} ${String(count)}`).join("; ")}`);
   const [earliest] = failures;
   if (earliest === undefined) return;
+  const { spent, ...short } = await shrink(earliest.failing, earliest.verdict);
   assert.fail(`${String(failures.length)} seeds fail: ${failures.map(({ seed, verdict }) => `${String(seed)} ${verdict}`).join(", ")}\nthe first, ${
-    String(earliest.seed)}, made short:\n${await told(await shrink(earliest.failing, earliest.verdict))}`);
+    String(earliest.seed)}, made short${spent === null ? "" : ` until a bound was spent (${spent})`}:\n${await told(short)}`);
 });

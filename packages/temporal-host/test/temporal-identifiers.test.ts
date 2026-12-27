@@ -78,6 +78,7 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   wakePopulationEmit: { workflowId: "chain", wake: { run: "run", revisions: [1] } },
   startDeployment: { population: longest, deploymentId: 1, program: {}, summary: null },
   fireTimerStart: { population: longest, config: {}, deploymentId: 1, startEvent: longest, dueMs: 0, commandId: longest } as never,
+  readTimerStart: { population: longest, config: {}, deploymentId: 1, startEvent: longest, dueMs: 0, commandId: longest, reads: 1 } as never,
   registerInShard: { population: longest, registration: { workflowId: longest }, admitsNew: true, keyRoom: 65_536 } as never,
   readDeploymentRequest: { population: longest, deploymentRequestId: longest },
   readDeployment: { population: longest, deploymentId: 1 },

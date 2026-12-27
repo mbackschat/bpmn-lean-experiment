@@ -475,6 +475,9 @@ importers:
       '@bpmn-lean/platform-postgresql-runtime':
         specifier: workspace:*
         version: link:../../foundation/postgresql-runtime
+      '@bpmn-lean/platform-recovery-runtime':
+        specifier: workspace:*
+        version: link:../../foundation/recovery-runtime
 
   platform/modules/operate:
     dependencies:
@@ -487,6 +490,9 @@ importers:
       '@bpmn-lean/platform-postgresql-runtime':
         specifier: workspace:*
         version: link:../../foundation/postgresql-runtime
+      '@bpmn-lean/platform-recovery-runtime':
+        specifier: workspace:*
+        version: link:../../foundation/recovery-runtime
 
   platform/modules/work:
     dependencies:
@@ -502,6 +508,9 @@ importers:
       '@bpmn-lean/platform-postgresql-runtime':
         specifier: workspace:*
         version: link:../../foundation/postgresql-runtime
+      '@bpmn-lean/platform-recovery-runtime':
+        specifier: workspace:*
+        version: link:../../foundation/recovery-runtime
       zod:
         specifier: 4.6.7
         version: 4.6.7

@@ -1,0 +1,43 @@
+/**
+ * Orders that showed a defect since cured, each a workload and the few decisions that bring the defect about. Random runs
+ * find these seldom, so a push replays them; that each fails without its cure was seen once, with the cure taken back.
+ */
+import { boundarySequence } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
+import { nothing } from "./host-interleavings.ts";
+import type { Failing } from "./interleaving-shrink.ts";
+import { complete, ownWorkload, publish, start } from "./interleaving-workloads.ts";
+
+const moving = async (event: "message" | "signal", interrupting: boolean) =>
+  ({ moving: await boundarySequence(event, interrupting, ["H1", ["M"]], ["H2", []], ["H3", ["M"]], ["H4", []]) });
+const registry = { shards: 1, pageEntries: 1 };
+
+export const cured: readonly { readonly what: string; readonly failing: () => Promise<Failing> }[] = [
+  {
+    // a3997f1d6
+    what: "a chain that leaves the registry and returns between two pages of a scan is reached once",
+    failing: async () => ({
+      workload: ownWorkload("found twice", await moving("signal", false), [start("moving", "One"), start("moving", "Two"),
+        { kind: "broadcast", commandId: "send", address: { name: "M" }, variables: [] }, complete("moving", "One", "H1"), complete("moving", "One", "H2")],
+      2, 5, { callers: [0, 0, 1, 0, 0], registry }),
+      plan: { ...nothing, ranks: [["client of complete H1 of One", 0.3], ["client of complete H2 of One", 0.3]], held: ["signalReceivers? Process One"] },
+    }),
+  },
+  {
+    // 878e0fd0c
+    what: "a delivery repeated after its receiver continued as new and closed is answered with what it did",
+    failing: async () => ({
+      workload: ownWorkload("closed since", await moving("message", true), [start("moving", "One"), publish("send"), complete("moving", "One", "OnH1M")], 1, 3, { registry }),
+      plan: { ranks: [["client of complete OnH1M of One", 0.3]], held: ["deliverPopulation of Ingress waited"],
+        lost: ["answer of populationDeliver Process One", "answer of deliverPopulation of Ingress"], suggested: ["task Process One #3"] },
+    }),
+  },
+  {
+    // The registration barrier of `answeredOnce` (`workflow-host.ts`).
+    what: "an input that makes the addresses due again which a registration under way takes back is answered once they are registered",
+    failing: async () => ({
+      workload: ownWorkload("due again", await moving("message", true),
+        [start("moving", "One"), complete("moving", "One", "H1"), complete("moving", "One", "H2"), publish("send")], 1, 4, { callers: [0, 0, 1, 1], registry }),
+      plan: { ...nothing, ranks: [["client of complete H2 of One", 0.4], ["client of send", 0.4]], held: ["answer of registerPopulation of Process One #2"] },
+    }),
+  },
+];

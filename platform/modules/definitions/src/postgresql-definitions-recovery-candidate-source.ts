@@ -2,6 +2,11 @@ import type {
   PostgresqlRow,
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { columnKey, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+import type {
+  RecoveryCandidatePage,
+  RecoveryCandidatePopulation,
+} from "@bpmn-lean/platform-recovery-runtime";
 
 export const DefinitionsRecoveryFamily = {
   /** A process with versions whose engine registration has no recorded answer, registered in version order. */
@@ -46,9 +51,10 @@ const itemKeyByteLimit = 4_096;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
-/** Bounded, read-only candidate discovery for shared Definitions recovery. */
+/** Bounded, read-only candidate discovery for shared Definitions recovery; one source keeps the place of every family. */
 export class PostgresqlDefinitionsRecoveryCandidateSource {
   readonly #runtime: PostgresqlRuntime;
+  readonly #pager = new RecoveryCandidatePager();
 
   constructor(runtime: PostgresqlRuntime) {
     this.#runtime = runtime;
@@ -57,100 +63,94 @@ export class PostgresqlDefinitionsRecoveryCandidateSource {
   async listCandidateKeys(
     family: DefinitionsRecoveryFamily,
     limit: number,
-  ): Promise<readonly Uint8Array[]> {
+  ): Promise<RecoveryCandidatePage> {
     requireLimit(limit);
-    const rows = await this.#query(family, limit);
-    return rows.map((row) => encodeDefinitionsRecoveryCandidateKey(
-      decodeCandidateRow(family, row),
-    ));
+    return await this.#pager.page(this.#runtime, {
+      ...recoveryPopulation(family),
+      family,
+      itemKey: (row) => encodeDefinitionsRecoveryCandidateKey(decodeCandidateRow(family, row)),
+    }, limit);
   }
+}
 
-  async #query(
-    family: DefinitionsRecoveryFamily,
-    limit: number,
-  ): Promise<readonly PostgresqlRow[]> {
-    switch (family) {
-      case DefinitionsRecoveryFamily.EngineRegistration:
-        return (await this.#runtime.query({
-          text: `
-            SELECT DISTINCT definition.process_id
-            FROM bpmn_platform.definition_versions AS definition
-            WHERE NOT EXISTS (
-              SELECT 1 FROM bpmn_platform.definition_engine_registrations AS registration
-              WHERE registration.process_id = definition.process_id
-                AND registration.version = definition.version
+function recoveryPopulation(
+  family: DefinitionsRecoveryFamily,
+): Pick<RecoveryCandidatePopulation, "text" | "key"> {
+  switch (family) {
+    case DefinitionsRecoveryFamily.EngineRegistration:
+      return {
+        text: `
+          SELECT DISTINCT definition.process_id
+          FROM bpmn_platform.definition_versions AS definition
+          WHERE NOT EXISTS (
+            SELECT 1 FROM bpmn_platform.definition_engine_registrations AS registration
+            WHERE registration.process_id = definition.process_id
+              AND registration.version = definition.version
+          )
+        `,
+        key: columnKey("process_id"),
+      };
+    case DefinitionsRecoveryFamily.ConfirmedRegistration:
+      return {
+        text: `
+          SELECT process_instance_id
+          FROM bpmn_platform.confirmed_process_instances
+          WHERE state = 'confirmed' AND (operate_pending OR work_pending)
+        `,
+        key: columnKey("process_instance_id"),
+      };
+    case DefinitionsRecoveryFamily.DirectStart:
+      return {
+        text: `
+          SELECT process_instance_id
+          FROM bpmn_platform.confirmed_process_instances
+          WHERE state IN ('reserved', 'starting', 'indeterminate')
+        `,
+        key: columnKey("process_instance_id"),
+      };
+    case DefinitionsRecoveryFamily.Schedule:
+      return {
+        text: `
+          SELECT schedule.process_id, schedule.version, schedule.schedule_id
+          FROM bpmn_platform.definition_schedules AS schedule
+          WHERE schedule.state IN ('creating', 'creatingHost', 'scheduled', 'cancelling')
+            OR NOT schedule.cleanup_complete
+            OR (
+              schedule.state = 'started'
+              AND NOT EXISTS (
+                SELECT 1
+                FROM bpmn_platform.confirmed_process_instances AS confirmed
+                WHERE confirmed.process_instance_id = schedule.process_instance_id
+                  AND confirmed.state = 'confirmed'
+              )
             )
-            ORDER BY definition.process_id ASC
-            LIMIT $1
-          `,
-          values: [limit],
-        })).rows;
-      case DefinitionsRecoveryFamily.ConfirmedRegistration:
-        return (await this.#runtime.query({
-          text: `
-            SELECT process_instance_id
-            FROM bpmn_platform.confirmed_process_instances
-            WHERE state = 'confirmed' AND (operate_pending OR work_pending)
-            ORDER BY process_instance_id ASC
-            LIMIT $1
-          `,
-          values: [limit],
-        })).rows;
-      case DefinitionsRecoveryFamily.DirectStart:
-        return (await this.#runtime.query({
-          text: `
-            SELECT process_instance_id
-            FROM bpmn_platform.confirmed_process_instances
-            WHERE state IN ('reserved', 'starting', 'indeterminate')
-            ORDER BY process_instance_id ASC
-            LIMIT $1
-          `,
-          values: [limit],
-        })).rows;
-      case DefinitionsRecoveryFamily.Schedule:
-        return (await this.#runtime.query({
-          text: `
-            SELECT schedule.process_id, schedule.version, schedule.schedule_id
-            FROM bpmn_platform.definition_schedules AS schedule
-            WHERE schedule.state IN ('creating', 'creatingHost', 'scheduled', 'cancelling')
-              OR NOT schedule.cleanup_complete
-              OR (
-                schedule.state = 'started'
-                AND NOT EXISTS (
-                  SELECT 1
-                  FROM bpmn_platform.confirmed_process_instances AS confirmed
-                  WHERE confirmed.process_instance_id = schedule.process_instance_id
-                    AND confirmed.state = 'confirmed'
-                )
+        `,
+        key: {
+          columns: "process_id, version, schedule_id",
+          place: "$2, $3, $4",
+          of: (row) => [row.process_id, row.version, row.schedule_id],
+        },
+      };
+    case DefinitionsRecoveryFamily.MessageStart:
+      return {
+        text: `
+          SELECT publication.publication_id
+          FROM bpmn_platform.message_start_publications AS publication
+          WHERE publication.state IN ('reserved', 'starting', 'indeterminate')
+            OR (
+              publication.state = 'accepted'
+              AND NOT EXISTS (
+                SELECT 1
+                FROM bpmn_platform.confirmed_process_instances AS confirmed
+                WHERE confirmed.process_instance_id = publication.process_instance_id
+                  AND confirmed.state = 'confirmed'
               )
-            ORDER BY schedule.process_id ASC, schedule.version ASC, schedule.schedule_id ASC
-            LIMIT $1
-          `,
-          values: [limit],
-        })).rows;
-      case DefinitionsRecoveryFamily.MessageStart:
-        return (await this.#runtime.query({
-          text: `
-            SELECT publication.publication_id
-            FROM bpmn_platform.message_start_publications AS publication
-            WHERE publication.state IN ('reserved', 'starting', 'indeterminate')
-              OR (
-                publication.state = 'accepted'
-                AND NOT EXISTS (
-                  SELECT 1
-                  FROM bpmn_platform.confirmed_process_instances AS confirmed
-                  WHERE confirmed.process_instance_id = publication.process_instance_id
-                    AND confirmed.state = 'confirmed'
-                )
-              )
-            ORDER BY publication.publication_id ASC
-            LIMIT $1
-          `,
-          values: [limit],
-        })).rows;
-      default:
-        return assertNever(family);
-    }
+            )
+        `,
+        key: columnKey("publication_id"),
+      };
+    default:
+      return assertNever(family);
   }
 }
 

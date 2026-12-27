@@ -162,7 +162,9 @@ export type WorkCompletionResult =
             kind: "semantic";
             outcome: "rolledBack" | "rejected" | "semanticFailure" | "unsupported";
           }
-        | { kind: "processClosed" };
+        | { kind: "processClosed" }
+        /** The instance had no room for the completion at that moment and took nothing: a new action may try again. */
+        | { kind: "notTaken" };
     }>
   | DeepReadonly<{
       state: "indeterminate";

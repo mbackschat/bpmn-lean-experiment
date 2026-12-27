@@ -54,7 +54,7 @@ export function testHost(served: EngineServedRequirements = servesEverything, no
 /** `request` once the definition version it names is registered with its host's population, as Product 2 deploys. */
 export async function deployed<R extends EngineDeploymentRequest>(request: R): Promise<R> {
   const result = await registerEngineDeployment(request);
-  if (result.status !== EngineDeploymentStatus.Registered) throw new Error(`deployment refused: ${result.failure.code}`);
+  if (result.status !== EngineDeploymentStatus.Registered) throw new Error(`deployment not registered: ${JSON.stringify(result)}`);
   return request;
 }
 

@@ -56,7 +56,7 @@ export const populationCapacity = {
   commandsWaiting: 4,
   /**
    * How long an answer no Update returned stays readable at least, though the ledger yields it and the Run ends
-   * (`unreadUntil`): six times the longest pause between two of its client's reads (`PopulationClient`).
+   * (`unreadUntil`), at most 5 s and the Query's own time lying between two of its client's reads (`PopulationClient`).
    */
   answerUnreadMs: 30_000,
   timerOccurrences: 4_096,
@@ -93,8 +93,10 @@ export const queueFullCode = "host.population.queueFull";
  * which every retry meets again, it ends as the hand-offs are taken (#142).
  */
 export const handOffsWaitingCode = "host.population.handOffsWaiting";
-/** The refusals before acceptance that a drain ends, so a caller retries them as it retries transport. */
-export const drainingCodes: ReadonlySet<string> = new Set([queueFullCode, handOffsWaitingCode]);
+/** A command or deployment this Run of the ingress does not take: it is ending, or keeps what it has left for its fan-out. */
+export const nextRunCode = "host.population.nextRun";
+/** The refusals before acceptance that a drain or the next Run ends, so a caller retries them as it retries transport. */
+export const drainingCodes: ReadonlySet<string> = new Set([queueFullCode, handOffsWaitingCode, nextRunCode]);
 export const registrationCapacityCode = "host.population.registrationCapacity";
 export const deploymentCapacityCode = "host.population.deploymentCapacity";
 export const fanOutCapacityCode = "host.population.fanOutCapacity";
@@ -490,16 +492,16 @@ export function requestAnswered<M>(state: IngressState<M>, digest: string, regis
 
 /**
  * A deployment request evaluated again once its Workflow started under ordinal `started`, since the ingress took other
- * inputs meanwhile; `admits` is the rollover's own test (`rollingAdmits`). A request it no longer takes is refused and
- * still consumes `started`, recording nothing, so it may be made again: that Workflow holds this program, and a later
+ * inputs meanwhile. It held back the request's room from them (`holdingRoom`), so it takes the request; one it does not
+ * take is refused and still consumes `started`, recording nothing: that Workflow holds this program, and a later
  * request under the ordinal would find it (`USE_EXISTING`). The consumed ordinal grows the state at rest by at most one
  * digit, which the item in flight absorbs as it absorbs its own ordinal's (`restingIngressBytes`).
  */
 export function startedDeployment<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>,
-  read: RegistryRecords, deploymentRequestId: string, digest: string, candidate: DeploymentCandidate, atMs: number, started: number,
-  admits: (candidate: IngressState<M>) => boolean): DeploymentRegistration<M> {
+  read: RegistryRecords, deploymentRequestId: string, digest: string, candidate: DeploymentCandidate, atMs: number,
+  started: number): DeploymentRegistration<M> {
   const registered = registerDeployment(port, frame, state, read, deploymentRequestId, digest, candidate, atMs);
-  if (registered.state !== state && admits(registered.state)) return registered;
+  if (registered.state !== state) return registered;
   const consumed = { ...state, deployments: started, refused: [...state.refused, started] };
   return { state: admittedAtRest(frame, consumed) ?? consumed, answer: { refused: ingressContinuationCode }, summary: null, writes: null };
 }
@@ -568,7 +570,7 @@ export interface PendingRegistrations {
 
 /**
  * Whether a registration holding `keys` address keys goes to its shard now, beside the `pending` ones at theirs. Alone it
- * always does, and its shard decides by both counts exactly; beside others only while the chain count takes one more and
+ * always does, and its shard decides by both counts; beside others only while the chain count takes one more and
  * the key room left holds all its keys, so concurrent registrations never pass either count.
  */
 export function registrationProceeds<M>(state: IngressState<M>, pending: PendingRegistrations, keys: number): boolean {
@@ -666,15 +668,17 @@ function queuedEmit<M>(frame: IngressFrame, state: IngressState<M>, reference: E
 
 /**
  * The waiting hand-offs the ingress can hold now, accepted in arrival order until the first that does not fit, which
- * holds back the rest: the ingress with them queued, those `taken`, and those still `waiting`.
+ * holds back the rest: the ingress with them queued, those `taken`, and those still `waiting`. `holds` is what the
+ * ingress's Run asks of its state beside that room (`population-fence.ts`).
  */
-export function admitWaiting<M>(frame: IngressFrame, state: IngressState<M>, waiting: readonly EmitReference[]):
+export function admitWaiting<M>(frame: IngressFrame, state: IngressState<M>, waiting: readonly EmitReference[],
+  holds: (state: IngressState<M>) => boolean = () => true):
   { readonly state: IngressState<M>; readonly taken: readonly EmitReference[]; readonly waiting: readonly EmitReference[] } {
   let admitted = state;
   let count = 0;
   for (const reference of waiting) {
     const fitted = queuedEmit(frame, admitted, reference);
-    if (fitted === null) break;
+    if (fitted === null || !holds(fitted)) break;
     admitted = fitted;
     count += 1;
   }
@@ -697,6 +701,15 @@ export function takeAnswer<M>(state: IngressState<M>, ticket: number): readonly 
 }
 
 /**
+ * The first command settled that `meant` tells and the ingress still holds: in the ledger, or, once that yielded it,
+ * among the answers no Update returned.
+ */
+function firstRecorded<M>(state: IngressState<M>, meant: (held: SettledCommand) => boolean): SettledCommand | null {
+  return [...state.answers.map(([, entry]) => entry), ...state.ledger].reduce<SettledCommand | null>((first, held) =>
+    held.kind === "command" && meant(held) && (first === null || held.answer.ordinal < first.answer.ordinal) ? held : first, null);
+}
+
+/**
  * The recorded answer of a command, `pending` while it is queued or in flight, `unknown` otherwise. With `digest` only
  * the command of that content is meant: a repeat of its identifier with other content is another command, whose answer
  * is its own rejection; without, the first the ingress still holds of that identifier.
@@ -704,10 +717,8 @@ export function takeAnswer<M>(state: IngressState<M>, ticket: number): readonly 
 export function populationResult<M>(state: IngressState<M>, commandId: string, digest: string | null = null): JsonValue {
   const meant = (held: { readonly commandId: string; readonly digest: string }): boolean =>
     held.commandId === commandId && (digest === null || held.digest === digest);
-  const settled = [...state.answers.map(([, entry]) => entry), ...state.ledger]
-    .flatMap((entry) => entry.kind === "command" && meant(entry) ? [entry.answer] : [])
-    .reduce<CommandAnswer | null>((first, held) => first === null || held.ordinal < first.ordinal ? held : first, null);
-  if (settled !== null) return { kind: "settled", answer: settled as unknown as JsonValue };
+  const settled = firstRecorded(state, meant);
+  if (settled !== null) return { kind: "settled", answer: settled.answer as unknown as JsonValue };
   const waiting = [...state.queue, ...(state.current === null ? [] : [state.current.item])];
   return waiting.some((item) => item.kind === "command" && meant(item)) ? { kind: "pending" } : { kind: "unknown" };
 }
@@ -759,7 +770,7 @@ function withPhase<M>(state: IngressState<M>, phase: Phase<M>, extra: Partial<Pi
 }
 
 /** An occurrence's key, its role only when it names one, so an instance's key keeps its bytes. */
-function occurrenceKey(occurrence: OccurrenceId): string {
+export function occurrenceKey(occurrence: OccurrenceId): string {
   return canonicalJson([
     occurrence.processInstanceId, occurrence.elementId, occurrence.activation, ...(occurrence.role === undefined ? [] : [occurrence.role]),
   ]);
@@ -811,9 +822,9 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
   const { view, command } = port.decodeCommand(item.commandKind, item.command);
   const ordinal = state.ordinal + 1;
   const started = { ...base, ordinal, current: { item, ordinal, atMs, command, view, phase: { kind: "messageScan" } as Phase<M>, routes: [], reached: 0, summaries: [], named: null } };
-  const recorded = state.ledger.find((entry) => entry.kind === "command" && entry.commandId === view.commandId);
-  if (recorded !== undefined && recorded.kind === "command") {
-    // A repeated command answers its recorded resolution and changes nothing (population contract §7).
+  const recorded = firstRecorded(state, (entry) => entry.commandId === view.commandId);
+  if (recorded !== null) {
+    // A repeated command still held answers its recorded resolution and changes nothing (population contract §7).
     if (recorded.digest !== item.digest) return rejected(port, started, "command-content-mismatch");
     const answer = { ...recorded.answer, ordinal, atMs };
     return settle(started, { kind: "command", commandId: view.commandId, digest: item.digest, answer });
@@ -837,7 +848,7 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
     }
     case "timerStart":
       // A registered deployment's summary is in its Workflow: the check reads it first (`timerDeployment`).
-      return isRegistered(state, view.deploymentId) ? withPhase(started, { kind: "timerDeployment" }) : timerChecked(port, frame, started, null, []);
+      return isRegistered(state, view.deploymentId) ? withPhase(started, { kind: "timerDeployment" }) : timerChecked(port, started, null, []);
     case "overrideJobPriority":
       return resolve(port, started, { kind: "unsupported", code: view.code });
   }
@@ -852,7 +863,7 @@ function selected<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>
  * The Timer start in flight checked against its deployment's registered `summary` (`null` for none) over the key
  * records `records` of its key, and its root start when the kernel lets it fire and the ledger takes its occurrence.
  */
-function timerChecked<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>, summary: Wire | null,
+function timerChecked<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, summary: Wire | null,
   records: readonly KeyRecord[]): IngressState<M> {
   const current = inFlight(state);
   const view = current.view;
@@ -868,7 +879,6 @@ function timerChecked<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFram
   const consumes = { deploymentId: view.deploymentId, startEvent: view.startEvent, start, dueMs: view.dueMs };
   const timers = consumedLedger(port, state, consumes);
   if (timerLedgerEntries(timers) > populationCapacity.timerOccurrences) return rejected(port, state, timerLedgerCapacityCode);
-  if (admittedAtRest(frame, { ...state, timers }) === null) return rejected(port, state, ingressContinuationCode);
   const instanceId = port.timerInstanceId(view.deploymentId, view.startEvent, view.dueMs);
   const refusedIdentity = identityFailure(port, state, instanceId);
   if (refusedIdentity !== null) {
@@ -1078,6 +1088,18 @@ function overBudget<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<
   throw new TypeError(`no ${phase.kind} step scans that far`);
 }
 
+/** The command in flight refused with `code` before it reached a receiver, as its Run could not hold its fan-out. */
+export function refuseUnreached<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>, code: string): IngressState<M> {
+  return settledFit(frame, state, rejected(port, state, code));
+}
+
+/** The fan-out in flight stopped at the receiver it was about to reach, which records `code`; what it reached stays. */
+export function stopFanOut<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, code: string): IngressState<M> {
+  const phase = inFlight(state).phase;
+  if (phase.kind !== "fanOut") throw new TypeError(`a ${phase.kind} step reaches no receiver`);
+  return withPhase(state, spent(port, phase, code));
+}
+
 /**
  * Record `answer` to the action the item in flight needed; `receivers` is the most receivers one command may reach, the
  * host's capacity (`populationCapacity.receivers`) on Temporal. Fits the item it settles as `advance` does.
@@ -1186,12 +1208,12 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
     }
     case "timerDeployment": {
       if (given.kind !== "deployment" || view?.kind !== "timerStart") break;
-      if (given.summary === null) return timerChecked(port, frame, state, null, []);
+      if (given.summary === null) return timerChecked(port, state, null, []);
       return withPhase(withSummaries(state, [[view.deploymentId, given.summary]]), { kind: "timerRegistry", key: port.summaryKey(given.summary) });
     }
     case "timerRegistry":
       if (given.kind !== "registry" || view?.kind !== "timerStart") break;
-      return timerChecked(port, frame, state, requireSummary(state, view.deploymentId), given.records.keys);
+      return timerChecked(port, state, requireSummary(state, view.deploymentId), given.records.keys);
     case "selectorRegistry": {
       if (given.kind !== "registry") break;
       const named = given.records.keys.find((record) => record.key === phase.key)?.current?.deploymentId ?? null;

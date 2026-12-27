@@ -277,6 +277,11 @@ export interface TimerFiringRequest extends TimerFiringArgs {
   readonly commandId: string;
 }
 
+/** Read number `reads` of a pending firing's answer, counted from 1. */
+export interface TimerFiringRead extends TimerFiringRequest {
+  readonly reads: number;
+}
+
 /** The Activities the population ingress and its chains call; each only transports and retries transport failures. */
 export interface KeyShardRead {
   readonly population: string;
@@ -318,8 +323,10 @@ export interface PopulationActivities {
    * refusal, `null` when it took them (`keyShardWrite`).
    */
   readonly writeKeyShard: (request: KeyShardWrite) => Promise<string | null>;
-  /** Submits a firing's `timerStart` and returns the population's answer to it. */
-  readonly fireTimerStart: (request: TimerFiringRequest) => Promise<CommandAnswer>;
+  /** Submits a firing's `timerStart`; its answer, or `pending` when the firing reads it later (`readTimerStart`). */
+  readonly fireTimerStart: (request: TimerFiringRequest) => Promise<PopulationCommandOutcome>;
+  /** One read of a pending firing's answer, which fails for good once none can come. */
+  readonly readTimerStart: (request: TimerFiringRead) => Promise<PopulationCommandOutcome>;
 }
 
 /** The answer a chain's population start leaves for a repeated start of the same instance identity. */

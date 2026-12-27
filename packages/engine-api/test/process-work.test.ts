@@ -17,6 +17,7 @@ import {
 } from "@bpmn-lean/engine-api";
 
 import type { EngineProfile } from "@bpmn-lean/engine-api";
+import { NotTakenError } from "@bpmn-lean/temporal-host/host";
 
 import { cibProfile, deployed, limits, scenarioBytes, sha256, standardProfile, testHost, testPopulation, type TestHost } from "./support.ts";
 
@@ -105,6 +106,17 @@ test("completion through a locator the host holds no chain for is processUnknown
   assert.deepEqual(await completeWork({
     host, locator: engineProcessLocatorForCanonicalProcess(testPopulation, "nobody"), hostingProcessInstanceId: "nobody", completion }),
     { kind: "processUnknown", commandId: "complete-1", processInstanceId: "nobody" });
+});
+
+test("a completion the chain has no room for at that moment is not taken, and a lost answer is thrown", async () => {
+  const host = await started();
+  const refusing = (error: Error) => ({ ...host, processes: { ...host.processes, command: () => Promise.reject(error) } });
+  const completion = { commandId: "complete-1", taskId, values: [] };
+  assert.deepEqual(await completeWork({
+    host: refusing(new NotTakenError("host.capacity.updatesInFlight")), locator, hostingProcessInstanceId: "work-instance", completion }),
+    { kind: "notTaken", commandId: "complete-1", code: "host.capacity.updatesInFlight" });
+  await assert.rejects(completeWork({
+    host: refusing(new Error("connection lost")), locator, hostingProcessInstanceId: "work-instance", completion }), /connection lost/u);
 });
 
 const documented = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>

@@ -21,6 +21,7 @@ import type {
   RecoveryLease,
   RecoveryLeaseStore,
   RecoveryLoopObserver,
+  RecoveryLoopOptions,
 } from "@bpmn-lean/platform-recovery-runtime";
 import type {
   PostgresqlDefinitionsRecoveryStepResult,
@@ -68,7 +69,7 @@ export const recoveryWorkerFamilies: readonly RecoveryWorkerFamily[] = Object.fr
 
 export type RecoveryFamilyBinding = Readonly<{
   family: string;
-  listCandidateKeys: () => Promise<readonly Uint8Array[]>;
+  listCandidateKeys: RecoveryLoopOptions["listCandidateKeys"];
   handle: (
     lease: RecoveryLease,
     context: RecoveryHandlerContext,
