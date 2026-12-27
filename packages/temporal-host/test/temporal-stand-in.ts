@@ -805,7 +805,7 @@ export class TemporalStandIn {
   }
 
   /** Runs the Activity `name` until an attempt's answer arrives or fails for good. */
-  async perform(run: Run, name: string, args: readonly unknown[], resolve: (value: unknown) => void, reject: (error: Error) => void): Promise<void> {
+  async perform(run: Run, name: string, args: readonly unknown[], startToCloseTimeoutMs: number, resolve: (value: unknown) => void, reject: (error: Error) => void): Promise<void> {
     const label = this.once(`${name} of ${this.name(run.info.workflowId)}`);
     const activity = this.options.activities[name] as Handler | undefined;
     if (activity === undefined) throw new Error(`no Activity ${name}`);
@@ -817,7 +817,7 @@ export class TemporalStandIn {
     for (let attempt = 1; ; attempt += 1) {
       const answered = await acting.run({ temporal: this, run: null, actor: label, scope: null }, async (): Promise<Settled | null> => {
         await new Promise<void>((begin) => { this.move(label, `${label} begins`, () => { begin(); }); });
-        const environment = new MockActivityEnvironment({ taskQueue: "q", attempt, workflowExecution: { workflowId: run.info.workflowId, runId: run.info.runId } }, { client: this.client(), logger: silent });
+        const environment = new MockActivityEnvironment({ taskQueue: "q", attempt, startToCloseTimeoutMs, workflowExecution: { workflowId: run.info.workflowId, runId: run.info.runId } }, { client: this.client(), logger: silent });
         const settled = await environment.run(activity as (...given: unknown[]) => Promise<unknown>, ...copy(args)).then(
           (value: unknown) => ({ value: copy(value) }), (error: unknown) => ({ error }));
         return new Promise((arrive) => {
@@ -909,9 +909,11 @@ export const sleep = (ms: number): Promise<void> => cancellable<void>((run, temp
     if (run.status === "RUNNING") temporal.enqueue(run, { update: false, apply: resolve });
   });
 });
-export const scheduleActivity = (name: string, args: readonly unknown[]): Promise<unknown> => {
+type Timed = Readonly<{ startToCloseTimeout: number | "1m" }>;
+export const scheduleActivity = (name: string, args: readonly unknown[], { startToCloseTimeout }: Timed): Promise<unknown> => {
   const given = copy(args);
-  return cancellable<unknown>((run, temporal, resolve, reject) => { void temporal.perform(run, name, given, resolve, reject); });
+  const timeoutMs = startToCloseTimeout === "1m" ? 60_000 : startToCloseTimeout;
+  return cancellable<unknown>((run, temporal, resolve, reject) => { void temporal.perform(run, name, given, timeoutMs, resolve, reject); });
 };
-export const proxyActivities = (): Readonly<Record<string, (...args: unknown[]) => Promise<unknown>>> =>
-  new Proxy({}, { get: (_target, name: string) => (...args: unknown[]) => scheduleActivity(name, args) });
+export const proxyActivities = (options: Timed): Readonly<Record<string, (...args: unknown[]) => Promise<unknown>>> =>
+  new Proxy({}, { get: (_target, name: string) => (...args: unknown[]) => scheduleActivity(name, args, options) });

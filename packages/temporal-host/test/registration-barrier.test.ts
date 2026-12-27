@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { Context } from "@temporalio/activity";
 import { ActivityFailure, ApplicationFailure } from "@temporalio/workflow";
 
 import type { JsonValue } from "../src/port.ts";
@@ -57,6 +58,8 @@ const startOf = (program: JsonValue): RunProcessArgs => ({
 interface OpenActivity {
   readonly name: string;
   readonly request: unknown;
+  /** How long Temporal waits for an attempt of it before it makes the next. */
+  readonly attemptMs: number;
   readonly answer: (result: unknown) => void;
   readonly fail: (error: Error) => void;
 }
@@ -69,7 +72,7 @@ function hold(args: RunProcessArgs) {
       activities.splice(activities.indexOf(open), 1);
       settle(value);
     };
-    const open: OpenActivity = { name, request, answer: closing(resolve), fail: closing(reject) };
+    const open: OpenActivity = { name, request, attemptMs: Context.current().info.startToCloseTimeoutMs, answer: closing(resolve), fail: closing(reject) };
     activities.push(open);
   });
   const temporal = new TemporalStandIn({
@@ -240,6 +243,22 @@ test("a delivery to a Run told to end is answered in the Workflow Task that comm
   const again = run.update("populationDeliver", delivery);
   await run.settle();
   assert.deepEqual([handsOver(again), run.activities.length], [["committed", null], 0], "the next Run owes nothing");
+});
+
+test("an attempt to register or to offer a Signal is given up after a minute, however long the adopter's effects may take", async () => {
+  const start = startOf(await boundarySequenceThrowing("S", ["H1", ["M"]], ["H2", ["M"]]));
+  const run = hold({ ...start, config: { ...start.config, effectStartToCloseMs: 3_600_000 } });
+  const held = shard();
+  await run.settle();
+  run.update("command", completing("H1"));
+  const seen = new Set<string>();
+  for (let left = 5; run.activities.length > 0 && left > 0; left -= 1) {
+    const activity = run.activities[0]!;
+    seen.add(`${activity.name} ${String(activity.attemptMs)}`);
+    activity.answer(activity.name === "emitPopulation" ? "taken" : held.apply(activity));
+    await run.settle();
+  }
+  assert.deepEqual([...seen].sort(), ["emitPopulation 60000", "registerPopulation 60000"]);
 });
 
 test("a Run continues as new only with a registration the registry acknowledged, which its successor takes as held", async () => {

@@ -588,11 +588,15 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   // than Temporal's identifier limit; the handler receives a digest of it as its idempotency key (`activities.ts`).
   const activityOptions: ActivityOptions = { startToCloseTimeout: config.effectStartToCloseMs, retry: transportRetry };
 
+  // As the ingress's own Activities (`population-ingress.ts`): Temporal repeats an attempt whose Worker was killed only after
+  // this time, and the population waits as long, which no adopter's bound on an effect may lengthen.
+  const populationOptions: ActivityOptions = { startToCloseTimeout: "1m", retry: transportRetry };
+
   const populationActivities = (): Pick<PopulationActivities, "registerPopulation" | "emitPopulation"> => ({
     registerPopulation: (request) => scheduleActivity<string | null>("registerPopulation" satisfies keyof HostActivities, [request],
-      { startToCloseTimeout: config.effectStartToCloseMs, retry: transportRetry }),
+      populationOptions),
     emitPopulation: (request) => scheduleActivity<EmitVerdict>("emitPopulation" satisfies keyof HostActivities, [request],
-      { startToCloseTimeout: config.effectStartToCloseMs, retry: transportRetry }),
+      populationOptions),
   });
   /**
    * Registers the open waits' addresses with the population ingress at the current publication revision, then offers it

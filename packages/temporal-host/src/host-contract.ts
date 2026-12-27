@@ -22,7 +22,7 @@ export enum Scheduling {
 
 export interface HostConfig {
   readonly scheduling: Scheduling;
-  /** Activity start-to-close bound, a transport limit: a breach is retried and never reaches the kernel. */
+  /** Start-to-close bound of an effect's Activity, a transport limit: a breach is retried and never reaches the kernel. */
   readonly effectStartToCloseMs: number;
   /** Overrides the history length derived from the program's requirements, so a test can force a rollover. */
   readonly historyEventBudget: number | null;
