@@ -232,6 +232,9 @@ for (const [name, shards, answers] of [
   ["whose identities are as wide as any", inShards(40, (index) => index % 40, (index) => [widest(index, 1_000), widest(index, 1_024)]), () => 1],
   ["whose answers fill the page", inShards(40, (index) => index % 40, (index) => [`w${String(index)}`, scattered(index)]), () => 9_000],
   ["whose identities and answers are as wide as any", inShards(40, (index) => index % 40, (index) => [widest(index, 1_000), widest(index, 1_024)]), () => 30_000],
+  // What a full merge drops for its bytes and a later shard's narrow chain that would still fit beside those it holds.
+  ["of wide identities in the first shards and of narrow ones in the later", inShards(40, (index) => index % 40, (index) =>
+    [`w${String(index)}`, widest(index, index % 40 < 16 ? 1_024 : 4)]), () => 1],
 ] as const) {
   test(`chains ${name}: a snapshot's pages hold the same and end at the same places, however often the attempts end`, async () => {
     const whole = await inPages(shards, answers, null);
@@ -248,6 +251,16 @@ for (const [name, shards, answers] of [
     }
   });
 }
+
+test("a merge full by its bytes holds no narrow chain that comes after one it dropped", async () => {
+  // Sixteen shards of twelve chains, too wide to hold them all, and one narrow chain in the seventeenth, among the last of them.
+  const wide = (index: number): string => String(index).padStart(4, "0").padEnd(1_024, "\u0001");
+  const shards = [...Array.from({ length: 16 }, (_, shard) => Array.from({ length: 12 }, (__, chain): Entry => [`w${String(shard + 16 * chain)}`, wide(shard + 16 * chain)])),
+    [["narrow", "0150"] as const]];
+  const { pages } = await inPages(shards, () => 1, null);
+  assert.equal(pages.map(([held]) => held).join(), [...Array.from({ length: 150 }, (_, index) => `w${String(index)}`), "narrow",
+    ...Array.from({ length: 42 }, (_, index) => `w${String(150 + index)}`)].join());
+});
 
 test("a snapshot's page asks each shard once and few of them for more, wherever its chains stand", async () => {
   const spread = await inPages(Array.from({ length: 256 }, (_, shard) => Array.from({ length: 32 }, (__, index): Entry =>

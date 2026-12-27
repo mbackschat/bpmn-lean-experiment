@@ -62,6 +62,11 @@ interface Merged {
  * lookahead whose last chain is still held, so they have to be asked for what follows it, and `least` holds the chains
  * that come first in the merged order. Once every shard was asked and none is open, no chain up to the last of them is
  * missing; `cut` says that others follow.
+ *
+ * Invariant: nothing is held that comes after a chain that was dropped, else the page would pass the dropped one and
+ * never ask it. So from the first drop on the merge holds no more chains than it then did: those come before every
+ * dropped chain, so one that comes after a dropped chain comes after all of them and is not among the first so many. The
+ * bytes alone would let it in, since a narrow chain fits where a wide one did not.
  */
 interface Merge {
   readonly shards: number;
@@ -126,7 +131,7 @@ async function mergedOn(read: SnapshotReaders, at: Extract<SnapshotCursor, { kin
   ];
   const found = await Promise.all(questions.map(async ([shard, after]) => ({ shard, ...await read.lookup(shard, after, snapshotLookahead) })));
   const chains = [...merge.least, ...found.flatMap((page) => page.chains.map((entry) => ({ shard: page.shard, entry })))].sort(inOrder);
-  const held = heldOf(chains, room);
+  const held = heldOf(chains, merge.cut ? merge.least.length : room);
   // A shard that lost its last chain here has nothing before those held.
   const past = new Set(chains.slice(held).map(({ shard }) => shard));
   const open = [...merge.open.slice(again.length), ...found.filter(({ more }) => more).map(({ shard }) => shard)].filter((shard) => !past.has(shard));
