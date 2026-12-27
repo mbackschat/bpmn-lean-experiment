@@ -213,6 +213,21 @@ export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: Publica
     // Every effect counts as the Activity it needs, one whose run is due later included.
     ? planHost(view, { timers: new Set(), effects: new Set() }, (wait) => frame.port.scriptOf(frame.program, wait), true, Infinity)
     : null;
+  const probe = (globalThis as { readonly holdProbe?: (seen: JsonValue) => void }).holdProbe;
+  if (probe !== undefined) {
+    // Every state counts as one of durable scheduling, whatever its scenario runs on.
+    const would = planHost(view, { timers: new Set(), effects: new Set() }, (wait) => frame.port.scriptOf(frame.program, wait), true, Infinity);
+    const requests = [...would.startEffects, ...would.evaluateScripts].map(canonicalBytes);
+    const works = requests.length + would.armTimers.length;
+    const judged = judgedPart({ ...carry, registeredAddresses });
+    const bytes = (holds: number): number => continuationBytes(frame, stateBytes, next.cursor, judged, holds) + inputLedgerReserveBytes + haltReserveBytes;
+    // Without the member `holds`: its name, colon and comma too.
+    const before = bytes(0) - canonicalBytes("holds") - 2;
+    const after = bytes(holdReserveBytes(works));
+    const refusal = (continuation: number) => chainRefusal({ stateBytes, batchBytes: lastBatchBytes(log, next), activityRequestBytes: requests,
+      unservableHandlers: would.startEffects.filter((request) => handlerKeyRefusal(request) !== null).length, timers: would.armTimers.length, continuationBytes: continuation });
+    probe({ commandId, works, before, after, refusedBefore: refusal(before), refusedAfter: refusal(after) });
+  }
   const activityRequestBytes = plan === null ? [] : [...plan.startEffects, ...plan.evaluateScripts].map(canonicalBytes);
   const timers = plan?.armTimers.length ?? 0;
   const refused = chainRefusal({

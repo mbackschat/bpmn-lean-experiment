@@ -41,6 +41,7 @@ test("the memory host returns the kernel's result on every discovered single-ins
   let restricted = 0;
   for (const scenario of await discoverScenarios()) {
     if (scenario.kind !== DiscoveredKind.Scenario) continue;
+    if (process.env["HOLD_PROBE_ONLY"] !== undefined && scenario.relativePath !== process.env["HOLD_PROBE_ONLY"]) continue;
     const input = await scenarioKernelInput(scenario.relativePath, scenario.document.bpmn, scenario.document.profile);
     if (input.kind === "refused") continue;
     const program = wire(input.program);

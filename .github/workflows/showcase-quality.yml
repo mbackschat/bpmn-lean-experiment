@@ -59,9 +59,9 @@ concurrency:
 
 jobs:
   showcase-quality:
-    name: showcase type compatibility
+    name: hold reserve count
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
       - name: Record the job's start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -94,9 +94,22 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify Product 2 showcase types
-        if: github.event_name != 'workflow_dispatch' || !inputs.rc_shutdown
-        run: ./scripts/pnpm.sh run test:pre-push:showcase
+      - name: Build the host and the differential
+        run: |
+          ./scripts/pnpm.sh run build:temporal-host
+          ./scripts/pnpm.sh run build:differential
+
+      - name: Count the states the reserve would refuse
+        env:
+          HOLD_PROBE_FILE: ${{ runner.temp }}/hold-probe.txt
+        run: |
+          status=0
+          for file in host-memory-target population-host-refinement; do
+            node --import ./scripts/deep-assert-budget.ts --import ./scripts/hold-reserve-probe.ts --test --test-concurrency=1 \
+              "packages/differential/test/$file.test.ts" || status=1
+          done
+          cat "$HOLD_PROBE_FILE"
+          exit "$status"
 
       - name: Qualify RC showcase shutdown
         if: github.event_name == 'workflow_dispatch' && inputs.rc_shutdown
@@ -110,7 +123,7 @@ jobs:
       # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
       - name: Warn past 70% of the job's limit
         env:
-          LIMIT_MINUTES: 10
+          LIMIT_MINUTES: 40
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"

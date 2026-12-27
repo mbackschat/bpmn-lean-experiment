@@ -61,6 +61,16 @@ const refinementFrame = {
   queryBytes: Number.POSITIVE_INFINITY,
 };
 
+const { InputOrigin, judgeCommitted, noCarry } = await import(new URL("../../temporal-host/dist/chain-candidate.js", import.meta.url).href);
+const { kernelPort } = await import(new URL("../../temporal-host/dist/kernel-port.js", import.meta.url).href);
+const { initialCursor, openLog } = await import(new URL("../../temporal-host/dist/publication.js", import.meta.url).href);
+/** Shows the probe one committed state of a population's instance, beside the largest program of its scenario. */
+function shown(program: Program, state: State, view: HostView, programBytes: number): HostView {
+  judgeCommitted({ port: kernelPort, populationPort, program, programBytes, config: refinementFrame.config, population: { population: "P", deploymentId: 1 } },
+    openLog(initialCursor), noCarry, { kind: InputOrigin.Chain }, "population", state, view);
+  return view;
+}
+
 /** The kernel runner's result document for `document`, recomputed through the hosted driver. */
 function hosted(sources: readonly unknown[], document: PopulationScenarioDocument, digests: readonly string[],
   frame: typeof refinementFrame = refinementFrame): JsonValue {
@@ -72,9 +82,10 @@ function hosted(sources: readonly unknown[], document: PopulationScenarioDocumen
   const stimuli = stimuliOfPopulation(declared, sources.map((json, index) => deploymentSourceFromJson(json, `source ${String(index)}`)),
     steps, digests, "population");
   const commandSteps = steps.filter((json) => commandKinds.has(json["kind"] as string));
+  const programBytes = Math.max(0, ...sources.map((source) => canonicalBytes(source as JsonValue)));
   const chains = new Map<string, PopulationChain<Program, State>>();
   const population = new MemoryPopulation<Program, State, FanOutMachine>(populationPort,
-    (program, state) => hostViewJson(hostView(program, state)) as unknown as HostView, cascadeBound, heldChains(chains), frame);
+    (program, state) => shown(program, state, hostViewJson(hostView(program, state)) as unknown as HostView, programBytes), cascadeBound, heldChains(chains), frame);
   const registry: Deployment[] = [];
   const refused: number[] = [];
   const deployments: JsonValue[] = [];
@@ -173,6 +184,7 @@ test("every population scenario answers through the hosted ingress driver exactl
   let compared = 0;
   for (const scenario of await discoverScenarios()) {
     if (scenario.kind !== DiscoveredKind.PopulationScenario) continue;
+    if (process.env["HOLD_PROBE_ONLY"] !== undefined && scenario.relativePath !== process.env["HOLD_PROBE_ONLY"]) continue;
     const document = scenario.document;
     const sources = await populationPrograms(scenario.relativePath, document);
     const digests = populationStepDigests(document.steps);
