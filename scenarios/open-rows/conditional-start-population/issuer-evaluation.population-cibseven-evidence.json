@@ -1,0 +1,177 @@
+{
+  "kind": "cibSevenPopulationEvidence",
+  "scenario": {
+    "id": "conditional-start-population-issuer-evaluation",
+    "sha256": "6c2d5c0485cbdc8ded0833bb9d8de82c3741a5b14e5b323b4128187a3384e056"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "f8d21e999bb7e0df3a8d3cee3fb6066b7f4bb9925a4f7c9132a1f4cc3264c44c"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "projection": {
+    "id": "cib-population-result"
+  },
+  "result": {
+    "deployments": [
+      {
+        "deploymentId": 1,
+        "definitionRef": "requested-large-order",
+        "versions": [
+          {
+            "key": "Process_RequestedLargeOrder",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      }
+    ],
+    "steps": [
+      {
+        "commandId": "s01-evaluate",
+        "ordinal": 1,
+        "at": 0,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "fanOut",
+          "entries": [
+            {
+              "kind": "started",
+              "instanceId": "start:12:s01-evaluate:1:1:15:StartLargeOrder",
+              "deploymentId": 1,
+              "version": 1,
+              "startEvent": "StartLargeOrder"
+            }
+          ]
+        }
+      },
+      {
+        "commandId": "s02-evaluate-unauthenticated",
+        "ordinal": 2,
+        "at": 10,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "fanOut",
+          "entries": [
+            {
+              "kind": "started",
+              "instanceId": "start:28:s02-evaluate-unauthenticated:1:1:15:StartLargeOrder",
+              "deploymentId": 1,
+              "version": 1,
+              "startEvent": "StartLargeOrder"
+            }
+          ]
+        }
+      },
+      {
+        "commandId": "s03-evaluate-reserved-user",
+        "ordinal": 3,
+        "at": 20,
+        "outcome": "rolledBack"
+      }
+    ],
+    "processStates": [
+      {
+        "kind": "state",
+        "instanceId": "start:12:s01-evaluate:1:1:15:StartLargeOrder",
+        "status": "running",
+        "logicalTimeMs": 20,
+        "variables": [
+          {
+            "name": "amount",
+            "value": {
+              "kind": "integer",
+              "value": 2500
+            }
+          },
+          {
+            "name": "requestedBy",
+            "value": {
+              "kind": "string",
+              "value": "alice"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "start:12:s01-evaluate:1:1:15:StartLargeOrder",
+              "elementId": "ReviewOrder",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Review the order",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "instanceId": "start:28:s02-evaluate-unauthenticated:1:1:15:StartLargeOrder",
+        "status": "running",
+        "logicalTimeMs": 20,
+        "variables": [
+          {
+            "name": "amount",
+            "value": {
+              "kind": "integer",
+              "value": 2500
+            }
+          },
+          {
+            "name": "requestedBy",
+            "value": {
+              "kind": "null"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "start:28:s02-evaluate-unauthenticated:1:1:15:StartLargeOrder",
+              "elementId": "ReviewOrder",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Review the order",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      }
+    ]
+  }
+}
