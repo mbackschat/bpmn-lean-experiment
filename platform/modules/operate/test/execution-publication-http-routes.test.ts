@@ -215,6 +215,22 @@ test("returns one private 503 body for unavailable and gap", async () => {
   }
 });
 
+test("reports why the reconciliation is unavailable or refused where it says so", async () => {
+  const cause = new Error("engine connection lost");
+  for (const kind of [
+    ExecutionPublicationReconciliationKind.Unavailable,
+    ExecutionPublicationReconciliationKind.Gap,
+  ] as const) {
+    const recorded = recordingInternalFailures();
+    const routes = createRoutes({
+      calls: counters(), reconciliationKind: kind, reconciliationCause: cause, reportInternalFailure: recorded.reporter,
+    });
+    const response = await routes.handle(request("/api/v1/process-instances/Instance_1/execution/export"));
+    assert.equal(response?.status, 503);
+    assert.deepEqual(recorded.reports.map(({ error }) => error), [cause]);
+  }
+});
+
 test("distinguishes an unknown confirmed instance only after authorization", async () => {
   const calls = counters();
   const routes = createRoutes({
@@ -267,6 +283,7 @@ function createRoutes(options: Readonly<{
     ExecutionPublicationReconciliationKind,
     typeof ExecutionPublicationReconciliationKind.Available
   >;
+  reconciliationCause?: Error;
   reconciliationFailure?: Error;
   pageFailure?: Error;
   actorFailure?: Error;
@@ -296,7 +313,7 @@ function createRoutes(options: Readonly<{
               kind: ExecutionPublicationReconciliationKind.Available,
               projection: {},
             } as never
-          : { kind: options.reconciliationKind };
+          : { kind: options.reconciliationKind, ...(options.reconciliationCause === undefined ? {} : { cause: options.reconciliationCause }) };
       },
     },
     publications: {

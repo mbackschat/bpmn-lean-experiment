@@ -1,3 +1,4 @@
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type {
   HumanTaskCatalogBindingIdentityV1,
   PublicWorkTask,
@@ -224,8 +225,9 @@ function projectOpenTask(task: unknown, registration: WorkProcessRegistration): 
 }
 
 /** Names the instance, because one instance fails the read of every other one's tasks. */
-function unreadableTasks(registration: WorkProcessRegistration, cause: unknown): Error {
-  return new Error(`Process instance ${registration.instance.processInstanceId} has open tasks that cannot be read`, { cause });
+function unreadableTasks(registration: WorkProcessRegistration, cause: unknown): DiagnosedFailure {
+  const { processInstanceId } = registration.instance;
+  return new DiagnosedFailure(FailureDiagnosis.OpenTasksUnreadable, { processInstanceId, cause });
 }
 
 function sameTaskId(left: PublicWorkTaskId, right: PublicWorkTaskId): boolean {

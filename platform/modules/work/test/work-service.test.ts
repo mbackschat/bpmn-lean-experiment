@@ -6,7 +6,7 @@ import {
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 
-import { decodeWorkTaskSnapshot } from "@bpmn-lean/platform-contracts";
+import { decodeWorkTaskSnapshot, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 
 import {
   WorkService,
@@ -58,8 +58,8 @@ test("names the instance whose tasks could not be read and keeps the cause", asy
   });
 
   await assert.rejects(service.listTasks(), (error: unknown) => {
-    assert.ok(error instanceof Error && !(error instanceof WorkSnapshotUnavailableError));
-    assert.match(error.message, /host-b/u);
+    assert.ok(error instanceof DiagnosedFailure);
+    assert.deepEqual([error.diagnosis, error.processInstanceId], [FailureDiagnosis.OpenTasksUnreadable, "host-b"]);
     assert.ok(error.cause instanceof TypeError);
     return true;
   });

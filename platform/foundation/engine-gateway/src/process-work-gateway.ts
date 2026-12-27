@@ -16,6 +16,7 @@ import {
   type EngineOccurrenceId,
   type EngineOpenWait,
 } from "@bpmn-lean/engine-api";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PublicWorkTask, VariableBinding as PlatformVariableBinding } from "@bpmn-lean/platform-contracts";
 
 import { engineBindings, occurrenceId } from "./gateway-context.js";
@@ -87,22 +88,22 @@ type UserTaskDetail = Readonly<{
  */
 export function processWorkTask(wait: EngineOpenWait): ProcessWorkTask {
   const detail = wait.detail as unknown as UserTaskDetail;
-  const refuse = (fact: string): never => {
-    throw new TypeError(`User Task ${wait.id.elementId} carries ${fact}, which the Work contract cannot present`);
+  const refuse = (fact: FailureDiagnosis): never => {
+    throw new DiagnosedFailure(fact, { processInstanceId: wait.id.processInstanceId });
   };
-  if (detail.assignee !== null) refuse("an assignee");
-  if (detail.candidateUsers.length > 0) refuse("candidate users");
-  if (detail.candidateGroups.length > 1) refuse("several candidate groups");
-  if (detail.formKey !== null) refuse("a form key");
-  if (detail.formFields.length > 1) refuse("several form fields");
+  if (detail.assignee !== null) refuse(FailureDiagnosis.TaskAssignee);
+  if (detail.candidateUsers.length > 0) refuse(FailureDiagnosis.TaskCandidateUsers);
+  if (detail.candidateGroups.length > 1) refuse(FailureDiagnosis.TaskSeveralGroups);
+  if (detail.formKey !== null) refuse(FailureDiagnosis.TaskFormKey);
+  if (detail.formFields.length > 1) refuse(FailureDiagnosis.TaskSeveralFormFields);
   const [group] = detail.candidateGroups;
   const [field] = detail.formFields;
-  if (field !== undefined && group === undefined) refuse("a form without a candidate group");
+  if (field !== undefined && group === undefined) refuse(FailureDiagnosis.TaskFormWithoutGroup);
   const id = occurrenceId(wait.id);
   if (group === undefined) return { id, name: detail.name, state: "active" };
   const assignment = { candidates: [{ kind: "group", id: group }] } as const;
   if (field === undefined) return { id, name: detail.name, state: "active", metadata: { assignment } };
-  if (field.type !== "string" && field.type !== "boolean") refuse(`a ${field.type} form field`);
+  if (field.type !== "string" && field.type !== "boolean") refuse(FailureDiagnosis.TaskFormFieldType);
   return {
     id,
     name: detail.name,

@@ -110,6 +110,25 @@ test("preserves Boolean false as incompatible with a string declaration", async 
   });
 });
 
+test("tells detail values nobody expects, which carry a cause, from a task that only changed", async () => {
+  const causeOf = async (service: WorkTaskDetailService): Promise<unknown> => {
+    let cause: unknown;
+    await assert.rejects(service.getTaskDetail(task.id), (error: unknown) => {
+      assert.ok(error instanceof WorkSnapshotUnavailableError);
+      cause = error.cause;
+      return true;
+    });
+    return cause;
+  };
+  const approved = { name: "approved", value: { kind: "null" } };
+  for (const values of [[approved, approved], [{ name: "other", value: { kind: "null" } }], [{ name: "approved", value: 1 }]]) {
+    assert.ok(await causeOf(createDetailService(values).service) instanceof TypeError, JSON.stringify(values));
+  }
+  const formless = { ...task, metadata: { assignment: task.metadata.assignment } } as PublicWorkTask["task"];
+  assert.ok(await causeOf(createDetailService([approved], formless, formless).service) instanceof TypeError);
+  assert.equal(await causeOf(createDetailService([], { ...task, name: "Changed" }).service), undefined);
+});
+
 test("projects exact catalog-ordered structured current values without applying defaults", async () => {
   const structuredTask = {
     id: task.id,
@@ -165,6 +184,7 @@ test("projects exact catalog-ordered structured current values without applying 
     }],
   };
   const requestedNames: string[][] = [];
+  let flags: unknown = { kind: "stringList", value: ["low", "high"] };
   const registration = {
     instance: { processInstanceId: "host-1", definition },
     locator: "private:host-1",
@@ -193,7 +213,7 @@ test("projects exact catalog-ordered structured current values without applying 
           status: "found" as const,
           detail: {
             task: structuredTask,
-            inputVariables: [{ name: "flags", value: { kind: "stringList", value: ["low", "high"] } }],
+            inputVariables: [{ name: "flags", value: flags }],
           },
         };
       },
@@ -214,6 +234,13 @@ test("projects exact catalog-ordered structured current values without applying 
     compatibility: "incompatible",
   }]);
   assert.deepEqual(detail.form.taskDefinition, catalog.tasks[0]);
+
+  flags = { kind: "decimal", coefficient: "125", scale: 1 };
+  await assert.rejects(service.getTaskDetail(task.id), (error: unknown) => {
+    assert.ok(error instanceof WorkSnapshotUnavailableError);
+    assert.ok(error.cause instanceof TypeError);
+    return true;
+  });
 });
 
 test("fails closed when detail drifts from the freshly observed occurrence", async () => {

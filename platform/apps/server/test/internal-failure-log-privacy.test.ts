@@ -1,0 +1,175 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+
+import { AuditSearchService, SqliteAuditRepository } from "@bpmn-lean/platform-audit";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
+import { IncidentHttpRoutes, PostgresqlIncidentSnapshotReader } from "@bpmn-lean/platform-operate";
+import { createStderrInternalFailureReporter } from "@bpmn-lean/platform-server";
+import { WorkHttpRoutes } from "@bpmn-lean/platform-work";
+
+import { registration } from "../../../modules/operate/test/execution-publication-fixture.ts";
+
+const marker = "PRIVATE204";
+
+/** The lines the reporter writes while `use` runs, as the container log receives them. */
+async function linesOf(use: (reporter: InternalFailureReporter) => unknown): Promise<readonly string[]> {
+  const lines: string[] = [];
+  await use(createStderrInternalFailureReporter((line) => lines.push(line)));
+  return lines;
+}
+
+const report = { route: "Routes", method: "GET", path: "/api/v1/x" } as const;
+
+test("a stored SQLite value never reaches the log line of the request it fails", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "bpmn-log-privacy-"));
+  const databaseFile = join(directory, "audit.sqlite");
+  try {
+    const first = new SqliteAuditRepository(databaseFile);
+    await first.record({
+      ordinal: 1,
+      event: {
+        eventId: "event-1",
+        actorId: "actor-1",
+        recordedAt: "2026-08-17T12:00:00.000Z",
+        hostingProcessInstanceId: "host-1",
+        taskId: { processInstanceId: "host-1", elementId: "Review", activation: 1 },
+        action: { kind: "claim", actionId: "claim-1", outcome: "claimed" },
+      },
+    });
+    first.close();
+    const database = new DatabaseSync(databaseFile);
+    database.prepare("UPDATE work_audit_events SET event_json = ?").run(`{"${marker}":?}`);
+    database.close();
+    const repository = new SqliteAuditRepository(databaseFile);
+    try {
+      const service = new AuditSearchService(repository);
+      const lines = await linesOf(async (reportInternalFailure) => {
+        const response = await new WorkHttpRoutes({
+          tasks: {} as never,
+          audit: { search: async (request) => await service.search({ ...request, actorId: "actor-1" } as never) },
+          outbox: { reconcileAll: async () => undefined },
+          reportInternalFailure,
+        }).handle(new Request("http://platform.test/api/v1/work-audit"));
+        assert.equal(response?.status, 500);
+        assert.equal((await response!.text()).includes(marker), false);
+      });
+      assertPrivate(lines, ["AuditStoredValueError", "SyntaxError"]);
+    } finally {
+      repository.close();
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a stored PostgreSQL value never reaches the log line of the snapshot it makes unavailable", async () => {
+  const { instance } = registration;
+  const columns = {
+    ordinal: 1,
+    process_instance_id: Buffer.from(instance.processInstanceId),
+    process_id: Buffer.from(instance.definition.processId),
+    definition_version: 1,
+    source_sha256: instance.definition.source.sha256,
+    public_identity_json: JSON.stringify(instance),
+    process_locator: Buffer.from("locator"),
+    observation: "active",
+  };
+  const row = {
+    ...columns,
+    ...Object.fromEntries(Object.entries(columns).map(([name, value]) => [`expected_${name}`, value])),
+    valid: true,
+    now_epoch_ms: 1_000,
+    population_head: 1,
+    completed_generation: 1,
+    incident_count: 1,
+    generation_state: "completed",
+    target_population_head: 1,
+    materialized_through: 1,
+    succeeded_count: 1,
+    item_count: 1,
+    actual_succeeded_count: 1,
+    actual_observed_after_at: null,
+    item_state: "succeeded",
+    item_population_ordinal: 1,
+    current_population_ordinal: 1,
+    item_observed_at: new Date(999),
+    item_process_instance_id: columns.process_instance_id,
+    incident_json: `{"${marker}":?}`,
+  };
+  const reader = new PostgresqlIncidentSnapshotReader({
+    runtime: { query: async () => ({ rows: [row] }) } as never,
+    maxAgeMs: 1_000,
+    maxProcesses: 10,
+    maxIncidents: 10,
+    maxIncidentsPerProcess: 10,
+  });
+  const lines = await linesOf(async (reportInternalFailure) => {
+    const response = await new IncidentHttpRoutes({
+      actors: { resolveActor: () => ({ id: "operator-1", groups: [] }) },
+      authorization: { decide: () => "permitted" },
+      aggregation: { currentSnapshot: async () => await reader.read() },
+      mutations: {},
+      audit: {},
+      outbox: { reconcileAll: async () => undefined },
+      reportInternalFailure,
+    } as never).handle(new Request("http://platform.test/api/v1/incidents"));
+    assert.equal(response?.status, 503);
+  });
+  assertPrivate(lines, ["IncidentSnapshotUnavailableError", "SyntaxError"]);
+});
+
+test("nothing a thrown value says of itself reaches the line, however it is thrown", async () => {
+  const assigned = (values: Readonly<Record<string, unknown>>): Error => Object.assign(new Error(marker), values);
+  const aFrame = `${marker}\n    at ${marker} (file:///${marker}.js:1:1)\n    at file:///${marker}.js:1:1`;
+  const rewritten = new Error(aFrame);
+  rewritten.message = "another message";
+  const emptied = new Error(aFrame);
+  emptied.message = "";
+  const values: readonly unknown[] = [
+    marker,
+    { toString: () => marker, message: marker, name: marker, stack: marker },
+    Symbol(marker),
+    { [marker]: marker },
+    null,
+    undefined,
+    Object.create(null),
+    new Error(aFrame),
+    rewritten,
+    emptied,
+    assigned({ name: marker }),
+    assigned({ code: marker }),
+    assigned({ code: "PRIVA" }),
+    assigned({ stack: `Error: ${marker}\n    at ${marker} (file:///${marker}.js:1:1)`, message: "x" }),
+    assigned({ constructor: { name: marker } }),
+    assigned({ diagnosis: marker, processInstanceId: marker }),
+    new AggregateError([new Error(marker)], marker),
+    Object.defineProperty(new Error("x"), "cause", { get: () => { throw new Error(marker); } }),
+    Object.assign(new DiagnosedFailure(FailureDiagnosis.TaskAssignee), { diagnosis: marker }),
+  ];
+  for (const thrown of values) {
+    for (const error of [thrown, new Error(marker, { cause: thrown }), new DiagnosedFailure(FailureDiagnosis.OpenTasksUnreadable, { cause: thrown })]) {
+      const lines = await linesOf((reporter) => reporter({ ...report, error }));
+      assert.equal(lines.length, 1);
+      assert.equal(lines[0]!.includes(marker), false, lines[0]);
+      assert.equal(lines[0]!.includes("PRIVA"), false, lines[0]);
+    }
+  }
+});
+
+/** Asserts one line that names each error class of the chain, tells where each was thrown and holds no stored value. */
+function assertPrivate(lines: readonly string[], classes: readonly string[]): void {
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0]!.includes(marker), false, lines[0]);
+  const named: unknown[] = [];
+  type Rendered = Readonly<{ name: string; stack?: readonly string[]; cause?: Rendered }>;
+  for (let link: Rendered | undefined = (JSON.parse(lines[0]!) as { error: Rendered }).error; link !== undefined; link = link.cause) {
+    named.push(link.name);
+    assert.ok((link.stack ?? []).some((site) => /^file:.*\.js:\d+:\d+$/u.test(site)), `${link.name} tells no throw site`);
+  }
+  assert.deepEqual(named, classes);
+}

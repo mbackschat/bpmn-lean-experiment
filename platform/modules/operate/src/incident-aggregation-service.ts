@@ -1,4 +1,4 @@
-import { comparePublicIncidents } from "@bpmn-lean/platform-contracts";
+import { comparePublicIncidents, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 
 import type {
   CurrentIncident,
@@ -97,10 +97,10 @@ export class IncidentAggregationService {
           "indeterminate",
         );
         incomplete = true;
-        firstCause ??= new Error(
-          `Process instance ${registration.instance.processInstanceId} has incidents that cannot be read`,
-          { cause: error },
-        );
+        firstCause ??= new DiagnosedFailure(FailureDiagnosis.IncidentsUnreadable, {
+          processInstanceId: registration.instance.processInstanceId,
+          cause: error,
+        });
       }
     }
     if (incidents.length > this.#maxIncidents || incomplete) {

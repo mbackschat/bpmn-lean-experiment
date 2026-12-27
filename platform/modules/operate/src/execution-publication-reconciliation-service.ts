@@ -1,5 +1,7 @@
 import {
+  DiagnosedFailure,
   ExecutionPublicationResultKind,
+  FailureDiagnosis,
   decodeExecutionPublicationResult,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -32,12 +34,16 @@ export type ExecutionPublicationReconciliationResult =
       kind: ExecutionPublicationReconciliationKind.Available;
       projection: ExecutionPublicationProjectionImage;
     }>
-  | Readonly<{
-      kind:
-        | ExecutionPublicationReconciliationKind.NotFound
-        | ExecutionPublicationReconciliationKind.Unavailable
-        | ExecutionPublicationReconciliationKind.Gap;
-    }>;
+  | Readonly<{ kind: ExecutionPublicationReconciliationKind.NotFound }>
+  | IncompleteReconciliation;
+
+/** `cause` is set only when nobody expects the result, not for an engine that has no answer yet. */
+type IncompleteReconciliation = Readonly<{
+  kind:
+    | ExecutionPublicationReconciliationKind.Unavailable
+    | ExecutionPublicationReconciliationKind.Gap;
+  cause?: unknown;
+}>;
 
 export type ExecutionPublicationReconciliationServiceOptions = Readonly<{
   registrations: Pick<ProcessInstanceRepository, "getRegistration">;
@@ -103,8 +109,7 @@ export class ExecutionPublicationReconciliationService {
           limit: 100,
         });
       } catch (error: unknown) {
-        await this.#mark(registration, ExecutionPublicationProjectionStatus.Gap);
-        return { kind: ExecutionPublicationReconciliationKind.Gap };
+        return await this.#gap(registration, error);
       }
       switch (result.kind) {
         case ExecutionPublicationResultKind.Available: {
@@ -121,8 +126,7 @@ export class ExecutionPublicationReconciliationService {
               error instanceof TypeError ||
               error instanceof RangeError
             ) {
-              await this.#mark(registration, ExecutionPublicationProjectionStatus.Gap);
-              return { kind: ExecutionPublicationReconciliationKind.Gap };
+              return await this.#gap(registration, error);
             }
             throw error;
           }
@@ -150,8 +154,7 @@ export class ExecutionPublicationReconciliationService {
           return { kind: ExecutionPublicationReconciliationKind.Unavailable };
         case ExecutionPublicationResultKind.Gap:
         case ExecutionPublicationResultKind.IntegrityFailure:
-          await this.#mark(registration, ExecutionPublicationProjectionStatus.Gap);
-          return { kind: ExecutionPublicationReconciliationKind.Gap };
+          return await this.#gap(registration, historyRefused(registration));
       }
     }
     await this.#mark(registration, ExecutionPublicationProjectionStatus.Unavailable);
@@ -182,9 +185,8 @@ export class ExecutionPublicationReconciliationService {
           afterRevision,
           limit: 100,
         });
-      } catch {
-        await this.#mark(registration, ExecutionPublicationProjectionStatus.Gap);
-        return { kind: ExecutionPublicationReconciliationKind.Gap };
+      } catch (error: unknown) {
+        return await this.#gap(registration, error);
       }
       switch (result.kind) {
         case ExecutionPublicationResultKind.Available:
@@ -214,8 +216,7 @@ export class ExecutionPublicationReconciliationService {
                 error instanceof TypeError ||
                 error instanceof RangeError
               ) {
-                await this.#mark(registration, ExecutionPublicationProjectionStatus.Gap);
-                return { kind: ExecutionPublicationReconciliationKind.Gap };
+                return await this.#gap(registration, error);
               }
               throw error;
             }
@@ -227,8 +228,7 @@ export class ExecutionPublicationReconciliationService {
           return { kind: ExecutionPublicationReconciliationKind.Unavailable };
         case ExecutionPublicationResultKind.Gap:
         case ExecutionPublicationResultKind.IntegrityFailure:
-          await this.#mark(registration, ExecutionPublicationProjectionStatus.Gap);
-          return { kind: ExecutionPublicationReconciliationKind.Gap };
+          return await this.#gap(registration, historyRefused(registration));
       }
     }
     await this.#mark(registration, ExecutionPublicationProjectionStatus.Unavailable);
@@ -240,7 +240,7 @@ export class ExecutionPublicationReconciliationService {
     afterRevision: number,
   ): Promise<
     | Readonly<{ kind: "observed"; value: unknown }>
-    | Readonly<{ kind: ExecutionPublicationReconciliationKind.Unavailable }>
+    | Readonly<{ kind: ExecutionPublicationReconciliationKind.Unavailable; cause: unknown }>
   > {
     const identity = projectionIdentityFromRegistration(registration);
     try {
@@ -254,9 +254,17 @@ export class ExecutionPublicationReconciliationService {
           limit: 100,
         }),
       };
-    } catch {
-      return { kind: ExecutionPublicationReconciliationKind.Unavailable };
+    } catch (error: unknown) {
+      return { kind: ExecutionPublicationReconciliationKind.Unavailable, cause: error };
     }
+  }
+
+  async #gap(
+    registration: OperateProcessRegistration,
+    cause: unknown,
+  ): Promise<IncompleteReconciliation> {
+    await this.#mark(registration, ExecutionPublicationProjectionStatus.Gap);
+    return { kind: ExecutionPublicationReconciliationKind.Gap, cause };
   }
 
   async #mark(
@@ -267,6 +275,11 @@ export class ExecutionPublicationReconciliationService {
   ): Promise<void> {
     await this.#options.publications.mark(registration, status);
   }
+}
+
+function historyRefused(registration: OperateProcessRegistration): DiagnosedFailure {
+  const { processInstanceId } = registration.instance;
+  return new DiagnosedFailure(FailureDiagnosis.ExecutionHistoryRefused, { processInstanceId });
 }
 
 function requirePositive(value: number, name: string): void {

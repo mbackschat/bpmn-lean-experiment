@@ -12,6 +12,7 @@ import {
   ProcessWorkObservationStatus,
   type DefinitionVersionStartRequest,
 } from "@bpmn-lean/platform-engine-gateway";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 
 import { changedRelations, limits, profileRelations, register, scenarioBytes, sha256, standardProfile, testHost } from "./support.ts";
 
@@ -120,14 +121,20 @@ test("a User Task's one candidate group and one boolean form field become the Wo
 });
 
 test("a User Task whose assignment or form Work cannot present is refused, not narrowed", () => {
-  for (const detail of [
-    { ...userTask, assignee: "ada" },
-    { ...userTask, candidateUsers: ["ada"] },
-    { ...userTask, candidateGroups: ["a", "b"] },
-    { ...userTask, formKey: "embedded:app:forms/review.html" },
-    { ...userTask, formFields: [{ key: "amount", type: "long" }] },
-    { ...userTask, candidateGroups: [] },
-  ]) {
-    assert.throws(() => processWorkTask(wait(detail)), TypeError);
+  const field = { key: "approved", type: "boolean" };
+  for (const [detail, diagnosis] of [
+    [{ ...userTask, assignee: "ada" }, FailureDiagnosis.TaskAssignee],
+    [{ ...userTask, candidateUsers: ["ada"] }, FailureDiagnosis.TaskCandidateUsers],
+    [{ ...userTask, candidateGroups: ["a", "b"] }, FailureDiagnosis.TaskSeveralGroups],
+    [{ ...userTask, formKey: "embedded:app:forms/review.html" }, FailureDiagnosis.TaskFormKey],
+    [{ ...userTask, formFields: [field, field] }, FailureDiagnosis.TaskSeveralFormFields],
+    [{ ...userTask, formFields: [{ key: "amount", type: "long" }] }, FailureDiagnosis.TaskFormFieldType],
+    [{ ...userTask, candidateGroups: [] }, FailureDiagnosis.TaskFormWithoutGroup],
+  ] as const) {
+    assert.throws(() => processWorkTask(wait(detail)), (error: unknown) => {
+      assert.ok(error instanceof DiagnosedFailure);
+      assert.deepEqual([error.diagnosis, error.processInstanceId], [diagnosis, taskId.processInstanceId]);
+      return true;
+    });
   }
 });
