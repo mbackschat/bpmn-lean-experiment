@@ -27,7 +27,7 @@ import {
   registryShardOf,
   registryShardWorkflowId,
 } from "./population-address.js";
-import { PopulationClient } from "./population-client.js";
+import { AnswerLostError, PopulationClient } from "./population-client.js";
 import {
   deploymentWorkflowType,
   keyShardWorkflowType,
@@ -40,6 +40,7 @@ import {
   type RegistryShardArgs,
   type ScanRequest,
   type SnapshotRequest,
+  type TimerFiringRequest,
 } from "./population-contract.js";
 import { emptyKeyShard, keyShardOf, keyShardRoom, noRecords } from "./population-keys.js";
 import { registryCapacity, type RegistryLookup, type WaitAddress } from "./population-registry.js";
@@ -258,6 +259,14 @@ function failingForGood(error: unknown): never {
   throw error;
 }
 
+/** The population a firing submits to, over the Activity's own client and Task Queue. */
+function firingPopulation(request: TimerFiringRequest): PopulationClient {
+  const { client, info } = Context.current();
+  return new PopulationClient(client, info.taskQueue, request.population, request.config);
+}
+
+const firingCommand = ({ commandId, deploymentId, startEvent, dueMs }: TimerFiringRequest) => ({ commandId, deploymentId, startEvent, dueMs });
+
 /**
  * A population Activity's Update or Query waits for a Workflow task of its own Task Queue, which only a polling Worker
  * takes and a draining Worker no longer polls. Every population Activity therefore settles as cancelled once its
@@ -281,6 +290,7 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
     wakePopulationEmit: settling(activities.wakePopulationEmit),
     startDeployment: settling(activities.startDeployment),
     fireTimerStart: settling(activities.fireTimerStart),
+    readTimerStart: settling(activities.readTimerStart),
     registerInShard: settling(activities.registerInShard),
     readDeploymentRequest: settling(activities.readDeploymentRequest),
     readDeployment: settling(activities.readDeployment),
@@ -409,15 +419,20 @@ export function createPopulationActivities(): PopulationActivities {
       });
     },
     fireTimerStart: async (request) => {
-      const { client, info } = Context.current();
-      const population = new PopulationClient(client, info.taskQueue, request.population, request.config);
-      const answer = await population.command("timerStart", {
-        commandId: request.commandId, deploymentId: request.deploymentId, startEvent: request.startEvent, dueMs: request.dueMs,
-      });
-      if (!("refused" in answer)) return answer;
+      const outcome = await firingPopulation(request).submit("timerStart", firingCommand(request));
+      if (!("refused" in outcome)) return outcome;
       // The client throws a refusal that ends by itself (`NotTakenError`), which Temporal retries; this one answers every
       // retry alike.
-      throw ApplicationFailure.create({ message: answer.refused, type: "PopulationRefused", nonRetryable: true });
+      throw ApplicationFailure.create({ message: outcome.refused, type: "PopulationRefused", nonRetryable: true });
+    },
+    readTimerStart: async (request) => {
+      try {
+        const answer = await firingPopulation(request).answered("timerStart", firingCommand(request), request.reads);
+        return answer === null ? { kind: "pending" } : { kind: "answered", answer };
+      } catch (error) {
+        if (!(error instanceof AnswerLostError)) throw error;
+        throw ApplicationFailure.create({ message: error.message, type: "PopulationAnswerLost", nonRetryable: true });
+      }
     },
   });
 }

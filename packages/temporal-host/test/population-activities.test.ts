@@ -47,6 +47,7 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   wakePopulationEmit: { workflowId: "chain", wake: { run: "run", commandIds: ["command"] } },
   startDeployment: { population: "p", deploymentId: 1, program: {}, summary: null },
   fireTimerStart: { population: "p", config: {}, deploymentId: 1, startEvent: "Start", dueMs: 0, commandId: "firing" } as never,
+  readTimerStart: { population: "p", config: {}, deploymentId: 1, startEvent: "Start", dueMs: 0, commandId: "firing", reads: 1 } as never,
   registerInShard: { population: "p", registration: { workflowId: "chain" }, admitsNew: true, keyRoom: 0 } as never,
   readDeploymentRequest: { population: "p", deploymentRequestId: "request" },
   readDeployment: { population: "p", deploymentId: 1 },

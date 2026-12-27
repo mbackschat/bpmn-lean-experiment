@@ -25,6 +25,7 @@ const { emptyIngress, populationCapacity, registrationCapacityCode } = await loa
 const { answerReserve, restingIngressBytes } = await load("population-carry") as typeof import("../src/population-carry.ts");
 const { packMessageScan, packReceivers } = await load("population-scan") as typeof import("../src/population-scan.ts");
 const { noRecords } = await load("population-keys") as typeof import("../src/population-keys.ts");
+const { fireTimerStart } = await load("timer-firing") as typeof import("../src/timer-firing.ts");
 const { Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
 type Contract = import("../src/population-contract.ts").PopulationActivities;
 
@@ -428,6 +429,28 @@ test("a new chain registers beside others while the population's count has room 
     assert.equal(registered(), 3);
   } finally {
     capacity.registrations = registrations;
+    runtime.close();
+  }
+});
+
+test("a Timer firing waits for its answer in its Workflow, no Activity running meanwhile", async () => {
+  const answer = { commandId: "ingress", ordinal: 1, atMs: 0, resolution: { kind: "noMatch" }, chain: null };
+  const asked: unknown[] = [];
+  const runtime = new WorkflowRuntime({
+    fireTimerStart: async () => ({ kind: "pending" }),
+    readTimerStart: async ({ reads }: { reads: number }) => {
+      asked.push(reads);
+      return reads < 2 ? { kind: "pending" } : { kind: "answered", answer };
+    },
+  } as unknown as ConstructorParameters<typeof WorkflowRuntime>[0]);
+  try {
+    const fired = new Promise((resolve, reject) => {
+      runtime.start((args: Parameters<typeof fireTimerStart>[0]) => fireTimerStart(args).then(resolve, reject),
+        { population: "P", config, deploymentId: 1, startEvent: "Start", dueMs: 0 });
+    });
+    assert.deepEqual(await fired, answer);
+    assert.deepEqual(asked, [1, 2]);
+  } finally {
     runtime.close();
   }
 });
