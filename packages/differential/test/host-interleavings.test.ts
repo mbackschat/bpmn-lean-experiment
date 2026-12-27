@@ -8,12 +8,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { exploring, numbers, run, seedsOf } from "./host-interleavings.ts";
+import { boundarySequence } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
+import { exploring, nothing, numbers, run, seedsOf } from "./host-interleavings.ts";
 import { cured } from "./interleaving-cured.ts";
 import { known, sparesA } from "./interleaving-known.ts";
 import { Verdict, judge } from "./interleaving-oracle.ts";
 import { replay, shrink, told, type Failing } from "./interleaving-shrink.ts";
-import { anyWorkload, corpusWorkloads, drawn } from "./interleaving-workloads.ts";
+import { anyWorkload, complete, corpusWorkloads, drawn, ownWorkload, start } from "./interleaving-workloads.ts";
 
 /** What fails the test: no order explains the run, or the judge or the run came to a bound counted in work. */
 const failingVerdicts: ReadonlySet<Verdict> = new Set([Verdict.Unexplained, Verdict.Undecided, Verdict.Unfinished, Verdict.Stuck]);
@@ -52,14 +53,12 @@ test("a range of seeds that holds none is refused", () => {
   for (const text of ["5-1", "5", "", "1-2-3"]) assert.throws(() => seedsOf(text), /names no seeds/u);
 });
 
-test("a call whose answer does not arrive is made again as it was, and one whose caller died anew", async () => {
-  const { failing } = known.find(({ id }) => id === "A")!.shows;
-  const { workload, plan } = await failing!();
-  assert.deepEqual(plan.lost, ["answer of command Process One"]);
-  const again = await replay({ workload, plan: { ...plan, lost: [], repeated: plan.lost } });
-  assert.equal(again.verdict, Verdict.Serial, again.why);
-  assert.ok(again.history.includes(`  repeated: ${plan.lost[0]!}`));
-  assert.ok(again.history.includes("command Process One #2"));
+test("a call whose answer does not arrive is made again under the same Update ID, and its input acts once", async () => {
+  const workload = ownWorkload("repeated", { moving: await boundarySequence("message", true, ["H1", ["M"]], ["H2", []]) }, [start("moving", "One"), complete("moving", "One", "H1")], 0, 0);
+  const { verdict, why, history } = await replay({ workload, plan: { ...nothing, repeated: ["answer of command Process One"] } });
+  assert.equal(verdict, Verdict.Serial, why);
+  assert.ok(history.includes("  repeated: answer of command Process One"));
+  assert.ok(history.includes("command Process One #2"));
 });
 
 test("some order of the steps explains what came of every interleaving", async (context) => {
