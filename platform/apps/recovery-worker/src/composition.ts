@@ -43,6 +43,8 @@ import {
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
+import { createFailureReporter } from "@bpmn-lean/platform-failure-log";
+import type { FailureReporter } from "@bpmn-lean/platform-failure-log";
 import {
   createPostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
@@ -106,8 +108,11 @@ export type RecoveryWorkerCompositionOverrides = Readonly<{
     engineRuntime: BpmnEngineGatewayRuntime,
     config: RecoveryWorkerConfig,
     store: RecoveryLeaseStore,
+    reportFailure: FailureReporter<RecoveryWorkerFamily>,
   ) => readonly SupervisedRecoveryLoop[];
   report?: RecoveryRunReporter;
+  /** Told each failure a family will meet again; at most a bounded number of JSON lines on stderr when absent. */
+  reportFailure?: FailureReporter<RecoveryWorkerFamily>;
 }>;
 
 /** Creates both caller-owned runtimes, proves bounded readiness, then wires the closed loop set. */
@@ -137,6 +142,7 @@ export async function createRecoveryWorker(
       engine,
       config,
       store,
+      overrides.reportFailure ?? createFailureReporter<RecoveryWorkerFamily>("recoveryFailure"),
     );
     return new RecoveryWorkerRuntime(
       loops,
@@ -184,6 +190,7 @@ function createDomainRecoveryLoops(
   engine: BpmnEngineGatewayRuntime,
   config: RecoveryWorkerConfig,
   store: RecoveryLeaseStore,
+  reportFailure: FailureReporter<RecoveryWorkerFamily>,
 ): readonly SupervisedRecoveryLoop[] {
   return createRecoveryLoops({
     store,
@@ -196,6 +203,7 @@ function createDomainRecoveryLoops(
     concurrency: config.concurrencyPerFamily,
     pollingDelayMs: config.pollingDelayMs,
     createLeaseToken: randomUUID,
+    reportFailure,
   });
 }
 
@@ -394,7 +402,7 @@ function createDomainRecoveryBindings(
           lease.itemKey,
           config.auditBatchSize,
         );
-        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: null };
       },
     },
     operateBinding(
@@ -426,7 +434,7 @@ function createDomainRecoveryBindings(
       ),
       handle: async (lease) => {
         const result = await workAudit.prepare(lease.itemKey, config.auditBatchSize);
-        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: null };
       },
     },
     {

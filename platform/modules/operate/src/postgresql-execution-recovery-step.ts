@@ -83,6 +83,7 @@ export class PostgresqlExecutionRecoveryStep {
         return fail(
           PostgresqlOperateRecoveryFailureCode.StoredCorruption,
           PostgresqlOperateRecoveryFailureEvidence.RegistrationAndProjection,
+          { error },
         );
       }
       throw error;
@@ -94,6 +95,7 @@ export class PostgresqlExecutionRecoveryStep {
       return fail(
         PostgresqlOperateRecoveryFailureCode.ProducerGap,
         PostgresqlOperateRecoveryFailureEvidence.RegistrationAndProjection,
+        null,
       );
     }
     return await this.#preparePage(stored.registration, stored.image);
@@ -116,8 +118,8 @@ export class PostgresqlExecutionRecoveryStep {
         afterRevision,
         limit: 100,
       });
-    } catch {
-      return retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable);
+    } catch (error: unknown) {
+      return retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable, { error });
     }
     let result;
     try {
@@ -126,10 +128,11 @@ export class PostgresqlExecutionRecoveryStep {
         afterRevision,
         limit: 100,
       });
-    } catch {
+    } catch (error: unknown) {
       return fail(
         PostgresqlOperateRecoveryFailureCode.DecoderDivergence,
         PostgresqlOperateRecoveryFailureEvidence.ProducerResult,
+        { error },
       );
     }
     switch (result.kind) {
@@ -137,24 +140,27 @@ export class PostgresqlExecutionRecoveryStep {
         return prepareAvailable(registration, image, structuredClone(result.page));
       case ExecutionPublicationResultKind.Unavailable:
         return result.stopped === undefined
-          ? retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable)
+          ? retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable, null)
           : prepareEndedOutside(registration, image);
       case ExecutionPublicationResultKind.Gap:
         return fail(
           PostgresqlOperateRecoveryFailureCode.ProducerGap,
           PostgresqlOperateRecoveryFailureEvidence.ProducerResult,
+          null,
         );
       case ExecutionPublicationResultKind.NotFound:
         // Temporal deletes an instance some time after its end, which an ended one is known to have had.
-        if (image?.status === ExecutionPublicationProjectionStatus.EndedOutside) return undecided();
+        if (image?.status === ExecutionPublicationProjectionStatus.EndedOutside) return undecided(null);
         return fail(
           PostgresqlOperateRecoveryFailureCode.ImpossibleAuthority,
           PostgresqlOperateRecoveryFailureEvidence.ProducerResult,
+          null,
         );
       case ExecutionPublicationResultKind.IntegrityFailure:
         return fail(
           PostgresqlOperateRecoveryFailureCode.ImpossibleAuthority,
           PostgresqlOperateRecoveryFailureEvidence.ProducerResult,
+          null,
         );
     }
   }
@@ -168,8 +174,8 @@ function prepareEndedOutside(
   const prior = image ?? createEmptyExecutionPublicationProjection(projectionIdentityFromRegistration(registration));
   const marked = markedExecutionPublication(prior, ExecutionPublicationProjectionStatus.EndedOutside);
   return marked.status === prior.status
-    ? undecided()
-    : undecided(async (session) => { await applyPreparedExecutionPublicationMark(session, registration, image, marked); });
+    ? undecided(null)
+    : undecided(null, async (session) => { await applyPreparedExecutionPublicationMark(session, registration, image, marked); });
 }
 
 function prepareAvailable(
@@ -183,21 +189,23 @@ function prepareAvailable(
     (image?.current ?? null) === null
   ) {
     // The head moved while the engine read its state and this page adds nothing to apply.
-    return retry(PostgresqlOperateRecoveryRetryReason.ProducerNotReady);
+    return retry(PostgresqlOperateRecoveryRetryReason.ProducerNotReady, null);
   }
   const prior = image ?? createEmptyExecutionPublicationProjection(
     projectionIdentityFromRegistration(registration),
   );
   try {
     applyExecutionPublicationPage(prior, page);
-  } catch {
+  } catch (error: unknown) {
     return fail(
       PostgresqlOperateRecoveryFailureCode.ChangedOverlap,
       PostgresqlOperateRecoveryFailureEvidence.PreparedPage,
+      { error },
     );
   }
   return {
     kind: PostgresqlOperateRecoveryStepKind.Complete,
+    cause: null,
     apply: async (session) => {
       await applyPreparedExecutionPublicationPage(
         session,

@@ -61,19 +61,20 @@ export class PostgresqlEngineRegistrationRecoveryStep {
         retained = await readRetainedDefinitionArtifacts(this.#options.artifacts, definition);
       } catch (error: unknown) {
         if (!(error instanceof DefinitionArtifactIntegrityError)) throw error;
-        return failRecovery(PostgresqlDefinitionsRecoveryFailureCode.MissingArtifact, PostgresqlDefinitionsRecoveryFailureEvidence.Artifact);
+        return failRecovery(PostgresqlDefinitionsRecoveryFailureCode.MissingArtifact, PostgresqlDefinitionsRecoveryFailureEvidence.Artifact, { error });
       }
       try {
         answers.push({
           definition,
           registration: await registerRetainedDefinitionVersion(this.#options.registrar, definition, retained, UnproducibleVersion.LeavePending),
         });
-      } catch {
-        return retryHostUnavailable();
+      } catch (error: unknown) {
+        return retryHostUnavailable({ error });
       }
     }
     return {
       kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
+      cause: null,
       apply: async (session) => {
         for (const { definition, registration } of answers) {
           await recordPostgresqlEngineRegistration(

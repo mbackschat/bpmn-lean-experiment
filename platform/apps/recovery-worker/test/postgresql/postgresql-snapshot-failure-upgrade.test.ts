@@ -54,7 +54,7 @@ const unreadable = { status: "unreadable", cause: new TypeError("damaged") } as 
 type SnapshotStep = PostgresqlIncidentSnapshotRecoveryStep | PostgresqlWorkSnapshotRecoveryStep;
 
 function outcome(result: Awaited<ReturnType<SnapshotStep["prepare"]>>): RecoveryHandlerOutcome {
-  if (result.kind === "complete") return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+  if (result.kind === "complete") return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: result.cause };
   return assert.fail(`the engine answers for every instance, and the step ended as ${result.kind}`);
 }
 
@@ -93,7 +93,7 @@ if (baseUrl === undefined) {
   const loop = (family: string, listCandidateKeys: RecoveryLoopOptions["listCandidateKeys"], handle: RecoveryLoopOptions["handle"]) =>
     new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
       family, workerId: Uint8Array.of(1), batchSize: 10, leaseDurationMs: 30_000, itemDeadlineMs: 10_000, retryDelayMs: 0, concurrency: 1,
-      pollingDelayMs: 100, createLeaseToken: randomUUID, listCandidateKeys, handle,
+      pollingDelayMs: 100, createLeaseToken: randomUUID, listCandidateKeys, handle, reportFailure: () => undefined,
     });
 
   /** One run of the loops of both families, and what each did with its items. */

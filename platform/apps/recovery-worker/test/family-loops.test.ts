@@ -10,6 +10,7 @@ import {
   PostgresqlDefinitionsRecoveryStepKind,
 } from "@bpmn-lean/platform-definitions";
 import type { PostgresqlDefinitionsRecoveryStepResult } from "@bpmn-lean/platform-definitions";
+import { createFailureReporter } from "@bpmn-lean/platform-failure-log";
 
 import {
   createRecoveryLoops,
@@ -20,6 +21,8 @@ import {
   RecoveryWorkerFamily,
   recoveryWorkerFamilies,
 } from "../dist/family-loops.js";
+
+type IncidentStep = Awaited<ReturnType<Parameters<typeof handleIncidentActionRecovery>[0]["reconcileAction"]>>;
 
 const encoder = new TextEncoder();
 
@@ -69,6 +72,7 @@ test("Definitions intermediate continuation requires both generic and module own
       return {
         kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
         apply: async () => undefined,
+        cause: null,
       };
     },
   } as const);
@@ -113,7 +117,7 @@ test("incident action uses bounded reconcileAction and maps reserved Audit to Re
     reconcileAction: async (actionId: string) => {
       actionCalls += 1;
       assert.equal(actionId, "action\u0000id");
-      return { kind: "retry", reason: "reservedAuditPending" };
+      return { kind: "retry", reason: "reservedAuditPending", cause: null };
     },
     reconcileAll: async () => { allCalls += 1; },
   }, encoder.encode("action\u0000id"), handlerContext(async () => assert.fail("nothing was sent")));
@@ -130,7 +134,7 @@ test("an incident action goes to the engine only under its lease, and an undecid
       apply: async () => { applied.push("submission"); },
       continue: async () => {
         applied.push("engine");
-        return { kind: "undecided" as const, apply: async () => { applied.push("outcome"); } };
+        return { kind: "undecided" as const, apply: async () => { applied.push("outcome"); }, cause: null };
       },
     }),
   };
@@ -151,33 +155,82 @@ test("an incident action goes to the engine only under its lease, and an undecid
   assert.deepEqual(applied, []);
 });
 
-test("every outcome of a family's step reaches the loop as the same outcome with its apply", async () => {
+test("every outcome of a family's step reaches the loop as the same outcome with its apply and its cause", async () => {
   const applied: string[] = [];
   const session = { query: async () => ({ rows: [], rowCount: 0 }) };
   const context = handlerContext(async () => assert.fail("no step here has an intermediate"));
-  const complete = { kind: "complete", apply: async () => { applied.push("complete"); } } as const;
-  const undecided = { kind: "undecided", apply: async () => { applied.push("undecided"); } } as const;
+  const cause = { error: new Error("caught") };
+  const complete = { kind: "complete", apply: async () => { applied.push("complete"); }, cause } as const;
+  const undecided = { kind: "undecided", apply: async () => { applied.push("undecided"); }, cause } as const;
   const definitions = (step: PostgresqlDefinitionsRecoveryStepResult) =>
     handleDefinitionsRecoveryStep(async () => step, encoder.encode("candidate"), context);
-  const incident = (step: typeof complete | typeof undecided) =>
+  const incident = (step: IncidentStep) =>
     handleIncidentActionRecovery({ reconcileAction: async () => step }, encoder.encode("action"), context);
   for (const [family, outcome, expected] of [
     ["Definitions", await definitions(complete), "complete"],
     ["Definitions", await definitions(undecided), "undecided"],
-    ["Definitions", await definitions({ kind: "retry", reason: "hostUnavailable" }), "retry"],
-    ["Definitions", await definitions({ kind: "fail", code: "storedCorruption", evidence: "storedRow" }), "fail"],
+    ["Definitions", await definitions({ kind: "retry", reason: "hostUnavailable", cause }), "retry"],
+    ["Definitions", await definitions({ kind: "fail", code: "storedCorruption", evidence: "storedRow", cause }), "fail"],
     ["incident", await incident(complete), "complete"],
     ["incident", await incident(undecided), "undecided"],
+    ["incident", await incident({ kind: "retry", reason: "reservedAuditPending", cause }), "retry"],
     ["Operate", mapOperateRecoveryStep(complete), "complete"],
-    ["Operate", mapOperateRecoveryStep({ kind: "retry", reason: "gatewayUnavailable" }), "retry"],
+    ["Operate", mapOperateRecoveryStep(undecided), "undecided"],
+    ["Operate", mapOperateRecoveryStep({ kind: "retry", reason: "gatewayUnavailable", cause }), "retry"],
+    ["Operate", mapOperateRecoveryStep({ kind: "fail", code: "storedCorruption", evidence: "registrationAndProjection", cause }), "fail"],
     ["Work snapshot", mapWorkSnapshotRecoveryStep(complete), "complete"],
     ["Work snapshot", mapWorkSnapshotRecoveryStep(undecided), "undecided"],
-    ["Work snapshot", mapWorkSnapshotRecoveryStep({ kind: "fail", code: "storedCorruption", evidence: "generationItem" }), "fail"],
+    ["Work snapshot", mapWorkSnapshotRecoveryStep({ kind: "fail", code: "storedCorruption", evidence: "generationItem", cause }), "fail"],
   ] as const) {
     assert.equal(outcome.kind, expected, family);
+    assert.equal(outcome.cause, cause, `${family} ${expected}`);
     if ("apply" in outcome) await outcome.apply?.(session);
     assert.deepEqual(applied.splice(0), "apply" in outcome ? [expected] : [], `${family} ${expected}`);
   }
+});
+
+test("a step whose engine call throws is retried, and one line in five minutes names its class and place without its message", async () => {
+  const text = "customer 4711 owes 12.50";
+  const lines: string[] = [];
+  let nowMs = 0;
+  let retries = 0;
+  const askEngine = async () => { throw new TypeError(text); };
+  const failing = RecoveryWorkerFamily.WorkSnapshot;
+  const options = loopOptions();
+  const loops = createRecoveryLoops({
+    ...options,
+    store: {
+      ...options.store,
+      claimCandidates: async ({ family }) => family === failing ? [{
+        family, itemKey: encoder.encode(text), leaseToken: "00000000-0000-4000-8000-000000000001", workerId: encoder.encode("worker"),
+        leaseExpiresAtEpochMs: 1, attempt: 1,
+      }] : [],
+      retry: async () => { retries += 1; return LeaseMutationResult.Applied; },
+    },
+    pollingDelayMs: 1,
+    reportFailure: createFailureReporter("recoveryFailure", { writeLine: (line) => lines.push(line), now: () => nowMs }),
+    bindings: recoveryWorkerFamilies.map((family) => family === failing ? { ...binding(family), handle: askEngine } : binding(family)),
+  });
+  const run = async (times: number) => {
+    const controller = new AbortController();
+    let runs = 0;
+    await loops.find(({ family }) => family === failing)!.runUntilAborted(controller.signal, async ({ retried, errors }) => {
+      assert.deepEqual([retried, errors], [1, 0]);
+      if ((runs += 1) === times) controller.abort();
+    });
+  };
+
+  await run(3);
+  assert.equal(retries, 3);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0]!.includes(text), false);
+  const { event, family, error } = JSON.parse(lines[0]!);
+  assert.deepEqual([event, family, error.name], ["recoveryFailure", failing, "TypeError"]);
+  assert.match(error.stack[0], /family-loops\.test\.ts:\d+:\d+$/u);
+
+  nowMs = 5 * 60_000;
+  await run(1);
+  assert.deepEqual(lines.slice(1).map((line) => JSON.parse(line).repeated), [2]);
 });
 
 test("closed domain failure evidence is deterministic bounded data and handler infrastructure escapes", async () => {
@@ -185,6 +238,7 @@ test("closed domain failure evidence is deterministic bounded data and handler i
     kind: "fail",
     code: "storedCorruption",
     evidence: "registrationAndProjection",
+    cause: null,
   });
   assert.equal(failure.kind, RecoveryHandlerOutcomeKind.Fail);
   if (failure.kind !== RecoveryHandlerOutcomeKind.Fail) return;
@@ -213,6 +267,7 @@ function binding(family: string) {
     handle: async () => ({
       kind: RecoveryHandlerOutcomeKind.Complete,
       apply: async () => undefined,
+      cause: null,
     }),
   };
 }
@@ -234,6 +289,7 @@ function loopOptions() {
     concurrency: 1,
     pollingDelayMs: 250,
     createLeaseToken: () => "00000000-0000-4000-8000-000000000001",
+    reportFailure: () => undefined,
   };
 }
 

@@ -1,4 +1,6 @@
+import { writeFailureLine, writeToStderr } from "@bpmn-lean/platform-failure-log";
 import type {
+  RecoveryCause,
   RecoveryLoopRun,
 } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -22,8 +24,9 @@ export type CloseableOwner = Readonly<{ close(): void | Promise<void> }>;
 export class RecoveryWorkerInfrastructureError extends Error {
   readonly family: RecoveryWorkerFamily;
 
-  constructor(family: RecoveryWorkerFamily) {
-    super(`recovery-worker family ${family} reported an infrastructure failure`);
+  /** `cause` is `null` where the family's loop ended without an error although nobody stopped it. */
+  constructor(family: RecoveryWorkerFamily, cause: RecoveryCause) {
+    super(`recovery-worker family ${family} reported an infrastructure failure`, cause === null ? undefined : { cause: cause.error });
     this.name = "RecoveryWorkerInfrastructureError";
     this.family = family;
   }
@@ -68,14 +71,14 @@ export class RecoveryWorkerRuntime {
     let firstFailure: unknown;
     const running = this.#loops.map(async (loop) => {
       try {
-        await loop.runUntilAborted(this.#controller.signal, async (run) => {
+        await loop.runUntilAborted(this.#controller.signal, async (run, settlementFailure) => {
           await this.#report({ family: loop.family, run: { ...run } });
           if (run.errors > 0) {
-            throw new RecoveryWorkerInfrastructureError(loop.family);
+            throw new RecoveryWorkerInfrastructureError(loop.family, settlementFailure);
           }
         });
         if (!this.#controller.signal.aborted) {
-          throw new RecoveryWorkerInfrastructureError(loop.family);
+          throw new RecoveryWorkerInfrastructureError(loop.family, null);
         }
       } catch (error: unknown) {
         firstFailure ??= error;
@@ -105,6 +108,12 @@ export class RecoveryWorkerRuntime {
     }
     if (firstFailure !== undefined) throw firstFailure;
   }
+}
+
+/** Tells the operator once why the worker ended. */
+export function reportRecoveryWorkerFailure(error: unknown, writeLine: (line: string) => void = writeToStderr): void {
+  const family = error instanceof RecoveryWorkerInfrastructureError ? { family: error.family } : {};
+  writeFailureLine({ event: "recoveryWorkerFailure", message: "The recovery worker ended", ...family }, error, writeLine);
 }
 
 /** Emits bounded domain counters only, never exception text or credentials. */

@@ -105,7 +105,7 @@ export async function readPreparedIncidentSnapshotItem(
     };
   } catch (error: unknown) {
     if (error instanceof PostgresqlIncidentSnapshotStoredValueError) throw error;
-    throw new PostgresqlIncidentSnapshotStoredValueError();
+    throw new PostgresqlIncidentSnapshotStoredValueError({ cause: error });
   }
 }
 

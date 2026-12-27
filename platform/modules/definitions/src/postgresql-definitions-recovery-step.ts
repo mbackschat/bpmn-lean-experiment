@@ -1,4 +1,5 @@
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import type { RecoveryCause } from "@bpmn-lean/platform-recovery-runtime";
 
 export const PostgresqlDefinitionsRecoveryStepKind = {
   Complete: "complete",
@@ -64,6 +65,7 @@ export type PostgresqlDefinitionsRecoveryStepResult =
         | typeof PostgresqlDefinitionsRecoveryStepKind.Complete
         | typeof PostgresqlDefinitionsRecoveryStepKind.Undecided;
       apply: (session: PostgresqlSession) => Promise<void>;
+      cause: RecoveryCause;
     }>
   | Readonly<{
       kind: typeof PostgresqlDefinitionsRecoveryStepKind.Intermediate;
@@ -75,17 +77,20 @@ export type PostgresqlDefinitionsRecoveryStepResult =
   | Readonly<{
       kind: typeof PostgresqlDefinitionsRecoveryStepKind.Retry;
       reason: PostgresqlDefinitionsRecoveryRetryReason;
+      cause: RecoveryCause;
     }>
   | Readonly<{
       kind: typeof PostgresqlDefinitionsRecoveryStepKind.Fail;
       code: PostgresqlDefinitionsRecoveryFailureCode;
       evidence: PostgresqlDefinitionsRecoveryFailureEvidence;
+      cause: RecoveryCause;
     }>;
 
 export function completeWithoutDatabaseChange(): PostgresqlDefinitionsRecoveryStepResult {
   return {
     kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
     apply: async () => undefined,
+    cause: null,
   };
 }
 
@@ -93,18 +98,20 @@ export function completeWithoutDatabaseChange(): PostgresqlDefinitionsRecoverySt
 export function undecidedStart(
   apply: (session: PostgresqlSession) => Promise<void> = async () => undefined,
 ): PostgresqlDefinitionsRecoveryStepResult {
-  return { kind: PostgresqlDefinitionsRecoveryStepKind.Undecided, apply };
+  return { kind: PostgresqlDefinitionsRecoveryStepKind.Undecided, apply, cause: null };
 }
 
 /** What the engine deployment serves, reads or holds keeps a stored start from being sent, so the row stays as it is and waits. */
 export function unreadyStart(): PostgresqlDefinitionsRecoveryStepResult {
-  return { kind: PostgresqlDefinitionsRecoveryStepKind.Undecided, apply: async () => undefined };
+  return { kind: PostgresqlDefinitionsRecoveryStepKind.Undecided, apply: async () => undefined, cause: null };
 }
 
-export function retryHostUnavailable(): PostgresqlDefinitionsRecoveryStepResult {
+/** `cause` is `null` where the host answered that it cannot tell. */
+export function retryHostUnavailable(cause: RecoveryCause): PostgresqlDefinitionsRecoveryStepResult {
   return {
     kind: PostgresqlDefinitionsRecoveryStepKind.Retry,
     reason: PostgresqlDefinitionsRecoveryRetryReason.HostUnavailable,
+    cause,
   };
 }
 
@@ -113,6 +120,7 @@ export function retryStartPending(): PostgresqlDefinitionsRecoveryStepResult {
   return {
     kind: PostgresqlDefinitionsRecoveryStepKind.Retry,
     reason: PostgresqlDefinitionsRecoveryRetryReason.StartPending,
+    cause: null,
   };
 }
 
@@ -121,20 +129,22 @@ export function retryEvidenceMissing(): PostgresqlDefinitionsRecoveryStepResult 
   return {
     kind: PostgresqlDefinitionsRecoveryStepKind.Retry,
     reason: PostgresqlDefinitionsRecoveryRetryReason.EvidenceMissing,
+    cause: null,
   };
 }
 
 export function failRecovery(
   code: PostgresqlDefinitionsRecoveryFailureCode,
   evidence: PostgresqlDefinitionsRecoveryFailureEvidence,
+  cause: RecoveryCause,
 ): PostgresqlDefinitionsRecoveryStepResult {
-  return { kind: PostgresqlDefinitionsRecoveryStepKind.Fail, code, evidence };
+  return { kind: PostgresqlDefinitionsRecoveryStepKind.Fail, code, evidence, cause };
 }
 
 /** Distinguishes retained-value decoding from driver or connectivity failures. */
 export class PostgresqlDefinitionsRecoveryStoredValueError extends Error {
-  constructor() {
-    super("stored Definitions recovery value is invalid");
+  constructor(cause: unknown) {
+    super("stored Definitions recovery value is invalid", { cause });
     this.name = "PostgresqlDefinitionsRecoveryStoredValueError";
   }
 }

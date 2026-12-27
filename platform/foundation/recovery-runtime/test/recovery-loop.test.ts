@@ -15,6 +15,7 @@ import {
 import type {
   ClaimCandidatesInput,
   FailLeaseInput,
+  RecoveryCause,
   RecoveryLease,
   RecoveryLeaseStore,
   RecoveryLoopOptions,
@@ -150,13 +151,15 @@ test("runs handlers after claims close and bounds independent work concurrency",
           case 1:
             return {
               kind: RecoveryHandlerOutcomeKind.Complete,
+              cause: null,
               apply: async () => undefined,
             };
           case 2:
-            return { kind: RecoveryHandlerOutcomeKind.Retry };
+            return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
           case 3:
             return {
               kind: RecoveryHandlerOutcomeKind.Fail,
+              cause: null,
               failureCode: "poisoned",
               failureEvidence: Uint8Array.of(0, 255),
             };
@@ -187,6 +190,7 @@ test("an undecided item keeps its lease's count and waits longer after every att
     retryDelayMs: 1_000,
     handle: async ({ attempt }) => ({
       kind: RecoveryHandlerOutcomeKind.Undecided,
+      cause: null,
       ...(attempt === 2 ? {} : { apply: async () => { written.push(attempt); } }),
     }),
   }));
@@ -201,7 +205,7 @@ test("the wait of an undecided item never falls below the family's own delay", a
   for (const [retryDelayMs, expected] of [[3_600_000, 3_600_000], [0, 0]] as const) {
     const store = new FakeLeaseStore([{ ...lease(1), attempt: Number.MAX_SAFE_INTEGER }]);
     await new RecoveryLoop(store, loopOptions({
-      retryDelayMs, handle: async () => ({ kind: RecoveryHandlerOutcomeKind.Undecided }),
+      retryDelayMs, handle: async () => ({ kind: RecoveryHandlerOutcomeKind.Undecided, cause: null }),
     })).runOnce();
     assert.deepEqual(store.retryDelaysMs, [expected]);
   }
@@ -211,7 +215,7 @@ test("an item that merely could not be worked on waits the family's own delay", 
   const store = new FakeLeaseStore([{ ...lease(1), attempt: 9 }, { ...lease(2), attempt: 9 }]);
   const loop = new RecoveryLoop(store, loopOptions({
     handle: async ({ itemKey }) => {
-      if (itemKey[0] === 1) return { kind: RecoveryHandlerOutcomeKind.Retry };
+      if (itemKey[0] === 1) return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
       throw new Error("infrastructure");
     },
   }));
@@ -253,6 +257,7 @@ test("binds guarded intermediate applies to the current lease without spanning e
         events.push("external-work");
         return {
           kind: RecoveryHandlerOutcomeKind.Complete,
+          cause: null,
           apply: async () => {
             events.push("final-apply");
           },
@@ -288,7 +293,7 @@ test("an item whose key cannot be recovered fails for good unseen by the handler
   const loop = new RecoveryLoop(store, loopOptions({
     handle: async ({ itemKey }) => {
       handled.push(itemKey);
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined };
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
     },
   }));
   assert.deepEqual(await loop.runOnce(), { claimed: 2, completed: 1, retried: 0, permanentlyFailed: 1, leaseLost: 0, errors: 0 });
@@ -314,6 +319,7 @@ test("a timed-out handler retries while unrelated work completes", async () => {
         }
         return {
           kind: RecoveryHandlerOutcomeKind.Complete,
+          cause: null,
           apply: async () => undefined,
         };
       },
@@ -324,6 +330,74 @@ test("a timed-out handler retries while unrelated work completes", async () => {
   assert.equal(result.completed, 1);
   assert.equal(result.retried, 1);
   assert.equal(result.errors, 0);
+});
+
+test("a caught error is reported once, whatever becomes of its item, and a caught nothing is not", async () => {
+  const thrown = new TypeError("stored text");
+  const answered = new Error("host unreachable");
+  const reported: unknown[] = [];
+  const store = new FakeLeaseStore([lease(1), lease(2), lease(3), lease(4), lease(5), lease(6)]);
+  const loop = new RecoveryLoop(store, loopOptions({
+    reportFailure: (error) => { reported.push(error); },
+    handle: async ({ itemKey }) => {
+      const cause = { error: answered };
+      switch (itemKey[0]) {
+        case 1: throw thrown;
+        case 2: return { kind: RecoveryHandlerOutcomeKind.Retry, cause };
+        case 3: return { kind: RecoveryHandlerOutcomeKind.Undecided, cause };
+        case 4: return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause };
+        case 5: return { kind: RecoveryHandlerOutcomeKind.Fail, failureCode: "poisoned", failureEvidence: Uint8Array.of(1), cause };
+        default: return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
+      }
+    },
+  }));
+  assert.deepEqual(await loop.runOnce(), { claimed: 6, completed: 1, retried: 4, permanentlyFailed: 1, leaseLost: 0, errors: 0 });
+  assert.deepEqual(reported.map((error) => error === thrown ? "thrown" : error === answered ? "answered" : error), ["thrown", "answered", "answered", "answered", "answered"]);
+});
+
+test("a reporter that throws changes nothing that becomes of an item", async () => {
+  const run = async (reportFailure: () => void) => {
+    const store = new FakeLeaseStore([lease(1), lease(2), lease(3)]);
+    const result = await new RecoveryLoop(store, loopOptions({
+      reportFailure,
+      handle: async ({ itemKey }) => {
+        const cause = { error: new Error("caught") };
+        if (itemKey[0] === 1) throw cause.error;
+        return itemKey[0] === 2
+          ? { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause }
+          : { kind: RecoveryHandlerOutcomeKind.Undecided, cause };
+      },
+    })).runOnce();
+    return { result, delays: store.retryDelaysMs };
+  };
+  let told = 0;
+  const failing = await run(() => { told += 1; throw new Error("no sink"); });
+  assert.equal(told, 3);
+  assert.deepEqual(failing, await run(() => undefined));
+});
+
+test("a failed settlement is reported, and the first one of a batch reaches the observer beside its result", async () => {
+  const controller = new AbortController();
+  const [first, second] = [new Error("connection lost"), new Error("connection refused")];
+  const reported: unknown[] = [];
+  const observed: Array<Readonly<{ run: RecoveryLoopRun; settlementFailure: RecoveryCause }>> = [];
+  const loop = new RecoveryLoop(new FakeLeaseStore([lease(1), lease(2)]), loopOptions({
+    reportFailure: (error) => { reported.push(error); },
+    handle: async ({ itemKey }) => ({
+      kind: RecoveryHandlerOutcomeKind.Complete,
+      apply: async () => { throw itemKey[0] === 1 ? first : second; },
+      cause: null,
+    }),
+  }));
+  await loop.runUntilAborted(controller.signal, (run, settlementFailure) => {
+    observed.push({ run, settlementFailure });
+    controller.abort();
+  });
+  assert.deepEqual(observed.map(({ run }) => run), [{ claimed: 2, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 2 }]);
+  assert.equal(observed[0]?.settlementFailure?.error, first);
+  assert.equal(reported.length, 2);
+  assert.equal(reported[0], first);
+  assert.equal(reported[1], second);
 });
 
 test("reports every polling result before sleeping or starting another batch", async () => {
@@ -398,7 +472,9 @@ function loopOptions(
     handle: async () => ({
       kind: RecoveryHandlerOutcomeKind.Complete,
       apply: async () => undefined,
+      cause: null,
     }),
+    reportFailure: () => undefined,
     ...overrides,
   };
 }

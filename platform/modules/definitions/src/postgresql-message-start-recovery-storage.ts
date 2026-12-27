@@ -33,8 +33,8 @@ export async function readMessageStartRecoveryRecord(
   if (row === undefined) return null;
   try {
     return requireOwnPublication(publicationId, decodePostgresqlMessageStartPublicationRecord(row));
-  } catch {
-    throw new PostgresqlDefinitionsRecoveryStoredValueError();
+  } catch (error: unknown) {
+    throw new PostgresqlDefinitionsRecoveryStoredValueError(error);
   }
 }
 

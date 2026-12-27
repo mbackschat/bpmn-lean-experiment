@@ -76,6 +76,7 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
       return failRecovery(
         PostgresqlDefinitionsRecoveryFailureCode.StoredCorruption,
         PostgresqlDefinitionsRecoveryFailureEvidence.StoredRow,
+        { error },
       );
     }
     if (record === null) return completeWithoutDatabaseChange();
@@ -91,6 +92,7 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
           ? failRecovery(
               PostgresqlDefinitionsRecoveryFailureCode.StoredCorruption,
               PostgresqlDefinitionsRecoveryFailureEvidence.Lifecycle,
+              null,
             )
           : await this.#observe(
               record,
@@ -116,20 +118,23 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
     const request = await this.#request(record);
     if (isFailure(request)) return request;
     const [answer] = await Promise.allSettled([this.#options.host[operation](request)]);
+    const unanswered = answer.status === "rejected" ? { error: answer.reason } : null;
     const current = await readDefinitionScheduleRecoveryRecord(this.#options.runtime, record.reference, false);
     if (current !== null && isTerminalSchedule(current.state)) {
       // The row was perhaps cleaned up before this call created a Schedule, answered or not, whether that is recorded yet or
       // not; nobody else would remove it, and Temporal keeps a paused one for good.
       try {
         await this.#options.host.delete(request);
-      } catch {
-        return retryHostUnavailable();
+      } catch (error: unknown) {
+        return retryHostUnavailable({ error: unanswered === null ? error : new AggregateError([unanswered.error, error]) });
       }
     }
     // A failure is recorded for good, unlike a change, which its fence compares with the row: the row may be another since
     // the call, and the answer then says nothing against it.
-    if (!isDeepStrictEqual(current, record)) return completeWithoutDatabaseChange();
-    return answer.status === "rejected" ? retryHostUnavailable() : applyHostResult(record, answer.value, expectPaused);
+    if (!isDeepStrictEqual(current, record)) {
+      return { kind: PostgresqlDefinitionsRecoveryStepKind.Complete, apply: async () => undefined, cause: unanswered };
+    }
+    return answer.status === "rejected" ? retryHostUnavailable(unanswered) : applyHostResult(record, answer.value, expectPaused);
   }
 
   async #finish(
@@ -147,8 +152,8 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
     try {
       // A stopped Schedule stays until no create still under way could make one that fires; a later step asks again.
       if (!await this.#options.host.delete(request)) return completeWithoutDatabaseChange();
-    } catch {
-      return retryHostUnavailable();
+    } catch (error: unknown) {
+      return retryHostUnavailable({ error });
     }
     return apply(
       record,
@@ -165,7 +170,7 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
       retained = await readRetainedDefinitionArtifacts(this.#options.artifacts, record.definition);
     } catch (error: unknown) {
       if (!(error instanceof DefinitionArtifactIntegrityError)) throw error;
-      return failRecovery(PostgresqlDefinitionsRecoveryFailureCode.MissingArtifact, PostgresqlDefinitionsRecoveryFailureEvidence.Artifact);
+      return failRecovery(PostgresqlDefinitionsRecoveryFailureCode.MissingArtifact, PostgresqlDefinitionsRecoveryFailureEvidence.Artifact, { error });
     }
     return {
       ...retained,
@@ -198,17 +203,19 @@ function applyHostResult(
 ): PostgresqlDefinitionsRecoveryStepResult {
   switch (result.phase) {
     case DefinitionScheduleHostPhase.Unserved:
-      return retryHostUnavailable();
+      return retryHostUnavailable(null);
     case DefinitionScheduleHostPhase.IntegrityFailure:
       return failRecovery(
         PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
         PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
+        null,
       );
     case DefinitionScheduleHostPhase.Pending:
       if (result.paused !== expectPaused) {
         return failRecovery(
           PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
           PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
+          null,
         );
       }
       if (expectPaused) {
@@ -222,6 +229,7 @@ function applyHostResult(
         return failRecovery(
           PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
           PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
+          null,
         );
       }
       // The action won any cancellation; the row keeps its state until the engine answers the firing.
@@ -233,6 +241,7 @@ function applyHostResult(
         return failRecovery(
           PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
           PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
+          null,
         );
       }
       return apply(record, { state: DefinitionScheduleState.Refused, refusalCode: result.code });
@@ -241,6 +250,7 @@ function applyHostResult(
         return failRecovery(
           PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
           PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
+          null,
         );
       }
       return apply(record, {
@@ -263,6 +273,7 @@ function apply(
   const publication = confirmation === null ? null : structuredClone(confirmation);
   return {
     kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
+    cause: null,
     apply: async (session) => {
       await applyDefinitionScheduleRecovery(
         session,

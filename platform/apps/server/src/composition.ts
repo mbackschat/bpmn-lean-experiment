@@ -101,6 +101,11 @@ import {
 import {
   createStderrInternalFailureReporter,
 } from "./internal-failure-stderr-reporter.js";
+import {
+  ServiceFailureFamily,
+  createStderrServiceFailureReporter,
+} from "./service-failure-reporter.js";
+import type { ServiceFailureReporter } from "./service-failure-reporter.js";
 import { requireReadableLocalStores } from "./local-store-epochs.js";
 import {
   NodePlatformServerRuntime,
@@ -131,6 +136,8 @@ export type PlatformServerCompositionOverrides = Readonly<{
   engineHostRuntime?: EngineHostRuntime;
   /** Where every HTTP boundary reports an unexpected failure; one JSON line on stderr when absent. */
   reportInternalFailure?: InternalFailureReporter;
+  /** Told what a service answered for although the engine failed it; a bounded number of JSON lines on stderr when absent. */
+  reportServiceFailure?: ServiceFailureReporter;
 }>;
 
 /** Selects exactly one complete local or shared storage composition. */
@@ -140,11 +147,12 @@ export async function createPlatformServer(
 ): Promise<PlatformServerRuntime> {
   const snapshot = snapshotPlatformServerConfig(config);
   const reportInternalFailure = overrides.reportInternalFailure ?? createStderrInternalFailureReporter();
+  const reportServiceFailure = overrides.reportServiceFailure ?? createStderrServiceFailureReporter();
   switch (snapshot.storageMode) {
     case PlatformStorageMode.Local:
-      return await (overrides.createLocalServer ?? ((local) => createLocalPlatformServer(local, overrides.engineHostRuntime, reportInternalFailure)))(snapshot);
+      return await (overrides.createLocalServer ?? ((local) => createLocalPlatformServer(local, overrides.engineHostRuntime, reportInternalFailure, reportServiceFailure)))(snapshot);
     case PlatformStorageMode.Shared:
-      return await (overrides.createSharedServer ?? ((shared) => createSharedPlatformServer(shared, { reportInternalFailure })))(snapshot);
+      return await (overrides.createSharedServer ?? ((shared) => createSharedPlatformServer(shared, { reportInternalFailure, reportServiceFailure })))(snapshot);
   }
 }
 
@@ -153,6 +161,7 @@ async function createLocalPlatformServer(
   snapshot: ValidatedPlatformServerConfig,
   engineHostRuntime: EngineHostRuntime | undefined,
   reportInternalFailure: InternalFailureReporter,
+  reportServiceFailure: ServiceFailureReporter,
 ): Promise<PlatformServerRuntime> {
   const staticAssets = snapshot.webAssetDirectory === null
     ? []
@@ -481,6 +490,7 @@ async function createLocalPlatformServer(
         generateId: randomUUID,
         now: () => new Date(),
       }),
+      reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.WorkCompletion, error),
     });
     await new WorkCompletionReconciliationService({
       repository: work,

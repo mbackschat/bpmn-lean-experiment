@@ -72,6 +72,7 @@ export class PostgresqlConfirmedRegistrationRecoveryStep {
       return failRecovery(
         PostgresqlDefinitionsRecoveryFailureCode.StoredCorruption,
         PostgresqlDefinitionsRecoveryFailureEvidence.StoredRow,
+        { error },
       );
     }
     if (
@@ -84,6 +85,7 @@ export class PostgresqlConfirmedRegistrationRecoveryStep {
     const expected = structuredClone(current);
     return {
       kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
+      cause: null,
       apply: async (session) => {
         await this.#apply(session, expected);
       },

@@ -5,6 +5,7 @@ import {
   RecoveryLeaseLostError,
 } from "@bpmn-lean/platform-recovery-runtime";
 import type {
+  RecoveryCause,
   RecoveryDatabase,
   RecoveryHandlerContext,
   RecoveryHandlerOutcome,
@@ -40,6 +41,7 @@ export class PostgresqlWorkCompletionRecoveryStep {
     const actionId = decodePostgresqlWorkText(Buffer.from(lease.itemKey), "Work completion candidate key");
     const database = leaseFencedDatabase(runtime, context);
     const repository = this.options.repository?.(database) ?? new PostgresqlWorkRepository(database);
+    let cause: RecoveryCause = null;
     const submission = new WorkCompletionSubmission({
       repository,
       gateway: {
@@ -49,16 +51,18 @@ export class PostgresqlWorkCompletionRecoveryStep {
       auditEvents,
       // The `work.audit` family delivers what the transitions leave in the outbox.
       outbox: { reconcileAll: async () => undefined },
+      reportFailure: (error) => { cause ??= { error }; },
     });
     try {
       const result = await recoverCompletion(repository, submission, actionId);
-      return result?.state === "indeterminate" ? { kind: RecoveryHandlerOutcomeKind.Undecided } : nothingLeft;
+      return result?.state === "indeterminate" ? { kind: RecoveryHandlerOutcomeKind.Undecided, cause } : { ...nothingLeft, cause };
     } catch (error: unknown) {
-      if (error instanceof RecoveryLeaseLostError) return nothingLeft;
+      if (error instanceof RecoveryLeaseLostError) return { ...nothingLeft, cause };
       if (error instanceof WorkCompletionIntegrityError || error instanceof WorkRepositoryIntegrityError ||
           error instanceof WorkRepositoryStoredValueError) {
         return {
           kind: RecoveryHandlerOutcomeKind.Fail,
+          cause: { error },
           failureCode: "work-completion-integrity",
           failureEvidence: new TextEncoder().encode(JSON.stringify([error.name, error.message.slice(0, 500)])),
         };
@@ -68,7 +72,8 @@ export class PostgresqlWorkCompletionRecoveryStep {
   }
 }
 
-const nothingLeft: RecoveryHandlerOutcome = {
+const nothingLeft = {
   kind: RecoveryHandlerOutcomeKind.Complete,
   apply: async () => undefined,
-};
+  cause: null,
+} as const satisfies RecoveryHandlerOutcome;

@@ -8,11 +8,13 @@ Claims and retry eligibility use the PostgreSQL database clock. Claim transactio
 
 A module whose recovery uses its server's own transitions gives its repository `leaseFencedDatabase`: every transaction then proves the lease first and throws `RecoveryLeaseLostError` once it is lost. A handler that could not decide its item returns `Undecided`, with what it has to write as `apply`: the loop alone computes the delay, which doubles with every attempt. Completing the lease of an item that stays a candidate would instead delete the attempt count and poll the item without pause. A handler asks an engine through `answerWithinAttempt`, so that a silent one leaves time to record that no answer came.
 
+Every outcome names its `cause`: the error the handler caught, or `null` where it caught none, so that a handler that answers an error with an outcome cannot lose it unseen. The loop gives each cause, what a handler throws and each failed settlement to `reportFailure`, whose own failure changes nothing, and stores none of them.
+
 `recoverAtStart` serves the local mode, which has no Worker: it takes every open item one step at the platform's start, all at once and within a bounded wait, and reports each failure by itself; `readableItems` does the same for a stored identity that cannot be read. A SQLite repository selects such an identity as bytes and reads it through `withExactTexts`, because SQLite's own text turns a damaged one into another name instead of failing.
 
 `OpenRegistrations` also serves the local mode: it gives a work or incident list the registrations it has to cover and, above the ceiling, asks some of them whether they have ended ([rule](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#registrations-that-count-toward-the-ceiling)).
 
-The continuous polling API requires an observer and reports every bounded run before sleeping or starting another batch. Observer failures propagate to the application supervisor so permanent failures, lease loss, and infrastructure errors cannot disappear inside a silent loop.
+The continuous polling API requires an observer and reports every bounded run, with the first error behind its `errors`, before sleeping or starting another batch. Observer failures propagate to the application supervisor so permanent failures, lease loss, and infrastructure errors cannot disappear inside a silent loop.
 
 The default package test is database-free. Run the explicit PostgreSQL 18 witness through the repository wrapper:
 

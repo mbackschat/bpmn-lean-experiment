@@ -1,4 +1,5 @@
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import type { RecoveryCause } from "@bpmn-lean/platform-recovery-runtime";
 
 export const PostgresqlOperateRecoveryStepKind = {
   Complete: "complete",
@@ -48,7 +49,7 @@ export type PostgresqlOperateRecoveryFailureEvidence =
     keyof typeof PostgresqlOperateRecoveryFailureEvidence
   ];
 
-export type PostgresqlOperateRecoveryStepResult =
+export type PostgresqlOperateRecoveryStepResult = Readonly<{ cause: RecoveryCause }> & (
   | Readonly<{
       kind: typeof PostgresqlOperateRecoveryStepKind.Complete;
       apply: (session: PostgresqlSession) => Promise<void>;
@@ -65,7 +66,8 @@ export type PostgresqlOperateRecoveryStepResult =
       kind: typeof PostgresqlOperateRecoveryStepKind.Fail;
       code: PostgresqlOperateRecoveryFailureCode;
       evidence: PostgresqlOperateRecoveryFailureEvidence;
-    }>;
+    }>
+);
 
 /** Signals that the prepared cursor or identity lost its lease-fenced database image. */
 export class PostgresqlOperateRecoveryFenceError extends Error {
@@ -79,23 +81,29 @@ export function completeWithoutDatabaseChange(): PostgresqlOperateRecoveryStepRe
   return {
     kind: PostgresqlOperateRecoveryStepKind.Complete,
     apply: async () => undefined,
+    cause: null,
   };
 }
 
 /** `apply` writes what the attempt learned, if anything. */
-export function undecided(apply?: (session: PostgresqlSession) => Promise<void>): PostgresqlOperateRecoveryStepResult {
-  return { kind: PostgresqlOperateRecoveryStepKind.Undecided, ...(apply === undefined ? {} : { apply }) };
+export function undecided(
+  cause: RecoveryCause,
+  apply?: (session: PostgresqlSession) => Promise<void>,
+): PostgresqlOperateRecoveryStepResult {
+  return { kind: PostgresqlOperateRecoveryStepKind.Undecided, cause, ...(apply === undefined ? {} : { apply }) };
 }
 
 export function retry(
   reason: PostgresqlOperateRecoveryRetryReason,
+  cause: RecoveryCause,
 ): PostgresqlOperateRecoveryStepResult {
-  return { kind: PostgresqlOperateRecoveryStepKind.Retry, reason };
+  return { kind: PostgresqlOperateRecoveryStepKind.Retry, reason, cause };
 }
 
 export function fail(
   code: PostgresqlOperateRecoveryFailureCode,
   evidence: PostgresqlOperateRecoveryFailureEvidence,
+  cause: RecoveryCause,
 ): PostgresqlOperateRecoveryStepResult {
-  return { kind: PostgresqlOperateRecoveryStepKind.Fail, code, evidence };
+  return { kind: PostgresqlOperateRecoveryStepKind.Fail, code, evidence, cause };
 }

@@ -30,7 +30,11 @@ import {
   PostgresqlDefinitionsRecoveryFailureEvidence,
   DefinitionScheduleHostPhase,
 } from "@bpmn-lean/platform-definitions";
-import type { DefinitionScheduleHostResult, PostgresqlDefinitionScheduleRecoveryStepOptions } from "@bpmn-lean/platform-definitions";
+import type {
+  DefinitionScheduleHostResult,
+  PostgresqlDefinitionScheduleRecoveryStepOptions,
+  PostgresqlDefinitionsRecoveryStepResult,
+} from "@bpmn-lean/platform-definitions";
 import { PostgresqlDirectStartRecoveryStep } from "@bpmn-lean/platform-definitions";
 import {
   PostgresqlMessageStartRecoveryStep,
@@ -434,7 +438,9 @@ if (baseUrl === undefined) {
             await runtime.query({ text: "UPDATE bpmn_platform.exact_artifacts SET bytes = $1, byte_length = $2 WHERE sha256 = $3", values: [corrupt, corrupt.length, failedSha256] });
           }
           const recovery = new PostgresqlDefinitionScheduleRecoveryStep({ runtime, artifacts, host: value.host });
-          assert.deepEqual(await recovery.prepare(scheduleKey(value.record)), {
+          const { cause, ...step } = settled(await recovery.prepare(scheduleKey(value.record)));
+          assert.ok(cause?.error instanceof Error);
+          assert.deepEqual(step, {
             kind: PostgresqlDefinitionsRecoveryStepKind.Fail,
             code: PostgresqlDefinitionsRecoveryFailureCode.MissingArtifact,
             evidence: PostgresqlDefinitionsRecoveryFailureEvidence.Artifact,
@@ -456,6 +462,7 @@ if (baseUrl === undefined) {
       assert.deepEqual(await recovery.prepare(scheduleKey(value.record)), {
         kind: PostgresqlDefinitionsRecoveryStepKind.Retry,
         reason: PostgresqlDefinitionsRecoveryRetryReason.HostUnavailable,
+        cause: { error: unavailable },
       });
       assert.deepEqual(value.calls, [operation]);
       assert.deepEqual(await value.schedules.get(value.record.reference), value.before);
@@ -491,7 +498,9 @@ if (baseUrl === undefined) {
 
     for (const undecided of ["unavailable", "undecided"] as const) {
       secondAnswer = undecided;
-      assert.deepEqual(await recovery.prepare(key), {
+      const { cause, ...step } = settled(await recovery.prepare(key));
+      assert.equal(cause === null, undecided === "undecided");
+      assert.deepEqual(step, {
         kind: PostgresqlDefinitionsRecoveryStepKind.Retry,
         reason: PostgresqlDefinitionsRecoveryRetryReason.HostUnavailable,
       });
@@ -662,4 +671,10 @@ if (baseUrl === undefined) {
     await apply(runtime, described);
     assert.equal((await publications.get(lostRecord.publicationId))?.state, "accepted");
   });
+}
+
+function settled(
+  step: PostgresqlDefinitionsRecoveryStepResult,
+): Exclude<PostgresqlDefinitionsRecoveryStepResult, { kind: typeof PostgresqlDefinitionsRecoveryStepKind.Intermediate }> {
+  return step.kind === PostgresqlDefinitionsRecoveryStepKind.Intermediate ? assert.fail("the step has not ended") : step;
 }

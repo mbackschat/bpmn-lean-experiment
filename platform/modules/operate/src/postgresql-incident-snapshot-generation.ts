@@ -133,8 +133,8 @@ export async function completeIncidentSnapshotGenerationIfReady(
 }
 
 export class PostgresqlIncidentSnapshotStoredValueError extends Error {
-  constructor() {
-    super("stored PostgreSQL incident snapshot value is invalid");
+  constructor(options?: ErrorOptions) {
+    super("stored PostgreSQL incident snapshot value is invalid", options);
     this.name = "PostgresqlIncidentSnapshotStoredValueError";
   }
 }

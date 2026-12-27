@@ -281,6 +281,7 @@ async function withPlatform(
           work: { findVisibleTask: nobody, readStructuredTask: nobody },
           details: { findVisibleTaskDetail: nobody },
           actors: { resolveActor: () => assert.fail("recovery resolves no actor") },
+          reportFailure: () => undefined,
           repository,
           gateway: {
             completeWork: async (request) => {

@@ -10,7 +10,7 @@ import {
   PostgresqlDirectStartRecoveryStep,
   PostgresqlMessageStartRecoveryStep,
 } from "@bpmn-lean/platform-definitions";
-import type { DefinitionMetadata } from "@bpmn-lean/platform-definitions";
+import type { DefinitionMetadata, PostgresqlDefinitionsRecoveryStepResult } from "@bpmn-lean/platform-definitions";
 import { readyStart } from "./support/direct-start-host.ts";
 
 test("Definitions recovery exposes one erasable closed step result", () => {
@@ -168,10 +168,12 @@ test("PostgreSQL direct recovery rejects missing, empty, and noncanonical comman
       },
     });
 
+    const { cause, ...step } = await recovery.prepare(
+      new TextEncoder().encode(JSON.stringify(["corrupt-command-instance"])),
+    ) as Extract<PostgresqlDefinitionsRecoveryStepResult, { kind: "fail" }>;
+    assert.ok(cause?.error instanceof Error && cause.error.cause instanceof Error);
     assert.deepEqual(
-      await recovery.prepare(
-        new TextEncoder().encode(JSON.stringify(["corrupt-command-instance"])),
-      ),
+      step,
       {
         kind: PostgresqlDefinitionsRecoveryStepKind.Fail,
         code: PostgresqlDefinitionsRecoveryFailureCode.StoredCorruption,

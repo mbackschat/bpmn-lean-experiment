@@ -57,6 +57,7 @@ test("advances reserved and outcome states only through separate apply callbacks
     assert.deepEqual(await fixture.reconciliation.reconcileAction(binding.actionId, attempt), {
       kind: "retry",
       reason: "reservedAuditPending",
+      cause: null,
     });
     assert.equal(fixture.gatewayCalls.length, 0);
     assert.equal(fixture.delivered.length, 0);
@@ -112,6 +113,7 @@ test("defers an indeterminate action when its reserved audit is pending again", 
     assert.deepEqual(await fixture.reconciliation.reconcileAction(binding.actionId, attempt), {
       kind: "retry",
       reason: "reservedAuditPending",
+      cause: null,
     });
     assert.equal(fixture.gatewayCalls.length, 0);
     assert.deepEqual(fixture.delivered, []);

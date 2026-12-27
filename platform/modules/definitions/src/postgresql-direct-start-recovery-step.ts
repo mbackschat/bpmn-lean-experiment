@@ -65,6 +65,7 @@ export class PostgresqlDirectStartRecoveryStep {
       return failRecovery(
         PostgresqlDefinitionsRecoveryFailureCode.StoredCorruption,
         PostgresqlDefinitionsRecoveryFailureEvidence.StoredRow,
+        { error },
       );
     }
     if (record === null) return completeWithoutDatabaseChange();
@@ -74,6 +75,7 @@ export class PostgresqlDirectStartRecoveryStep {
           return failRecovery(
             PostgresqlDefinitionsRecoveryFailureCode.StoredCorruption,
             PostgresqlDefinitionsRecoveryFailureEvidence.RetainedIntent,
+            null,
           );
         }
         return await this.#dispatch(record);
@@ -95,8 +97,8 @@ export class PostgresqlDirectStartRecoveryStep {
     let readiness: DirectProcessInstanceReadiness;
     try {
       readiness = await this.#options.host.ready(directReservation(record));
-    } catch {
-      return retryHostUnavailable();
+    } catch (error: unknown) {
+      return retryHostUnavailable({ error });
     }
     if (readiness.status === "undecided") return unreadyStart();
     if (readiness.status !== "ready") return transition(record, ConfirmedProcessInstanceState.IntegrityFailure);
@@ -119,8 +121,8 @@ export class PostgresqlDirectStartRecoveryStep {
         let result;
         try {
           result = await start();
-        } catch {
-          return retryHostUnavailable();
+        } catch (error: unknown) {
+          return retryHostUnavailable({ error });
         }
         switch (result.status) {
           case "started":
@@ -141,8 +143,8 @@ export class PostgresqlDirectStartRecoveryStep {
     let description;
     try {
       description = await this.#options.host.describe(directReservation(record));
-    } catch {
-      return retryHostUnavailable();
+    } catch (error: unknown) {
+      return retryHostUnavailable({ error });
     }
     switch (description.status) {
       case "matching":
@@ -160,7 +162,7 @@ export class PostgresqlDirectStartRecoveryStep {
       case "divergent":
         return transition(record, ConfirmedProcessInstanceState.IntegrityFailure);
       case "unavailable":
-        return retryHostUnavailable();
+        return retryHostUnavailable(null);
       default:
         return assertNever(description.status);
     }
@@ -176,6 +178,7 @@ function transition(
   const expected = structuredClone(record);
   return {
     kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
+    cause: null,
     apply: async (session) => {
       await applyConfirmedRecoveryState(session, expected, next);
     },

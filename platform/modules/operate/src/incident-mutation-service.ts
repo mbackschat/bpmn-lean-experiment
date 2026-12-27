@@ -14,7 +14,7 @@ import type {
 } from "./incident-contracts.js";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { answerWithinAttempt } from "@bpmn-lean/platform-recovery-runtime";
-import type { RecoveryHandlerContext } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryCause, RecoveryHandlerContext } from "@bpmn-lean/platform-recovery-runtime";
 import { IncidentSnapshotUnavailableError, OperateIncidentIntegrityError } from "./incident-contracts.js";
 import type { IncidentAggregationService } from "./incident-aggregation-service.js";
 import type { IncidentActionAuditOutboxService } from "./incident-audit-outbox-service.js";
@@ -64,8 +64,9 @@ export type IncidentActionRecoveryResult =
   | Readonly<{
       kind: "complete" | "undecided";
       apply: (session: PostgresqlSession) => Promise<void>;
+      cause: RecoveryCause;
     }>
-  | Readonly<{ kind: "retry"; reason: "reservedAuditPending" }>;
+  | Readonly<{ kind: "retry"; reason: "reservedAuditPending"; cause: RecoveryCause }>;
 
 /** What is known of the submissions of one action before the present one. */
 const EarlierSubmission = Object.freeze({
@@ -225,7 +226,7 @@ export class IncidentMutationService {
     );
     switch (audit.kind) {
       case "pending":
-        return { kind: "retry", reason: "reservedAuditPending" };
+        return { kind: "retry", reason: "reservedAuditPending", cause: null };
       case "acknowledged": {
         const recovery = this.#requireRecovery();
         switch (retained.state) {
@@ -245,12 +246,13 @@ export class IncidentMutationService {
             };
           }
           case "submitting": {
-            const result = await this.#requestOutcome(retained.binding, earlier, attempt);
+            const { result, cause } = await this.#requestOutcome(retained.binding, earlier, attempt);
             const auditEvent = snapshotAuditEvent(
               this.#audit(retained.binding, result.state),
             );
             return {
               kind: result.state === "indeterminate" ? "undecided" : "complete",
+              cause,
               apply: async (session) => {
                 await recovery.applyRecoveryOutcome(
                   session,
@@ -321,7 +323,7 @@ export class IncidentMutationService {
     binding: IncidentActionBinding,
     earlier: EarlierSubmission,
   ): Promise<IncidentMutationSuccess> {
-    const result = await this.#requestOutcome(binding, earlier);
+    const { result } = await this.#requestOutcome(binding, earlier);
     const recorded = await this.#options.repository.recordOutcome(
       binding,
       result,
@@ -345,7 +347,7 @@ export class IncidentMutationService {
     binding: IncidentActionBinding,
     earlier: EarlierSubmission,
     attempt?: IncidentActionRecoveryAttempt,
-  ): Promise<IncidentActionResult> {
+  ): Promise<Readonly<{ result: IncidentActionResult; cause: RecoveryCause }>> {
     const ask = () => this.#options.gateway.submitIncidentOperation({
       locator: binding.locator,
       hostingProcessInstanceId: binding.hostingInstance.processInstanceId,
@@ -356,11 +358,14 @@ export class IncidentMutationService {
         attempt === undefined ? await ask() : await answerWithinAttempt(ask, attempt),
         binding,
       );
-      return result.state === "rejected" && earlier === EarlierSubmission.Uncertain
-        ? { state: "outcomeUnknown", actionId: result.actionId, interaction: result.interaction }
-        : result;
-    } catch {
-      return indeterminateResult(binding);
+      return {
+        result: result.state === "rejected" && earlier === EarlierSubmission.Uncertain
+          ? { state: "outcomeUnknown", actionId: result.actionId, interaction: result.interaction }
+          : result,
+        cause: null,
+      };
+    } catch (error: unknown) {
+      return { result: indeterminateResult(binding), cause: { error } };
     }
   }
 
@@ -389,7 +394,7 @@ export class IncidentMutationService {
 }
 
 function completeWithoutMutation(): IncidentActionRecoveryResult {
-  return { kind: "complete", apply: async () => undefined };
+  return { kind: "complete", apply: async () => undefined, cause: null };
 }
 
 function stimulusFor(binding: IncidentActionBinding): IncidentOperationStimulus {

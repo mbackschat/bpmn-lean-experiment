@@ -98,6 +98,11 @@ import {
   createStderrInternalFailureReporter,
 } from "./internal-failure-stderr-reporter.js";
 import {
+  ServiceFailureFamily,
+  createStderrServiceFailureReporter,
+} from "./service-failure-reporter.js";
+import type { ServiceFailureReporter } from "./service-failure-reporter.js";
+import {
   NodePlatformServerRuntime,
   closeAfterFailure,
   closeResources,
@@ -137,6 +142,8 @@ export type SharedPlatformServerCompositionOverrides = Readonly<{
   ) => Promise<void>;
   /** Where every HTTP boundary reports an unexpected failure; one JSON line on stderr when absent. */
   reportInternalFailure?: InternalFailureReporter;
+  /** Told what a service answered for although the engine failed it; a bounded number of JSON lines on stderr when absent. */
+  reportServiceFailure?: ServiceFailureReporter;
 }>;
 
 /** Creates one PostgreSQL-only API replica with no startup reconciliation or fleet query. */
@@ -166,6 +173,7 @@ export async function createSharedPlatformServer(
       engine,
       config.projectionMaxAgeMs,
       overrides.reportInternalFailure ?? createStderrInternalFailureReporter(),
+      overrides.reportServiceFailure ?? createStderrServiceFailureReporter(),
     );
   } catch (error: unknown) {
     return await closeAfterFailure(error, () => closeResources(engine === null ? [database] : [database, engine]));
@@ -179,6 +187,7 @@ function composeSharedPlatformServer(
   engine: BpmnEngineGatewayRuntime,
   projectionMaxAgeMs: number,
   reportInternalFailure: InternalFailureReporter,
+  reportServiceFailure: ServiceFailureReporter,
 ): PlatformServerRuntime {
   const artifacts = new PostgresqlExactArtifactStore(database);
   const definitions = new PostgresqlDefinitionRepository(database);
@@ -322,6 +331,7 @@ function composeSharedPlatformServer(
       generateId: randomUUID,
       now: () => new Date(),
     }),
+    reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.WorkCompletion, error),
   });
 
   const routes = createSharedRoutes({

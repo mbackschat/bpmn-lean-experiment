@@ -154,8 +154,8 @@ export async function completeWorkSnapshotGenerationIfReady(
 }
 
 export class PostgresqlWorkSnapshotStoredValueError extends Error {
-  constructor() {
-    super("stored Work snapshot generation value is invalid");
+  constructor(options?: ErrorOptions) {
+    super("stored Work snapshot generation value is invalid", options);
     this.name = "PostgresqlWorkSnapshotStoredValueError";
   }
 }
@@ -409,16 +409,16 @@ async function materializeNextBatch(
 function safeCount(value: unknown, label: string): number {
   try {
     return requireNonnegativeSafeInteger(numeric(value), label);
-  } catch {
-    throw new PostgresqlWorkSnapshotStoredValueError();
+  } catch (error: unknown) {
+    throw new PostgresqlWorkSnapshotStoredValueError({ cause: error });
   }
 }
 
 function positiveCount(value: unknown, label: string): number {
   try {
     return requirePositiveSafeInteger(numeric(value), label);
-  } catch {
-    throw new PostgresqlWorkSnapshotStoredValueError();
+  } catch (error: unknown) {
+    throw new PostgresqlWorkSnapshotStoredValueError({ cause: error });
   }
 }
 

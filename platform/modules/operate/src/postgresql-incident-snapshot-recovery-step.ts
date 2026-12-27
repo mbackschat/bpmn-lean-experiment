@@ -5,7 +5,7 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { answerWithinAttempt } from "@bpmn-lean/platform-recovery-runtime";
-import type { RecoveryHandlerContext } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryCause, RecoveryHandlerContext } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { IncidentOperationsGateway } from "./incident-contracts.js";
 import { snapshotObservationResult } from "./incident-values.js";
@@ -72,8 +72,8 @@ export class PostgresqlIncidentSnapshotRecoveryStep {
       );
     } catch (error: unknown) {
       return error instanceof PostgresqlIncidentSnapshotStoredValueError
-        ? failStored()
-        : retryUnavailable();
+        ? failStored(error)
+        : retryUnavailable(error);
     }
     if (prepared === null) return completeWithoutChange();
     if (prepared.currentRegistration.observation === "closed") {
@@ -83,34 +83,35 @@ export class PostgresqlIncidentSnapshotRecoveryStep {
         noIncidents,
         this.#options.maxIncidentsPerProcess,
         false,
+        null,
       );
     }
 
     const { locator } = prepared.currentRegistration;
-    const unreadable = () =>
-      complete(prepared, IncidentSnapshotObservationKind.Unreadable, noIncidents, this.#options.maxIncidentsPerProcess, true);
+    const unreadable = (error: unknown) =>
+      complete(prepared, IncidentSnapshotObservationKind.Unreadable, noIncidents, this.#options.maxIncidentsPerProcess, true, { error });
     let result: unknown;
     try {
       result = await answerWithinAttempt(
         async () => await this.#options.gateway.observeIncidents({ locator, hostingProcessInstanceId: processInstanceId }),
         attempt,
       );
-    } catch {
-      return unanswered(prepared, UnreadCause.Unanswered);
+    } catch (error: unknown) {
+      return unanswered(prepared, UnreadCause.Unanswered, { error });
     }
     let observation;
     try {
       observation = snapshotObservationResult(result, processInstanceId);
-    } catch {
-      return unreadable();
+    } catch (error: unknown) {
+      return unreadable(error);
     }
     switch (observation.status) {
       case "unknown":
-        return unanswered(prepared, UnreadCause.Unknown);
+        return unanswered(prepared, UnreadCause.Unknown, null);
       case "unavailable":
-        return unanswered(prepared, UnreadCause.Unanswered);
+        return unanswered(prepared, UnreadCause.Unanswered, null);
       case "unreadable":
-        return unreadable();
+        return unreadable(observation.cause);
       case "closed":
         return complete(
           prepared,
@@ -118,11 +119,12 @@ export class PostgresqlIncidentSnapshotRecoveryStep {
           noIncidents,
           this.#options.maxIncidentsPerProcess,
           true,
+          null,
         );
       case "observed": {
         const { unsupportedIncidents } = observation;
         if (observation.incidents.length + unsupportedIncidents.length > this.#options.maxIncidentsPerProcess) {
-          return unreadable();
+          return unreadable(new RangeError("the instance has more incidents than its ceiling allows"));
         }
         const incidents: PublicIncident[] = observation.incidents.map((published) => ({
           hostingInstance: structuredClone(prepared.currentRegistration.instance),
@@ -135,6 +137,7 @@ export class PostgresqlIncidentSnapshotRecoveryStep {
           { incidents, unsupportedIncidents },
           this.#options.maxIncidentsPerProcess,
           true,
+          null,
         );
       }
     }
@@ -147,11 +150,13 @@ function complete(
   incidentsValue: PreparedIncidents,
   ceiling: number,
   productObservationContributed: boolean,
+  cause: RecoveryCause,
 ): PostgresqlOperateRecoveryStepResult {
   const prepared = structuredClone(preparedValue);
   const incidents = structuredClone(incidentsValue);
   return {
     kind: PostgresqlOperateRecoveryStepKind.Complete,
+    cause,
     apply: async (session: PostgresqlSession) => {
       await applyPreparedIncidentSnapshot(
         session,
@@ -168,31 +173,35 @@ function complete(
 function completeWithoutChange(): PostgresqlOperateRecoveryStepResult {
   return {
     kind: PostgresqlOperateRecoveryStepKind.Complete,
+    cause: null,
     apply: async () => undefined,
   };
 }
 
-function retryUnavailable(): PostgresqlOperateRecoveryStepResult {
+function retryUnavailable(error: unknown): PostgresqlOperateRecoveryStepResult {
   return {
     kind: PostgresqlOperateRecoveryStepKind.Retry,
     reason: PostgresqlOperateRecoveryRetryReason.GatewayUnavailable,
+    cause: { error },
   };
 }
 
-function failStored(): PostgresqlOperateRecoveryStepResult {
+function failStored(error: unknown): PostgresqlOperateRecoveryStepResult {
   return {
     kind: PostgresqlOperateRecoveryStepKind.Fail,
     code: PostgresqlOperateRecoveryFailureCode.StoredCorruption,
     evidence: PostgresqlOperateRecoveryFailureEvidence.RegistrationAndProjection,
+    cause: { error },
   };
 }
 
 function unanswered(
   { generation, populationOrdinal }: PreparedIncidentSnapshotItem,
-  cause: typeof UnreadCause.Unanswered | typeof UnreadCause.Unknown,
+  mark: typeof UnreadCause.Unanswered | typeof UnreadCause.Unknown,
+  cause: RecoveryCause,
 ): PostgresqlOperateRecoveryStepResult {
-  return undecided(async (session) => {
-    await recordUnansweredIncidentSnapshotItem(session, generation, populationOrdinal, cause);
+  return undecided(cause, async (session) => {
+    await recordUnansweredIncidentSnapshotItem(session, generation, populationOrdinal, mark);
   });
 }
 

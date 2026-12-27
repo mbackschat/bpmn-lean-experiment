@@ -42,7 +42,8 @@ test("a decided action ends its lease, and its outcome stands beside the user's 
 test("an action nobody can decide stays undecided with its claim, however often it is asked for", async () => {
   await withStep(async ({ repository, handle, outcomes }) => {
     for (let attempt = 1; attempt <= 3; attempt += 1) {
-      assert.equal((await handle(unknown)).kind, RecoveryHandlerOutcomeKind.Undecided);
+      const { kind, cause } = await handle(unknown);
+      assert.deepEqual([kind, cause], [RecoveryHandlerOutcomeKind.Undecided, null]);
     }
     assert.equal((await repository.getCompletionAction("complete-1"))?.state, "indeterminate");
     assert.deepEqual((await repository.getClaim(task)).claim, { actorId: "actor\u0000a", generation: 1 });
@@ -53,7 +54,8 @@ test("an action nobody can decide stays undecided with its claim, however often 
 test("a refusal after a lost answer stays undecided unless the task is still open", async () => {
   await withStep(async ({ repository, handle }) => {
     const refused = async (commandId: string): Promise<EngineAnswer> => ({ kind: "semantic", commandId, outcome: "rejected" });
-    await handle(async () => { throw new Error("response lost"); });
+    const lost = new Error("response lost");
+    assert.equal((await handle(async () => { throw lost; })).cause?.error, lost);
     assert.equal((await handle(refused)).kind, RecoveryHandlerOutcomeKind.Undecided);
     assert.equal((await repository.getCompletionAction("complete-1"))?.state, "indeterminate");
     assert.equal((await handle(refused, { read: async () => ({ status: "found" }) })).kind, RecoveryHandlerOutcomeKind.Complete);
@@ -73,6 +75,7 @@ test("an engine that refuses and is then silent about the task leaves the action
       },
     });
     assert.equal(outcome.kind, RecoveryHandlerOutcomeKind.Undecided);
+    assert.match(String(outcome.cause?.error), /did not answer/u);
     assert.equal((await repository.getCompletionAction("complete-1"))?.state, "indeterminate");
   });
 });
@@ -85,6 +88,7 @@ test("a silent engine counts as a lost answer before the attempt itself runs out
       return new Promise(() => undefined);
     }, { deadlineMs: 200 });
     assert.equal(outcome.kind, RecoveryHandlerOutcomeKind.Undecided);
+    assert.match(String(outcome.cause?.error), /did not answer/u);
     assert.equal(Date.now(), 150);
     assert.equal((await repository.getCompletionAction("complete-1"))?.state, "indeterminate");
   });
@@ -112,6 +116,7 @@ test("an action whose hosting registration is gone fails for good with its reaso
     const outcome = await handle(async () => assert.fail("nobody knows the address"), { registered: false });
     assert.equal(outcome.kind, RecoveryHandlerOutcomeKind.Fail);
     if (outcome.kind !== RecoveryHandlerOutcomeKind.Fail) return;
+    assert.ok(outcome.cause?.error instanceof Error);
     assert.equal(outcome.failureCode, "work-completion-integrity");
     assert.deepEqual(JSON.parse(new TextDecoder().decode(outcome.failureEvidence)),
       ["WorkCompletionIntegrityError", "completion action has no exact hosting registration"]);

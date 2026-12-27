@@ -44,7 +44,7 @@ test("the step waits for an execution that is not whole and completes once it is
     "unavailable": { ...whole, status: ExecutionPublicationProjectionStatus.Unavailable },
   })) {
     const { result, observed } = await prepare({ execution, occurrence: retained });
-    assert.deepEqual(result, { kind: "retry", reason: "executionAuthorityNotReady" }, label);
+    assert.deepEqual(result, { kind: "retry", reason: "executionAuthorityNotReady", cause: null }, label);
     assert.equal(observed, 0, label);
   }
   const caughtUp = storedExecution(firstPage(), headPageWithoutCurrent(secondPage()), headOnlyPage(3, true));
