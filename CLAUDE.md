@@ -137,6 +137,7 @@ In a managed sandbox, request host port-binding authorization before the first a
 
 Scratch clones, builds and evidence live in the session scratchpad, which stays under 5 GB of real data, so APFS clones made with `cp -c` count only once written (owner, 2026-12-04; the limit 2026-11-30, raised from 3 GiB, itself raised from 2 GiB on 2026-11-29; 2026-11-19: about 160 scratch clones, each with its own Lean build, `node_modules`, pnpm store and caches, plus copied `kernelRun` binaries and replay outputs, reached about 200 GiB and filled the disk).
 
+- Keep the checkout's own `.cache` and `.lake` clean too: no experiment, evidence or scratch goes into `.cache`, and the change that removes a Lean library or executable also deletes its compiled output, which Lake never does (2026-12-27: 10 GB had gathered there, 7.5 GB of it compiled output of removed code and old experiments).
 - Delete a scratch clone as soon as its work is verified, after pushing its branches into one bare archive repository in the scratchpad and checking that every ref arrived; save its uncommitted work as a patch first.
 - Give a new clone its `node_modules` by APFS clone (`cp -c`) from one installed checkout instead of installing, so no clone keeps its own pnpm store.
 - Never copy `kernelRun` or other build outputs into evidence folders; record the commit and the command that rebuilds them. Delete replay, scan, pair and sample outputs once their results are in the report.
