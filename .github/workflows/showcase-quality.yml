@@ -112,6 +112,7 @@ jobs:
       # Red for a variant whose cure was taken back, green for the current code; the counts are in the log either way.
       - name: Search 3,000 seeds
         if: always()
+        timeout-minutes: 12
         env:
           BPMN_INTERLEAVING_SEEDS: 1-3000
         run: node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 packages/differential/test/host-interleavings.test.ts
