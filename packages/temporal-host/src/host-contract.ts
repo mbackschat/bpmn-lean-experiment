@@ -5,7 +5,7 @@
  */
 import type { PublicationCursor } from "./publication.js";
 import type { PopulationCarry, PopulationScope, UnsettledEmit } from "./population-contract.js";
-import type { HostView, JsonValue, ReachOutcome, Wire } from "./port.js";
+import type { HostView, JsonValue, OccurrenceId, ReachOutcome, Wire } from "./port.js";
 
 /** The Workflow type every process instance runs. */
 export const workflowType = "runProcess";
@@ -62,6 +62,7 @@ export type RunProcessArgs =
       readonly population: PopulationScope | null;
       readonly state: JsonValue;
       readonly cursor: PublicationCursor;
+      readonly holds?: HeldSteps;
       readonly carry: PopulationCarry;
       /** What the chain halted on, its texts cut to the room there was (`successorCarry`); it then lasts only for the Signals it owes. */
       readonly halt: Halt | null;
@@ -113,7 +114,30 @@ export function snapshotView(view: HostView): SnapshotView {
   return open;
 }
 
+/** A step whose arrival could not commit: its work rests until a caller releases `number`, which no later hold has. */
+export interface HeldStep {
+  readonly number: number;
+  readonly work: "timer" | "effect";
+  readonly key: string;
+  readonly occurrence: OccurrenceId;
+  readonly code: string;
+}
+
+/** The holds a chain carries, and how many it ever issued. */
+export interface HeldSteps {
+  readonly issued: number;
+  readonly open: readonly HeldStep[];
+}
+
+export interface HoldRelease {
+  readonly firstRunId: string;
+  readonly number: number;
+  readonly occurrence: OccurrenceId;
+  readonly commandId: string;
+}
+
 export interface HostSnapshot {
+  readonly holds?: readonly HeldStep[];
   /** The first Run of the chain that answers: the instance, whose Workflow ID another may have after the retention period. */
   readonly firstRunId: string;
   readonly revision: number;

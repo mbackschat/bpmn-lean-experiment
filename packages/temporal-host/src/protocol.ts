@@ -9,7 +9,7 @@
 import { defineQuery, defineUpdate } from "@temporalio/workflow";
 
 import type { TextPage } from "./capacity.js";
-import type { CommandResult } from "./host-contract.js";
+import type { CommandResult, HoldRelease } from "./host-contract.js";
 import type { EffectRequest, ScriptRequest } from "./host-machine.js";
 import type { PublicationPage } from "./publication.js";
 import type { EffectResult, JsonValue, ReachOutcome, Wire } from "./port.js";
@@ -49,6 +49,8 @@ export {
   type CommandResult,
   type Halt,
   type HostConfig,
+  type HeldStep,
+  type HoldRelease,
   type HostSnapshot,
   type ProcessResult,
   type RunProcessArgs,
@@ -58,6 +60,8 @@ export const commandUpdate = defineUpdate<CommandResult, [JsonValue]>("command")
 export const deliverUpdate = defineUpdate<CommandResult, [JsonValue]>("deliver");
 export const timerFireUpdate = defineUpdate<CommandResult, [JsonValue]>("timerFire");
 export const effectResultUpdate = defineUpdate<CommandResult, [JsonValue]>("effectResult");
+/** Permits one more attempt of a held step (`HeldStep`). */
+export const releaseHoldUpdate = defineUpdate<CommandResult, [HoldRelease]>("releaseHold");
 
 /*
  * The chain's snapshot Queries answer pages of their value's canonical JSON from a code-unit offset (`capacity.ts`,
