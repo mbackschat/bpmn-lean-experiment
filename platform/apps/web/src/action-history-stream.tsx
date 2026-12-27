@@ -5,6 +5,7 @@ import { Button, DataTable, DataTableResponsiveMode, InlineDisclosure } from "@b
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import { unknownIncidentOutcomeText } from "./incident-action-operation.ts";
 import { LatestRequest } from "./latest-request.ts";
+import { recordedEventCountText } from "./recorded-event-count.ts";
 import styles from "./action-history.module.css";
 
 type HistoryRow = Readonly<{
@@ -72,7 +73,7 @@ export function ActionHistoryStream({ kind, read }: Props) {
     <h3 id={headingId}>{title}</h3>
     <p>{kind === "task" ? "Only your task actions are shown here. Open a process to inspect its full action history."
       : "Recorded incident actions do not indicate whether an incident is still current."}</p>
-    <p ref={status} tabIndex={-1} role="status">{loading ? `Loading ${kind} actions…` : `${events.length} recorded ${kind} actions shown.`}</p>
+    <p ref={status} tabIndex={-1} role="status">{loading ? `Loading ${kind} actions…` : recordedEventCountText(events.length)}</p>
     {error === null ? null : <div className={styles.error}>
       <p role="alert">{kind === "task" ? "Task" : "Incident"} history unavailable. {error}</p>
       <Button onPress={() => { void load(loaded && cursor !== null ? cursor : undefined, true); }}>Retry {kind} history</Button>
