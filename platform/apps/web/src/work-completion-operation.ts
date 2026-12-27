@@ -9,6 +9,9 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import { structuredWorkCompletionRequestSchemaVersion } from "@bpmn-lean/platform-contracts";
 
+import { refusesSubmission } from "./submission-refusal.ts";
+import { WorkApiError } from "./work-tasks-api.ts";
+
 export const WorkCompletionViewKind = {
   Idle: "idle",
   Submitting: "submitting",
@@ -40,6 +43,7 @@ export type WorkCompletionView =
 export type RetainedCompletionOperation = Readonly<{
   actionId: string;
   request: WorkCompletionRequest;
+  submittedBefore: boolean;
 }>;
 
 export type WorkCompletionResolution = Readonly<{
@@ -84,7 +88,7 @@ export function createRetainedCompletionOperation(
     activation: detail.workTask.task.id.activation,
   });
   const request = createCompletionRequest(detail, submission, taskId, claim.generation);
-  return Object.freeze({ actionId, request });
+  return Object.freeze({ actionId, request, submittedBefore: false });
 }
 
 function createCompletionRequest(
@@ -155,9 +159,46 @@ export function resolveCompletionResult(
       };
     case "indeterminate":
       return {
-        operation,
+        operation: retainForRepeat(operation),
         closeDetail: false,
         view: { kind: WorkCompletionViewKind.Indeterminate },
       };
+  }
+}
+
+/** Releases the operation only when its first submission was refused; every other error keeps it retryable. */
+export function resolveCompletionError(
+  operation: RetainedCompletionOperation,
+  error: unknown,
+): WorkCompletionResolution {
+  if (!(error instanceof WorkApiError) || !refusesSubmission(error, operation.submittedBefore)) {
+    return {
+      operation: retainForRepeat(operation),
+      closeDetail: false,
+      view: { kind: WorkCompletionViewKind.TransportFailed },
+    };
+  }
+  return {
+    operation: null,
+    closeDetail: false,
+    view: error.code === "formValidationFailed"
+      ? { kind: WorkCompletionViewKind.ValidationFailed, issues: error.issues }
+      : { kind: WorkCompletionViewKind.NotAccepted, message: completionRefusalMessage(error) },
+  };
+}
+
+function retainForRepeat(operation: RetainedCompletionOperation): RetainedCompletionOperation {
+  return Object.freeze({ ...operation, submittedBefore: true });
+}
+
+function completionRefusalMessage(error: WorkApiError): string {
+  switch (error.status) {
+    case 404:
+    case 409:
+      return "Completion was not accepted because the task claim is no longer current.";
+    case 422:
+      return "Completion was not accepted because the form value is no longer compatible.";
+    default:
+      return "Completion was not accepted by the Work API.";
   }
 }

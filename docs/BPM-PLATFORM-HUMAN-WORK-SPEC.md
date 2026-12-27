@@ -346,6 +346,8 @@ No router is required for this slice. TanStack Virtual is not added until a meas
 
 The inbox renders Process identity, definition version, task name and occurrence, assignment group, claim state, and the optional Product 2 worklist priority used for priority-first deterministic ordering. The detail surface preserves absent/null/current value distinctions, requires an explicit Boolean choice, exposes pending or indeterminate completion honestly, and never renders a private host field. The M6 structured arm additionally renders all six selected field kinds and ordered resolution actions, reveals conditional inputs only for their selected actions, and focuses the first exact client or server validation target.
 
+The page releases a completion action after an error only when its first submission is answered with a 4xx error whose code and status agree: the action was then not sent to the engine and never will be, even where 409 follows a reservation that lost its claim before it was sent. Every other error, and every error answer to a repeat, leaves the action uncertain and offers only the same action again, because the earlier submission may still be on its way or have completed the task.
+
 ## Required evidence
 
 The contract is accepted only with all of the following:
