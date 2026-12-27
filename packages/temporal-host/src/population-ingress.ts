@@ -377,7 +377,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     if (refused !== null) return refused;
     // Near either count a registration waits for those at their shards, so the count decides what it adds exactly.
     const keys = registration.addresses.length;
-    await condition(() => registrationProceeds(state, pending, keys));
+    // Those a finished registration wakes together look again one after another, so the first that proceeds counts.
+    while (!registrationProceeds(state, pending, keys)) await condition(() => registrationProceeds(state, pending, keys));
     const admitsNew = admitsNewRegistration(state, pending.registrations);
     const keyRoom = addressKeyRoom(state, pending.keys);
     pending = { registrations: pending.registrations + 1, keys: pending.keys + keys };

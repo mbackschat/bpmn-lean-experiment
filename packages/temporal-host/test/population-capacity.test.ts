@@ -78,6 +78,40 @@ test("an hourly Timer start fired in order keeps one ledger entry, so the contin
   assert.deepEqual(fire(memory, 750, 1_500 * hourMs), { kind: "rejected", code: "timer-start-occurrence-consumed" });
 });
 
+// The queue's room is momentary, so a firing it refused would lose its occurrence for good. The firing's queue entry
+// gives way to the entry its occurrence adds to the ledger, so a full ingress takes it.
+test("a Timer start fires though the ingress has no byte of room", async () => {
+  const hourly = await program(hourlyXml);
+  const port = binding.populationPort;
+  const memory = hourlyPopulation(frame.continuationBytes);
+  memory.deploy("d", "digest", hourly, 0);
+  const firing = { commandId: "f", deploymentId: 1, startEvent: "EveryHour", dueMs: hourMs };
+  const queued = population.enqueueCommand(frame, memory.ingress, "f", "timerStart", firing, "d".repeat(64), []);
+  assert.ok("state" in queued);
+  let state = queued.state;
+  // A bound the ingress reaches exactly, an override's own digits included.
+  const lowered = { ...frame, continuationBytes: frame.continuationBytes - 1 };
+  const full = { ...lowered, continuationBytes: carry.restingIngressBytes(lowered, state) + carry.answerReserve(frame) };
+  assert.notEqual(carry.admittedAtRest(full, state), null);
+  assert.equal(carry.admittedAtRest({ ...full, continuationBytes: full.continuationBytes - 1 }, state), null);
+  const answers: Record<string, import("../src/population.ts").Answer> = {
+    readDeployment: { kind: "deployment", summary: (memory as unknown as { summaries: ReadonlyMap<number, Wire> }).summaries.get(1)! },
+    readRegistry: { kind: "registry", records: memory.keyShards.map(keys.keyShardRecords).find((held) => held.keys.length > 0)! },
+    start: { kind: "reached", outcome: { kind: "committed", instanceId: "i", intents: [] } },
+  };
+  const asked: string[] = [];
+  while (state.ledger.length === memory.ingress.ledger.length) {
+    const [next, action] = population.advance(port, full, state, hourMs);
+    state = next;
+    if (action === null || !(action.kind in answers)) break;
+    asked.push(action.kind);
+    state = population.answer(port, full, state, answers[action.kind]!, populationCapacity.receivers);
+  }
+  const settled = state.ledger.at(-1);
+  assert.ok(settled?.kind === "command" && started(settled.answer.resolution as JsonValue), JSON.stringify([asked, settled]));
+  assert.deepEqual(state.timers, [[1, 0, hourMs, []]]);
+});
+
 test("a firing that would list a 4,097th ledger entry is refused with the ledger's code, and one that closes the gap is not", async () => {
   const memory = hourlyPopulation(frame.continuationBytes);
   memory.deploy("d", "digest", await program(hourlyXml), 0);

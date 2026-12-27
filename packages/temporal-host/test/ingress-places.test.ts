@@ -50,15 +50,19 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
   const chain = (workflowId: string) => chains.get(workflowId)!;
   let shard = emptyShard;
   let revision = 0;
-  const register = async (workflowId: string): Promise<void> => {
+  /** The next registration of `workflowId`, or of a new chain `as` that holds the same waits. */
+  const registration = (workflowId: string, as: string | null = null) => {
     const { instanceId, deploymentId, program, state } = chain(workflowId);
     const view = kernelPort.hostView(program, state);
     revision += 1;
-    const registration = keyedRegistration({ workflowId, processInstanceId: instanceId, deploymentId, revision,
+    return keyedRegistration({ workflowId: as ?? workflowId, processInstanceId: as ?? instanceId, deploymentId, revision,
       addresses: view.status === "running" ? distinctAddresses(view.addresses ?? []) : [] });
+  };
+  const register = async (workflowId: string): Promise<void> => {
+    const registered = registration(workflowId);
     for (;;) {
       try {
-        assert.equal(await runtime.retried("register", [registration]), null);
+        assert.equal(await runtime.retried("register", [registered]), null);
         return;
       } catch (error) {
         // The Activity's retry, after the ingress's validator refused it.
@@ -68,8 +72,8 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     }
   };
   const calls = { scans: 0, deliveries: 0 };
-  /** What a delivery waits for before it registers, so a test holds a fan-out under way. */
-  const gate = { opened: Promise.resolve() };
+  /** What a delivery waits for before it registers, so a test holds a fan-out under way, and what the shard waits for. */
+  const gate = { opened: Promise.resolve(), shard: Promise.resolve() };
   const activities: Partial<Contract> = {
     readDeploymentRequest: async () => null,
     readKeyShard: async () => noRecords,
@@ -78,6 +82,7 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     startDeployment: () => new Promise((resolve) => setTimeout(resolve, 5)),
     writeKeyShard: async () => null,
     registerInShard: async ({ registration, admitsNew, keyRoom }) => {
+      await gate.shard;
       const [next, outcome] = shardRegister({ population: "P", shard: 0 }, shard, registration, admitsNew, registrationCapacityCode, keyRoom);
       shard = next;
       return { ...outcome, shard: 0 };
@@ -123,7 +128,7 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     });
     return open;
   };
-  return { runtime, client, hold, register, calls, chains: [...chains.keys()], registered: () => shard.registrations.length, program: deployments.get(Order.GoesOn)!.json };
+  return { runtime, client, hold, gate, registration, register, calls, chains: [...chains.keys()], registered: () => shard.registrations.length, program: deployments.get(Order.GoesOn)!.json };
 }
 
 /** How many of `answers` settled within the deadline, and what they settled to; a hang ends the wait, not the test. */
@@ -251,7 +256,10 @@ test("an answer no Update returned stays readable though the ledger yields it, a
       ...Array.from({ length: populationCapacity.commandsWaiting }, () => "unknown")]);
     runtime.suggested = true;
     await until("the next Run", () => runtime.runs === 2);
-    assert.equal((await read()).filter((kind) => kind === "settled").length, pending);
+    const unread = (await read()).flatMap((kind, order) => kind === "settled" ? [order] : []);
+    assert.equal(unread.length, pending);
+    // The Run forgot the Updates of the one before, so the same command enters the queue again.
+    for (const order of unread) assert.equal(inAWord(await client().command("publish", orderPublication(order))), "committed");
   } finally {
     runtime.close();
   }
@@ -393,6 +401,33 @@ test("a broadcast whose fan-out no Run can bring to where it is carried is refus
     assert.ok(calls.scans > 0);
     assert.equal(calls.deliveries, 0);
   } finally {
+    runtime.close();
+  }
+});
+
+test("a new chain registers beside others while the population's count has room for it", async () => {
+  const { runtime, gate, registration, registered, chains } = await ingress(2);
+  const capacity = populationCapacity as { registrations: number };
+  const { registrations } = capacity;
+  try {
+    // One more than registered: a new chain goes to its shard alone, and so does whatever else waited with it.
+    capacity.registrations = 3;
+    let open = (): void => undefined;
+    gate.shard = new Promise((resolve) => {
+      open = resolve;
+    });
+    const running = (count: number) => until("the registrations", () => runtime.running === count);
+    const first = runtime.retried("register", [registration(chains[0]!)]);
+    await running(1);
+    const second = runtime.retried("register", [registration(chains[1]!)]);
+    await running(2);
+    const added = runtime.retried("register", [registration(chains[0]!, "new")]);
+    await running(3);
+    open();
+    assert.deepEqual(await Promise.all([first, second, added]), [null, null, null]);
+    assert.equal(registered(), 3);
+  } finally {
+    capacity.registrations = registrations;
     runtime.close();
   }
 });

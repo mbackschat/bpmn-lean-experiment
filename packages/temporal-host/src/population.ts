@@ -695,6 +695,15 @@ export function takeAnswer<M>(state: IngressState<M>, ticket: number): readonly 
 }
 
 /**
+ * The first command settled that `meant` tells and the ingress still holds: in the ledger, or, once that yielded it,
+ * among the answers no Update returned.
+ */
+function firstRecorded<M>(state: IngressState<M>, meant: (held: SettledCommand) => boolean): SettledCommand | null {
+  return [...state.answers.map(([, entry]) => entry), ...state.ledger].reduce<SettledCommand | null>((first, held) =>
+    held.kind === "command" && meant(held) && (first === null || held.answer.ordinal < first.answer.ordinal) ? held : first, null);
+}
+
+/**
  * The recorded answer of a command, `pending` while it is queued or in flight, `unknown` otherwise. With `digest` only
  * the command of that content is meant: a repeat of its identifier with other content is another command, whose answer
  * is its own rejection; without, the first the ingress still holds of that identifier.
@@ -702,10 +711,8 @@ export function takeAnswer<M>(state: IngressState<M>, ticket: number): readonly 
 export function populationResult<M>(state: IngressState<M>, commandId: string, digest: string | null = null): JsonValue {
   const meant = (held: { readonly commandId: string; readonly digest: string }): boolean =>
     held.commandId === commandId && (digest === null || held.digest === digest);
-  const settled = [...state.answers.map(([, entry]) => entry), ...state.ledger]
-    .flatMap((entry) => entry.kind === "command" && meant(entry) ? [entry.answer] : [])
-    .reduce<CommandAnswer | null>((first, held) => first === null || held.ordinal < first.ordinal ? held : first, null);
-  if (settled !== null) return { kind: "settled", answer: settled as unknown as JsonValue };
+  const settled = firstRecorded(state, meant);
+  if (settled !== null) return { kind: "settled", answer: settled.answer as unknown as JsonValue };
   const waiting = [...state.queue, ...(state.current === null ? [] : [state.current.item])];
   return waiting.some((item) => item.kind === "command" && meant(item)) ? { kind: "pending" } : { kind: "unknown" };
 }
@@ -809,8 +816,8 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
   const { view, command } = port.decodeCommand(item.commandKind, item.command);
   const ordinal = state.ordinal + 1;
   const started = { ...base, ordinal, current: { item, ordinal, atMs, command, view, phase: { kind: "messageScan" } as Phase<M>, routes: [], reached: 0, summaries: [], named: null } };
-  const recorded = state.ledger.find((entry) => entry.kind === "command" && entry.commandId === view.commandId);
-  if (recorded !== undefined && recorded.kind === "command") {
+  const recorded = firstRecorded(state, (entry) => entry.commandId === view.commandId);
+  if (recorded !== null) {
     // A repeated command answers its recorded resolution and changes nothing (population contract §7).
     if (recorded.digest !== item.digest) return rejected(port, started, "command-content-mismatch");
     const answer = { ...recorded.answer, ordinal, atMs };
@@ -835,7 +842,7 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
     }
     case "timerStart":
       // A registered deployment's summary is in its Workflow: the check reads it first (`timerDeployment`).
-      return isRegistered(state, view.deploymentId) ? withPhase(started, { kind: "timerDeployment" }) : timerChecked(port, frame, started, null, []);
+      return isRegistered(state, view.deploymentId) ? withPhase(started, { kind: "timerDeployment" }) : timerChecked(port, started, null, []);
     case "overrideJobPriority":
       return resolve(port, started, { kind: "unsupported", code: view.code });
   }
@@ -850,7 +857,7 @@ function selected<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>
  * The Timer start in flight checked against its deployment's registered `summary` (`null` for none) over the key
  * records `records` of its key, and its root start when the kernel lets it fire and the ledger takes its occurrence.
  */
-function timerChecked<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>, summary: Wire | null,
+function timerChecked<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, summary: Wire | null,
   records: readonly KeyRecord[]): IngressState<M> {
   const current = inFlight(state);
   const view = current.view;
@@ -866,7 +873,6 @@ function timerChecked<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFram
   const consumes = { deploymentId: view.deploymentId, startEvent: view.startEvent, start, dueMs: view.dueMs };
   const timers = consumedLedger(port, state, consumes);
   if (timerLedgerEntries(timers) > populationCapacity.timerOccurrences) return rejected(port, state, timerLedgerCapacityCode);
-  if (admittedAtRest(frame, { ...state, timers }) === null) return rejected(port, state, ingressContinuationCode);
   const instanceId = port.timerInstanceId(view.deploymentId, view.startEvent, view.dueMs);
   const refusedIdentity = identityFailure(port, state, instanceId);
   if (refusedIdentity !== null) {
@@ -1196,12 +1202,12 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
     }
     case "timerDeployment": {
       if (given.kind !== "deployment" || view?.kind !== "timerStart") break;
-      if (given.summary === null) return timerChecked(port, frame, state, null, []);
+      if (given.summary === null) return timerChecked(port, state, null, []);
       return withPhase(withSummaries(state, [[view.deploymentId, given.summary]]), { kind: "timerRegistry", key: port.summaryKey(given.summary) });
     }
     case "timerRegistry":
       if (given.kind !== "registry" || view?.kind !== "timerStart") break;
-      return timerChecked(port, frame, state, requireSummary(state, view.deploymentId), given.records.keys);
+      return timerChecked(port, state, requireSummary(state, view.deploymentId), given.records.keys);
     case "selectorRegistry": {
       if (given.kind !== "registry") break;
       const named = given.records.keys.find((record) => record.key === phase.key)?.current?.deploymentId ?? null;
