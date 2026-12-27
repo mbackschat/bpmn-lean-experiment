@@ -9,11 +9,12 @@ import { Action, admissionOf, checkedCodes, classify } from "./schedule-oracle-g
 import { mergeShapes } from "./schedule-oracle-merges.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
 import { readinessShapes } from "./schedule-oracle-readiness.ts";
+import { Reached, runReach } from "./schedule-oracle-reach.ts";
 import { recordShapes } from "./schedule-oracle-records.ts";
 import { resultBounds, resultShapes } from "./schedule-oracle-results.ts";
 import { runShapes } from "./schedule-oracle-runs.ts";
 import { contestedShapes, openedBounds, openedShapes, roundShapes, shapes, standingShapes, undoneShapes, type Shape } from "./schedule-oracle-shapes.ts";
-import { atBounds, checkModel, programOf, RaceTier, unforeseenRecords, type Bounds } from "./schedule-oracle.ts";
+import { atBounds, checkModel, CutCause, programOf, RaceTier, unforeseenRecords, type Bounds, type ModelVerdict } from "./schedule-oracle.ts";
 
 export type Family = Readonly<{
   name: string;
@@ -61,6 +62,17 @@ export const families: readonly Family[] = [
   { name: "merges", share: 2, perSeed: 20, draw: mergeShapes, bounds: occurrenceBounds },
 ];
 
+/**
+ * The models that reach one place (`Reached`), each in one count. Of the admitted: with a choice of orders that bears on it in a run of
+ * a prefix whose orders all ran, with one only where a bound cut the prefix's orders off, or without a known one. Of the refused:
+ * those whose orders race on a prefix a run of which reaches it. `admitted` is the first with such a choice, one of a complete search
+ * before one of a cut, and `refused` the first that races, each with what replays it.
+ */
+export type ReachCount = { complete: number; cut: number; unchosen: number; racing: number; admitted: string | null; refused: string | null };
+
+/** Prefixes of admitted models by what an explored order shows of the kernel's own: its result found, missing though all orders ran, or unknown since a bound cut some off; `otherSteps` of the found, that no order runs the same units in the same order. */
+export type OwnCount = { found: number; missing: number; unknown: number; otherSteps: number };
+
 /** What a hunt covered of one family. */
 export type Covered = {
   /** The last seed drawn, and how many. */
@@ -82,10 +94,65 @@ export type Covered = {
   /** The admitted models with a choice of orders after an input, by the input's kind. */
   chosen: Map<string, number>;
   actions: Map<string, number>;
+  reached: Map<Reached, ReachCount>;
+  /** The explored runs of admitted models, and those whose journal tells nothing of what they reach, by reason. */
+  runs: number;
+  unavailable: Map<string, number>;
+  /** The admitted models some prefix of which a bound cut, by the bound, one an input of which no order ran from a result of the inputs before it, and one a whole sequence of which no order ran, by the bound. */
+  cuts: Map<CutCause, number>;
+  unstarted: number;
+  skipped: Map<CutCause, number>;
+  /** The first admitted model a bound cut, with the first order not run. */
+  firstCut: string | null;
+  own: OwnCount;
   ms: number;
 };
 
 export type Hunt = Readonly<{ covered: ReadonlyMap<string, Covered>; failures: readonly string[]; notes: readonly string[] }>;
+
+const bump = <K>(tally: Map<K, number>, key: K, by = 1): void => { tally.set(key, (tally.get(key) ?? 0) + by); };
+
+/** Counts what the verdict on the model at `where` shows of the places it reaches and, of an admitted one, of its cuts and the kernel's own order. */
+function record(covered: Covered, { prefixes, skipped }: ModelVerdict, admitted: boolean, where: string): void {
+  for (const event of Object.values(Reached)) {
+    const met = prefixes.flatMap(({ sequence, complete, tier, reach }) => {
+      const witness = reach?.reached.get(event);
+      return witness === undefined ? [] : [{
+        complete, races: tier === RaceTier.Data || tier === RaceTier.Journal, chosen: (witness.choice ?? 0) > 1,
+        told: `${where} on ${sequence}, ${witness.element ?? "the instance"}, picks [${witness.picks.join(",")}]`,
+      }];
+    });
+    if (met.length === 0) continue;
+    const count = covered.reached.get(event) ?? { complete: 0, cut: 0, unchosen: 0, racing: 0, admitted: null, refused: null };
+    covered.reached.set(event, count);
+    if (!admitted) {
+      const racing = met.find(({ races }) => races);
+      if (racing !== undefined) { count.racing += 1; count.refused ??= racing.told; }
+      continue;
+    }
+    const whole = met.find(({ complete, chosen }) => complete && chosen);
+    const some = whole ?? met.find(({ chosen }) => chosen);
+    if (whole !== undefined) { if (count.complete === 0) count.admitted = whole.told; count.complete += 1; }
+    else if (some !== undefined) { count.admitted ??= some.told; count.cut += 1; }
+    else count.unchosen += 1;
+  }
+  if (!admitted) return;
+  for (const { reach } of prefixes) {
+    covered.runs += reach?.runs ?? 0;
+    for (const [why, runs] of reach?.unavailable ?? []) bump(covered.unavailable, why, runs);
+  }
+  for (const cause of new Set(prefixes.flatMap(({ cut }) => (cut === null ? [] : [cut.cause])))) bump(covered.cuts, cause);
+  if (prefixes.some(({ cut }) => cut !== null && cut.next === null)) covered.unstarted += 1;
+  if (skipped !== null) bump(covered.skipped, skipped.cause);
+  for (const { sequence, cut } of prefixes) {
+    if (cut !== null) covered.firstCut ??= `${where} on ${sequence}, from [${cut.from.join(",")}] ${cut.next === null ? "no order" : `not [${cut.next.join(",")}]`}`;
+  }
+  for (const { own, ownRun } of prefixes) {
+    if (own === undefined) continue;
+    covered.own[own === null ? "unknown" : own ? "found" : "missing"] += 1;
+    if (own === true && ownRun === false) covered.own.otherSteps += 1;
+  }
+}
 
 /** Runs shapes of `hunted` from `firstSeed` on until `deadline`, a `performance.now()` time at which the shape at hand is left as it is. */
 export function hunt(hunted: readonly Family[], firstSeed: number, deadline: number): Hunt {
@@ -93,9 +160,9 @@ export function hunt(hunted: readonly Family[], firstSeed: number, deadline: num
   const notes: string[] = [];
   const tracks = hunted.map((family) => ({ family, waiting: [] as Shape[], covered: {
     seed: firstSeed - 1, seeds: 0, drawn: 0, admitted: 0, refused: 0, racing: 0, elsewhere: 0, sequences: 0, orders: 0, cutAdmitted: 0, cutRefused: 0, unlisted: 0,
-    chosen: new Map(), actions: new Map(), ms: 0,
+    chosen: new Map(), actions: new Map(), reached: new Map(), runs: 0, unavailable: new Map(), cuts: new Map(), unstarted: 0, skipped: new Map(), firstCut: null,
+    own: { found: 0, missing: 0, unknown: 0, otherSteps: 0 }, ms: 0,
   } as Covered }));
-  const bump = (tally: Map<string, number>, key: string): void => { tally.set(key, (tally.get(key) ?? 0) + 1); };
   const examine = ({ name, bounds, beside }: Family, covered: Covered, shape: Shape): void => {
     const until = Math.min(deadline, performance.now() + shapeMs);
     const where = `${name}, seed ${String(covered.seed)}: ${shape.tag}`;
@@ -103,7 +170,8 @@ export function hunt(hunted: readonly Family[], firstSeed: number, deadline: num
     const admission = admissionOf(program);
     covered.drawn += 1;
     if (admission.code !== null && !checkedCodes.includes(admission.code)) { covered.elsewhere += 1; return; }
-    const verdict = checkModel(shape.json, { ...bounds, deadline: until }, shape.scripted);
+    const verdict = checkModel(shape.json, { ...bounds, deadline: until }, shape.scripted, runReach);
+    record(covered, verdict, admission.code === null, where);
     const { action, allowlisted } = classify(shape.json, admission, verdict);
     if (admission.code === null) {
       covered.admitted += 1;
@@ -139,12 +207,25 @@ export function hunt(hunted: readonly Family[], firstSeed: number, deadline: num
   return { covered: new Map(tracks.map(({ family, covered }) => [family.name, covered])), failures, notes };
 }
 
+const listed = (tally: ReadonlyMap<string, number>): string => [...tally].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, count]) => `${key} ${String(count)}`).join(", ");
+
 /** One family's coverage in a line. */
 export function coverageOf(name: string, covered: Covered): string {
-  const listed = (tally: ReadonlyMap<string, number>): string => [...tally].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, count]) => `${key} ${String(count)}`).join(", ");
   return `${name}: ${String(covered.seeds)} seeds to ${String(covered.seed)}, ${String(covered.drawn)} models: ${String(covered.admitted)} admitted, ${String(covered.refused)} refused (${String(covered.racing)} race), `
     + `${String(covered.elsewhere)} refused for another reason; ${String(covered.sequences)} sequences, ${String(covered.orders)} orders; cut at a bound: ${String(covered.cutAdmitted)} admitted, ${String(covered.cutRefused)} refused; `
     + `${String(covered.unlisted)} sequences whose own order is none of these; admitted models with a choice after: ${listed(covered.chosen)}; ${(covered.ms / 1000).toFixed(1)} s`;
+}
+
+/** What one family's runs reached, a line for each place met, then its cuts and what is known of the kernel's own order. */
+export function reachLines(name: string, { reached, runs, unavailable, cuts, unstarted, skipped, firstCut, own }: Covered): string[] {
+  return [
+    ...[...reached].sort(([a], [b]) => (a < b ? -1 : 1)).map(([event, { complete, cut, unchosen, racing, admitted, refused }]) =>
+      `${name}, reach ${event}: ${String(complete)} admitted with a choice in a complete search, ${String(cut)} in a cut one, ${String(unchosen)} without a known choice; ${String(racing)} refused race there; `
+      + `first admitted: ${admitted ?? "none"}; first refused: ${refused ?? "none"}`),
+    `${name}, reach unavailable in ${String([...unavailable.values()].reduce((sum, count) => sum + count, 0))} of ${String(runs)} runs of admitted models: ${listed(unavailable) || "none"}`,
+    `${name}, admitted models cut by: ${listed(cuts) || "none"}; ${String(unstarted)} with an input not run from some result; a sequence not run at all: ${listed(skipped) || "none"}; first cut: ${firstCut ?? "none"}`,
+    `${name}, prefixes whose own order's result an explored order commits: ${String(own.found)}, of them ${String(own.otherSteps)} by other steps; none though all ran: ${String(own.missing)}; unknown since cut: ${String(own.unknown)}`,
+  ];
 }
 
 /** The families of a hunt that met no admitted model with a choice of orders, or no refused one: of these a green run says little. */
