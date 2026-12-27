@@ -87,6 +87,12 @@ test("never escapes its root through raw, encoded, or symlink traversal", async 
   }
 });
 
+test("refuses an empty root itself instead of serving the working directory", async () => {
+  for (const root of ["", " "]) {
+    await assert.rejects(createStaticAssetsRoute(root), { name: "PlatformConfigurationError" });
+  }
+});
+
 test("leaves API misses to the ordered API JSON 404", async () => {
   const root = await createAssetTree();
   const server = createPlatformHttpServer({

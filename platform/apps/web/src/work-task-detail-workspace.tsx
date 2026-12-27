@@ -19,7 +19,8 @@ import type { WorkSearch, WorkspaceNavigation } from "./navigation/route-search.
 import { BpmnDiagramMarkerKind } from "./bpmn-viewer-contract.ts";
 import type { WorkCompletionView } from "./work-completion-operation";
 import type { WorkCompletionSubmission } from "./work-completion-operation";
-import { isCompletionUnresolved, TaskDetailCurrentness, WorkCompletionViewKind } from "./work-completion-operation";
+import { isCompletionUnresolved, WorkCompletionViewKind } from "./work-completion-operation";
+import { TaskDetailCurrentness } from "./task-detail-reading.ts";
 import { structuredFormStateKey } from "./structured-form-state-key.ts";
 import styles from "./work-inbox.module.css";
 

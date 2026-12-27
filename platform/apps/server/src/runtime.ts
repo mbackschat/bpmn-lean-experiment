@@ -49,7 +49,7 @@ export class NodePlatformServerRuntime implements PlatformServerRuntime {
   }
 
   close(): Promise<void> {
-    this.#closePromise ??= closeRuntime(this.#server, this.#resources);
+    this.#closePromise ??= closeRuntime(this.#server, this.#listenPromise, this.#resources);
     return this.#closePromise;
   }
 }
@@ -78,9 +78,12 @@ async function listenOnce(
 
 async function closeRuntime(
   server: Server,
+  listening: Promise<unknown> | null,
   resources: ReadonlyArray<CloseableResource>,
 ): Promise<void> {
   try {
+    // A server that is still binding cannot be closed yet and would go on to listen. Whoever called `listen` is told its failure.
+    await listening?.catch(() => undefined);
     if (server.listening) {
       await new Promise<void>((resolve, reject) => {
         server.close((error) => error === undefined ? resolve() : reject(error));
@@ -107,15 +110,13 @@ export async function closeAfterFailure(
 export async function closeResources(
   resources: ReadonlyArray<CloseableResource>,
 ): Promise<void> {
-  let firstFailure: unknown;
+  const failures: unknown[] = [];
   for (const resource of resources.toReversed()) {
     try {
       await resource.close();
     } catch (error: unknown) {
-      firstFailure ??= error;
+      failures.push(error);
     }
   }
-  if (firstFailure !== undefined) {
-    throw firstFailure;
-  }
+  if (failures.length > 0) throw failures[0];
 }
