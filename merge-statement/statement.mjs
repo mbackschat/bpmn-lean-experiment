@@ -1,0 +1,222 @@
+// The statement of the merge step, checked condition by condition along runs of the compiled kernel.
+//
+// Units of one closure are ordered by what every run must order: a unit comes after the unit that queued it, a completion
+// after every unit that ran in the scope occurrence it completes (and after the one that opened it), a join's firing after the
+// units that parked the arrivals it takes. For two branches a, b of one fan-out the territory of a against b is every unit
+// after a that is not after b. THE STATEMENT: a's account against b covers its whole territory. Any two unordered units lie in
+// opposite territories of one pair of branches (condition `parts`), so admission has compared accounts that cover them.
+//
+// No condition speaks of a history of lines: each reads one pair of branches, one unit and the order.
+import * as X from './libmain.mjs';
+const {C,W,A,L,N,T,P,Key,entries,text}=X,VT=W.VisitTag;
+export const js=v=>JSON.stringify(v,(_,x)=>typeof x==='bigint'?String(x):x);
+const scopeTextOf=o=>{const t=typeof o==='string'?o:js(o);return t.slice(t.indexOf('@')+1)};
+const elemOf=o=>{const t=String(o),i=t.indexOf(':'),n=Number(t.slice(0,i));return t.slice(i+1,i+1+n)};
+const inside=(s,m)=>s!==undefined&&(s===m||m===''||s.endsWith('/'+m));
+export const conditions=['start','queue','opened','last','ascends','shared','arrives','closing','twin','taken','parked','withdrawn','cleared','barren','parts','apart','ordered'];
+const caches=new WeakMap();
+// plant: a fault put into the statement, by which a condition must be found violated
+export function watch(program,opt={}){
+ const reading=A.readingOf(program),el=id=>T.programElement(program,id),plant=opt.plant??null;
+ const target=f=>program.flows.find(x=>x.id===f).target,source=f=>program.flows.find(x=>x.id===f).source;
+ const isMI=e=>e!==null&&(T.elementEnvelope(e)?.multiInstance??null)!==null;
+ const cache=caches.get(program)??new Map();caches.set(program,cache);
+ const memo=(k,f)=>{k=(plant??'')+k;if(!cache.has(k))cache.set(k,f());return cache.get(k)};
+ const visitFor=id=>{const b=T.programBoundary(program,id);if(b)return {tag:VT.Fires,boundary:b[1]};const e=el(id);return T.elementScope(e)!==null?W.toEnter(e):W.toComplete(e)};
+ const anchor=v=>N.anchorOf(program,v);
+ // The account of the branch a against its sibling b, as admission computes it.
+ const arm=(a,b)=>memo(js([a.mech,a.src,a.tag,b.tag]),()=>{
+  if(plant==='start')[a,b]=[b,a];
+  switch(a.mech){
+   case 'signalled':{const e=el(a.src),taken=C.takenBy(reading,program,W.thrownSignal(e)),st=u=>C.startedBy(taken,u);
+    if(a.tag[0]==='cont')return st(C.continuation(reading,program,e));
+    const v=visitFor(a.tag[1]);if(b.tag[0]==='cont')return st(C.pathBeside(reading,program,v,e));
+    const w=visitFor(b.tag[1]);return st(C.pathBeside(reading,program,v,anchor(w),a.tag[1]===b.tag[1]?null:C.joinBetween(program,v,w)))}
+   case 'twin':{const v=visitFor(a.tag[1]);return C.startedBy(C.takenBy(reading,program,W.thrownSignal(el(a.tag[2]))),C.pathBeside(reading,program,v,anchor(v)))}
+   case 'rejoined':{const e=el(a.src),o=el(b.src);
+    if(C.parallelJoin(e)&&C.parallelJoin(o)){const v=W.toComplete(e),w=W.toComplete(o);return C.pathBeside(reading,program,v,o,C.joinBetween(program,v,w))}
+    return a.src===b.src?C.pathOf(reading,program,W.toComplete(e),e):C.continuation(reading,program,e)}
+   case 'split':{const s=el(a.src)??T.programBoundary(program,a.src)[0];
+    const u=C.holding(reading,program,s,N.sharedBy(program,s,s),L.sourceBlock(program,a.src)?.[0]??null);
+    return C.heldWalk(reading,program,{...u,walk:{...u.walk,mayWait:N.heldBeside(reading,program,a.src)}},[W.toEnter(el(target(a.tag[1])))])}
+   case 'instances':{const e=el(a.src),u=C.holding(reading,program,e,[a.src,...N.sharedBy(program,e,e)]);return C.heldWalk(reading,program,u,P.programEnteredChildren(program,a.src).map(W.toEnter))}
+   case 'entered':{const e=el(a.src),u=C.holding(reading,program,e,[a.src,...N.sharedBy(program,e,e)],L.entryBlock(program,e)?.[0]??null);return C.heldWalk(reading,program,u,[W.toEnter(el(a.tag[1]))])}
+  }});
+ const vis=(a,b)=>memo('v'+js([a.mech,a.src,a.tag,b.tag]),()=>{const s=new Set(arm(a,b).taken.map(([v])=>v.tag+':'+(v.boundary?.id??T.elementHeader(v.element).id)));
+  if(plant==='ascends')for(const k of [...s])if(k.startsWith(VT.Completes)&&T.elementScope(el(k.slice(VT.Completes.length+1)))!==null)s.delete(k);
+  if(plant==='opened')for(const k of [...s]){const e=el(k.slice(k.indexOf(':')+1));if(e!==null&&T.elementScope(e)!==null&&k.startsWith(VT.Enters))s.delete(k)}
+  if(plant==='arrives')for(const e of program.elements)if(C.parallelJoin(e)||C.inclusiveJoin(e)){s.delete(VT.Enters+':'+T.elementHeader(e).id);s.delete(VT.Completes+':'+T.elementHeader(e).id)}
+  if(plant==='queue')for(const k of [...s])if(k.startsWith(VT.Enters)&&el(k.slice(VT.Enters.length+1))&&T.elementEvent(el(k.slice(VT.Enters.length+1)))!==null)s.delete(k);
+  return s});
+ const E=id=>VT.Enters+':'+id,Q=id=>VT.Completes+':'+id,Z=id=>VT.Fires+':'+id;
+ const goesInto=(a,b,e)=>{const w=arm(a,b).walk;return w.ascends&&(w.ascendsInto?.(e)??true)};
+ const own=(a,e)=>a.mech==='instances'&&a.src===e;
+ let barren,batches,ev,pairs,opener,itemOf,parker,scopeOpener,byItem,round,trace,resting,void_;
+ const n0=()=>({});const st={closures:0,states:0,units:0,cases:{},untold:{},kinds:{},completions:0,completionsOfMany:0,livePairs:0,duePairs:0,livePairsWithCompletion:0,unnamed:{},refound:0};
+ const violations=[];
+ const count=(c,k='')=>{const m=st.cases[c]??={};m[k]=(m[k]??0)+1};
+ const fail=(c,d)=>{violations.push({condition:c,...d,trace:trace.join(' ')})};
+ const bit=i=>1n<<BigInt(i),after=(n,a)=>(ev[n].up>>BigInt(a)&1n)===1n;
+ const node=(d,parents)=>{const i=ev.length;let up=bit(i);for(const p of parents)up|=ev[p].up;ev.push({i,...d,up,kids:[],left:[],parents:[...new Set(parents)]});return i};
+ const covers=(a,b,n)=>{const s=vis(a,b),x=ev[n],ran=e=>s.has(Q(e))||s.has(E(e))&&!(el(e)&&arm(a,b).walk.stop(el(e)));
+  switch(x.kind){
+   case 'cont':return true;
+   case 'token':return s.has(E(target(x.flow)));
+   case 'fire':return s.has(Z(x.el))||s.has(Q(x.el))||s.has(E(x.el));
+   case 'begin':return s.has(E(x.el))||own(a,x.el);
+   case 'join':return ran(x.el);
+   case 'cancel':return s.has(Q(x.el))||(T.elementEnvelope(el(x.el))?.boundaries??[]).some(z=>s.has(Z(z.id)));
+   case 'idle':{const o=scopeOpener.get(x.home);return s.has(Q(x.el))||(o!==undefined&&after(o,a.i)&&!after(o,b.i)&&(s.has(E(x.el))||own(a,x.el)))}
+   case 'complete':return x.flows?.length?x.flows.every(f=>s.has(E(target(f)))):ran(x.el)||s.has(Z(x.el))||own(a,x.el)||a.tag[0]==='cont'&&a.src===x.el; // the thrower's own leaving
+   default:return s.has(Q(x.el))||s.has(E(x.el))||s.has(Z(x.el))||own(a,x.el);}};
+ const name=n=>{const x=ev[n];return x.kind+':'+(x.flow??x.el??'')+(x.home!==undefined&&x.home!==''?'@'+x.home.replace(/[0-9a-f]{12,}[^/]*/g,'~'):'')};
+ const bname=a=>a.mech+js(a.tag);
+ const spots=s=>new Map(entries(s.scopeMap??s.scopes).map(([k,v])=>[String(v.id??k),v]));
+ const items=s=>{const out=new Map(),sp=[...spots(s)];
+  for(const [k,t] of entries(s.queuedTokens))out.set('t'+text(k),{kind:'token',id:'t'+text(k),flow:t.flow,home:String(t.scope),key:k});
+  for(const [k,g] of entries(s.queuedSignals)){const id='s'+text(k),o=g.occurrence??g.item?.occurrence??null,it={id,key:k,kind:g.tag};
+   if(g.tag==='begin'){it.el=g.request.element;it.home=String(g.request.scope);it.cont=g.request.continuation?.tag}
+   else if(g.tag==='occur'){it.el=g.element;it.home=String(g.scope)}
+   else if(o!==null){it.el=elemOf(o);it.home=scopeTextOf(o);if(g.tag==='complete'){it.flows=g.leave.selected??[];const m=sp.find(([,v])=>v.occurrence!==null&&String(v.occurrence)===String(o));if(m){it.spot=m[0];it.home=m[0]}}}
+   else it.home=String(g.scope??'');
+   if(it.spot!==undefined&&String((k.step??k.root).tag).toLowerCase()==='finish'){it.kind='idle';it.finish=true}
+   out.set(id,it);}
+  const busy=[...out.values()].map(i=>i.home);
+  for(const e of X.O.idleChecks(s)){const m=String(e.id);if(m===''||busy.some(h=>h!==undefined&&inside(h,m)))continue;out.set('i'+m,{kind:'idle',id:'i'+m,el:e.element,home:m})}
+  return out};
+ const things=s=>{const out=new Map();for(const [k,v] of entries(s.openItems))out.set('o'+js(k),{home:scopeTextOf(k.occurrence),passive:v.passive});return out};
+ const arrivals=s=>{const out=new Map();for(const [k] of entries(s.slots.parked))out.set('p'+js(k),{home:scopeTextOf(k)});return out};
+ // A new unit n: the statement for every pair of branches in whose territory it lies, then the conditions its proof uses.
+ const judge=(n,by)=>{const x=ev[n];st.kinds[x.kind]=(st.kinds[x.kind]??0)+1;st.units++;
+  for(const p of pairs)for(const [a,b] of [[p.a,p.b],[p.b,p.a]]){if(!after(n,a.i))continue;
+   const sharedB=after(n,b.i);
+   if(x.kind==='idle'&&sharedB){const o=scopeOpener.get(x.home);if(!(o!==undefined&&after(o,a.i))&&!goesInto(a,b,x.el))count('shared','both began inside');continue}
+   if(x.kind==='join'&&sharedB){if(arm(a,b).walk.stop(el(x.el)))count('closing','takes a token of each');continue}
+   if(sharedB)continue;
+   const ok=covers(a,b,n),told=(c,k)=>{count(c,k);if(!ok)fail(c,{n:name(n),a:bname(a),b:bname(b)})};
+   if(n===a.i){told('start',a.mech);continue}
+   if(by==='queue'){const parent=x.parents[0];if(!covers(a,b,parent)){st.untold.queue=(st.untold.queue??0)+1;continue}told('queue',a.mech+' '+ev[parent].kind+'>'+x.kind)}
+   else if(by==='join'){const from=x.parents.filter(p=>after(p,a.i)&&covers(a,b,p));if(!from.length){st.untold.join=(st.untold.join??0)+1;continue}
+     if(arm(a,b).walk.stop(el(x.el))){if(a.tag[0]==='resumed'&&b.tag[0]==='resumed'){count('closing','two occurrences of the block');continue}count('closing','');fail('closing',{n:name(n),a:bname(a),b:bname(b)});continue}
+     told('arrives',a.mech+' '+(C.parallelJoin(el(x.el))?'parallel':'inclusive'))}
+   else if(by==='idle'){const o=scopeOpener.get(x.home),opened=o!==undefined&&after(o,a.i);
+     if(opened){told('opened',a.mech+(x.finish?' finish':''));continue}
+     if(!goesInto(a,b,x.el)){count('shared','');fail('shared',{n:name(n),a:bname(a),b:bname(b)});continue}
+     const ran=x.parents,last=ran.filter(m=>after(m,a.i)&&!ran.some(k=>k!==m&&after(k,m)));
+     if(!last.length){count('last','');fail('last',{n:name(n),why:'no last unit',a:bname(a),b:bname(b)});continue}
+     const clean=last.filter(m=>!ev[m].left.some(t=>inside(t.home,x.home)));count('last',a.mech);if(!clean.length){fail('last',{n:name(n),m:last.map(name),left:last.flatMap(m=>ev[m].left.map(t=>t.what)),a:bname(a),b:bname(b)});continue}
+     const good=clean.filter(m=>covers(a,b,m));if(!good.length){st.untold.idle=(st.untold.idle??0)+1;continue}
+     told('ascends',a.mech+(x.finish?' finish':'')+(last.length>1?' several last':''))}
+  }};
+ const pair=(a,b)=>{pairs.push({a,b});
+  if(plant==='apart')return;
+  const c=memo('c'+js([a.mech,a.src,a.tag,b.src,b.tag]),()=>{
+   if(a.mech==='signalled'){const [c0,r]=a.tag[0]==='cont'?[a,b]:b.tag[0]==='cont'?[b,a]:[null,null];if(c0&&N.preempts(reading,program,visitFor(r.tag[1]),el(c0.src)))return 'ordered'}
+   return C.conflict(reading,program,arm(a,b),arm(b,a))??'none'});
+  const same=js([a.mech,a.src,a.tag])===js([b.mech,b.src,b.tag])||a.mech==='instances'||(a.tag[0]==='resumed'&&a.tag[1]===b.tag[1]);
+  if(c==='ordered'){pairs.at(-1).ordered=true;count('ordered',a.mech);return}
+  // Admission holds two occurrences of one subscription, and two instances, against each other by the finer `Account.twin`.
+  if(same){st.twins=(st.twins??0)+1;return}
+  count('apart',a.mech);if(c!=='none')fail('apart',{a:bname(a),b:bname(b),why:c})};
+ // The units one unit queued: which fan-out makes them, and the pairs of its branches.
+ const births=(p,kids)=>{const made=[];const x=ev[p];
+  const thrower=x.kind==='token'&&el(target(x.flow))&&W.thrownSignal(el(target(x.flow)))!==null?target(x.flow):null;
+  const fires=kids.filter(k=>k.kind==='fire'),rest=kids.filter(k=>k.kind!=='fire');let from=p,branches=[];
+  const add=(k,parent)=>{const i=node({...k,item:k.id},[parent]);byItem.set(k.id,i);ev[parent].kids.push(i);ev[parent].left.push({what:'queued '+k.kind,home:k.home,item:k.id});made.push(i);return i};
+  if(fires.length&&thrower!==null){from=node({kind:'cont',el:thrower,home:x.home},[p]);ev[from].ran=true;const seen=new Map();
+   branches.push({i:from,mech:'signalled',src:thrower,tag:['cont']});
+   for(const f of fires){const k=seen.get(f.el)??0;seen.set(f.el,k+1);branches.push({i:add(f,p),mech:'signalled',src:thrower,tag:['resumed',f.el,k]})}}
+  else for(const f of fires)rest.push(f);
+  const toks=rest.filter(k=>k.kind==='token'),begs=rest.filter(k=>k.kind==='begin'),others=rest.filter(k=>k.kind!=='token'&&k.kind!=='begin');
+  const groups=[];
+  if(toks.length)groups.push(toks.map(k=>({i:add(k,from),mech:'split',src:source(k.flow),tag:['flow',k.flow]})));
+  if(begs.length)groups.push(begs.map((k,j)=>({i:add(k,from),mech:k.cont==='multiInstance'?'instances':'entered',src:k.cont==='multiInstance'?k.el:T.elementHeader(el(k.el)).parent,tag:k.cont==='multiInstance'?['index',j]:['child',k.el]})));
+  for(const k of others)groups.push([{i:add(k,from),mech:'other',src:k.el,tag:[k.kind]}]);
+  const link=bs=>{for(const [j,a] of bs.entries())for(const b of bs.slice(j+1))pair(a,b)};
+  link(branches);for(const g of groups)if(g[0].mech!=='other')link(g);
+  if(groups.length>1)for(const g of groups)for(const k of g)if(k.mech==='other'){batches.push([k.i,groups.flat().map(b=>b.i)]);if(ev[k.i].kind==='cancel'||ev[k.i].kind==='complete'&&!ev[k.i].flows?.length)barren.add(k.i)}
+  for(const [j,g] of groups.entries())for(const h of groups.slice(j+1)){if(![...g,...h].some(k=>barren.has(k.i)))fail('barren',{why:'two units of one batch go on and are no two branches',x:name(g[0].i),z:name(h[0].i)});const k=ev[g[0].i].kind+'+'+ev[h[0].i].kind;st.unnamed[k]=(st.unnamed[k]??0)+1}
+  if(plant==='parts')pairs=pairs.filter(q=>q.a.tag[0]!=='cont'&&q.b.tag[0]!=='cont');
+  return made};
+ const settleIdle=(s)=>{ // the completions due now, each after all that ran in its place
+  const now=items(s);
+  for(const [id,i] of byItem)if(ev[i].kind==='idle'&&!now.has(id)&&!ev[i].ran){byItem.delete(id);ev[i].gone=true}
+  for(const it of now.values()){if(it.kind!=='idle')continue;
+   let from=ev.filter(x=>x.ran&&!x.gone&&inside(x.home,it.home)).map(x=>x.i);const o=scopeOpener.get(it.home);
+   if(plant==='shared')from=from.slice(-1);
+   if(o!==undefined)from.push(o);
+   const had=byItem.get(it.id);if(had!==undefined&&js(ev[had].parents)===js([...new Set(from)]))continue;
+   if(had!==undefined)ev[had].gone=true;
+   const n=node({...it,item:it.id},from);byItem.set(it.id,n);
+   st.completions++;if(from.filter(m=>!from.some(k=>k!==m&&after(k,m))).length>1)st.completionsOfMany++;
+   if(!from.length)fail('last',{n:name(n),why:'completes with nothing that ran in it'});
+   judge(n,'idle')}};
+ const named=(x,z)=>{let found=null;for(const p of pairs)for(const [a,b] of [[p.a,p.b],[p.b,p.a]])if(after(x,a.i)&&!after(x,b.i)&&after(z,b.i)&&!after(z,a.i)&&covers(a,b,x)&&covers(b,a,z)){if(!p.ordered)return p;found=p}return found};
+ // Two signals of one batch that are no two branches: one of them queues nothing, and the batch runs in its order before anything either queued.
+ const mates=(x,z)=>[[x,z],[z,x]].some(([u,v])=>barren.has(u)&&ev[u].parents.some(p=>after(v,p)));
+ const checkState=s=>{st.states++;settleIdle(s);const now=items(s),live=[...now.keys()].map(id=>byItem.get(id)).filter(i=>i!==undefined);
+  if(live.length!==now.size)fail('parts',{why:'a live unit is unknown',ids:[...now.keys()].filter(k=>!byItem.has(k)).join()});
+  const due=new Set(X.due(s).map(e=>e.tag==='signal'?'s'+text(e.unit):e.tag==='token'?'t'+text(e.unit):'i'+String(e.scope.id)));
+  for(const [j,x] of live.entries())for(const z of live.slice(j+1)){
+   if(after(x,z)||after(z,x)){st.liveOrdered=(st.liveOrdered??0)+1;continue}
+   const both=due.has(ev[x].item)&&due.has(ev[z].item);
+   st.livePairs++;if(both)st.duePairs++;const k=[ev[x].kind==='idle',ev[z].kind==='idle'].filter(Boolean).length;if(k)st.livePairsWithCompletion++;
+   const p=named(x,z);if(!p&&!both&&mates(x,z)){count('barren','');continue}
+   count('parts',(k?'completion':'')+(both?' due':''));if(!p){fail('parts',{x:name(x),z:name(z),due:both});continue}
+   if(p.ordered&&both)fail('ordered',{x:name(x),z:name(z)})}};
+ // What the unit n left standing or queued, and what it took of another's
+ const reckon=(n,before,next)=>{const b=things(before),a=things(next),pb=arrivals(before),pa=arrivals(next),sb=spots(before),sa=spots(next);
+  for(const [k,v] of a)if(!b.has(k)){opener.set(k,n);if(!v.passive)ev[n].left.push({what:'item '+k,home:v.home,item:k})}
+  for(const [k] of b)if(!a.has(k)&&opener.has(k)){let o=opener.get(k);if(plant==='taken')o=ev.length-1;count('taken',ev[n].kind);if(!after(n,o))fail('taken',{by:name(n),opened:name(o),thing:k});else drop(o,k)}
+  for(const [k,v] of pa)if(!pb.has(k)){parker.set(k,n);ev[n].left.push({what:'arrival',home:v.home,item:k})}
+  const took=[];for(const [k] of pb)if(!pa.has(k)&&parker.has(k)){if(ev[n].kind==='join')took.push(parker.get(k));else{const o=parker.get(k);count('parked',ev[n].kind);if(!after(n,o))fail('parked',{by:name(n),parked:name(o)})}drop(parker.get(k),k)}
+  for(const m of sa.keys())if(!sb.has(m))scopeOpener.set(m,n);
+  return took};
+ const drop=(o,k)=>{ev[o].left=ev[o].left.filter(t=>t.item!==k||(ev[o].kept??=[]).push(t)&&false)};
+ const reset=()=>{barren=new Set();batches=[];ev=[];pairs=[];opener=new Map();parker=new Map();scopeOpener=new Map();byItem=new Map();round=[];resting=false};
+ const opened=(o,s,u)=>{st.closures++;reset();trace=['open'];const n=node({kind:'input',home:'\u0000'},[]);ev[n].ran=true;
+  reckon(n,o,s);ev[n].left=[];const made=births(n,[...items(s).values()].filter(i=>i.kind!=='idle'));for(const k of ev.slice(1).map(x=>x.i))judge(k,made.includes(k)||ev[k].kind==='cont'?'queue':'');checkState(s)};
+ const stepped=(before,next,slot,ran,now)=>{
+  const b=items(before),a=items(now),U=text(ran);let n;
+  const kids=[...a.values()].filter(i=>!b.has(i.id)&&i.kind!=='idle');
+  if(next===undefined){ // one firing of a round
+   n=node({kind:'join',el:slot.element,home:String(slot.scope)},[]);trace.push('join '+slot.element);
+   let took=reckon(n,before,now);if(plant==='closing')took=took.slice(-1);
+   for(const p of took){ev[n].up|=ev[p].up;ev[n].parents.push(p)}ev[n].ran=true;
+   if(!resting){round=[];resting=true;if([...b.values()].length)fail('parts',{why:'something is live when a round fires'})}
+   const br={i:n,mech:'rejoined',src:slot.element,tag:['join',slot.element,round.length]};
+   for(const o of round){const [e,f]=[el(o.src),el(br.src)];if(C.parallelJoin(e)&&C.parallelJoin(f)&&(o.src===br.src||!(N.heldBeside(reading,program,o.src)(f)||N.heldBeside(reading,program,br.src)(e)))){if(o.src!==br.src){st.unnamed['two Parallel joins not held together']=(st.unnamed['two Parallel joins not held together']??0)+1;continue}
+     // one join twice: a resumption that filled it, held against itself, passes it
+     const twin=(x,y)=>{for(const q of pairs)for(const c of [q.a,q.b])if(c.tag[0]==='resumed'&&after(x,c.i)&&!after(y,c.i)){const t={i:x,mech:'twin',src:br.src,tag:['twin',c.tag[1],c.src]};if(covers(t,t,x))return t}return null};
+     const t=twin(n,o.i),u=twin(o.i,n);count('twin','');if(t&&u){pairs.push({a:t,b:{...t,i:o.i}});pairs.push({a:{...u,i:n},b:u});continue}
+     let other=false;for(const q of pairs)for(const [c,d] of [[q.a,q.b],[q.b,q.a]])if(after(n,c.i)&&!after(n,d.i)&&after(o.i,d.i)&&!after(o.i,c.i)&&covers(c,d,n)&&covers(d,c,o.i))other=true;
+     if(!other)fail('twin',{n:name(n)});continue}pair(o,br)}
+   round.push(br);judge(n,'join');
+   for(const k of births(n,kids))judge(k,'queue');
+   return}
+  resting=false;
+  const id=next.tag==='token'?'t'+U:next.tag==='signal'?'s'+U:'i'+String(next.scope.id);
+  if(ev.length&&byItem.get(id)===undefined)settleIdle(before);
+  n=byItem.get(id);if(n===undefined){fail('parts',{why:'ran a unit that is not known',id});return}
+  const x=ev[n];x.ran=true;byItem.delete(id);trace.push(name(n));
+  if(x.kind==='idle'){x.place=x.home;x.home=x.home.split('/').slice(1).join('/')} // what completes a place runs in the one around it
+  const gone=new Set();for(const [w] of b)if(w!==id&&!a.has(w)&&byItem.has(w)&&ev[byItem.get(w)].kind!=='idle'){const g=byItem.get(w),by=ev[g].parents[0];ev[g].gone=true;byItem.delete(w);const own=after(n,by)&&plant!=='withdrawn';count('withdrawn',own?'its own line':'a branch ordered before');drop(by,w);
+   if(!own){const q=pairs.find(q=>q.ordered&&[[q.a,q.b],[q.b,q.a]].some(([c,d])=>c.tag[0]==='cont'&&after(g,c.i)&&after(n,d.i)));
+    if(!q){fail('withdrawn',{by:name(n),what:name(g)});continue}
+    const c=q.a.tag[0]==='cont'?q.a:q.b;gone.add(c.i)}}
+  for(const c of gone){count('cleared','');for(const [w] of a)if(byItem.has(w)&&ev[byItem.get(w)].kind!=='idle'&&after(byItem.get(w),c))fail('cleared',{by:name(n),still:name(byItem.get(w))});
+   pairs=pairs.filter(q=>q.a.i!==c&&q.b.i!==c);for(const y of ev)if(after(y.i,c)&&!after(n,y.i))y.gone=true}
+  for(const p of x.parents)if(ev[p].left.some(t=>t.item===id))ev[p].left=ev[p].left.filter(t=>t.item!==id);
+  reckon(n,before,now);
+  const start=ev.length;births(n,kids);if(barren.has(n)&&kids.length)fail('barren',{why:'a unit read as barren queued work',n:name(n)});for(let k=start;k<ev.length;k++)judge(k,'queue');
+  checkState(now)};
+ return {opened,stepped,stats:st,violations,events:()=>ev,trace:()=>trace,name};
+}
+export const rng=seed=>()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff};
+export function explore(m,stimuli,orders,opt={}){
+ const w=watch(m.program,opt),outs=new Map(),T0=Date.now();let runs=0;
+ for(let i=0;i<orders&&Date.now()-T0<(opt.ms??1e9);i++){const r=rng(i+1);r();runs++;
+  const res=X.run(m.program,stimuli,n=>i===0?0:Math.floor(r()*n)%n,w.opened,w.stepped);
+  const o=js([res.out,[...entries(res.state?.variables??null)].map(([k,v])=>[String(k),js(entries(v))]),entries(res.state?.openItems??null).map(([k])=>elemOf(k.occurrence??k)).sort(),res.state?.status]);outs.set(o,(outs.get(o)??0)+1)}
+ return {...w,outs:[...outs],runs};
+}
