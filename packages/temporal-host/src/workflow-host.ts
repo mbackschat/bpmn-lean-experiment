@@ -291,8 +291,13 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   /** The stimulus as the kernel receives it, `null` when it states a time the host owns. */
   const timed = (stimulus: JsonValue): JsonValue | null => durable ? clockStimulus(stimulus, instant()) : stimulus;
 
-  /** The committed state and its host view; `null` until a start commits. */
-  let instance: { readonly state: S; readonly view: HostView } | null = null;
+  const restored = (state: S): { readonly state: S; readonly view: HostView } => ({ state, view: port.hostView(program, state) });
+  /**
+   * The committed state and its host view; `null` until a start commits. A continued Run has its own from here on, before
+   * any handler reads it: the SDK hands an Update that reached the Run before its first task to the handler as that is
+   * installed (`setHandler`, SDK 1.27.0), and such a delivery would find no instance and count as missed.
+   */
+  let instance = args.kind === RunKind.Continue ? restored(port.decodeState(program, args.state)) : null;
   /** The logical time of an input the host applies now. */
   const instant = (): number => hostInstant(port, instance?.state ?? null, Date.now());
   let log = openLog(args.kind === RunKind.Continue ? args.cursor : initialCursor);
@@ -464,6 +469,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const derivedRefusal = (bound: CapacityBound, stimulus: JsonValue, limit: number): ReachOutcome | null =>
     canonicalBytes(stimulus) > limit ? { kind: "failed", failure: populationPort.capacityFailure(capacityCode(bound)) } : null;
   setHandler(populationDeliverUpdate, counted(async ({ deliveryId, delivery }: PopulationDelivery) => {
+    // One that is there before the start's verdict waits for it; a start that committed nothing leaves nobody to reach.
+    if (instance === null && !notStarted) await condition(() => instance !== null || notStarted);
     const known = delivered(deliveryId);
     if (known !== undefined) return known;
     if (instance === null || over()) return { kind: "skipped" } as const;
@@ -513,9 +520,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if ("refused" in decoded) return startFailed("rejected", decoded.refused);
     const started = commit(decoded.read.commandId, decoded.read.input);
     if (!started.committed) return startFailed(started.capacity ? "rejected" : started.outcome, started.code);
-  } else {
-    const state = port.decodeState(program, args.state);
-    instance = { state, view: port.hostView(program, state) };
   }
 
   /** The decoded input an Update may carry, or the refusal its validator throws. */
