@@ -56,7 +56,7 @@ import {
 
 export { MemoryPopulation, heldChains, type PopulationChain, type PopulationChains } from "./population-memory.js";
 export { populationPort } from "./population-port.js";
-import { Route, type HostView, type JsonValue, type KernelPort, type PopulationPort } from "./port.js";
+import { Route, type HostView, type JsonValue, type KernelPort, type PopulationPort, type ReachOutcome } from "./port.js";
 import { initialCursor, openLog, readPage, type PublicationLog, type PublicationPage } from "./publication.js";
 import { populationStartMemo, type PopulationHost, type ProcessDescription, type ProcessHost, type StartRequest } from "./process-port.js";
 
@@ -74,6 +74,8 @@ interface Chain<P, S> {
   halt: Halt | null;
   /** The callers' inputs that committed under a content's name, which the Workflow remembers the same way. */
   inputs: readonly RecordedInput[];
+  /** What the population start that made the chain was answered, which the Workflow carries for as long as the chain lasts. */
+  readonly startOutcome: ReachOutcome | null;
 }
 
 /** One population of the memory host: its chain configuration, its driver and each registered deployment's wire program. */
@@ -137,6 +139,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       log: openLog(initialCursor),
       halt: null,
       inputs: [],
+      startOutcome: null,
     };
     this.#chains.set(request.workflowId, chain);
     const refusal = this.port.admit(program);
@@ -289,19 +292,21 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
 
   /**
    * `state` judged against the chain's bounds, carrying beside it the emits its population still holds for it, which the
-   * ingress deferred, and a Signal it threw, which would wait in the chain's carry until handed off.
+   * ingress deferred, and a Signal it threw, which would wait in the chain's carry until handed off. Those of a population
+   * start go back in its answer instead, which is carried too.
    */
   #judge(workflowId: string, chain: Chain<P, S>, commandId: string, state: S, view: HostView): Judged<S> {
     const scope = chain.population;
     const held = this.#held(workflowId, chain);
     return judgeCommitted(this.#frame(chain), chain.log, commandId, state, view, (view, revision) => {
-      const intents = scope === null ? [] : this.populationPort.intentsOf(chain.program, state);
+      const answered = chain.instance === null && chain.startOutcome !== null;
+      const intents = scope === null || answered ? [] : this.populationPort.intentsOf(chain.program, state);
       return {
         registeredAddresses: scope === null || view.status !== running ? [] : distinctAddresses(view.addresses ?? []) as unknown as JsonValue,
         deliveries: [],
         emits: intents.length === 0 ? held
           : [...held, { revision, commandId, held: { instanceId: this.populationPort.instanceIdOf(state), intents }, accepted: false }],
-        startOutcome: null,
+        startOutcome: chain.startOutcome,
       };
     });
   }
@@ -341,6 +346,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
             population: name, deploymentId: entry.deploymentId, processInstanceId: this.populationPort.instanceIdOf(entry.state),
           }),
           instance: null, log: openLog(initialCursor), halt: null, inputs: [],
+          startOutcome: { kind: "committed", instanceId: this.populationPort.instanceIdOf(entry.state),
+            intents: this.populationPort.intentsOf(entry.program, entry.state) },
         };
         const judged = this.#judge(workflowId, chain, commandId, entry.state, this.port.hostView(chain.program, entry.state));
         if (!judged.committed) return judged.code;
