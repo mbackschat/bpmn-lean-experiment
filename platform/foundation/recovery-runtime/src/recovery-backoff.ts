@@ -1,5 +1,8 @@
-/** An item nobody can decide is still asked about four times an hour, since what blocks it may be repaired. */
-const longestBackoffMs = 900_000;
+/**
+ * What blocks an item may be repaired, and a user may wait for it: an engine that was away for an hour is asked again
+ * this soon after its return. Shorter, a few items a silent engine never answers would fill a family's one slot.
+ */
+const longestBackoffMs = 300_000;
 
 /**
  * The delay before the next attempt of an undecided item: the family's retry delay, doubled with every attempt of its

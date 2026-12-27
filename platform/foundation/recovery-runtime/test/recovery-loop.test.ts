@@ -165,7 +165,7 @@ test("an undecided item keeps its lease's count and waits longer after every att
   assert.deepEqual(await loop.runOnce(), {
     claimed: 4, completed: 0, retried: 4, permanentlyFailed: 0, leaseLost: 0, errors: 0,
   });
-  assert.deepEqual(store.retryDelaysMs, [1_000, 2_000, 4_000, 900_000]);
+  assert.deepEqual(store.retryDelaysMs, [1_000, 2_000, 4_000, 300_000]);
   assert.deepEqual(written, [1, 3, 40]);
 });
 
