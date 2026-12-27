@@ -148,7 +148,8 @@ export function holdsOpaque(value: Value): boolean {
 /**
  * A result as the Multi-Instance count and collection sites read it, before the domain predicate: any Integer within
  * ±(2^53−1), of the class it evaluated to as `portable` keeps it, and a Decimal at any scale, a negative one rescaled
- * to 0; no Double, as the domain takes none.
+ * to 0. A Double is its exact Decimal: a count reads the same number, negative zero as 0, and no Decimal is a collection
+ * either. An infinity or a NaN has none.
  */
 export function siteValue(value: JVal): Value | null {
   switch (value.tag) {
@@ -162,8 +163,10 @@ export function siteValue(value: JVal): Value | null {
       return value.scale < 0n
         ? { tag: ValueTag.Decimal, coefficient: value.coefficient * 10n ** -value.scale, scale: 0 }
         : { tag: ValueTag.Decimal, coefficient: value.coefficient, scale: Number(value.scale) };
-    case JValTag.Double:
-      return null;
+    case JValTag.Double: {
+      const exact = decimalOfDouble(value.bits);
+      return exact === null ? null : { tag: ValueTag.Decimal, coefficient: exact[0], scale: Number(exact[1]) };
+    }
     case JValTag.String:
       return { tag: ValueTag.String, value: value.value };
     case JValTag.List:

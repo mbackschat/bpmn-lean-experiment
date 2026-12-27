@@ -35,7 +35,7 @@ import {
   type UserTaskUpdate,
 } from "../../state.js";
 import {
-  EvaluationTag, MomentViewTag, NumberViewTag, TextViewTag, admitValues, arrayBytes, asMoment, asNumber, asText, collectionItems, entriesBytes, type Ctx,
+  EvaluationTag, MomentViewTag, NumberViewTag, TextViewTag, admitValues, arrayBytes, asMoment, asNumber, asText, collectionItems, decimalOfDouble, entriesBytes, type Ctx,
 } from "../../hooks.js";
 import { submissionNames } from "./call.js";
 
@@ -147,6 +147,14 @@ function withinPriority(n: bigint): Result<number | null> {
   return withinJavaInt(n) ? committed(Number(n)) : failed(FailureTag.Unsupported, "task-priority-range");
 }
 
+/** An exact Decimal's priority. */
+function fixedPriority(coefficient: bigint, scale: number): Result<number | null> {
+  const unit = 10n ** BigInt(scale);
+  // dynamic-only(extension CIB-LIM-0093): CIB's `BigDecimal.intValue` and `Double.intValue` truncate a fraction
+  if (coefficient % unit !== 0n) return failed(FailureTag.Unsupported, "task-priority-fraction");
+  return withinPriority(coefficient / unit);
+}
+
 /**
  * The priority (`TaskDecorator.java:121-143`): CIB reads a String through `Integer.parseInt` (`taskPriority`) and a
  * Number through `intValue`, which truncates and wraps outside `int`; a failing parse and a value neither a String nor
@@ -168,11 +176,12 @@ function priorityField(value: Value): Result<number | null> {
     }
     case NumberViewTag.Integer:
       return withinPriority(view.value);
-    case NumberViewTag.Fixed: {
-      const unit = 10n ** BigInt(view.scale);
-      // dynamic-only(extension CIB-LIM-0093): CIB's `BigDecimal.intValue` truncates a fraction
-      if (view.coefficient % unit !== 0n) return failed(FailureTag.Unsupported, "task-priority-fraction");
-      return withinPriority(view.coefficient / unit);
+    case NumberViewTag.Fixed:
+      return fixedPriority(view.coefficient, view.scale);
+    case NumberViewTag.Double: {
+      const exact = decimalOfDouble(view.bits);
+      // dynamic-only(extension CIB-LIM-0093): CIB's `Double.intValue` makes 0 of a NaN and an `int`'s bound of an infinity
+      return exact === null ? failed(FailureTag.Unsupported, "task-priority-range") : fixedPriority(exact[0], Number(exact[1]));
     }
     case NumberViewTag.Null:
       // dynamic-only(extension CIB-LIM-0093): CIB keeps its own default priority, which the kernel does not publish
