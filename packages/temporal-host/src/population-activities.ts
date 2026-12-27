@@ -315,13 +315,20 @@ function failingForGood(error: unknown): never {
 
 // What each read of a closed chain finds in the server's records of its last Run, `undefined` when only a replay could tell.
 
+/** Keeps the failure of a Query in the Activity's log although the read of the chain `workflowId` was answered without it. */
+const queryReplaced = (workflowId: string) => (error: unknown): void => {
+  Context.current().log.warn("a closed chain answered no Query; the server's records of its last Run answer in its place", { workflowId, error });
+};
+
 /** What the delivery `deliveryId` did, `null` when no Run took it. */
 async function deliveryRecorded({ args, taken }: ClosedRun, deliveryId: string): Promise<ReachOutcome | null | undefined> {
+  const earlier = args.kind === RunKind.Continue ? answerIn(args.carry, deliveryId) as ReachOutcome | null : null;
+  if (earlier !== null) return earlier;
   const last = await taken(deliveryUpdateId(deliveryId));
   switch (last.kind) {
     case "answered": return last.answer as ReachOutcome;
     case "unanswered": return undefined;
-    case "never": return args.kind === RunKind.Continue ? answerIn(args.carry, deliveryId) as ReachOutcome | null : null;
+    case "never": return null;
   }
 }
 
@@ -413,7 +420,7 @@ export function createPopulationActivities(): PopulationActivities {
       // Run's. A read that fails leaves that open, so it is repeated and never read as `gone`.
       const recorded = await unlessGone(() => committedBy(client, request.workflowId,
         async () => await readPages((from) => handle.query(recordedAnswerQuery, request.deliveryId, from)) as ReachOutcome | null,
-        (run) => deliveryRecorded(run, request.deliveryId)));
+        (run) => deliveryRecorded(run, request.deliveryId), queryReplaced(request.workflowId)));
       return recorded ?? { kind: "gone" };
     },
     startPopulation: async (request) => {
@@ -442,7 +449,7 @@ export function createPopulationActivities(): PopulationActivities {
         const handle = client.workflow.getHandle(workflowId);
         if (!(error instanceof WorkflowExecutionAlreadyStartedError) && !await closedUnfinished(handle, error)) throw error;
         const recorded = await committedBy(client, workflowId,
-          async () => await readPages((from) => handle.query(populationStartOutcomeQuery, from)) as ReachOutcome | null, startRecorded);
+          async () => await readPages((from) => handle.query(populationStartOutcomeQuery, from)) as ReachOutcome | null, startRecorded, queryReplaced(workflowId));
         return recorded ?? { kind: "identityInUse" };
       }
     },
@@ -451,7 +458,7 @@ export function createPopulationActivities(): PopulationActivities {
       const handle = client.workflow.getHandle(request.workflowId);
       return unlessGone(() => committedBy(client, request.workflowId,
         async () => await readPages((from) => handle.query(pendingIntentsQuery, request.revision, from)) as HeldIntents | null,
-        (run) => intentsRecorded(run, request.revision)));
+        (run) => intentsRecorded(run, request.revision), queryReplaced(request.workflowId)));
     },
     settlePopulationEmit: async (request) => {
       const { client } = Context.current();
