@@ -117,6 +117,7 @@ function scriptLimit(scriptTimeoutMs: number): number {
 export function createHostActivities(options: HostActivityOptions): HostActivities {
   return {
     ...createPopulationActivities(),
+    keepPublication: async () => undefined,
     executeEffect: async ({ key, ...request }) =>
       accepted(await Promise.race([options.effects(request, { idempotencyKey: idempotencyKey(key) }), abandoned()])),
     evaluateScript: async (request) => {

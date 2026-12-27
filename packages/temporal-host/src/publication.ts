@@ -133,6 +133,39 @@ export function appendJournal(log: PublicationLog, commandId: string, journal: r
   };
 }
 
+/** Batches of one Run as its Event History keeps them: the input of an Activity that nobody waits for. */
+export interface PublicationRecord {
+  readonly kind: "publicationRecord";
+  readonly execution: readonly Batch<ExecutionTransition>[];
+  readonly occurrences: readonly Batch<OccurrenceTransition>[];
+}
+
+/** The bounds of what a Run keeps in its Event History; proposed, so not rows of the approved table (`chainCapacity`). */
+export const recordCapacity = {
+  /** One record, below the 2 MiB Temporal allows one payload. */
+  recordBytes: 1_048_576,
+  /**
+   * The records a Run writes with its continuation. That completion also holds the argument, the Updates of its Task and
+   * their answers, and must stay within 4 MiB, gRPC's limit for a message and the server's for a transaction.
+   */
+  closingBytes: 2.25 * 1_048_576,
+} as const;
+
+/** The inputs of `log` from the `from`-th on, in records whose batches take at most `limit` bytes; a batch is never split. */
+export function recordsOf(log: PublicationLog, from: number, limit: number): PublicationRecord[] {
+  const records: PublicationRecord[] = [];
+  for (let first = from; first < log.execution.length;) {
+    let end = first;
+    for (let bytes = 0; end < log.execution.length; end += 1) {
+      bytes += log.batchBytes[end] ?? 0;
+      if (end > first && bytes > limit) break;
+    }
+    records.push({ kind: "publicationRecord", execution: log.execution.slice(first, end), occurrences: log.occurrences.slice(first, end) });
+    first = end;
+  }
+  return records;
+}
+
 export enum PageKind {
   Available = "available",
   Gap = "gap",

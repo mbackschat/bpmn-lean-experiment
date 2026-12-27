@@ -174,7 +174,7 @@ import {
 } from "./protocol.js";
 import { distinctAddresses, type RegistrationVerdict, type WaitAddress } from "./population-registry.js";
 import { packMessageScan, packReceivers } from "./population-scan.js";
-import { initialCursor, openLog, readPage } from "./publication.js";
+import { initialCursor, openLog, readPage, recordCapacity, recordsOf, type PublicationRecord } from "./publication.js";
 import { internStrings } from "./wire-codec.js";
 
 /** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
@@ -731,6 +731,26 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return applied.committed ? null : { commandId, outcome: applied.outcome, code: applied.code };
   };
 
+  /** How many inputs' batches this Run's Event History keeps. */
+  let kept = 0;
+  const keepNext = (record: PublicationRecord): Promise<void> => {
+    kept += record.execution.length;
+    return scheduleActivity<void>("keepPublication" satisfies keyof HostActivities, [record], { ...populationOptions, allowEagerDispatch: false });
+  };
+  /** What is not kept yet, the parts of at most `recordBytes` each. */
+  const unkept = (): PublicationRecord[] => config.record === true ? recordsOf(log, kept, recordCapacity.recordBytes) : [];
+  /**
+   * The first part to keep before the Run may close, where more is left than its last completion may hold; `null` as a rule.
+   * Inputs may come while the Run waits for that part, so the loop goes round again.
+   */
+  const keptBefore = (): PublicationRecord | null =>
+    config.record === true && log.batchBytes.slice(kept).reduce((sum, bytes) => sum + bytes, 0) > recordCapacity.closingBytes ? unkept()[0] ?? null : null;
+  /**
+   * Leaves the rest in Event History, by Activities nobody waits for: the continuation follows in the same completion and
+   * closes the Run, so none of them ever runs. Nothing may be awaited between this and the continuation, or a commit made
+   * meanwhile would be in the next Run's state and in no record.
+   */
+  const keepRest = (): void => { for (const record of unkept()) void keepNext(record); };
   const rolloverDue = (): boolean => chainRolloverDue(taken, usage(), budget);
   const successor = (current: { readonly state: S }): RunProcessArgs => {
     // Only the main loop registers, and it calls this between registrations, so none crosses into the next Run.
@@ -762,6 +782,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       await condition(() => allHandlersFinished() || owed());
       if (owed()) continue;
       if (arrivals.length === 0 && halt === null && instance !== null && !ended()) {
+        const before = keptBefore();
+        if (before !== null) {
+          await keepNext(before);
+          continue;
+        }
+        keepRest();
         return continueAsNew<(next: RunProcessArgs) => Promise<ProcessResult>>(successor(instance));
       }
     }
@@ -784,6 +810,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       // As in the drain, a handler may wait on an offer only this loop makes.
       await condition(() => allHandlersFinished() || offerDue() || held.emits.length === 0);
       if (!offerDue() && held.emits.length > 0) {
+        const before = keptBefore();
+        if (before !== null) {
+          await keepNext(before);
+          continue;
+        }
+        keepRest();
         return continueAsNew<(next: RunProcessArgs) => Promise<ProcessResult>>(successor(instance));
       }
     }

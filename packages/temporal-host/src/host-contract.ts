@@ -26,6 +26,8 @@ export interface HostConfig {
   readonly effectStartToCloseMs: number;
   /** Overrides the history length derived from the program's requirements, so a test can force a rollover. */
   readonly historyEventBudget: number | null;
+  /** Whether a Run leaves its publication in its own Event History as it continues as new; a switch of this measurement. */
+  readonly record?: boolean;
 }
 
 export enum RunKind {

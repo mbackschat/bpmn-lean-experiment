@@ -11,7 +11,7 @@ import { defineQuery, defineUpdate } from "@temporalio/workflow";
 import type { TextPage } from "./capacity.js";
 import type { CommandResult } from "./host-contract.js";
 import type { EffectRequest, ScriptRequest } from "./host-machine.js";
-import type { PublicationPage } from "./publication.js";
+import type { PublicationPage, PublicationRecord } from "./publication.js";
 import type { EffectResult, JsonValue, ReachOutcome, Wire } from "./port.js";
 import type { PackedMessageScan } from "./population-scan.js";
 import type { DeploymentRequestRecord, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
@@ -148,4 +148,6 @@ export const recordedAnswerQuery = defineQuery<TextPage, [id: string, from: numb
 export interface HostActivities extends PopulationActivities {
   readonly executeEffect: (request: EffectRequest) => Promise<EffectResult>;
   readonly evaluateScript: (request: ScriptRequest) => Promise<EffectResult>;
+  /** Does nothing: its input is what the Run's Event History keeps. */
+  readonly keepPublication: (record: PublicationRecord) => Promise<void>;
 }
