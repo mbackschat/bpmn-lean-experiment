@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { CancelledFailure } from "@temporalio/activity";
 import type { Client } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
@@ -141,6 +142,39 @@ for (const kind of ["scanSignal", "scanSnapshot"] as const) {
     assert.deepEqual(joined.answer.chains.map((chain) => chain.workflowId), [chainId(last)]);
     assert.deepEqual(joined.answer.starts.filter((start) => start.receivers.length > 0).map((start) => start.deploymentId), [deployments]);
   });
+}
+
+// The next attempt asks the same Workflows from the page's beginning, so what a cut-off one still asks only delays it.
+for (const [name, chains, deployments] of [["chains", 200, 0], ["deployments", 0, 200]] as const) {
+  for (const kind of ["scanSignal", "scanSnapshot"] as const) {
+    test(`${kind}: an attempt cut off while it asks ${name} asks nothing after the questions under way`, async () => {
+      const asked: string[] = [];
+      const served = populationClient(chains, deployments, new Set(), { asked });
+      let queries = 0;
+      const environment = new MockActivityEnvironment(undefined, { client: queryClient((workflowId, query, args) => {
+        queries += 1;
+        if (asked.length > 0) environment.cancel();
+        return served.workflow.getHandle(workflowId).query({ type: "query", name: query }, ...args as []);
+      }) });
+      // One Workflow is asked at a time, so that the cut falls between two questions.
+      const { pageEntries } = registry.registryCapacity;
+      Object.assign(registry.registryCapacity, { pageEntries: 1 });
+      try {
+        const action = { lookup: { kind: "signal", address: signal }, deployments: Array.from({ length: deployments }, (_, index) => index + 1),
+          address: signal, variables: [], emitter: null } as const;
+        const activities = createPopulationActivities();
+        await assert.rejects(async () => kind === "scanSignal"
+          ? environment.run(activities.scanPopulation, { population, action: { ...action, kind }, from: null })
+          : environment.run(activities.scanSnapshot, { population, action: { ...action, kind, reach: 1_000 }, from: null, want: 1_001 }), CancelledFailure);
+        const atCut = queries;
+        for (let turn = 0; turn < 2_000; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+        assert.ok(queries - atCut <= 16, `${String(queries - atCut)} Queries after the cut, ${String(atCut)} before it`);
+        assert.ok(asked.length < 40, `${String(asked.length)} Workflows asked`);
+      } finally {
+        Object.assign(registry.registryCapacity, { pageEntries });
+      }
+    });
+  }
 }
 
 // CIB-LIM-0158: a page that ends by its count is recorded with its request and cursor like a full one. Where every page

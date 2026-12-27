@@ -183,6 +183,14 @@ function shardStart(client: Client, population: string, key: string, taskQueue: 
 }
 
 /**
+ * Ends a scan whose attempt was cancelled. The attempt has settled by then (`settlingOnCancellation`), but its loop would
+ * ask all the rest beside the next attempt, which begins the page again and needs the same Worker's answers.
+ */
+function unlessCancelled(): void {
+  Context.current().cancellationSignal.throwIfAborted();
+}
+
+/**
  * The answers `read` gives for the chains `lookup` finds from `at` on, shard by shard and in a shard by Workflow ID, while
  * `fill` takes them and may ask on, and the cursor past the last chain before the one the page has no room for or does not
  * ask, `null` when every chain was read. A chain answering `null` reaches nothing and stays out of the page, as the driver
@@ -197,6 +205,7 @@ async function chainPage<E>(client: Client, population: string, lookup: Registry
     let after = shard === at.shard ? at.after : null;
     for (let more = true; more;) {
       if (fill.spent) return [entries, { shard, after, deployment: 0 }];
+      unlessCancelled();
       const page = await unlessGone(() => handle.query(registryLookupQuery, keyed, after));
       if (page === null) break;
       const asked = fill.ask(page.chains);
@@ -222,6 +231,7 @@ async function deploymentPage<E>(deployments: readonly number[], from: number, f
   const at = (deployment: number): ScanCursor => ({ shard: registryCapacity.shards, after: null, deployment });
   for (let start = from; start < deployments.length;) {
     if (fill.spent) return [entries, lost, at(start)];
+    unlessCancelled();
     const asked = fill.ask(deployments.slice(start, start + registryCapacity.pageEntries));
     const answers = await Promise.all(asked.map(read));
     for (const [index, answer] of answers.entries()) {
@@ -261,11 +271,19 @@ function snapshot(client: Client, request: SnapshotRequest): Promise<SnapshotPag
   const keyed = keyedLookup(action.lookup);
   return snapshotPage({
     shards: registryCapacity.shards,
-    // A shard that never started holds no chain.
-    lookup: async (shard, after, limit) =>
-      await unlessGone(() => shardHandle(client, population, shard).query(registryIdentityLookupQuery, keyed, after, limit)) ?? { chains: [], more: false },
-    chain: (workflowId) => chainSignals(client, action, workflowId),
-    deployment: (deploymentId) => deploymentSignals(client, population, action, deploymentId),
+    lookup: async (shard, after, limit) => {
+      unlessCancelled();
+      // A shard that never started holds no chain.
+      return await unlessGone(() => shardHandle(client, population, shard).query(registryIdentityLookupQuery, keyed, after, limit)) ?? { chains: [], more: false };
+    },
+    chain: async (workflowId) => {
+      unlessCancelled();
+      return chainSignals(client, action, workflowId);
+    },
+    deployment: async (deploymentId) => {
+      unlessCancelled();
+      return deploymentSignals(client, population, action, deploymentId);
+    },
   }, action.deployments, request.from, request.want);
 }
 
