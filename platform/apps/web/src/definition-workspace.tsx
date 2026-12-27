@@ -246,7 +246,7 @@ function DeploymentNotices({ notices }: Readonly<{ notices: ReadonlyArray<Deploy
 function noticeSentence({ code, element, detail }: DeploymentNotice) {
   switch (code) {
     case "reader.dataArrowIgnored":
-      return <>Task <code>{element}</code>: the data arrow drawn from <code>{detail}</code> has no effect on execution, in both CIB Seven and this engine.</>;
+      return <>Task <code>{element}</code>: the data arrow drawn from <code>{detail}</code> is ignored, by CIB Seven and by this engine: the task neither waits for this data nor receives it. If the task is in a loop, keep the arrow, because removing it can change when the loop ends.</>;
     default:
       return <>Element <code>{element}</code>: the engine reported a notice this page cannot explain, <code>{code}</code> about <code>{detail}</code>.</>;
   }

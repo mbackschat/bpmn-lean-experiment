@@ -123,7 +123,7 @@ test("lists a deployment's notices as sentences, not as an error", () => {
   const labelled = /<p id="([^"]+)"><strong>2 notices about this model<\/strong><\/p><ul aria-labelledby="([^"]+)">/u.exec(html);
   assert.ok(labelled !== null && labelled[1] === labelled[2], "the list is named by its visible heading");
   assert.equal(html.match(/<li>/gu)?.length, 2);
-  assert.match(html, /<li>Task <code>Task_Review<\/code>: the data arrow drawn from <code>DataObjectReference_1<\/code> has no effect on execution, in both CIB Seven and this engine\.<\/li>/u);
+  assert.match(html, /<li>Task <code>Task_Review<\/code>: the data arrow drawn from <code>DataObjectReference_1<\/code> is ignored, by CIB Seven and by this engine: the task neither waits for this data nor receives it\. If the task is in a loop, keep the arrow, because removing it can change when the loop ends\.<\/li>/u);
   // A code this page does not know is shown with what it names, never dropped and never a crash.
   assert.match(html, /<li>Element <code>Task_Approve<\/code>:[^<]*<code>reader\.futureNotice<\/code>[^<]*<code>Flow_9<\/code>/u);
   assert.doesNotMatch(html, /role="alert"|Not deployed|rejected/u);
