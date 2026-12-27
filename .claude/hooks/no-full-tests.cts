@@ -2,7 +2,8 @@
  * Loaded into every Node process of an agent session (`NODE_OPTIONS=--require`), so that a test run which would load the
  * owner's computer ends before its first test, whichever script starts it (owner, 2026-12-26). A run must name at most
  * five test files, set `--test-concurrency` to 1 or 2, and be the only one on this computer; GitHub CI runs the suites.
- * A run that a test of an allowed run starts belongs to that run.
+ * A run that a test of an allowed run starts belongs to that run. One file can hold a series or start servers of its own, so a file
+ * for GitHub is refused whatever the count, and the order search's own test runs here only by a test's name (2026-12-27).
  *
  * It also counts TypeScript builds: each package build is small, but twelve in a row were the full build under another
  * name (2026-12-27), so a checkout compiles at most three different projects within half an hour.
@@ -41,6 +42,12 @@ if (options.includes("--test") && !alive(process.env.BPMN_ALLOWED_TEST_RUN)) {
   if (files.length > 5) refuse(`${files.length} test files, more than 5`, 64);
   if (files.some((file) => /[*?{]/u.test(file) || !/\.[cm]?[jt]s$/u.test(file))) refuse("test files must be named literally", 64);
   if (!(concurrency >= 1 && concurrency <= 2)) refuse("--test-concurrency must be 1 or 2", 64);
+  const paths = files.map((file) => resolve(file));
+  const hosted = paths.find((path) => /\.(?:capacity|hosted|integration|invariance|temporal)-test\.ts$|\/showcase\/[^/]+\/(?:test|e2e)\/|\/test\/postgresql\//u.test(path));
+  if (hosted !== undefined) refuse(`${hosted} runs a series or servers`, 64);
+  if (paths.some((path) => path.endsWith("/schedule-oracle.test.ts")) && !options.some((word) => word.startsWith("--test-name-pattern"))) {
+    refuse("schedule-oracle.test.ts searches a series of models; name one test with --test-name-pattern", 64);
+  }
 
   const lock = `/tmp/bpmn-lean-experiment-${process.getuid()}.node-test.lock`;
   const take = () => { mkdirSync(lock); writeFileSync(`${lock}/pid`, String(process.pid)); };

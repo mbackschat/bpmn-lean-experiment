@@ -78,11 +78,17 @@ test("inside Node, a hidden suite and a second test run end before their first t
   assert.equal(run(), 64);
   assert.equal(run("--test-concurrency=1", "scripts/*.test.ts"), 64);
   assert.equal(run("scripts/memory-brake.test.ts"), 64);
+  for (const file of ["packages/temporal-host/test/host.temporal-test.ts", "packages/differential/test/schedule-oracle.hosted-test.ts",
+    "packages/differential/test/x.integration-test.ts", "packages/kernel/test/x.capacity-test.ts", "showcase/a/test/b.test.ts",
+    "platform/modules/work/test/postgresql/a.test.ts", "packages/differential/test/schedule-oracle.test.ts"]) {
+    assert.equal(run("--test-concurrency=1", file), 64, file);
+  }
   const lock = `/tmp/bpmn-lean-experiment-${process.getuid?.()}.node-test.lock`;
   const mine = !existsSync(lock);
   if (mine) { mkdirSync(lock); writeFileSync(`${lock}/pid`, String(process.pid)); }
   try {
     assert.equal(run("--test-concurrency=1", "scripts/memory-brake.test.ts"), 75);
+    assert.equal(run("--test-concurrency=1", "--test-name-pattern=one", "packages/differential/test/schedule-oracle.test.ts"), 75);
   } finally {
     if (mine) rmSync(lock, { recursive: true, force: true });
   }
