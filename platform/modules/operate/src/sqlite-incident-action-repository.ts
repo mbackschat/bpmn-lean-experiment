@@ -22,6 +22,7 @@ import {
 import {
   decodeStoredAction,
   outcomeEffect,
+  requireActionColumns,
   requireNonemptyString,
   requirePositiveSafeInteger,
   sameJson,
@@ -259,7 +260,19 @@ export class SqliteIncidentActionRepository implements IncidentActionRepository 
 
   #actionRow(actionId: string): Record<string, SQLOutputValue> | undefined {
     return this.#database.prepare(`
-      SELECT binding_json, state, result_json FROM incident_actions
+      SELECT
+        CAST(action_id AS BLOB) AS action_id,
+        CAST(actor_id AS BLOB) AS actor_id,
+        CAST(hosting_process_instance_id AS BLOB) AS hosting_process_instance_id,
+        CAST(incident_process_instance_id AS BLOB) AS incident_process_instance_id,
+        CAST(incident_element_id AS BLOB) AS incident_element_id,
+        incident_activation,
+        incident_generation,
+        action_kind,
+        binding_json,
+        state,
+        result_json
+      FROM incident_actions
       WHERE action_id = ?
     `).get(actionId);
   }
@@ -310,7 +323,21 @@ export class SqliteIncidentActionRepository implements IncidentActionRepository 
 
 function decodeActionRow(row: Record<string, SQLOutputValue>): StoredIncidentAction {
   try {
-    return decodeStoredAction(row.binding_json, row.state, row.result_json);
+    const action = decodeStoredAction(row.binding_json, row.state, row.result_json);
+    const { action_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id } = withExactTexts(
+      row, "action_id", "actor_id", "hosting_process_instance_id", "incident_process_instance_id", "incident_element_id",
+    );
+    requireActionColumns(action.binding, {
+      action_id,
+      actor_id,
+      hosting_process_instance_id,
+      incident_process_instance_id,
+      incident_element_id,
+      incident_activation: row.incident_activation,
+      incident_generation: row.incident_generation,
+      action_kind: row.action_kind,
+    });
+    return action;
   } catch (error: unknown) {
     throw new OperateIncidentStoredValueError(error);
   }

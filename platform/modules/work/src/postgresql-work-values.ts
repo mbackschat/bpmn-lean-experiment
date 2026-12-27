@@ -14,6 +14,7 @@ import {
   decodeStoredClaimReleaseAction,
   decodeStoredCompletionAction,
   decodeStoredPublicInstance,
+  requireCompletionColumns,
   requireNonnegativeSafeInteger,
   requireObservation,
   requirePositiveSafeInteger,
@@ -101,39 +102,15 @@ export function decodePostgresqlCompletion(row: PostgresqlRow): StoredWorkComple
     row.state,
     row.result_json,
   );
-  const redundant = {
-    actionId: decodePostgresqlWorkText(row.action_id, "action_id"),
-    actorId: decodePostgresqlWorkText(row.actor_id, "actor_id"),
-    task: {
-      hostingProcessInstanceId: decodePostgresqlWorkText(
-        row.hosting_process_instance_id,
-        "hosting_process_instance_id",
-      ),
-      taskId: {
-        processInstanceId: decodePostgresqlWorkText(
-          row.task_process_instance_id,
-          "task_process_instance_id",
-        ),
-        elementId: decodePostgresqlWorkText(row.element_id, "element_id"),
-        activation: requirePositiveSafeInteger(numeric(row.activation), "activation"),
-      },
-    },
-    claimGeneration: requirePositiveSafeInteger(
-      numeric(row.claim_generation),
-      "claim_generation",
-    ),
-  };
-  const binding = action.binding;
-  if (
-    binding.actionId !== redundant.actionId ||
-    binding.actorId !== redundant.actorId ||
-    binding.claimGeneration !== redundant.claimGeneration ||
-    !sameJson(binding.task, redundant.task)
-  ) {
-    throw new WorkRepositoryIntegrityError(
-      "stored completion binding disagrees with redundant columns",
-    );
-  }
+  requireCompletionColumns(action.binding, {
+    action_id: decodePostgresqlWorkText(row.action_id, "action_id"),
+    actor_id: decodePostgresqlWorkText(row.actor_id, "actor_id"),
+    hosting_process_instance_id: decodePostgresqlWorkText(row.hosting_process_instance_id, "hosting_process_instance_id"),
+    task_process_instance_id: decodePostgresqlWorkText(row.task_process_instance_id, "task_process_instance_id"),
+    element_id: decodePostgresqlWorkText(row.element_id, "element_id"),
+    activation: requirePositiveSafeInteger(numeric(row.activation), "activation"),
+    claim_generation: requirePositiveSafeInteger(numeric(row.claim_generation), "claim_generation"),
+  });
   return action;
 }
 

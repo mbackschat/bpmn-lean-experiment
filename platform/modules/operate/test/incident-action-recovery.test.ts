@@ -287,6 +287,34 @@ test("a start reports each open incident action that cannot be read once and dec
   });
 });
 
+test("a start reports each open incident action whose own columns say otherwise than its binding and decides the others", async () => {
+  await withStore(async ({ databaseFile, processes, incidents }) => {
+    await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+    const damages = {
+      action_id: "'action_id-moved'", actor_id: "'somebody-else'", hosting_process_instance_id: "'elsewhere'", incident_process_instance_id: "'elsewhere'",
+      incident_element_id: "CAST(X'63FF' AS TEXT)", incident_activation: "incident_activation + 1", incident_generation: "incident_generation + 1",
+      action_kind: "CASE action_kind WHEN 'retryIncident' THEN 'cancelIncidentProcess' ELSE 'retryIncident' END",
+    };
+    for (const actionId of [...Object.keys(damages), "sound"]) {
+      const binding = incidentBinding(actionId);
+      await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+      await incidents.beginSubmission(actionId, binding);
+    }
+    const database = new DatabaseSync(databaseFile);
+    try {
+      for (const [column, value] of Object.entries(damages)) database.exec(`UPDATE incident_actions SET ${column} = ${value} WHERE action_id = '${column}'`);
+    } finally {
+      database.close();
+    }
+    const fixture = recoveryFixture(processes, incidents);
+    const reported: unknown[] = [];
+    await fixture.reconciliation.reconcileAll({ reportFailure: (error) => reported.push(error) });
+    assert.deepEqual(reported.map((error) => (error as Error).name), Object.keys(damages).map(() => "OperateIncidentStoredValueError"));
+    assert.equal(fixture.gatewayCalls.length, 1);
+    assert.equal((await incidents.get("sound"))?.state, "committed");
+  });
+});
+
 // SQLite's text answers a replacement character for a byte that is no UTF-8, which here is another action's name.
 test("a start reports an open incident action whose identity is no UTF-8 and asks once for the one it reads like", async () => {
   await withStore(async ({ databaseFile, processes, incidents }) => {

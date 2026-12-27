@@ -33,6 +33,7 @@ import {
   decodeStoredClaimReleaseAction,
   completionResult,
   decodeStoredCompletionAction,
+  requireCompletionColumns,
   requireNonnegativeSafeInteger,
   requireObservation,
   requirePositiveSafeInteger,
@@ -489,7 +490,18 @@ export class SqliteWorkRepository {
 
   #readCompletionAction(actionId: string): Record<string, SQLOutputValue> | undefined {
     return this.#database.prepare(`
-      SELECT binding_json, state, result_json FROM work_completions WHERE action_id = ?
+      SELECT
+        CAST(action_id AS BLOB) AS action_id,
+        CAST(actor_id AS BLOB) AS actor_id,
+        CAST(hosting_process_instance_id AS BLOB) AS hosting_process_instance_id,
+        CAST(task_process_instance_id AS BLOB) AS task_process_instance_id,
+        CAST(element_id AS BLOB) AS element_id,
+        activation,
+        claim_generation,
+        binding_json,
+        state,
+        result_json
+      FROM work_completions WHERE action_id = ?
     `).get(actionId);
   }
 
@@ -536,11 +548,24 @@ export class SqliteWorkRepository {
 }
 
 function decodeCompletionRow(row: Record<string, SQLOutputValue>): StoredWorkCompletionAction {
-  return decodeStoredCompletionAction(
+  const action = decodeStoredCompletionAction(
     row.binding_json,
     row.state,
     row.result_json,
   );
+  const { action_id, actor_id, hosting_process_instance_id, task_process_instance_id, element_id } = withExactTexts(
+    row, "action_id", "actor_id", "hosting_process_instance_id", "task_process_instance_id", "element_id",
+  );
+  requireCompletionColumns(action.binding, {
+    action_id,
+    actor_id,
+    hosting_process_instance_id,
+    task_process_instance_id,
+    element_id,
+    activation: row.activation,
+    claim_generation: row.claim_generation,
+  });
+  return action;
 }
 
 function decodeActionRow(
