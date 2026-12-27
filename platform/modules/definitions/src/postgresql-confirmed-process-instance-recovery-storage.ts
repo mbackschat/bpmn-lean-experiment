@@ -39,8 +39,8 @@ export async function readConfirmedRecoveryRecord(
   if (row === undefined) return null;
   try {
     return requireOwnInstance(processInstanceId, decodePostgresqlConfirmedProcessInstanceRecord(row));
-  } catch {
-    throw new PostgresqlDefinitionsRecoveryStoredValueError();
+  } catch (error: unknown) {
+    throw new PostgresqlDefinitionsRecoveryStoredValueError(error);
   }
 }
 

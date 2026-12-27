@@ -588,18 +588,20 @@ if (baseUrl === undefined) {
           pollingDelayMs: 1,
           createLeaseToken: randomUUID,
           listCandidateKeys: async () => await candidates.listCandidateKeys(family, 10),
+          reportFailure: () => undefined,
           handle: async (lease): Promise<RecoveryHandlerOutcome> => {
             const result = await step.prepare(lease.itemKey);
             switch (result.kind) {
               case PostgresqlOperateRecoveryStepKind.Complete:
-                return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+                return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: result.cause };
               case PostgresqlOperateRecoveryStepKind.Undecided:
                 return assert.fail("the engine answers every reading");
               case PostgresqlOperateRecoveryStepKind.Retry:
-                return { kind: RecoveryHandlerOutcomeKind.Retry };
+                return { kind: RecoveryHandlerOutcomeKind.Retry, cause: result.cause };
               case PostgresqlOperateRecoveryStepKind.Fail:
                 return {
                   kind: RecoveryHandlerOutcomeKind.Fail,
+                  cause: result.cause,
                   failureCode: result.code,
                   failureEvidence: new TextEncoder().encode(result.evidence),
                 };

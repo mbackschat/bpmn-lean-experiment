@@ -183,6 +183,7 @@ if (baseUrl === undefined) {
       repository,
       gateway,
       outbox,
+      reportFailure: () => undefined,
       auditEvents: {
         create: (
           input: Omit<WorkAuditEvent, "eventId" | "recordedAt">,

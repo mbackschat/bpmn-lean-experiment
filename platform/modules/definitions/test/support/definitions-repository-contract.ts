@@ -420,7 +420,7 @@ export function registerRetainedOverlayRecoveryContract(
       }),
       describeDefinitionVersionStart: async (selected) => { descriptions.push(selected.processInstanceId); assert.deepEqual(selected.expectedIntent, intent); return { status: DefinitionStartDescriptionStatus.Matching }; },
     };
-    const publication = new ConfirmedProcessInstancePublicationService({ repository: fixture.confirmed, operate: { recordConfirmedProcessInstance: async () => {} }, work: { recordConfirmedProcessInstance: async () => {} } });
+    const publication = new ConfirmedProcessInstancePublicationService({ reportFailure: () => undefined, repository: fixture.confirmed, operate: { recordConfirmedProcessInstance: async () => {} }, work: { recordConfirmedProcessInstance: async () => {} } });
     const service = new DefinitionStartService(starter, fixture.artifacts, fixture.definitions, () => { assert.fail("recovery must not allocate an instance"); }, publication);
     return { fixture, instance, calls, descriptions, host: service.directStartRecoveryHost() };
   }

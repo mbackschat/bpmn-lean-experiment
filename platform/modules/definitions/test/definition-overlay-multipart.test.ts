@@ -12,7 +12,7 @@ const overlay = new TextEncoder().encode("{}");
 const refuseServiceEntry = async (): Promise<never> => { assert.fail("transport refusal must precede service entry"); };
 const repository = { allocateNext: refuseServiceEntry, listLatest: refuseServiceEntry, listVersions: refuseServiceEntry, get: refuseServiceEntry, listPendingEngineRegistrations: refuseServiceEntry, recordEngineRegistration: refuseServiceEntry };
 const artifacts = { put: refuseServiceEntry, get: refuseServiceEntry };
-const publication = new ConfirmedProcessInstancePublicationService({ repository: new InMemoryConfirmedProcessInstanceRepository(), operate: { recordConfirmedProcessInstance: refuseServiceEntry }, work: { recordConfirmedProcessInstance: refuseServiceEntry } });
+const publication = new ConfirmedProcessInstancePublicationService({ reportFailure: () => undefined, repository: new InMemoryConfirmedProcessInstanceRepository(), operate: { recordConfirmedProcessInstance: refuseServiceEntry }, work: { recordConfirmedProcessInstance: refuseServiceEntry } });
 const deployment = new DefinitionDeploymentService({ ...registeringEngine(), compileDefinition: refuseServiceEntry }, artifacts, repository);
 const start = new DefinitionStartService({ prepareDefinitionVersion: refuseServiceEntry, readyDefinitionVersionStart: refuseServiceEntry, startDefinitionVersion: refuseServiceEntry, describeDefinitionVersionStart: refuseServiceEntry }, artifacts, repository, () => { assert.fail("transport refusal must precede identity allocation"); }, publication);
 const routes = new DefinitionHttpRoutes(deployment, start, { maxSourceBytes: 64, reportInternalFailure: unexpectedInternalFailure });

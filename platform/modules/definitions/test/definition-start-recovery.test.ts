@@ -117,6 +117,7 @@ test("restart dispatches one durable reserved direct start and never redispatche
 
     const reopened = new SqliteConfirmedProcessInstanceRepository(databaseFile);
     const publications = new ConfirmedProcessInstancePublicationService({
+      reportFailure: () => undefined,
       repository: reopened,
       operate: { recordConfirmedProcessInstance: async () => undefined },
       work: { recordConfirmedProcessInstance: async () => undefined },
@@ -178,6 +179,7 @@ test("restart dispatches the exact command captured before a caller mutation", a
   const repository = new CrashAfterDirectReservationRepository();
   const dispatchedVariables: unknown[] = [];
   const publications = new ConfirmedProcessInstancePublicationService({
+    reportFailure: () => undefined,
     repository,
     operate: { recordConfirmedProcessInstance: async () => undefined },
     work: { recordConfirmedProcessInstance: async () => undefined },
@@ -297,6 +299,7 @@ test("composition obtains the artifact-validating direct recovery host", async (
     definitionRepository(),
     () => "unused",
     new ConfirmedProcessInstancePublicationService({
+      reportFailure: () => undefined,
       repository: new InMemoryConfirmedProcessInstanceRepository(),
       operate: { recordConfirmedProcessInstance: async () => undefined },
       work: { recordConfirmedProcessInstance: async () => undefined },
@@ -611,6 +614,7 @@ async function engineStartFixture(
   };
   if (version === "registered") await register();
   const publications = new ConfirmedProcessInstancePublicationService({
+    reportFailure: () => undefined,
     repository,
     operate: { recordConfirmedProcessInstance: async () => undefined },
     work: { recordConfirmedProcessInstance: async () => undefined },
@@ -757,6 +761,7 @@ function createFixture(initialDescription: "missing" | "matching") {
   let preparedStarts = 0;
   let describes = 0;
   const publications = new ConfirmedProcessInstancePublicationService({
+    reportFailure: () => undefined,
     repository: new InMemoryConfirmedProcessInstanceRepository(),
     operate: { recordConfirmedProcessInstance: async () => undefined },
     work: { recordConfirmedProcessInstance: async () => undefined },

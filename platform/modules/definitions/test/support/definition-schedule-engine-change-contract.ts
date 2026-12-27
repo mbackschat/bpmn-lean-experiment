@@ -175,6 +175,7 @@ async function scheduleFixture(
     host: options.host, profileRelations: options.profileRelations,
   });
   const service = (host: DefinitionScheduleHost = gateway) => new DefinitionScheduleService({
+    reportFailure: () => undefined,
     artifacts: store.artifacts,
     definitions: store.definitions,
     schedules: store.schedules,
@@ -182,6 +183,7 @@ async function scheduleFixture(
     identities: { hostScheduleId: () => "host-schedule" },
     now: () => 1_000,
     confirmedInstances: new ConfirmedProcessInstancePublicationService({
+      reportFailure: () => undefined,
       repository: new InMemoryConfirmedProcessInstanceRepository(),
       operate: { recordConfirmedProcessInstance: async () => undefined },
       work: { recordConfirmedProcessInstance: async () => undefined },

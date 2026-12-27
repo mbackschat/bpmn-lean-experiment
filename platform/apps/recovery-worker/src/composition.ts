@@ -43,6 +43,8 @@ import {
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
+import { createFailureReporter } from "@bpmn-lean/platform-failure-log";
+import type { FailureReporter } from "@bpmn-lean/platform-failure-log";
 import {
   createPostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
@@ -97,17 +99,23 @@ import type {
   RecoveryRunReporter,
 } from "./runtime.js";
 
+/** What the worker's log tells failures of: each recovery family, and the engine's reads, which serve every family. */
+export type RecoveryFailureFamily = RecoveryWorkerFamily | "engine";
+
 export type RecoveryWorkerCompositionOverrides = Readonly<{
   createPostgresqlRuntime?: (config: RecoveryWorkerConfig) => PostgresqlRuntime;
-  createEngineRuntime?: (config: RecoveryWorkerConfig) => BpmnEngineGatewayRuntime;
+  createEngineRuntime?: (config: RecoveryWorkerConfig, reportFailure: FailureReporter<RecoveryFailureFamily>) => BpmnEngineGatewayRuntime;
   checkReadiness?: (options: RecoveryWorkerReadinessOptions) => Promise<void>;
   createLoops?: (
     runtime: PostgresqlRuntime,
     engineRuntime: BpmnEngineGatewayRuntime,
     config: RecoveryWorkerConfig,
     store: RecoveryLeaseStore,
+    reportFailure: FailureReporter<RecoveryWorkerFamily>,
   ) => readonly SupervisedRecoveryLoop[];
   report?: RecoveryRunReporter;
+  /** Told each failure that is answered with an outcome; at most a bounded number of JSON lines on stderr when absent. */
+  reportFailure?: FailureReporter<RecoveryFailureFamily>;
 }>;
 
 /** Creates both caller-owned runtimes, proves bounded readiness, then wires the closed loop set. */
@@ -118,10 +126,11 @@ export async function createRecoveryWorker(
   const config = snapshotRecoveryWorkerConfig(configValue);
   const createDatabase = overrides.createPostgresqlRuntime ?? createDatabaseRuntime;
   const database = createDatabase(config);
+  const reportFailure = overrides.reportFailure ?? createFailureReporter<RecoveryFailureFamily>("recoveryFailure");
   let engine: BpmnEngineGatewayRuntime | null = null;
   try {
     const createEngine = overrides.createEngineRuntime ?? createEngineGatewayRuntime;
-    engine = createEngine(config);
+    engine = createEngine(config, reportFailure);
     const store = new PostgresqlRecoveryLeaseStore(database);
     await (overrides.checkReadiness ?? checkRecoveryWorkerReadiness)({
       runtime: database,
@@ -137,6 +146,7 @@ export async function createRecoveryWorker(
       engine,
       config,
       store,
+      reportFailure,
     );
     return new RecoveryWorkerRuntime(
       loops,
@@ -167,6 +177,7 @@ function createDatabaseRuntime(config: RecoveryWorkerConfig): PostgresqlRuntime 
 
 function createEngineGatewayRuntime(
   config: RecoveryWorkerConfig,
+  reportFailure: FailureReporter<RecoveryFailureFamily>,
 ): BpmnEngineGatewayRuntime {
   return createBpmnEngineGatewayRuntime({
     maxSourceBytes: config.maxSourceBytes,
@@ -176,6 +187,7 @@ function createEngineGatewayRuntime(
     temporalTaskQueue: config.temporalTaskQueue,
     temporalConnectTimeoutMs: config.temporalConnectTimeoutMs,
     ...engineDeploymentRuntimeOptions(config.engineDeployment),
+    reportFailure: (error) => reportFailure("engine", error),
   });
 }
 
@@ -184,10 +196,11 @@ function createDomainRecoveryLoops(
   engine: BpmnEngineGatewayRuntime,
   config: RecoveryWorkerConfig,
   store: RecoveryLeaseStore,
+  reportFailure: FailureReporter<RecoveryWorkerFamily>,
 ): readonly SupervisedRecoveryLoop[] {
   return createRecoveryLoops({
     store,
-    bindings: createDomainRecoveryBindings(database, engine, config),
+    bindings: createDomainRecoveryBindings(database, engine, config, reportFailure),
     workerId: new TextEncoder().encode(config.workerId),
     batchSize: config.batchSize,
     leaseDurationMs: config.leaseDurationMs,
@@ -196,6 +209,7 @@ function createDomainRecoveryLoops(
     concurrency: config.concurrencyPerFamily,
     pollingDelayMs: config.pollingDelayMs,
     createLeaseToken: randomUUID,
+    reportFailure,
   });
 }
 
@@ -203,6 +217,7 @@ function createDomainRecoveryBindings(
   database: PostgresqlRuntime,
   engine: BpmnEngineGatewayRuntime,
   config: RecoveryWorkerConfig,
+  reportFailure: FailureReporter<RecoveryWorkerFamily>,
 ): readonly RecoveryFamilyBinding[] {
   const definitionsCandidates = new PostgresqlDefinitionsRecoveryCandidateSource(database);
   const operateCandidates = new PostgresqlOperateRecoveryCandidateSource(database);
@@ -213,6 +228,7 @@ function createDomainRecoveryBindings(
   const operate = new PostgresqlProcessInstanceRepository(database);
   const work = new PostgresqlWorkRepository(database);
   const confirmedPublications = new ConfirmedProcessInstancePublicationService({
+    reportFailure: (error) => reportFailure(RecoveryWorkerFamily.DefinitionsDirectStart, error),
     repository: confirmedRepository,
     operate: {
       recordConfirmedProcessInstance: async (publication) => {
@@ -243,6 +259,7 @@ function createDomainRecoveryBindings(
     },
   };
   const incidentMutations = new IncidentMutationService({
+    reportFailure: (error) => reportFailure(RecoveryWorkerFamily.OperateIncidentAction, error),
     aggregation: recoveryOnlyAggregation,
     repository: incidentActions,
     recovery: incidentActions,
@@ -394,7 +411,7 @@ function createDomainRecoveryBindings(
           lease.itemKey,
           config.auditBatchSize,
         );
-        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: null };
       },
     },
     operateBinding(
@@ -426,7 +443,7 @@ function createDomainRecoveryBindings(
       ),
       handle: async (lease) => {
         const result = await workAudit.prepare(lease.itemKey, config.auditBatchSize);
-        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: null };
       },
     },
     {

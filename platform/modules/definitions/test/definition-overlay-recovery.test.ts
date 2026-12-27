@@ -23,7 +23,7 @@ registerRetainedOverlayRecoveryContract("SQLite retained overlay", async () => {
       artifacts = new FileArtifactStore(artifactRoot);
     },
     recover: async (host, processInstanceId) => {
-      const publication = new ConfirmedProcessInstancePublicationService({ repository: confirmed, operate: { recordConfirmedProcessInstance: async () => {} }, work: { recordConfirmedProcessInstance: async () => {} } });
+      const publication = new ConfirmedProcessInstancePublicationService({ reportFailure: () => undefined, repository: confirmed, operate: { recordConfirmedProcessInstance: async () => {} }, work: { recordConfirmedProcessInstance: async () => {} } });
       await publication.reconcileDirectProcessInstance(processInstanceId, host);
     },
     removeArtifact: async (sha256) => { await unlink(join(artifactRoot, "sha256", sha256)); },

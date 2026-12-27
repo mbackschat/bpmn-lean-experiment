@@ -14,7 +14,7 @@ import {
 } from "@bpmn-lean/temporal-host/host";
 
 import { member, occurrenceRoleOf, requireWireString, type EngineBinding, type EngineOccurrenceId, type JsonValue } from "./common.js";
-import { engineProcessWorkflowId, type EngineHost } from "./host.js";
+import { engineProcessWorkflowId, reportUnanswered, type EngineHost } from "./host.js";
 import { EngineObservationIntegrityError, engineObservation, type EngineObservedWaits } from "./open-waits.js";
 import { engineProcessLocatorWorkflowId, type EngineProcessLocator } from "./process-locator.js";
 import { retainedInstanceId } from "./start-dispatch.js";
@@ -79,8 +79,9 @@ export async function observeProcess(host: EngineHost, locator: EngineProcessLoc
     if ((await host.processes.hostView(workflowId)).halt !== null) return { kind: ObservedKind.Closed };
     return { kind: ObservedKind.Running, workflowId, description, state, waits };
   } catch (error) {
-    return error instanceof EngineObservationIntegrityError
-      ? { kind: ObservedKind.Unreadable, cause: error } : { kind: ObservedKind.Unavailable };
+    if (error instanceof EngineObservationIntegrityError) return { kind: ObservedKind.Unreadable, cause: error };
+    reportUnanswered(host, error);
+    return { kind: ObservedKind.Unavailable };
   }
 }
 
@@ -158,8 +159,8 @@ async function closed(host: EngineHost, workflowId: string, commandId: string, p
   let observed: unknown = null;
   try {
     observed = member(await host.processes.observation(workflowId), "status");
-  } catch {
-    observed = null;
+  } catch (error) {
+    reportUnanswered(host, error);
   }
   return { kind: "processClosed", commandId, receipt: { processInstanceId, status: typeof observed === "string" ? observed : null } };
 }

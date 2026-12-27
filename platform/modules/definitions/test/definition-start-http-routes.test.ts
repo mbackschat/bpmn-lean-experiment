@@ -443,6 +443,7 @@ function createFixture(
     repository,
     () => "public-instance-1",
     new ConfirmedProcessInstancePublicationService({
+      reportFailure: () => undefined,
       repository: new InMemoryConfirmedProcessInstanceRepository(),
       operate: { recordConfirmedProcessInstance: async () => undefined },
       work: { recordConfirmedProcessInstance: async () => undefined },

@@ -29,7 +29,18 @@ export type EngineHost = Readonly<{
   served: EngineServedRequirements;
   /** Activity start-to-close bound, a transport limit that never reaches the kernel. */
   effectStartToCloseMs: number;
+  /** Told each error that an operation answers with a value naming no cause; what it throws changes no answer. */
+  reportFailure: (error: unknown) => void;
 }>;
+
+/** Tells `host`'s owner why an operation answers without what it was asked for. */
+export function reportUnanswered(host: EngineHost, error: unknown): void {
+  try {
+    host.reportFailure(error);
+  } catch {
+    // The answer must not depend on whether its report succeeds.
+  }
+}
 
 /** Every process an engine operation starts runs under durable scheduling: the host owns timers, effects and time. */
 export function engineHostConfig(host: Pick<EngineHost, "effectStartToCloseMs">): HostConfig {
@@ -75,6 +86,7 @@ export type EngineHostRuntimeOptions = Readonly<{
   connectTimeoutMs: number;
   served: EngineServedRequirements;
   effectStartToCloseMs: number;
+  reportFailure: EngineHost["reportFailure"];
 }>;
 
 /** One deployment's host over a lazily opened Temporal connection. */
@@ -100,6 +112,7 @@ export function createEngineHostRuntime(options: EngineHostRuntimeOptions): Engi
       taskQueue: options.taskQueue,
       served: { ...options.served },
       effectStartToCloseMs: options.effectStartToCloseMs,
+      reportFailure: options.reportFailure,
     },
     ensureConnected: () => runtime.ensureConnected(),
     close: () => runtime.close(),

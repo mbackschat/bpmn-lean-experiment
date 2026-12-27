@@ -128,7 +128,7 @@ export async function readPreparedWorkSnapshotItem(
     };
   } catch (error: unknown) {
     if (error instanceof PostgresqlWorkSnapshotStoredValueError) throw error;
-    throw new PostgresqlWorkSnapshotStoredValueError();
+    throw new PostgresqlWorkSnapshotStoredValueError({ cause: error });
   }
 }
 
@@ -364,8 +364,8 @@ function decodeExpectedRegistration(row: SnapshotItemColumns): WorkProcessRegist
       work_locator: row.expected_work_locator,
       observation: row.expected_observation,
     });
-  } catch {
-    throw new PostgresqlWorkSnapshotStoredValueError();
+  } catch (error: unknown) {
+    throw new PostgresqlWorkSnapshotStoredValueError({ cause: error });
   }
 }
 
@@ -386,8 +386,8 @@ function validateGenerationCounts(row: PostgresqlRow, ordinal: number): void {
     if (ordinal > target || ordinal > through || succeeded >= target) {
       throw new TypeError("Work snapshot generation counts disagree");
     }
-  } catch {
-    throw new PostgresqlWorkSnapshotStoredValueError();
+  } catch (error: unknown) {
+    throw new PostgresqlWorkSnapshotStoredValueError({ cause: error });
   }
 }
 
@@ -395,8 +395,8 @@ function nullablePositive(value: unknown): number | null {
   if (value === null || value === undefined) return null;
   try {
     return requirePositiveSafeInteger(numeric(value), "present generation");
-  } catch {
-    throw new PostgresqlWorkSnapshotStoredValueError();
+  } catch (error: unknown) {
+    throw new PostgresqlWorkSnapshotStoredValueError({ cause: error });
   }
 }
 

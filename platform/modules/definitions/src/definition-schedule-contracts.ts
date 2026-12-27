@@ -1,4 +1,5 @@
 import type { DefinitionSourceOverlaySelection } from "@bpmn-lean/platform-engine-gateway";
+import type { FailureReport } from "@bpmn-lean/platform-recovery-runtime";
 import type { PublicSourceOverlayIdentity } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionMetadata,
@@ -328,4 +329,6 @@ export type DefinitionScheduleServiceDependencies = Readonly<{
   now: () => number;
   confirmedInstances: ConfirmedProcessInstancePublicationService;
   locators: ProcessWorkLocatorFactory;
+  /** Told why a host call had no answer where a later failure is the one that is thrown. */
+  reportFailure: FailureReport;
 }>;

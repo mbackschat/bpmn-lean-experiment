@@ -258,6 +258,7 @@ async function startPlatform(directory: string) {
     const outbox = new IncidentActionAuditOutboxService(actions, audit);
     const aggregation = new IncidentAggregationService({ repository: processes, gateway, reportUnread: (failure) => assert.fail(failure) });
     const mutations = new IncidentMutationService({
+      reportFailure: () => undefined,
       aggregation, repository: actions, gateway, outbox,
       auditEvents: new IncidentAuditEventFactory({
         generateId: () => `event-${events += 1}`,

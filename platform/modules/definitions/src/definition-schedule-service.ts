@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 
-import { recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
-import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
+import { guardedFailureReport, recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
+import type { FailureReport, StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
@@ -61,9 +61,11 @@ type LoadedDefinition = Readonly<{
 /** Coordinates durable definition schedules without exposing host identities. */
 export class DefinitionScheduleService {
   readonly #dependencies: DefinitionScheduleServiceDependencies;
+  readonly #reportFailure: FailureReport;
 
   constructor(dependencies: DefinitionScheduleServiceDependencies) {
     this.#dependencies = dependencies;
+    this.#reportFailure = guardedFailureReport(dependencies.reportFailure);
   }
 
   /**
@@ -434,8 +436,14 @@ export class DefinitionScheduleService {
     paused: boolean,
   ): Promise<DefinitionScheduleRecord> {
     const [answer] = await Promise.allSettled([call]);
-    const current = await this.#requireCurrent(record.reference);
-    if (isTerminalSchedule(current.state)) await this.#dependencies.host.delete(input);
+    let current: DefinitionScheduleRecord;
+    try {
+      current = await this.#requireCurrent(record.reference);
+      if (isTerminalSchedule(current.state)) await this.#dependencies.host.delete(input);
+    } catch (error: unknown) {
+      if (answer.status === "rejected") this.#reportFailure(answer.reason);
+      throw error;
+    }
     if (answer.status === "rejected") throw answer.reason;
     return isDeepStrictEqual(current, record)
       ? await this.#applyHostResult(current, answer.value, input, paused)

@@ -82,6 +82,7 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
         return fail(
           PostgresqlOperateRecoveryFailureCode.StoredCorruption,
           PostgresqlOperateRecoveryFailureEvidence.RegistrationAndProjection,
+          { error },
         );
       }
       throw error;
@@ -90,12 +91,13 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
       return completeWithoutDatabaseChange();
     }
     if (!hasReadyExecutionAuthority(snapshot)) {
-      return retry(PostgresqlOperateRecoveryRetryReason.ExecutionAuthorityNotReady);
+      return retry(PostgresqlOperateRecoveryRetryReason.ExecutionAuthorityNotReady, null);
     }
     if (snapshot.occurrence?.status === FlowNodeOccurrenceProjectionStatus.Gap) {
       return fail(
         PostgresqlOperateRecoveryFailureCode.ProducerGap,
         PostgresqlOperateRecoveryFailureEvidence.RegistrationAndProjection,
+        null,
       );
     }
     return await this.#preparePage(snapshot);
@@ -118,8 +120,8 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
         afterRevision,
         limit: 100,
       });
-    } catch {
-      return retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable);
+    } catch (error: unknown) {
+      return retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable, { error });
     }
     let result;
     try {
@@ -128,10 +130,11 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
         afterRevision,
         limit: 100,
       });
-    } catch {
+    } catch (error: unknown) {
       return fail(
         PostgresqlOperateRecoveryFailureCode.DecoderDivergence,
         PostgresqlOperateRecoveryFailureEvidence.ProducerResult,
+        { error },
       );
     }
     switch (result.kind) {
@@ -143,28 +146,31 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
           structuredClone(result.page),
         );
       case FlowNodeOccurrencePublicationResultKind.Unavailable:
-        if (result.stopped === undefined) return retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable);
+        if (result.stopped === undefined) return retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable, null);
         return snapshot.occurrence?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside
-          ? undecided()
-          : undecided(async (session) => {
+          ? undecided(null)
+          : undecided(null, async (session) => {
               await markFlowNodeOccurrencesEndedOutside(session, snapshot.registration, snapshot.occurrence);
             });
       case FlowNodeOccurrencePublicationResultKind.Gap:
         return fail(
           PostgresqlOperateRecoveryFailureCode.ProducerGap,
           PostgresqlOperateRecoveryFailureEvidence.ProducerResult,
+          null,
         );
       case FlowNodeOccurrencePublicationResultKind.NotFound:
         // As the execution's step.
-        if (snapshot.occurrence?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside) return undecided();
+        if (snapshot.occurrence?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside) return undecided(null);
         return fail(
           PostgresqlOperateRecoveryFailureCode.ImpossibleAuthority,
           PostgresqlOperateRecoveryFailureEvidence.ProducerResult,
+          null,
         );
       case FlowNodeOccurrencePublicationResultKind.IntegrityFailure:
         return fail(
           PostgresqlOperateRecoveryFailureCode.ImpossibleAuthority,
           PostgresqlOperateRecoveryFailureEvidence.ProducerResult,
+          null,
         );
     }
   }
@@ -183,7 +189,7 @@ function prepareAvailable(
   if (page.headRevision > execution.headRevision) {
     // Producer occurrence publication may race ahead of retained E1. This is convergence lag, not a
     // producer gap: E1 recovery must establish the authority before this page can be applied.
-    return retry(PostgresqlOperateRecoveryRetryReason.ExecutionAuthorityNotReady);
+    return retry(PostgresqlOperateRecoveryRetryReason.ExecutionAuthorityNotReady, null);
   }
   const prior = image ?? createEmptyFlowNodeOccurrenceProjection(
     occurrenceIdentityFromRegistration(registration),
@@ -192,14 +198,16 @@ function prepareAvailable(
     // Retained E1 may legitimately be ahead of this occurrence page. The fold still requires exact
     // overlap and forbids the occurrence page itself from advancing beyond E1 authority.
     applyFlowNodeOccurrencePage(prior, page, execution, "mayBeAhead");
-  } catch {
+  } catch (error: unknown) {
     return fail(
       PostgresqlOperateRecoveryFailureCode.ChangedOverlap,
       PostgresqlOperateRecoveryFailureEvidence.PreparedPage,
+      { error },
     );
   }
   return {
     kind: PostgresqlOperateRecoveryStepKind.Complete,
+    cause: null,
     apply: async (session) => {
       await applyPreparedFlowNodeOccurrencePage(
         session,

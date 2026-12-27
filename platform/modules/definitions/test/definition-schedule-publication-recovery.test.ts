@@ -44,6 +44,7 @@ test("restart republishes a stored started Schedule after confirmation persisten
     const reopened = new SqliteDefinitionScheduleRepository(databaseFile);
     try {
       const confirmedInstances = new ConfirmedProcessInstancePublicationService({
+        reportFailure: () => undefined,
         repository: new InMemoryConfirmedProcessInstanceRepository(),
         operate: { recordConfirmedProcessInstance: async () => undefined },
         work: {
@@ -53,6 +54,7 @@ test("restart republishes a stored started Schedule after confirmation persisten
         },
       });
       await new DefinitionScheduleService({
+        reportFailure: () => undefined,
         artifacts: unusedArtifacts(),
         definitions: {
           allocateNext: async () => record.definition,

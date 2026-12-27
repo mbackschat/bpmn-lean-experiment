@@ -5,9 +5,11 @@ import {
   RecoveryHandlerOutcomeKind,
   recoveryBounds,
 } from "./recovery-contracts.js";
+import { guardedFailureReport } from "./failure-report.js";
 import { recoveryBackoffMs } from "./recovery-backoff.js";
 import type {
   FailLeaseInput,
+  RecoveryCause,
   RecoveryHandlerOutcome,
   RecoveryLease,
   RecoveryLeaseStore,
@@ -34,6 +36,8 @@ type MutableRun = {
   errors: number;
 };
 
+type Batch = { readonly run: MutableRun; settlementFailure: RecoveryCause };
+
 /**
  * Runs one recovery family with bounded claims, handler concurrency, deadlines, and polling.
  * Handlers execute outside lease transactions; the caller owns loop and runtime shutdown.
@@ -57,11 +61,16 @@ export class RecoveryLoop {
       ...options,
       family: validatedClaim.family,
       workerId: validatedClaim.workerId,
+      reportFailure: guardedFailureReport(options.reportFailure),
     };
   }
 
   /** Claims and settles at most one configured batch. */
   async runOnce(): Promise<RecoveryLoopRun> {
+    return { ...(await this.#runBatch()).run };
+  }
+
+  async #runBatch(): Promise<Batch> {
     const candidateKeys = await this.#options.listCandidateKeys();
     const leases = await this.#store.claimCandidates({
       family: this.#options.family,
@@ -71,20 +80,16 @@ export class RecoveryLoop {
       workerId: this.#options.workerId,
       createLeaseToken: this.#options.createLeaseToken,
     });
-    const run: MutableRun = {
-      claimed: leases.length,
-      completed: 0,
-      retried: 0,
-      permanentlyFailed: 0,
-      leaseLost: 0,
-      errors: 0,
+    const batch: Batch = {
+      run: { claimed: leases.length, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 },
+      settlementFailure: null,
     };
     await runBounded(
       leases,
       this.#options.concurrency,
-      async (lease) => await this.#handleLease(lease, run),
+      async (lease) => await this.#handleLease(lease, batch),
     );
-    return { ...run };
+    return batch;
   }
 
   /** Reports each bounded result before polling again, until the caller aborts. */
@@ -96,7 +101,8 @@ export class RecoveryLoop {
       throw new TypeError("recovery observeRun must be a function");
     }
     while (!signal.aborted) {
-      await observeRun(await this.runOnce());
+      const { run, settlementFailure } = await this.#runBatch();
+      await observeRun({ ...run }, settlementFailure);
       if (!signal.aborted) {
         try {
           await wait(this.#options.pollingDelayMs, undefined, { signal });
@@ -109,9 +115,9 @@ export class RecoveryLoop {
     }
   }
 
-  async #handleLease(lease: RecoveryLease, run: MutableRun): Promise<void> {
+  async #handleLease(lease: RecoveryLease, batch: Batch): Promise<void> {
     if (isUnrecoverableKey(lease.itemKey)) {
-      await this.#fail(lease, { failureCode: "unrecoverableKey", failureEvidence: lease.itemKey }, run);
+      await this.#fail(lease, { failureCode: "unrecoverableKey", failureEvidence: lease.itemKey }, batch);
       return;
     }
     const handlerLease = snapshotLease(lease);
@@ -128,17 +134,19 @@ export class RecoveryLoop {
               await this.#store.applyWhileOwned(fencedLease, apply),
           }),
       );
-    } catch {
-      await this.#applyRetry(fencedLease, { retryDelayMs: this.#options.retryDelayMs }, run);
+    } catch (error: unknown) {
+      this.#options.reportFailure(error);
+      await this.#applyRetry(fencedLease, { retryDelayMs: this.#options.retryDelayMs }, batch);
       return;
     }
 
     try {
+      if (outcome.cause !== null) this.#options.reportFailure(outcome.cause.error);
       switch (outcome.kind) {
         case RecoveryHandlerOutcomeKind.Complete:
           recordMutation(
             await this.#store.complete(fencedLease, outcome.apply),
-            run,
+            batch.run,
             "completed",
           );
           return;
@@ -147,46 +155,52 @@ export class RecoveryLoop {
           await this.#applyRetry(
             fencedLease,
             outcome.apply === undefined ? { retryDelayMs } : { retryDelayMs, apply: outcome.apply },
-            run,
+            batch,
           );
           return;
         }
         case RecoveryHandlerOutcomeKind.Retry:
-          await this.#applyRetry(fencedLease, { retryDelayMs: this.#options.retryDelayMs }, run);
+          await this.#applyRetry(fencedLease, { retryDelayMs: this.#options.retryDelayMs }, batch);
           return;
         case RecoveryHandlerOutcomeKind.Fail:
-          await this.#fail(fencedLease, outcome, run);
+          await this.#fail(fencedLease, outcome, batch);
           return;
         default:
           throw new TypeError("recovery handler returned an unknown outcome kind");
       }
-    } catch {
-      run.errors += 1;
+    } catch (error: unknown) {
+      this.#settlementFailed(error, batch);
     }
   }
 
-  async #fail(lease: RecoveryLease, failure: FailLeaseInput, run: MutableRun): Promise<void> {
+  async #fail(lease: RecoveryLease, failure: FailLeaseInput, batch: Batch): Promise<void> {
     try {
-      recordMutation(await this.#store.fail(lease, snapshotFailure(failure)), run, "permanentlyFailed");
-    } catch {
-      run.errors += 1;
+      recordMutation(await this.#store.fail(lease, snapshotFailure(failure)), batch.run, "permanentlyFailed");
+    } catch (error: unknown) {
+      this.#settlementFailed(error, batch);
     }
   }
 
   async #applyRetry(
     lease: RecoveryLease,
     input: RetryLeaseInput,
-    run: MutableRun,
+    batch: Batch,
   ): Promise<void> {
     try {
       recordMutation(
         await this.#store.retry(lease, input),
-        run,
+        batch.run,
         "retried",
       );
-    } catch {
-      run.errors += 1;
+    } catch (error: unknown) {
+      this.#settlementFailed(error, batch);
     }
+  }
+
+  #settlementFailed(error: unknown, batch: Batch): void {
+    batch.run.errors += 1;
+    batch.settlementFailure ??= { error };
+    this.#options.reportFailure(error);
   }
 }
 
@@ -219,6 +233,9 @@ function validateLoopOptions(options: RecoveryLoopOptions): void {
   }
   if (typeof options.handle !== "function") {
     throw new TypeError("recovery handle must be a function");
+  }
+  if (typeof options.reportFailure !== "function") {
+    throw new TypeError("recovery reportFailure must be a function");
   }
 }
 

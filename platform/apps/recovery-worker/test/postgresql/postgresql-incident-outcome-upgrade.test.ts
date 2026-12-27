@@ -94,6 +94,7 @@ if (baseUrl === undefined) {
     assert.deepEqual(await sink.search({ limit: 100 }), auditBefore);
 
     const mutations = new IncidentMutationService({
+      reportFailure: () => undefined,
       aggregation: {
         currentSnapshot: async () => assert.fail("recovery asks for no snapshot"),
         registration: async () => assert.fail("recovery asks for no registration"),

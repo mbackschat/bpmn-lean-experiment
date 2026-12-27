@@ -6,7 +6,7 @@ import type {
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 import { answerWithinAttempt } from "@bpmn-lean/platform-recovery-runtime";
-import type { RecoveryHandlerContext } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryCause, RecoveryHandlerContext } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { HumanTaskCatalogReader } from "./human-task-catalog-reader.js";
 import { readBoundHumanTaskDefinition } from "./human-task-catalog-reader.js";
@@ -41,7 +41,7 @@ export const PostgresqlWorkSnapshotFailureEvidence = {
   GenerationItem: "generationItem",
 } as const;
 
-export type PostgresqlWorkSnapshotStepResult =
+export type PostgresqlWorkSnapshotStepResult = Readonly<{ cause: RecoveryCause }> & (
   | Readonly<{
       kind: typeof PostgresqlWorkSnapshotStepKind.Complete | typeof PostgresqlWorkSnapshotStepKind.Undecided;
       apply: (session: PostgresqlSession) => Promise<void>;
@@ -54,7 +54,8 @@ export type PostgresqlWorkSnapshotStepResult =
       evidence: typeof PostgresqlWorkSnapshotFailureEvidence[
         keyof typeof PostgresqlWorkSnapshotFailureEvidence
       ];
-    }>;
+    }>
+);
 
 type WorkObservationGateway = Readonly<{
   observeOpenWork(request: Readonly<{
@@ -106,7 +107,7 @@ export class PostgresqlWorkSnapshotRecoveryStep {
       );
     } catch (error: unknown) {
       if (!(error instanceof PostgresqlWorkSnapshotStoredValueError)) throw error;
-      return failStored();
+      return failStored(error);
     }
     if (prepared === null) return completeWithoutChange();
     if (prepared.currentRegistration.observation === "closed") {
@@ -115,6 +116,7 @@ export class PostgresqlWorkSnapshotRecoveryStep {
         WorkSnapshotObservationKind.RetainedClosed,
         noWork,
         this.#options.maxTasks,
+        null,
       );
     }
 
@@ -125,31 +127,33 @@ export class PostgresqlWorkSnapshotRecoveryStep {
         async () => await this.#options.gateway.observeOpenWork({ locator, hostingProcessInstanceId: processInstanceId }),
         attempt,
       );
-    } catch {
-      return unanswered(prepared, UnreadCause.Unanswered);
+    } catch (error: unknown) {
+      return unanswered(prepared, UnreadCause.Unanswered, { error });
     }
     switch (observation.status) {
       case "unknown":
-        return unanswered(prepared, UnreadCause.Unknown);
+        return unanswered(prepared, UnreadCause.Unknown, null);
       case "unavailable":
-        return unanswered(prepared, UnreadCause.Unanswered);
+        return unanswered(prepared, UnreadCause.Unanswered, null);
       case "closed":
         return complete(
           prepared,
           WorkSnapshotObservationKind.Closed,
           noWork,
           this.#options.maxTasks,
+          null,
         );
       case "open":
         return await this.#prepareOpen(prepared, observation.openUserTasks, observation.unsupportedTasks);
       case "unreadable":
+        return this.#unreadable(prepared, observation.cause);
       default:
-        return this.#unreadable(prepared);
+        return this.#unreadable(prepared, new TypeError("the engine answered with an unknown status"));
     }
   }
 
-  #unreadable(prepared: PreparedWorkSnapshotItem): PostgresqlWorkSnapshotStepResult {
-    return complete(prepared, WorkSnapshotObservationKind.Unreadable, noWork, this.#options.maxTasks);
+  #unreadable(prepared: PreparedWorkSnapshotItem, error: unknown): PostgresqlWorkSnapshotStepResult {
+    return complete(prepared, WorkSnapshotObservationKind.Unreadable, noWork, this.#options.maxTasks, { error });
   }
 
   async #prepareOpen(
@@ -157,9 +161,8 @@ export class PostgresqlWorkSnapshotRecoveryStep {
     tasksValue: readonly unknown[],
     unsupportedValue: readonly unknown[],
   ): Promise<PostgresqlWorkSnapshotStepResult> {
-    if (!Array.isArray(tasksValue) || tasksValue.length > this.#options.maxTasks) {
-      return this.#unreadable(prepared);
-    }
+    if (!Array.isArray(tasksValue)) return this.#unreadable(prepared, new TypeError("the engine's open tasks are not a list"));
+    if (tasksValue.length > this.#options.maxTasks) return this.#unreadable(prepared, tooManyTasks());
     const tasks: PreparedWorkSnapshotTask[] = [];
     const seen = new Set<string>();
     let unsupportedTasks: readonly UnsupportedTask[];
@@ -171,7 +174,7 @@ export class PostgresqlWorkSnapshotRecoveryStep {
           prepared.currentRegistration.instance,
         );
         const identity = JSON.stringify(task.id);
-        if (seen.has(identity)) return this.#unreadable(prepared);
+        if (seen.has(identity)) return this.#unreadable(prepared, new TypeError("the engine names one open task twice"));
         seen.add(identity);
         tasks.push({
           task,
@@ -182,15 +185,16 @@ export class PostgresqlWorkSnapshotRecoveryStep {
           ),
         });
       }
-    } catch {
-      return this.#unreadable(prepared);
+    } catch (error: unknown) {
+      return this.#unreadable(prepared, error);
     }
-    if (tasks.length + unsupportedTasks.length > this.#options.maxTasks) return this.#unreadable(prepared);
+    if (tasks.length + unsupportedTasks.length > this.#options.maxTasks) return this.#unreadable(prepared, tooManyTasks());
     return complete(
       prepared,
       WorkSnapshotObservationKind.Open,
       { tasks, unsupportedTasks },
       this.#options.maxTasks,
+      null,
     );
   }
 }
@@ -221,11 +225,13 @@ function complete(
   observation: WorkSnapshotObservationKind,
   work: PreparedWorkSnapshotWork,
   maximumTasks: number,
+  cause: RecoveryCause,
 ): PostgresqlWorkSnapshotStepResult {
   const expected = structuredClone(prepared);
   const exactWork = structuredClone(work);
   return {
     kind: PostgresqlWorkSnapshotStepKind.Complete,
+    cause,
     apply: async (session) => {
       await applyPreparedWorkSnapshot(
         session,
@@ -241,26 +247,34 @@ function complete(
 function completeWithoutChange(): PostgresqlWorkSnapshotStepResult {
   return {
     kind: PostgresqlWorkSnapshotStepKind.Complete,
+    cause: null,
     apply: async () => undefined,
   };
 }
 
-function failStored(): PostgresqlWorkSnapshotStepResult {
+function tooManyTasks(): RangeError {
+  return new RangeError("the instance has more open tasks than its ceiling allows");
+}
+
+function failStored(error: unknown): PostgresqlWorkSnapshotStepResult {
   return {
     kind: PostgresqlWorkSnapshotStepKind.Fail,
     code: PostgresqlWorkSnapshotFailureCode.StoredCorruption,
     evidence: PostgresqlWorkSnapshotFailureEvidence.GenerationItem,
+    cause: { error },
   };
 }
 
 function unanswered(
   { generation, populationOrdinal }: PreparedWorkSnapshotItem,
-  cause: typeof UnreadCause.Unanswered | typeof UnreadCause.Unknown,
+  mark: typeof UnreadCause.Unanswered | typeof UnreadCause.Unknown,
+  cause: RecoveryCause,
 ): PostgresqlWorkSnapshotStepResult {
   return {
     kind: PostgresqlWorkSnapshotStepKind.Undecided,
+    cause,
     apply: async (session) => {
-      await recordUnansweredWorkSnapshotItem(session, generation, populationOrdinal, cause);
+      await recordUnansweredWorkSnapshotItem(session, generation, populationOrdinal, mark);
     },
   };
 }

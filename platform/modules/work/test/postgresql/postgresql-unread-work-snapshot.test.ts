@@ -83,6 +83,7 @@ if (baseUrl === undefined) {
       concurrency: 2, pollingDelayMs: 1, createLeaseToken: randomUUID,
       listCandidateKeys: async () => await candidates.listCandidateKeys(family, 100, refreshAfterMs),
       handle: async ({ itemKey }, context) => outcome(await step.prepare(itemKey, context)),
+      reportFailure: () => undefined,
     });
   }
 
@@ -209,11 +210,11 @@ if (baseUrl === undefined) {
 function outcome(result: PostgresqlWorkSnapshotStepResult): RecoveryHandlerOutcome {
   switch (result.kind) {
     case PostgresqlWorkSnapshotStepKind.Complete:
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: result.cause };
     case PostgresqlWorkSnapshotStepKind.Undecided:
-      return { kind: RecoveryHandlerOutcomeKind.Undecided, apply: result.apply };
+      return { kind: RecoveryHandlerOutcomeKind.Undecided, apply: result.apply, cause: result.cause };
     case PostgresqlWorkSnapshotStepKind.Fail:
-      return { kind: RecoveryHandlerOutcomeKind.Fail, failureCode: result.code, failureEvidence: new TextEncoder().encode(result.evidence) };
+      return { kind: RecoveryHandlerOutcomeKind.Fail, cause: result.cause, failureCode: result.code, failureEvidence: new TextEncoder().encode(result.evidence) };
   }
 }
 

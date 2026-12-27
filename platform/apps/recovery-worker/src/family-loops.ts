@@ -16,6 +16,7 @@ import {
   RecoveryLoop,
 } from "@bpmn-lean/platform-recovery-runtime";
 import type {
+  RecoveryCause,
   RecoveryHandlerContext,
   RecoveryHandlerOutcome,
   RecoveryLease,
@@ -97,6 +98,7 @@ export type CreateRecoveryLoopsOptions = Readonly<{
   concurrency: number;
   pollingDelayMs: number;
   createLeaseToken: () => string;
+  reportFailure: (family: RecoveryWorkerFamily, error: unknown) => void;
 }>;
 
 /** Validates the closed topology before constructing any independently supervised loop. */
@@ -118,6 +120,7 @@ export function createRecoveryLoops(
       createLeaseToken: options.createLeaseToken,
       listCandidateKeys: binding.listCandidateKeys,
       handle: binding.handle,
+      reportFailure: (error) => { options.reportFailure(family, error); },
     });
     return {
       family,
@@ -173,11 +176,11 @@ export async function handleIncidentActionRecovery(
   }
   switch (result.kind) {
     case "complete":
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: result.cause };
     case "undecided":
-      return { kind: RecoveryHandlerOutcomeKind.Undecided, apply: result.apply };
+      return { kind: RecoveryHandlerOutcomeKind.Undecided, apply: result.apply, cause: result.cause };
     case "retry":
-      return { kind: RecoveryHandlerOutcomeKind.Retry };
+      return { kind: RecoveryHandlerOutcomeKind.Retry, cause: result.cause };
   }
 }
 
@@ -186,13 +189,13 @@ export function mapOperateRecoveryStep(
 ): RecoveryHandlerOutcome {
   switch (result.kind) {
     case PostgresqlOperateRecoveryStepKind.Complete:
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: result.cause };
     case PostgresqlOperateRecoveryStepKind.Undecided:
-      return { kind: RecoveryHandlerOutcomeKind.Undecided, ...(result.apply === undefined ? {} : { apply: result.apply }) };
+      return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: result.cause, ...(result.apply === undefined ? {} : { apply: result.apply }) };
     case PostgresqlOperateRecoveryStepKind.Retry:
-      return { kind: RecoveryHandlerOutcomeKind.Retry };
+      return { kind: RecoveryHandlerOutcomeKind.Retry, cause: result.cause };
     case PostgresqlOperateRecoveryStepKind.Fail:
-      return failure(result.code, result.evidence);
+      return failure(result);
   }
 }
 
@@ -201,11 +204,11 @@ export function mapWorkSnapshotRecoveryStep(
 ): RecoveryHandlerOutcome {
   switch (result.kind) {
     case PostgresqlWorkSnapshotStepKind.Complete:
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: result.cause };
     case PostgresqlWorkSnapshotStepKind.Undecided:
-      return { kind: RecoveryHandlerOutcomeKind.Undecided, apply: result.apply };
+      return { kind: RecoveryHandlerOutcomeKind.Undecided, apply: result.apply, cause: result.cause };
     case PostgresqlWorkSnapshotStepKind.Fail:
-      return failure(result.code, result.evidence);
+      return failure(result);
   }
 }
 
@@ -214,19 +217,20 @@ function mapDefinitionsResult(
 ): RecoveryHandlerOutcome {
   switch (result.kind) {
     case PostgresqlDefinitionsRecoveryStepKind.Complete:
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: result.cause };
     case PostgresqlDefinitionsRecoveryStepKind.Undecided:
-      return { kind: RecoveryHandlerOutcomeKind.Undecided, apply: result.apply };
+      return { kind: RecoveryHandlerOutcomeKind.Undecided, apply: result.apply, cause: result.cause };
     case PostgresqlDefinitionsRecoveryStepKind.Retry:
-      return { kind: RecoveryHandlerOutcomeKind.Retry };
+      return { kind: RecoveryHandlerOutcomeKind.Retry, cause: result.cause };
     case PostgresqlDefinitionsRecoveryStepKind.Fail:
-      return failure(result.code, result.evidence);
+      return failure(result);
   }
 }
 
-function failure(code: string, evidence: string): RecoveryHandlerOutcome {
+function failure({ code, evidence, cause }: Readonly<{ code: string; evidence: string; cause: RecoveryCause }>): RecoveryHandlerOutcome {
   return {
     kind: RecoveryHandlerOutcomeKind.Fail,
+    cause,
     failureCode: code,
     failureEvidence: new TextEncoder().encode(JSON.stringify([code, evidence])),
   };
@@ -236,6 +240,7 @@ function completeWithoutChange(): RecoveryHandlerOutcome {
   return {
     kind: RecoveryHandlerOutcomeKind.Complete,
     apply: async () => undefined,
+    cause: null,
   };
 }
 

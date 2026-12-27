@@ -98,6 +98,11 @@ import {
   createStderrInternalFailureReporter,
 } from "./internal-failure-stderr-reporter.js";
 import {
+  ServiceFailureFamily,
+  createStderrServiceFailureReporter,
+} from "./service-failure-reporter.js";
+import type { ServiceFailureReporter } from "./service-failure-reporter.js";
+import {
   NodePlatformServerRuntime,
   closeAfterFailure,
   closeResources,
@@ -131,12 +136,15 @@ export type SharedPlatformServerCompositionOverrides = Readonly<{
   ) => PostgresqlRuntime;
   createEngineRuntime?: (
     config: ValidatedPlatformServerConfig,
+    reportServiceFailure: ServiceFailureReporter,
   ) => BpmnEngineGatewayRuntime;
   checkReadiness?: (
     options: SharedPlatformServerReadinessOptions,
   ) => Promise<void>;
   /** Where every HTTP boundary reports an unexpected failure; one JSON line on stderr when absent. */
   reportInternalFailure?: InternalFailureReporter;
+  /** Told what a service answered for although the engine failed it; a bounded number of JSON lines on stderr when absent. */
+  reportServiceFailure?: ServiceFailureReporter;
 }>;
 
 /** Creates one PostgreSQL-only API replica with no startup reconciliation or fleet query. */
@@ -152,9 +160,10 @@ export async function createSharedPlatformServer(
     : [await createStaticAssetsRoute(config.webAssetDirectory)];
   const createDatabase = overrides.createPostgresqlRuntime ?? createDatabaseRuntime;
   const database = createDatabase(config);
+  const reportServiceFailure = overrides.reportServiceFailure ?? createStderrServiceFailureReporter();
   let engine: BpmnEngineGatewayRuntime | null = null;
   try {
-    engine = (overrides.createEngineRuntime ?? createEngineGatewayRuntime)(config);
+    engine = (overrides.createEngineRuntime ?? createEngineGatewayRuntime)(config, reportServiceFailure);
     await (overrides.checkReadiness ?? checkSharedPlatformServerReadiness)({
       runtime: database,
       engineRuntime: engine,
@@ -166,6 +175,7 @@ export async function createSharedPlatformServer(
       engine,
       config.projectionMaxAgeMs,
       overrides.reportInternalFailure ?? createStderrInternalFailureReporter(),
+      reportServiceFailure,
     );
   } catch (error: unknown) {
     return await closeAfterFailure(error, () => closeResources(engine === null ? [database] : [database, engine]));
@@ -179,6 +189,7 @@ function composeSharedPlatformServer(
   engine: BpmnEngineGatewayRuntime,
   projectionMaxAgeMs: number,
   reportInternalFailure: InternalFailureReporter,
+  reportServiceFailure: ServiceFailureReporter,
 ): PlatformServerRuntime {
   const artifacts = new PostgresqlExactArtifactStore(database);
   const definitions = new PostgresqlDefinitionRepository(database);
@@ -201,6 +212,7 @@ function composeSharedPlatformServer(
     config.operationsGroupId,
   );
   const confirmedInstances = new ConfirmedProcessInstancePublicationService({
+    reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.DirectStart, error),
     repository: confirmed,
     operate: processInstances,
     work: workRepository,
@@ -228,6 +240,7 @@ function composeSharedPlatformServer(
     generationDeadlineMs: presentationGenerationDeadlineMs,
   });
   const scheduleService = new DefinitionScheduleService({
+    reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.DefinitionSchedule, error),
     artifacts,
     definitions,
     schedules,
@@ -240,6 +253,7 @@ function composeSharedPlatformServer(
     locators: engine.processWork,
   });
   const messageStartService = new MessageStartPublicationService({
+    reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.MessageStart, error),
     artifacts,
     definitions,
     publications: messageStarts,
@@ -271,6 +285,7 @@ function composeSharedPlatformServer(
     incidentAuditRepository,
   );
   const incidentMutations = new IncidentMutationService({
+    reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.IncidentAction, error),
     aggregation: new PostgresqlIncidentMutationAggregation({
       reader: incidentReader,
       repository: processRepository,
@@ -322,6 +337,7 @@ function composeSharedPlatformServer(
       generateId: randomUUID,
       now: () => new Date(),
     }),
+    reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.WorkCompletion, error),
   });
 
   const routes = createSharedRoutes({
@@ -534,6 +550,7 @@ function createDatabaseRuntime(
 
 function createEngineGatewayRuntime(
   config: ValidatedPlatformServerConfig,
+  reportServiceFailure: ServiceFailureReporter,
 ): BpmnEngineGatewayRuntime {
   return createBpmnEngineGatewayRuntime({
     maxSourceBytes: config.maxSourceBytes,
@@ -543,5 +560,6 @@ function createEngineGatewayRuntime(
     temporalTaskQueue: config.temporalTaskQueue,
     temporalConnectTimeoutMs: config.temporalConnectTimeoutMs,
     ...engineDeploymentRuntimeOptions(config.engineDeployment),
+    reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.Engine, error),
   });
 }

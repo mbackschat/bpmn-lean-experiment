@@ -297,6 +297,7 @@ function completionLoop(
     listCandidateKeys: async () =>
       await candidates.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkCompletion, 10),
     handle: step.handle.bind(step),
+    reportFailure: () => undefined,
   });
 }
 

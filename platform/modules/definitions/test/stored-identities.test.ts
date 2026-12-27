@@ -354,6 +354,7 @@ for (const state of ["starting", "indeterminate"]) {
     const { instances } = overPostgresql(stored.runtime);
     const row = () => stored.rows("confirmed_process_instances")[0]!;
     const service = new ConfirmedProcessInstancePublicationService({
+      reportFailure: () => undefined,
       repository: instances,
       operate: { recordConfirmedProcessInstance: async () => assert.fail("nothing is confirmed") },
       work: { recordConfirmedProcessInstance: async () => assert.fail("nothing is confirmed") },
@@ -374,6 +375,7 @@ test("a delivery is acknowledged for the instance that was delivered, and not fo
   const { instances } = overPostgresql(stored.runtime);
   const row = () => stored.rows("confirmed_process_instances")[0]!;
   const service = new ConfirmedProcessInstancePublicationService({
+    reportFailure: () => undefined,
     repository: instances,
     operate: { recordConfirmedProcessInstance: async () => { row().work_locator = Buffer.from("locator:other"); } },
     work: { recordConfirmedProcessInstance: async () => undefined },
@@ -388,6 +390,7 @@ test("a Schedule rewritten while the host answered for it is asked about anew", 
   await schedules.reserve(schedule("a"));
   const asked: string[] = [];
   const service = new DefinitionScheduleService({
+    reportFailure: () => undefined,
     ...readerDependencies([]), schedules,
     host: {
       createOrCompare: async ({ hostScheduleId }: Readonly<{ hostScheduleId: string }>) => {
@@ -456,6 +459,7 @@ function publicationService(
   sent?: () => Promise<void>,
 ): MessageStartPublicationService {
   return new MessageStartPublicationService({
+    reportFailure: () => undefined,
     ...readerDependencies(started, sent), publications, identities: publicationIdentities,
     confirmedInstances: { publishConfirmed: async () => undefined, isConfirmed: async () => true } as never,
     locators: { canonicalLocator: (id) => `locator:${id}` },

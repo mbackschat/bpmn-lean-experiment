@@ -44,8 +44,8 @@ export async function readDefinitionScheduleRecoveryRecord(
   if (row === undefined) return null;
   try {
     return requireOwnSchedule(reference, decodePostgresqlDefinitionScheduleRecord(row));
-  } catch {
-    throw new PostgresqlDefinitionsRecoveryStoredValueError();
+  } catch (error: unknown) {
+    throw new PostgresqlDefinitionsRecoveryStoredValueError(error);
   }
 }
 

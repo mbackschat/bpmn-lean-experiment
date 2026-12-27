@@ -341,6 +341,7 @@ async function createHarness(options: Readonly<{
     repository,
     gateway,
     outbox,
+    reportFailure: () => undefined,
     auditEvents: {
       create: (input: Omit<WorkAuditEvent, "eventId" | "recordedAt">): WorkAuditEvent => ({
         eventId: `structured-event-${++eventOrdinal}`,

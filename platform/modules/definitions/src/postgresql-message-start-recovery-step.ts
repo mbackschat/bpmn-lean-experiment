@@ -93,6 +93,7 @@ export class PostgresqlMessageStartRecoveryStep {
       return failRecovery(
         PostgresqlDefinitionsRecoveryFailureCode.StoredCorruption,
         PostgresqlDefinitionsRecoveryFailureEvidence.StoredRow,
+        { error },
       );
     }
     if (record === null) return completeWithoutDatabaseChange();
@@ -124,7 +125,7 @@ export class PostgresqlMessageStartRecoveryStep {
       retained = await readRetainedDefinitionArtifacts(this.#options.artifacts, record.definition);
     } catch (error: unknown) {
       if (!(error instanceof DefinitionArtifactIntegrityError)) throw error;
-      return failRecovery(PostgresqlDefinitionsRecoveryFailureCode.MissingArtifact, PostgresqlDefinitionsRecoveryFailureEvidence.Artifact);
+      return failRecovery(PostgresqlDefinitionsRecoveryFailureCode.MissingArtifact, PostgresqlDefinitionsRecoveryFailureEvidence.Artifact, { error });
     }
     const request = messageStartPublicationHostRequest(
       retained.bytes,
@@ -136,8 +137,8 @@ export class PostgresqlMessageStartRecoveryStep {
     let readiness: MessageStartPublicationReadiness;
     try {
       readiness = await this.#options.host.ready({ ...request, expectedIntent: { ...record.intent } });
-    } catch {
-      return retryHostUnavailable();
+    } catch (error: unknown) {
+      return retryHostUnavailable({ error });
     }
     if (readiness.status === "undecided") return unreadyStart();
     if (readiness.status !== "ready") return apply(record, MessageStartPublicationState.IntegrityFailure);
@@ -163,8 +164,8 @@ export class PostgresqlMessageStartRecoveryStep {
         let result;
         try {
           result = await send();
-        } catch {
-          return retryHostUnavailable();
+        } catch (error: unknown) {
+          return retryHostUnavailable({ error });
         }
         switch (result.status) {
           case "started":
@@ -188,8 +189,8 @@ export class PostgresqlMessageStartRecoveryStep {
         workflowId: record.identity.workflowId,
         expectedIntent: { ...record.intent },
       });
-    } catch {
-      return retryHostUnavailable();
+    } catch (error: unknown) {
+      return retryHostUnavailable({ error });
     }
     switch (result.status) {
       case "matching":
@@ -211,7 +212,7 @@ export class PostgresqlMessageStartRecoveryStep {
       case "divergent":
         return apply(record, MessageStartPublicationState.IntegrityFailure);
       case "unavailable":
-        return retryHostUnavailable();
+        return retryHostUnavailable(null);
       default:
         return assertNever(result.status);
     }
@@ -246,6 +247,7 @@ function endDispatched(
   const undecided = { ...starting, state: MessageStartPublicationState.Indeterminate };
   return {
     kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
+    cause: null,
     apply: async (session) => {
       if (await applyMessageStartRecovery(session, starting, next, confirmation)) return;
       await applyMessageStartRecovery(session, undecided, next, confirmation);
@@ -262,6 +264,7 @@ function apply(
   const publication = confirmation === null ? null : structuredClone(confirmation);
   return {
     kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
+    cause: null,
     apply: async (session) => {
       await applyMessageStartRecovery(session, expected, next, publication);
     },

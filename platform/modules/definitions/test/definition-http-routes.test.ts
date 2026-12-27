@@ -516,6 +516,7 @@ function createFixture(
           profileRelations: () => [],
           servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
           effectStartToCloseMs: 1_000,
+          reportFailure: () => undefined,
         });
         try {
           const result = await runtime.gateway.compileDefinition(request);
@@ -615,6 +616,7 @@ function createFixture(
     repository,
     () => "unused-instance",
     new ConfirmedProcessInstancePublicationService({
+      reportFailure: () => undefined,
       repository: new InMemoryConfirmedProcessInstanceRepository(),
       operate: { recordConfirmedProcessInstance: async () => undefined },
       work: { recordConfirmedProcessInstance: async () => undefined },

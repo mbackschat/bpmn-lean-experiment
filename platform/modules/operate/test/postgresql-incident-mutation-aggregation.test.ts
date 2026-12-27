@@ -149,6 +149,7 @@ function mutationService(
   }>,
 ): IncidentMutationService {
   return new IncidentMutationService({
+    reportFailure: () => undefined,
     aggregation,
     repository,
     gateway,

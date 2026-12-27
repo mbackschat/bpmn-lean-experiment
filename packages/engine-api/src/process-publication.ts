@@ -8,7 +8,7 @@
 import { ChainState, EndedUnreadableError, PageKind, type Batch, type ExecutionTransition, type OccurrenceTransition } from "@bpmn-lean/temporal-host/host";
 
 import { requireWireString, type EngineDefinitionIdentity } from "./common.js";
-import type { EngineHost } from "./host.js";
+import { reportUnanswered, type EngineHost } from "./host.js";
 import { running, type EngineStateObservation } from "./process-observation.js";
 import { engineProcessLocatorWorkflowId, parseEngineProcessLocator, type EngineProcessLocator } from "./process-locator.js";
 import { retainedStartRuns } from "./start-dispatch.js";
@@ -78,7 +78,8 @@ export async function observeEngineProcessExecution(
       : null;
     const { chain: _chain, ...page } = observed;
     return { ...page, current };
-  } catch {
+  } catch (error) {
+    reportUnanswered(named.host, error);
     return { status: EnginePublicationStatus.Unavailable };
   }
 }
@@ -145,8 +146,8 @@ async function observe<B>(
         return { status: EnginePublicationStatus.Gap, retainedAfterRevision: page.retainedAfterRevision };
     }
   } catch (error) {
-    return error instanceof EndedUnreadableError
-      ? { status: EnginePublicationStatus.Unavailable, stopped: EngineStop.EndedOutsideEngine }
-      : { status: EnginePublicationStatus.Unavailable };
+    if (error instanceof EndedUnreadableError) return { status: EnginePublicationStatus.Unavailable, stopped: EngineStop.EndedOutsideEngine };
+    reportUnanswered(host, error);
+    return { status: EnginePublicationStatus.Unavailable };
   }
 }

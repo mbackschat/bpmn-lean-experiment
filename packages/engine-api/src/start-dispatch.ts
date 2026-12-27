@@ -28,7 +28,7 @@ import {
 import type { CompiledDefinition } from "./definition.js";
 import { engineHostRefusal, engineHostRefusalCodes, engineRequestLoopCode, readingLimitCodes } from "./definition.js";
 import { engineDefinitionNotDeployedCode, engineDeploymentScope, programChanged, programSha256, scopeIssuedBy, type EngineDeploymentScope } from "./definition-deployment.js";
-import { engineDeploymentRequestId, engineHostConfig, engineProcessWorkflowId, type EngineHost } from "./host.js";
+import { engineDeploymentRequestId, engineHostConfig, engineProcessWorkflowId, reportUnanswered, type EngineHost } from "./host.js";
 
 export type PreparedStart = Readonly<{
   compiled: CompiledDefinition;
@@ -275,14 +275,16 @@ export async function describeStart(
   let described;
   try {
     described = await host.processes.describe(workflowId);
-  } catch {
+  } catch (error) {
+    reportUnanswered(host, error);
     return EngineStartDescriptionStatus.Unavailable;
   }
   if (described === null) return EngineStartDescriptionStatus.Missing;
   if (!holdsStart(host, described, expected)) return EngineStartDescriptionStatus.Divergent;
   try {
     return await retainedStartVerdict(host, described);
-  } catch {
+  } catch (error) {
+    reportUnanswered(host, error);
     return EngineStartDescriptionStatus.Unavailable;
   }
 }

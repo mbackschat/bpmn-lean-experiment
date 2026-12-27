@@ -1,5 +1,7 @@
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
+import type { FailureReport } from "./failure-report.js";
+
 export const recoveryBounds = Object.freeze({
   familyBytes: 128,
   itemKeyBytes: 4_096,
@@ -91,7 +93,13 @@ export enum RecoveryHandlerOutcomeKind {
   Fail = "fail",
 }
 
-export type RecoveryHandlerOutcome =
+/**
+ * The error an attempt caught and answered with an outcome, `null` where it caught none. Every outcome says which, so that
+ * no attempt can lose a cause unseen. The loop reports it; it is never stored.
+ */
+export type RecoveryCause = Readonly<{ error: unknown }> | null;
+
+export type RecoveryHandlerOutcome = Readonly<{ cause: RecoveryCause }> & (
   | Readonly<{
       kind: RecoveryHandlerOutcomeKind.Complete;
       apply: (session: PostgresqlSession) => Promise<void>;
@@ -105,7 +113,8 @@ export type RecoveryHandlerOutcome =
       kind: RecoveryHandlerOutcomeKind.Fail;
       failureCode: string;
       failureEvidence: Uint8Array;
-    }>;
+    }>
+);
 
 /** A process-clock handler deadline and cooperative signal, never a PostgreSQL cancellation promise. */
 export type RecoveryHandlerContext = Readonly<{
@@ -137,6 +146,8 @@ export type RecoveryLoopOptions = Readonly<{
     lease: RecoveryLease,
     context: RecoveryHandlerContext,
   ) => Promise<RecoveryHandlerOutcome>;
+  /** Told each error the loop or a handler caught, before the item is settled; what it throws changes nothing. */
+  reportFailure: FailureReport;
 }>;
 
 export type RecoveryLoopRun = Readonly<{
@@ -148,8 +159,10 @@ export type RecoveryLoopRun = Readonly<{
   errors: number;
 }>;
 
+/** `settlementFailure` is the first error behind `run.errors`. */
 export type RecoveryLoopObserver = (
   run: RecoveryLoopRun,
+  settlementFailure: RecoveryCause,
 ) => void | Promise<void>;
 
 export class InvalidRecoveryInputError extends Error {

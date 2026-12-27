@@ -273,11 +273,12 @@ test("concurrent exact retries do not duplicate an in-flight host call", async (
 });
 
 test("indeterminate exact retry resubmits the same command and can converge", async () => {
+  const lost = new Error("response lost");
   let call = 0;
   const harness = await createHarness({
     complete: async () => {
       call += 1;
-      if (call === 1) throw new Error("response lost");
+      if (call === 1) throw lost;
       return { kind: "semantic", commandId: "complete-1", outcome: "committed" };
     },
   });
@@ -288,6 +289,8 @@ test("indeterminate exact retry resubmits the same command and can converge", as
     assert.equal(first.kind === "result" ? first.result.state : first.kind, "indeterminate");
     assert.equal(second.kind === "result" ? second.result.state : second.kind, "committed");
     assert.equal(harness.completionCalls, 2);
+    assert.equal(harness.told.length, 1);
+    assert.equal(harness.told[0], lost);
     // The engine takes a repeat for the first input by its content alone.
     assert.equal(new Set(harness.completions).size, 1);
     assert.deepEqual(
@@ -573,6 +576,7 @@ async function createHarness(options: HarnessOptions = {}) {
   const audit: WorkAuditEvent[] = [];
   let completionCalls = 0;
   const completions: string[] = [];
+  const told: unknown[] = [];
   let eventOrdinal = 0;
   const outbox = new WorkAuditOutboxService(repository, {
     record: async ({ event }) => {
@@ -631,6 +635,10 @@ async function createHarness(options: HarnessOptions = {}) {
       gateway,
       outbox,
       auditEvents: auditFactory,
+      reportFailure: (error) => {
+        told.push(error);
+        throw new Error("no completion may depend on its report");
+      },
     });
   }
   return {
@@ -638,6 +646,7 @@ async function createHarness(options: HarnessOptions = {}) {
     openTasks,
     audit,
     completions,
+    told,
     serviceFor,
     service: serviceFor("demo-user", ["reviewers"]),
     moveTaskToHost: async (hostingProcessInstanceId: string) => {

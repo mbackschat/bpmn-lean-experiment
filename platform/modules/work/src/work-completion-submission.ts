@@ -3,6 +3,8 @@ import type {
   WorkAuditEvent,
   WorkCompletionResult,
 } from "@bpmn-lean/platform-contracts";
+import { guardedFailureReport } from "@bpmn-lean/platform-recovery-runtime";
+import type { FailureReport } from "@bpmn-lean/platform-recovery-runtime";
 
 import type {
   StoredWorkCompletionAction,
@@ -80,6 +82,8 @@ export type WorkCompletionSubmissionOptions = Readonly<{
   gateway: WorkCompletionGateway;
   outbox: Readonly<{ reconcileAll(): Promise<void> }>;
   auditEvents: WorkAuditEventFactory;
+  /** Told why the engine gave no answer, which the action records only as `indeterminate`. */
+  reportFailure: FailureReport;
 }>;
 
 export class WorkCompletionIntegrityError extends Error {
@@ -92,8 +96,11 @@ export class WorkCompletionIntegrityError extends Error {
 /** Sends one bound completion action to the engine and records what came of it; it never asks who the actor is or what the form says now. */
 export class WorkCompletionSubmission {
   readonly #active = new Set<string>();
+  readonly #reportFailure: FailureReport;
 
-  constructor(private readonly options: WorkCompletionSubmissionOptions) {}
+  constructor(private readonly options: WorkCompletionSubmissionOptions) {
+    this.#reportFailure = guardedFailureReport(options.reportFailure);
+  }
 
   /**
    * Takes an action one submission further, or answers `null` for one that was never sent and whose claim has passed on.
@@ -163,7 +170,8 @@ export class WorkCompletionSubmission {
           },
         });
         outcome = classifyEngineResult(result, binding);
-      } catch {
+      } catch (error: unknown) {
+        this.#reportFailure(error);
         outcome = { kind: "indeterminate" };
       }
       const recorded = await this.options.repository.recordCompletionOutcome(
@@ -221,7 +229,8 @@ export class WorkCompletionSubmission {
         inputVariableNames: [],
       });
       return status === "found";
-    } catch {
+    } catch (error: unknown) {
+      this.#reportFailure(error);
       return false;
     }
   }

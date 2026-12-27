@@ -268,6 +268,7 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
       get: async (sha256) => { await beforeArtifacts?.(); return await store.artifacts.get(sha256); },
     };
     return new DefinitionScheduleService({
+      reportFailure: () => undefined,
       artifacts,
       definitions: store.definitions,
       schedules: store.schedules,
@@ -284,6 +285,7 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
       identities: { hostScheduleId: () => hostScheduleId },
       now: () => now,
       confirmedInstances: new ConfirmedProcessInstancePublicationService({
+        reportFailure: () => undefined,
         repository: new InMemoryConfirmedProcessInstanceRepository(),
         operate: { recordConfirmedProcessInstance: async () => undefined },
         work: { recordConfirmedProcessInstance: async () => undefined },

@@ -118,6 +118,7 @@ test("started Schedule retry repairs recording without repeating its host action
   const schedules = new MemoryScheduleRepository();
   let hostCreates = 0;
   const service = new DefinitionScheduleService({
+    reportFailure: () => undefined,
     artifacts: artifactStore(),
     definitions: new OneDefinitionRepository(),
     schedules,
@@ -161,6 +162,7 @@ test("accepted Message publication retry repairs recording without repeating sta
   const publications = new MemoryPublicationRepository();
   let hostStarts = 0;
   const service = new MessageStartPublicationService({
+    reportFailure: () => undefined,
     artifacts: artifactStore(),
     definitions: new OneDefinitionRepository(),
     publications,
@@ -234,6 +236,7 @@ test("non-confirmed producer states never record an instance", async () => {
 
   const schedules = new MemoryScheduleRepository();
   await new DefinitionScheduleService({
+    reportFailure: () => undefined,
     artifacts: artifactStore(),
     definitions: new OneDefinitionRepository(),
     schedules,
@@ -288,6 +291,7 @@ test("non-confirmed producer states never record an instance", async () => {
     messageStart: structuredClone(definition.startCapabilities.messageStarts[0]!),
   };
   const indeterminate = await new MessageStartPublicationService({
+    reportFailure: () => undefined,
     artifacts: artifactStore(),
     definitions: new OneDefinitionRepository(),
     publications: indeterminatePublications,
@@ -313,6 +317,7 @@ test("non-confirmed producer states never record an instance", async () => {
   const integrityPublications = new MemoryPublicationRepository();
   await assert.rejects(
     new MessageStartPublicationService({
+      reportFailure: () => undefined,
       artifacts: artifactStore(),
       definitions: new OneDefinitionRepository(),
       publications: integrityPublications,
@@ -544,6 +549,7 @@ function scheduleService(
     typeof DefinitionScheduleHostPhase.Missed,
 ): DefinitionScheduleService {
   return new DefinitionScheduleService({
+    reportFailure: () => undefined,
     artifacts: artifactStore(),
     definitions: new OneDefinitionRepository(),
     schedules,
@@ -591,6 +597,7 @@ function confirmedInstances(
   publisher: ConfirmedProcessInstanceOperateSubscriber,
 ): ConfirmedProcessInstancePublicationService {
   return new ConfirmedProcessInstancePublicationService({
+    reportFailure: () => undefined,
     repository: new InMemoryConfirmedProcessInstanceRepository(),
     operate: publisher,
     work: { recordConfirmedProcessInstance: async () => undefined },

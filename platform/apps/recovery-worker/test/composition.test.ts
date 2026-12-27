@@ -21,21 +21,26 @@ const config = readRecoveryWorkerConfig({
 
 test("creates one PostgreSQL owner and one engine owner before bounded readiness", async () => {
   const events: string[] = [];
+  const told: unknown[] = [];
+  const failure = new Error("caught");
   const postgresql = { close: async () => { events.push("close:postgresql"); } };
   const engine = { close: async () => { events.push("close:engine"); } };
   const runtime = await createRecoveryWorker(config, {
     createPostgresqlRuntime: () => { events.push("create:postgresql"); return postgresql as never; },
     createEngineRuntime: () => { events.push("create:engine"); return engine as never; },
     checkReadiness: async () => { events.push("readiness"); },
-    createLoops: () => {
+    createLoops: (_runtime, _engine, _config, _store, tellFailure) => {
       events.push("loops");
+      tellFailure(recoveryWorkerFamilies[0]!, failure);
       return recoveryWorkerFamilies.map((family) => ({
         family,
         runUntilAborted: async () => undefined,
       }));
     },
     report: async () => undefined,
+    reportFailure: (family, error) => { told.push([family, error]); },
   });
+  assert.deepEqual(told, [[recoveryWorkerFamilies[0], failure]]);
   assert.deepEqual(events, ["create:postgresql", "create:engine", "readiness", "loops"]);
   await runtime.close();
   assert.deepEqual(events.slice(-2), ["close:engine", "close:postgresql"]);

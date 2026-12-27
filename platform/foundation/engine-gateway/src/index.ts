@@ -317,9 +317,12 @@ export type BpmnEngineGatewayRuntimeOptions = GatewayLimits & Readonly<{
   servedRequirements: EngineServedRequirements;
   /** The transport bound of one effect Activity attempt. */
   effectStartToCloseMs: number;
+  /** Told why the engine host failed a read that the engine answers as unavailable. */
+  reportFailure: (error: unknown) => void;
   /**
    * The engine host to run against instead of a Temporal connection opened from the options above, such as the
-   * in-process host of `@bpmn-lean/platform-engine-gateway/testing`; it must serve `temporalTaskQueue`.
+   * in-process host of `@bpmn-lean/platform-engine-gateway/testing`; it must serve `temporalTaskQueue`,
+   * and tells the reporter it was made with.
    */
   engineHostRuntime?: EngineHostRuntime;
 }>;
@@ -348,6 +351,7 @@ export class BpmnEngineGatewayRuntime {
       connectTimeoutMs: options.temporalConnectTimeoutMs,
       served: options.servedRequirements,
       effectStartToCloseMs: options.effectStartToCloseMs,
+      reportFailure: options.reportFailure,
     });
     const host = this.#runtime.host;
     const context = gatewayContext(options, host, options.profileRelations);

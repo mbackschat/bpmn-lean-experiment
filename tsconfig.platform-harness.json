@@ -29,6 +29,9 @@
       "@bpmn-lean/platform-bpmn-definition-projection": [
         "./platform/foundation/bpmn-definition-projection/src/index.ts"
       ],
+      "@bpmn-lean/platform-failure-log": [
+        "./platform/foundation/failure-log/src/index.ts"
+      ],
       "@bpmn-lean/platform-identity-policy": [
         "./platform/foundation/identity-policy/src/index.ts"
       ],
@@ -100,6 +103,7 @@
     "platform/contracts/test/*.ts",
     "platform/foundation/audit/test/*.ts",
     "platform/foundation/engine-gateway/test/*.ts",
+    "platform/foundation/failure-log/test/*.ts",
     "platform/foundation/identity-policy/test/*.ts",
     "platform/foundation/recovery-runtime/test/recovery-candidate-pager.test.ts",
     "platform/modules/definitions/test/*.ts",

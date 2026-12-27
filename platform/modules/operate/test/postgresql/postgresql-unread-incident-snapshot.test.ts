@@ -55,6 +55,7 @@ if (baseUrl === undefined) {
       concurrency: 2, pollingDelayMs: 1, createLeaseToken: randomUUID,
       listCandidateKeys: async () => await candidates.listCandidateKeys(family, 100, refreshAfterMs),
       handle: async ({ itemKey }, context) => outcome(await step.prepare(itemKey, context)),
+      reportFailure: () => undefined,
     });
   }
 
@@ -181,13 +182,13 @@ if (baseUrl === undefined) {
 function outcome(result: PostgresqlOperateRecoveryStepResult): RecoveryHandlerOutcome {
   switch (result.kind) {
     case PostgresqlOperateRecoveryStepKind.Complete:
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: result.cause };
     case PostgresqlOperateRecoveryStepKind.Undecided:
-      return { kind: RecoveryHandlerOutcomeKind.Undecided, ...(result.apply === undefined ? {} : { apply: result.apply }) };
+      return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: result.cause, ...(result.apply === undefined ? {} : { apply: result.apply }) };
     case PostgresqlOperateRecoveryStepKind.Retry:
-      return { kind: RecoveryHandlerOutcomeKind.Retry };
+      return { kind: RecoveryHandlerOutcomeKind.Retry, cause: result.cause };
     case PostgresqlOperateRecoveryStepKind.Fail:
-      return { kind: RecoveryHandlerOutcomeKind.Fail, failureCode: result.code, failureEvidence: new TextEncoder().encode(result.evidence) };
+      return { kind: RecoveryHandlerOutcomeKind.Fail, cause: result.cause, failureCode: result.code, failureEvidence: new TextEncoder().encode(result.evidence) };
   }
 }
 

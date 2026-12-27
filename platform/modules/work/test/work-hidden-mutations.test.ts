@@ -159,6 +159,7 @@ async function createHarness(task: PublicWorkTask["task"]) {
     repository,
     gateway,
     outbox,
+    reportFailure: (error) => assert.fail(String(error)),
     auditEvents: {
       create: (input) => ({
         ...structuredClone(input),

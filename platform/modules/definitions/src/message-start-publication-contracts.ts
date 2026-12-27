@@ -1,4 +1,5 @@
 import type { DefinitionSourceOverlaySelection } from "@bpmn-lean/platform-engine-gateway";
+import type { FailureReport } from "@bpmn-lean/platform-recovery-runtime";
 import type {
   MessageStartPublication,
   PutMessageStartPublicationRequest,
@@ -165,6 +166,8 @@ export type MessageStartPublicationServiceDependencies = Readonly<{
   identities: MessageStartPublicationIdentityPolicy;
   confirmedInstances: ConfirmedProcessInstancePublicationService;
   locators: ProcessWorkLocatorFactory;
+  /** Told why a sent start had no answer, after which the engine is asked what became of it. */
+  reportFailure: FailureReport;
 }>;
 
 export type PutMessageStartPublicationResult = Readonly<{
