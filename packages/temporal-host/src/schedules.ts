@@ -33,6 +33,8 @@ export interface OneShotScheduleRequest {
   readonly firing: TimerFiringArgs;
   /** Compared verbatim by `assessSchedule`; the caller's fingerprint of everything above. */
   readonly memo: Readonly<Record<string, JsonValue>>;
+  /** Creates the Schedule paused, so that it holds its identifier and never fires. */
+  readonly paused?: boolean;
 }
 
 export enum ScheduleCreation {
@@ -46,12 +48,17 @@ export enum SchedulePhase {
   Firing = "firing",
   Started = "started",
   Missed = "missed",
+  /**
+   * The service passed the action instant without taking the action up or counting it as missed: the Schedule was created
+   * after the instant or was paused across it. Nothing is left to fire.
+   */
+  Lapsed = "lapsed",
   Drift = "drift",
   InvalidPhase = "invalidPhase",
 }
 
 export type ScheduleAssessment =
-  | { readonly phase: SchedulePhase.Pending | SchedulePhase.Firing; readonly paused: boolean }
+  | { readonly phase: SchedulePhase.Pending | SchedulePhase.Firing | SchedulePhase.Lapsed; readonly paused: boolean }
   | { readonly phase: SchedulePhase.Started; readonly paused: boolean; readonly workflowId: string }
   | { readonly phase: SchedulePhase.Missed; readonly paused: boolean }
   | { readonly phase: SchedulePhase.Drift | SchedulePhase.InvalidPhase; readonly evidence: string };
@@ -119,7 +126,9 @@ function immutableDrift(stored: StoredSchedule, expected: ExpectedSchedule): str
 /**
  * Separates the immutable stored Schedule from its one-action phase: pending before the action instant, firing while its
  * single action runs, started once it ran (naming the firing Workflow it started), missed when the catch-up window
- * passed without it. Temporal spends the remaining action before it starts the Workflow and counts the action as taken
+ * passed without it. Temporal looks for actions only after the instant it last processed, which is its creation at first,
+ * and skips the time it spent paused without counting it (Server 1.31.2, `service/worker/scheduler/workflow.go`, `run` and
+ * `processTimeRange`), so an instant passed either way leaves the action unspent with none to come. Temporal spends the remaining action before it starts the Workflow and counts the action as taken
  * only after, so a read between the two shows neither; an action whose start failed shows the same for good, and
  * only the time tells them apart.
  */
@@ -148,12 +157,30 @@ export function assessSchedule(stored: StoredSchedule, expected: ExpectedSchedul
     }
     return { phase: SchedulePhase.Started, paused: stored.paused, workflowId };
   }
-  if (stored.remainingActions === 1 && stored.actionsTaken === 0 && stored.actionsMissed === 1 && quiet &&
+  if (stored.remainingActions === 1 && stored.actionsTaken === 0 && stored.actionsMissed <= 1 && quiet &&
       stored.recentWorkflowIds.length === 0 && stored.runningWorkflowIds.length === 0 &&
       stored.nextActionEpochMs.length === 0) {
-    return { phase: SchedulePhase.Missed, paused: stored.paused };
+    return { phase: stored.actionsMissed === 1 ? SchedulePhase.Missed : SchedulePhase.Lapsed, paused: stored.paused };
   }
-  return { phase: SchedulePhase.InvalidPhase, evidence: "Schedule counters describe neither pending, firing, started nor missed." };
+  return { phase: SchedulePhase.InvalidPhase, evidence: "Schedule counters describe neither pending, firing, started, missed nor lapsed." };
+}
+
+/**
+ * What a paused Schedule with its action unspent still stands in the way of. Its identifier refuses every later create
+ * of the same Schedule, and one created after the action instant has no action, so it may go once the service itself
+ * passed the instant. A paused Schedule notices that only when something wakes it (`SleepWhilePaused`), such as another
+ * pause. The bound allows for a create that reaches a server whose clock runs behind.
+ */
+export enum ScheduleHold {
+  None = "none",
+  Unreached = "unreached",
+  Unprocessed = "unprocessed",
+}
+
+export function scheduleHold(stored: StoredSchedule): ScheduleHold {
+  if (!stored.paused || stored.remainingActions === 0) return ScheduleHold.None;
+  if (stored.observedAtEpochMs <= (stored.endAtEpochMs ?? Infinity) + scheduleTakeUpBoundMs) return ScheduleHold.Unreached;
+  return stored.nextActionEpochMs.length === 0 ? ScheduleHold.None : ScheduleHold.Unprocessed;
 }
 
 /**
@@ -172,6 +199,7 @@ export interface ScheduleHost {
   describe(scheduleId: string): Promise<StoredSchedule | null>;
   /** The outcome of the firing Workflow a started action names; `null` when no such Workflow is retained. */
   firing(workflowId: string): Promise<TimerFiringOutcome | null>;
+  /** Pausing a paused Schedule makes the service process the time that passed since. */
   pause(scheduleId: string): Promise<void>;
   /** Deleting an absent Schedule succeeds: the caller's intent, no Schedule, holds. */
   delete(scheduleId: string): Promise<void>;

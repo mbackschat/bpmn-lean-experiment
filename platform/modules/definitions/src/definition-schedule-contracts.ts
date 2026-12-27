@@ -108,7 +108,8 @@ export interface DefinitionScheduleRepository {
   listForDefinition(
     reference: DefinitionReference,
   ): Promise<ReadonlyArray<DefinitionScheduleRecord>>;
-  listForReconciliation(): Promise<ReadonlyArray<DefinitionScheduleRecord>>;
+  /** The open rows by identity alone, so that one that does not decode is found and reported by itself. */
+  listForReconciliation(): Promise<ReadonlyArray<DefinitionScheduleReference>>;
   compareAndSet(
     reference: DefinitionScheduleReference,
     expected: DefinitionScheduleState,
@@ -219,10 +220,16 @@ export interface DefinitionScheduleHost {
   inspect(
     request: DefinitionScheduleHostRequest,
   ): Promise<DefinitionScheduleHostResult>;
+  /** Stops an existing Schedule. */
   pause(
     request: DefinitionScheduleHostRequest,
   ): Promise<DefinitionScheduleHostResult>;
-  delete(request: DefinitionScheduleHostRequest): Promise<void>;
+  /** Stops the Schedule of a creation nobody answered: a missing one is created paused, so a late create finds it. */
+  hold(
+    request: DefinitionScheduleHostRequest,
+  ): Promise<DefinitionScheduleHostResult>;
+  /** Answers `true` once the Schedule is gone, `false` while a stopped one must stay to refuse a late create. */
+  delete(request: DefinitionScheduleHostRequest): Promise<boolean>;
 }
 
 export type DefinitionScheduleIdentityGenerators = Readonly<{

@@ -110,7 +110,7 @@ export async function startBpmnDefinitionMessageStart(
 ): Promise<EngineDefinitionMessageStartResult> {
   const expected = { protocol: request.expectedIntent.protocol, intentSha256: request.expectedIntent.intentSha256 };
   const { host } = request;
-  const deployment = { ...request.deployment };
+  const { deployment } = request;
   const prepared = await prepare(snapshot(request), host);
   if ("failure" in prepared) return prepared;
   if (!sameIntent(prepared.intent, expected)) {

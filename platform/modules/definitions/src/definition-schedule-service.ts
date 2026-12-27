@@ -190,7 +190,7 @@ export class DefinitionScheduleService {
   async reconcileAll(options: StartRecoveryOptions): Promise<void> {
     await recoverAtStart(
       await this.#dependencies.schedules.listForReconciliation(),
-      (candidate) => this.reconcileSchedule(candidate.reference),
+      (reference) => this.reconcileSchedule(reference),
       options,
     );
   }
@@ -389,9 +389,7 @@ export class DefinitionScheduleService {
     knownBytes?: Uint8Array,
   ): Promise<DefinitionScheduleRecord> {
     const input = await this.#hostInput(record, knownBytes);
-    const result = await this.#dependencies.host.createOrCompare(input);
-    const current = await this.#requireCurrent(record.reference);
-    return await this.#applyHostResult(current, result, input, false);
+    return await this.#judge(record, await this.#dependencies.host.createOrCompare(input), input, false);
   }
 
   async #reconcileScheduled(
@@ -399,13 +397,7 @@ export class DefinitionScheduleService {
     knownBytes?: Uint8Array,
   ): Promise<DefinitionScheduleRecord> {
     const input = await this.#hostInput(record, knownBytes);
-    const result = await this.#dependencies.host.inspect(input);
-    return await this.#applyHostResult(
-      await this.#requireCurrent(record.reference),
-      result,
-      input,
-      false,
-    );
+    return await this.#judge(record, await this.#dependencies.host.inspect(input), input, false);
   }
 
   async #reconcileCancelling(
@@ -413,33 +405,34 @@ export class DefinitionScheduleService {
     knownBytes?: Uint8Array,
   ): Promise<DefinitionScheduleRecord> {
     const input = await this.#hostInput(record, knownBytes);
-    if (record.cancellationOrigin === DefinitionScheduleState.CreatingHost) {
-      const created = await this.#dependencies.host.createOrCompare(input);
-      if (created.phase !== DefinitionScheduleHostPhase.Pending) {
-        return await this.#applyHostResult(
-          await this.#requireCurrent(record.reference),
-          created,
-          input,
-          false,
-        );
-      }
-      if (created.paused) {
+    switch (record.cancellationOrigin) {
+      case DefinitionScheduleState.CreatingHost:
+        return await this.#judge(record, await this.#dependencies.host.hold(input), input, true);
+      case DefinitionScheduleState.Scheduled:
+        return await this.#judge(record, await this.#dependencies.host.pause(input), input, true);
+      case null:
         throw new DefinitionScheduleIntegrityError(
-          "create-or-compare unexpectedly returned a paused pending Schedule",
+          "cancelling schedule has no legal cancellation origin",
         );
-      }
-    } else if (record.cancellationOrigin !== DefinitionScheduleState.Scheduled) {
-      throw new DefinitionScheduleIntegrityError(
-        "cancelling schedule has no legal cancellation origin",
-      );
+      default:
+        return assertNever(record.cancellationOrigin);
     }
-    const inspected = await this.#dependencies.host.pause(input);
-    return await this.#applyHostResult(
-      await this.#requireCurrent(record.reference),
-      inspected,
-      input,
-      true,
-    );
+  }
+
+  /**
+   * Applies a host answer to the row it was asked for. A row that moved on meanwhile is reconciled anew: its lifecycle only
+   * goes forward, and what the host answered for the earlier state, such as an unexpected pause, says nothing against it.
+   */
+  async #judge(
+    record: DefinitionScheduleRecord,
+    result: DefinitionScheduleHostResult,
+    input: DefinitionScheduleHostRequest,
+    paused: boolean,
+  ): Promise<DefinitionScheduleRecord> {
+    const current = await this.#requireCurrent(record.reference);
+    return current.state === record.state
+      ? await this.#applyHostResult(current, result, input, paused)
+      : await this.#reconcileLifecycle(current, input.bytes);
   }
 
   async #applyHostResult(
@@ -465,9 +458,6 @@ export class DefinitionScheduleService {
             DefinitionScheduleState.Cancelled,
             input,
           );
-        }
-        if (record.state === DefinitionScheduleState.Cancelling) {
-          return await this.#reconcileCancelling(record, input.bytes);
         }
         if (record.state === DefinitionScheduleState.CreatingHost) {
           const scheduled = await this.#dependencies.schedules.compareAndSet(
@@ -587,7 +577,7 @@ export class DefinitionScheduleService {
       return record;
     }
     const input = await this.#hostInput(record, knownBytes);
-    await this.#dependencies.host.delete(input);
+    if (!await this.#dependencies.host.delete(input)) return record;
     return (await this.#dependencies.schedules.markCleanupComplete(
       record.reference,
       record.state,

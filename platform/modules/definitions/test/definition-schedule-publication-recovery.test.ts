@@ -144,6 +144,9 @@ function unusedHost(): DefinitionScheduleHost {
     pause: async () => {
       throw new Error("terminal recovery must not pause");
     },
+    hold: async () => {
+      throw new Error("terminal recovery must not hold");
+    },
     delete: async () => {
       throw new Error("clean terminal recovery must not delete");
     },

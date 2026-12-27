@@ -13,12 +13,13 @@
  * occurrence, `timer-start-occurrence-consumed`). From the action's start until the firing answers, the Schedule is
  * `firing`.
  */
-import { timerInstanceId } from "@bpmn-lean/kernel";
+import { decodeProgram, hostRequirements, timerInstanceId } from "@bpmn-lean/kernel";
 import {
+  ScheduleHold,
   SchedulePhase,
-  ScheduleCreation,
   assessSchedule,
   canonicalJson,
+  scheduleHold,
   timerFiringWorkflowId,
   timerFiringWorkflowType,
   type CommandAnswer,
@@ -35,6 +36,7 @@ import {
   type EngineSourceOverlayIdentity,
   type JsonValue,
 } from "./common.js";
+import { engineHostRefusal } from "./definition.js";
 import { engineDeployment, type EngineRegisteredDeployment } from "./definition-deployment.js";
 import {
   EngineDefinitionScheduleIntegrityCode,
@@ -55,6 +57,7 @@ export enum EngineDefinitionScheduleStatus {
   Started = "started",
   /** The action ran and the population refused the occurrence with the kernel's code; no instance started. */
   Refused = "refused",
+  /** The service passed the action instant without starting anything, and nothing is left to fire. */
   Missed = "missed",
   Rejected = "rejected",
   IntegrityFailure = "integrityFailure",
@@ -66,8 +69,11 @@ export type EngineDefinitionScheduleBindingRequest = EngineTimerStartDefinitionR
   dueAtEpochMs: number;
 }>;
 
-/** A Schedule already reserved, named by what the platform stored of it: its version, start event and due instant. */
-export type EngineStoredDefinitionScheduleRequest = Readonly<{
+/**
+ * A Schedule already reserved, named by what the platform stored of it: its version, start event and due instant, and the
+ * identity of the instance the occurrence starts.
+ */
+export type EngineReservedDefinitionScheduleRequest = Readonly<{
   host: EngineHost;
   expectedProcessId: string;
   /** The deployed version the platform stored the definition under. */
@@ -78,9 +84,6 @@ export type EngineStoredDefinitionScheduleRequest = Readonly<{
   timerStart: Readonly<{ startEventId: string }>;
   scheduleId: string;
   dueAtEpochMs: number;
-}>;
-
-export type EngineReservedDefinitionScheduleRequest = EngineStoredDefinitionScheduleRequest & Readonly<{
   /** The instance identity the reservation holds, as `listEngineTimerStartOccurrences` reported it. */
   processInstanceId: string;
 }>;
@@ -120,41 +123,56 @@ export async function createBpmnDefinitionSchedule(
 
 /**
  * Creates the Schedule a reservation was made for, or finds it already created, after an interruption between the two.
- * It computes no occurrence: a reservation holds the instance identity of an occurrence the registered program listed,
- * so a due instant, start event or registration that does not give this identity is not the reserved one, and nothing is
- * created.
+ * It computes no occurrence (`storedSchedule` checks the reserved one). A missing Schedule is created only while the
+ * deployment serves what the registered program needs, as a fresh one is; an existing one is read whatever it serves.
  */
 export async function recoverBpmnDefinitionSchedule(
   request: EngineReservedDefinitionScheduleRequest,
 ): Promise<EngineDefinitionScheduleResult> {
   const { host } = request;
-  const processInstanceId = requireWireString(request.processInstanceId, "processInstanceId");
   const reserved = await storedSchedule(request);
   if ("status" in reserved) return reserved;
-  const { deploymentId, startEvent, dueMs } = reserved.firing;
-  if (timerInstanceId(deploymentId, startEvent, dueMs) !== processInstanceId) {
-    return integrityFailure(EngineDefinitionScheduleIntegrityCode.OccurrenceDrift,
-      "The reserved instance identity is not the one the version's registration gives the start event and due instant, so " +
-      "no Schedule was created for it. One created earlier was left as it is and can still fire.");
+  if (await host.schedules.describe(reserved.expected.scheduleId) === null) {
+    const refusal = await unservedProgram(host, reserved.firing.deploymentId);
+    if (refusal !== null) return refusal;
   }
   return createOrCompare(host, reserved);
 }
 
+/**
+ * Stops the Schedule of a reservation whose create was never answered. A missing one is created paused: it fires nothing,
+ * and its identifier refuses a create of the reservation that is still under way somewhere (`deleteBpmnDefinitionSchedule`
+ * keeps it as long as one could still fire). It therefore needs nothing from the deployment.
+ */
+export async function holdBpmnDefinitionSchedule(
+  request: EngineReservedDefinitionScheduleRequest,
+): Promise<EngineDefinitionScheduleResult> {
+  const reserved = await storedSchedule(request);
+  if ("status" in reserved) return reserved;
+  await create(request.host, reserved, true);
+  return pause(request.host, reserved);
+}
+
 export async function inspectBpmnDefinitionSchedule(
-  request: EngineStoredDefinitionScheduleRequest,
+  request: EngineReservedDefinitionScheduleRequest,
 ): Promise<EngineDefinitionScheduleResult> {
   const { host } = request;
   const stored = await storedSchedule(request);
   return "status" in stored ? stored : inspect(host, stored, false);
 }
 
-/** Pauses the Schedule once its immutable part is the expected one, so that no other Schedule is ever paused. */
+/**
+ * Pauses the Schedule once its immutable part is the expected one, so that no other Schedule is ever paused. One already
+ * paused is the answer of an earlier call that was lost.
+ */
 export async function pauseBpmnDefinitionSchedule(
-  request: EngineStoredDefinitionScheduleRequest,
+  request: EngineReservedDefinitionScheduleRequest,
 ): Promise<EngineDefinitionScheduleResult> {
-  const { host } = request;
   const stored = await storedSchedule(request);
-  if ("status" in stored) return stored;
+  return "status" in stored ? stored : pause(request.host, stored);
+}
+
+async function pause(host: EngineHost, stored: PreparedSchedule): Promise<EngineDefinitionScheduleResult> {
   const found = await host.schedules.describe(stored.expected.scheduleId);
   if (found === null) return scheduleMissing();
   const assessment = assessSchedule(found, stored.expected);
@@ -162,23 +180,46 @@ export async function pauseBpmnDefinitionSchedule(
     return integrityFailure(EngineDefinitionScheduleIntegrityCode.ScheduleDrift,
       `${assessment.evidence} The Schedule was not paused and can still fire.`);
   }
-  await host.schedules.pause(stored.expected.scheduleId);
+  if (!found.paused) await host.schedules.pause(stored.expected.scheduleId);
   return inspect(host, stored, true);
 }
 
-export function deleteBpmnDefinitionSchedule(request: EngineDefinitionScheduleAddressRequest): Promise<void> {
-  return request.host.schedules.delete(requireWireString(request.scheduleId, "scheduleId"));
+/**
+ * Deletes a Schedule that is no longer needed, and answers whether it is gone. A stopped Schedule whose action instant the
+ * service has not passed is kept: a create of the same reservation may still be under way, and only the taken identifier
+ * keeps it from making a Schedule that fires.
+ */
+export async function deleteBpmnDefinitionSchedule(request: EngineDefinitionScheduleAddressRequest): Promise<boolean> {
+  const { schedules } = request.host;
+  const scheduleId = requireWireString(request.scheduleId, "scheduleId");
+  const held = async (): Promise<ScheduleHold> => {
+    const stored = await schedules.describe(scheduleId);
+    return stored === null ? ScheduleHold.None : scheduleHold(stored);
+  };
+  let hold = await held();
+  if (hold === ScheduleHold.Unprocessed) {
+    await schedules.pause(scheduleId);
+    hold = await held();
+  }
+  if (hold !== ScheduleHold.None) return false;
+  await schedules.delete(scheduleId);
+  return true;
 }
 
 type PreparedSchedule = Readonly<{ firing: TimerFiringArgs; expected: ExpectedSchedule }>;
 
-/** The Schedule the version's registration and the stored occurrence determine, whatever the stored bytes compile to now. */
-async function storedSchedule(request: EngineStoredDefinitionScheduleRequest):
+/**
+ * The Schedule the version's registration and the stored occurrence determine, whatever the stored bytes compile to now.
+ * A reservation holds the instance identity of an occurrence the registered program listed, so a due instant, start event
+ * or registration that does not give this identity is not the reserved one, and no Schedule is created, read or stopped.
+ */
+async function storedSchedule(request: EngineReservedDefinitionScheduleRequest):
   Promise<PreparedSchedule | EngineDefinitionScheduleResult> {
   const { host } = request;
   const scheduleId = requireWireString(request.scheduleId, "scheduleId");
   const dueAtEpochMs = requireInstant(request.dueAtEpochMs);
   const startEventId = requireWireString(request.timerStart.startEventId, "timerStart.startEventId");
+  const processInstanceId = requireWireString(request.processInstanceId, "processInstanceId");
   const overlay = request.sourceOverlay ?? null;
   const definition: EngineDefinitionIdentity = {
     ref: {
@@ -197,7 +238,24 @@ async function storedSchedule(request: EngineStoredDefinitionScheduleRequest):
         "Schedule with. It was left as it is and can still fire.",
     } };
   }
+  if (timerInstanceId(deployment.deploymentId, startEventId, dueAtEpochMs) !== processInstanceId) {
+    return integrityFailure(EngineDefinitionScheduleIntegrityCode.OccurrenceDrift,
+      "The reserved instance identity is not the one the version's registration gives the start event and due instant, so " +
+      "nothing was done for it. A Schedule created earlier was left as it is and can still fire.");
+  }
   return expectSchedule(host, scheduleId, definition, deployment, startEventId, dueAtEpochMs);
+}
+
+/** Why the deployment may not host the program `deploymentId` registered, or `null`. */
+async function unservedProgram(host: EngineHost, deploymentId: number): Promise<EngineDefinitionScheduleResult | null> {
+  const registered = (await host.population.deployments()).find((deployment) => deployment.deploymentId === deploymentId);
+  if (registered === undefined) throw new Error(`the population lists no deployment ${String(deploymentId)} it registered`);
+  const program = decodeProgram(registered.program);
+  if (!program.ok) throw new TypeError(`a registered program decodes: ${program.refusal}`);
+  const code = engineHostRefusal(hostRequirements(program.value), host.served);
+  return code === null ? null : { status: EngineDefinitionScheduleStatus.Rejected, failure: {
+    code, evidence: `The deployment does not serve what the registered program requires (${code}), so no Schedule was created.`,
+  } };
 }
 
 /** The one Schedule that fires the occurrence of `startEventId` due at `dueAtEpochMs` under `deployment`. */
@@ -241,16 +299,18 @@ function requireInstant(dueAtEpochMs: number): number {
 }
 
 async function createOrCompare(host: EngineHost, prepared: PreparedSchedule): Promise<EngineDefinitionScheduleResult> {
-  const created = await host.schedules.create({
+  await create(host, prepared, false);
+  return inspect(host, prepared, false);
+}
+
+/** Creates the Schedule unless its identifier is taken; either way the caller compares the one that is there. */
+async function create(host: EngineHost, prepared: PreparedSchedule, paused: boolean): Promise<void> {
+  await host.schedules.create({
     scheduleId: prepared.expected.scheduleId,
     firing: prepared.firing,
     memo: prepared.expected.memo,
+    paused,
   });
-  switch (created) {
-    case ScheduleCreation.Created:
-    case ScheduleCreation.AlreadyExists:
-      return inspect(host, prepared, false);
-  }
 }
 
 async function inspect(host: EngineHost, prepared: PreparedSchedule, expectedPaused: boolean): Promise<EngineDefinitionScheduleResult> {
@@ -266,6 +326,7 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, expectedPau
     case SchedulePhase.Firing:
     case SchedulePhase.Started:
     case SchedulePhase.Missed:
+    case SchedulePhase.Lapsed:
       break;
   }
   if (assessment.paused !== expectedPaused) {
@@ -280,6 +341,9 @@ async function inspect(host: EngineHost, prepared: PreparedSchedule, expectedPau
       return { status: EngineDefinitionScheduleStatus.Firing, paused };
     case SchedulePhase.Missed:
       return { status: EngineDefinitionScheduleStatus.Missed, paused };
+    case SchedulePhase.Lapsed:
+      // Paused across its instant, the action was never missed: the Schedule was stopped before it could fire.
+      return { status: paused ? EngineDefinitionScheduleStatus.Pending : EngineDefinitionScheduleStatus.Missed, paused };
     case SchedulePhase.Started: {
       const outcome = await host.schedules.firing(assessment.workflowId);
       if (outcome === null) {

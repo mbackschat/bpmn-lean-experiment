@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import {
@@ -173,6 +174,27 @@ test("creating cancellation is terminal locally and needs no cleanup", async () 
     assert.equal(cancelled?.cleanupComplete, true);
     assert.deepEqual(await repository.listForReconciliation(), []);
   });
+});
+
+test("a row that does not decode is found by its identity for recovery and fails the list alone", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-schedule-undecodable-"));
+  const databaseFile = join(root, "definitions.sqlite");
+  const repository = new SqliteDefinitionScheduleRepository(databaseFile);
+  const database = new DatabaseSync(databaseFile);
+  try {
+    await repository.reserve(record("broken", 1));
+    await repository.reserve(record("sound", 2));
+    database.prepare("UPDATE definition_schedules SET due_at = 'never' WHERE schedule_id = 'broken'").run();
+
+    assert.deepEqual(await repository.listForReconciliation(), [reference("broken"), reference("sound")]);
+    await assert.rejects(repository.get(reference("broken")));
+    assert.equal((await repository.get(reference("sound")))?.state, DefinitionScheduleState.Creating);
+    await assert.rejects(repository.listForDefinition({ processId: "Process_Timer", version: 1 }));
+  } finally {
+    database.close();
+    repository.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 async function withRepository(

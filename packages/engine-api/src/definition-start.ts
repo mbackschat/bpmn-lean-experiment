@@ -126,7 +126,7 @@ export async function startPreparedBpmnDefinitionVersion(
 ): Promise<EngineDefinitionStartResult> {
   const expected = { protocol: request.expectedIntent.protocol, intentSha256: request.expectedIntent.intentSha256 };
   const { host } = request;
-  const deployment = { ...request.deployment };
+  const { deployment } = request;
   const prepared = await prepare(snapshot(request), host);
   if ("failure" in prepared) return prepared;
   const { source, definition } = prepared.compiled.compilation;

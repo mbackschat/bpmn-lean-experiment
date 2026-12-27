@@ -203,6 +203,9 @@ export function createCrossReplicaEngineRuntime(
       pause: async () => {
         throw new Error("shared Schedule witness does not cancel");
       },
+      hold: async () => {
+        throw new Error("shared Schedule witness does not cancel");
+      },
       delete: async () => {
         throw new Error("shared Schedule witness does not reach cleanup");
       },

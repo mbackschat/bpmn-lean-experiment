@@ -76,13 +76,15 @@ export class PostgresqlDefinitionsRecoveryCandidateSource {
 /**
  * A schedule the engine keeps and nobody cancels has nothing to report before it is due, so asking at every poll would
  * only load the engine. It is a candidate again ten seconds early, for a database clock behind the engine's, so its
- * instance is shown as soon as it starts. Both instants are canonical UTC text, whose order in "C" is that of time: a
+ * instance is shown as soon as it starts. The engine keeps a cancelled one until two minutes after its instant, so it is
+ * asked to delete it only then. Both instants are canonical UTC text, whose order in "C" is that of time: a
  * cast would let one corrupt row fail the page of them all.
  */
 const waitingSchedule = `
-  schedule.state = 'scheduled'
+  schedule.state IN ('scheduled', 'cancelled')
   AND schedule.due_at COLLATE "C" > to_char(
-    (clock_timestamp() + interval '10 seconds') AT TIME ZONE 'UTC',
+    (clock_timestamp() + CASE schedule.state WHEN 'scheduled' THEN interval '10 seconds' ELSE interval '-2 minutes' END)
+      AT TIME ZONE 'UTC',
     'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
   )
 `;

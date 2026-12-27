@@ -1,0 +1,73 @@
+import { ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
+import { SqliteDefinitionScheduleRepository } from "@bpmn-lean/platform-definitions";
+import type { DefinitionMetadata, DefinitionScheduleReference, DefinitionScheduleState } from "@bpmn-lean/platform-definitions";
+import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+
+import { registerScheduleCancellationContract } from "./support/definition-schedule-cancellation-contract.ts";
+import { recoverScheduleThroughWorker } from "./support/definition-schedule-engine-change-contract.ts";
+import type { EngineChangeScheduleStore } from "./support/definition-schedule-engine-change-contract.ts";
+
+type Open = Parameters<typeof registerScheduleCancellationContract>[1];
+
+const open = (recovery: (store: Omit<EngineChangeScheduleStore, "recover" | "close">) => EngineChangeScheduleStore["recover"]): Open =>
+  async (metadata, bytes) => {
+    const definition: DefinitionMetadata = { ...structuredClone(metadata), version: 1 };
+    const schedules = new SqliteDefinitionScheduleRepository(":memory:");
+    const store = {
+      definition,
+      definitions: {
+        allocateNext: async () => { throw new Error("deployment is outside this fixture"); },
+        listLatest: async () => [definition],
+        listVersions: async () => [definition],
+        get: async () => structuredClone(definition),
+      },
+      artifacts: { put: async () => ({ status: ArtifactPutStatus.Stored }), get: async () => Uint8Array.from(bytes) },
+      schedules,
+    };
+    return { ...store, recover: recovery(store), close: async () => schedules.close() };
+  };
+
+registerScheduleCancellationContract("the local platform", open(() => async (service) => {
+  const failures: unknown[] = [];
+  await service.reconcileAll({ reportFailure: (error) => failures.push(error) });
+  return failures;
+}));
+
+registerScheduleCancellationContract("the shared worker over a local row", open(({ schedules, artifacts, definition }) =>
+  async (_service, host) => {
+    const reference = { processId: definition.processId, version: definition.version, scheduleId: "s" };
+    return await recoverScheduleThroughWorker(rowRuntime(schedules, reference), artifacts, host, reference);
+  }));
+
+/** The PostgreSQL runtime of the worker's step, answering its queries about one schedule from the local store. */
+function rowRuntime(schedules: EngineChangeScheduleStore["schedules"], reference: DefinitionScheduleReference): PostgresqlRuntime {
+  const bytes = (value: string | null) => value === null ? null : Buffer.from(value, "utf8");
+  const rows = (...found: PostgresqlRow[]) => ({ rowCount: found.length, rows: found });
+  const session = {
+    query: async ({ text, values = [] }: { text: string; values?: readonly unknown[] }) => {
+      if (/^\s*UPDATE bpmn_platform\.definition_schedules/u.test(text)) {
+        const [state, cleanupComplete, cancellationOrigin, , refusalCode] =
+          values as readonly [DefinitionScheduleState, boolean, "creatingHost" | "scheduled" | null, unknown, string | null];
+        const updated = await schedules.compareAndSet(reference, values[8] as DefinitionScheduleState,
+          { state, cleanupComplete, cancellationOrigin, refusalCode });
+        return updated === null ? rows() : { rowCount: 1, rows: [] };
+      }
+      if (!/^\s*SELECT \* FROM bpmn_platform\.definition_schedules/u.test(text)) throw new Error(`unexpected query ${text}`);
+      const record = await schedules.get(reference);
+      if (record === null) return rows();
+      const { source, startCapabilities, semanticProfile, processId, version } = record.definition;
+      return rows({
+        process_id: bytes(processId), version, schedule_id: bytes(record.reference.scheduleId),
+        source_kind: source.kind, source_id: bytes(source.id), source_sha256: source.sha256, source_byte_length: source.byteLength,
+        source_declared_encoding: bytes(source.declaredEncoding), source_decoded_as: source.decodedAs,
+        source_overlay_id: null, source_overlay_sha256: null, semantic_profile: bytes(semanticProfile),
+        start_capabilities_json: JSON.stringify(startCapabilities),
+        timer_start_event_id: bytes(record.timerStart.startEventId), timer_duration_ms: record.timerStart.durationMs,
+        due_at: record.dueAt, process_instance_id: bytes(record.identity.processInstanceId),
+        host_schedule_id: bytes(record.identity.hostScheduleId), state: record.state, cleanup_complete: record.cleanupComplete,
+        cancellation_origin: record.cancellationOrigin, process_locator: bytes(record.processLocator), refusal_code: record.refusalCode,
+      });
+    },
+  };
+  return { ...session, transaction: async (run: (own: typeof session) => Promise<unknown>) => await run(session) } as never;
+}

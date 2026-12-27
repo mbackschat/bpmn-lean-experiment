@@ -31,7 +31,7 @@ import {
   type HostSnapshot,
   type JsonValue,
 } from "@bpmn-lean/temporal-host/client";
-import { ScheduleCreation, timerFiringWorkflowType, type CommandAnswer } from "@bpmn-lean/temporal-host/host";
+import { ScheduleCreation, timerFiringWorkflowType, type CommandAnswer, type StoredSchedule } from "@bpmn-lean/temporal-host/host";
 import { chainHistories, createCachedLocalEnvironment, replayClosedRuns, runScenario } from "@bpmn-lean/temporal-host/testing";
 import { EffectResultKind, createHostWorker, replayHistory, type HandlerRequest } from "@bpmn-lean/temporal-host/worker";
 
@@ -437,6 +437,45 @@ test("schedule superseded: a Schedule of a deployment a redeploy superseded fire
     assert.deepEqual((await firedAnswer(schedules, scheduleId)).resolution, { kind: "rejected", code: "timer-start-superseded" });
     const instanceId = timerInstanceId(firing.deploymentId, firing.startEvent, firing.dueMs);
     assert.equal(await client.describe(processInstanceWorkflowId(name, instanceId)), null);
+  } finally {
+    await schedules.delete(scheduleId);
+  }
+});
+
+/** What the server keeps of the one action, as `assessSchedule` reads it. */
+const unspent = { remainingActions: 1, actionsTaken: 0, actionsMissed: 0, actionsSkipped: 0, nextActionEpochMs: [], recentWorkflowIds: [], runningWorkflowIds: [] };
+
+function counters(stored: StoredSchedule | null) {
+  assert.ok(stored !== null);
+  const { remainingActions, actionsTaken, actionsMissed, actionsSkipped, nextActionEpochMs, recentWorkflowIds, runningWorkflowIds } = stored;
+  return { remainingActions, actionsTaken, actionsMissed, actionsSkipped, nextActionEpochMs, recentWorkflowIds, runningWorkflowIds };
+}
+
+test("schedule lapsed: a Schedule created after its instant, or paused across it, keeps its action unspent and never fires", async () => {
+  const { name, config, deployments: [deployment] } = await timerPopulation("v1");
+  if (deployment === undefined) throw new Error("no deployment");
+  const schedules = new ScheduleClient(environment.client, taskQueue);
+  const scheduleId = workflowId("lapsed");
+  const dueMs = Math.ceil(Date.now() / 1_000) * 1_000 + 5_000;
+  const request = { scheduleId, firing: { ...firstFiring(name, config, deployment), dueMs }, memo: { witness: scheduleId } };
+  assert.equal(await schedules.create({ ...request, paused: true }), ScheduleCreation.Created);
+  try {
+    assert.equal(await schedules.create(request), ScheduleCreation.AlreadyExists, "the held identifier refuses a late create");
+    const held = await schedules.describe(scheduleId);
+    assert.deepEqual([held?.paused, held?.nextActionEpochMs], [true, [dueMs]]);
+    await until("the instant", async () => Date.now(), (now) => now > dueMs + 2_000);
+    // Nothing wakes a paused Schedule at its instant; another pause does, and it then skips the time that passed.
+    await schedules.pause(scheduleId);
+    const across = await until("the passed instant", () => schedules.describe(scheduleId), (stored) => stored?.nextActionEpochMs.length === 0);
+    assert.deepEqual([across?.paused, counters(across)], [true, unspent]);
+
+    await schedules.delete(scheduleId);
+    assert.equal(await until("the freed identifier", () => schedules.create(request), (created) => created === ScheduleCreation.Created),
+      ScheduleCreation.Created);
+    const late = await schedules.describe(scheduleId);
+    assert.deepEqual([late?.paused, counters(late)], [false, unspent]);
+    await until("a time in which it could fire", async () => Date.now(), (now) => now > dueMs + 10_000);
+    assert.deepEqual(counters(await schedules.describe(scheduleId)), unspent);
   } finally {
     await schedules.delete(scheduleId);
   }

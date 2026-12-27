@@ -1,0 +1,237 @@
+/**
+ * A cancelled Schedule never fires, whatever create call was under way when it was cancelled, and a reservation the host
+ * never answered for is settled by what the host reports. Run against every Schedule store with the real engine gateway on
+ * the in-process host.
+ */
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+
+import {
+  BpmnDefinitionScheduleGateway,
+  BpmnEngineGateway,
+  DefinitionCompilationStatus,
+  DefinitionRegistrationStatus,
+} from "@bpmn-lean/platform-engine-gateway";
+import type { EngineHostRuntime } from "@bpmn-lean/platform-engine-gateway";
+import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
+import {
+  ConfirmedProcessInstancePublicationService,
+  DefinitionScheduleService,
+  DefinitionScheduleState,
+  InMemoryConfirmedProcessInstanceRepository,
+} from "@bpmn-lean/platform-definitions";
+import type { DefinitionScheduleHost, ExactArtifactStore, NewDefinitionMetadata } from "@bpmn-lean/platform-definitions";
+
+import type { EngineChangeScheduleStore } from "./definition-schedule-engine-change-contract.ts";
+
+const profile = "schedule-cancellation";
+const due = 2_000;
+const dueAt = new Date(due).toISOString();
+/** Long after the occurrence, by every clock involved. */
+const longAfter = 1_000_000;
+const hostScheduleId = "host-schedule";
+
+/** Holds one call until `release`, and tells when it was reached. */
+function gate() {
+  let release = (): void => undefined;
+  let enter = (): void => undefined;
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  const reached = new Promise<void>((resolve) => { enter = resolve; });
+  return { reached, release, pass: async () => { enter(); await released; } };
+}
+
+export function registerScheduleCancellationContract(
+  name: string,
+  open: (metadata: NewDefinitionMetadata, bytes: Uint8Array) => Promise<EngineChangeScheduleStore>,
+): void {
+  const scenario = (title: string, run: (fixture: Awaited<ReturnType<typeof scheduleFixture>>) => Promise<void>) => {
+    test(`${name}: ${title}`, async () => {
+      const fixture = await scheduleFixture(open);
+      try {
+        await run(fixture);
+      } finally {
+        await fixture.close();
+      }
+    });
+  };
+
+  scenario("a request held before its create call creates nothing after the cancellation", async (fixture) => {
+    await fixture.reserveInterrupted();
+    const held = gate();
+    const stale = fixture.service({ beforeArtifacts: held.pass }).put({ ...fixture.reference, dueAt });
+    await held.reached;
+    assert.equal((await fixture.service().delete(fixture.reference))?.status, DefinitionScheduleState.Cancelled);
+    const created = fixture.host.schedules.created.length;
+    held.release();
+    assert.equal((await stale).schedule.status, DefinitionScheduleState.Cancelled);
+    assert.equal(fixture.host.schedules.created.length, created);
+    assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "paused"]);
+  });
+
+  for (const [who, late] of [
+    ["request", (fixture) => fixture.service().get(fixture.reference)],
+    ["recovery", async (fixture) => { await fixture.recover(); }],
+  ] as ReadonlyArray<readonly [string, (fixture: Awaited<ReturnType<typeof scheduleFixture>>) => Promise<unknown>]>) {
+    scenario(`the create call a ${who} already sent leaves no Schedule that fires after the cancellation`, async (fixture) => {
+      await fixture.reserveInterrupted();
+      const held = gate();
+      fixture.beforeNextCreate(held.pass);
+      const stale = late(fixture);
+      await held.reached;
+      assert.equal((await fixture.service().delete(fixture.reference))?.status, DefinitionScheduleState.Cancelled);
+      await fixture.recover();
+      held.release();
+      await stale;
+      assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "paused"]);
+      await assert.rejects(fixture.host.schedules.fire(hostScheduleId), /no active Schedule/u);
+    });
+  }
+
+  scenario("a cancelled Schedule is deleted once a late create could no longer fire", async (fixture) => {
+    await fixture.service().put({ ...fixture.reference, dueAt });
+    await fixture.service().delete(fixture.reference);
+    fixture.at(due + 30_000);
+    await fixture.recover();
+    assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "paused"]);
+    fixture.at(longAfter);
+    assert.deepEqual(await fixture.recover(), []);
+    assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "absent"]);
+    assert.equal((await fixture.schedules.get(fixture.reference))?.cleanupComplete, true);
+    const [request] = fixture.host.schedules.created;
+    assert(request !== undefined);
+    await fixture.host.schedules.create(request);
+    assert.deepEqual((await fixture.host.schedules.describe(hostScheduleId))?.nextActionEpochMs, []);
+  });
+
+  for (const interrupted of [true, false]) {
+    scenario(`a cancellation of ${interrupted ? "an unanswered" : "a"} creation whose pause was applied but not answered is recovered`, async (fixture) => {
+      if (interrupted) await fixture.reserveInterrupted();
+      else await fixture.service().put({ ...fixture.reference, dueAt });
+      const { gateway } = fixture;
+      const losing = (stop: DefinitionScheduleHost["pause"]) => async (...request: Parameters<typeof stop>) => {
+        await stop(...request);
+        throw new Error("the pause's answer was lost");
+      };
+      const lost = fixture.service({
+        pause: losing((request) => gateway.pause(request)),
+        hold: losing((request) => gateway.hold(request)),
+      });
+      await assert.rejects(lost.delete(fixture.reference), /answer was lost/u);
+      assert.deepEqual(await fixture.recover(), []);
+      assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "paused"]);
+    });
+  }
+
+  scenario("a reservation first created after its instant is missed, by what the host keeps of it", async (fixture) => {
+    await fixture.reserveInterrupted();
+    fixture.at(longAfter);
+    assert.deepEqual(await fixture.recover(), []);
+    assert.equal((await fixture.schedules.get(fixture.reference))?.state, DefinitionScheduleState.Missed);
+  });
+
+  scenario("a deployment that stopped serving the program creates no missing Schedule, and still cancels the reservation", async (fixture) => {
+    await fixture.reserveInterrupted();
+    fixture.serve({ timers: false });
+    assert.equal((await fixture.recover()).length, 1);
+    assert.deepEqual(fixture.host.schedules.created, []);
+    assert.equal((await fixture.service().delete(fixture.reference))?.status, DefinitionScheduleState.Cancelled);
+    assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "paused"]);
+  });
+
+  scenario("a deployment that stopped serving the program still reads and cancels an existing Schedule", async (fixture) => {
+    await fixture.reserveInterrupted("after");
+    fixture.serve({ timers: false });
+    assert.deepEqual(await fixture.recover(), []);
+    assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Scheduled, "running"]);
+    assert.equal((await fixture.service().delete(fixture.reference))?.status, DefinitionScheduleState.Cancelled);
+  });
+}
+
+type Overrides = Partial<DefinitionScheduleHost> & Readonly<{ beforeArtifacts?: () => Promise<void> }>;
+
+async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Uint8Array) => Promise<EngineChangeScheduleStore>) {
+  const bytes = new Uint8Array(await readFile(new URL("../../../../../scenarios/timer-start-event/process.bpmn", import.meta.url)));
+  let now = 1_000;
+  const { host } = createMemoryEngineHostRuntime({ taskQueue: profile, now: () => now });
+  const waiting: Array<() => Promise<void>> = [];
+  const schedules: EngineHostRuntime["host"]["schedules"] = {
+    ...host.schedules,
+    create: async (request) => {
+      await waiting.shift()?.();
+      return await host.schedules.create(request);
+    },
+  };
+  let served = host.served;
+  const observedHost = { ...host, schedules, get served() { return served; } };
+  const options = { maxSourceBytes: 1_048_576, parserDeadlineMs: 1_000, host: observedHost, profileRelations: () => [] };
+  const definitions = new BpmnEngineGateway(options);
+  const compiled = await definitions.compileDefinition({ bytes, sourceId: "timer.bpmn", expectedSha256: undefined, semanticProfile: profile });
+  if (compiled.status !== DefinitionCompilationStatus.Accepted) throw new Error("the witness model must compile");
+  const store = await open({
+    processId: compiled.definition.processId, source: compiled.source, semanticProfile: profile,
+    startCapabilities: compiled.startCapabilities, sourceOverlay: null,
+  }, bytes);
+  const { definition } = store;
+  const registered = await definitions.registerDefinitionVersion({
+    bytes, sourceId: definition.source.id, expectedSha256: definition.source.sha256, semanticProfile: profile,
+    expectedProcessId: definition.processId, version: definition.version,
+  });
+  if (registered.status !== DefinitionRegistrationStatus.Registered) throw new Error("the witness version must register");
+  const gateway = new BpmnDefinitionScheduleGateway({
+    limits: { maxBytes: options.maxSourceBytes, parserDeadlineMs: options.parserDeadlineMs },
+    host: observedHost, profileRelations: options.profileRelations,
+  });
+  const service = ({ beforeArtifacts, ...changed }: Overrides = {}) => {
+    const artifacts: ExactArtifactStore = {
+      put: (artifact) => store.artifacts.put(artifact),
+      get: async (sha256) => { await beforeArtifacts?.(); return await store.artifacts.get(sha256); },
+    };
+    return new DefinitionScheduleService({
+      artifacts,
+      definitions: store.definitions,
+      schedules: store.schedules,
+      host: {
+        validateDefinition: (request) => gateway.validateDefinition(request),
+        occurrences: (request) => gateway.occurrences(request),
+        createOrCompare: (request) => gateway.createOrCompare(request),
+        inspect: (request) => gateway.inspect(request),
+        pause: (request) => gateway.pause(request),
+        hold: (request) => gateway.hold(request),
+        delete: (request) => gateway.delete(request),
+        ...changed,
+      },
+      identities: { hostScheduleId: () => hostScheduleId },
+      now: () => now,
+      confirmedInstances: new ConfirmedProcessInstancePublicationService({
+        repository: new InMemoryConfirmedProcessInstanceRepository(),
+        operate: { recordConfirmedProcessInstance: async () => undefined },
+        work: { recordConfirmedProcessInstance: async () => undefined },
+      }),
+      locators: { canonicalLocator: () => assert.fail("a Schedule mints no locator") },
+    });
+  };
+  const reference = { processId: definition.processId, version: definition.version, scheduleId: "s" };
+  return {
+    reference, gateway, service,
+    host,
+    schedules: store.schedules,
+    at: (epochMs: number) => { now = epochMs; },
+    serve: (changed: Partial<typeof served>) => { served = { ...served, ...changed }; },
+    beforeNextCreate: (step: () => Promise<void>) => { waiting.push(step); },
+    recover: () => store.recover(service(), gateway),
+    /** Leaves the row reserved at the host, the platform having stopped before or after its create call. */
+    reserveInterrupted: async (when: "before" | "after" = "before") => {
+      const stopped = service({ createOrCompare: async (request) => {
+        if (when === "after") await gateway.createOrCompare(request);
+        throw new Error("interrupted");
+      } });
+      await assert.rejects(stopped.put({ ...reference, dueAt }), /interrupted/u);
+    },
+    observed: async () => {
+      const stored = await host.schedules.describe(hostScheduleId);
+      return [(await store.schedules.get(reference))?.state, stored === null ? "absent" : stored.paused ? "paused" : "running"];
+    },
+    close: store.close,
+  };
+}

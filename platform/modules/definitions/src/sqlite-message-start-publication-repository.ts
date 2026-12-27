@@ -80,12 +80,12 @@ implements MessageStartPublicationRepository {
     return this.#get(publicationId);
   }
 
-  async listForReconciliation(): Promise<ReadonlyArray<MessageStartPublicationRecord>> {
+  async listForReconciliation(): Promise<ReadonlyArray<string>> {
     return this.#database.prepare(`
-      ${selectColumns}
+      SELECT publication_id FROM message_start_publications
       WHERE state IN ('reserved', 'starting', 'indeterminate', 'accepted')
       ORDER BY publication_id COLLATE BINARY ASC
-    `).all().map(decodeRecord);
+    `).all().map((row) => requireNonemptyString(row, "publication_id"));
   }
 
   async compareAndSet(

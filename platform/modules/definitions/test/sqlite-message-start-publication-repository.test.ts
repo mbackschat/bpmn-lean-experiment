@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import {
@@ -116,6 +117,26 @@ test("persists the closed lifecycle and refuses stale or dispatch-restoring CAS"
   });
 });
 
+test("a row that does not decode is found by its identity for recovery", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-publication-undecodable-"));
+  const databaseFile = join(root, "definitions.sqlite");
+  const repository = new SqliteMessageStartPublicationRepository(databaseFile);
+  const database = new DatabaseSync(databaseFile);
+  try {
+    await repository.reserve(record("broken", 1));
+    await repository.reserve(record("sound", 2));
+    database.prepare("UPDATE message_start_publications SET start_capabilities_json = '[]' WHERE publication_id = 'broken'").run();
+
+    assert.deepEqual(await repository.listForReconciliation(), ["broken", "sound"]);
+    await assert.rejects(repository.get("broken"));
+    assert.equal((await repository.get("sound"))?.state, MessageStartPublicationState.Reserved);
+  } finally {
+    database.close();
+    repository.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("reopen preserves starting and indeterminate rows without making them dispatchable", async () => {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-publication-reopen-"));
   const databaseFile = join(root, "definitions.sqlite");
@@ -143,10 +164,10 @@ test("reopen preserves starting and indeterminate rows without making them dispa
     const reopened = new SqliteMessageStartPublicationRepository(databaseFile);
     try {
       assert.deepEqual(
-        (await reopened.listForReconciliation()).map(({ publicationId, state }) => ({
+        await Promise.all((await reopened.listForReconciliation()).map(async (publicationId) => ({
           publicationId,
-          state,
-        })),
+          state: (await reopened.get(publicationId))?.state,
+        }))),
         [
           { publicationId: "indeterminate", state: MessageStartPublicationState.Indeterminate },
           { publicationId: "starting", state: MessageStartPublicationState.Starting },

@@ -59,7 +59,7 @@ export class ScheduleClient implements ScheduleHost {
           catchupWindow: scheduleCatchupWindowMs,
           pauseOnFailure: true,
         },
-        state: { remainingActions: 1 },
+        state: { remainingActions: 1, paused: request.paused ?? false },
       });
       return ScheduleCreation.Created;
     } catch (error) {

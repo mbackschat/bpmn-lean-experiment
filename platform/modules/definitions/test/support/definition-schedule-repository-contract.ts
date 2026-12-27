@@ -159,7 +159,7 @@ export function registerDefinitionScheduleRepositoryContract(
         refusalCode: "occurrence-refused",
       });
       assert.deepEqual(
-        (await schedules.listForReconciliation()).map(({ reference }) => reference.scheduleId),
+        (await schedules.listForReconciliation()).map(({ scheduleId }) => scheduleId),
         ["refused"],
       );
       await assert.rejects(
