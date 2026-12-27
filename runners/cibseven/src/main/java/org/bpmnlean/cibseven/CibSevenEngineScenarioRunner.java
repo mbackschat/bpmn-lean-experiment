@@ -194,6 +194,7 @@ final class CibSevenEngineScenarioRunner implements AutoCloseable {
             options.incidentsEnabled(),
             options.incidentsCancellable(),
             validated.effectBindings(),
+            effects.holdsResults(),
             CibSevenOccurrences::keyAndVersionTag);
     var executor =
         new CibSevenCommandExecutor(processEngine, jobRuns, projector, effects, effectSchedule, options, LOGICAL_EPOCH);

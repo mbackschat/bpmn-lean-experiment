@@ -70,7 +70,8 @@ final class CibSevenPopulationRunner {
     this.effects = effects;
     this.registry = new CibSevenPopulationRegistry(engine);
     this.projector =
-        new CibSevenStateProjector(engine, logicalEpoch, false, false, effectBindings, registry::calledDefinition);
+        new CibSevenStateProjector(
+            engine, logicalEpoch, false, false, effectBindings, effects.holdsResults(), registry::calledDefinition);
     this.jobRuns = new CibSevenJobRuns(engine);
     this.starts = new CibSevenStarts(engine, jobRuns, logicalEpoch);
     this.executor = new CibSevenCommandExecutor(

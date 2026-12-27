@@ -47,6 +47,8 @@ final class CibSevenScriptedEffect {
   static final String SOURCE_PROTOCOL = "urn:bpmn-lean:effect:probe-v1";
   static final String EFFECT_PROTOCOL = "urn:bpmn-lean:effect-protocol:activity-v1";
   static final String EFFECT_OPERATION = "urn:bpmn-lean:effect-operation:probe-v1";
+  /** The protocol the kernel reader gives an external task, whose operation is its topic (CIB-EXT-0061). */
+  static final String EXTERNAL_TASK_PROTOCOL = "urn:bpmn-lean:effect-protocol:camunda-external-task-v1";
 
   /**
    * The engine's bean map, which {@link #bind} refills for each scenario. CIB keeps the configured map by reference
@@ -88,6 +90,11 @@ final class CibSevenScriptedEffect {
     currentCommandId = null;
     invocations = 0;
     mutations = 0;
+  }
+
+  /** Whether the scenario states any effect result, synchronous and external alike. */
+  boolean holdsResults() {
+    return !pending.isEmpty();
   }
 
   void beginCommand(String commandId) {

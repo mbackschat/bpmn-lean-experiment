@@ -43,11 +43,13 @@ final class CibSevenStateProjector {
       boolean incidentsEnabled,
       boolean incidentsCancellable,
       CibSevenEffectBindings effectBindings,
+      boolean projectsExternalTasks,
       Function<ProcessDefinition, DefinitionRef> calledDefinition) {
     this.engine = engine;
     this.logicalEpoch = logicalEpoch;
     this.incidentsEnabled = incidentsEnabled;
-    this.waits = new CibSevenOpenWaitProjector(engine, logicalEpoch, incidentsCancellable, effectBindings);
+    this.waits = new CibSevenOpenWaitProjector(
+        engine, logicalEpoch, incidentsCancellable, effectBindings, projectsExternalTasks);
     this.occurrences = new CibSevenOccurrences(engine, calledDefinition);
   }
 
