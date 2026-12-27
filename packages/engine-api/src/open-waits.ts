@@ -6,15 +6,12 @@
  *
  * `test/open-waits.test.ts` holds this reader to the schema.
  */
-import { engineOccurrenceRoles, type EngineOccurrenceId, type JsonValue } from "./common.js";
+import { engineOccurrenceRoles, type EngineBinding, type EngineOccurrenceId, type EngineValue } from "./common.js";
 
 /** What the engine published of an instance does not follow its contract. The message names the place, never a value. */
 export class EngineObservationIntegrityError extends TypeError {
   override readonly name = "EngineObservationIntegrityError";
 }
-
-/** A variable binding whose value has a published form; no caller here interprets it. */
-export type EnginePublishedBinding = Readonly<{ name: string; value: JsonValue }>;
 
 export type EngineCalledDefinition = Readonly<{
   key: string;
@@ -44,18 +41,18 @@ export type EngineUserTaskDetail = Readonly<{
   dueDate: string | null;
   followUpDate: string | null;
   priority: string | null;
-  inputs: readonly EnginePublishedBinding[];
+  inputs: readonly EngineBinding[];
   owner?: string;
   delegationState?: "pending" | "resolved";
-  locals?: readonly EnginePublishedBinding[];
+  locals?: readonly EngineBinding[];
 }>;
 
 export type EngineIncidentEffect = Readonly<{
   protocol: string;
   operation: string;
-  arguments: readonly EnginePublishedBinding[];
+  arguments: readonly EngineBinding[];
   failures: number;
-  send: Readonly<{ recipient: string | null; correlation: readonly EnginePublishedBinding[] }> | null;
+  send: Readonly<{ recipient: string | null; correlation: readonly EngineBinding[] }> | null;
 }>;
 
 export type EngineIncidentJob = Readonly<{ phase: string; flow: string | null; dueMs: number }>;
@@ -185,15 +182,15 @@ const values: Readers = {
   date: record({ kind, epochMs: text(canonicalInteger, 20) }),
 };
 
-function valueOf(forms: Readers): Reader<JsonValue> {
+function valueOf(forms: Readers): Reader<EngineValue> {
   return (json, path) => {
     const named = object(json, path)["kind"];
     const form = typeof named === "string" && Object.hasOwn(forms, named) ? forms[named] : undefined;
-    return (form ?? damage(`${path}.kind`, "a published kind of value"))(json, path) as JsonValue;
+    return (form ?? damage(`${path}.kind`, "a published kind of value"))(json, path) as EngineValue;
   };
 }
 
-const bindings: Reader<readonly EnginePublishedBinding[]> = list(record({ name, value: valueOf(values) }));
+const bindings: Reader<readonly EngineBinding[]> = list(record({ name, value: valueOf(values) }));
 
 const occurrence: Reader<EngineOccurrenceId> = record(
   { processInstanceId: name, elementId: name, activation: positive }, { role: oneOf(engineOccurrenceRoles) },
@@ -262,6 +259,11 @@ const incidentWait = commandWait(incidentDetail);
 const otherWait = record({
   id: occurrence, definition: nullable(calledDefinition), input: nullable(anyText), detail: object,
 });
+
+/** The instance root's variables of the state observation `json`; only a task's detail shows any, so only it reads them. */
+export function engineVariables(json: unknown): readonly EngineBinding[] {
+  return bindings(object(json, "state")["variables"], "variables");
+}
 
 /** The status and the open User Tasks and incidents of the state observation `json`. */
 export function engineObservation(json: unknown): EngineObservedWaits {

@@ -12,7 +12,7 @@ import {
   submitCommand,
   type EngineCommandResult,
 } from "./process-observation.js";
-import type { EngineObservationIntegrityError, EngineUserTaskWait } from "./open-waits.js";
+import { EngineObservationIntegrityError, engineVariables, type EngineUserTaskWait } from "./open-waits.js";
 import { parseEngineProcessLocator, type EngineProcessLocator } from "./process-locator.js";
 
 export enum EngineOpenWorkStatus {
@@ -92,9 +92,14 @@ export async function readWorkDetail(request: EngineWorkDetailRequest): Promise<
     case ObservedKind.Running: {
       const task = observed.waits.userTasks.find((wait) => sameOccurrence(wait.id, taskId));
       if (task === undefined) return { status: EngineWorkDetailStatus.NotFound };
-      const variables = observed.state.variables;
-      const inputVariables = names.flatMap((name) => variables.filter((binding) => binding.name === name));
-      return { status: EngineWorkDetailStatus.Found, detail: { task, inputVariables } };
+      try {
+        const variables = engineVariables(observed.state);
+        const inputVariables = names.flatMap((name) => variables.filter((binding) => binding.name === name));
+        return { status: EngineWorkDetailStatus.Found, detail: { task, inputVariables } };
+      } catch (error) {
+        if (!(error instanceof EngineObservationIntegrityError)) throw error;
+        return { status: EngineWorkDetailStatus.Unreadable, cause: error };
+      }
     }
     case ObservedKind.Closed:
       return { status: EngineWorkDetailStatus.Closed };

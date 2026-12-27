@@ -195,6 +195,14 @@ for (const [damage, openWaits, place] of [
   });
 }
 
+test("damaged variables are damage for the task's detail, which alone shows them", async () => {
+  for (const variables of [undefined, [{ name: "a" }]]) {
+    const { work, request } = await gatewaysOver({ openWaits: [wait(userTask)], variables });
+    assert.equal((await work.observeOpenWork(request)).status, "open");
+    assert.equal((await work.readWorkDetail({ ...request, taskId: id, inputVariableNames: ["a"] })).status, "unreadable");
+  }
+});
+
 test("a state without a readable status is damage and closes nothing, and an engine that fails is only unavailable", async () => {
   for (const status of [undefined, "weather"]) {
     const { work, operations, request } = await gatewaysOver({ status });

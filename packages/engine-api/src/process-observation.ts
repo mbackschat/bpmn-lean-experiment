@@ -48,7 +48,7 @@ export type Observed =
       kind: ObservedKind.Running;
       workflowId: string;
       description: ProcessDescription;
-      state: EngineStateObservation;
+      state: JsonValue;
       waits: EngineObservedWaits;
     }>
   | Readonly<{ kind: ObservedKind.Unreadable; cause: EngineObservationIntegrityError }>
@@ -75,7 +75,7 @@ export async function observeProcess(host: EngineHost, locator: EngineProcessLoc
     if (instanceStatuses.some((status) => status !== running && status === member(state, "status"))) return { kind: ObservedKind.Closed };
     // Asked second: a halt is never taken back, so an instance without one now had none when its state was read.
     if ((await host.processes.hostView(workflowId)).halt !== null) return { kind: ObservedKind.Closed };
-    return { kind: ObservedKind.Running, workflowId, description, state: state as unknown as EngineStateObservation, waits: engineObservation(state) };
+    return { kind: ObservedKind.Running, workflowId, description, state, waits: engineObservation(state) };
   } catch (error) {
     return error instanceof EngineObservationIntegrityError
       ? { kind: ObservedKind.Unreadable, cause: error } : { kind: ObservedKind.Unavailable };
