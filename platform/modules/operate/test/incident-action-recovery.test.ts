@@ -199,9 +199,8 @@ test("a start asks for every open incident action at once and waits for no silen
     const reported: unknown[] = [];
     context.mock.timers.enable({ apis: ["setTimeout"] });
     const started = fixture.reconciliation.reconcileAll({ reportFailure: (error) => reported.push(error) });
-    while (reported.length === 0 || (await incidents.get("decided-action"))?.state !== "committed") {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    const settled = async () => reported.length > 0 && (await incidents.get("decided-action"))?.state === "committed";
+    for (let turn = 0; turn < 500 && !await settled(); turn += 1) await new Promise((resolve) => setImmediate(resolve));
     context.mock.timers.tick(10_000);
     await started;
     assert.deepEqual(asked.toSorted(), actions.toSorted());
