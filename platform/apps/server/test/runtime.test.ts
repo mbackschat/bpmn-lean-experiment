@@ -48,3 +48,43 @@ test("attempts every composed close after one owner fails", async () => {
   await assert.rejects(runtime.close(), /definitions close failed/u);
   assert.deepEqual(closed, ["definitions", "temporal"]);
 });
+
+test("a close while the server is still binding closes the listener before the composed owners", async () => {
+  const server = createServer();
+  const listeningAtClose: boolean[] = [];
+  const runtime = new NodePlatformServerRuntime(
+    server,
+    [{ close: () => { listeningAtClose.push(server.listening); } }],
+    { host: "127.0.0.1", port: 0, publicOrigin: "http://127.0.0.1" },
+  );
+  try {
+    const listening = runtime.listen();
+    assert.equal(server.listening, false);
+    await runtime.close();
+    await listening;
+    assert.deepEqual([server.listening, listeningAtClose], [false, [false]]);
+  } finally {
+    server.close();
+  }
+});
+
+test("a close while binding fails still closes the composed owners", async () => {
+  const occupied = createServer();
+  await new Promise<void>((resolve) => { occupied.listen(0, "127.0.0.1", resolve); });
+  const address = occupied.address();
+  assert.ok(address !== null && typeof address === "object");
+  const closed: string[] = [];
+  const runtime = new NodePlatformServerRuntime(
+    createServer(),
+    [{ close: () => { closed.push("owner"); } }],
+    { host: "127.0.0.1", port: address.port, publicOrigin: "http://127.0.0.1" },
+  );
+  try {
+    const listening = assert.rejects(runtime.listen(), { code: "EADDRINUSE" });
+    await runtime.close();
+    await listening;
+    assert.deepEqual(closed, ["owner"]);
+  } finally {
+    occupied.close();
+  }
+});
