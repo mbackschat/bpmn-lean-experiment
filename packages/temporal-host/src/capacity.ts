@@ -30,7 +30,12 @@ export const chainCapacity = {
   retainedPublicationBytes: 2 * MiB,
   updatesPerRun: 1_500,
   updatesInFlight: 8,
+  /** Open effect waits, whether their Activity runs or their next run waits for its due time. */
   pendingActivities: 32,
+  /**
+   * The Timers that are due at a time and the jobs a firing runs, one whose incident is open left out. The delayed runs of
+   * failed effects sleep beside them, each an effect wait counted above, so up to 96 durable timers stand in one Run.
+   */
   pendingTimers: 64,
   programBytes: 192 * KiB,
   /**

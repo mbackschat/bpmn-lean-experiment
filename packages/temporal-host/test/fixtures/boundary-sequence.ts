@@ -22,14 +22,15 @@ const definition = (event: "message" | "signal", id: string, name: string): stri
 
 /**
  * The wire program of `body`, which references every event of `names`, and the Signal `thrown`, by its identifier: a
- * Process of the identifier `key`, whose start Event `Start` has the event definition `starting`, under `profile`.
+ * Process of the identifier `key`, whose start Event `Start` has the event definition `starting`, under `profile`, in a
+ * document that holds the Processes `beside` too.
  */
 export async function wireProgram(event: "message" | "signal", names: Iterable<string>, body: string, thrown: string | null = null,
-  { key = "P", starting = "", profile = cibProfile }: { readonly key?: string; readonly starting?: string; readonly profile?: string } = {}): Promise<JsonValue> {
+  { key = "P", starting = "", profile = cibProfile, beside = "" }: { readonly key?: string; readonly starting?: string; readonly profile?: string; readonly beside?: string } = {}): Promise<JsonValue> {
   const xml = `<?xml version="1.0" encoding="UTF-8"?><bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
     xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:t">
     ${[...names].map((name) => `<bpmn:${event} id="${name}" name="${name}"/>`).join("")}${thrown === null ? "" : `<bpmn:signal id="${thrown}" name="${thrown}"/>`}
-    <bpmn:process id="${key}" isExecutable="true" camunda:historyTimeToLive="P1D"><bpmn:startEvent id="Start">${starting}</bpmn:startEvent>${body}<bpmn:endEvent id="End"/></bpmn:process></bpmn:definitions>`;
+    <bpmn:process id="${key}" isExecutable="true" camunda:historyTimeToLive="P1D"><bpmn:startEvent id="Start">${starting}</bpmn:startEvent>${body}<bpmn:endEvent id="End"/></bpmn:process>${beside}</bpmn:definitions>`;
   const read = await readKernelProgram({ bytes: new TextEncoder().encode(xml), overlay: null, profile,
     limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 } }, await profileOptions(profile));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);

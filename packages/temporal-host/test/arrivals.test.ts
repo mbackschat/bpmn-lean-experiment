@@ -428,6 +428,51 @@ test("a job due after the Run ends is fired once by a later Run, at the time its
   assert.deepEqual([run.waits(), run.snapshot()!.halt], [["V"], null], "the repaired job's run goes on");
 });
 
+test("a called definition's job keeps its due time across a rollover and is fired by nothing while its incident is open, until its repaired run goes on", async () => {
+  const child = failingJob("R2/PT30S").replaceAll('"End"', '"Left"');
+  const run = await chain(await wireProgram("message", [], `${split}<bpmn:callActivity id="Call" calledElement="Child"/><bpmn:endEvent id="Done"/>${user("U")}${user("V")}${
+    flows(["Start", "Split"], ["Split", "Call"], ["Split", "U"], ["U", "Done"], ["Call", "V"], ["V", "End"])}`, null,
+    { beside: `<bpmn:process id="Child" isExecutable="true" camunda:historyTimeToLive="P1D"><bpmn:startEvent id="Begin"/>${child}<bpmn:endEvent id="Left"/><bpmn:sequenceFlow id="Go" sourceRef="Begin" targetRef="Check"/></bpmn:process>` }), () => success);
+  const job = () => run.snapshot()!.view!.openWaits.find(({ id }) => id.elementId === "Check")!;
+  await run.pass(1_000);
+  const due = job().deadlineMs!;
+  assert.deepEqual([job().id.role, due > run.temporal.now], ["job", true], "the first run failed");
+  run.complete("U");
+  await run.rollOver();
+  await run.quiet();
+  assert.deepEqual([run.runs(), job().deadlineMs], [2, due]);
+  await run.pass(due - run.temporal.now + 1);
+  const opened = run.snapshot()!.revision;
+  await run.pass(minute);
+  assert.deepEqual([job().deadlineMs, job().incident?.generation, run.snapshot()!.revision], [undefined, 1, opened]);
+  run.retry(job().id, 1);
+  await run.pass(minute);
+  assert.equal(job().incident?.generation, 2, "the retry is one run, which failed");
+  run.makeReady(job().id);
+  await run.quiet();
+  run.retry(job().id, 2);
+  await run.pass(minute);
+  assert.deepEqual([run.waits(), run.snapshot()!.halt], [["V"], null]);
+});
+
+test("the 32 failed effects that wait for their next runs sleep beside 64 Timers, and every one of them goes on", async () => {
+  const [effects, timers] = [Array.from({ length: 32 }, (_, index) => `S${String(index)}`), Array.from({ length: 64 }, (_, index) => `T${String(index)}`)];
+  const runs = new Map<string, number>();
+  const run = await chain(await model(split, `<bpmn:parallelGateway id="Then"/><bpmn:parallelGateway id="Join"/>`, user("U"), user("V"), ...effects.map((id) => retried(id, "PT1H")),
+    ...timers.map((id) => `<bpmn:intermediateCatchEvent id="${id}">${timer("PT1H")}</bpmn:intermediateCatchEvent>`),
+    flows(["Start", "Split"], ["Split", "U"], ["U", "Then"], ...effects.flatMap((id) => [["Split", id], [id, "Join"]] as const),
+      ...timers.flatMap((id) => [["Then", id], [id, "Join"]] as const), ["Join", "V"], ["V", "End"])), ({ occurrence: { elementId } }) => {
+    runs.set(elementId, (runs.get(elementId) ?? 0) + 1);
+    return runs.get(elementId) === 1 ? technicalFailure : success;
+  });
+  assert.equal(run.temporal.sleeping("W"), 32);
+  const completed = run.complete("U");
+  await run.quiet();
+  assert.deepEqual([completed.answer?.outcome, run.temporal.sleeping("W")], ["committed", 96], "the delayed runs count as Activities, not towards the 64");
+  await run.pass(2 * hour);
+  assert.deepEqual([run.waits(), run.snapshot()!.halt, new Set(runs.values())], [["V"], null, new Set([2])]);
+});
+
 test("a job's failed run without a retry cycle is due again at once, so three runs open its incident", async () => {
   const run = await chain(await model(failingJob(null), flows(["Start", "Check"])), () => success);
   const before = run.snapshot()!.revision;
@@ -436,7 +481,7 @@ test("a job's failed run without a retry cycle is due again at once, so three ru
   assert.deepEqual([view!.openWaits.map(({ incident }) => incident?.generation), revision > before, halt], [[1], true, null]);
 });
 
-test("jobs due together run in the order the host armed them", async () => {
+test("jobs queued together with one due time run in the order they were queued", async () => {
   const run = await chain(await model(split, ...["C", "A", "B"].map((id) => asyncBefore(user(id))), user("V"),
     flows(["Start", "Split"], ["Split", "C"], ["Split", "A"], ["Split", "B"], ["Split", "V"], ["V", "End"])), () => success);
   await run.pass(minute);

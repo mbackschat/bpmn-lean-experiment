@@ -136,7 +136,7 @@ The owner-approved table of 2026-08-17 ([archived proposal](https://github.com/m
 | Accepted Updates per Run | 1,500 | rollover trigger; a caller's Update beyond it is refused until the next Run, which `ProcessClient` throws as `NotTakenError`, never a verdict | `host.capacity.updates` |
 | Caller Updates in flight | 8 | refused in the validator, thrown as `NotTakenError` likewise | `host.capacity.updatesInFlight` |
 | Pending Activities | 32 (raised 2026-11-13) | candidate refused | `host.capacity.pendingActivities` |
-| Pending durable Timers, each open job of an asynchronous continuation counted as one | 64 | candidate refused | `host.capacity.pendingTimers` |
+| Pending durable Timers: the Timers that are due at a time and the jobs of asynchronous continuations that a firing runs, a Timer or job whose incident is open left out. The delayed next runs of failed effects sleep beside them and count as Activities in the row above, so up to 96 durable timers stand in one Run | 64 | candidate refused | `host.capacity.pendingTimers` |
 | Pending Child Workflows, external Signals and external cancellation requests | 0 | the host emits none | — |
 | Program | 192 KiB | start or deployment refused before any Workflow starts | `host.capacity.program` |
 | Element identifier, the longest of a program, in UTF-8 bytes; flows and referenced Messages, Interfaces, Operations and Signals included (added 2026-12-09, widened 2026-12-10, CIB-LIM-0142) | 255 bytes | deployment refused before it takes an ordinal; start refused at its Workflow before it commits | `host.capacity.elementIdentifier` |
