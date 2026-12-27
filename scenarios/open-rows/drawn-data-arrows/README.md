@@ -1,0 +1,40 @@
+# Data arrows drawn in Camunda Modeler
+
+These project-authored MIT models ask how CIB Seven `2.2.0` treats a data arrow drawn in Camunda Modeler. The Modeler stores an arrow into a task as a `property` named `__targetRef_placeholder` on the task plus a `dataInputAssociation` to it, and an arrow out of a task as a `dataOutputAssociation` without a `sourceRef`; neither has an `ioSpecification`. A `property` on a User Task makes CIB treat the task as a scope (`BpmnParse#parseProperty`, `activity.setScope(true)`), which can change where an input parameter lives in a loop. The kernel refuses every model here but [declared-output](declared-output.bpmn) at deployment (`reader.unknownProperty`, `data.associationSources`, `data.store`), which is the reason for the questions. The rows are [PC-BASIC-04](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list) and [PC-DATA-04](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list).
+
+The loop models are [sequential-own-input](../activity-local-scope/sequential-own-input.bpmn) and [parallel-own-input](../activity-local-scope/parallel-own-input.bpmn) with the named additions: a User Task `Review` runs once for each entry of `items`, has the input parameter `halt` read from `stopNow`, and its completion condition reads `halt`. Their controls without a `property` are the existing schedules [sequential-input-condition](../activity-local-scope/sequential-input-condition.scenario.json) and [parallel-input-condition](../activity-local-scope/parallel-input-condition.scenario.json), whose start variables and first completion the loop schedules here repeat. The parallel loop has no second property name: the name question is asked once, sequentially.
+
+In the other models a User Task `Review` without a loop is followed by the User Task `Conclude`. The Data Object and its Reference are both named `request`, the Data Store and its Reference both `ledger`.
+
+| Model | What it adds to `Review` |
+|---|---|
+| [sequential-property](sequential-property.bpmn) | sequential loop; a bare `property` named `__targetRef_placeholder` |
+| [sequential-property-other-name](sequential-property-other-name.bpmn) | the same with the `property` named `note` |
+| [sequential-input-arrow](sequential-input-arrow.bpmn) | sequential loop; the drawn input arrow from a Data Object Reference |
+| [parallel-property](parallel-property.bpmn) | parallel loop; the bare placeholder `property` |
+| [parallel-input-arrow](parallel-input-arrow.bpmn) | parallel loop; the drawn input arrow from a Data Object Reference |
+| [plain-input-arrow](plain-input-arrow.bpmn) | the drawn input arrow from a Data Object Reference |
+| [plain-input-arrow-store](plain-input-arrow-store.bpmn) | the drawn input arrow from a Data Store Reference |
+| [plain-output-arrow](plain-output-arrow.bpmn) | the drawn output arrow to a Data Object Reference |
+| [plain-output-arrow-store](plain-output-arrow-store.bpmn) | the drawn output arrow to a Data Store Reference |
+| [declared-output](declared-output.bpmn) | the control: an `ioSpecification` with the Data Output `request` and an output arrow from it to the Data Object Reference |
+| [property-mapped](property-mapped.bpmn) | a `property` named `copy` with `camunda:src="original"` and `camunda:dst="returned"` |
+
+| Schedule | Question |
+|---|---|
+| [sequential-property](sequential-property.scenario.json) | Does the loop end after the first completion as it does without the `property`, and which variables does the process hold? |
+| [sequential-property-other-name](sequential-property-other-name.scenario.json) | The same: does the property's name matter? |
+| [sequential-input-arrow](sequential-input-arrow.scenario.json) | The same with the whole drawn arrow. |
+| [parallel-property](parallel-property.scenario.json) | The same question for the parallel loop. |
+| [parallel-input-arrow](parallel-input-arrow.scenario.json) | The same with the whole drawn arrow. |
+| [plain-input-arrow-absent](plain-input-arrow-absent.scenario.json) | No process variable `request`: does `Review` open and complete, and does any variable appear? |
+| [plain-input-arrow-present](plain-input-arrow-present.scenario.json) | A process variable `request` is set: the same, and is it kept as it was? |
+| [plain-input-arrow-store](plain-input-arrow-store.scenario.json) | Does the arrow from a Data Store deploy, and does any variable appear? |
+| [plain-output-arrow](plain-output-arrow.scenario.json) | The completion submits `request` and `decision`: which of the two does the process hold? |
+| [plain-output-arrow-store](plain-output-arrow-store.scenario.json) | The completion submits `ledger` and `decision`: the same question. |
+| [declared-output](declared-output.scenario.json) | The completion submits `request` and `decision` to a declared Data Output: the same question. |
+| [property-mapped](property-mapped.scenario.json) | `original` is set at the start: does the process hold `returned` while `Review` is open or after it completes? |
+
+`BpmnParse` reads a `property` of a User Task only (`parseUserTask`), with the extension attributes `type`, `src`, `srcExpr`, `dst`, `dstExpr`, `link` and `linkExpr`, and `ExecutionEntity#initialize` applies the declarations when the task's scope starts.
+
+The schedules carry no expected variable or Process state; the retained CIB evidence is the answer.

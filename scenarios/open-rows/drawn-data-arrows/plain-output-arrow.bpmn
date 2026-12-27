@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_PlainOutputArrow"
+  targetNamespace="urn:bpmn-lean:scenarios:drawn-data-arrows">
+  <bpmn:process id="Process_Review" isExecutable="true">
+    <bpmn:startEvent id="Start_Review" />
+    <bpmn:userTask id="Review" name="Review">
+      <bpmn:dataOutputAssociation id="DataOutputAssociation_1">
+        <bpmn:targetRef>DataObjectReference_1</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:userTask>
+    <bpmn:dataObject id="DataObject_1" name="request" />
+    <bpmn:dataObjectReference id="DataObjectReference_1" name="request" dataObjectRef="DataObject_1" />
+    <bpmn:sequenceFlow id="Flow_Review" sourceRef="Start_Review" targetRef="Review" />
+    <bpmn:userTask id="Conclude" name="Conclude" />
+    <bpmn:endEvent id="End_Review" />
+    <bpmn:sequenceFlow id="Flow_Conclude" sourceRef="Review" targetRef="Conclude" />
+    <bpmn:sequenceFlow id="Flow_End" sourceRef="Conclude" targetRef="End_Review" />
+  </bpmn:process>
+</bpmn:definitions>

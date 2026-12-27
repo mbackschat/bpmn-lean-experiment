@@ -200,6 +200,10 @@
     "PC-MESSAGE-06",
     "PC-MESSAGE-07"
   ],
+  "drawn-data-arrows": [
+    "PC-BASIC-04",
+    "PC-DATA-04"
+  ],
   "effect-host-double-marks": [
     "PC-AUTO-03"
   ],
