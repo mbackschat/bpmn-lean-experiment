@@ -57,7 +57,7 @@ The owner decided the first six on the root's recommendation, and asked for a do
 - **The local server starts** although the engine does not answer.
 - **An entry Product 2 cannot handle yet** gets a notice for the operations group only: process, step and a fixed reason.
 - **A failed step may be repaired more than once,** each repair recorded, Cancel included.
-- **Background work that Product 2 gave up on** is restarted by an operator's command. The price goes to the owner before the build.
+- **Background work that Product 2 gave up on** is not restarted by a command for now. The owner had first chosen one on the root's advice and reversed that the same day: in the reviews one kind of failure of fifteen remained in which a wrong repair could not pass unnoticed. A release that corrects the fault, or a database backup, brings such work back; a real case that neither solves reopens the question.
 - **Decided by the root** after the owner's "Please consider deciding for yourself. Just double check first": a list that cannot read one instance shows the others with a clear note that it is incomplete, in place of the owner's earlier "No, not now", which had followed older advice of the root against PD6; and the change for repeated repairs asks a local installation for a new, empty data directory instead of upgrading it in place, while the shared PostgreSQL database migrates forward and loses nothing.
 
 ## Working mode (2026-11-17)
