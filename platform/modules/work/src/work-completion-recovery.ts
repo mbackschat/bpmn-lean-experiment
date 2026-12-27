@@ -30,7 +30,7 @@ export async function recoverCompletion(
 }
 
 export type WorkCompletionReconciliationOptions = StartRecoveryOptions & Readonly<{
-  repository: Readonly<{ listOpenCompletionActionIds(): Promise<readonly string[]> }>;
+  repository: Readonly<{ listOpenCompletionActionIds(reportUnreadable: (error: unknown) => void): Promise<readonly string[]> }>;
   mutations: Readonly<{ recoverCompletion(actionId: string): Promise<WorkCompletionResult | null> }>;
   outbox: Readonly<{ reconcileAll(): Promise<void> }>;
 }>;
@@ -43,7 +43,7 @@ export class WorkCompletionReconciliationService {
     const { repository, mutations, outbox } = this.options;
     await outbox.reconcileAll();
     await recoverAtStart(
-      await repository.listOpenCompletionActionIds(),
+      await repository.listOpenCompletionActionIds(this.options.reportFailure),
       (actionId) => mutations.recoverCompletion(actionId),
       this.options,
     );

@@ -10,6 +10,7 @@ import {
   IncidentActionReconciliationService,
   IncidentAggregationService,
   IncidentMutationService,
+  PostgresqlIncidentActionRepository,
   SqliteIncidentActionRepository,
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
@@ -208,6 +209,42 @@ test("a start asks for every open incident action at once and waits for no silen
     assert.equal((await incidents.get("silent-action"))?.state, "submitting");
     assert.deepEqual(reported.map((error) => (error as Error).message), ["the store refused the outcome"]);
   });
+});
+
+test("a start reports each open incident action that cannot be read once and decides the others", async () => {
+  await withStore(async ({ databaseFile, processes, incidents }) => {
+    await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+    for (const actionId of ["a-damaged", "b-nameless", "c-sound"]) {
+      const binding = incidentBinding(actionId);
+      await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+      await incidents.beginSubmission(actionId, binding);
+    }
+    const database = new DatabaseSync(databaseFile);
+    try {
+      database.exec("UPDATE incident_actions SET binding_json = '{}' WHERE action_id = 'a-damaged'");
+      database.exec("UPDATE incident_actions SET action_id = '' WHERE action_id = 'b-nameless'");
+      const damaged = () => database.prepare("SELECT * FROM incident_actions WHERE action_id IN ('', 'a-damaged') ORDER BY action_id").all();
+      const before = damaged();
+      const fixture = recoveryFixture(processes, incidents);
+      const reported: unknown[] = [];
+      await fixture.reconciliation.reconcileAll({ reportFailure: (error) => reported.push(error) });
+
+      assert.deepEqual(reported.map((error) => (error as Error).name), ["TypeError", "OperateIncidentStoredValueError"]);
+      assert.equal(fixture.gatewayCalls.length, 1);
+      assert.equal((await incidents.get("c-sound"))?.state, "committed");
+      assert.deepEqual(damaged(), before);
+    } finally {
+      database.close();
+    }
+  });
+});
+
+test("the shared store lists the open incident actions beside one whose identity cannot be read", async () => {
+  const rows = [Uint8Array.of(0xff), Buffer.from("sound")].map((action_id) => ({ action_id }));
+  const incidents = new PostgresqlIncidentActionRepository({ query: async () => ({ rowCount: rows.length, rows }) } as never);
+  const reported: unknown[] = [];
+  assert.deepEqual(await incidents.listReconciliableActionIds((error) => reported.push(error)), ["sound"]);
+  assert.equal(reported.length, 1);
 });
 
 test("a stale terminal candidate is complete without touching another action", async () => {

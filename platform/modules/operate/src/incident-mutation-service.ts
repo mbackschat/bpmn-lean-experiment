@@ -175,13 +175,11 @@ export class IncidentMutationService {
   }
 
   /** Replays only already-bound submitting or indeterminate work after restart. */
-  async reconcileRetained(
-    action: StoredIncidentAction,
-  ): Promise<IncidentMutationResult> {
+  async reconcileRetained(actionId: string): Promise<IncidentMutationResult> {
     await this.#options.outbox.reconcileAll();
-    const retained = await this.#options.repository.get(action.binding.actionId);
-    if (retained === null || !sameJson(retained, action)) {
-      throw new OperateIncidentIntegrityError("incident action changed before reconciliation");
+    const retained = await this.#options.repository.get(actionId);
+    if (retained?.binding.actionId !== actionId) {
+      throw new OperateIncidentIntegrityError("incident action is not stored under its own identity");
     }
     return this.#advance(retained);
   }

@@ -307,7 +307,7 @@ The platform also decides open actions without their user, who may never ask aga
 
 While an action of a claim is `submitting` or `indeterminate`, releasing the claim is a conflict with its audit event: the engine may still take the values, and they would then complete the task of the next holder. A `reserved` action was never sent and does not hinder a release. It is sent only while the bound actor still holds the claim at the bound generation, which the step to `submitting` checks under the claim's lock; once the claim has passed on, the action stays `reserved`, its user receives a conflict and recovery has nothing to do.
 
-Local mode recovers every open action once, at startup, after the pending audit events. It sends all of them at once and waits at most ten seconds; a later answer is still recorded by the running server, and an action that cannot be recovered goes to the operator log without stopping the start.
+Local mode recovers every open action once, at startup, after the pending audit events. It sends all of them at once and waits at most ten seconds; a later answer is still recorded by the running server, and an action that cannot be recovered, or whose row or identity cannot be read, goes to the operator log without stopping the start.
 
 In shared mode the recovery Worker's `work.completion` family does the same continuously, each write behind its lease. It leaves a `reserved` or `submitting` action to the process that has it for 60 seconds after `submission_started_at`, which the database clock sets when the action is reserved and again whenever a submission begins; an `indeterminate` one has nobody left to wait for. An engine that stays silent for three quarters of an attempt counts as a lost answer.
 

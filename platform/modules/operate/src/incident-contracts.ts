@@ -143,7 +143,11 @@ export interface IncidentActionRepository {
     result: IncidentActionResult,
     audit: IncidentAuditEvent,
   ): Promise<IncidentActionOutcomeResult>;
-  listReconciliableActions(): Promise<ReadonlyArray<StoredIncidentAction>>;
+  /**
+   * The actions a start-up recovery decides, by identity alone, so that one that does not decode is found and reported by
+   * itself; an identity that itself cannot be read goes to `reportUnreadable`.
+   */
+  listReconciliableActionIds(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>>;
   listUndeliveredAuditEvents(limit?: number): Promise<ReadonlyArray<IncidentAuditOutboxItem>>;
   acknowledgeAuditEvent(eventId: string): Promise<void>;
 }

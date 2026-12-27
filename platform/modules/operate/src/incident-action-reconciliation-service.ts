@@ -18,8 +18,8 @@ export class IncidentActionReconciliationService {
   async reconcileAll(options: StartRecoveryOptions): Promise<void> {
     await this.outbox.reconcileAll();
     await recoverAtStart(
-      await this.repository.listReconciliableActions(),
-      (action) => this.mutations.reconcileRetained(action),
+      await this.repository.listReconciliableActionIds(options.reportFailure),
+      (actionId) => this.mutations.reconcileRetained(actionId),
       options,
     );
     await this.outbox.reconcileAll();

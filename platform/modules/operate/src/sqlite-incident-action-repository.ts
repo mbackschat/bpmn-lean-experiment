@@ -1,6 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 
+import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
+
 import type {
   IncidentActionBinding,
   IncidentActionRepository,
@@ -198,12 +200,12 @@ export class SqliteIncidentActionRepository implements IncidentActionRepository 
     });
   }
 
-  async listReconciliableActions(): Promise<ReadonlyArray<StoredIncidentAction>> {
-    return this.#database.prepare(`
-      SELECT binding_json, state, result_json FROM incident_actions
+  async listReconciliableActionIds(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>> {
+    return readableItems(this.#database.prepare(`
+      SELECT action_id FROM incident_actions
       WHERE state IN ('submitting','indeterminate')
       ORDER BY action_id COLLATE BINARY ASC
-    `).all().map(decodeActionRow);
+    `).all(), (row) => requireNonemptyString(row.action_id, "action_id"), reportUnreadable);
   }
 
   async listUndeliveredAuditEvents(limitValue?: number): Promise<ReadonlyArray<IncidentAuditOutboxItem>> {

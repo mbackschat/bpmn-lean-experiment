@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import type { WorkAuditEvent } from "@bpmn-lean/platform-contracts";
@@ -141,8 +142,26 @@ test("an action that cannot be recovered is reported and keeps neither the start
   });
 });
 
+test("an action whose identity cannot be read is reported and keeps neither the start nor another one", async () => {
+  await withPlatform(async ({ databaseFile, claim, reserve, start, repository, reported }) => {
+    await claim();
+    await reserve("complete-1");
+    await reserve("complete-nameless", 1, "other-task");
+    const database = new DatabaseSync(databaseFile);
+    try {
+      database.exec("UPDATE work_completions SET action_id = '' WHERE action_id = 'complete-nameless'");
+    } finally {
+      database.close();
+    }
+    await start(committed);
+    assert.equal((await repository.getCompletionAction("complete-1"))?.state, "committed");
+    assert.equal(reported.length, 1);
+  });
+});
+
 async function withPlatform(
   run: (platform: Readonly<{
+    databaseFile: string;
     repository: SqliteWorkRepository;
     reported: unknown[];
     claim(): Promise<void>;
@@ -155,13 +174,15 @@ async function withPlatform(
   }>) => Promise<void>,
 ): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-work-recovery-"));
-  const repository = new SqliteWorkRepository(join(root, "work.sqlite"));
+  const databaseFile = join(root, "work.sqlite");
+  const repository = new SqliteWorkRepository(databaseFile);
   const audit: WorkAuditEvent[] = [];
   const reported: unknown[] = [];
   let events = 0;
   try {
     await repository.recordConfirmedProcessInstance(publication);
     await run({
+      databaseFile,
       repository,
       reported,
       claim: async () => {

@@ -3,6 +3,7 @@ import type {
   PostgresqlRuntime,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
 
 import type {
   IncidentActionBinding,
@@ -261,16 +262,16 @@ export class PostgresqlIncidentActionRepository
     });
   }
 
-  async listReconciliableActions(): Promise<ReadonlyArray<StoredIncidentAction>> {
+  async listReconciliableActionIds(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>> {
     const result = await this.#runtime.query({
       text: `
-        SELECT ${actionColumns}
+        SELECT action_id
         FROM bpmn_platform.operate_incident_actions
         WHERE state IN ('submitting', 'indeterminate')
         ORDER BY action_id ASC
       `,
     });
-    return result.rows.map(decodeActionRow);
+    return readableItems(result.rows, (row) => requirePostgresqlByteText(row, "action_id"), reportUnreadable);
   }
 
   async listUndeliveredAuditEvents(limitValue?: number): Promise<
