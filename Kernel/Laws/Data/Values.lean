@@ -44,6 +44,7 @@ inductive Portable (bounds : Bounds) : Nat → Value → Prop where -- guard-exc
       Portable bounds depth (.int value carrier)
   | decimal (depth : Nat) (coefficient : Int) (scale : Nat) :
       CanonicalDecimal coefficient scale → Portable bounds depth (.decimal coefficient scale)
+  | double (depth : Nat) (value : KeptDouble) : Portable bounds depth (.double value)
   | string (depth : Nat) (text : String) : text.utf8ByteSize ≤ bounds.textBytes → Portable bounds depth (.string text)
   | list (depth : Nat) (items : List Value) : depth < bounds.containerLevels → items.length ≤ bounds.containerMembers →
       (∀ item ∈ items, Portable bounds (depth + 1) item) → Portable bounds depth (.list items)
@@ -103,7 +104,8 @@ def jsonBytes : Value → Nat
   | .decimal coefficient scale => 42 + (2 + digitBytes coefficient) + digitBytes scale
     -- {"coefficient":,"kind":"decimal","scale":}
   | .string text => 26 + textBytes text -- {"kind":"string","value":}
-  | .double _ | .date _ | .stringList _ => 0
+  | .double value => 25 + 2 + digitBytes value.bits.toNat -- {"bits":,"kind":"double"}
+  | .date _ | .stringList _ => 0
   | .list items => 26 + itemBytes items + (items.length - 1) -- {"kind":"list","value":[]}
   | .map entries => 25 + entryBytes entries + (entries.length - 1) -- {"kind":"map","value":[]}
   | .opaque value => 43 + textBytes value.type.wireName + textBytes value.digest + digitBytes value.size

@@ -613,6 +613,7 @@ public final class ScenarioProtocol {
     @JsonSubTypes.Type(value = StringListValue.class, name = "stringList"),
     @JsonSubTypes.Type(value = NullValue.class, name = "null"),
     @JsonSubTypes.Type(value = DecimalValue.class, name = "decimal"),
+    @JsonSubTypes.Type(value = DoubleValue.class, name = "double"),
     @JsonSubTypes.Type(value = ListValue.class, name = "list"),
     @JsonSubTypes.Type(value = MapValue.class, name = "map")
   })
@@ -623,6 +624,7 @@ public final class ScenarioProtocol {
           StringListValue,
           NullValue,
           DecimalValue,
+          DoubleValue,
           ListValue,
           MapValue {}
 
@@ -712,6 +714,13 @@ public final class ScenarioProtocol {
   public record DecimalValue(String coefficient, int scale) implements VariableValue {
     public DecimalValue {
       ScenarioVariableValueProjection.requireDecimal(coefficient, scale);
+    }
+  }
+
+  /** A Java double by its IEEE 754 binary64 bits as an unsigned decimal text, which the kernel's value codec writes. */
+  public record DoubleValue(String bits) implements VariableValue {
+    public DoubleValue {
+      ScenarioVariableValueProjection.requireDouble(bits);
     }
   }
 

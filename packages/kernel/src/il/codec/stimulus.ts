@@ -23,6 +23,7 @@ import {
   type Decoded,
   type JsonValue,
 } from "../codec.js";
+import { finiteDouble } from "../double.js";
 import { kindTable } from "./value.js";
 import {
   ActivationRole,
@@ -821,8 +822,8 @@ export function hostRequestToJson(request: HostRequest): JsonValue {
 
 /**
  * Whether an answered value lies in the Script value domain (SCRIPT-SEMANTICS-SPEC, selected contract, item 5): null,
- * for `undefined` and `null` alike, a Boolean, an Integer in Java's `int` range, or a String within the portable String
- * bound.
+ * for `undefined` and `null` alike, a Boolean, an Integer in Java's `int` range, a finite Double, or a String within the
+ * portable String bound.
  */
 function scriptDomain(value: Value): boolean {
   switch (value.tag) {
@@ -833,8 +834,9 @@ function scriptDomain(value: Value): boolean {
       return withinJavaInt(value.value);
     case ValueTag.String:
       return utf8ByteSize(value.value) <= defaultBounds.textBytes;
-    case ValueTag.Decimal:
     case ValueTag.Double:
+      return finiteDouble(value.bits);
+    case ValueTag.Decimal:
     case ValueTag.Date:
     case ValueTag.StringList:
     case ValueTag.List:

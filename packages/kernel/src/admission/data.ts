@@ -16,9 +16,10 @@ import {
   scriptSourceRefusal,
 } from "../il/types.js";
 import {
-  JuelBinary, JuelCallTag, JuelNodeTag, juelMethodCounts, type JuelCall, type JuelNode,
+  JuelCallTag, JuelNodeTag, juelMethodCounts, type JuelCall, type JuelNode,
 } from "../il/types/juel.js";
 import { expressionReads } from "../il/reads.js";
+import { decimalBound, digitCount, doubleNumeral } from "../il/double.js";
 import { inValueDomain } from "../il/values.js";
 
 /**
@@ -286,13 +287,11 @@ export function juelNodes(nodes: readonly JuelNode[], site: Site = outsideInstan
 const juelLanguage = "urn:cibseven:expression-language:juel";
 
 /**
- * The kinds no literal has yet: a Double or a Date at any depth is refused until A3 gives the kernel their meaning, and an
- * opaque value at any depth always, whose content only its host holds (CIB-LIM-0196).
+ * The kinds no literal has yet: a Date at any depth is refused until A3 gives the kernel its meaning, and an opaque value
+ * at any depth always, whose content only its host holds (CIB-LIM-0196).
  */
 function literalKind(value: Value): string | null {
   switch (value.tag) {
-    case ValueTag.Double:
-      return "value.double";
     case ValueTag.Date:
       return "value.date";
     case ValueTag.Opaque:
@@ -305,6 +304,7 @@ function literalKind(value: Value): string | null {
     case ValueTag.Bool:
     case ValueTag.Int:
     case ValueTag.Decimal:
+    case ValueTag.Double:
     case ValueTag.String:
     case ValueTag.StringList:
       return null;
@@ -374,7 +374,7 @@ function juelNode(site: Site, node: JuelNode): readonly [children: readonly numb
     case JuelNodeTag.Integer:
       return [[], integerLexeme(node.digits) === null ? "expression.juel.malformed" : null];
     case JuelNodeTag.Float:
-      return [[], "expression.juel.floatLiteral"];
+      return [[], floatLexeme(node.lexeme)];
     // A function call is refused whole at every JUEL level, so a date-valued Timer expression (`now()`, `dateTime()`) is
     // refused (CIB-INT-0023's boundary).
     case JuelNodeTag.Function:
@@ -392,33 +392,18 @@ function juelNode(site: Site, node: JuelNode): readonly [children: readonly numb
     case JuelNodeTag.Unary:
       return [[node.operand], null];
     case JuelNodeTag.Binary:
-      return [[node.payload.left, node.payload.right], juelOperator(node.payload.op)];
+      return [[node.payload.left, node.payload.right], null];
     case JuelNodeTag.Choice:
       return [[node.payload.condition, node.payload.whenTrue, node.payload.whenFalse], null];
   }
   return assertNever(node);
 }
 
-/** Division yields a Double over Integers (EL §1.7.2), outside the portable domain; every other operator is admitted. */
-function juelOperator(op: JuelBinary): string | null {
-  switch (op) {
-    case JuelBinary.Div:
-      return "expression.juel.division";
-    case JuelBinary.Or:
-    case JuelBinary.And:
-    case JuelBinary.Eq:
-    case JuelBinary.Ne:
-    case JuelBinary.Lt:
-    case JuelBinary.Gt:
-    case JuelBinary.Le:
-    case JuelBinary.Ge:
-    case JuelBinary.Add:
-    case JuelBinary.Sub:
-    case JuelBinary.Mul:
-    case JuelBinary.Mod:
-      return null;
-  }
-  return assertNever(op);
+/** A floating literal of more digits than a text converted while the instance runs may have (CIB-LIM-0209). */
+function floatLexeme(lexeme: string): string | null {
+  const numeral = doubleNumeral(lexeme);
+  if (numeral === null) return "expression.juel.malformed";
+  return digitCount(numeral) > decimalBound ? "expression.juel.floatLiteral" : null;
 }
 
 /** A method call outside the closed list, by name or by argument count. */

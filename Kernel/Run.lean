@@ -719,6 +719,38 @@ def evaluationAnswer (case : Json) : Except String Json := do
     | .unsupported code => Json.mkObj [("unsupported", Json.str code)]
     | .request request => Json.mkObj [("request", Codec.hostRequestToJson request)]
 
+/-- One rule of `Kernel.Double` over operands written as text: a double as the unsigned decimal number of its bits, a
+`BigDecimal` as its coefficient and its scale. The answer is text too, a `BigDecimal` a pair of them, `null` where Java
+throws `NumberFormatException`. -/
+def doubleAnswer (case : Json) : Except String Json := do
+  let bits (text : String) : Except String UInt64 :=
+    let value := decimalNumber text.toList
+    if !text.isEmpty && text.all Char.isDigit && value < 2 ^ 64 then .ok value.toUInt64
+    else .error s!"double-operand: {text}"
+  let number (text : String) : Except String Int := (signedDigits? text.toList).elim (.error s!"decimal-operand: {text}") .ok
+  let result (value : UInt64) : Json := Json.str (toString value)
+  match ← case.getObjValAs? String "operation", ← case.getObjValAs? (List String) "operands" with
+  | "add", [left, right] => return result (Double.addDoubles (← bits left) (← bits right))
+  | "subtract", [left, right] => return result (Double.subtractDoubles (← bits left) (← bits right))
+  | "multiply", [left, right] => return result (Double.multiplyDoubles (← bits left) (← bits right))
+  | "divide", [left, right] => return result (Double.divideDoubles (← bits left) (← bits right))
+  | "remainder", [left, right] => return result (Double.remainderDoubles (← bits left) (← bits right))
+  | "negate", [value] => return result (Double.negateDouble (← bits value))
+  | "order", [left, right] => return Json.str <| match Double.orderDoubles? (← bits left) (← bits right) with
+    | some .lt => "less"
+    | some .eq => "equal"
+    | some .gt => "greater"
+    | none => "unordered"
+  | "read", [text] => return nullable (Double.doubleOfText? text) result
+  | "write", [value] => return Json.str (Double.textOfDouble (← bits value))
+  | "ofDecimal", [coefficient, scale] => return result (Double.doubleOfDecimal (← number coefficient) (← number scale))
+  | "toDecimal", [value] =>
+    return nullable (Double.decimalOfDouble? (← bits value)) fun (coefficient, scale) =>
+      Json.arr #[Json.str (toString coefficient), Json.str (toString scale)]
+  | "whole", [value, bound] =>
+    return Json.str (toString (Double.wholeOfDouble (← bits value) (← number bound).toNat))
+  | operation, _ => throw s!"double-operation-unknown: {operation}"
+
 /-- The strict codecs' answer for a program text: its refusal, or `null` and the program's canonical encoding. -/
 def decodeAnswer (text : String) : Json :=
   match Codec.parseStrict text >>= Codec.programFromJson with
@@ -748,6 +780,7 @@ def batchAnswer (case : Json) : Except String Json := do
       | .ok _ => Json.mkObj [("refusal", Json.null)]
       | .error message => Json.mkObj [("refusal", Json.str message)]
   | "evaluate" => evaluationAnswer case
+  | "double" => doubleAnswer case
   | "reads" => pure (readsAnswer (← program ()))
   | "fixture" => fixtureAnswer (← case.getObjVal? "fixture")
   | other => throw s!"batch-entry-unknown: {other}"

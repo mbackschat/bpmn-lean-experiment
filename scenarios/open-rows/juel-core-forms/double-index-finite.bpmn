@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DoubleIndexFinite" targetNamespace="urn:bpmn-lean:scenarios:juel-core-forms:double-index-finite">
+  <process id="Process_DoubleIndexFinite" name="Read a List at a finite Double index" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Hold" sourceRef="StartEvent_Start" targetRef="SubProcess_Hold" />
+    <subProcess id="SubProcess_Hold" name="Hold the task">
+      <startEvent id="StartEvent_Hold" />
+      <sequenceFlow id="Flow_Hold_Observe" sourceRef="StartEvent_Hold" targetRef="UserTask_Observe" />
+      <userTask id="UserTask_Observe" name="Observe the members">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="quotientIndex">v=${words[4 / 2]}</camunda:inputParameter>
+            <camunda:inputParameter name="fractionIndex">v=${words[1.9]}</camunda:inputParameter>
+            <camunda:inputParameter name="negativeFractionIndex">v=${words[-0.5]}</camunda:inputParameter>
+            <camunda:inputParameter name="beyondIndexIsNull">${words[99.0] == null}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <sequenceFlow id="Flow_Observe_Held" sourceRef="UserTask_Observe" targetRef="EndEvent_Held" />
+      <endEvent id="EndEvent_Held" />
+    </subProcess>
+    <sequenceFlow id="Flow_Hold_Done" sourceRef="SubProcess_Hold" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

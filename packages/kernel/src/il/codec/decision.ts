@@ -9,7 +9,7 @@ import {
   type OutputEntry, type TypeRef, type UnaryTest, type DecisionLogic,
 } from "../types/decision.js";
 import {
-  accept, bool, inductive, leaf, leanToInt, list, mapDecoded, members, nat, objVal, objValD, option, refuseDecoding, string, struct,
+  accept, bool, canonicalInt, inductive, leaf, list, mapDecoded, members, nat, objVal, objValD, option, refuseDecoding, string, struct,
   type Codec,
 } from "./value.js";
 
@@ -37,7 +37,7 @@ const feelLiteral: Codec<FeelLiteral> = {
     if (!number.ok) return number;
     const coefficient = string.decode(objValD(number.value, "coefficient"));
     if (!coefficient.ok) return coefficient;
-    const parsed = leanToInt(coefficient.value);
+    const parsed = canonicalInt(coefficient.value);
     if (parsed === null) return refuseDecoding(`invalid number coefficient ${coefficient.value}`);
     return mapDecoded(nat.decode(objValD(number.value, "scale")), (scale) => ({ tag: FeelLiteralTag.Number, coefficient: parsed, scale }));
   },

@@ -69,7 +69,7 @@ partial def valueToJson : Value → Json
       carrier.wireName.toList.map fun name => ("carrier", Json.str name))
   | .decimal coefficient scale =>
     Json.mkObj [("kind", "decimal"), ("coefficient", toString coefficient), ("scale", toJson scale)]
-  | .double bits => Json.mkObj [("kind", "double"), ("bits", toString bits)]
+  | .double value => Json.mkObj [("kind", "double"), ("bits", toString value.bits)]
   | .date epochMs => Json.mkObj [("kind", "date"), ("epochMs", toString epochMs)]
   | .string value => Json.mkObj [("kind", "string"), ("value", Json.str value)]
   | .stringList items => Json.mkObj [("kind", "stringList"), ("value", toJson items)]
@@ -102,6 +102,10 @@ contract's canonical order, strictly ascending by Unicode scalar value, which is
 #152). Strict decoding cannot see it: such a list re-encodes to its own text. -/
 def bindingOrder : String := "codec.bindingOrder"
 
+/-- The refusal of a Double no `Value` can hold (`KeptDouble`). The value is unreadable input like any other a decoder
+refuses; its own code and text only say that sending it again fails again. -/
+def valueOutsideDomain : String := "codec.valueOutsideDomain"
+
 /-- Whether `names` strictly ascend. -/
 def namesAscend : List String → Bool
   | first :: second :: rest => decide (first < second) && namesAscend (second :: rest)
@@ -111,6 +115,12 @@ def namesAscend : List String → Bool
 def canonicalEntries {α : Type} (entries : List (String × α)) : Except String (List (String × α)) :=
   if namesAscend (entries.map (·.1)) then pure entries
   else throw s!"{bindingOrder}: a name-value list repeats a name or breaks canonical order"
+
+/-- The Int a wire text spells in its one spelling, the contract's pattern `^(0|-?[1-9][0-9]*)$`, as `toString` writes it.
+`String.toInt?` alone also reads `007`, `-0` and `1_0`, and two spellings of one value would give one document two
+digests. -/
+def canonicalInt? (text : String) : Option Int :=
+  text.toInt?.filter fun value => toString value == text
 
 partial def valueFromJson (json : Json) : Except String Value := do
   match ← json.getObjValAs? String "kind" with
@@ -122,18 +132,22 @@ partial def valueFromJson (json : Json) : Except String Value := do
     if carrier.inRange value then pure (.int value carrier) else throw s!"integer {value} outside its carrier's range"
   | "decimal" =>
     let coefficient ← json.getObjValAs? String "coefficient"
-    match coefficient.toInt? with
+    match canonicalInt? coefficient with
     | some value => .decimal value <$> json.getObjValAs? Nat "scale"
     | none => throw s!"invalid decimal coefficient {coefficient}"
   | "double" =>
     let bits ← json.getObjValAs? String "bits"
-    match bits.toInt? with
-    | some value => if 0 ≤ value && value < 2 ^ 64 then pure (.double value.toNat.toUInt64) else
-        throw s!"invalid double bits {bits}"
+    match canonicalInt? bits with
+    | some value =>
+      if 0 ≤ value && value < 2 ^ 64 then
+        match KeptDouble.of? value.toNat.toUInt64 with
+        | some kept => pure (.double kept)
+        | none => throw s!"{valueOutsideDomain}: the number with the bits {bits} cannot be represented; sending it again fails again"
+      else throw s!"invalid double bits {bits}"
     | none => throw s!"invalid double bits {bits}"
   | "date" =>
     let epochMs ← json.getObjValAs? String "epochMs"
-    match epochMs.toInt? with
+    match canonicalInt? epochMs with
     | some value => if -2 ^ 63 ≤ value && value < 2 ^ 63 then pure (.date value) else throw s!"invalid date {epochMs}"
     | none => throw s!"invalid date {epochMs}"
   | "string" => .string <$> json.getObjValAs? String "value"

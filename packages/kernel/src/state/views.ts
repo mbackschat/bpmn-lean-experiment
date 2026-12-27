@@ -21,14 +21,14 @@ export function asText(value: Value): Result<TextView> {
     case ValueTag.Bool:
     case ValueTag.Int:
     case ValueTag.Decimal:
+    case ValueTag.Double:
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
     case ValueTag.Opaque:
       return committed({ tag: TextViewTag.Other });
-    case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
+      // dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
       return failed(FailureTag.Unsupported, "value-kind");
   }
   return assertNever(value);
@@ -42,15 +42,15 @@ export function asBool(value: Value): Result<boolean | null> {
     case ValueTag.Null:
     case ValueTag.Int:
     case ValueTag.Decimal:
+    case ValueTag.Double:
     case ValueTag.String:
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
     case ValueTag.Opaque:
       return committed(null);
-    case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
+      // dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
       return failed(FailureTag.Unsupported, "value-kind");
   }
   return assertNever(value);
@@ -58,11 +58,12 @@ export function asBool(value: Value): Result<boolean | null> {
 
 /** The forms of a value where CIB reads a `Number`, or parses one from a String. */
 // guard-exception(3): what a value answers to one question, not a copy of the syntax `JuelNodeTag`.
-export enum NumberViewTag { Integer = "integer", Fixed = "fixed", Text = "text", Null = "null", Other = "other" }
+export enum NumberViewTag { Integer = "integer", Fixed = "fixed", Double = "double", Text = "text", Null = "null", Other = "other" }
 
 export type NumberView =
   | { readonly tag: NumberViewTag.Integer; readonly value: bigint }
   | { readonly tag: NumberViewTag.Fixed; readonly coefficient: bigint; readonly scale: number }
+  | { readonly tag: NumberViewTag.Double; readonly bits: bigint }
   | { readonly tag: NumberViewTag.Text; readonly value: string }
   | { readonly tag: NumberViewTag.Null | NumberViewTag.Other };
 
@@ -72,6 +73,8 @@ export function asNumber(value: Value): Result<NumberView> {
       return committed({ tag: NumberViewTag.Integer, value: BigInt(value.value) });
     case ValueTag.Decimal:
       return committed({ tag: NumberViewTag.Fixed, coefficient: value.coefficient, scale: value.scale });
+    case ValueTag.Double:
+      return committed({ tag: NumberViewTag.Double, bits: value.bits });
     case ValueTag.String:
       return committed({ tag: NumberViewTag.Text, value: value.value });
     case ValueTag.Null:
@@ -82,9 +85,8 @@ export function asNumber(value: Value): Result<NumberView> {
     case ValueTag.Map:
     case ValueTag.Opaque:
       return committed({ tag: NumberViewTag.Other });
-    case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
+      // dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
       return failed(FailureTag.Unsupported, "value-kind");
   }
   return assertNever(value);
@@ -108,14 +110,14 @@ export function asMoment(value: Value): Result<MomentView> {
     case ValueTag.Bool:
     case ValueTag.Int:
     case ValueTag.Decimal:
+    case ValueTag.Double:
     case ValueTag.StringList:
     case ValueTag.List:
     case ValueTag.Map:
     case ValueTag.Opaque:
       return committed({ tag: MomentViewTag.Other });
-    case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
+      // dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
       return failed(FailureTag.Unsupported, "value-kind");
   }
   return assertNever(value);

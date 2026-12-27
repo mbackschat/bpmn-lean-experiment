@@ -1,5 +1,6 @@
 module
 
+public import Kernel.IL.Double
 public import Kernel.IL.Reads
 public import Kernel.IL.Types
 public import Kernel.IL.Values
@@ -183,21 +184,11 @@ def juelCall (target : JuelCall) (count : Nat) : Option String :=
   | .listed method => if method.admits count then none else some "expression.juel.method"
   | .other _ => some "expression.juel.method"
 
-/-- Division yields a Double over Integers (EL §1.7.2), outside the portable domain; every other operator is admitted. -/
-def juelOperator : JuelBinary → Option String
-  | .div => some "expression.juel.division"
-  | .or => none
-  | .and => none
-  | .eq => none
-  | .ne => none
-  | .lt => none
-  | .gt => none
-  | .le => none
-  | .ge => none
-  | .add => none
-  | .sub => none
-  | .mul => none
-  | .mod => none
+/-- A floating literal of more digits than a text converted while the instance runs may have (CIB-LIM-0209). -/
+def floatLexeme (lexeme : String) : Option String :=
+  match Double.doubleNumeral? lexeme with
+  | none => some "expression.juel.malformed"
+  | some numeral => if numeral.digitCount > Double.decimalBound then some "expression.juel.floatLiteral" else none
 
 /-- All a node states of itself: every child, which `juelNodes` checks and measures the depth over, and the refusal that
 holds once the children are earlier nodes. A new node form answers both here. -/
@@ -209,7 +200,7 @@ def juelNode (site : Site) (node : JuelNode) : List Nat × Option String :=
   | .stringLiteral _ => ([], none)
   | .identifier name => ([], juelName site name)
   | .integer digits => ([], if (integerLexeme? digits).isSome then none else some "expression.juel.malformed")
-  | .float _ => ([], some "expression.juel.floatLiteral")
+  | .float lexeme => ([], floatLexeme lexeme)
   -- A function call is refused whole at every JUEL level, so a date-valued Timer expression (`now()`, `dateTime()`) is
   -- refused (CIB-INT-0023's boundary).
   | .function payload => (payload.args, some "expression.juel.function")
@@ -220,7 +211,7 @@ def juelNode (site : Site) (node : JuelNode) : List Nat × Option String :=
   | .computedCall payload =>
     (payload.receiver :: payload.name :: payload.args, some "expression.juel.computedMethod")
   | .unary _ operand => ([operand], none)
-  | .binary payload => ([payload.left, payload.right], juelOperator payload.op)
+  | .binary payload => ([payload.left, payload.right], none)
   | .choice payload => ([payload.condition, payload.whenTrue, payload.whenFalse], none)
 
 /-- The most levels a node table nests, a leaf one (CIB-LIM-0210): what a host's stack holds is no answer a model may
@@ -244,15 +235,14 @@ def juelNodes (nodes : List JuelNode) (site : Site := {}) : Option String :=
 def juelLanguage : String := "urn:cibseven:expression-language:juel"
 
 mutual
-/-- The kinds no literal has yet: a Double or a Date at any depth is refused until A3 gives the kernel their meaning, and
-an opaque value at any depth always, whose content only its host holds (CIB-LIM-0196). -/
+/-- The kinds no literal has yet: a Date at any depth is refused until A3 gives the kernel its meaning, and an opaque value
+at any depth always, whose content only its host holds (CIB-LIM-0196). -/
 def literalKind : Value → Option String
-  | .double _ => some "value.double"
   | .date _ => some "value.date"
   | .opaque _ => some "value.opaque"
   | .list items => literalKinds items
   | .map entries => entryKinds entries
-  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .string _ | .stringList _ => none
+  | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .string _ | .stringList _ => none
 
 def literalKinds : List Value → Option String
   | [] => none

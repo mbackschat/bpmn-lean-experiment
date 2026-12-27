@@ -29,18 +29,31 @@ export class UnsupportedScriptFormat extends Error {
 }
 
 /**
- * Java's `int` range, the integer-valued results the profile stores as an Integer. The number alone decides: CIB may
- * store the same number as a `Double`, which the source does not tell (CIB-LIM-0052). Nothing after this host checks
- * the range of a Script Task's result again.
+ * Java's `int` range: a whole number in it is stored as an Integer and every other finite number as a Double. The number
+ * alone decides: CIB may store the same whole number as a `Double`, which the source does not tell (CIB-LIM-0052).
+ * Nothing after this host checks the range of a Script Task's result again.
  */
 const minResultInteger = -(2 ** 31);
 const maxResultInteger = 2 ** 31 - 1;
 
+/** A Double's bits between a value's decimal text and JavaScript's number, which is the same IEEE 754 binary64. */
+const word = new DataView(new ArrayBuffer(8));
+
+function bitsOf(value: number): string {
+  word.setFloat64(0, value);
+  return word.getBigUint64(0).toString();
+}
+
+function numberOf(bits: string): number {
+  word.setBigUint64(0, BigInt(bits));
+  return word.getFloat64(0);
+}
+
 /**
- * A variable's value as the context builds it: a primitive as itself, a list as `["l", items]`, a map as
- * `["m", [[name, value], …]]`; `null` stands for JSON `null` only.
+ * A variable's value as the context builds it: a primitive as itself, a Double as `["n", text]`, since JSON has no
+ * infinity and no NaN, a list as `["l", items]`, a map as `["m", [[name, value], …]]`; `null` stands for JSON `null` only.
  */
-type ScriptForm = string | number | boolean | null | readonly ["l", readonly ScriptForm[]] | readonly ["m", readonly (readonly [string, ScriptForm])[]];
+type ScriptForm = string | number | boolean | null | readonly ["n", string] | readonly ["l", readonly ScriptForm[]] | readonly ["m", readonly (readonly [string, ScriptForm])[]];
 
 class LeftOut extends Error {}
 
@@ -57,7 +70,7 @@ function items(value: JsonValue | undefined): readonly JsonValue[] {
 }
 
 /**
- * A `variableValue` in the context's form (item 4): String, Boolean, Null and Integer as themselves, a list or
+ * A `variableValue` in the context's form (item 4): String, Boolean, Null, Integer and Double as themselves, a list or
  * `stringList` as an array, a map as an object; any other kind, a decimal or one this host does not know, or a
  * collection holding one, has no form and is left out, so reading it is `unsupported`, never a host fault.
  */
@@ -66,6 +79,7 @@ function scriptForm(value: JsonValue): ScriptForm {
   switch (object["kind"]) {
     case "null": return null;
     case "boolean": case "integer": case "string": return object["value"] as boolean | number | string;
+    case "double": return ["n", String(numberOf(String(object["bits"])))];
     case "stringList": return ["l", items(object["value"]) as readonly string[]];
     case "list": return ["l", items(object["value"]).map(scriptForm)];
     case "map": return ["m", items(object["value"]).map((entry) => {
@@ -83,8 +97,12 @@ function resultValue(value: unknown): JsonValue | null | undefined {
     case "undefined": return null;
     case "boolean": return { kind: "boolean", value };
     case "number":
+      // CIB stores an infinity and a NaN as Doubles; the profile admits neither as a Script's result (CIB-LIM-0052).
+      if (!Number.isFinite(value)) return undefined;
       // Adding 0 makes negative zero the Integer 0.
-      return Number.isInteger(value) && value >= minResultInteger && value <= maxResultInteger ? { kind: "integer", value: value + 0 } : undefined;
+      return Number.isInteger(value) && value >= minResultInteger && value <= maxResultInteger
+        ? { kind: "integer", value: value + 0 }
+        : { kind: "double", bits: bitsOf(value) };
     case "string":
       return value.isWellFormed() && Buffer.byteLength(value, "utf8") <= defaultBounds.textBytes ? { kind: "string", value } : undefined;
     case "object": return value === null ? null : undefined;
@@ -128,6 +146,7 @@ const prepare = `(function (text) {
   for (const [owner, names] of removed) for (const name of names) Reflect.deleteProperty(owner, name);
   const build = (form) => {
     if (form === null || typeof form !== "object") return form;
+    if (form[0] === "n") return Number(form[1]);
     if (form[0] === "l") return Object.freeze(form[1].map(build));
     const map = Object.create(null);
     for (const [name, value] of form[1]) map[name] = build(value);

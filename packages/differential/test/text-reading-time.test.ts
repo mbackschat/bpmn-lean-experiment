@@ -8,22 +8,16 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 
+import type * as Coercion from "../../kernel/src/feature/data/juel/coercion.ts";
+import type * as Decision from "../../kernel/src/il/types/decision.ts";
 import { projectRoot } from "./pipeline-target-support.ts";
 
-type Coercion = Readonly<{
-  double: (left: unknown, right: unknown) => unknown;
-  text: (value: string) => unknown;
-  firstIndex: (needle: string, haystack: string) => number;
-  lastIndex: (needle: string, haystack: string) => number;
-  replaceUnits: (target: string, replacement: string, value: string) => string;
-}>;
-
-const { double, firstIndex, lastIndex, replaceUnits, text } =
+const { firstIndex, lastIndex, replaceUnits, text, toDecimal, toDouble } =
   // guard-exception(16): lean-law Kernel.Feature.Data.Juel.replaceUnits: the module that holds the internal searches.
-  await import(path.join(projectRoot, "packages/kernel/dist/feature/data/juel/coercion.js")) as Coercion;
+  await import(path.join(projectRoot, "packages/kernel/dist/feature/data/juel/coercion.js")) as typeof Coercion;
 const { significantDigits } =
   // guard-exception(16): lean-law Kernel.significantDigits: the module that holds the internal count.
-  await import(path.join(projectRoot, "packages/kernel/dist/il/types/decision.js")) as { significantDigits: (coefficient: bigint) => number };
+  await import(path.join(projectRoot, "packages/kernel/dist/il/types/decision.js")) as typeof Decision;
 
 /** Generous, as a slow machine shares it with other work: each reading here takes milliseconds. */
 const withinMs = 5_000;
@@ -37,8 +31,17 @@ const readings: readonly (readonly [string, () => void])[] = [
   ["indexOf and contains of a needle that half matches everywhere", () => { assert.equal(firstIndex(needle, haystack), -1); }],
   ["lastIndexOf of a needle that half matches everywhere", () => { assert.equal(lastIndex(needle, haystack), -1); }],
   ["the reading as a Double of digits before another letter", () => {
-    const failed = double(text("nine"), text("1.0"));
-    assert.deepEqual(double(text(`${"9".repeat(100_000)}x`), text("1.0")), failed);
+    assert.deepEqual(toDouble(text(`${"9".repeat(100_000)}x`)), toDouble(text("nine")));
+  }],
+  ["the reading as a Double and as a Decimal of an exponent of a million digits, a hundred times each", () => {
+    const exponent = text(`1.0e${"9".repeat(1_000_000)}`);
+    const infinite = toDouble(text("Infinity"));
+    // `new BigDecimal(String)` throws for an exponent of more than ten digits, as for a word.
+    const refused = toDecimal(text("nine"));
+    for (let operand = 0; operand < 100; operand += 1) {
+      assert.deepEqual(toDouble(exponent), infinite);
+      assert.deepEqual(toDecimal(exponent), refused);
+    }
   }],
   ["the count of significant digits around a run of zeros", () => { assert.equal(significantDigits(10n ** 100_000n + 1n), 100_001); }],
 ];

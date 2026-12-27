@@ -142,6 +142,22 @@ public class ScenarioJsonTest {
     assertEquals(new StringValue(accented), start.variables().getFirst().value());
   }
 
+  @Test
+  public void handsADoubleOverByItsBitsAndProjectsItBackUnchanged() throws Exception {
+    for (var value : List.of(0.0, 1.5, 0.1, Double.MIN_VALUE, Double.NEGATIVE_INFINITY, Double.NaN)) {
+      var bits = Long.toUnsignedString(Double.doubleToLongBits(value));
+      var read = engineValueOf("{\"kind\":\"double\",\"bits\":\"" + bits + "\"}");
+      assertEquals(value, read);
+      assertEquals(
+          new ScenarioProtocol.DoubleValue(bits),
+          ScenarioVariableValueProjection.project(new CibStateQueryEvidence.ProcessVariableSnapshot("x", read)).value());
+    }
+    for (var bits : List.of("-1", "01", "1.5", "18446744073709551616", "9221120237041090561")) {
+      assertThrows(bits, JsonProcessingException.class,
+          () -> engineValueOf("{\"kind\":\"double\",\"bits\":\"" + bits + "\"}"));
+    }
+  }
+
   private static Object engineValueOf(String value) throws JsonProcessingException {
     var start = (ScenarioProtocol.Start) ScenarioJson.read(scenarioWithInitialValue(value)).stimuli().getFirst();
     return ScenarioVariableValueProjection.toEngineValue(start.variables().getFirst().value());

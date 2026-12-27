@@ -75,7 +75,7 @@ function convert(ref: TypeRef, value: Value): Result<Value> {
       return failed(FailureTag.Unsupported, "decision-input-kind");
     case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only(extension CIB-EXT-0032): no input carries a Double or a Date (A3 fills their conversions; the value domain refuses both)
+      // dynamic-only(extension CIB-EXT-0032): a Double is the run's data and no input carries a Date; the transformers' conversions of both are A3's
       return failed(FailureTag.Unsupported, "decision-input-kind");
     case ValueTag.Opaque:
       // dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content, which a transformer reads

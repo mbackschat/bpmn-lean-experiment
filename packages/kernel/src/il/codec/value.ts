@@ -5,7 +5,7 @@
  * modules read.
  */
 import {
-  IntClass, NullTypeTag, OpaqueType, ValueTag, assertNever, carrierOf, compareStrings, intClassInRange, intClassWireName, intValue, nullValue, valueNullType,
+  IntClass, NullTypeTag, OpaqueType, ValueTag, assertNever, carrierOf, compareStrings, intClassInRange, intClassWireName, intValue, keptDouble, nullValue, valueNullType,
   type NullType, type Value,
 } from "../types.js";
 import type { Binding } from "../../state.js";
@@ -293,14 +293,12 @@ export function nullary<E extends string>(name: string, members: Readonly<Record
 
 // Value: the scenario contract's `variableValue`, as `Kernel.Codec.valueFromJson` reads it.
 
-/** Lean's `String.toInt?`: an optional `-`, then digits with single `_` separators between digits. */
-export function leanToInt(text: string): bigint | null {
-  const digits = text.startsWith("-") ? text.slice(1) : text;
-  if (!/^[0-9]+(?:_[0-9]+)*$/u.test(digits)) {
-    return null;
-  }
-  const magnitude = BigInt(digits.replaceAll("_", ""));
-  return text.startsWith("-") ? -magnitude : magnitude;
+/**
+ * The Int a wire text spells in its one spelling, the contract's pattern: two spellings of one value would give one
+ * document two digests.
+ */
+export function canonicalInt(text: string): bigint | null {
+  return /^(?:0|-?[1-9][0-9]*)$/u.test(text) ? BigInt(text) : null;
 }
 
 function entryFromJson(entry: unknown): Decoded<Binding> {
@@ -319,6 +317,12 @@ function entryFromJson(entry: unknown): Decoded<Binding> {
  * cannot see it: such a list re-encodes to its own text.
  */
 export const bindingOrder = "codec.bindingOrder";
+
+/**
+ * The refusal of a Double no `Value` can hold (`KeptDouble`). The value is unreadable input like any other a decoder
+ * refuses; its own code and text only say that sending it again fails again.
+ */
+export const valueOutsideDomain = "codec.valueOutsideDomain";
 
 export function entriesFromJson(json: unknown): Decoded<readonly Binding[]> {
   const entries = list<Binding>({ decode: entryFromJson, encode: entryToJson, shape: leaf({ name: "x", value: { kind: "null" } }) }).decode(json);
@@ -432,7 +436,7 @@ const valueKinds: ReadonlyMap<string, (json: unknown) => Decoded<Value>> = new M
       if (!coefficient.ok) {
         return coefficient;
       }
-      const parsed = leanToInt(coefficient.value);
+      const parsed = canonicalInt(coefficient.value);
       if (parsed === null) {
         return refuseDecoding(`invalid decimal coefficient ${coefficient.value}`);
       }
@@ -450,11 +454,14 @@ const valueKinds: ReadonlyMap<string, (json: unknown) => Decoded<Value>> = new M
       if (!bits.ok) {
         return bits;
       }
-      const parsed = leanToInt(bits.value);
+      const parsed = canonicalInt(bits.value);
       if (parsed === null || parsed < 0n || parsed >= 1n << 64n) {
         return refuseDecoding(`invalid double bits ${bits.value}`);
       }
-      return accept<Value>({ tag: ValueTag.Double, bits: parsed });
+      const kept = keptDouble(parsed);
+      return kept === null
+        ? refuseDecoding(`${valueOutsideDomain}: the number with the bits ${bits.value} cannot be represented; sending it again fails again`)
+        : accept<Value>({ tag: ValueTag.Double, bits: kept });
     },
   ],
   [
@@ -464,7 +471,7 @@ const valueKinds: ReadonlyMap<string, (json: unknown) => Decoded<Value>> = new M
       if (!epochMs.ok) {
         return epochMs;
       }
-      const parsed = leanToInt(epochMs.value);
+      const parsed = canonicalInt(epochMs.value);
       if (parsed === null || parsed < -(1n << 63n) || parsed >= 1n << 63n) {
         return refuseDecoding(`invalid date ${epochMs.value}`);
       }

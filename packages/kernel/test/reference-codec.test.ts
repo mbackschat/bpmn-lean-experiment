@@ -71,7 +71,7 @@ function referencing(): Json {
   const program = withOptions(base(), everyOption);
   const called = append(program, start("CS"), catchEvent("CC", signalTrigger), end("CE", signalThrow),
     activity("CT", callWork({ calledQName: qName("Called", namespace) }), { incoming: [], outgoing: [], inputs: [
-      mapping("x", literalValue({ kind: "list", value: [{ kind: "double", bits: "18446744073709551615" }, { kind: "date", epochMs: "-1" }] })),
+      mapping("x", literalValue({ kind: "list", value: [{ kind: "double", bits: "9221120237041090560" }, { kind: "date", epochMs: "-1" }] })),
     ] }));
   return wired({
     ...called,

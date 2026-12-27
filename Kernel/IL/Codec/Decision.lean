@@ -34,7 +34,7 @@ def feelLiteralFromJson (json : Json) : Except String FeelLiteral := do
     else
       let payload ← json.getObjVal? "number"
       let coefficient ← payload.getObjValAs? String "coefficient"
-      match coefficient.toInt? with
+      match canonicalInt? coefficient with
       | some value => .number value <$> payload.getObjValAs? Nat "scale"
       | none => throw s!"invalid number coefficient {coefficient}"
 

@@ -33,7 +33,7 @@ mutual
 `scale`), Map entries `name` before `value`; the field order changes no count. A String List is outside the portable
 value arms and has no measure. -/
 def valueBytes : Value → Option Nat
-  -- A typed null is outside the portable arms (`NullType`), as a Double and a Date are until A3.
+  -- A typed null is outside the portable arms (`NullType`), as a Date is until A3.
   | .null type =>
     match type with
     | .untyped => some "{\"kind\":\"null\"}".utf8ByteSize
@@ -46,7 +46,8 @@ def valueBytes : Value → Option Nat
     some ("{\"kind\":\"decimal\",\"coefficient\":,\"scale\":}".utf8ByteSize + stringBytes (toString coefficient) +
       (toString scale).utf8ByteSize)
   | .string value => some ("{\"kind\":\"string\",\"value\":}".utf8ByteSize + stringBytes value)
-  | .double _ | .date _ | .stringList _ => none
+  | .double value => some ("{\"kind\":\"double\",\"bits\":}".utf8ByteSize + 2 + (toString value.bits.toNat).utf8ByteSize)
+  | .date _ | .stringList _ => none
   | .list items => do some ("{\"kind\":\"list\",\"value\":}".utf8ByteSize + arrayBytes (← itemsBytes items))
   | .map entries => do some ("{\"kind\":\"map\",\"value\":}".utf8ByteSize + arrayBytes (← entriesBytes entries))
   -- The digest and size, never the content, which the host holds and bounds (CIB stores a value of any size).
@@ -87,9 +88,10 @@ def keysInDomain (bounds : Bounds) (entries : List (String × Value)) : Bool :=
 mutual
 /-- The value nodes of `value`, the root included, when every node lies in the portable domain under `bounds` and no
 container is nested deeper than `bounds.containerLevels` counting from `depth` containers above it; `none` otherwise.
-Integers stay within ±(2^53 − 1), of any class, and an opaque value's digest within `bounds.textBytes`. A String List is
-outside the portable arms at every depth, and so are a Double and a Date until A3 admits them and a typed null until
-Product 2's forms deliver one, so every input carrying one is rejected (`value-outside-domain`). -/
+Integers stay within ±(2^53 − 1), of any class, a Double is every one its type can hold (`KeptDouble`), and an opaque
+value's digest stays within `bounds.textBytes`. A String List is outside the portable arms at every depth, and so are a
+Date until A3 admits it and a typed null until Product 2's forms deliver one, so every input carrying one is rejected
+(`value-outside-domain`). -/
 def domainNodes (bounds : Bounds) (depth : Nat) : Value → Option Nat
   | .null type =>
     match type with
@@ -99,7 +101,8 @@ def domainNodes (bounds : Bounds) (depth : Nat) : Value → Option Nat
   | .int value _ => if portableInteger value then some 1 else none
   | .decimal coefficient scale => if canonicalDecimal coefficient scale then some 1 else none
   | .string value => if value.utf8ByteSize ≤ bounds.textBytes then some 1 else none
-  | .double _ | .date _ | .stringList _ => none
+  | .double _ => some 1
+  | .date _ | .stringList _ => none
   | .list items =>
     if depth < bounds.containerLevels && items.length ≤ bounds.containerMembers then
       (memberNodes bounds (depth + 1) items).map (· + 1)
