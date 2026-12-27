@@ -57,15 +57,20 @@ concurrency:
   group: product-2-showcase-quality-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# Branch `probe/scan-cost` only, never merged: these jobs replace the showcase jobs to measure one Message publication
+# against waiting instances (probe/scan-cost.ts). One job for each cell, set up as `verify_temporal` sets up its server.
 jobs:
-  showcase-quality:
-    name: showcase type compatibility
+  scan-cost:
+    name: scan cost (${{ matrix.instances }} waiting, cache ${{ matrix.cache }})
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        instances: [1, 300, 3000]
+        # Workflows the Worker keeps: more than every cell's population holds, or 50.
+        cache: [5000, 50]
     steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,24 +99,15 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify Product 2 showcase types
-        if: github.event_name != 'workflow_dispatch' || !inputs.rc_shutdown
-        run: ./scripts/pnpm.sh run test:pre-push:showcase
+      - name: Require clean committed HEAD
+        run: node scripts/clean-committed-head.ts
 
-      - name: Qualify RC showcase shutdown
-        if: github.event_name == 'workflow_dispatch' && inputs.rc_shutdown
-        run: |
-          node scripts/clean-committed-head.ts
-          ./scripts/pnpm.sh run test:feedback-policy
-          ./scripts/pnpm.sh run build:release-product2
-          ./scripts/pnpm.sh --filter './showcase/**' --if-present run type-test
-          node --test showcase/mue-preview-alpha/test/rc-showcase-shutdown.integration-test.ts
+      - name: Build the host and the source reader
+        run: ./scripts/pnpm.sh run build:temporal-host
 
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
+      # Through the wrapper, as the hosted Temporal tests run: the same Node heap setting and memory brake.
+      - name: Measure one cell
         env:
-          LIMIT_MINUTES: 10
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          PROBE_INSTANCES: ${{ matrix.instances }}
+          PROBE_CACHE: ${{ matrix.cache }}
+        run: ./scripts/pnpm.sh exec node probe/scan-cost.ts
