@@ -1,0 +1,96 @@
+{
+  "kind": "scenario",
+  "id": "call-raised-outputs-take-raise-at-busy-root",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "call-raised-outputs-busy-root-take-raise",
+    "relativePath": "scenarios/open-rows/call-raised-outputs/busy-root-take-raise.bpmn",
+    "sha256": "bd64952059c87de52342752e2134aec0cc9cc27deb7547fcffc56f7d73f1beea",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "seed",
+          "value": {
+            "kind": "string",
+            "value": "a"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-UserTask_Wiring",
+      "occurrence": {
+        "processInstanceId": "call:10:Instance_1:18:CallActivity_Build:1",
+        "elementId": "UserTask_Wiring",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": [
+          {
+            "name": "progress",
+            "value": {
+              "kind": "string",
+              "value": "wired"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-UserTask_Recover",
+      "occurrence": {
+        "processInstanceId": "call:10:Instance_1:18:CallActivity_Build:1",
+        "elementId": "UserTask_Recover",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": [
+          {
+            "name": "progress",
+            "value": {
+              "kind": "string",
+              "value": "recovered"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-UserTask_AfterBuild",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "UserTask_AfterBuild",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.6",
+      "BPMN 2.0.2 §10.4.2",
+      "BPMN 2.0.2 §13.3.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/tree/OutputVariablesPropagator.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/tree/ActivityExecutionHierarchyWalker.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/helper/BpmnExceptionHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationTransitionNotifyListenerTake.java"
+    ]
+  }
+}

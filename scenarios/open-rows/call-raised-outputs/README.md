@@ -65,4 +65,20 @@ Both models keep the root `Process_Assembly` and the `Process_Build` of [busy-ro
 | [plain-thrower-at-busy-root](plain-thrower-at-busy-root.scenario.json) | busy-root-plain-thrower | The control: the same schedule, the Error thrown by the delegate of a thrower that is no scope. |
 | [reporting-external-thrower-at-busy-root](reporting-external-thrower-at-busy-root.scenario.json) | busy-root-external-thrower | The worker's report hands over `progress` `reported`, which CIB sets before it searches for the catcher (`ExternalTaskEntity.java:424-437`): `seen` shows what the Sub-Process reads and the caller's `progress` what the Call passed. `UserTask_Recover` writes nothing. |
 
+## Take-listener throwers
+
+Both models keep the root `Process_Assembly` of the nested models and fork `Process_Build` into `UserTask_Frame` and `UserTask_Wiring`, whose flow to a None End has a take execution listener that appends `t` to `progress` and raises `PART_FAILED`. The interrupting Error Event Sub-Process of `Process_Build` leads to `UserTask_Recover`. The question is whether the root's `progress` receives the value when the take listener raises.
+
+| Model | `UserTask_Wiring` |
+|---|---|
+| [busy-root-take-raise](busy-root-take-raise.bpmn) | A plain Human Task. |
+| [busy-root-take-raise-after-input-task](busy-root-take-raise-after-input-task.bpmn) | A Human Task with the input parameter `seen` = `${progress}`. |
+
+| Schedule | Model | Case it separates |
+|---|---|---|
+| [take-raise-at-busy-root](take-raise-at-busy-root.scenario.json) | busy-root-take-raise | The Process starts with `seed` `a`; `UserTask_Wiring` completes with `progress` `wired` while `UserTask_Frame` is open; `UserTask_Recover` writes `progress` and `UserTask_AfterBuild` completes. |
+| [take-raise-after-sibling-ended](take-raise-after-sibling-ended.scenario.json) | busy-root-take-raise | The control: `UserTask_Frame` completes first; the rest is the same. |
+| [input-task-take-raise-at-busy-root](input-task-take-raise-at-busy-root.scenario.json) | busy-root-take-raise-after-input-task | The first schedule with the input parameter on `UserTask_Wiring`. |
+| [input-task-take-raise-after-sibling-ended](input-task-take-raise-after-sibling-ended.scenario.json) | busy-root-take-raise-after-input-task | The control for the one above. |
+
 Called instances are addressed by the kernel's derived identifier; the nested one carries the identifier of its caller. The schedules carry no expected variables, route or Process state; the retained CIB evidence is the answer.

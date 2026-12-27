@@ -1,0 +1,154 @@
+{
+  "kind": "scenario",
+  "id": "listener-raises-boundary-start-listener-no-raise",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "listener-raises-boundary-start-listener-raises",
+    "relativePath": "scenarios/open-rows/listener-raises/boundary-start-listener-raises.bpmn",
+    "sha256": "adc8d7d59b8befd166f5cdc4cf9508828e28cb73fb5bd39b3682eb3cc3ac3f9f",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "raise",
+          "value": {
+            "kind": "boolean",
+            "value": false
+          }
+        },
+        {
+          "name": "refPing",
+          "value": {
+            "kind": "string",
+            "value": "none"
+          }
+        },
+        {
+          "name": "seen",
+          "value": {
+            "kind": "string",
+            "value": "none"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "deliver",
+      "commandId": "s02-deliver-Ping",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Ping",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Ping"
+        }
+      },
+      "variables": [
+        {
+          "name": "refPing",
+          "value": {
+            "kind": "string",
+            "value": "P1"
+          }
+        }
+      ],
+      "triggeredScopeVariables": [
+        {
+          "name": "refScope",
+          "value": {
+            "kind": "string",
+            "value": "S1"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-Handler_Work",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Handler_Work",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s04-complete-Handler_Pinged",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Handler_Pinged",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s05-complete-Handler_Region",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Handler_Region",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s06-complete-Work",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Work",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s07-complete-After",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "After",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.4.2",
+      "BPMN 2.0.2 §10.5.6",
+      "BPMN 2.0.2 §13.5.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationActivityStart.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationCancelActivity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/helper/BpmnExceptionHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/tree/ActivityExecutionHierarchyWalker.java"
+    ]
+  }
+}

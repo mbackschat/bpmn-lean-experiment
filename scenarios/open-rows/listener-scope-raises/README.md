@@ -13,6 +13,8 @@ Answer-free witnesses for [PC-ERROR-01](../../../docs/PRACTICAL-CIB7-COVERAGE-TA
 | [scope-end-write-own-and-outer-conditional](scope-end-write-own-and-outer-conditional.bpmn) | The same `Region` inside the Sub-Process `Outer`, which has an interrupting Conditional boundary on the same condition to `Handler_Outside`. |
 | [end-write-then-raise](end-write-then-raise.bpmn) | `Region` with the interrupting Conditional boundary `Ready` (`${flag == true}`) to `Handler_Ready` holds `Work` with the Error boundary `Caught_Work` to `Handler_Work`. One end listener of `Work` sets `flag` to true and then raises `RAISED`; another counts. |
 | [end-raise-compensation](end-raise-compensation.bpmn) | The Human Task `Work` with the compensation handler `Undo_Work` and the Error boundary `Caught_Work`; its end listener raises `RAISED` when the start variable `raise` is true. Both its flow and the boundary's lead to an intermediate Compensation throw and then to `After`. |
+| [scope-end-raise-counted-handler](scope-end-raise-counted-handler.bpmn) | The Sub-Process `Region` with the Human Task `Work` and an Event Sub-Process started by the Error `RAISED` with the Human Task `Handler_Inside`; no boundary. One end listener of `Region` appends `x` to `runs`, a second raises `RAISED` while `runs` differs from the start variable `stop`; after `Region` the Human Task `After`. |
+| [scope-end-raise-counted-pass-through](scope-end-raise-counted-pass-through.bpmn) | The same with an Event Sub-Process that ends at once, from its Error start to a None End, so no wait stands between two completions of `Region`. |
 
 ## Schedules
 
@@ -26,5 +28,8 @@ Answer-free witnesses for [PC-ERROR-01](../../../docs/PRACTICAL-CIB7-COVERAGE-TA
 | [end-write-then-raise](end-write-then-raise.scenario.json) | end-write-then-raise | `Work`, `Handler_Work`, `Handler_Ready` and `After` are completed: which of the two handlers the command reaches. |
 | [end-raise-then-compensation](end-raise-then-compensation.scenario.json) | end-raise-compensation | `raise` is true; `Work`, `Undo_Work` and `After` are completed: whether a Human Task its own Error boundary left is compensated. |
 | [end-no-raise-then-compensation](end-no-raise-then-compensation.scenario.json) | end-raise-compensation | The same stimuli with `raise` false, the comparison for the one above. |
+| [scope-end-stop-at-two-waiting-handler](scope-end-stop-at-two-waiting-handler.scenario.json) | scope-end-raise-counted-handler | `stop` is `xx`; `Work`, `Handler_Inside` twice and `After` are completed: how often the listeners run when `Region` completes again after its handler, and whether the instance completes. |
+| [scope-end-stop-at-three-pass-through](scope-end-stop-at-three-pass-through.scenario.json) | scope-end-raise-counted-pass-through | `stop` is `xxx`; `Work` and `After` are completed: how often the listeners run within the one command, and whether the instance comes to rest at `After`. |
+| [scope-end-stop-at-one-pass-through](scope-end-stop-at-one-pass-through.scenario.json) | scope-end-raise-counted-pass-through | `stop` is `x`, so the listener never raises: the comparison for the one above. |
 
 The schedules carry no expected waits or variables; the retained CIB evidence is the answer. The activations are a guess, and a completion addressed to a Human Task that is not open is a rejected command, which is itself an answer. No schedule here carries a kernel answer: the kernel refuses listeners.
