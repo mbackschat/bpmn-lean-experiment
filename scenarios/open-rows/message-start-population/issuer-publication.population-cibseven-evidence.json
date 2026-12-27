@@ -1,0 +1,169 @@
+{
+  "kind": "cibSevenPopulationEvidence",
+  "scenario": {
+    "id": "message-start-population-issuer-publication",
+    "sha256": "60a2b212843a7db78c89c2a6a92289da277b844780c9403bd4eadecdbceff3c8"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "f8d21e999bb7e0df3a8d3cee3fb6066b7f4bb9925a4f7c9132a1f4cc3264c44c"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "projection": {
+    "id": "cib-population-result"
+  },
+  "result": {
+    "deployments": [
+      {
+        "deploymentId": 1,
+        "definitionRef": "initiator",
+        "versions": [
+          {
+            "key": "Process_Initiator",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      }
+    ],
+    "steps": [
+      {
+        "commandId": "s01-publish-request",
+        "ordinal": 1,
+        "at": 0,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "fanOut",
+          "entries": [
+            {
+              "kind": "started",
+              "instanceId": "start:19:s01-publish-request:1:1:13:Start_Request",
+              "deploymentId": 1,
+              "version": 1,
+              "startEvent": "Start_Request"
+            }
+          ]
+        }
+      },
+      {
+        "commandId": "s02-publish-unauthenticated",
+        "ordinal": 2,
+        "at": 10,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "fanOut",
+          "entries": [
+            {
+              "kind": "started",
+              "instanceId": "start:27:s02-publish-unauthenticated:1:1:13:Start_Request",
+              "deploymentId": 1,
+              "version": 1,
+              "startEvent": "Start_Request"
+            }
+          ]
+        }
+      },
+      {
+        "commandId": "s03-publish-reserved-user",
+        "ordinal": 3,
+        "at": 20,
+        "outcome": "rolledBack"
+      },
+      {
+        "commandId": "s04-publish-reserved-group",
+        "ordinal": 4,
+        "at": 30,
+        "outcome": "rolledBack"
+      }
+    ],
+    "processStates": [
+      {
+        "kind": "state",
+        "instanceId": "start:19:s01-publish-request:1:1:13:Start_Request",
+        "status": "running",
+        "logicalTimeMs": 30,
+        "variables": [
+          {
+            "name": "starter",
+            "value": {
+              "kind": "string",
+              "value": "alice"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "start:19:s01-publish-request:1:1:13:Start_Request",
+              "elementId": "UserTask_Review",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Review",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "instanceId": "start:27:s02-publish-unauthenticated:1:1:13:Start_Request",
+        "status": "running",
+        "logicalTimeMs": 30,
+        "variables": [
+          {
+            "name": "starter",
+            "value": {
+              "kind": "null"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "start:27:s02-publish-unauthenticated:1:1:13:Start_Request",
+              "elementId": "UserTask_Review",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Review",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,233 @@
+{
+  "kind": "cibSevenPopulationEvidence",
+  "scenario": {
+    "id": "signal-broadcast-population-issuer-broadcast",
+    "sha256": "311d817741aab59d114430080d449e35652cbea3f4d4b3e3a8a0aa90db1fbed7"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "f8d21e999bb7e0df3a8d3cee3fb6066b7f4bb9925a4f7c9132a1f4cc3264c44c"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "projection": {
+    "id": "cib-population-result"
+  },
+  "result": {
+    "deployments": [
+      {
+        "deploymentId": 1,
+        "definitionRef": "shift-log",
+        "versions": [
+          {
+            "key": "Process_ShiftLog",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      },
+      {
+        "deploymentId": 2,
+        "definitionRef": "shift-ending-relay",
+        "versions": [
+          {
+            "key": "Process_ShiftEndingRelay",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      }
+    ],
+    "steps": [
+      {
+        "commandId": "s01-broadcast-shift-closed",
+        "ordinal": 1,
+        "at": 0,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "fanOut",
+          "entries": [
+            {
+              "kind": "started",
+              "instanceId": "start:26:s01-broadcast-shift-closed:1:1:16:StartShiftClosed",
+              "deploymentId": 1,
+              "version": 1,
+              "startEvent": "StartShiftClosed"
+            }
+          ]
+        }
+      },
+      {
+        "commandId": "s02-broadcast-unauthenticated",
+        "ordinal": 2,
+        "at": 10,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "fanOut",
+          "entries": [
+            {
+              "kind": "started",
+              "instanceId": "start:29:s02-broadcast-unauthenticated:1:1:16:StartShiftClosed",
+              "deploymentId": 1,
+              "version": 1,
+              "startEvent": "StartShiftClosed"
+            }
+          ]
+        }
+      },
+      {
+        "commandId": "s03-broadcast-reserved-user",
+        "ordinal": 3,
+        "at": 20,
+        "outcome": "rolledBack"
+      },
+      {
+        "commandId": "s05-broadcast-shift-ending",
+        "ordinal": 4,
+        "at": 40,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "fanOut",
+          "entries": []
+        }
+      }
+    ],
+    "processStates": [
+      {
+        "kind": "state",
+        "instanceId": "Watch_1",
+        "status": "completed",
+        "logicalTimeMs": 40,
+        "variables": [],
+        "openWaits": []
+      },
+      {
+        "kind": "state",
+        "instanceId": "start:26:s01-broadcast-shift-closed:1:1:16:StartShiftClosed",
+        "status": "running",
+        "logicalTimeMs": 40,
+        "variables": [
+          {
+            "name": "openedBy",
+            "value": {
+              "kind": "string",
+              "value": "alice"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "start:26:s01-broadcast-shift-closed:1:1:16:StartShiftClosed",
+              "elementId": "WriteLog",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Write the log",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "instanceId": "start:26:s05-broadcast-shift-ending:1:1:16:StartShiftClosed:30:7:Watch_1:15:ShiftClosedSent:1",
+        "status": "running",
+        "logicalTimeMs": 40,
+        "variables": [
+          {
+            "name": "openedBy",
+            "value": {
+              "kind": "string",
+              "value": "carol"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "start:26:s05-broadcast-shift-ending:1:1:16:StartShiftClosed:30:7:Watch_1:15:ShiftClosedSent:1",
+              "elementId": "WriteLog",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Write the log",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "instanceId": "start:29:s02-broadcast-unauthenticated:1:1:16:StartShiftClosed",
+        "status": "running",
+        "logicalTimeMs": 40,
+        "variables": [
+          {
+            "name": "openedBy",
+            "value": {
+              "kind": "null"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "start:29:s02-broadcast-unauthenticated:1:1:16:StartShiftClosed",
+              "elementId": "WriteLog",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Write the log",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

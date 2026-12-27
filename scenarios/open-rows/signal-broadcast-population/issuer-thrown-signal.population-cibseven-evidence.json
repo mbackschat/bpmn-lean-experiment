@@ -1,0 +1,224 @@
+{
+  "kind": "cibSevenPopulationEvidence",
+  "scenario": {
+    "id": "signal-broadcast-population-issuer-thrown-signal",
+    "sha256": "52d61082df6903ac370040b6a74761e579cad10ff15f0c25e5ad76066d5b26d6"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "f8d21e999bb7e0df3a8d3cee3fb6066b7f4bb9925a4f7c9132a1f4cc3264c44c"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "projection": {
+    "id": "cib-population-result"
+  },
+  "result": {
+    "deployments": [
+      {
+        "deploymentId": 1,
+        "definitionRef": "shift-log",
+        "versions": [
+          {
+            "key": "Process_ShiftLog",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      },
+      {
+        "deploymentId": 2,
+        "definitionRef": "shift-closing",
+        "versions": [
+          {
+            "key": "Process_ShiftClosing",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      },
+      {
+        "deploymentId": 3,
+        "definitionRef": "confirmation-signal-relay",
+        "versions": [
+          {
+            "key": "Process_ConfirmationSignalRelay",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      }
+    ],
+    "steps": [
+      {
+        "commandId": "s04-publish-order-confirmed",
+        "ordinal": 1,
+        "at": 30,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "committed",
+          "target": {
+            "processInstanceId": "Relay_1",
+            "elementId": "AwaitConfirmation",
+            "activation": 1
+          }
+        }
+      }
+    ],
+    "processStates": [
+      {
+        "kind": "state",
+        "instanceId": "Closing_1",
+        "status": "completed",
+        "logicalTimeMs": 30,
+        "variables": [],
+        "openWaits": []
+      },
+      {
+        "kind": "state",
+        "instanceId": "Closing_2",
+        "status": "completed",
+        "logicalTimeMs": 30,
+        "variables": [],
+        "openWaits": []
+      },
+      {
+        "kind": "state",
+        "instanceId": "Relay_1",
+        "status": "completed",
+        "logicalTimeMs": 30,
+        "variables": [],
+        "openWaits": []
+      },
+      {
+        "kind": "state",
+        "instanceId": "start:19:s01-start-closing-1:1:1:16:StartShiftClosed:32:9:Closing_1:15:ShiftClosedSent:1",
+        "status": "running",
+        "logicalTimeMs": 30,
+        "variables": [
+          {
+            "name": "openedBy",
+            "value": {
+              "kind": "string",
+              "value": "alice"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "start:19:s01-start-closing-1:1:1:16:StartShiftClosed:32:9:Closing_1:15:ShiftClosedSent:1",
+              "elementId": "WriteLog",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Write the log",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "instanceId": "start:19:s02-start-closing-2:1:1:16:StartShiftClosed:32:9:Closing_2:15:ShiftClosedSent:1",
+        "status": "running",
+        "logicalTimeMs": 30,
+        "variables": [
+          {
+            "name": "openedBy",
+            "value": {
+              "kind": "null"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "start:19:s02-start-closing-2:1:1:16:StartShiftClosed:32:9:Closing_2:15:ShiftClosedSent:1",
+              "elementId": "WriteLog",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Write the log",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "instanceId": "start:27:s04-publish-order-confirmed:1:1:16:StartShiftClosed:30:7:Relay_1:15:ShiftClosedSent:1",
+        "status": "running",
+        "logicalTimeMs": 30,
+        "variables": [
+          {
+            "name": "openedBy",
+            "value": {
+              "kind": "string",
+              "value": "carol"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "start:27:s04-publish-order-confirmed:1:1:16:StartShiftClosed:30:7:Relay_1:15:ShiftClosedSent:1",
+              "elementId": "WriteLog",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Write the log",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      }
+    ]
+  }
+}
