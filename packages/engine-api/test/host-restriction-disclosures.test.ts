@@ -10,8 +10,8 @@ import { test } from "node:test";
 
 import { engineCrossDeploymentCallCode, engineHostRefusalCodes, engineProgramChangedCode } from "@bpmn-lean/engine-api";
 import {
-  CapacityBound, Refuser, capacityCode, chainCapacity, configurationConflictCode, deploymentRequestConflictCode, endsByItself,
-  historyBudget, keyShardCapacity, populationCapacity, registryCapacity,
+  CapacityBound, Refuser, capacityCode, chainCapacity, chainMovedOnCode, configurationConflictCode, deploymentRequestConflictCode,
+  endsByItself, historyBudget, keyShardCapacity, populationCapacity, registryCapacity,
 } from "@bpmn-lean/temporal-host/host";
 
 import { HostLimitTable, HostRestrictionKind, hostRestrictions } from "../../../model-corpus/host-restrictions.ts";
@@ -179,13 +179,15 @@ test("every row has a kind, every restriction names its issue, and no other kind
 
 // Every code the packages emit has a row and a row one kind, so a new code meets this question: does its refusal end by
 // itself, and do the host's clients throw it (`endsByItself`)? The continuation bound is the one code both refusers use,
-// a chain for good and an ingress for the moment.
+// a chain for good and an ingress for the moment. That a chain moved on is the one code no refuser answers: the client
+// itself throws it.
 test("the codes disclosed as transient are exactly those whose every refusal the host's clients throw as not taken", () => {
   const refusers = Object.values(Refuser);
   const ends = (code: string) => refusers.filter((refuser) => endsByItself(refuser, code));
   const mixed = capacityCode(CapacityBound.Continuation);
   assert.deepEqual(ends(mixed), [Refuser.Ingress]);
-  assert.deepEqual(hostRestrictions.filter(({ code }) => code !== mixed && ends(code).length > 0).map(({ code }) => code).sort(),
+  assert.deepEqual(ends(chainMovedOnCode), []);
+  assert.deepEqual(hostRestrictions.filter(({ code }) => code === chainMovedOnCode || code !== mixed && ends(code).length > 0).map(({ code }) => code).sort(),
     hostRestrictions.filter(({ kind }) => kind === HostRestrictionKind.Transient).map(({ code }) => code).sort());
   assert.equal(hostRestrictions.find(({ code }) => code === mixed)?.kind, HostRestrictionKind.Restriction);
 });
