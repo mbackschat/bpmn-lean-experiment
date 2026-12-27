@@ -74,6 +74,18 @@ if (baseUrl === undefined) {
     );
   });
 
+  test("a page smaller than the pending snapshot items reaches each of them in turn", async () => {
+    await resetDatabase(runtime);
+    for (const processInstanceId of ["a", "b", "c"]) await insertProcess(runtime, processInstanceId, "active");
+    const source = new PostgresqlWorkRecoveryCandidateSource(runtime);
+    await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 10, 5_000);
+    const pages = [];
+    for (let round = 0; round < 3; round += 1) {
+      pages.push(textKeys(await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 2, 5_000)));
+    }
+    assert.deepEqual(pages, [["a", "b"], ["a", "c"], ["b", "c"]]);
+  });
+
   test("leases one fixed Work-audit stream key instead of individual ordinals", async () => {
     await resetDatabase(runtime);
     await insertAudit(runtime, 1, "event-1", "action-1");

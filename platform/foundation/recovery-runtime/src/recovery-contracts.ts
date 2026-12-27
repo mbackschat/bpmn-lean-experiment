@@ -100,6 +100,14 @@ export type RecoveryHandlerContext = Readonly<{
   applyWhileOwned: (apply: RecoveryDatabaseApply) => Promise<LeaseMutationResult>;
 }>;
 
+declare const pagedByRecoveryRuntime: unique symbol;
+
+/**
+ * One bounded candidate page, which only `RecoveryCandidatePager` makes: a loop takes nothing else, so
+ * no family can page in a way that keeps part of its population from its turn.
+ */
+export type RecoveryCandidatePage = readonly Uint8Array[] & Readonly<{ [pagedByRecoveryRuntime]: true }>;
+
 export type RecoveryLoopOptions = Readonly<{
   family: string;
   workerId: Uint8Array;
@@ -110,7 +118,7 @@ export type RecoveryLoopOptions = Readonly<{
   concurrency: number;
   pollingDelayMs: number;
   createLeaseToken: () => string;
-  listCandidateKeys: () => Promise<readonly Uint8Array[]>;
+  listCandidateKeys: () => Promise<RecoveryCandidatePage>;
   handle: (
     lease: RecoveryLease,
     context: RecoveryHandlerContext,

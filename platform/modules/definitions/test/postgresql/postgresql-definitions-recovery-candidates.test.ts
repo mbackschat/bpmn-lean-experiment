@@ -196,6 +196,27 @@ if (baseUrl === undefined) {
     assert.equal((await runtime.query({ text: "SELECT 1" })).rowCount, 1);
   });
 
+  test("a page smaller than the pending items reaches each of them in turn", async () => {
+    await resetDatabase(runtime);
+    const stored = await seedDefinition(runtime, artifacts);
+    const confirmed = new PostgresqlConfirmedProcessInstanceRepository(runtime);
+    const schedules = new PostgresqlDefinitionScheduleRepository(runtime);
+    for (const id of ["a", "b", "c"]) {
+      await confirmed.reserveDirect(directReservation(id, stored));
+      await schedules.reserve(scheduleRecord(stored, id, `scheduled-${id}`));
+    }
+    const source = new PostgresqlDefinitionsRecoveryCandidateSource(runtime);
+    const starts = [];
+    const planned = [];
+    for (let round = 0; round < 3; round += 1) {
+      starts.push(await decoded(source, DefinitionsRecoveryFamily.DirectStart, 2));
+      planned.push((await decoded(source, DefinitionsRecoveryFamily.Schedule, 2)).map((reference) =>
+        (reference as Readonly<{ scheduleId: string }>).scheduleId));
+    }
+    assert.deepEqual(starts, [["a", "b"], ["a", "c"], ["b", "c"]]);
+    assert.deepEqual(planned, starts);
+  });
+
   test("discovers a process once while any of its versions has no recorded engine answer", async () => {
     await resetDatabase(runtime);
     const first = await seedDefinition(runtime, artifacts);
@@ -215,8 +236,9 @@ if (baseUrl === undefined) {
 async function decoded(
   source: PostgresqlDefinitionsRecoveryCandidateSource,
   family: typeof DefinitionsRecoveryFamily[keyof typeof DefinitionsRecoveryFamily],
+  limit = 100,
 ) {
-  return (await source.listCandidateKeys(family, 100)).map((key) => {
+  return (await source.listCandidateKeys(family, limit)).map((key) => {
     const candidate = decodeDefinitionsRecoveryCandidateKey(family, key);
     switch (candidate.family) {
       case DefinitionsRecoveryFamily.EngineRegistration:
