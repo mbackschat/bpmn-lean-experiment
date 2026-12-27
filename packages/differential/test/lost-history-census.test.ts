@@ -12,6 +12,8 @@ import { scriptTimeoutMs } from "./pipeline-target-support.ts";
 import { DiscoveredKind, discoverScenarios, scenarioKernelInput } from "./scenario-discovery.ts";
 
 const wireValue = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value)) as JsonValue;
+// Loaded before any registration: `after` would otherwise run in the pause of this await, before the first scenario.
+const scenarios = await discoverScenarios();
 const census = new Census();
 after(() => census.report("single instances"));
 
@@ -22,7 +24,7 @@ test("a stable member that changes without a journal is found, and the thrown Si
   assert.deepEqual(unseenChange(before, { ...before, logicalTimeMs: 2 }, 1), []);
 });
 
-for (const scenario of await discoverScenarios()) {
+for (const scenario of scenarios) {
   if (scenario.kind !== DiscoveredKind.Scenario) continue;
   test(`the committed inputs of ${scenario.relativePath}`, async () => {
     const input = await scenarioKernelInput(scenario.relativePath, scenario.document.bpmn, scenario.document.profile);
