@@ -47,6 +47,11 @@ export type FlowNodeOccurrenceReconciliationServiceOptions = Readonly<{
  * execution cannot admit the page yet the answer is `unavailable`, and nothing is marked, so that a later call goes on.
  * A retained `unavailable` is a passing failure or a history longer than one call takes, so the next call goes on from the
  * retained head. A retained `gap` may be a contradiction, which only a rebuild settles, so it is answered without asking.
+ *
+ * Two calls may read one instance at once. A page is judged against what is retained when it is applied, so there a gap is
+ * a contradiction. An answer without a page to compare is a gap only while the retained head is still the one it was asked
+ * from; otherwise the call goes on from the head that another call has reached, within the same number of pages. A rebuild
+ * asks from revision 0 and judges its pages by one another, so no other call makes it late.
  */
 export class FlowNodeOccurrenceReconciliationService {
   readonly #options: Required<FlowNodeOccurrenceReconciliationServiceOptions>;
@@ -81,19 +86,16 @@ export class FlowNodeOccurrenceReconciliationService {
     const pages: FlowNodeOccurrencePage[] = [];
     let afterRevision = 0;
     if (!rebuild) {
-      const retained = await this.#options.publications.get(
-        registration.instance.processInstanceId,
-      );
-      if (retained?.status === FlowNodeOccurrenceProjectionStatus.Gap) {
-        return { kind: FlowNodeOccurrenceReconciliationKind.Gap };
-      }
-      afterRevision = retained?.headRevision ?? 0;
+      const retained = await this.#retainedHead(registration);
+      if (retained === null) return { kind: FlowNodeOccurrenceReconciliationKind.Gap };
+      afterRevision = retained;
     }
     let pageCount = 0;
     while (pageCount < this.#options.maxPagesPerReconciliation) {
+      const askedFrom = rebuild ? undefined : afterRevision;
       const observed = await this.#observe(registration, afterRevision);
       if (observed.kind === FlowNodeOccurrenceReconciliationKind.Unavailable) {
-        await this.#mark(registration, FlowNodeOccurrenceProjectionStatus.Unavailable);
+        await this.#options.publications.mark(registration, FlowNodeOccurrenceProjectionStatus.Unavailable, askedFrom);
         return observed;
       }
       let result;
@@ -104,14 +106,16 @@ export class FlowNodeOccurrenceReconciliationService {
           limit: 100,
         });
       } catch {
-        await this.#mark(registration, FlowNodeOccurrenceProjectionStatus.Gap);
-        return { kind: FlowNodeOccurrenceReconciliationKind.Gap };
+        const reached = await this.#gapOrReachedHead(registration, askedFrom);
+        if (reached === null) return { kind: FlowNodeOccurrenceReconciliationKind.Gap };
+        afterRevision = reached;
+        pageCount += 1;
+        continue;
       }
       switch (result.kind) {
         case FlowNodeOccurrencePublicationResultKind.Available: {
           pages.push(result.page);
-          const complete = result.page.pageThroughRevision === result.page.headRevision;
-          if (rebuild && !complete) {
+          if (rebuild && result.page.pageThroughRevision !== result.page.headRevision) {
             afterRevision = result.page.pageThroughRevision;
             pageCount += 1;
             break;
@@ -126,32 +130,40 @@ export class FlowNodeOccurrenceReconciliationService {
               return { kind: FlowNodeOccurrenceReconciliationKind.Unavailable };
             }
             if (isIntegrityFailure(error)) {
-              await this.#mark(registration, FlowNodeOccurrenceProjectionStatus.Gap);
+              await this.#options.publications.mark(registration, FlowNodeOccurrenceProjectionStatus.Gap);
               return { kind: FlowNodeOccurrenceReconciliationKind.Gap };
             }
             throw error;
           }
-          if (complete) {
+          if (projection.headRevision === projection.producerHeadRevision) {
             return {
               kind: FlowNodeOccurrenceReconciliationKind.Available,
               projection,
             };
           }
-          afterRevision = result.page.pageThroughRevision;
+          afterRevision = projection.headRevision;
           pageCount += 1;
           break;
         }
         case FlowNodeOccurrencePublicationResultKind.NotFound:
         case FlowNodeOccurrencePublicationResultKind.Unavailable:
-          await this.#mark(registration, FlowNodeOccurrenceProjectionStatus.Unavailable);
+          await this.#options.publications.mark(registration, FlowNodeOccurrenceProjectionStatus.Unavailable, askedFrom);
           return { kind: FlowNodeOccurrenceReconciliationKind.Unavailable };
         case FlowNodeOccurrencePublicationResultKind.Gap:
-        case FlowNodeOccurrencePublicationResultKind.IntegrityFailure:
-          await this.#mark(registration, FlowNodeOccurrenceProjectionStatus.Gap);
-          return { kind: FlowNodeOccurrenceReconciliationKind.Gap };
+        case FlowNodeOccurrencePublicationResultKind.IntegrityFailure: {
+          const reached = await this.#gapOrReachedHead(registration, askedFrom);
+          if (reached === null) return { kind: FlowNodeOccurrenceReconciliationKind.Gap };
+          afterRevision = reached;
+          pageCount += 1;
+          break;
+        }
       }
     }
-    await this.#mark(registration, FlowNodeOccurrenceProjectionStatus.Unavailable);
+    await this.#options.publications.mark(
+      registration,
+      FlowNodeOccurrenceProjectionStatus.Unavailable,
+      rebuild ? undefined : afterRevision,
+    );
     return { kind: FlowNodeOccurrenceReconciliationKind.Unavailable };
   }
 
@@ -179,13 +191,20 @@ export class FlowNodeOccurrenceReconciliationService {
     }
   }
 
-  async #mark(
+  /** The head to ask from, or null where a gap is retained. */
+  async #retainedHead(registration: OperateProcessRegistration): Promise<number | null> {
+    const retained = await this.#options.publications.get(registration.instance.processInstanceId);
+    if (retained?.status === FlowNodeOccurrenceProjectionStatus.Gap) return null;
+    return retained?.headRevision ?? 0;
+  }
+
+  /** Marks a gap and answers null, or, where another call has moved the retained head, answers that head. */
+  async #gapOrReachedHead(
     registration: OperateProcessRegistration,
-    status:
-      | FlowNodeOccurrenceProjectionStatus.Gap
-      | FlowNodeOccurrenceProjectionStatus.Unavailable,
-  ): Promise<void> {
-    await this.#options.publications.mark(registration, status);
+    askedFrom: number | undefined,
+  ): Promise<number | null> {
+    const marked = await this.#options.publications.mark(registration, FlowNodeOccurrenceProjectionStatus.Gap, askedFrom);
+    return marked ? null : this.#retainedHead(registration);
   }
 }
 

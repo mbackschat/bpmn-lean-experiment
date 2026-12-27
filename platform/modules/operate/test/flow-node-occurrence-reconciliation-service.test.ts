@@ -8,12 +8,14 @@ import { test } from "node:test";
 import {
   ExecutionPublicationReconciliationKind,
   FlowNodeMetricsAggregationService,
+  FlowNodeOccurrenceProjectionStatus,
   FlowNodeOccurrenceReconciliationKind,
   FlowNodeOccurrenceReconciliationService,
   SqliteExecutionPublicationRepository,
   SqliteFlowNodeOccurrenceRepository,
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
+import type { FlowNodeOccurrencePage } from "@bpmn-lean/platform-contracts";
 import type {
   FlowNodeOccurrenceReconciliationResult,
   OperateProcessRegistration,
@@ -25,6 +27,7 @@ import {
   occurrenceRegistration,
   occurrenceSecondPage,
   occurrenceSecondPageWithoutLifecycle,
+  taskOccurrence,
 } from "./flow-node-occurrence-fixture.ts";
 
 test("revision-zero rebuild retains prior semantic bytes after a late public failure", async () => {
@@ -93,7 +96,10 @@ test("classifies an engine integrity failure as a gap without repairing", async 
     applyPage: async () => { throw new Error("must not apply"); },
     replaceFromPages: async () => { throw new Error("must not replace"); },
     markCalls: [] as string[],
-    async mark(_registration: unknown, status: string) { this.markCalls.push(status); },
+    async mark(_registration: unknown, status: string) {
+      this.markCalls.push(status);
+      return true;
+    },
   };
   const gateway = new QueueGateway([{ kind: "integrityFailure" }]);
   const service = new FlowNodeOccurrenceReconciliationService({
@@ -287,6 +293,150 @@ test("reads a history longer than one reconciliation takes over several of them"
     assert.equal((await service.reconcile(registration)).kind, FlowNodeOccurrenceReconciliationKind.Available);
     assert.deepEqual(gateway.cursors, [0, 2]);
   });
+});
+
+/** The task of `occurrenceSecondPage` ended otherwise: aligned with the execution, and not what another page said of it. */
+function contradictingSecondPage(): FlowNodeOccurrencePage {
+  const page = occurrenceSecondPage();
+  const [batch] = page.batches;
+  const [transition] = batch!.transitions;
+  return { ...page, batches: [{ ...batch!, transitions: [{ ...transition!, ended: [{ occurrence: taskOccurrence, terminal: "cancelled" }] }] }] };
+}
+
+/** The start event of `occurrenceFirstPage` ended otherwise. */
+function contradictingFirstPage(): FlowNodeOccurrencePage {
+  const page = occurrenceFirstPage(3);
+  return { ...page, batches: page.batches.map((batch) => ({
+    ...batch,
+    transitions: batch.transitions.map((transition) => ({
+      ...transition,
+      ended: transition.ended.map((ended) => ({ ...ended, terminal: "cancelled" as const })),
+    })),
+  })) };
+}
+
+const { Available, Gap, Unavailable } = FlowNodeOccurrenceReconciliationKind;
+const available = (page: FlowNodeOccurrencePage) => ({ kind: "available", page });
+const atHead = available({ ...occurrenceSecondPage(), requestedAfterRevision: 3, batches: [] });
+
+/** The answers of two calls at once; the slow one's first answer arrives only when the quick one is through. */
+const overtakings: readonly Readonly<{
+  what: string;
+  /** Whether the first two revisions are stored before either call begins. */
+  begun: boolean;
+  slow: readonly unknown[];
+  quick: readonly unknown[];
+  come: Readonly<{ slow: FlowNodeOccurrenceReconciliationKind; quick: FlowNodeOccurrenceReconciliationKind }>;
+  cursors: readonly number[];
+  stored: string;
+}>[] = [
+  { what: "a page the other call has passed is only late", begun: false,
+    slow: [available(occurrenceFirstPage(3))], quick: [available(occurrenceFirstPage(3)), available(occurrenceSecondPage())],
+    come: { slow: Available, quick: Available }, cursors: [0], stored: "healthy" },
+  { what: "a page the other call has passed in part goes on from the stored head", begun: false,
+    slow: [available(occurrenceFirstPage(3)), available(occurrenceSecondPage())], quick: [available(occurrenceFirstPage(3)), { kind: "unavailable" }],
+    come: { slow: Available, quick: Unavailable }, cursors: [0, 2], stored: "healthy" },
+  { what: "the engine's own gap is asked again from the stored head", begun: false,
+    slow: [{ kind: "gap", retainedAfterRevision: 2 }, atHead], quick: [available(occurrenceFirstPage(3)), available(occurrenceSecondPage())],
+    come: { slow: Available, quick: Available }, cursors: [0, 3], stored: "healthy" },
+  { what: "an integrity failure is asked again and stands when the engine repeats it", begun: false,
+    slow: [{ kind: "integrityFailure" }, { kind: "integrityFailure" }], quick: [available(occurrenceFirstPage(3)), available(occurrenceSecondPage())],
+    come: { slow: Gap, quick: Available }, cursors: [0, 3], stored: "gap" },
+  { what: "an answer that does not decode is asked again from the stored head", begun: false,
+    slow: [{ kind: "nonsense" }, atHead], quick: [available(occurrenceFirstPage(3)), available(occurrenceSecondPage())],
+    come: { slow: Available, quick: Available }, cursors: [0, 3], stored: "healthy" },
+  { what: "a passing failure does not mark what the other call completed", begun: false,
+    slow: [{ kind: "unavailable" }], quick: [available(occurrenceFirstPage(3)), available(occurrenceSecondPage())],
+    come: { slow: Unavailable, quick: Available }, cursors: [0], stored: "healthy" },
+  { what: "a late page that ends before the stored head and contradicts it is a gap", begun: false,
+    slow: [available(contradictingFirstPage())], quick: [available(occurrenceFirstPage(3)), available(occurrenceSecondPage())],
+    come: { slow: Gap, quick: Available }, cursors: [0], stored: "gap" },
+  { what: "a late page that contradicts the stored one is a gap", begun: true,
+    slow: [available(contradictingSecondPage())], quick: [available(occurrenceSecondPage())],
+    come: { slow: Gap, quick: Available }, cursors: [2], stored: "gap" },
+  { what: "a gap the other call found is not covered by a page that fits", begun: true,
+    slow: [available(occurrenceSecondPage())], quick: [{ kind: "gap", retainedAfterRevision: 3 }],
+    come: { slow: Gap, quick: Gap }, cursors: [2], stored: "gap" },
+  { what: "a gap the other call found is not covered by a passing failure", begun: true,
+    slow: [{ kind: "unavailable" }], quick: [{ kind: "gap", retainedAfterRevision: 3 }],
+    come: { slow: Unavailable, quick: Gap }, cursors: [2], stored: "gap" },
+];
+for (const { what, begun, slow, quick, come, cursors, stored } of overtakings) {
+  for (const slowBegins of [true, false]) {
+    test(`two calls at once, the slow one begun ${slowBegins ? "first" : "second"}: ${what}`, async () => {
+      await withProjections(async ({ executions, occurrences, registration }) => {
+        if (begun) {
+          await executions.applyPage(registration, firstPage());
+          await occurrences.applyPage(registration, occurrenceFirstPage());
+          await executions.applyPage(registration, secondPage());
+        } else {
+          await executions.applyPage(registration, firstPage(3));
+          await executions.applyPage(registration, secondPage());
+        }
+        const { promise: quickThrough, resolve: release } = Promise.withResolvers<void>();
+        const { promise: slowAsked, resolve: asked } = Promise.withResolvers<void>();
+        const slowAnswers = new QueueGateway(slow);
+        const slowGateway = { observe: async (request: Parameters<QueueGateway["observe"]>[0]) => {
+          const answer = await slowAnswers.observe(request);
+          asked();
+          await quickThrough;
+          return answer;
+        } };
+        const quickAnswers = new QueueGateway(quick);
+        const quickGateway = { observe: async (request: Parameters<QueueGateway["observe"]>[0]) => {
+          const answer = await quickAnswers.observe(request);
+          await slowAsked;
+          return answer;
+        } };
+        const calls = {
+          slow: () => new FlowNodeOccurrenceReconciliationService({ publications: occurrences, gateway: slowGateway }).reconcile(registration),
+          quick: () => new FlowNodeOccurrenceReconciliationService({ publications: occurrences, gateway: quickGateway }).reconcile(registration).finally(release),
+        };
+        const [first, second] = slowBegins ? [calls.slow(), calls.quick()] : [calls.quick(), calls.slow()];
+        const [slowCame, quickCame] = slowBegins ? [await first, await second] : [await second, await first];
+        assert.deepEqual({ slow: slowCame.kind, quick: quickCame.kind }, come);
+        assert.deepEqual(slowAnswers.cursors, cursors);
+        assert.equal((await occurrences.get("Instance_1"))?.status, stored);
+      });
+    });
+  }
+}
+
+test("a rebuild that finds the engine away leaves a gap a gap", async () => {
+  await withProjections(async ({ executions, occurrences, registration }) => {
+    await executions.applyPage(registration, firstPage());
+    await occurrences.applyPage(registration, occurrenceFirstPage());
+    await occurrences.mark(registration, FlowNodeOccurrenceProjectionStatus.Gap);
+    const service = new FlowNodeOccurrenceReconciliationService({
+      publications: occurrences,
+      gateway: new QueueGateway([{ kind: "unavailable" }]),
+    });
+    assert.equal((await service.rebuild(registration)).kind, Unavailable);
+    assert.equal((await occurrences.get("Instance_1"))?.status, "gap");
+  });
+});
+
+test("ends though another call moves the stored head before each of its answers", async () => {
+  let headRevision = 0;
+  const publications = {
+    get: async () => ({ headRevision, status: "healthy" }),
+    applyPage: async () => { throw new Error("must not apply"); },
+    replaceFromPages: async () => { throw new Error("must not replace"); },
+    mark: async (_registration: unknown, _status: string, askedFrom: number) => askedFrom === headRevision,
+  };
+  const cursors: number[] = [];
+  const gateway = { observe: async ({ afterRevision }: Readonly<{ afterRevision: number }>) => {
+    cursors.push(afterRevision);
+    headRevision += 1;
+    return { kind: "gap", retainedAfterRevision: headRevision };
+  } };
+  const service = new FlowNodeOccurrenceReconciliationService({
+    publications: publications as never,
+    gateway,
+    maxPagesPerReconciliation: 3,
+  });
+  assert.equal((await service.reconcile(occurrenceRegistration)).kind, Unavailable);
+  assert.deepEqual(cursors, [0, 1, 2]);
 });
 
 /** Runs `body` over one registered instance and its two empty SQLite projections. */
