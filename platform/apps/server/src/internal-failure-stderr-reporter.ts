@@ -1,4 +1,8 @@
+import { existsSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import { constants } from "node:os";
+import { dirname, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
@@ -40,8 +44,8 @@ const errorBudget = 9;
  * What the log may say of a thrown value: a list of what is safe, never of what is not.
  *
  * A message can quote stored business data, as `JSON.parse` and PostgreSQL quote the value they refuse, and a stack
- * repeats the message. So the line holds only what code decides: the error's class, its codes, where it was thrown and
- * the message of a {@link DiagnosedFailure}. The throw site names the message that is left out.
+ * repeats the message. So the line holds only the error's class, a code of the lists below, locations in installed files
+ * and Node's modules, and the message of a {@link DiagnosedFailure}. The throw site names the message that is left out.
  */
 function renderError(error: unknown, budget = errorBudget): Readonly<Record<string, unknown>> {
   try {
@@ -86,31 +90,68 @@ function diagnosisOf(error: Error): Readonly<{ message?: string; processInstance
   };
 }
 
-const systemCodes: ReadonlySet<unknown> = new Set([...Object.keys(constants.errno), "EAI_AGAIN", "ENOTFOUND"]);
+/** The codes an operator can act on, whole and never by their form: a form lets any word of it through. An unlisted one is left out. */
+const knownCodes: ReadonlySet<unknown> = new Set([
+  ...Object.keys(constants.errno), "EAI_AGAIN", "ENOTFOUND",
+  // Node (https://nodejs.org/api/errors.html#nodejs-error-codes).
+  "ERR_BUFFER_OUT_OF_BOUNDS", "ERR_ENCODING_INVALID_ENCODED_DATA", "ERR_INVALID_ARG_TYPE", "ERR_INVALID_ARG_VALUE",
+  "ERR_INVALID_STATE", "ERR_INVALID_URL", "ERR_OUT_OF_RANGE", "ERR_SOCKET_CLOSED", "ERR_SQLITE_ERROR", "ERR_STREAM_DESTROYED",
+  "ERR_STREAM_PREMATURE_CLOSE", "ERR_STRING_TOO_LONG", "ERR_TLS_CERT_ALTNAME_INVALID",
+  // PostgreSQL (https://www.postgresql.org/docs/current/errcodes-appendix.html).
+  "08000", "08001", "08003", "08004", "08006", "08P01", "22001", "22003", "22021", "22P02", "22P05", "23502", "23503", "23505",
+  "23514", "25006", "25P02", "25P03", "25P04", "28000", "28P01", "3D000", "40001", "40P01", "42501", "42601", "42703", "42P01",
+  "53000", "53100", "53200", "53300", "54000", "55P03", "57014", "57P01", "57P02", "57P03", "57P05", "58000", "58030",
+  "XX000", "XX001", "XX002",
+]);
 
-/** The codes of Node and its SQLite, of PostgreSQL (SQLSTATE) and of gRPC, each only in its own form. */
+/** A listed code, with the number SQLite adds to its own, or a gRPC status (0 to 16). */
 function codesOf(error: Error): Readonly<{ code?: string | number; errcode?: number }> {
   const { code, errcode } = error as Readonly<{ code?: unknown; errcode?: unknown }>;
   if (typeof code === "number") return Number.isInteger(code) && code >= 0 && code <= 16 ? { code } : {};
-  if (typeof code !== "string") return {};
-  if (code === "ERR_SQLITE_ERROR") return typeof errcode === "number" ? { code, errcode } : { code };
-  return systemCodes.has(code) || /^ERR_[A-Z_]+$/u.test(code) ||
-      (className(error) === "DatabaseError" && /^[0-9A-Z]{5}$/u.test(code))
-    ? { code }
-    : {};
+  if (typeof code !== "string" || !knownCodes.has(code)) return {};
+  return code === "ERR_SQLITE_ERROR" && typeof errcode === "number" ? { code, errcode } : { code };
+}
+
+/** What is installed: the workspace while developing, else the deployed package, whose dependencies lie inside it. */
+const installation = ((): string => {
+  const deployed = dirname(import.meta.dirname);
+  for (let directory = deployed; directory !== dirname(directory); directory = dirname(directory)) {
+    if (existsSync(resolve(directory, "pnpm-workspace.yaml"))) return directory;
+  }
+  return deployed;
+})();
+
+/** `module` where it is one of Node's public modules or an existing file of the installation, without detours in its path. */
+function installedModule(module: string): string | null {
+  if (module.startsWith("node:")) return isBuiltin(module) ? module : null;
+  const file = module.startsWith("file:") ? decodedPath(module) : resolve(module);
+  return file.startsWith(`${installation}${sep}`) && existsSync(file) ? pathToFileURL(file).href : null;
+}
+
+/** The path of a file URL, empty where it holds none. */
+function decodedPath(url: string): string {
+  try {
+    return fileURLToPath(url);
+  } catch {
+    return "";
+  }
 }
 
 /**
  * The code locations of the stack's frames, without the function names, which a computed key can set.
  *
- * A message may hold lines that look like frames, so the frames count only where the stack still begins with the exact
- * message; a stack whose message was changed later gives none.
+ * A message may hold lines that look like frames. The frames count only behind the exact message, but a message can be
+ * shortened after the stack was made, and its lost lines then look like frames. So a location counts only where it names
+ * what is installed, which no stored value adds to.
  */
 function throwSites({ message, stack }: Error): readonly string[] {
   if (typeof stack !== "string" || typeof message !== "string") return [];
   const header = message === "" ? "\n" : `: ${message}\n`;
   const at = stack.indexOf(header);
   if (at < 0 || stack.slice(0, at).includes("\n") || (message === "" && stack.slice(0, at).includes(":"))) return [];
-  return stack.slice(at + header.length).split("\n").flatMap((line) =>
-    /^ {4}at (?:async |.* \()?((?:file:\/\/\/|node:|\/)[^\s()]+:\d+:\d+)\)?$/u.exec(line)?.[1] ?? []);
+  return stack.slice(at + header.length).split("\n").flatMap((line) => {
+    const [, module, position] = /^ {4}at (?:async |.* \()?((?:file:\/\/\/|node:|\/)[^\s()]+?)(:\d+:\d+)\)?$/u.exec(line) ?? [];
+    const installed = module === undefined ? null : installedModule(module);
+    return installed === null ? [] : [`${installed}${position ?? ""}`];
+  });
 }

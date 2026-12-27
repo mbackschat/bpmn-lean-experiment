@@ -1,6 +1,8 @@
 import { Buffer } from "node:buffer";
 
 import {
+  DiagnosedFailure,
+  FailureDiagnosis,
   decodeExecutionPublicationExport,
   decodeExecutionPublicationPage,
   decodeExecutionPublicationRequest,
@@ -26,10 +28,7 @@ import {
   ExecutionPublicationCursorError,
   ExecutionPublicationProjectionStatus,
 } from "./execution-publication-contracts.js";
-import {
-  FlowNodeOccurrenceProjectionStatus,
-  occurrenceIdentityText,
-} from "./flow-node-occurrence-projection.js";
+import { occurrenceIdentityText } from "./flow-node-occurrence-projection.js";
 import {
   PostgresqlProjectionReadKind,
   ProjectionNotCurrentError,
@@ -37,6 +36,9 @@ import {
   unavailableProjectionRead,
 } from "./postgresql-projection-read.js";
 import type { PostgresqlProjectionRead } from "./postgresql-projection-read.js";
+
+/** The batches of a page whose caller names no limit, which `decodeExecutionPublicationPage` applies as well. */
+const defaultPageLimit = 50;
 
 /** Configuration for current E1 reads from shared PostgreSQL storage. */
 export type PostgresqlExecutionProjectionReaderOptions = Readonly<{
@@ -50,10 +52,12 @@ export type PostgresqlExecutionProjectionReaderOptions = Readonly<{
  * Reads one complete aligned E1 and occurrence projection from one statement snapshot.
  *
  * `page` and `export` return `NotFound` only when the exact registered instance is absent.
- * Retained corruption, stale or future watermarks, incomplete suffixes, or E1/occurrence drift fail
- * closed as `Unavailable`, which carries a cause unless the projection is only not current. An invalid
- * caller cursor remains an `ExecutionPublicationCursorError`, and PostgreSQL query failures propagate as infrastructure failures. Successful values are detached. Terminal aligned
- * projections use the statement clock because no later producer observation is required.
+ * Everything else that cannot be served fails closed as `Unavailable`. It carries no cause where a later observation ends
+ * it: a projection that is absent, behind, or too old. It carries one where nothing does: a stored gap, a row no writer
+ * leaves, a lost batch, or drift between redundant values. An `ExecutionPublicationCursorError` blames the caller, so it
+ * needs a cursor past the head or a whole retained batch around it. PostgreSQL query failures propagate as infrastructure
+ * failures. Successful values are detached. Terminal aligned projections use the statement clock because no later
+ * producer observation is required.
  */
 export class PostgresqlExecutionProjectionReader {
   readonly #runtime: PostgresqlRuntime;
@@ -94,7 +98,7 @@ export class PostgresqlExecutionProjectionReader {
       values: [
         Buffer.from(processInstanceId, "utf8"),
         request.afterRevision,
-        request.limit ?? 50,
+        request.limit ?? defaultPageLimit,
         exported,
       ],
     });
@@ -110,7 +114,8 @@ export class PostgresqlExecutionProjectionReader {
 /**
  * Registration membership, both projection authorities, the selected suffix, and the database clock
  * belong to one MVCC statement. Splitting them into separate reads would allow a committed population
- * or producer-head advance to be presented as a coherent older result.
+ * or producer-head advance to be presented as a coherent older result. `around_batch` is the last batch before a cursor
+ * that starts none; whether the cursor lies in it takes its payload too (`liesInRetainedBatch`).
  */
 const executionReadSql = `
   WITH statement_clock AS MATERIALIZED (
@@ -135,6 +140,15 @@ const executionReadSql = `
       AND ($4::boolean OR b.from_revision >= $2)
     ORDER BY b.from_revision
     LIMIT CASE WHEN $4::boolean THEN NULL::bigint ELSE $3::bigint END
+  ),
+  around_batch AS MATERIALIZED (
+    SELECT b.*
+    FROM bpmn_platform.operate_execution_publication_batches AS b
+    WHERE b.process_instance_id = $1
+      AND b.from_revision < $2
+      AND NOT EXISTS (SELECT 1 FROM selected_batches AS s WHERE s.from_revision = $2)
+    ORDER BY b.from_revision DESC
+    LIMIT 1
   )
   SELECT
     clock.now_epoch_ms::text,
@@ -167,13 +181,10 @@ const executionReadSql = `
       WHERE n.hosting_process_instance_id = p.process_instance_id
         AND n.occurrence_json::jsonb ->> 'terminal' IS NULL
     )::text AS occurrence_open_count,
-    EXISTS (
-      SELECT 1
-      FROM bpmn_platform.operate_execution_publication_batches AS around
-      WHERE around.process_instance_id = p.process_instance_id
-        AND around.from_revision < $2
-        AND around.through_revision > $2
-    ) AS cursor_inside_batch,
+    around.from_revision::text AS around_from_revision,
+    around.through_revision::text AS around_through_revision,
+    around.command_id AS around_command_id,
+    around.batch_json AS around_batch_json,
     b.from_revision::text,
     b.through_revision::text,
     b.command_id,
@@ -188,6 +199,8 @@ const executionReadSql = `
     ON e.process_instance_id = p.process_instance_id
   LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS o
     ON o.process_instance_id = p.process_instance_id
+  LEFT JOIN around_batch AS around
+    ON around.process_instance_id = e.process_instance_id
   LEFT JOIN selected_batches AS b
     ON b.process_instance_id = e.process_instance_id
   LEFT JOIN bpmn_platform.operate_execution_publication_records AS x
@@ -214,26 +227,41 @@ function decodeRead(
   }
   const instance = decodeExactRegistration(first, populationHead);
   const identity = publicationIdentityForPublicProcessInstance(instance);
-  if (first.status !== ExecutionPublicationProjectionStatus.Healthy) {
-    throw new ProjectionNotCurrentError("the instance has no healthy execution projection");
+  const execution = decodeHeader("execution", identity, {
+    status: first.status,
+    headRevision: first.head_revision,
+    producerHeadRevision: first.producer_head_revision,
+    observedAtEpochMs: first.last_complete_observed_at_epoch_ms,
+  }, first.current_json !== null);
+  const occurrence = decodeHeader("occurrence", identity, {
+    status: first.occurrence_status,
+    headRevision: first.occurrence_head_revision,
+    producerHeadRevision: first.occurrence_producer_head_revision,
+    observedAtEpochMs: first.occurrence_observed_at_epoch_ms,
+  }, true);
+  if (execution === null) throw new ProjectionNotCurrentError("the instance has no execution projection to read");
+  if (occurrence === null) throw new ProjectionNotCurrentError("the instance has no occurrence projection to read");
+  if (exactText(first.occurrence_identity_json, "occurrence identity") !== occurrenceIdentityText(identity)) {
+    throw new TypeError("occurrence identity drifted from registration");
   }
-  const headRevision = positive(first.head_revision, "execution head");
-  const producerHead = positive(first.producer_head_revision, "execution producer head");
-  const observedAfterEpochMs = nonnegative(
-    first.last_complete_observed_at_epoch_ms,
-    "execution completion watermark",
-  );
+  const { headRevision } = execution;
+  // Recovery takes no occurrence page over that knows of a later head than the execution it retains.
+  if (occurrence.producerHeadRevision > headRevision) throw new TypeError("occurrence head passed the execution head");
+  const observedAfterEpochMs = execution.observedAtEpochMs;
+  if (observedAfterEpochMs === null || occurrence.observedAtEpochMs === null || occurrence.headRevision !== headRevision) {
+    throw new ProjectionNotCurrentError("the projections have not reached one head yet");
+  }
   const terminal = first.observation === "closed" &&
     (first.current_process_status === "completed" || first.current_process_status === "cancelled" ||
       first.current_process_status === "failed" || first.current_process_status === "terminated");
-  if (
-    headRevision !== producerHead ||
-    observedAfterEpochMs > nowEpochMs ||
-    (!terminal && nowEpochMs - observedAfterEpochMs > maxAgeMs)
-  ) {
-    throw new ProjectionNotCurrentError("execution projection is not fresh and complete");
+  for (const observedAt of [observedAfterEpochMs, occurrence.observedAtEpochMs]) {
+    if (observedAt > nowEpochMs || (!terminal && nowEpochMs - observedAt > maxAgeMs)) {
+      throw new ProjectionNotCurrentError("the last whole observation is not fresh");
+    }
   }
-  requireAlignedOccurrence(first, identity, headRevision, nowEpochMs, maxAgeMs, terminal);
+  if (terminal && nonnegative(first.occurrence_open_count, "open occurrence count") !== 0) {
+    throw new ProjectionNotCurrentError("terminal occurrence projection retains an open occurrence");
+  }
   const current = decodeExactJson<CurrentCommittedExecution>(first.current_json);
   if (
     current.revision !== headRevision ||
@@ -245,27 +273,21 @@ function decodeRead(
   if (canonicalText(identity) !== canonicalText(storedIdentity)) {
     throw new TypeError("execution identity drifted from registration");
   }
-  if (request.afterRevision > headRevision || first.cursor_inside_batch === true) {
-    throw new ExecutionPublicationCursorError();
-  }
+  if (request.afterRevision > headRevision) throw new ExecutionPublicationCursorError();
   if (
     request.afterRevision !== headRevision &&
     !rows.some((row) => row.from_revision !== null &&
       nonnegative(row.from_revision, "batch cursor") === request.afterRevision)
   ) {
+    if (liesInRetainedBatch(first, identity, request.afterRevision, headRevision)) throw new ExecutionPublicationCursorError();
     // Batches cover every revision below the head, so a cursor that starts none and lies in none shows a lost batch.
     throw new TypeError("a retained execution batch is missing");
   }
   const batches = decodeBatches(rows);
   const throughRevision = batches.at(-1)?.throughRevision ?? request.afterRevision;
-  const page = decodeExecutionPublicationPage({
-    ...identity,
-    requestedAfterRevision: request.afterRevision,
-    pageThroughRevision: throughRevision,
-    headRevision,
-    batches,
-    current: throughRevision === headRevision ? current : null,
-  }, { ...identity, ...request });
+  if (!exported && throughRevision !== headRevision && batches.length !== (request.limit ?? defaultPageLimit)) {
+    throw new TypeError("the retained execution batches end before the head");
+  }
   const value = exported
     ? decodeExecutionPublicationExport({
         format: executionPublicationExportFormat,
@@ -274,7 +296,14 @@ function decodeRead(
         batches,
         current,
       }, identity)
-    : page;
+    : decodeExecutionPublicationPage({
+        ...identity,
+        requestedAfterRevision: request.afterRevision,
+        pageThroughRevision: throughRevision,
+        headRevision,
+        batches,
+        current: throughRevision === headRevision ? current : null,
+      }, { ...identity, ...request });
   return {
     kind: PostgresqlProjectionReadKind.Available,
     read: {
@@ -307,35 +336,78 @@ function decodeExactRegistration(row: ExecutionReadRow, populationHead: number) 
   return instance;
 }
 
-function requireAlignedOccurrence(
-  row: ExecutionReadRow,
-  identity: PublicationIdentity,
-  executionHead: number,
-  nowEpochMs: number,
-  maxAgeMs: number,
-  terminal: boolean,
-): void {
-  if (row.occurrence_status !== FlowNodeOccurrenceProjectionStatus.Healthy) {
-    throw new ProjectionNotCurrentError("the instance has no healthy occurrence projection");
+type ProjectionHeader = Readonly<{
+  headRevision: number;
+  producerHeadRevision: number;
+  /** When the projection was last seen whole, `null` while it is behind its producer. */
+  observedAtEpochMs: number | null;
+}>;
+
+/**
+ * What a projection's row is, by the columns its writers set together (`postgresql-execution-recovery-storage.ts`,
+ * `postgresql-flow-node-occurrence-recovery-storage.ts`): `null` for one that is absent or marked unavailable, which
+ * recovery makes or repairs, and a header for a healthy one. Throws for a gap, which recovery never continues over, and
+ * for columns no writer leaves: a row is observed as whole exactly when it reached its producer's head and `carriesHead`,
+ * the state committed there. The schema gives both tables one set of statuses.
+ */
+function decodeHeader(
+  label: string,
+  { processInstanceId }: PublicationIdentity,
+  row: Readonly<Record<"status" | keyof ProjectionHeader, unknown>>,
+  carriesHead: boolean,
+): ProjectionHeader | null {
+  switch (row.status) {
+    case null:
+    case ExecutionPublicationProjectionStatus.Unavailable:
+      return null;
+    case ExecutionPublicationProjectionStatus.Gap:
+      throw new DiagnosedFailure(FailureDiagnosis.ExecutionHistoryRefused, { processInstanceId });
+    case ExecutionPublicationProjectionStatus.Healthy:
+      break;
+    default:
+      throw new TypeError(`${label} status is unknown`);
   }
-  if (exactText(row.occurrence_identity_json, "occurrence identity") !== occurrenceIdentityText(identity)) {
-    throw new TypeError("occurrence identity drifted from registration");
+  const headRevision = positive(row.headRevision, `${label} head`);
+  const producerHeadRevision = positive(row.producerHeadRevision, `${label} producer head`);
+  const observedAtEpochMs = row.observedAtEpochMs === null ? null
+    : nonnegative(row.observedAtEpochMs, `${label} completion watermark`);
+  if ((headRevision === producerHeadRevision && carriesHead) !== (observedAtEpochMs !== null)) {
+    throw new TypeError(`${label} completion watermark contradicts the projection's head`);
   }
-  const observedAt = nonnegative(
-    row.occurrence_observed_at_epoch_ms,
-    "occurrence completion watermark",
-  );
+  return { headRevision, producerHeadRevision, observedAtEpochMs };
+}
+
+/** Whether `cursor` lies inside a retained batch, which its columns and its payload must agree on. */
+function liesInRetainedBatch(row: ExecutionReadRow, identity: PublicationIdentity, cursor: number, headRevision: number): boolean {
+  if (row.around_from_revision === null) return false;
+  const batch = decodeBatch({
+    from_revision: row.around_from_revision,
+    through_revision: row.around_through_revision,
+    command_id: row.around_command_id,
+    batch_json: row.around_batch_json,
+  });
+  decodeExecutionPublicationPage({
+    ...identity,
+    requestedAfterRevision: batch.fromRevision,
+    pageThroughRevision: batch.throughRevision,
+    headRevision,
+    batches: [batch],
+    current: null,
+  }, { ...identity, afterRevision: batch.fromRevision, limit: 1 });
+  return batch.fromRevision < cursor && cursor < batch.throughRevision;
+}
+
+/** A batch whose redundant columns agree with its payload. */
+function decodeBatch(row: Pick<ExecutionReadRow, "from_revision" | "through_revision" | "command_id" | "batch_json">): CommittedTransitionBatch {
+  const batch = decodeExactJson<CommittedTransitionBatch>(row.batch_json);
   if (
-    positive(row.occurrence_head_revision, "occurrence head") !== executionHead ||
-    positive(row.occurrence_producer_head_revision, "occurrence producer head") !== executionHead ||
-    observedAt > nowEpochMs ||
-    (!terminal && nowEpochMs - observedAt > maxAgeMs)
+    batch.fromRevision !== nonnegative(row.from_revision, "batch from revision") ||
+    batch.throughRevision !== positive(row.through_revision, "batch through revision") ||
+    batch.commandId !== exactByteText(row.command_id)
   ) {
-    throw new ProjectionNotCurrentError("occurrence projection is not aligned and fresh");
+    throw new TypeError("execution batch redundant columns drifted");
   }
-  if (terminal && nonnegative(row.occurrence_open_count, "open occurrence count") !== 0) {
-    throw new ProjectionNotCurrentError("terminal occurrence projection retains an open occurrence");
-  }
+  return batch;
 }
 
 function decodeBatches(rows: readonly ExecutionReadRow[]): CommittedTransitionBatch[] {
@@ -345,14 +417,7 @@ function decodeBatches(rows: readonly ExecutionReadRow[]): CommittedTransitionBa
     if (row.from_revision === null) continue;
     const fromRevision = nonnegative(row.from_revision, "batch from revision");
     if (seen.has(fromRevision)) continue;
-    const batch = decodeExactJson<CommittedTransitionBatch>(row.batch_json);
-    if (
-      batch.fromRevision !== fromRevision ||
-      batch.throughRevision !== positive(row.through_revision, "batch through revision") ||
-      batch.commandId !== exactByteText(row.command_id)
-    ) {
-      throw new TypeError("execution batch redundant columns drifted");
-    }
+    const batch = decodeBatch(row);
     const records = rows.filter((candidate) =>
       candidate.batch_from_revision !== null &&
       nonnegative(candidate.batch_from_revision, "record batch cursor") === fromRevision
@@ -454,7 +519,10 @@ type ExecutionReadRow = PostgresqlRow & Readonly<{
   occurrence_producer_head_revision: unknown;
   occurrence_observed_at_epoch_ms: unknown;
   occurrence_open_count: unknown;
-  cursor_inside_batch: unknown;
+  around_from_revision: unknown;
+  around_through_revision: unknown;
+  around_command_id: unknown;
+  around_batch_json: unknown;
   from_revision: unknown;
   through_revision: unknown;
   command_id: unknown;

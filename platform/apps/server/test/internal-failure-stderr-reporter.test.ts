@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
@@ -76,6 +77,7 @@ test("tells the codes a dependency's failure carries", () => {
     Object.assign(new DatabaseError("invalid input"), { code: "22P02" }),
     Object.assign(new Error("unavailable"), { code: 14 }),
     refused,
+    Object.assign(new RangeError("too large"), { code: "ERR_OUT_OF_RANGE" }),
     new Error("none"),
   ]) reporter({ ...report, error });
 
@@ -87,8 +89,27 @@ test("tells the codes a dependency's failure carries", () => {
     ["DatabaseError", "22P02", undefined],
     ["Error", 14, undefined],
     ["Error", "ERR_SQLITE_ERROR", 1],
+    ["RangeError", "ERR_OUT_OF_RANGE", undefined],
     ["Error", undefined, undefined],
   ]);
+});
+
+test("tells where in the platform and in Node's modules an error was thrown", () => {
+  const lines: string[] = [];
+  const reporter = createStderrInternalFailureReporter((line) => lines.push(line));
+  let thrown: unknown;
+  try {
+    readFileSync("/nowhere/at-all");
+  } catch (error: unknown) {
+    thrown = error;
+  }
+
+  reporter({ ...report, error: thrown });
+
+  const { code, stack } = (JSON.parse(lines[0]!) as { error: { code: string; stack: readonly string[] } }).error;
+  assert.equal(code, "ENOENT");
+  assert.match(stack[0]!, /^node:fs:\d+:\d+$/u);
+  assert.ok(stack.some((site) => /^file:.*internal-failure-stderr-reporter\.test\.ts:\d+:\d+$/u.test(site)));
 });
 
 test("tells of a thrown non-Error only its type", () => {
