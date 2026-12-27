@@ -141,7 +141,11 @@ function queryRefused(error: unknown): boolean {
   return false;
 }
 
-/** After how many reads of a pending command's answer its client asks each time whether the ingress still runs. */
+/**
+ * After how many reads of a pending command's answer its client asks each time whether the ingress still runs. A closed
+ * ingress answers Queries as it stood, `pending` for ever, so the check stays due until one was made: a throttled read or
+ * check does not count as it, or a client whose due reads alone are throttled would read on without end.
+ */
 const readsPerCheck = 8;
 
 /**
@@ -354,8 +358,10 @@ export class PopulationClient implements PopulationHost {
   private async fate(kind: string, command: PopulationCommand, { taken, waits }: { readonly taken: boolean; readonly waits: boolean }): Promise<PopulationResult> {
     let accepted = taken;
     let unread = 0;
-    for (let pauseMs = this.pollMs, reads = 1; ; pauseMs = Math.min(longestPollMs, pauseMs * 1.5), reads += 1) {
-      const held = await this.look(kind, command, reads);
+    for (let pauseMs = this.pollMs, unchecked = 1; ; pauseMs = Math.min(longestPollMs, pauseMs * 1.5), unchecked += 1) {
+      const due = unchecked >= readsPerCheck;
+      const held = await this.look(kind, command, due);
+      if (due && held.kind !== "unread") unchecked = 0;
       switch (held.kind) {
         case "settled": return held;
         case "unknown":
@@ -382,26 +388,34 @@ export class PopulationClient implements PopulationHost {
 
   /**
    * Read number `reads`, from 1, of the answer of a command that was `pending`; `null` while it still is, or while the
-   * server had no room for the read.
+   * server had no room for a read at which no check is due (`readsPerCheck`). At one that is, the read fails, so that its
+   * caller, which counts the reads, makes the same one again.
    */
   async answered(kind: string, command: PopulationCommand, reads: number): Promise<CommandAnswer | null> {
-    const held = await this.look(kind, command, reads);
+    const due = reads % readsPerCheck === 0;
+    const held = await this.look(kind, command, due);
+    if (due && held.kind === "unread") throw held.error;
     if (held.kind === "unknown") throw answerGone(command);
     return held.kind === "settled" ? held.answer : null;
   }
 
   /**
-   * Read number `reads`, from 1, of what became of a command: `unknown` when neither the ingress nor a record holds it,
-   * `unread` when the server had no room for it. A closed ingress answers Queries as it stood, `pending` for ever, so every `readsPerCheck`th read asks whether it runs.
+   * One read of what became of a command: `unknown` when neither the ingress nor a record holds it, `unread` when the
+   * server had no room for it. When the check is `due`, a `pending` answer is told only once the ingress was seen to run,
+   * and `unread` says as well that the check was not finished.
    */
-  private async look(kind: string, command: PopulationCommand, reads: number): Promise<Look> {
-    const read = () => this.recorded(command.commandId, populationCommandDigest(kind, command)).catch((error: unknown): Look => {
+  private async look(kind: string, command: PopulationCommand, due: boolean): Promise<Look> {
+    const unread = (error: unknown): Look => {
       if (queryRefused(error)) return { kind: "unread", error };
       throw error;
-    });
+    };
+    const read = () => this.recorded(command.commandId, populationCommandDigest(kind, command)).catch(unread);
     let held = await read();
     if (held.kind === "pending") {
-      if (reads % readsPerCheck !== 0 || !await this.closed()) return held;
+      if (!due) return held;
+      const closed = await this.closed().catch(unread);
+      if (closed === false) return held;
+      if (closed !== true) return closed;
       // It may have settled the command and closed since that read.
       held = await read();
     }
