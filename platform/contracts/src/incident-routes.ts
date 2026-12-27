@@ -14,7 +14,7 @@ export function incidentsPath(): string {
   return incidentsBasePath;
 }
 
-/** Public detail route for one complete generation-1 incident identity. */
+/** Public detail route for one complete incident identity, its generation included. */
 export function incidentDetailPath(incidentId: PublicEffectIncidentId): string {
   const decoded = decodePublicEffectIncidentId(incidentId, "incident detail identity");
   return `${incidentsBasePath}/${encodeURIComponent(decoded.effectId.processInstanceId)}/${encodeURIComponent(decoded.effectId.elementId)}/${decoded.effectId.activation}/generations/${decoded.generation}`;

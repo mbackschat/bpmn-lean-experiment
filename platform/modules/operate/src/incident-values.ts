@@ -133,14 +133,6 @@ export function snapshotActionBinding(value: IncidentActionBinding): IncidentAct
   };
 }
 
-/**
- * Whether the incident audit can record an action on this incident. Both audit stores hold generation 1 only, and an
- * event they refuse stops every later one, so such an action is refused before its reservation writes the event.
- */
-export function isAuditableIncident(incidentId: IncidentId): boolean {
-  return incidentId.generation === 1;
-}
-
 export function snapshotActionResult(value: IncidentActionResult): IncidentActionResult {
   if (!isRecord(value) || typeof value.state !== "string") {
     throw new TypeError("incident action result is malformed");

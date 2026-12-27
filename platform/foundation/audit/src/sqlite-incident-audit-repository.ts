@@ -25,7 +25,7 @@ import type {
   AuditStreamSnapshot,
 } from "./bounded-audit-snapshot.js";
 
-const schemaEpoch = 3;
+const schemaEpoch = 4;
 const defaultBusyTimeoutMs = 5_000;
 const expectedSchemaObjects = [
   ["index", "incident_audit_host_ordinal", "incident_audit_events"],
@@ -47,7 +47,9 @@ const tableSql = `
     incident_activation INTEGER NOT NULL CHECK (
       incident_activation > 0 AND incident_activation <= 9007199254740991
     ),
-    incident_generation INTEGER NOT NULL CHECK (incident_generation = 1),
+    incident_generation INTEGER NOT NULL CHECK (
+      incident_generation > 0 AND incident_generation <= 9007199254740991
+    ),
     action_kind TEXT NOT NULL CHECK (
       action_kind IN ('retryIncident', 'cancelIncidentProcess')
     ),

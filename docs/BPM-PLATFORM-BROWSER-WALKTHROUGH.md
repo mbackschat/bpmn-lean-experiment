@@ -288,7 +288,7 @@ Both incidents publish **Retry** and **Cancel Process**, because the CIB Seven p
 
 ## 9. Retry and cancel
 
-Open the retry-profile incident and choose **Retry**. If the response is transport-indeterminate, use **Submit Retry again** to retain the exact action identity. The incident should leave the current collection when the Process completes.
+Open the retry-profile incident and choose **Retry**. If the response is transport-indeterminate, use **Submit Retry again** to retain the exact action identity. The incident should leave the current collection when the Process completes. If the step fails again, it returns as generation 2 and can be retried or cancelled again; the detail then warns that another Retry calls the handler again.
 
 Open the remaining incident and choose **Cancel Process**. The confirmation dialog initially focuses **Keep Process running** and explains that cancellation removes all remaining live work. Choose **Cancel root Process** only after reviewing that scope.
 

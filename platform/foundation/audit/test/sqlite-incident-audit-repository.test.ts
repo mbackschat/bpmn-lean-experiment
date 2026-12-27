@@ -286,7 +286,7 @@ test("rejects the previous incident-audit schema epoch without migration", () =>
     repository.close();
     const { DatabaseSync } = requireSqlite();
     const database = new DatabaseSync(databaseFile);
-    database.exec("PRAGMA user_version = 1");
+    database.exec("PRAGMA user_version = 3");
     database.close();
     assert.throws(
       () => new SqliteIncidentAuditRepository(databaseFile),

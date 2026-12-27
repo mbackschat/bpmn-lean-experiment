@@ -198,13 +198,13 @@ export class IncidentOperationsShowcaseRuntime {
 
 /**
  * The probe operation of `scenarios/service-task-effect`, the Process this showcase starts: each occurrence fails
- * technically until its job's runs are used up, opening an incident, and every later run succeeds. The request's count
- * of incidents decides it, so an operator's Retry, a replaced Worker and a transport retry all see the same answer.
+ * technically until its job's runs are used up, opening an incident, fails once more after the first Retry, and every
+ * later run succeeds. The request's count of incidents decides it, so an operator's Retry, a replaced Worker and a transport retry all see the same answer.
  */
 const incidentEffects = configuredEffectHandler([{
   protocol: "urn:bpmn-lean:effect-protocol:activity-v1",
   operation: "urn:bpmn-lean:effect-operation:probe-v1",
-  technicalFailures: 1,
+  technicalFailures: 2,
   result: { kind: "success", localPatch: [] },
 }]);
 

@@ -105,6 +105,7 @@ function ActionDetails({ event }: Readonly<{ event: WorkAuditEvent | IncidentAud
     <dl className={styles.facts}>
       <div><dt>{"taskId" in event ? "Task" : "Service task"}</dt><dd>{occurrence.elementId}</dd></div>
       <div><dt>Occurrence</dt><dd>{occurrence.activation}</dd></div>
+      {"incidentId" in event ? <div><dt>Generation</dt><dd>{event.incidentId.generation}</dd></div> : null}
       <div><dt>Action ID</dt><dd>{"action" in event ? event.action.actionId : event.actionId}</dd></div>
       <div><dt>Event ID</dt><dd>{event.eventId}</dd></div>
     </dl>

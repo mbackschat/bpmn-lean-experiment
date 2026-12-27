@@ -20,14 +20,14 @@ Required scope is one complete current incident snapshot over Product 2-confirme
 
 Optional scope is an explicit manual refresh control. It may be omitted without changing the contract. The exact actor filter on the authorized audit collection is required.
 
-Excluded scope includes general BPMN cancellation, a second incident generation, causes, stack traces, retry or attempt counts, arbitrary effect repair, job editing, token movement, general variable editing, migration, Event History rendering, Temporal Workflow control, Process instances not confirmed by Product 2, and every M5 history or mining surface.
+Excluded scope includes general BPMN cancellation, causes, stack traces, retry or attempt counts, arbitrary effect repair, job editing, token movement, general variable editing, migration, Event History rendering, Temporal Workflow control, Process instances not confirmed by Product 2, and every M5 history or mining surface.
 
 ## Selected decisions
 
 1. Product 1 adds a closed current-incident Query and a cohesive `process-operations` API. Product 2 never consumes the diagnostic trace Query.
 2. Definitions delivers the existing complete confirmed publication `{ instance, locator }` to Operate. The opaque locator bytes and codec remain Product 1-owned and byte-identical to the locator already used by Work.
 3. Operate fresh-queries every nonclosed confirmed registration and returns one all-or-error current snapshot. A successful zero-incident observation means active with no incident; only an exact matching terminal receipt means closed.
-4. Product 2 publishes only the engine's exact generation-1 incident and matching Retry/Cancel interactions. It adds no cause, priority, retry count, host identity, or inferred status. An open incident it cannot present is not published as an incident but told by its step and a fixed reason ([notices](#incidents-product-2-cannot-present)).
+4. Product 2 publishes only the engine's exact current incident, of any generation, and its matching Retry/Cancel interactions. It adds no cause, priority, retry count, host identity, or inferred status. An open incident it cannot present is not published as an incident but told by its step and a fixed reason ([notices](#incidents-product-2-cannot-present)).
 5. One configured operations group authorizes incident list, detail, actions, and incident audit. The fake development actor belongs to both the existing `reviewers` group and the new `operators` group.
 6. Every action ID is durably bound to actor, exact published interaction, and complete incident identity before Product 1 is called. Equivalent retries converge; changed content conflicts.
 7. Distinct Retry and Cancel action IDs are independently durable and may both reach Product 1. Product 2 assigns no priority and does not choose a semantic winner; the existing Workflow input order and semantic transition produce the exact outcomes.
@@ -210,9 +210,19 @@ reserved -> submitting -> committed
 indeterminate -> submitting
 ```
 
-The reservation binds action ID, actor ID, exact interaction kind and content, hosting Process identity, and complete generation-1 incident identity before any Product 1 call. A Retry or Cancel of a later generation is refused as a conflict before anything is reserved, because the incident audit records generation 1 only and an event it refuses would hold up every later one. Only a won `reserved` or reconciliation-owned `indeterminate` transition initiates a call. `submitting` after restart is retried only with the same content-bound command; a concurrent equivalent request in one running server never adds another live call. Local mode reconciles its `submitting` and `indeterminate` actions once at every start, all at once and for at most ten seconds; a later answer is still recorded, and an action that cannot be reconciled, or whose row or identity cannot be read, goes to the operator log without stopping the start. No database transaction spans Product 1.
+The reservation binds action ID, actor ID, exact interaction kind and content, hosting Process identity, and complete incident identity, its generation included, before any Product 1 call. Only a won `reserved` or reconciliation-owned `indeterminate` transition initiates a call. `submitting` after restart is retried only with the same content-bound command; a concurrent equivalent request in one running server never adds another live call. Local mode reconciles its `submitting` and `indeterminate` actions once at every start, all at once and for at most ten seconds; a later answer is still recorded, and an action that cannot be reconciled, or whose row or identity cannot be read, goes to the operator log without stopping the start. No database transaction spans Product 1.
 
 Equivalent retries return or reconcile the retained action. Another actor receives 403; changed content under the same action ID receives 409. Distinct action IDs are distinct explicit inputs. If authorized operators race Retry and Cancel, both reservations may cross Product 1, the Workflow orders the Updates, and Product 2 records each exact result. Product 2 makes no one-winner, one-call, or Retry-before-Cancel request-priority claim. At most one semantic transition can commit from the incident state, as the graduated engine specifications already establish.
+
+### Repeated repairs
+
+A step that fails again after a Retry opens the next generation of its incident. Retry and Cancel are offered on every generation, without a limit on their number, and each action is reserved, recovered and recorded with the generation it was taken on (owner, 2026-12-27). Migration 0020 brings a shared database there with its records kept; a local data directory of an earlier release is refused with the message that asks for a new, empty one.
+
+An action never moves to another generation. One action ID names one generation, so a repeat of an earlier repair returns that repair's retained result, and the same ID with another generation receives 409. An action whose generation is over when it arrives receives 409 before anything is stored. If the generation ends only after that check, through another operator or a repair in between, Product 1 refuses the command in the step that would have applied it, and Product 2 records it as rejected. The newer failure stays open in both cases.
+
+An answer lost after the engine committed is found again by sending the same content-bound command, also when later generations have opened since, for as long as the engine remembers the command ([repeated inputs](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#repeated-inputs)). A command that never reached the engine is judged against the state it then meets, and is rejected when its generation is over.
+
+A repeated Retry calls the step's handler again under a new idempotency key, so a write outside the Process can happen again. The incident screen says so beside the Retry action from generation 2 on. When a refused or rejected action's incident is no longer current, the screen says that, and that a later failure is listed as a new generation.
 
 ## Platform audit
 
@@ -242,7 +252,7 @@ type IncidentAuditRequest = DeepReadonly<{
   incidentProcessInstanceId?: string;
   incidentElementId?: string;
   incidentActivation?: number;
-  incidentGeneration?: 1;
+  incidentGeneration?: number;
   actionKind?: "retryIncident" | "cancelIncidentProcess";
   cursor?: string;
   limit?: number;
@@ -324,7 +334,7 @@ The refinement relation is exact: for each addressed nonterminal Workflow, the Q
 
 Delivery and restart risk lies in the Product 2 action/result boundary. Reservation occurs before submission, every retry uses the same content-bound command, and possibly transmitted work never becomes a different dispatchable action. Ordering of distinct action IDs remains the existing Workflow Update order. Actor authorization and durable storage add no semantic input until the exact Update call. Replay must remain green because the Query handler is deterministic over Workflow state and adds no nondeterministic source.
 
-The smallest executable witness starts two Product 2-confirmed instances through the real server. Both reach one current generation-1 incident. An authorized operator retries the first through response loss and server restart, observes one committed retry and later successful Process completion, and cancels the second across Worker replacement, observes a committed Cancel and exact cancelled receipt, and replays both histories. A native Temporal cancellation mutation, trace-derived snapshot mutation, configured Schedule-base locator substitution, action-content substitution, and cancelled-receipt-as-action-success mutation must each fail.
+The smallest executable witness starts two Product 2-confirmed instances through the real server. Both reach one current generation-1 incident. An authorized operator retries the first through response loss and server restart, observes one committed retry, retries the step's second failure as generation 2, observes later successful Process completion, and cancels the second across Worker replacement, observes a committed Cancel and exact cancelled receipt, and replays both histories. A native Temporal cancellation mutation, trace-derived snapshot mutation, configured Schedule-base locator substitution, action-content substitution, and cancelled-receipt-as-action-success mutation must each fail.
 
 ## Required evidence
 
@@ -361,7 +371,7 @@ Required:
 
 - one dedicated current-incident Product 1 Query and cohesive engine operation over the existing opaque locator;
 - complete confirmed registration delivery to Operate and all-or-error current aggregation;
-- exact generation-1 incident and engine-published Retry/Cancel interactions;
+- the exact incident of any generation and engine-published Retry/Cancel interactions;
 - configured operator-group authorization, durable content-bound actions, and incident-action audit;
 - Operations tabs, responsive collection, full-width detail, diagram highlight, confirmation, and live browser evidence.
 
@@ -375,7 +385,7 @@ Excluded:
 - cached or persisted incident rows as current authority;
 - cause, exception, stack, retry count, Activity attempt, host retry, raw engine identity, or private locator exposure;
 - platform-created occurrence identity, Cancel interaction, action priority, semantic result, or success from absence;
-- arbitrary Process cancellation, nested-scope selection, compensation, variable repair, token movement, job editing, second incidents, or incident migration;
+- arbitrary Process cancellation, nested-scope selection, compensation, variable repair, token movement, job editing, or incident migration;
 - authentication providers, tenancy, production security, external starts, M5 history/mining, and Temporal operator-console replacement.
 
 ## Versioning and implementation boundary
