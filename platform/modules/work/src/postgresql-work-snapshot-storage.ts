@@ -1,4 +1,4 @@
-import type { PublicWorkTask } from "@bpmn-lean/platform-contracts";
+import type { PublicWorkTask, UnsupportedTask } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
   PostgresqlSession,
@@ -35,6 +35,12 @@ export type PreparedWorkSnapshotItem = Readonly<{
 export type PreparedWorkSnapshotTask = Readonly<{
   task: PublicWorkTask["task"];
   structuredTask: BoundHumanTaskDefinitionV1 | null;
+}>;
+
+/** One Process's open work: the tasks Work presents and the notices of the ones it cannot. */
+export type PreparedWorkSnapshotWork = Readonly<{
+  tasks: readonly PreparedWorkSnapshotTask[];
+  unsupportedTasks: readonly UnsupportedTask[];
 }>;
 
 export const WorkSnapshotObservationKind = {
@@ -127,7 +133,7 @@ export async function applyPreparedWorkSnapshot(
   session: PostgresqlSession,
   preparedValue: PreparedWorkSnapshotItem,
   observationKind: WorkSnapshotObservationKind,
-  tasksValue: readonly PreparedWorkSnapshotTask[],
+  workValue: PreparedWorkSnapshotWork,
   maximumTasks: number,
 ): Promise<void> {
   const prepared = structuredClone(preparedValue);
@@ -205,17 +211,19 @@ export async function applyPreparedWorkSnapshot(
   }
 
   let observation = observationKind;
-  let tasks = tasksValue.map((itemValue) => structuredClone(itemValue));
+  let { tasks, unsupportedTasks } = structuredClone(workValue);
   if (current.observation === "closed") {
     observation = WorkSnapshotObservationKind.RetainedClosed;
     tasks = [];
+    unsupportedTasks = [];
   } else if (!sameJson(current, prepared.currentRegistration)) {
     return;
   }
-  if (tasks.length > maximumTasks) {
+  const count = tasks.length + unsupportedTasks.length;
+  if (count > maximumTasks) {
     throw new PostgresqlWorkSnapshotStoredValueError();
   }
-  if (observation !== WorkSnapshotObservationKind.Open && tasks.length !== 0) {
+  if (observation !== WorkSnapshotObservationKind.Open && count !== 0) {
     throw new PostgresqlWorkSnapshotStoredValueError();
   }
   const normalized = normalizePreparedTasks(tasks, current);
@@ -271,7 +279,8 @@ export async function applyPreparedWorkSnapshot(
       UPDATE bpmn_platform.work_snapshot_generation_items
       SET state = 'succeeded',
           observed_at = CASE WHEN $3 THEN clock_timestamp() ELSE NULL END,
-          expected_observation = $4
+          expected_observation = $4,
+          unsupported_tasks_json = $5
       WHERE generation = $1
         AND population_ordinal = $2
         AND state = 'pending'
@@ -281,6 +290,7 @@ export async function applyPreparedWorkSnapshot(
       prepared.populationOrdinal,
       observation !== WorkSnapshotObservationKind.RetainedClosed,
       nextObservation,
+      JSON.stringify(unsupportedTasks),
     ],
   });
   if (succeeded.rowCount !== 1) throw new PostgresqlWorkSnapshotStoredValueError();

@@ -1,3 +1,5 @@
+import { decodeUnsupportedEntries, decodeUnsupportedIncident } from "@bpmn-lean/platform-contracts";
+
 import type {
   CancelIncidentProcessInteraction,
   ConfirmedProcessOperationsPublication,
@@ -50,7 +52,7 @@ export function snapshotObservationResult(
       }
       return { status: value.status };
     case "observed": {
-      if (!hasOnlyKeys(value, ["status", "incidents"]) || !Array.isArray(value.incidents)) {
+      if (!hasOnlyKeys(value, ["status", "incidents", "unsupportedIncidents"]) || !Array.isArray(value.incidents)) {
         throw new TypeError("incident observation is malformed");
       }
       const incidents = value.incidents.map((candidate) =>
@@ -61,7 +63,15 @@ export function snapshotObservationResult(
           throw new TypeError("incident observation is not canonically ordered");
         }
       }
-      return { status: "observed", incidents };
+      return {
+        status: "observed",
+        incidents,
+        unsupportedIncidents: decodeUnsupportedEntries(
+          value.unsupportedIncidents,
+          "unsupportedIncidents",
+          decodeUnsupportedIncident,
+        ),
+      };
     }
     default:
       throw new TypeError("incident observation has an unsupported status");

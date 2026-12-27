@@ -1,4 +1,10 @@
-import { comparePublicIncidents, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import {
+  comparePublicIncidents,
+  DiagnosedFailure,
+  FailureDiagnosis,
+  publicUnsupportedEntries,
+} from "@bpmn-lean/platform-contracts";
+import type { PublicUnsupportedIncident } from "@bpmn-lean/platform-contracts";
 
 import type {
   CurrentIncident,
@@ -51,6 +57,7 @@ export class IncidentAggregationService {
       throw new IncidentSnapshotUnavailableError();
     }
     const incidents: CurrentIncident[] = [];
+    const unsupported: PublicUnsupportedIncident[] = [];
     let incomplete = false;
     let firstCause: unknown;
     for (const registration of registrations) {
@@ -74,6 +81,9 @@ export class IncidentAggregationService {
                 incident: structuredClone(published.incident),
                 availableInteractions: structuredClone(published.interactions),
               });
+            }
+            for (const entry of result.unsupportedIncidents) {
+              unsupported.push({ hostingInstance: structuredClone(registration.instance), entry });
             }
             break;
           case "closed":
@@ -103,11 +113,12 @@ export class IncidentAggregationService {
         });
       }
     }
-    if (incidents.length > this.#maxIncidents || incomplete) {
+    if (incidents.length + unsupported.length > this.#maxIncidents || incomplete) {
       throw new IncidentSnapshotUnavailableError(firstCause);
     }
     incidents.sort(comparePublicIncidents);
-    return { incidents };
+    const unsupportedIncidents = publicUnsupportedEntries(unsupported);
+    return { incidents, ...(unsupportedIncidents === null ? {} : { unsupportedIncidents }) };
   }
 
   async registration(

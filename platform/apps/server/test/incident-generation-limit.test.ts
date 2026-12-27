@@ -63,7 +63,7 @@ function open(directory: string, processes: SqliteProcessInstanceRepository) {
   const gateway = {
     observeIncidents: async ({ hostingProcessInstanceId }: Readonly<{ hostingProcessInstanceId: string }>) => {
       engineCalls.push("observe");
-      return { status: "observed", incidents: [published(hostingProcessInstanceId)] };
+      return { status: "observed", incidents: [published(hostingProcessInstanceId)], unsupportedIncidents: [] };
     },
     submitIncidentOperation: async ({ stimulus }: Readonly<{ stimulus: IncidentActionRequest & { commandId: string } }>) => {
       engineCalls.push(stimulus.kind);

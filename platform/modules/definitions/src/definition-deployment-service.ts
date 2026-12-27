@@ -10,7 +10,10 @@ import type {
   HumanTaskCatalogProjectionBinding,
   HumanTaskCatalogProjectionResult,
 } from "@bpmn-lean/platform-bpmn-definition-projection";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
+import { recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
+import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   DefinitionArtifactIntegrityError,
@@ -47,8 +50,8 @@ import { UnproducibleVersion, readPendingVersion, registerRetainedDefinitionVers
 const structuredHumanWorkProfile = "bpmn-2.0.2";
 
 /**
- * How long reconciliation waits before each further round over the versions the engine had no room for, so that a full
- * population queue can drain meanwhile; 7.75 s in all, since the local server's start waits for it.
+ * How long reconciliation waits before each further round over the versions the engine had no room for or did not answer,
+ * so that a full population queue can drain meanwhile; 7.75 s in all, since the local server's start waits for it.
  */
 const registrationRetryDelaysMs = [250, 500, 1_000, 2_000, 4_000] as const;
 
@@ -58,6 +61,9 @@ type HumanTaskCatalogProjector = Readonly<{
     binding: HumanTaskCatalogProjectionBinding,
   ): HumanTaskCatalogProjectionResult | Promise<HumanTaskCatalogProjectionResult>;
 }>;
+
+/** `unanswered` holds the failures of the registrations the engine gave no answer to or whose answer was not stored. */
+type RegistrationRound = Readonly<{ complete: boolean; unanswered: readonly unknown[] }>;
 
 /**
  * Admission and accepted-only persistence for one exact BPMN definition source, then its registration with the engine,
@@ -179,37 +185,52 @@ export class DefinitionDeploymentService {
 
   /**
    * Registers every pending version with the engine, each process's in version order, as recovery does before any
-   * start, Schedule or publication of a version is reconciled. A version the engine has no room for holds up only its
-   * own process: it is asked for again after each of `registrationRetryDelaysMs`, and one still not taken stays pending
-   * without failing the caller. One the engine refused without deciding about the version, as for a wrong setting, holds
+   * start, Schedule or publication of a version is reconciled. A version the engine has no room for or did not answer
+   * holds up only its own process: it is asked for again after each of `registrationRetryDelaysMs`, and one still not
+   * decided stays pending without failing the caller, `reportFailure` being told of the unanswered one. One the engine refused without deciding about the version, as for a wrong setting, holds
    * up its own process too, but no wait ends that: `reportFailure` is told of it once, and the next recovery asks again.
    * The same holds for a version whose row or retained source cannot be read or registered as it is. One of no usable
    * number holds up every version of its process, and while one does not even tell its process, no version registers. A
-   * transport failure ends the reconciliation.
+   * silent engine ends the caller's wait but not the reconciliation, which records an answer that comes later.
    */
-  async reconcileAll({ reportFailure }: Readonly<{ reportFailure: (error: unknown) => void }>): Promise<void> {
+  async reconcileAll({ reportFailure, ...options }: StartRecoveryOptions): Promise<void> {
+    let ended = false;
+    await recoverAtStart([null], async () => {
+      try {
+        await this.#registerAllPending(reportFailure);
+      } finally {
+        ended = true;
+      }
+    }, { reportFailure, ...options });
+    if (!ended) reportFailure(new DiagnosedFailure(FailureDiagnosis.EngineRegistrationUnanswered));
+  }
+
+  async #registerAllPending(reportFailure: (error: unknown) => void): Promise<void> {
     const held = new Set<string>();
-    const registerPending = async (): Promise<boolean> => await this.#registerPending(held, reportFailure);
-    let complete = await registerPending();
+    let round = await this.#registerPending(held, reportFailure);
     for (const delayMs of registrationRetryDelaysMs) {
-      if (complete) return;
+      if (round.complete) return;
       await this.#wait(delayMs);
-      complete = await registerPending();
+      round = await this.#registerPending(held, reportFailure);
+    }
+    for (const cause of round.unanswered) {
+      reportFailure(new DiagnosedFailure(FailureDiagnosis.EngineRegistrationUnanswered, { cause }));
     }
   }
 
   /**
-   * One round over the pending versions of every process but the `held` ones, to which it adds; `false` when the engine
-   * had no room for one, so that another round may register it.
+   * One round over the pending versions of every process but the `held` ones, to which it adds. It is not complete when
+   * the engine had no room for one or failed to answer for it, so that another round may register it.
    */
-  async #registerPending(held: Set<string>, reportFailure: (error: unknown) => void): Promise<boolean> {
+  async #registerPending(held: Set<string>, reportFailure: (error: unknown) => void): Promise<RegistrationRound> {
     const notTaken = new Set<string>();
+    const unanswered: unknown[] = [];
     let versions: ReadonlyArray<PendingDefinitionReference>;
     try {
       versions = await this.#repository.listPendingEngineRegistrations();
     } catch (error: unknown) {
       reportFailure(error);
-      return true;
+      return { complete: true, unanswered };
     }
     for (const pending of versions) {
       if (notTaken.has(pending.processId) || held.has(pending.processId)) continue;
@@ -228,10 +249,13 @@ export class DefinitionDeploymentService {
         else if (error instanceof DefinitionRegistrationUndecidedError || error instanceof DefinitionArtifactIntegrityError) {
           held.add(pending.processId);
           reportFailure(error);
-        } else throw error;
+        } else {
+          notTaken.add(pending.processId);
+          unanswered.push(error);
+        }
       }
     }
-    return notTaken.size === 0;
+    return { complete: notTaken.size === 0, unanswered };
   }
 
   async listLatestDefinitions(): Promise<ReadonlyArray<DefinitionMetadata>> {

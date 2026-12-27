@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import {
   FakeActorResolver,
+  OperationsAuthorizationPolicy,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 
@@ -28,6 +29,32 @@ const definition = {
   startCapabilities: { messageStarts: [], timerStarts: [] },
   sourceOverlay: null,
 };
+
+test("keeps the readable tasks beside one it cannot present and tells only operations of that one", async () => {
+  const notice = { processInstanceId: "called-a", elementId: "Assigned", reason: "assignee" };
+  const observations: Record<string, WorkObservation> = {
+    "host-a": { status: "open", openUserTasks: [openTask("Review", "reviewers", 1)], unsupportedTasks: [notice] },
+    "host-b": { status: "open", openUserTasks: [], unsupportedTasks: [{ ...notice, processInstanceId: "host-b" }, notice] },
+  };
+  const operations = await createService(observations, { actorGroups: ["reviewers", "operators"] }).listTasks();
+  assert.deepEqual(operations.tasks.map(({ task }) => task.id.elementId), ["Review"]);
+  assert.deepEqual(operations.unsupportedTasks?.map(({ hostingInstance, entry }) => [hostingInstance.processInstanceId, entry]), [
+    ["host-a", notice],
+    ["host-b", notice],
+    ["host-b", { ...notice, processInstanceId: "host-b" }],
+  ]);
+  assert.deepEqual(decodeWorkTaskSnapshot(JSON.parse(JSON.stringify(operations)) as unknown), operations);
+
+  const reviewer = await createService(observations).listTasks();
+  assert.deepEqual(reviewer, { tasks: operations.tasks });
+
+  const limited = createService(observations, { limits: { maxProcesses: 10, maxTasks: 3 } });
+  await assert.rejects(limited.listTasks(), WorkSnapshotUnavailableError);
+  const unknownReason = createService({
+    "host-a": { status: "open", openUserTasks: [], unsupportedTasks: [{ ...notice, reason: "weather" }] },
+  }, { registrations: [registration("host-a")] });
+  await assert.rejects(unknownReason.listTasks(), DiagnosedFailure);
+});
 
 test("fails the complete snapshot when any current host is unavailable", async () => {
   const observations: Record<string, WorkObservation> = {
@@ -79,7 +106,7 @@ test("projects actor-visible tasks only after exact system aggregation", async (
   });
 
   const system = await service.observeSystemTasks();
-  assert.equal(system.length, 4);
+  assert.equal(system.tasks.length, 4);
   const snapshot = await service.listTasks();
   assert.deepEqual(snapshot.tasks.map(({ hostingInstance, task }) => [
     hostingInstance.processInstanceId,
@@ -160,7 +187,7 @@ test("classifies every registration state without producing a partial snapshot",
         recorded.push([processInstanceId, observation]);
       },
     });
-    assert.equal((await service.observeSystemTasks()).length, example.expected.tasks, example.name);
+    assert.equal((await service.observeSystemTasks()).tasks.length, example.expected.tasks, example.name);
     assert.deepEqual(recorded, example.expected.observations, example.name);
   }
 
@@ -204,6 +231,14 @@ test("enforces both configured aggregation ceilings", async () => {
   }
 });
 
+test("counts only the hosts that are not closed toward the Process ceiling", async () => {
+  const service = createService({ "host-c": { status: "open", openUserTasks: [openTask("Review", "reviewers", 1)] } }, {
+    registrations: [registration("host-a", "closed"), registration("host-b", "closed"), registration("host-c")],
+    limits: { maxProcesses: 1, maxTasks: 10 },
+  });
+  assert.equal((await service.listTasks()).tasks.length, 1);
+});
+
 test("narrows an engine-observed task to the fields the Work contract owns", async () => {
   const service = createService({
     "host-a": {
@@ -231,7 +266,7 @@ test("narrows an engine-observed task to the fields the Work contract owns", asy
 });
 
 type WorkObservation =
-  | { status: "open"; openUserTasks: readonly ReturnType<typeof openTask>[] | readonly unknown[] }
+  | { status: "open"; openUserTasks: readonly unknown[]; unsupportedTasks?: readonly unknown[] }
   | { status: "closed" | "unknown" | "unavailable" };
 
 type ServiceOptions = Readonly<{
@@ -241,6 +276,7 @@ type ServiceOptions = Readonly<{
     observation: "active" | "closed" | "indeterminate",
   ) => Promise<void>;
   limits?: Readonly<{ maxProcesses: number; maxTasks: number }>;
+  actorGroups?: string[];
   readHumanTaskCatalog?: () => Promise<ReturnType<typeof humanTaskCatalog> | null>;
 }>;
 
@@ -257,15 +293,20 @@ function createService(
     },
     gateway: {
       observeOpenWork: async ({ hostingProcessInstanceId }: { hostingProcessInstanceId: string }) =>
-        structuredClone(observations[hostingProcessInstanceId]) as never,
+        structuredClone(withNotices(observations[hostingProcessInstanceId])) as never,
     },
-    actors: new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] }),
+    actors: new FakeActorResolver({ id: "demo-user", groups: options.actorGroups ?? ["reviewers"] }),
     authorization: new TaskAuthorizationPolicy(),
+    operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     catalogs: {
       readHumanTaskCatalog: options.readHumanTaskCatalog ?? (async () => null),
     },
     limits: options.limits ?? { maxProcesses: 10, maxTasks: 20 },
   });
+}
+
+function withNotices(observation: WorkObservation | undefined) {
+  return observation?.status === "open" ? { unsupportedTasks: [], ...observation } : observation;
 }
 
 function registration(

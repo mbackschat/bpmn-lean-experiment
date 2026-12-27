@@ -1,4 +1,4 @@
-import type { ProjectionRead } from "@bpmn-lean/platform-contracts";
+import type { ProjectionRead, PublicUnsupportedTask } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
   PostgresqlRuntime,
@@ -11,11 +11,12 @@ import {
   numeric,
 } from "./postgresql-work-values.js";
 import { requireMaximumAge } from "./postgresql-work-snapshot-generation.js";
-import type { SystemWorkTask } from "./work-service.js";
+import type { SystemWorkSnapshot, SystemWorkTask } from "./work-service.js";
 import { WorkSnapshotUnavailableError } from "./work-service.js";
 import {
   decodeStoredOpenWorkTask,
   decodeStoredStructuredTask,
+  decodeStoredUnsupportedTasks,
 } from "./work-task-projection.js";
 import {
   requireNonnegativeSafeInteger,
@@ -41,7 +42,7 @@ export class PostgresqlWorkSnapshotReader {
     this.#options = options;
   }
 
-  async read(): Promise<ProjectionRead<readonly SystemWorkTask[]>> {
+  async read(): Promise<ProjectionRead<SystemWorkSnapshot>> {
     const result = await this.#options.runtime.query<SnapshotReadRow>({
       text: workSnapshotReadSql,
       values: [
@@ -84,6 +85,9 @@ const workSnapshotReadSql = `
         WHERE counted.generation = generation.generation) AS item_count,
       (SELECT count(*) FROM bpmn_platform.work_snapshot_generation_items AS counted
         WHERE counted.generation = generation.generation
+          AND counted.expected_observation <> 'closed') AS open_item_count,
+      (SELECT count(*) FROM bpmn_platform.work_snapshot_generation_items AS counted
+        WHERE counted.generation = generation.generation
           AND counted.state = 'succeeded') AS actual_succeeded_count,
       (SELECT count(*) FROM bpmn_platform.work_snapshot_tasks AS counted
         WHERE counted.generation = generation.generation) AS task_count,
@@ -99,7 +103,10 @@ const workSnapshotReadSql = `
         AND generation.target_population_head = control.population_head
         AND generation.materialized_through = control.population_head
         AND generation.succeeded_count = control.population_head
-        AND control.population_head <= $2
+        AND (SELECT count(*)
+          FROM bpmn_platform.work_snapshot_generation_items AS counted
+          WHERE counted.generation = generation.generation
+            AND counted.expected_observation <> 'closed') <= $2
         AND (SELECT count(*) FROM bpmn_platform.work_snapshot_generation_items AS counted
           WHERE counted.generation = generation.generation) = control.population_head
         AND (SELECT count(*) FROM bpmn_platform.work_snapshot_generation_items AS counted
@@ -134,6 +141,7 @@ const workSnapshotReadSql = `
     item.expected_observation,
     item.state AS item_state,
     item.observed_at AS item_observed_at,
+    item.unsupported_tasks_json,
     process.process_instance_id,
     process.public_instance_json,
     process.work_locator,
@@ -150,6 +158,7 @@ const workSnapshotReadSql = `
   FROM context
   LEFT JOIN bpmn_platform.work_snapshot_generation_items AS item
     ON context.valid AND item.generation = context.completed_generation
+      AND item.expected_observation <> 'closed'
   LEFT JOIN bpmn_platform.work_processes AS process
     ON process.process_instance_id = item.process_instance_id
   LEFT JOIN bpmn_platform.work_snapshot_tasks AS task
@@ -172,7 +181,7 @@ function decodeRead(
   rows: readonly SnapshotReadRow[],
   maxAgeMs: number,
   maxTasks: number,
-): ProjectionRead<readonly SystemWorkTask[]> {
+): ProjectionRead<SystemWorkSnapshot> {
   const first = rows[0];
   // The statement itself found no complete, fresh generation. That is an ordinary state, not a failure to report.
   if (first === undefined || first.valid !== true) throw new WorkSnapshotUnavailableError();
@@ -197,12 +206,14 @@ function decodeRead(
     throw new TypeError("snapshot freshness expired");
   }
 
-  if (populationHead === 0) {
+  // A closed item holds no task, so it needs no row: the read costs what is open, not what ever ran.
+  const openItems = safeCount(first.open_item_count, "open item count");
+  if (openItems === 0) {
     if (rows.length !== 1 || first.item_population_ordinal !== null || taskCount !== 0) {
-      throw new TypeError("zero-population snapshot contains retained rows");
+      throw new TypeError("snapshot without open items contains retained rows");
     }
     return {
-      value: [],
+      value: { tasks: [], unsupportedTasks: [] },
       freshness: { observedAfterEpochMs, maxAgeMs },
     };
   }
@@ -210,6 +221,7 @@ function decodeRead(
   const registrations = new Map<number, string>();
   const taskKeys = new Set<string>();
   const tasks: SystemWorkTask[] = [];
+  const unsupportedTasks: PublicUnsupportedTask[] = [];
   for (const row of rows) {
     if (positive(row.completed_generation, "completed generation") !== completedGeneration ||
         row.item_state !== "succeeded") {
@@ -241,6 +253,11 @@ function decodeRead(
     const priorRegistration = registrations.get(ordinal);
     if (priorRegistration !== undefined && priorRegistration !== registrationKey) {
       throw new TypeError("snapshot registration changed within one statement");
+    }
+    if (priorRegistration === undefined && current.observation !== "closed") {
+      for (const entry of decodeStoredUnsupportedTasks(row.unsupported_tasks_json)) {
+        unsupportedTasks.push({ hostingInstance: current.instance, entry });
+      }
     }
     registrations.set(ordinal, registrationKey);
 
@@ -277,11 +294,12 @@ function decodeRead(
       tasks.push({ registration: current, task, claim, structuredTask });
     }
   }
-  if (registrations.size !== populationHead || taskKeys.size !== taskCount) {
+  if (registrations.size !== openItems || taskKeys.size !== taskCount) {
     throw new TypeError("snapshot row coverage is incomplete");
   }
+  if (tasks.length + unsupportedTasks.length > maxTasks) throw new WorkSnapshotUnavailableError();
   return {
-    value: structuredClone(tasks),
+    value: structuredClone({ tasks, unsupportedTasks }),
     freshness: { observedAfterEpochMs, maxAgeMs },
   };
 }
@@ -323,6 +341,7 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   completed_at: unknown;
   observed_after_at: unknown;
   item_count: unknown;
+  open_item_count: unknown;
   actual_succeeded_count: unknown;
   task_count: unknown;
   actual_observed_after_at: unknown;
@@ -334,6 +353,7 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   expected_observation: unknown;
   item_state: unknown;
   item_observed_at: unknown;
+  unsupported_tasks_json: unknown;
   process_instance_id: unknown;
   public_instance_json: unknown;
   work_locator: unknown;

@@ -27,7 +27,7 @@ Excluded scope includes general BPMN cancellation, a second incident generation,
 1. Product 1 adds a closed current-incident Query and a cohesive `process-operations` API. Product 2 never consumes the diagnostic trace Query.
 2. Definitions delivers the existing complete confirmed publication `{ instance, locator }` to Operate. The opaque locator bytes and codec remain Product 1-owned and byte-identical to the locator already used by Work.
 3. Operate fresh-queries every nonclosed confirmed registration and returns one all-or-error current snapshot. A successful zero-incident observation means active with no incident; only an exact matching terminal receipt means closed.
-4. Product 2 publishes only the engine's exact generation-1 incident and matching Retry/Cancel interactions. It adds no cause, priority, retry count, host identity, or inferred status.
+4. Product 2 publishes only the engine's exact generation-1 incident and matching Retry/Cancel interactions. It adds no cause, priority, retry count, host identity, or inferred status. An open incident it cannot present is not published as an incident but told by its step and a fixed reason ([notices](#incidents-product-2-cannot-present)).
 5. One configured operations group authorizes incident list, detail, actions, and incident audit. The fake development actor belongs to both the existing `reviewers` group and the new `operators` group.
 6. Every action ID is durably bound to actor, exact published interaction, and complete incident identity before Product 1 is called. Equivalent retries converge; changed content conflicts.
 7. Distinct Retry and Cancel action IDs are independently durable and may both reach Product 1. Product 2 assigns no priority and does not choose a semantic winner; the existing Workflow input order and semantic transition produce the exact outcomes.
@@ -80,7 +80,7 @@ type EngineIncidentObservationResult =
 
 `observed` may contain zero incidents and exists only for semantic status `running`. `closed` requires a terminal receipt whose Process identity and completed-or-cancelled status equal the addressed semantic Process and Query result when both exist. Host absence without that receipt is `unknown`; transient not-started state, transport failure, or integrity uncertainty is `unavailable`. Product 1 interprets the stored opaque locator and validates the Query and existing content-bound Retry/Cancel results. It exposes no Workflow ID, Run ID, Task Queue, history field, Activity attempt, or locator.
 
-The Workflow Query is registered for every admitted profile so ordinary confirmed instances return an empty observed set. Product 2 accepts incidents only in the two graduated M4 profiles and requires their exact payload-free effect shape. A later incident profile with another generation, effect argument, or action set reopens this specification rather than widening silently.
+The Workflow Query is registered for every admitted profile so ordinary confirmed instances return an empty observed set. Product 2 accepts incidents only in the two graduated M4 profiles and requires their exact payload-free effect shape. An incident outside that shape is told as a notice, never narrowed; presenting one needs a change of this specification.
 
 ## Public incident contract
 
@@ -129,6 +129,7 @@ type PublicIncident = DeepReadonly<{
 
 type PublicIncidentSnapshot = DeepReadonly<{
   incidents: PublicIncident[];
+  unsupportedIncidents?: [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]];
 }>;
 ```
 
@@ -145,6 +146,12 @@ Changing the subscriber alone cannot repair registrations whose existing Operate
 Operate classifies each registration privately as active, closed, or indeterminate. Initial confirmed registration is active. `observed`, including an empty incident set, records active; an exact terminal receipt records closed; unknown or unavailable records indeterminate and makes the request fail. A later successful observation may recover indeterminate to active or closed. Process-instance search remains identity-only and byte-identical.
 
 Every incident list request queries every nonclosed registration. Separate positive configuration ceilings bound registrations and incidents, defaulting to 100 and 1,000. One unknown or unavailable registration, one invalid Product 1 result, or an exceeded ceiling yields `incidentSnapshotUnavailable`; no partial snapshot or cached incident is returned. Operate persists no incident row as current semantic authority.
+
+### Incidents Product 2 cannot present
+
+The engine admits incidents this contract cannot carry: of an asynchronous job, of a Timer, of an effect with arguments, of a called Process, and of a Multi-Instance Activity as a whole. One such incident does not keep the others from the list (owner, 2026-12-27). The snapshot carries `unsupportedIncidents` exactly when there is one, and each entry holds only the hosting instance, the Process instance and element of the step, and one fixed reason: `job`, `timer`, `effectArguments`, `calledProcess` or `occurrenceRole`. It holds no value of the incident and offers no action. Two equal entries are two open incidents of one step.
+
+The gateway's [entry-facts.ts](../platform/foundation/engine-gateway/src/entry-facts.ts) alone decides what is presented, for incidents and for User Tasks. A test holds it to the engine's published schema, so a new kind of incident fails the test until it has a reason. Notices count toward the incident ceiling. A malformed engine result still makes the snapshot unavailable.
 
 ## Authorization
 
@@ -322,7 +329,7 @@ The smallest executable witness starts two Product 2-confirmed instances through
 ## Required evidence
 
 1. Direct, Timer Schedule, and Message Start registrations retain their exact locator and remain separately addressable; replacing a Schedule execution locator with its configured base fails. A fully acknowledged pre-M4 registration is bootstrapped, a partial bootstrap failure converges after restart, and identity or locator drift fails startup.
-2. The dedicated Query returns current incident and interaction bytes from one committed state; trace use, missing or duplicate interactions, reordered Cancel-before-Retry, cross-incident identity, Stage 1 Cancel synthesis, and nonempty effect arguments fail.
+2. The dedicated Query returns current incident and interaction bytes from one committed state; trace use, missing or duplicate interactions, reordered Cancel-before-Retry, cross-incident identity, and Stage 1 Cancel synthesis fail; an incident with effect arguments is told as a notice.
 3. The complete aggregate distinguishes active zero-incident, active incident, closed, unknown, unavailable, recovered indeterminate, and both configured ceilings; any unresolved registration makes the whole request unavailable.
 4. Unauthorized list, detail, action, and audit requests perform zero engine calls and zero writes; the exact configured group grants all four surfaces without changing M3 task authorization.
 5. Wrong generation, element-only matching, mismatched nested effect identity, generic cancellation without the published Cancel interaction, extra fields, and changed action content fail before an engine call.

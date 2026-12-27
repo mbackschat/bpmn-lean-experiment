@@ -10,6 +10,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import {
   FakeActorResolver,
+  OperationsAuthorizationPolicy,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 import {
@@ -124,6 +125,7 @@ async function createHarness(task: PublicWorkTask["task"]) {
     observeOpenWork: async () => ({
       status: "open" as const,
       openUserTasks: [structuredClone(task)],
+      unsupportedTasks: [],
     }),
     readWorkDetail: async () => {
       detailCalls += 1;
@@ -139,6 +141,7 @@ async function createHarness(task: PublicWorkTask["task"]) {
     gateway,
     actors,
     authorization: new TaskAuthorizationPolicy(),
+    operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     catalogs: { readHumanTaskCatalog: async () => null },
     limits: { maxProcesses: 1, maxTasks: 1 },
   });

@@ -11,6 +11,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import {
   FakeActorResolver,
+  OperationsAuthorizationPolicy,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 
@@ -583,6 +584,7 @@ async function createHarness(options: HarnessOptions = {}) {
     observeOpenWork: async (request: { hostingProcessInstanceId: string }) => ({
       status: "open" as const,
       openUserTasks: structuredClone(openTasksByHost.get(request.hostingProcessInstanceId) ?? []),
+      unsupportedTasks: [],
     }),
     readWorkDetail: async () => ({
       status: "found" as const,
@@ -615,6 +617,7 @@ async function createHarness(options: HarnessOptions = {}) {
       gateway,
       actors,
       authorization: new TaskAuthorizationPolicy(),
+      operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
       catalogs: { readHumanTaskCatalog: async () => null },
       limits: { maxProcesses: 10, maxTasks: 10 },
     });

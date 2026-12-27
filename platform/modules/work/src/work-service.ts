@@ -1,12 +1,19 @@
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import {
+  decodeUnsupportedEntries,
+  decodeUnsupportedTask,
+  DiagnosedFailure,
+  FailureDiagnosis,
+} from "@bpmn-lean/platform-contracts";
 import type {
   HumanTaskCatalogBindingIdentityV1,
+  PublicUnsupportedTask,
   PublicWorkTask,
   PublicWorkTaskId,
   WorkTaskSnapshot,
 } from "@bpmn-lean/platform-contracts";
 import type {
   ActorResolver,
+  OperationsAuthorizationPolicy,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 
@@ -26,7 +33,7 @@ import type {
 import {
   projectEngineOpenWorkTask,
   projectVisibleSystemWorkTask,
-  sortPublicWorkTasks,
+  projectWorkTaskSnapshot,
 } from "./work-task-projection.js";
 
 /** `cause` is set only when a caught failure made the snapshot unavailable, which the HTTP boundary then reports. */
@@ -42,6 +49,12 @@ export type SystemWorkTask = Readonly<{
   task: PublicWorkTask["task"];
   claim: WorkClaimSnapshot;
   structuredTask: BoundHumanTaskDefinitionV1 | null;
+}>;
+
+/** Every open task before actor policy: the ones Work presents and the notices of the ones it cannot. */
+export type SystemWorkSnapshot = Readonly<{
+  tasks: readonly SystemWorkTask[];
+  unsupportedTasks: readonly PublicUnsupportedTask[];
 }>;
 
 export type ActorVisibleSystemWorkTask = SystemWorkTask & Readonly<{
@@ -91,7 +104,7 @@ type WorkObservationGatewayPort = Readonly<{
   }>): Promise<
     // Declared as unknown because the engine's published task is a superset the Work contract
     // narrows; typing it as the Work shape hid every engine field addition until the wire broke.
-    | Readonly<{ status: "open"; openUserTasks: readonly unknown[] }>
+    | Readonly<{ status: "open"; openUserTasks: readonly unknown[]; unsupportedTasks: readonly unknown[] }>
     | Readonly<{ status: "closed" | "unknown" | "unavailable" }>
   >;
 }>;
@@ -101,6 +114,7 @@ type WorkServiceOptions = Readonly<{
   gateway: WorkObservationGatewayPort;
   actors: ActorResolver;
   authorization: TaskAuthorizationPolicy;
+  operationsAuthorization: Pick<OperationsAuthorizationPolicy, "decide">;
   limits: Readonly<{ maxProcesses: number; maxTasks: number }>;
   catalogs: HumanTaskCatalogReader;
 }>;
@@ -115,14 +129,15 @@ export class WorkService {
     this.#options = options;
   }
 
-  async observeSystemTasks(): Promise<ReadonlyArray<SystemWorkTask>> {
-    const registrations = await this.#options.repository.listProcessRegistrations();
+  async observeSystemTasks(): Promise<SystemWorkSnapshot> {
+    const registrations = (await this.#options.repository.listProcessRegistrations())
+      .filter(({ observation }) => observation !== "closed");
     if (registrations.length > this.#options.limits.maxProcesses) {
       throw new WorkSnapshotUnavailableError();
     }
     const tasks: SystemWorkTask[] = [];
+    const unsupportedTasks: PublicUnsupportedTask[] = [];
     for (const registration of registrations) {
-      if (registration.observation === "closed") continue;
       const observation = await this.#options.gateway.observeOpenWork({
         locator: registration.locator,
         hostingProcessInstanceId: registration.instance.processInstanceId,
@@ -148,8 +163,11 @@ export class WorkService {
             registration.instance.processInstanceId,
             "active",
           );
+          for (const entry of decodeUnsupportedTasks(observation.unsupportedTasks, registration)) {
+            unsupportedTasks.push({ hostingInstance: structuredClone(registration.instance), entry });
+          }
           for (const task of observation.openUserTasks) {
-            if (tasks.length >= this.#options.limits.maxTasks) {
+            if (tasks.length + unsupportedTasks.length >= this.#options.limits.maxTasks) {
               throw new WorkSnapshotUnavailableError();
             }
             const exactTask = projectOpenTask(task, registration);
@@ -171,27 +189,18 @@ export class WorkService {
           break;
       }
     }
-    return tasks;
+    if (tasks.length + unsupportedTasks.length > this.#options.limits.maxTasks) throw new WorkSnapshotUnavailableError();
+    return { tasks, unsupportedTasks };
   }
 
   async listTasks(): Promise<WorkTaskSnapshot> {
-    const visible: PublicWorkTask[] = [];
-    for (const item of await this.observeSystemTasks()) {
-      const projected = projectVisibleSystemWorkTask(
-        item,
-        this.#options.actors,
-        this.#options.authorization,
-      );
-      if (projected !== null) visible.push(projected.publicTask);
-    }
-    sortPublicWorkTasks(visible);
-    return { tasks: visible };
+    return projectWorkTaskSnapshot(await this.observeSystemTasks(), this.#options);
   }
 
   async findVisibleTask(
     taskId: PublicWorkTaskId,
   ): Promise<ActorVisibleSystemWorkTask | null> {
-    const matches = (await this.observeSystemTasks()).filter((item) =>
+    const matches = (await this.observeSystemTasks()).tasks.filter((item) =>
       sameTaskId(item.task.id, taskId)
     );
     if (matches.length > 1) throw new WorkSnapshotUnavailableError();
@@ -219,6 +228,14 @@ export class WorkService {
 function projectOpenTask(task: unknown, registration: WorkProcessRegistration): SystemWorkTask["task"] {
   try {
     return projectEngineOpenWorkTask(task, registration.instance);
+  } catch (error: unknown) {
+    throw unreadableTasks(registration, error);
+  }
+}
+
+function decodeUnsupportedTasks(value: unknown, registration: WorkProcessRegistration) {
+  try {
+    return decodeUnsupportedEntries(value, "unsupportedTasks", decodeUnsupportedTask);
   } catch (error: unknown) {
     throw unreadableTasks(registration, error);
   }

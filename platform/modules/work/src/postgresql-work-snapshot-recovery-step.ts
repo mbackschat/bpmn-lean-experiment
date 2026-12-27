@@ -1,3 +1,5 @@
+import { decodeUnsupportedEntries, decodeUnsupportedTask } from "@bpmn-lean/platform-contracts";
+import type { UnsupportedTask } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRuntime,
   PostgresqlSession,
@@ -17,6 +19,7 @@ import {
 import type {
   PreparedWorkSnapshotItem,
   PreparedWorkSnapshotTask,
+  PreparedWorkSnapshotWork,
 } from "./postgresql-work-snapshot-storage.js";
 import { projectEngineOpenWorkTask } from "./work-task-projection.js";
 
@@ -67,7 +70,7 @@ type WorkObservationGateway = Readonly<{
     locator: string;
     hostingProcessInstanceId: string;
   }>): Promise<
-    | Readonly<{ status: "open"; openUserTasks: readonly unknown[] }>
+    | Readonly<{ status: "open"; openUserTasks: readonly unknown[]; unsupportedTasks: readonly unknown[] }>
     | Readonly<{ status: "closed" | "unknown" | "unavailable" }>
   >;
 }>;
@@ -78,6 +81,8 @@ export type PostgresqlWorkSnapshotRecoveryStepOptions = Readonly<{
   catalogs: HumanTaskCatalogReader;
   maxTasks: number;
 }>;
+
+const noWork: PreparedWorkSnapshotWork = { tasks: [], unsupportedTasks: [] };
 
 /** Prepares one exact Process observation and leaves all durable change behind the lease fence. */
 export class PostgresqlWorkSnapshotRecoveryStep {
@@ -107,7 +112,7 @@ export class PostgresqlWorkSnapshotRecoveryStep {
       return complete(
         prepared,
         WorkSnapshotObservationKind.RetainedClosed,
-        [],
+        noWork,
         this.#options.maxTasks,
       );
     }
@@ -139,11 +144,11 @@ export class PostgresqlWorkSnapshotRecoveryStep {
         return complete(
           prepared,
           WorkSnapshotObservationKind.Closed,
-          [],
+          noWork,
           this.#options.maxTasks,
         );
       case "open":
-        return await this.#prepareOpen(prepared, observation.openUserTasks);
+        return await this.#prepareOpen(prepared, observation.openUserTasks, observation.unsupportedTasks);
       default:
         return failProducer();
     }
@@ -152,13 +157,16 @@ export class PostgresqlWorkSnapshotRecoveryStep {
   async #prepareOpen(
     prepared: PreparedWorkSnapshotItem,
     tasksValue: readonly unknown[],
+    unsupportedValue: readonly unknown[],
   ): Promise<PostgresqlWorkSnapshotStepResult> {
     if (!Array.isArray(tasksValue) || tasksValue.length > this.#options.maxTasks) {
       return failProducer();
     }
     const tasks: PreparedWorkSnapshotTask[] = [];
     const seen = new Set<string>();
+    let unsupportedTasks: readonly UnsupportedTask[];
     try {
+      unsupportedTasks = decodeUnsupportedEntries(unsupportedValue, "unsupportedTasks", decodeUnsupportedTask);
       for (const taskValue of tasksValue) {
         const task = projectEngineOpenWorkTask(
           taskValue,
@@ -179,10 +187,11 @@ export class PostgresqlWorkSnapshotRecoveryStep {
     } catch {
       return failProducer();
     }
+    if (tasks.length + unsupportedTasks.length > this.#options.maxTasks) return failProducer();
     return complete(
       prepared,
       WorkSnapshotObservationKind.Open,
-      tasks,
+      { tasks, unsupportedTasks },
       this.#options.maxTasks,
     );
   }
@@ -212,11 +221,11 @@ export function decodeWorkSnapshotCandidateKey(value: Uint8Array): string {
 function complete(
   prepared: PreparedWorkSnapshotItem,
   observation: WorkSnapshotObservationKind,
-  tasks: readonly PreparedWorkSnapshotTask[],
+  work: PreparedWorkSnapshotWork,
   maximumTasks: number,
 ): PostgresqlWorkSnapshotStepResult {
   const expected = structuredClone(prepared);
-  const exactTasks = structuredClone(tasks);
+  const exactWork = structuredClone(work);
   return {
     kind: PostgresqlWorkSnapshotStepKind.Complete,
     apply: async (session) => {
@@ -224,7 +233,7 @@ function complete(
         session,
         expected,
         observation,
-        exactTasks,
+        exactWork,
         maximumTasks,
       );
     },

@@ -298,6 +298,7 @@ function composeSharedPlatformServer(
     }),
     actors,
     authorization: taskAuthorization,
+    operationsAuthorization,
   });
   const exactWork = new ExactCurrentWorkTaskReader({
     candidates: workSnapshot,

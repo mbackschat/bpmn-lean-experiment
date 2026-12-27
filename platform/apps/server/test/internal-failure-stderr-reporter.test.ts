@@ -41,7 +41,7 @@ test("renders the cause chain with our own diagnosis, so a wrapped failure is st
   (cyclic as { cause?: unknown }).cause = cyclic;
   const error = new DiagnosedFailure(FailureDiagnosis.OpenTasksUnreadable, {
     processInstanceId: "host-1",
-    cause: new DiagnosedFailure(FailureDiagnosis.TaskAssignee, { cause: cyclic }),
+    cause: new DiagnosedFailure(FailureDiagnosis.IncidentsUnreadable, { cause: cyclic }),
   });
 
   reporter({ ...report, error });
@@ -51,7 +51,7 @@ test("renders the cause chain with our own diagnosis, so a wrapped failure is st
   assert.deepEqual([rendered.name, rendered.message, rendered.processInstanceId], [
     "DiagnosedFailure", "The Process instance has open tasks that cannot be read", "host-1",
   ]);
-  assert.equal(rendered.cause?.message, "The User Task carries an assignee, which the Work contract cannot present");
+  assert.equal(rendered.cause?.message, "The Process instance has incidents that cannot be read");
   assert.equal(rendered.cause.processInstanceId, undefined);
   let depth = 0;
   for (let link: Rendered | undefined = rendered; link !== undefined; link = link.cause) depth += 1;

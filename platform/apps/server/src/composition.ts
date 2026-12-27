@@ -439,6 +439,7 @@ async function createLocalPlatformServer(
       gateway: engineRuntime.processWork,
       actors,
       authorization,
+      operationsAuthorization,
       limits: {
         maxProcesses: snapshot.maxWorkProcesses,
         maxTasks: snapshot.maxWorkTasks,

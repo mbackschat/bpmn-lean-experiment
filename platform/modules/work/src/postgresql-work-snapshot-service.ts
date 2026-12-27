@@ -1,26 +1,16 @@
 import type {
   ProjectionRead,
-  PublicWorkTask,
   PublicWorkTaskId,
   WorkTaskSnapshot,
 } from "@bpmn-lean/platform-contracts";
-import type {
-  ActorResolver,
-  TaskAuthorizationPolicy,
-} from "@bpmn-lean/platform-identity-policy";
-
 import type { PostgresqlWorkSnapshotReader } from "./postgresql-work-snapshot-reader.js";
 import type { SystemWorkTask } from "./work-service.js";
 import { WorkSnapshotUnavailableError } from "./work-service.js";
-import {
-  projectVisibleSystemWorkTask,
-  sortPublicWorkTasks,
-} from "./work-task-projection.js";
+import { projectWorkTaskSnapshot } from "./work-task-projection.js";
+import type { WorkTaskPolicies } from "./work-task-projection.js";
 
-export type PostgresqlWorkSnapshotServiceOptions = Readonly<{
+export type PostgresqlWorkSnapshotServiceOptions = WorkTaskPolicies & Readonly<{
   reader: Pick<PostgresqlWorkSnapshotReader, "read">;
-  actors: ActorResolver;
-  authorization: TaskAuthorizationPolicy;
 }>;
 
 /** Applies existing actor visibility and claimability to one complete shared image. */
@@ -33,18 +23,8 @@ export class PostgresqlWorkSnapshotService {
 
   async listTasks(): Promise<ProjectionRead<WorkTaskSnapshot>> {
     const read = await this.#options.reader.read();
-    const visible: PublicWorkTask[] = [];
-    for (const item of read.value) {
-      const projected = projectVisibleSystemWorkTask(
-        item,
-        this.#options.actors,
-        this.#options.authorization,
-      );
-      if (projected !== null) visible.push(projected.publicTask);
-    }
-    sortPublicWorkTasks(visible);
     return {
-      value: { tasks: visible },
+      value: projectWorkTaskSnapshot(read.value, this.#options),
       freshness: read.freshness === null ? null : { ...read.freshness },
     };
   }
@@ -52,7 +32,7 @@ export class PostgresqlWorkSnapshotService {
   async findTaskCandidate(
     taskId: PublicWorkTaskId,
   ): Promise<SystemWorkTask | null> {
-    const matches = (await this.#options.reader.read()).value.filter(({ task }) =>
+    const matches = (await this.#options.reader.read()).value.tasks.filter(({ task }) =>
       sameTaskId(task.id, taskId)
     );
     if (matches.length > 1) throw new WorkSnapshotUnavailableError();

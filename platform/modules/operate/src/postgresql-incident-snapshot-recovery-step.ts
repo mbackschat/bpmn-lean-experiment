@@ -27,6 +27,7 @@ import {
   readPreparedIncidentSnapshotItem,
 } from "./postgresql-incident-snapshot-storage.js";
 import type {
+  PreparedIncidents,
   PreparedIncidentSnapshotItem,
 } from "./postgresql-incident-snapshot-storage.js";
 
@@ -35,6 +36,8 @@ export type PostgresqlIncidentSnapshotRecoveryStepOptions = Readonly<{
   gateway: Pick<IncidentOperationsGateway, "observeIncidents">;
   maxIncidentsPerProcess: number;
 }>;
+
+const noIncidents: PreparedIncidents = { incidents: [], unsupportedIncidents: [] };
 
 /** Observes one Process outside PostgreSQL and leaves every durable write behind the fence. */
 export class PostgresqlIncidentSnapshotRecoveryStep {
@@ -63,7 +66,7 @@ export class PostgresqlIncidentSnapshotRecoveryStep {
       return complete(
         prepared,
         IncidentSnapshotObservationKind.RetainedClosed,
-        [],
+        noIncidents,
         this.#options.maxIncidentsPerProcess,
         false,
       );
@@ -96,12 +99,13 @@ export class PostgresqlIncidentSnapshotRecoveryStep {
         return complete(
           prepared,
           IncidentSnapshotObservationKind.Closed,
-          [],
+          noIncidents,
           this.#options.maxIncidentsPerProcess,
           true,
         );
       case "observed": {
-        if (observation.incidents.length > this.#options.maxIncidentsPerProcess) {
+        const { unsupportedIncidents } = observation;
+        if (observation.incidents.length + unsupportedIncidents.length > this.#options.maxIncidentsPerProcess) {
           return failProducer();
         }
         const incidents: PublicIncident[] = observation.incidents.map((published) => ({
@@ -112,7 +116,7 @@ export class PostgresqlIncidentSnapshotRecoveryStep {
         return complete(
           prepared,
           IncidentSnapshotObservationKind.Observed,
-          incidents,
+          { incidents, unsupportedIncidents },
           this.#options.maxIncidentsPerProcess,
           true,
         );
@@ -124,7 +128,7 @@ export class PostgresqlIncidentSnapshotRecoveryStep {
 function complete(
   preparedValue: PreparedIncidentSnapshotItem,
   kind: IncidentSnapshotObservationKind,
-  incidentsValue: readonly PublicIncident[],
+  incidentsValue: PreparedIncidents,
   ceiling: number,
   productObservationContributed: boolean,
 ): PostgresqlOperateRecoveryStepResult {

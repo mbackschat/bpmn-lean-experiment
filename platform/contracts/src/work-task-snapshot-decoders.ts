@@ -1,4 +1,5 @@
 import {
+  compareStrings,
   readOwn,
   requireExactKeys,
   requireNonemptyString,
@@ -7,6 +8,7 @@ import {
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import { decodePublicUnsupportedEntries, decodeUnsupportedTask } from "./unsupported-entries.js";
 import type {
   PublicWorkTask,
   PublicWorkTaskId,
@@ -57,7 +59,8 @@ export function decodePublicWorkTask(
 /** Decodes the complete stable-order Work snapshot. */
 export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
   requireObject(value, "Work task snapshot");
-  requireExactKeys(value, "Work task snapshot", ["tasks"]);
+  const hasUnsupported = Object.hasOwn(value, "unsupportedTasks");
+  requireExactKeys(value, "Work task snapshot", hasUnsupported ? ["tasks", "unsupportedTasks"] : ["tasks"]);
   const tasksValue = readOwn(value, "tasks");
   if (!Array.isArray(tasksValue)) {
     throw new TypeError("Work task snapshot.tasks must be an array");
@@ -75,7 +78,16 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
       throw new TypeError("Work task snapshot.tasks must use canonical strict ascending order");
     }
   }
-  return { tasks };
+  return {
+    tasks,
+    ...(hasUnsupported
+      ? { unsupportedTasks: decodePublicUnsupportedEntries(
+          readOwn(value, "unsupportedTasks"),
+          "Work task snapshot.unsupportedTasks",
+          decodeUnsupportedTask,
+        ) }
+      : {}),
+  };
 }
 
 export function decodePublicWorkTaskId(
@@ -204,16 +216,29 @@ export function decodeFieldType(value: unknown, label: string): "string" | "bool
 
 function requireCandidateGroupId(value: unknown, label: string): string {
   const id = requireMetadataIdentity(value, label);
-  if (id.includes(",") || id.includes("${") || id.includes("#{")) {
+  if (!isLiteralCandidateGroup(id)) {
     throw new TypeError(`${label} must be one literal candidate group`);
   }
   return id;
 }
 
+/** Whether the Work contract carries `id` as a candidate group; the engine admits more. */
+export function isWorkCandidateGroup(id: string): boolean {
+  return isWorkMetadataIdentity(id) && isLiteralCandidateGroup(id);
+}
+
+/** Whether the Work contract carries `value` as a form field's key; the engine admits more. */
+export function isWorkMetadataIdentity(value: string): boolean {
+  return value.length > 0 && value.isWellFormed() && !hasBoundarySpace(value);
+}
+
+function isLiteralCandidateGroup(id: string): boolean {
+  return !id.includes(",") && !id.includes("${") && !id.includes("#{");
+}
+
 export function requireMetadataIdentity(value: unknown, label: string): string {
   const decoded = requireWireString(value, label, false);
-  const scalars = [...decoded];
-  if (isBoundarySpace(scalars[0]) || isBoundarySpace(scalars[scalars.length - 1])) {
+  if (hasBoundarySpace(decoded)) {
     throw new TypeError(`${label} must not have boundary space`);
   }
   return decoded;
@@ -247,16 +272,9 @@ function compareWorkTasks(left: PublicWorkTask, right: PublicWorkTask): number {
     left.task.id.activation - right.task.id.activation;
 }
 
-export function compareStrings(left: string, right: string): number {
-  const leftScalars = [...left];
-  const rightScalars = [...right];
-  const length = Math.min(leftScalars.length, rightScalars.length);
-  for (let index = 0; index < length; index += 1) {
-    const difference = Number(leftScalars[index]?.codePointAt(0)) -
-      Number(rightScalars[index]?.codePointAt(0));
-    if (difference !== 0) return difference;
-  }
-  return leftScalars.length - rightScalars.length;
+function hasBoundarySpace(value: string): boolean {
+  const scalars = [...value];
+  return isBoundarySpace(scalars[0]) || isBoundarySpace(scalars[scalars.length - 1]);
 }
 
 function isBoundarySpace(scalar: string | undefined): boolean {

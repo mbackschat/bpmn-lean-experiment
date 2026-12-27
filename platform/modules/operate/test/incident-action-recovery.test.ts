@@ -309,7 +309,7 @@ function recoveryFixture(
     },
   });
   const gateway = {
-    observeIncidents: async () => ({ status: "observed", incidents: [] }),
+    observeIncidents: async () => ({ status: "observed", incidents: [], unsupportedIncidents: [] }),
     submitIncidentOperation: async (request: unknown) => {
       gatewayCalls.push(structuredClone(request));
       const commandId = (request as { stimulus: { commandId: string } }).stimulus.commandId;
