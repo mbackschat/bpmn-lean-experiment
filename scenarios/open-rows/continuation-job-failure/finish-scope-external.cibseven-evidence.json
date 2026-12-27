@@ -69,7 +69,25 @@
         "status": "running",
         "logicalTimeMs": 0,
         "variables": [],
-        "openWaits": []
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Finish_1",
+              "elementId": "Review",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "effect",
+              "protocol": "urn:bpmn-lean:effect-protocol:camunda-external-task-v1",
+              "operation": "review",
+              "arguments": [],
+              "failures": 0,
+              "send": null
+            },
+            "input": "effectResult"
+          }
+        ]
       }
     ]
   }
