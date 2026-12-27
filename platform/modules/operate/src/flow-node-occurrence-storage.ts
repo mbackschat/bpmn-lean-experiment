@@ -28,7 +28,6 @@ import {
   canonicalBatchText,
   canonicalOccurrenceText,
   createEmptyFlowNodeOccurrenceProjection,
-  FlowNodeOccurrenceIntegrityError,
   FlowNodeOccurrenceProjectionStatus,
   FlowNodeOccurrenceStoredValueError,
   isCompleteExecution,
@@ -149,37 +148,6 @@ export function decodePostgresqlOccurrenceSnapshotRow(
     execution,
     occurrence: decodeOccurrence(row, registration, execution),
   };
-}
-
-export function snapshotRegistration(
-  value: OperateProcessRegistration,
-): OperateProcessRegistration {
-  const instance = decodePublicProcessInstanceIdentity(structuredClone(value.instance));
-  const ordinal = requireInputPositive(value.ordinal, "registration.ordinal");
-  const locator = requireInputText(value.locator, "registration.locator");
-  switch (value.observation) {
-    case "active":
-    case "closed":
-    case "indeterminate":
-      return { instance, ordinal, locator, observation: value.observation };
-    default:
-      throw new TypeError("registration.observation is invalid");
-  }
-}
-
-export function snapshotProcessInstanceId(value: string): string {
-  return requireInputText(value, "processInstanceId");
-}
-
-export function requireMatchingRegistration(
-  expected: OperateProcessRegistration,
-  actual: OperateProcessRegistration,
-): void {
-  if (canonicalText(expected) !== canonicalText(actual)) {
-    throw new FlowNodeOccurrenceIntegrityError(
-      "occurrence publication registration changed",
-    );
-  }
 }
 
 export function encodePostgresqlText(value: string): Buffer {
@@ -488,13 +456,6 @@ function requireSafeInteger(row: PostgresqlRow, field: string): number {
 function requireInputText(value: string, field: string): string {
   if (typeof value !== "string" || value.length === 0 || !value.isWellFormed()) {
     throw new TypeError(`${field} must be nonempty well-formed text`);
-  }
-  return value;
-}
-
-function requireInputPositive(value: number, field: string): number {
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new TypeError(`${field} must be a positive safe integer`);
   }
   return value;
 }

@@ -1,4 +1,6 @@
+import { flowNodeOccurrenceKeyText } from "@bpmn-lean/platform-contracts";
 import type {
+  FlowNodeOccurrenceBatch,
   FlowNodeOccurrencePage,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -7,11 +9,17 @@ import type {
 
 import {
   applyFlowNodeOccurrencePage,
+  canonicalBatchText,
+  canonicalOccurrenceText,
   createEmptyFlowNodeOccurrenceProjection,
+  FlowNodeOccurrenceIntegrityError,
+  FlowNodeOccurrenceProjectionStatus,
   occurrenceIdentityFromRegistration,
+  occurrenceIdentityText,
 } from "./flow-node-occurrence-projection.js";
 import type {
   FlowNodeOccurrenceProjectionImage,
+  ProjectedFlowNodeOccurrence,
 } from "./flow-node-occurrence-projection.js";
 import {
   encodePostgresqlText,
@@ -19,33 +27,19 @@ import {
   readPostgresqlOccurrenceSnapshot,
 } from "./flow-node-occurrence-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
-import {
-  writeAppliedPostgresqlOccurrences,
-} from "./postgresql-flow-node-occurrence-repository.js";
-import { sameCanonicalValue } from "./execution-publication-storage.js";
+import { lockProjectedInstance, sameCanonicalValue } from "./execution-publication-storage.js";
 import { PostgresqlOperateRecoveryFenceError } from "./postgresql-operate-recovery-step.js";
 
-/** Applies one prepared occurrence suffix under the caller's lease transaction. */
+/** Applies one prepared occurrence suffix under the caller's lease transaction. Nothing else writes occurrences. */
 export async function applyPreparedFlowNodeOccurrencePage(
   session: PostgresqlSession,
   expectedRegistration: OperateProcessRegistration,
   expectedImage: FlowNodeOccurrenceProjectionImage | null,
   page: FlowNodeOccurrencePage,
 ): Promise<void> {
-  const locked = await session.query({
-    text: `
-      SELECT process_instance_id
-      FROM bpmn_platform.operate_process_instances
-      WHERE process_instance_id = $1
-      FOR UPDATE
-    `,
-    values: [encodePostgresqlText(expectedRegistration.instance.processInstanceId)],
-  });
-  if (locked.rowCount !== 1) throw new PostgresqlOperateRecoveryFenceError();
-  const snapshot = await readPostgresqlOccurrenceSnapshot(
-    session,
-    expectedRegistration.instance.processInstanceId,
-  );
+  const { processInstanceId } = expectedRegistration.instance;
+  await lockProjectedInstance(session, processInstanceId);
+  const snapshot = await readPostgresqlOccurrenceSnapshot(session, processInstanceId);
   if (
     snapshot === null ||
     !sameCanonicalValue(snapshot.registration, expectedRegistration) ||
@@ -64,4 +58,179 @@ export async function applyPreparedFlowNodeOccurrencePage(
     "mayBeAhead",
   );
   await writeAppliedPostgresqlOccurrences(session, prior, next);
+}
+
+/** Whether whoever wrote `image` saw the instance's occurrences whole: up to their producer's head. */
+function isWhole(image: FlowNodeOccurrenceProjectionImage): boolean {
+  return image.status === FlowNodeOccurrenceProjectionStatus.Healthy &&
+    image.headRevision === image.producerHeadRevision;
+}
+
+/** Writes what one page made of `prior`. A whole image is written even where nothing changed, for the time it was seen at. */
+async function writeAppliedPostgresqlOccurrences(
+  session: PostgresqlSession,
+  prior: FlowNodeOccurrenceProjectionImage,
+  next: FlowNodeOccurrenceProjectionImage,
+): Promise<void> {
+  if (JSON.stringify(prior) === JSON.stringify(next) && !isWhole(next)) return;
+  await writePostgresqlOccurrenceHeader(session, next);
+  await appendPostgresqlOccurrenceSuffix(session, prior, next);
+}
+
+/** Writes the header, stamped with the database's time exactly where `image` is whole. */
+async function writePostgresqlOccurrenceHeader(
+  session: PostgresqlSession,
+  image: FlowNodeOccurrenceProjectionImage,
+): Promise<void> {
+  await session.query({
+    text: `
+      INSERT INTO bpmn_platform.operate_flow_node_occurrence_publications (
+        process_instance_id, identity_json, status, head_revision,
+        producer_head_revision, last_complete_observed_at_epoch_ms
+      ) VALUES (
+        $1, $2, $3, $4, $5,
+        CASE WHEN $6 THEN
+          floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint
+        ELSE NULL END
+      )
+      ON CONFLICT (process_instance_id) DO UPDATE SET
+        identity_json = excluded.identity_json,
+        status = excluded.status,
+        head_revision = excluded.head_revision,
+        producer_head_revision = excluded.producer_head_revision,
+        last_complete_observed_at_epoch_ms = excluded.last_complete_observed_at_epoch_ms
+    `,
+    values: [
+      encodePostgresqlText(image.identity.processInstanceId),
+      occurrenceIdentityText(image.identity),
+      image.status,
+      image.headRevision,
+      image.producerHeadRevision,
+      isWhole(image),
+    ],
+  });
+}
+
+async function appendPostgresqlOccurrenceSuffix(
+  session: PostgresqlSession,
+  prior: FlowNodeOccurrenceProjectionImage,
+  next: FlowNodeOccurrenceProjectionImage,
+): Promise<void> {
+  const processInstanceId = next.identity.processInstanceId;
+  await insertBatches(
+    session,
+    processInstanceId,
+    next.batches.slice(prior.batches.length),
+  );
+  const retained = new Map(prior.occurrences.map((occurrence) => [
+    occurrenceKey(occurrence),
+    occurrence,
+  ]));
+  const inserted: ProjectedFlowNodeOccurrence[] = [];
+  for (const occurrence of next.occurrences) {
+    const previous = retained.get(occurrenceKey(occurrence));
+    if (previous === undefined) {
+      inserted.push(occurrence);
+    } else if (
+      canonicalOccurrenceText(previous) !== canonicalOccurrenceText(occurrence)
+    ) {
+      requireTerminalSuccessor(previous, occurrence);
+      const result = await session.query({
+        text: `
+          UPDATE bpmn_platform.operate_flow_node_occurrences
+          SET occurrence_json = $1
+          WHERE hosting_process_instance_id = $2
+            AND start_revision = $3
+            AND start_index = $4
+            AND occurrence_json = $5
+        `,
+        values: [
+          canonicalOccurrenceText(occurrence),
+          encodePostgresqlText(processInstanceId),
+          occurrence.startRevision,
+          occurrence.startIndex,
+          canonicalOccurrenceText(previous),
+        ],
+      });
+      if (result.rowCount !== 1) {
+        throw new FlowNodeOccurrenceIntegrityError(
+          "occurrence terminal update lost its exact retained prefix",
+        );
+      }
+    }
+    retained.delete(occurrenceKey(occurrence));
+  }
+  if (retained.size > 0) {
+    throw new FlowNodeOccurrenceIntegrityError(
+      "occurrence suffix removed a retained occurrence",
+    );
+  }
+  await insertOccurrences(session, processInstanceId, inserted);
+}
+
+async function insertBatches(
+  session: PostgresqlSession,
+  processInstanceId: string,
+  batches: readonly FlowNodeOccurrenceBatch[],
+): Promise<void> {
+  for (const batch of batches) {
+    await session.query({
+      text: `
+        INSERT INTO bpmn_platform.operate_flow_node_occurrence_batches (
+          process_instance_id, from_revision, through_revision, command_id, batch_json
+        ) VALUES ($1, $2, $3, $4, $5)
+      `,
+      values: [
+        encodePostgresqlText(processInstanceId),
+        batch.fromRevision,
+        batch.throughRevision,
+        encodePostgresqlText(batch.commandId),
+        canonicalBatchText(batch),
+      ],
+    });
+  }
+}
+
+async function insertOccurrences(
+  session: PostgresqlSession,
+  processInstanceId: string,
+  occurrences: readonly ProjectedFlowNodeOccurrence[],
+): Promise<void> {
+  for (const occurrence of occurrences) {
+    await session.query({
+      text: `
+        INSERT INTO bpmn_platform.operate_flow_node_occurrences (
+          hosting_process_instance_id, start_revision, start_index, occurrence_json
+        ) VALUES ($1, $2, $3, $4)
+      `,
+      values: [
+        encodePostgresqlText(processInstanceId),
+        occurrence.startRevision,
+        occurrence.startIndex,
+        canonicalOccurrenceText(occurrence),
+      ],
+    });
+  }
+}
+
+function occurrenceKey(occurrence: ProjectedFlowNodeOccurrence): string {
+  return flowNodeOccurrenceKeyText(occurrence.occurrence);
+}
+
+function requireTerminalSuccessor(
+  prior: ProjectedFlowNodeOccurrence,
+  next: ProjectedFlowNodeOccurrence,
+): void {
+  if (
+    prior.terminal !== null ||
+    next.terminal === null ||
+    canonicalOccurrenceText(next) !== canonicalOccurrenceText({
+      ...prior,
+      terminal: next.terminal,
+    })
+  ) {
+    throw new FlowNodeOccurrenceIntegrityError(
+      "occurrence suffix changed an accepted occurrence outside terminal closure",
+    );
+  }
 }

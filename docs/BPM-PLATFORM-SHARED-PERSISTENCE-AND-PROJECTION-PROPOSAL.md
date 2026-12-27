@@ -157,11 +157,11 @@ Each audit-producing domain also retains a monotonic private source head. Audit 
 
 ### Suffix projection
 
-Ordinary committed-execution and flow-node-occurrence application inserts only the validated suffix and advances the retained head in the same transaction. It must not rebuild an in-memory complete history and delete/reinsert all prior rows. Byte-identical overlap remains idempotent; changed overlap, a gap, or identity drift fails closed.
+Ordinary committed-execution and flow-node-occurrence application inserts only the validated suffix and advances the retained head in the same transaction. The recovery family of a projection is its only writer. It must not rebuild an in-memory complete history and delete/reinsert all prior rows. Byte-identical overlap remains idempotent; changed overlap, a gap, or identity drift fails closed.
 
 An execution that is not whole at the moment, because its producer is ahead, its state is not read yet or it is itself marked as a gap or unavailable, admits no occurrences, and neither does one that the occurrences are ahead of. A running instance passes through these states again and again, so they are never read as corruption: nothing is applied, and the occurrence family tries again later, since a permanently failed lease is not claimed again. The occurrences already stored are judged by their agreement with the execution's stored batches alone, whether the execution is whole or not.
 
-Full rebuild is an explicit administrative operation for corruption repair or schema migration. It runs outside HTTP requests, requires exclusive ownership of the selected projection, remains bounded by pages and bytes, and atomically swaps or marks the rebuilt image only after the complete replacement validates.
+No full rebuild is built for the shared database. As designed it is an explicit administrative operation for corruption repair or schema migration. It runs outside HTTP requests, requires exclusive ownership of the selected projection, remains bounded by pages and bytes, and atomically swaps or marks the rebuilt image only after the complete replacement validates.
 
 ## Projection-backed read contract
 

@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
 import {
-  ExecutionPublicationResultKind,
-  FlowNodeOccurrencePublicationResultKind,
   FlowNodeMetricsResultKind,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -13,10 +11,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import {
   ExecutionPublicationCursorError,
-  PostgresqlExecutionPublicationRepository,
   PostgresqlExecutionRecoveryStep,
-  PostgresqlFlowNodeOccurrenceRecoveryStep,
-  PostgresqlFlowNodeOccurrenceRepository,
   PostgresqlOperateRecoveryFailureCode,
   PostgresqlProcessInstanceRepository,
   PostgresqlOperateRecoveryCandidateSource,
@@ -52,6 +47,7 @@ import {
   migrateOperateDatabase,
   resetOperateDatabase,
 } from "./postgresql-operate-test-support.ts";
+import { candidateKey, observeExecution, observeOccurrence } from "./postgresql-projection-fixture.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -385,21 +381,6 @@ if (baseUrl === undefined) {
       PostgresqlProjectionReadKind.Available);
   });
 
-  test("what the repositories write is as readable as what recovery writes", async () => {
-    await resetOperateDatabase(runtime);
-    const exact = await register(runtime, registration.instance.processInstanceId);
-    const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 60_000 });
-    const executions = new PostgresqlExecutionPublicationRepository(runtime);
-    const occurrences = new PostgresqlFlowNodeOccurrenceRepository(runtime);
-    await executions.applyPage(exact, firstPage());
-    assert.deepEqual(await reader.export(exact.instance.processInstanceId), { kind: PostgresqlProjectionReadKind.Unavailable }, "no occurrences yet");
-    await occurrences.applyPage(exact, occurrenceFirstPage());
-    assert.equal((await reader.export(exact.instance.processInstanceId)).kind, PostgresqlProjectionReadKind.Available);
-    await executions.replaceFromPages(exact, [firstPage()]);
-    await occurrences.replaceFromPages(exact, [occurrenceFirstPage()]);
-    assert.equal((await reader.export(exact.instance.processInstanceId)).kind, PostgresqlProjectionReadKind.Available);
-  });
-
   test("exact no-suffix observations advance both database-clock completion watermarks", async () => {
     await resetOperateDatabase(runtime);
     const exact = await register(runtime, registration.instance.processInstanceId);
@@ -592,39 +573,6 @@ async function observeComplete(
   await observeOccurrence(runtime, exact, occurrenceFirstPage());
 }
 
-async function observeExecution(
-  runtime: PostgresqlRuntime,
-  exact: OperateProcessRegistration,
-  page: ExecutionPublicationPage,
-): Promise<void> {
-  const prepared = await new PostgresqlExecutionRecoveryStep({
-    runtime,
-    gateway: {
-      observe: async () => ({ kind: ExecutionPublicationResultKind.Available, page }),
-    },
-  }).prepare(candidateKey(exact));
-  assert.equal(prepared.kind, "complete");
-  if (prepared.kind === "complete") await runtime.transaction(prepared.apply);
-}
-
-async function observeOccurrence(
-  runtime: PostgresqlRuntime,
-  exact: OperateProcessRegistration,
-  page: FlowNodeOccurrencePage,
-): Promise<void> {
-  const prepared = await new PostgresqlFlowNodeOccurrenceRecoveryStep({
-    runtime,
-    gateway: {
-      observe: async () => ({
-        kind: FlowNodeOccurrencePublicationResultKind.Available,
-        page,
-      }),
-    },
-  }).prepare(candidateKey(exact));
-  assert.equal(prepared.kind, "complete");
-  if (prepared.kind === "complete") await runtime.transaction(prepared.apply);
-}
-
 function noSuffixExecutionPage(): ExecutionPublicationPage {
   const initial = firstPage();
   return {
@@ -671,10 +619,6 @@ function terminalExecutionPage(): ExecutionPublicationPage {
       state: { ...page.current.state, status: "completed", openWaits: [] },
     },
   };
-}
-
-function candidateKey(exact: OperateProcessRegistration): Uint8Array {
-  return new TextEncoder().encode(exact.instance.processInstanceId);
 }
 
 function countQueries(
