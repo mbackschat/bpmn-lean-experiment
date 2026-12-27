@@ -130,6 +130,15 @@ test("nothing a thrown value says of itself reaches the line, however it is thro
   rewritten.message = "another message";
   const emptied = new Error(aFrame);
   emptied.message = "";
+  /** An error whose stack still holds the lines its message lost. */
+  const shortened = (line: string): Error => {
+    const error = new Error(`header\n${line}`);
+    void error.stack;
+    error.message = "header";
+    return error;
+  };
+  const installation = new URL("../../../..", import.meta.url).href;
+  const unreadable = Object.defineProperty(new Error("x"), "cause", { get: () => { throw new Error(marker); } });
   const values: readonly unknown[] = [
     marker,
     { toString: () => marker, message: marker, name: marker, stack: marker },
@@ -141,6 +150,16 @@ test("nothing a thrown value says of itself reaches the line, however it is thro
     new Error(aFrame),
     rewritten,
     emptied,
+    shortened(`    at /${marker}:1:2`),
+    shortened(`    at file:///${marker}.js:1:2`),
+    shortened(`    at ${installation}${marker}.js:1:2`),
+    shortened(`    at ${installation}platform/../../${marker}.js:1:2`),
+    shortened(`    at node:${marker}:1:2`),
+    ...[`?${marker}`, `#${marker}`, `/${marker}/..`].map((foreign) => shortened(`    at ${installation}package.json${foreign}:1:2`)),
+    shortened(`    at ${installation}${marker}/../package.json:1:2`),
+    shortened(`    at file:///%${marker}:1:2`),
+    assigned({ code: `ERR_${marker.replaceAll(/\d/gu, "")}_MARKER` }),
+    Object.assign(new (class DatabaseError extends Error {})("x"), { code: "PRIVA" }),
     assigned({ name: marker }),
     assigned({ code: marker }),
     assigned({ code: "PRIVA" }),
@@ -148,7 +167,7 @@ test("nothing a thrown value says of itself reaches the line, however it is thro
     assigned({ constructor: { name: marker } }),
     assigned({ diagnosis: marker, processInstanceId: marker }),
     new AggregateError([new Error(marker)], marker),
-    Object.defineProperty(new Error("x"), "cause", { get: () => { throw new Error(marker); } }),
+    unreadable,
     Object.assign(new DiagnosedFailure(FailureDiagnosis.TaskAssignee), { diagnosis: marker }),
   ];
   for (const thrown of values) {
@@ -157,6 +176,7 @@ test("nothing a thrown value says of itself reaches the line, however it is thro
       assert.equal(lines.length, 1);
       assert.equal(lines[0]!.includes(marker), false, lines[0]);
       assert.equal(lines[0]!.includes("PRIVA"), false, lines[0]);
+      if (thrown !== unreadable) assert.equal(lines[0]!.includes("unreadable"), false, lines[0]);
     }
   }
 });
