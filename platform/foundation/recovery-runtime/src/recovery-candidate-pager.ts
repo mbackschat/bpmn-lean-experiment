@@ -6,7 +6,7 @@ import type {
 import { recoveryBounds } from "./recovery-contracts.js";
 import type { RecoveryCandidatePage } from "./recovery-contracts.js";
 import { validateBoundedInteger } from "./recovery-values.js";
-import { unrecoverableKey } from "./unrecoverable-key.js";
+import { isUnrecoverableKey, unrecoverableKey } from "./unrecoverable-key.js";
 
 /** What identifies one member, never null, in the order the pages follow, as SQL and as values. */
 export type RecoveryCandidateKey = Readonly<{
@@ -63,7 +63,8 @@ export class RecoveryCandidatePager {
     const keys = result.rows.map((row) => {
       try {
         const made = detachedKey(itemKey(row));
-        if (made.byteLength <= recoveryBounds.itemKeyBytes) return made;
+        // A stored key may be any bytes, and one taken as it is could be the key made for another row.
+        if (made.byteLength <= recoveryBounds.itemKeyBytes && !isUnrecoverableKey(made)) return made;
       } catch {
         // The row itself is at fault: its family's other members have keys.
       }
