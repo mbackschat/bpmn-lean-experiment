@@ -144,25 +144,33 @@ export function computeStructuredFormCompletion(
   };
 }
 
-/** Projects exact engine bindings into one catalog-ordered current-value record per field. */
+/** As {@link readStructuredCurrentFieldValues}, or `null` for bindings that do not fit the form. */
 export function projectStructuredCurrentFieldValues(
   taskDefinition: HumanTaskDefinitionV1,
   inputVariables: readonly unknown[],
 ): readonly PublicStructuredFormFieldValueV1[] | null {
-  const catalogKeys = new Set(taskDefinition.form.fields.map(({ key }) => key));
-  const values = new Map<string, PublicFormValue>();
   try {
-    for (const variable of inputVariables) {
-      if (!isExactRecord(variable, ["name", "value"]) ||
-          typeof variable.name !== "string" ||
-          !catalogKeys.has(variable.name) ||
-          values.has(variable.name)) {
-        return null;
-      }
-      values.set(variable.name, decodeEngineValue(variable.value));
-    }
+    return readStructuredCurrentFieldValues(taskDefinition, inputVariables);
   } catch {
     return null;
+  }
+}
+
+/** Projects exact engine bindings into one catalog-ordered current-value record per field; throws where one does not fit. */
+export function readStructuredCurrentFieldValues(
+  taskDefinition: HumanTaskDefinitionV1,
+  inputVariables: readonly unknown[],
+): readonly PublicStructuredFormFieldValueV1[] {
+  const catalogKeys = new Set(taskDefinition.form.fields.map(({ key }) => key));
+  const values = new Map<string, PublicFormValue>();
+  for (const variable of inputVariables) {
+    if (!isExactRecord(variable, ["name", "value"]) ||
+        typeof variable.name !== "string" ||
+        !catalogKeys.has(variable.name) ||
+        values.has(variable.name)) {
+      throw new TypeError("an input variable is no single field of the form");
+    }
+    values.set(variable.name, decodeEngineValue(variable.value));
   }
   return taskDefinition.form.fields.map((field) => {
     const currentValue = values.get(field.key) ?? { kind: "absent" as const };

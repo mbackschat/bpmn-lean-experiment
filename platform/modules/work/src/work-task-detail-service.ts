@@ -9,7 +9,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 
 import {
-  projectStructuredCurrentFieldValues,
+  readStructuredCurrentFieldValues,
 } from "./structured-form-computation.js";
 import {
   type ActorVisibleSystemWorkTask,
@@ -82,11 +82,7 @@ export class WorkTaskDetailService {
 
     const structuredTask = current.structuredTask;
     if (structuredTask !== null) {
-      const fields = projectStructuredCurrentFieldValues(
-        structuredTask.taskDefinition,
-        inputVariables,
-      );
-      if (fields === null) throw new WorkSnapshotUnavailableError();
+      const fields = readable(() => readStructuredCurrentFieldValues(structuredTask.taskDefinition, inputVariables));
       return {
         ...current,
         detail: {
@@ -102,7 +98,9 @@ export class WorkTaskDetailService {
     }
     const metadata = current.task.metadata;
     if (metadata === undefined || !("form" in metadata)) {
-      if (inputVariables.length !== 0) throw new WorkSnapshotUnavailableError();
+      if (inputVariables.length !== 0) {
+        throw new WorkSnapshotUnavailableError(new TypeError("a task without a form has input variables"));
+      }
       return {
         ...current,
         detail: { workTask: current.publicTask, form: null },
@@ -173,7 +171,9 @@ function projectField(
   declared: Readonly<{ key: string; type: "string" | "boolean" }>,
   variables: readonly unknown[],
 ): PublicFormField {
-  if (variables.length > 1) throw new WorkSnapshotUnavailableError();
+  if (variables.length > 1) {
+    throw new WorkSnapshotUnavailableError(new TypeError("a form field has several input variables"));
+  }
   const value = variables[0] === undefined
     ? { kind: "absent" } as const
     : decodeVariable(variables[0], declared.key);
@@ -208,17 +208,20 @@ function projectField(
 }
 
 function decodeVariable(value: unknown, expectedName: string): PublicFormValue {
-  if (!isExactRecord(value, ["name", "value"]) || value.name !== expectedName) {
-    throw new WorkSnapshotUnavailableError();
-  }
-  const rawValue = value.value;
-  if (!isRecord(rawValue) || typeof rawValue.kind !== "string") {
-    throw new WorkSnapshotUnavailableError();
-  }
-  try {
-    const decoded = decodePublicFormValue(rawValue, "Work task detail input variable value");
+  return readable(() => {
+    if (!isExactRecord(value, ["name", "value"]) || value.name !== expectedName) {
+      throw new TypeError("the input variable is not the form field's");
+    }
+    const decoded = decodePublicFormValue(value.value, "Work task detail input variable value");
     if (decoded.kind === "absent") throw new TypeError("engine variable cannot be absent");
     return decoded;
+  });
+}
+
+/** The value `read` finds, or the snapshot's unavailability with why it cannot be read. */
+function readable<T>(read: () => T): T {
+  try {
+    return read();
   } catch (error: unknown) {
     throw new WorkSnapshotUnavailableError(error);
   }
