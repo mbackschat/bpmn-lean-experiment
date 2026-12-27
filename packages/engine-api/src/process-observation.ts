@@ -105,10 +105,11 @@ export function requireOccurrence(value: EngineOccurrenceId, name: string): Engi
  * the instance's final status (`null` when the ended chain's state could not be read, and still `running` after a halt,
  * which the result does not name); no chain the host can describe holding the instance at that address
  * (`processUnknown`), never started, no longer retained or the address of another one, which says nothing about the
- * instance's fate; or the chain having no room for the command at that moment (`notTaken`, `code` names what was full)
- * and remembering no commit of it. A full chain that does remember one is no verdict but an answer still owed, which is
- * thrown as a lost one. `notTaken` speaks of this submission: an earlier one whose answer was lost may have committed in a
- * chain whose memory of it yielded.
+ * instance's fate; or the chain having no room for the command at that moment, or moving on to a new Run each time it was
+ * sent (`notTaken`, `code` names what was full or is `host.chain.movedOn`), and remembering no commit of it. A full chain
+ * that does remember one is no verdict but an answer still owed, which is thrown as a lost one. `notTaken` speaks of this
+ * submission: an earlier one whose answer was lost may have committed in a chain whose memory of it yielded, and a copy of
+ * this one that a full chain has not judged yet may still commit.
  */
 export type EngineCommandResult =
   | Readonly<{ kind: "semantic"; commandId: string; outcome: string; code: string | null }>
@@ -124,10 +125,10 @@ export type EngineCommandResult =
  * Submits one command stimulus to the chain behind `locator`, under the name of its content: sent again, by a caller who
  * never got the answer or by a second one, it is told the first answer, its instance ended since or not. So it is asked
  * nothing beforehand, and every input the engine API sends an instance goes through here. That holds for as long as the
- * chain remembers the input: its memory is bounded (`input-ledger.ts`), and one that yielded is judged as a new one, so its
- * refusal is no proof that an earlier submission did not commit. A locator of another instance than `processInstanceId`
- * sends nothing: an instance's address derives from its identity, so no chain need be asked. A lost answer is thrown, and
- * so is one still owed; a command the chain had no room for is `notTaken`.
+ * chain remembers the input: its memory is bounded (`input-ledger.ts`), and one that yielded is judged as a new one when a
+ * later call sends it, so its refusal is no proof that an earlier submission did not commit. A locator of another instance
+ * than `processInstanceId` sends nothing: an instance's address derives from its identity, so no chain need be asked. A
+ * lost answer is thrown, and so is one still owed; a command the chain had no room for is `notTaken`.
  */
 export async function submitCommand(
   host: EngineHost,

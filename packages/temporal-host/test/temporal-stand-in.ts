@@ -14,8 +14,9 @@
  *   (UNAVAILABLE), which it sends again as it was, the Update ID the client gave it included (`@temporalio/client`
  *   `grpc-retry.js`, `savedSendMessage`; an Activity's connection `sdk-core/crates/client/src/retry.rs`). A start sent
  *   again so is answered with the Run it began, by its request ID (`service/history/api/startworkflow/api.go`).
- * - A repeated Update is known by its ID only to the Run that took it, a closed one included while it is the last; the next
- *   Run takes it anew (`service/history/api/updateworkflow/api.go`, `multioperation/api.go`). A rejected one is forgotten.
+ * - A repeated Update is known by its ID only to the Run that took it, a closed one included while it is the last or when
+ *   the caller names it; the next Run takes it anew (`service/history/api/updateworkflow/api.go`,
+ *   `multioperation/api.go`). A rejected one is forgotten.
  * - Everything that reached the server before a Workflow Task is in that task, and a Query is answered after it
  *   (`service/history/api/queryworkflow/api.go`: "The events are treated as coming before the query in time"). So a task
  *   is one move here, and what arrives while it runs is what arrives after it.
@@ -381,6 +382,17 @@ export class TemporalStandIn {
         this.exchange(`${nameOf(definition)} ${this.name(workflowId)}`, () => {
           return { outcome: this.admit(this.known(workflowId, runId), nameOf(definition), args, updateId) };
         }),
+      /** As `startUpdateWithStart` below, one call with the wait for the outcome. */
+      startUpdate: async (definition: Named, { args = [], updateId = this.fresh("update") }: { readonly args?: readonly unknown[]; readonly updateId?: string }) => {
+        const settled = await this.exchange(`${nameOf(definition)} ${this.name(workflowId)}`, () =>
+          ({ outcome: this.admit(this.known(workflowId, runId), nameOf(definition), args, updateId) }))
+          .then((value) => ({ value }), (error: unknown) => ({ error }));
+        if ("error" in settled && !(settled.error instanceof WorkflowUpdateFailedError)) throw settled.error;
+        return { updateId, workflowId, result: async () => {
+          if ("error" in settled) throw settled.error;
+          return settled.value;
+        } };
+      },
       getUpdateHandle: (updateId: string) => ({ result: () => this.exchange(`outcome of an Update of ${this.name(workflowId)}`, () => {
         const update = this.known(workflowId, runId).updates.get(updateId);
         if (update === undefined) throw new WorkflowNotFoundError(`update "${updateId}" not found`, workflowId, runId);

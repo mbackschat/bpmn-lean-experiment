@@ -347,6 +347,26 @@ test("the shared store lists the open incident actions beside one whose identity
   assert.equal(reported.length, 1);
 });
 
+test("a repair the engine had no room for is recorded as committed once a copy of it was taken after all", async () => {
+  await withStore(async ({ processes, incidents }) => {
+    await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+    const binding = incidentBinding("late-action");
+    await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+    await incidents.beginSubmission(binding.actionId, binding);
+    let room = false;
+    const fixture = recoveryFixture(processes, incidents, async (commandId) => room
+      ? { kind: "semantic", commandId, outcome: "committed", code: null }
+      : { kind: "notTaken", commandId, code: "host.capacity.updatesInFlight" });
+    const reportFailure = (error: unknown): void => assert.fail(error as Error);
+    await fixture.reconciliation.reconcileAll({ reportFailure });
+    assert.equal((await incidents.get(binding.actionId))?.state, "indeterminate", "nothing is decided");
+    // The copy that was on its way passed the fence, unheard; the engine tells the next submission what it did.
+    room = true;
+    await fixture.reconciliation.reconcileAll({ reportFailure });
+    assert.equal((await incidents.get(binding.actionId))?.state, "committed");
+  });
+});
+
 test("a stale terminal candidate is complete without touching another action", async () => {
   await withStore(async ({ processes, incidents }) => {
     await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));

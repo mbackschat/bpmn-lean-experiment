@@ -156,6 +156,46 @@ test("a repeat that meets a full fence after a rollover is an answer still owed,
   assert.deepEqual(await once(completing("T0")), first);
 });
 
+// `NotTakenError` is no verdict on the input: a copy of it that the server still held can pass the fence later, and nobody hears that one's answer.
+test("a copy of an input that was still on its way when its repeat met a full fence is taken once there is room, and the next call is told so", async () => {
+  const tasks = Array.from({ length: chainCapacity.updatesInFlight + 1 }, (_, index) => `T${String(index)}`);
+  let held: (() => void)[] | null = null;
+  const temporal = new TemporalStandIn({
+    workflows: { runProcess: createRunProcess(kernelPort, populationPort) } as unknown as typeof workflows,
+    activities: { registerPopulation: () => new Promise((resolve) => { if (held === null) resolve({ kind: "current" }); else held.push(() => { resolve({ kind: "current" }); }); }) },
+  });
+  const client = new ProcessClient(temporal.client(), "q");
+  const sent = (task: string): { answer: unknown } => {
+    const waits: { answer: unknown } = { answer: null };
+    const settled = (answer: unknown): void => { waits.answer = answer; };
+    void temporal.as("a client", () => client.command("W", completing(task), inputUpdateId("command", completing(task)))).then(settled, settled);
+    return waits;
+  };
+  temporal.begin("runProcess", { workflowId: "W", args: [{ ...waiting, kind: "start", population: { population: "P", deploymentId: 1 },
+    program: await boundarySequence("message", true, ...tasks.map((task) => [task, [`M${task}`]] as [string, string[]])) }] }, null);
+  await temporal.settle();
+  held = [];
+  const waiters = tasks.slice(0, -1).map(sent);
+  await temporal.settle();
+  assert.deepEqual(waiters.map(({ answer }) => answer), waiters.map(() => null), "every place is taken");
+  const last = tasks.at(-1)!;
+  const refused = sent(last);
+  await temporal.settle();
+  assert.ok(refused.answer instanceof NotTakenError);
+
+  const waited = held;
+  held = null;
+  for (const answer of waited) answer();
+  await temporal.settle();
+  const late = completing(last);
+  void temporal.as("nobody", () => temporal.client().workflow.getHandle("W").startUpdate("command", { args: [late], updateId: inputUpdateId("command", late), waitForStage: "ACCEPTED" }));
+  await temporal.settle();
+  assert.equal(temporal.run("W")!.status, "COMPLETED", "the late copy took effect");
+  const again = sent(last);
+  await temporal.settle();
+  committed(again.answer as CommandResult);
+});
+
 test("a chain that ended before it took any input still answers that it remembers none", async () => {
   const temporal = new TemporalStandIn({ activities: {},
     workflows: { runProcess: createRunProcess({ ...kernelPort, admit: () => "refused-here" }, populationPort) } as unknown as typeof workflows });
@@ -198,6 +238,29 @@ for (const [when, scheduler] of [["before", {}], ["after", rolling]] as const) {
     committed(await once(completing("T2")));
     await temporal.settle();
     assert.equal(temporal.run("W")!.ordinal > ordinal, when === "after");
+    assert.equal((await once(completing("T1"))).outcome, "rejected");
+  });
+}
+
+for (const [closes, later] of [["runs on", []], ["closed", ["T2", "T3"]]] as const) {
+  test(`an input whose answer the client did not hear is answered by the Run that took it, though the chain forgot it since and ${closes}`, async () => {
+    // The first answer does not arrive, and the client, which is there still, makes the same call again after a while.
+    const { temporal, send, once } = await begun({ ...rolling, repeats: ({ label }) => label === "answer of command W" });
+    let told: CommandResult | null = null;
+    const first = temporal.as("the client that hears nothing", send(completing("T1"))).then((answer) => { told = answer; });
+    const carried = () => (temporal.run("W")!.args as { readonly carry?: { inputs: readonly RecordedInput[] } }).carry;
+    assert.ok(await temporal.settle(() => carried()?.inputs[0]?.[0] === inputUpdateId("command", completing("T1"))), "it committed and its Run is over");
+    // As many inputs later as the chain remembers.
+    carried()!.inputs = recorded(ledger.inputLedgerCapacity);
+    for (const elementId of later) committed(await once(completing(elementId)));
+    assert.equal(told, null);
+    await temporal.settle(() => told !== null);
+    await first;
+    assert.ok(temporal.history.includes("  repeated: answer of command W"));
+    committed(told!);
+    await temporal.settle();
+    assert.equal(temporal.run("W")!.status, closes === "closed" ? "COMPLETED" : "RUNNING");
+    // The loss of a whole call stays one: the next call asks the Run that is current, which has forgotten the input.
     assert.equal((await once(completing("T1"))).outcome, "rejected");
   });
 }
