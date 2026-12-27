@@ -1,0 +1,423 @@
+diff --git a/packages/temporal-host/src/population-activities.ts b/packages/temporal-host/src/population-activities.ts
+index a8275f937..05c3b1e04 100644
+--- a/packages/temporal-host/src/population-activities.ts
++++ b/packages/temporal-host/src/population-activities.ts
+@@ -123,10 +123,10 @@ function shardStart(client: Client, population: string, key: string, taskQueue:
+ }
+ 
+ /**
+- * The answers `read` gives for the chains `lookup` finds from `at` on, shard by shard and in a shard by Workflow ID, while
+- * `fill` takes them, and the cursor past the last chain before the one the page has no room for, `null` when every chain
+- * joined. A chain answering `null` reaches nothing and stays out of the page, as the driver reads only the chains a scan
+- * reaches; a shard that never started holds no chain.
++ * The answers `read` gives for the chains `lookup` finds from `at` on, in registry order, while `fill` takes them, and
++ * the cursor of the first chain the page has no room for, `null` when every chain joined. A chain answering `null`
++ * reaches nothing and stays out of the page, as the driver reads only the chains a scan reaches; a shard that never
++ * started holds no chain.
+  */
+ async function chainPage<E>(client: Client, population: string, lookup: RegistryLookup, at: ScanCursor, fill: PageFill,
+   read: (workflowId: string) => Promise<E | null>): Promise<readonly [readonly E[], ScanCursor | null]> {
+@@ -134,19 +134,17 @@ async function chainPage<E>(client: Client, population: string, lookup: Registry
+   const keyed = keyedLookup(lookup);
+   for (let shard = at.shard; shard < registryCapacity.shards; shard += 1) {
+     const handle = shardHandle(client, population, shard);
+-    let after = shard === at.shard ? at.after : null;
+-    for (let more = true; more;) {
+-      const page = await unlessGone(() => handle.query(registryLookupQuery, keyed, after));
++    for (let from: number | null = shard === at.shard ? at.sequence : 0; from !== null;) {
++      const sequence: number = from;
++      const page = await unlessGone(() => handle.query(registryLookupQuery, keyed, sequence));
+       if (page === null) break;
+-      const answers = await Promise.all(page.chains.map(read));
++      const answers = await Promise.all(page.chains.map(([workflowId]) => read(workflowId)));
+       for (const [index, answer] of answers.entries()) {
+-        if (answer !== null) {
+-          if (!fill.take(answer)) return [entries, { shard, after, deployment: 0 }];
+-          entries.push(answer);
+-        }
+-        after = page.chains[index]!;
++        if (answer === null) continue;
++        if (!fill.take(answer)) return [entries, { shard, sequence: page.chains[index]![1], deployment: 0 }];
++        entries.push(answer);
+       }
+-      more = page.more;
++      from = page.next;
+     }
+   }
+   return [entries, null];
+@@ -159,7 +157,7 @@ async function deploymentPage<E>(deployments: readonly number[], from: number, f
+   for (let start = from; start < deployments.length; start += registryCapacity.pageEntries) {
+     const answers = await Promise.all(deployments.slice(start, start + registryCapacity.pageEntries).map(read));
+     for (const [index, answer] of answers.entries()) {
+-      if (!fill.take(answer)) return [entries, { shard: registryCapacity.shards, after: null, deployment: start + index }];
++      if (!fill.take(answer)) return [entries, { shard: registryCapacity.shards, sequence: 0, deployment: start + index }];
+       entries.push(answer);
+     }
+   }
+@@ -199,7 +197,7 @@ function snapshot(client: Client, request: SnapshotRequest): Promise<SnapshotPag
+ 
+ /** The page of `action`'s answer from `from` on, the first page when `null`: the chains first, then the deployments. */
+ async function scan(client: Client, population: string, action: ScanAction, from: ScanCursor | null): Promise<ScanPage> {
+-  const at = from ?? { shard: 0, after: null, deployment: 0 };
++  const at = from ?? { shard: 0, sequence: 0, deployment: 0 };
+   const fill = new PageFill();
+   const chain = (workflowId: string) => client.workflow.getHandle(workflowId);
+   const deployment = (deploymentId: number) => client.workflow.getHandle(deploymentWorkflowId(population, deploymentId));
+diff --git a/packages/temporal-host/src/population-ingress.ts b/packages/temporal-host/src/population-ingress.ts
+index 1e058511c..cb500aa76 100644
+--- a/packages/temporal-host/src/population-ingress.ts
++++ b/packages/temporal-host/src/population-ingress.ts
+@@ -515,7 +515,7 @@ export function createRunRegistryShard(): (args: RegistryShardArgs) => Promise<v
+       state = next;
+       return outcome;
+     }, { validator });
+-    setHandler(registryLookupQuery, (lookup, after) => shardLookup(state, lookup, after));
++    setHandler(registryLookupQuery, (lookup, from) => shardLookup(state, lookup, from));
+     setHandler(registryIdentityLookupQuery, (lookup, after, limit) => shardIdentityLookup(state, lookup, after, limit));
+     await condition(() => workflowInfo().continueAsNewSuggested);
+     rolling = true;
+diff --git a/packages/temporal-host/src/population-registry.ts b/packages/temporal-host/src/population-registry.ts
+index 2a4d982c8..f30512767 100644
+--- a/packages/temporal-host/src/population-registry.ts
++++ b/packages/temporal-host/src/population-registry.ts
+@@ -17,8 +17,8 @@ import type { JsonValue, WaitAddressView } from "./port.js";
+ export const registryCapacity = {
+   /**
+    * The registrations hold at most 65,536 address keys of 101 bytes each, a Message's channel and name keys with their
+-   * comma, beside 8,192 entries of at most 7,241 bytes, a 1,000-byte Workflow ID and the chain's instance identity of
+-   * 1,024 control characters, 6,160 bytes in canonical JSON, among them: about 65.9 MB, 258 KB to a shard on average,
++   * comma, beside 8,192 entries of at most 7,269 bytes, a 1,000-byte Workflow ID and the chain's instance identity of
++   * 1,024 control characters, 6,160 bytes in canonical JSON, among them: about 66.2 MB, 258 KB to a shard on average,
+    * 56% of its room. Chains spread by a hash of their Workflow IDs, which follow from identities callers choose, so the
+    * fill holds for identities not chosen to collide; chosen ones meet `registryShardFullCode` or
+    * `host.capacity.continuation` in their shard. In the cheapest wait measured a chain held about 414 keys, about 43 KB
+@@ -76,8 +76,13 @@ export interface KeyedRegistration {
+   readonly addresses: readonly AddressKey[];
+ }
+ 
+-/** A chain's registration as its shard holds it: its addresses, deduplicated, at its publication `revision`. */
++/**
++ * A chain's registration as its shard holds it: its addresses, deduplicated, at its publication `revision`. `sequence`
++ * is the shard's count of new chains when the chain first registered; a lookup pages by it, so a chain's later
++ * registration, which keeps it, or another chain's removal between two pages moves no chain past a page's edge.
++ */
+ export interface ShardRegistration {
++  readonly sequence: number;
+   readonly workflowId: string;
+   /** The chain's instance identity, which a snapshot reads chains in the order of (`shardIdentityLookup`). */
+   readonly instanceId: string;
+@@ -87,11 +92,10 @@ export interface ShardRegistration {
+ }
+ 
+ /**
+- * `registrations` holds one entry a chain, in no order a lookup may read: it orders what it finds by keys that name a
+- * chain as long as it lives (`shardLookup`, `shardIdentityLookup`). `registrationBytes` is what the registrations add to
+- * the shard's carried argument, kept as they change so none is measured twice; it keeps the argument within the
+- * continuation bound (`shardRoom`).
+- * `version` counts the changes to `registrations`, so the ingress tells a later count from an earlier one.
++ * `registrationBytes` is what the registrations add to the shard's carried argument, kept as they change so none is
++ * measured twice; it keeps the argument within the continuation bound (`shardRoom`).
++ * `version` counts the changes to `registrations`, so the ingress tells a later count from an earlier one. `sequence`
++ * counts the new chains, the next one's `ShardRegistration.sequence`; `registrations` stay in that order.
+  */
+ export interface RegistryShardState {
+   readonly registrations: readonly ShardRegistration[];
+@@ -99,6 +103,7 @@ export interface RegistryShardState {
+   /** The address keys the registrations hold together. */
+   readonly keys: number;
+   readonly version: number;
++  readonly sequence: number;
+ }
+ 
+ /** The Continue-As-New argument a shard carries beside its state. */
+@@ -107,13 +112,13 @@ export interface RegistryShardFrame {
+   readonly shard: number;
+ }
+ 
+-export const emptyShard: RegistryShardState = { registrations: [], registrationBytes: 0, keys: 0, version: 0 };
++export const emptyShard: RegistryShardState = { registrations: [], registrationBytes: 0, keys: 0, version: 0, sequence: 0 };
+ 
+ /** What the registrations of a shard of `frame` may add to its argument: the continuation bound less the empty argument's bytes. */
+ export function shardRoom(frame: RegistryShardFrame): number {
+   const most = Number.MAX_SAFE_INTEGER;
+   return chainCapacity.continuationBytes -
+-    canonicalBytes({ ...frame, carried: { ...emptyShard, registrationBytes: most, keys: most, version: most } });
++    canonicalBytes({ ...frame, carried: { ...emptyShard, registrationBytes: most, keys: most, version: most, sequence: most } });
+ }
+ 
+ /**
+@@ -153,21 +158,23 @@ export function shardRegister(frame: RegistryShardFrame, state: RegistryShardSta
+   }
+   if (held === undefined && !admitsNew) return as(state, refusedNew);
+   if (held === undefined && state.registrations.length >= registryCapacity.registrations) return as(state, registryShardFullCode);
+-  const entry = slimRegistration(registration);
++  const entry = slimRegistration(registration, held?.sequence ?? state.sequence);
+   // The same registration again, as a retried Update brings it, changes nothing.
+   if (held !== undefined && canonicalJson(held) === canonicalJson(entry)) return as(state);
+   const addedKeys = entry.addresses.length - heldKeys;
+   if (addedKeys > 0 && addedKeys > keyRoom) return as(state, addressKeyCapacityCode);
+   const bytes = without + entryBytes(entry, others.length);
+   if (bytes > shardRoom(frame)) return as(state, ingressContinuationCode);
+-  return as({ registrations: [...others, entry], registrationBytes: bytes, keys: state.keys + entry.addresses.length - heldKeys,
+-    version: state.version + 1 });
++  // A held chain keeps its place, so a lookup paging by sequence reaches it once.
++  const registrations = held === undefined ? [...state.registrations, entry] : state.registrations.map((other, index) => index === at ? entry : other);
++  return as({ ...state, registrations, registrationBytes: bytes, keys: state.keys + entry.addresses.length - heldKeys, version: state.version + 1,
++    sequence: held === undefined ? state.sequence + 1 : state.sequence });
+ }
+ 
+-function slimRegistration(registration: KeyedRegistration): ShardRegistration {
++function slimRegistration(registration: KeyedRegistration, sequence: number): ShardRegistration {
+   const keyed = new Map<string, AddressKey>();
+   for (const address of registration.addresses) keyed.set(canonicalJson(address), address);
+-  return { workflowId: registration.workflowId, instanceId: registration.processInstanceId, deploymentId: registration.deploymentId,
++  return { sequence, workflowId: registration.workflowId, instanceId: registration.processInstanceId, deploymentId: registration.deploymentId,
+     revision: registration.revision, addresses: [...keyed.values()] };
+ }
+ 
+@@ -185,13 +192,13 @@ export type KeyedLookup =
+   | { readonly kind: "message"; readonly name: string | null; readonly channel: string | null; readonly deployments: readonly number[] | null };
+ 
+ /**
+- * One page of a lookup: the Workflow IDs of the matching chains, in their order, and whether others follow the last. The
+- * Workflow ID names its chain as long as the chain lives, so one that leaves the shard and returns between two pages
+- * stands where it stood, and a reader that goes on past the last Workflow ID it read never reads a chain twice.
++ * One page of a lookup: the matching chains from sequence `from` on, and the sequence the next page starts at, if any.
++ * A chain that registers between two pages is found by the next if it is new, or if it was not yet reached.
+  */
+ export interface LookupPage {
+-  readonly chains: readonly string[];
+-  readonly more: boolean;
++  /** Each chain with its sequence, from which a reader that stops inside the page resumes. */
++  readonly chains: readonly (readonly [workflowId: string, sequence: number])[];
++  readonly next: number | null;
+ }
+ 
+ function matcher(lookup: KeyedLookup): (entry: ShardRegistration) => boolean {
+@@ -207,48 +214,31 @@ function matcher(lookup: KeyedLookup): (entry: ShardRegistration) => boolean {
+   }
+ }
+ 
+-/**
+- * The page of chains `lookup` finds past the Workflow ID `after`, at most `registryCapacity.pageEntries`; `null` stands
+- * before the first, since a Workflow ID may be empty.
+- */
+-export function shardLookup(state: RegistryShardState, lookup: KeyedLookup, after: string | null): LookupPage {
++/** The page of chains `lookup` finds from sequence `from` on, at most `registryCapacity.pageEntries`. */
++export function shardLookup(state: RegistryShardState, lookup: KeyedLookup, from: number): LookupPage {
+   const matches = matcher(lookup);
+-  const found = state.registrations.filter((entry) => matches(entry) && (after === null || compareStrings(entry.workflowId, after) > 0))
+-    .map((entry) => entry.workflowId).sort(compareStrings);
+-  return { chains: found.slice(0, registryCapacity.pageEntries), more: found.length > registryCapacity.pageEntries };
++  const chains: (readonly [string, number])[] = [];
++  for (const entry of state.registrations) {
++    if (entry.sequence < from || !matches(entry)) continue;
++    if (chains.length === registryCapacity.pageEntries) return { chains, next: entry.sequence };
++    chains.push([entry.workflowId, entry.sequence]);
++  }
++  return { chains, next: null };
+ }
+ 
+-/**
+- * Where an identity-ordered lookup resumes: past the chains before `instanceId`, and past those of the chains of
+- * `instanceId` itself, in the order of their Workflow IDs, that `ties` names: none, those up to a Workflow ID, which may
+- * be empty, or all. A merge over the shards needs all three, since equal identities follow by shard. The lookup by
+- * Workflow ID shares no cursor with it: its key is unique in a shard, so it has no ties to place, and its reader would
+- * carry an identity of up to 6 KiB that orders nothing there.
+- */
++/** Where an identity-ordered lookup resumes: past the chain of `instanceId` and `sequence` (`shardIdentityLookup`). */
+ export interface IdentityAfter {
+   readonly instanceId: string;
+-  readonly ties: { readonly kind: "none" } | { readonly kind: "through"; readonly workflowId: string } | { readonly kind: "all" };
++  readonly sequence: number;
+ }
+ 
+ /** A matching chain in identity order, with what places it there. */
+-export type IdentityEntry = readonly [workflowId: string, instanceId: string];
+-
+-/** Whether a chain of the identity a reader stopped at lies past the chains `ties` names. */
+-function pastTies(ties: IdentityAfter["ties"], workflowId: string): boolean {
+-  switch (ties.kind) {
+-    case "none":
+-      return true;
+-    case "through":
+-      return compareStrings(workflowId, ties.workflowId) > 0;
+-    case "all":
+-      return false;
+-  }
+-}
++export type IdentityEntry = readonly [workflowId: string, instanceId: string, sequence: number];
+ 
+ /**
+  * The chains `lookup` finds past `after`, in the kernel's order of instance identities (`compareStrings`, as
+- * `linearizeReceivers` orders the chains' lists) and by Workflow ID among equal identities, at most `limit` of them;
+- * `more` when others follow. A snapshot merges the shards' answers into that order across the population (`scanSnapshot`).
++ * `linearizeReceivers` orders the chains' lists) and by sequence among equal identities, at most `limit` of them; `more`
++ * when others follow. A snapshot merges the shards' answers into that order across the population (`scanSnapshot`).
+  */
+ export function shardIdentityLookup(state: RegistryShardState, lookup: KeyedLookup, after: IdentityAfter | null,
+   limit: number): Readonly<{ chains: readonly IdentityEntry[]; more: boolean }> {
+@@ -256,20 +246,20 @@ export function shardIdentityLookup(state: RegistryShardState, lookup: KeyedLook
+   const past = (entry: ShardRegistration): boolean => {
+     if (after === null) return true;
+     const order = compareStrings(entry.instanceId, after.instanceId);
+-    return order > 0 || (order === 0 && pastTies(after.ties, entry.workflowId));
++    return order > 0 || (order === 0 && entry.sequence > after.sequence);
+   };
+   const found = state.registrations.filter((entry) => matches(entry) && past(entry))
+-    .sort((left, right) => compareStrings(left.instanceId, right.instanceId) || compareStrings(left.workflowId, right.workflowId));
+-  return { chains: found.slice(0, limit).map((entry) => [entry.workflowId, entry.instanceId] as const), more: found.length > limit };
++    .sort((left, right) => compareStrings(left.instanceId, right.instanceId) || left.sequence - right.sequence);
++  return { chains: found.slice(0, limit).map((entry) => [entry.workflowId, entry.instanceId, entry.sequence] as const), more: found.length > limit };
+ }
+ 
+ /** Every chain `lookup` finds in one shard, page by page as a reader of its Workflow reads them. */
+ export function shardLookupAll(state: RegistryShardState, lookup: KeyedLookup): readonly string[] {
+   const chains: string[] = [];
+-  for (let more = true; more;) {
+-    const page = shardLookup(state, lookup, chains.at(-1) ?? null);
+-    chains.push(...page.chains);
+-    more = page.more;
++  for (let from: number | null = 0; from !== null;) {
++    const read = shardLookup(state, lookup, from);
++    chains.push(...read.chains.map(([workflowId]) => workflowId));
++    from = read.next;
+   }
+   return chains;
+ }
+diff --git a/packages/temporal-host/src/population-scan.ts b/packages/temporal-host/src/population-scan.ts
+index 1b44c17ab..f559a293c 100644
+--- a/packages/temporal-host/src/population-scan.ts
++++ b/packages/temporal-host/src/population-scan.ts
+@@ -5,8 +5,6 @@
+  * result. The scan Activity answers a page at a time from a cursor, and the ingress joins the pages before its driver
+  * reads the answer, so the driver decides over the whole answer as before.
+  */
+-import { defaultBounds } from "@bpmn-lean/kernel";
+-
+ import { canonicalBytes } from "./capacity.js";
+ import type { Answer, ChainSignals } from "./population.js";
+ import type { JsonValue, MessageScan, Wire } from "./port.js";
+@@ -18,25 +16,17 @@ import { expandStrings, internStrings } from "./wire-codec.js";
+  */
+ export const scanPageBytes = 1_048_576;
+ 
+-/** The most canonical JSON writes for a string of `bytes` UTF-8 bytes: six for a control character, and its quotes. */
+-const widestString = (bytes: number): number => 6 * bytes + 2;
+-
+-/**
+- * The most a page adds around its entries: the answer's kind and lists, and the cursor. The wider cursor is a snapshot's,
+- * an instance identity at the kernel's bound and a Workflow ID at Temporal's (`limit.maxIDLength`, 1,000 bytes); a whole
+- * read's (`ScanCursor`) names the Workflow ID alone.
+- */
+-export const scanPageEnvelopeBytes = 256 + widestString(defaultBounds.instanceIdentityBytes) + widestString(1_000);
++/** The most a page adds around its entries: the answer's kind and lists, and the cursor. */
++export const scanPageEnvelopeBytes = 512;
+ 
+ /**
+- * Where a scan's next page starts: the chains of registry shard `shard` past the Workflow ID `after`, or from its first
+- * when `null`, then the later shards, then the named deployments from index `deployment` on. A full page names the last
+- * chain before the one it had no room for, which the next page asks again with those after it; so a scan keeps at most
+- * one answer of a chain, whether the chain registers, leaves or returns between two pages (`LookupPage`).
++ * Where a scan's next page starts: the chains of registry shard `shard` from `sequence` on, which a shard keeps for each
++ * chain from its first registration (`ShardRegistration.sequence`), then the later shards, then the named deployments
++ * from index `deployment` on. A chain registering or leaving between two pages moves no other chain past the cursor.
+  */
+ export interface ScanCursor {
+   readonly shard: number;
+-  readonly after: string | null;
++  readonly sequence: number;
+   readonly deployment: number;
+ }
+ 
+diff --git a/packages/temporal-host/src/population-snapshot.ts b/packages/temporal-host/src/population-snapshot.ts
+index 743782288..21f065db9 100644
+--- a/packages/temporal-host/src/population-snapshot.ts
++++ b/packages/temporal-host/src/population-snapshot.ts
+@@ -7,7 +7,7 @@
+  * one receiver more than the reach: the history it records grows with the cascade's reach, never with the waiting
+  * instances its Signal matches beyond them.
+  *
+- * Equal identities keep the whole read's order, by shard and then by Workflow ID (`linearizeReceivers` sorts stably what
++ * Equal identities keep the whole read's order, by shard and then by sequence (`linearizeReceivers` sorts stably what
+  * the shards answer in that order), so the read is a prefix of the whole read's linearization, ending at a chain's or a
+  * deployment's last receiver.
+  */
+@@ -16,9 +16,9 @@ import { compareStrings } from "@bpmn-lean/kernel";
+ import type { IdentityAfter, IdentityEntry } from "./population-registry.js";
+ import { PageFill, type PackedChainSignals, type PackedScanAnswer } from "./population-scan.js";
+ 
+-/** Where a snapshot's next page starts: past the chain `workflowId` of `instanceId` in `shard`, or at the `index`th start. */
++/** Where a snapshot's next page starts: past the chain of `instanceId` in `shard` at `sequence`, or at the `index`th start. */
+ export type SnapshotCursor =
+-  | { readonly kind: "chains"; readonly instanceId: string; readonly shard: number; readonly workflowId: string }
++  | { readonly kind: "chains"; readonly instanceId: string; readonly shard: number; readonly sequence: number }
+   | { readonly kind: "starts"; readonly index: number };
+ 
+ export type SnapshotStarts = Extract<PackedScanAnswer, { readonly kind: "signalScan" }>["starts"];
+@@ -40,12 +40,12 @@ export interface SnapshotReaders {
+ /** The chains a shard's lookup answers at a time, and the chains whose answers one step reads together. */
+ export const snapshotLookahead = 16;
+ 
+-/** The position of `shard`'s entries past the merged read's `from`: equal identities follow by shard, then Workflow ID. */
++/** The position of `shard`'s entries past the merged read's `from`: equal identities follow by shard, then sequence. */
+ function shardAfter(from: Extract<SnapshotCursor, { kind: "chains" }> | null, shard: number): IdentityAfter | null {
+   if (from === null) return null;
+-  if (shard < from.shard) return { instanceId: from.instanceId, ties: { kind: "all" } };
+-  if (shard > from.shard) return { instanceId: from.instanceId, ties: { kind: "none" } };
+-  return { instanceId: from.instanceId, ties: { kind: "through", workflowId: from.workflowId } };
++  if (shard < from.shard) return { instanceId: from.instanceId, sequence: Number.MAX_SAFE_INTEGER };
++  if (shard > from.shard) return { instanceId: from.instanceId, sequence: -1 };
++  return { instanceId: from.instanceId, sequence: from.sequence };
+ }
+ 
+ interface Head {
+@@ -69,7 +69,7 @@ function first(heads: readonly Head[]): Head | undefined {
+ /**
+  * The next `count` chains in the merged order, each with its shard, refilling a shard's lookahead once it is used up.
+  * Heads are scanned in shard order and a later shard replaces the least only on a lesser identity, so equal identities
+- * come by shard, and within a shard by Workflow ID.
++ * come by shard, and within a shard by sequence.
+  */
+ async function nextChains(read: SnapshotReaders, heads: readonly Head[], count: number): Promise<readonly (readonly [Head["shard"], IdentityEntry])[]> {
+   const taken: (readonly [number, IdentityEntry])[] = [];
+@@ -79,7 +79,7 @@ async function nextChains(read: SnapshotReaders, heads: readonly Head[], count:
+     if (head === undefined || entry === undefined) break;
+     taken.push([head.shard, entry]);
+     if (head.entries.length === 0 && head.more) {
+-      const page = await read.lookup(head.shard, { instanceId: entry[1], ties: { kind: "through", workflowId: entry[0] } }, snapshotLookahead);
++      const page = await read.lookup(head.shard, { instanceId: entry[1], sequence: entry[2] }, snapshotLookahead);
+       head.entries = [...page.chains];
+       head.more = page.more;
+     }
+@@ -110,13 +110,13 @@ export async function snapshotPage(read: SnapshotReaders, deployments: readonly
+       if (batch.length === 0) break;
+       const answers = await Promise.all(batch.map(([, [workflowId]]) => read.chain(workflowId)));
+       for (const [index, answer] of answers.entries()) {
+-        const [shard, [workflowId, instanceId]] = batch[index]!;
++        const [shard, [, instanceId, sequence]] = batch[index]!;
+         if (answer !== null) {
+           if (!fill.take(answer)) return page(position);
+           chains.push(answer);
+           receivers += answer.receivers.count;
+         }
+-        position = { kind: "chains", instanceId, shard, workflowId };
++        position = { kind: "chains", instanceId, shard, sequence };
+         if (receivers >= want) return page(null);
+       }
+     }
+diff --git a/packages/temporal-host/src/protocol.ts b/packages/temporal-host/src/protocol.ts
+index 9163aa428..3b7dd4743 100644
+--- a/packages/temporal-host/src/protocol.ts
++++ b/packages/temporal-host/src/protocol.ts
+@@ -93,8 +93,8 @@ export const deploymentSummaryQuery = defineQuery<Wire>("summary");
+ 
+ /** A chain's registration in its registry shard. */
+ export const registryRegisterUpdate = defineUpdate<ShardRegistered, [Omit<ShardRegistrationRequest, "population">]>("registryRegister");
+-/** One page of the chains a lookup finds in the shard past the Workflow ID `after`, from the first when `null`. */
+-export const registryLookupQuery = defineQuery<LookupPage, [lookup: KeyedLookup, after: string | null]>("registryLookup");
++/** One page of the chains a lookup finds in the shard, from registration `from` on. */
++export const registryLookupQuery = defineQuery<LookupPage, [lookup: KeyedLookup, from: number]>("registryLookup");
+ export const registryIdentityLookupQuery = defineQuery<Readonly<{ chains: readonly IdentityEntry[]; more: boolean }>,
+   [lookup: KeyedLookup, after: IdentityAfter | null, limit: number]>("registryIdentityLookup");
+ /** The records the key shard holds of an ask; a shard's records fit one answer (`keyShardCapacity.bytes`). */
