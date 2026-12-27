@@ -379,6 +379,14 @@ export function numbers(seed: number): () => number {
   };
 }
 
+/** The seeds `text` names as `<first>-<last>`. */
+export function seedsOf(text: string): readonly [first: number, last: number] {
+  const range = /^(\d+)-(\d+)$/u.exec(text);
+  const [first, last] = [Number(range?.[1]), Number(range?.[2])];
+  if (!(first <= last)) throw new Error(`${text} names no seeds: they are <first>-<last>, the last not before the first`);
+  return [first, last];
+}
+
 /** Divides the chance that the leading actor falls at a move of a new kind, so that a run falls about as often as it means to. */
 const kindsOfARun = 50;
 /** The chance that a kind of move is slow, or an answer or task of a kind often lost or told to continue as new, all through a run. */

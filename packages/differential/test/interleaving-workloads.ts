@@ -7,7 +7,7 @@ import type { JsonValue } from "@bpmn-lean/temporal-host/host";
 
 import { boundarySequence, wireProgram } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
 import { Order, orderInstances, orderProgram, orderPublication, recall } from "../../temporal-host/test/fixtures/order-burst.ts";
-import { grouped, isDeploy, isInstance, smallRegistry, type Json, type RegistryBounds, type Workload } from "./host-interleavings.ts";
+import { grouped, isDeploy, isInstance, numbers, smallRegistry, type Json, type RegistryBounds, type Workload } from "./host-interleavings.ts";
 import { populationPrograms } from "./population-programs.ts";
 import { DiscoveredKind, discoverScenarios, type PopulationScenarioDocument } from "./scenario-discovery.ts";
 
@@ -135,13 +135,28 @@ async function burst(random: () => number): Promise<Workload> {
 }
 const orders3 = { goesOn: orderProgram(Order.GoesOn), ends: orderProgram(Order.Ends), recalled: orderProgram(Order.Recalled) };
 
+/**
+ * The workload of `corpus` that `draw`, in [0, 1), falls on: the one its own identifier gives the highest number for this
+ * draw. So a scenario that is added takes over the draws that now fall on it, and every other draw stays where it was.
+ */
+export function drawn(corpus: readonly Workload[], draw: number): Workload {
+  const drawing = Math.floor(draw * 4_294_967_296);
+  const weightOf = ({ id }: Workload): number => {
+    // FNV-1a
+    let hash = 0x811c9dc5;
+    for (let index = 0; index < id.length; index += 1) hash = Math.imul(hash ^ id.charCodeAt(index), 0x01000193);
+    return numbers(hash ^ drawing)();
+  };
+  return corpus.map((workload) => [weightOf(workload), workload] as const).reduce((most, next) => next[0] > most[0] ? next : most)[1];
+}
+
 /** A workload `random` decides: mostly a scenario of `corpus`, else one of the populations above. */
 export async function anyWorkload(corpus: readonly Workload[], random: () => number): Promise<Workload> {
   const kind = random();
   if (kind < 0.45) return moving(random);
   if (kind < 0.5) return burst(random);
   for (;;) {
-    const workload = overlapping(corpus[Math.floor(random() * corpus.length)]!, random);
+    const workload = overlapping(drawn(corpus, random()), random);
     if (workload !== null) return workload;
   }
 }
