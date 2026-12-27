@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { OpenRegistrations } from "@bpmn-lean/platform-recovery-runtime";
+
+type Status = "open" | "closed" | "unknown" | "unavailable";
+
+/** A list of `ids` under a ceiling of `limit`, with what each read asked. */
+function list(ids: readonly string[], limit: number, status: (id: string) => Status) {
+  const closed = new Set<string>();
+  const asked: string[] = [];
+  const registrations = new OpenRegistrations<string>({
+    limit,
+    list: async (count, after) => ids.filter((id) => !closed.has(id) && (after === undefined || id > after)).slice(0, count),
+    observe: async (id) => {
+      asked.push(id);
+      return { status: status(id) };
+    },
+    recordClosed: async (id) => { closed.add(id); },
+  });
+  return { read: async () => ({ open: await registrations.read(), asked: asked.splice(0) }) };
+}
+
+test("a list within its ceiling is final without a question", async () => {
+  assert.deepEqual(await list(["a", "b"], 2, () => "closed").read(), { open: ["a", "b"], asked: [] });
+});
+
+test("a list above its ceiling stops asking as soon as enough instances have ended", async () => {
+  assert.deepEqual(await list(["a", "b", "c", "d"], 3, (id) => id === "b" ? "closed" : "open").read(), { open: ["a", "c", "d"], asked: ["a", "b"] });
+});
+
+test("each read asks at most as many as the ceiling and goes on where the last one stopped", async () => {
+  const { read } = list(["a", "b", "c", "d", "e"], 2, (id) => id === "b" ? "unknown" : "open");
+  for (const asked of [["a", "b"], ["c", "d"], ["e", "a"], ["b", "c"]]) assert.deepEqual(await read(), { open: null, asked });
+});
+
+test("an instance that does not answer ends the questions of one read and holds up no later one", async () => {
+  const { read } = list(["a", "b", "c"], 2, (id) => id === "a" ? "unavailable" : id === "c" ? "closed" : "open");
+  assert.deepEqual(await read(), { open: null, asked: ["a"] });
+  assert.deepEqual(await read(), { open: ["a", "b"], asked: ["b", "c"] });
+});
+
+test("a question that fails counts as no answer", async () => {
+  const registrations = new OpenRegistrations<string>({
+    limit: 1,
+    list: async (count, after) => ["a", "b"].filter((id) => after === undefined || id > after).slice(0, count),
+    observe: async () => { throw new TypeError("damaged"); },
+    recordClosed: async () => assert.fail("nothing ended"),
+  });
+  assert.equal(await registrations.read(), null);
+});

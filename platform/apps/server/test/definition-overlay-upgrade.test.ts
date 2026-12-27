@@ -55,7 +55,7 @@ test("populated previous SQLite schemas upgrade to strict current Definitions, s
     try {
       assert.equal((await definitions.get(definition))?.sourceOverlay, null);
       assert.equal((await confirmed.get("reserved-🚀\u0000"))?.instance.definition.sourceOverlay, null);
-      assert.equal((await work.listProcessRegistrations())[0]?.instance.definition.sourceOverlay, null);
+      assert.equal((await work.listNonclosed(1))[0]?.instance.definition.sourceOverlay, null);
       assert.equal((await operate.getRegistration(publicInstance.processInstanceId))?.instance.definition.sourceOverlay, null);
       const readback = new DatabaseSync(definitionsFile, { readOnly: true });
       assert.deepEqual(readback.prepare("SELECT direct_intent_json, direct_start_command FROM confirmed_process_instances ORDER BY process_instance_id").all(), priorPrivate); readback.close();

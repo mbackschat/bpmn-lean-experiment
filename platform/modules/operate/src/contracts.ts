@@ -34,7 +34,8 @@ export interface ProcessInstanceRepository {
     query: ProcessInstanceRepositoryQuery,
   ): Promise<ReadonlyArray<StoredProcessInstance>>;
   getRegistration(processInstanceId: string): Promise<OperateProcessRegistration | null>;
-  listNonclosed(limit: number): Promise<ReadonlyArray<OperateProcessRegistration>>;
+  /** At most `limit` registrations that are not closed, oldest first, from the one behind `after` on. */
+  listNonclosed(limit: number, after?: OperateProcessRegistration): Promise<ReadonlyArray<OperateProcessRegistration>>;
   /** Takes one ordinal-ordered, at-most-101 exact-version population cut. */
   listExactDefinitionVersion(
     definition: DeployedDefinitionVersion,

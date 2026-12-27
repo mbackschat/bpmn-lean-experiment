@@ -5,6 +5,7 @@ import {
   publicUnsupportedEntries,
 } from "@bpmn-lean/platform-contracts";
 import type { PublicUnsupportedIncident } from "@bpmn-lean/platform-contracts";
+import { OpenRegistrations } from "@bpmn-lean/platform-recovery-runtime";
 
 import type {
   CurrentIncident,
@@ -33,42 +34,41 @@ export type IncidentAggregationServiceOptions = Readonly<{
 export class IncidentAggregationService {
   readonly #repository: ProcessInstanceRepository;
   readonly #gateway: Pick<IncidentOperationsGateway, "observeIncidents">;
-  readonly #maxRegistrations: number;
+  readonly #open: OpenRegistrations<OperateProcessRegistration>;
   readonly #maxIncidents: number;
 
   constructor(options: IncidentAggregationServiceOptions) {
     this.#repository = options.repository;
     this.#gateway = options.gateway;
-    this.#maxRegistrations = requirePositiveSafeInteger(
-      options.maxRegistrations ?? defaultMaxRegistrations,
-      "maxRegistrations",
-    );
+    this.#open = new OpenRegistrations({
+      limit: requirePositiveSafeInteger(options.maxRegistrations ?? defaultMaxRegistrations, "maxRegistrations"),
+      list: async (count, after) => await options.repository.listNonclosed(count, after),
+      observe: async (registration) => await this.#observe(registration),
+      recordClosed: async ({ instance }) => await options.repository.recordObservation(instance.processInstanceId, "closed"),
+    });
     this.#maxIncidents = requirePositiveSafeInteger(
       options.maxIncidents ?? defaultMaxIncidents,
       "maxIncidents",
     );
   }
 
-  async currentSnapshot(): Promise<IncidentSnapshot> {
-    const registrations = await this.#repository.listNonclosed(
-      this.#maxRegistrations + 1,
+  async #observe({ locator, instance: { processInstanceId } }: OperateProcessRegistration) {
+    return snapshotObservationResult(
+      await this.#gateway.observeIncidents({ locator, hostingProcessInstanceId: processInstanceId }),
+      processInstanceId,
     );
-    if (registrations.length > this.#maxRegistrations) {
-      throw new IncidentSnapshotUnavailableError();
-    }
+  }
+
+  async currentSnapshot(): Promise<IncidentSnapshot> {
+    const registrations = await this.#open.read();
+    if (registrations === null) throw new IncidentSnapshotUnavailableError();
     const incidents: CurrentIncident[] = [];
     const unsupported: PublicUnsupportedIncident[] = [];
     let incomplete = false;
     let firstCause: unknown;
     for (const registration of registrations) {
       try {
-        const result = snapshotObservationResult(
-          await this.#gateway.observeIncidents({
-            locator: registration.locator,
-            hostingProcessInstanceId: registration.instance.processInstanceId,
-          }),
-          registration.instance.processInstanceId,
-        );
+        const result = await this.#observe(registration);
         switch (result.status) {
           case "observed":
             await this.#repository.recordObservation(

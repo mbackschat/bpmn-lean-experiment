@@ -292,7 +292,7 @@ if (baseUrl === undefined) {
       values: [Buffer.from(publication.instance.processInstanceId, "utf8")],
     });
     await assert.rejects(
-      repository.listProcessRegistrations(),
+      repository.getProcessRegistration(publication.instance.processInstanceId),
       WorkRepositoryStoredValueError,
     );
 

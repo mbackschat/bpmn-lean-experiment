@@ -148,6 +148,34 @@ test("sorts by exact scalar identity and enforces both positive ceilings", async
   );
 });
 
+test("registrations over the ceiling recover by themselves once enough instances have ended", async () => {
+  await withRepository(async (repository) => {
+    for (const id of ["a", "b", "c"]) await repository.recordConfirmed(publication(id));
+    const ended = new Set<string>();
+    let asked: string[] = [];
+    const service = new IncidentAggregationService({
+      repository,
+      gateway: {
+        observeIncidents: async ({ hostingProcessInstanceId }) => {
+          asked.push(hostingProcessInstanceId);
+          return ended.has(hostingProcessInstanceId) ? { status: "closed" } : { status: "observed", incidents: [], unsupportedIncidents: [] };
+        },
+      },
+      maxRegistrations: 1,
+    });
+    const read = async () => {
+      asked = [];
+      return await service.currentSnapshot().then(() => asked, () => ["unavailable", ...asked]);
+    };
+    assert.deepEqual(await read(), ["unavailable", "a"]);
+    ended.add("a").add("c");
+    assert.deepEqual(await read(), ["unavailable", "b"]);
+    assert.deepEqual(await read(), ["unavailable", "c"]);
+    assert.deepEqual(await read(), ["a", "b"]);
+    assert.equal((await repository.getRegistration("b"))?.observation, "active");
+  });
+});
+
 test("accepts any positive engine generation and orders by it after the effect occurrence", async () => {
   await withRepository(async (repository) => {
     await repository.recordConfirmed(publication("instance"));

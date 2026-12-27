@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { SqliteWorkRepository } from "@bpmn-lean/platform-work";
@@ -11,7 +12,7 @@ test("an exact duplicate confirmed registration is retained", async () => {
     const publication = confirmedPublication("duplicate");
     await repository.recordConfirmedProcessInstance(publication);
     await repository.recordConfirmedProcessInstance(structuredClone(publication));
-    assert.deepEqual(await repository.listProcessRegistrations(), [{
+    assert.deepEqual(await repository.listNonclosed(10), [{
       ...publication,
       observation: "indeterminate",
     }]);
@@ -26,6 +27,29 @@ test("a delayed indeterminate observation cannot reopen closed Work", async () =
   await assertClosedAbsorbs("indeterminate");
 });
 
+test("lists what is not closed in turn, and never reads what is", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-work-registration-"));
+  const file = join(root, "work.sqlite");
+  const repository = new SqliteWorkRepository(file);
+  try {
+    for (const id of ["d", "a", "c", "b"]) await repository.recordConfirmedProcessInstance(confirmedPublication(id));
+    await repository.recordObservation("b", "closed");
+    const database = new DatabaseSync(file);
+    database.exec("UPDATE work_processes SET public_instance_json = 'unreadable' WHERE process_instance_id = 'b'");
+    database.close();
+    const ids = async (...page: Parameters<SqliteWorkRepository["listNonclosed"]>) =>
+      (await repository.listNonclosed(...page)).map(({ instance }) => instance.processInstanceId);
+    assert.deepEqual(await ids(10), ["a", "c", "d"]);
+    assert.deepEqual(await ids(2), ["a", "c"]);
+    const [first] = await repository.listNonclosed(1);
+    assert.deepEqual(await ids(1, first), ["c"]);
+    await assert.rejects(repository.listNonclosed(0), TypeError);
+  } finally {
+    repository.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 async function assertClosedAbsorbs(
   delayed: "active" | "indeterminate",
 ): Promise<void> {
@@ -34,7 +58,7 @@ async function assertClosedAbsorbs(
     await repository.recordConfirmedProcessInstance(publication);
     await repository.recordObservation(publication.instance.processInstanceId, "closed");
     await repository.recordObservation(publication.instance.processInstanceId, delayed);
-    assert.equal((await repository.listProcessRegistrations())[0]!.observation, "closed");
+    assert.equal((await repository.getProcessRegistration(publication.instance.processInstanceId))?.observation, "closed");
   });
 }
 

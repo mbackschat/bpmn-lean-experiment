@@ -195,6 +195,58 @@ if (baseUrl === undefined) {
     );
   });
 
+  test("the ceilings count what is open when the list is read, not when the generation was built", async () => {
+    await resetDatabase(runtime);
+    const repository = new PostgresqlWorkRepository(runtime);
+    const ids = Array.from({ length: 101 }, (_, index) => `host-${String(index).padStart(3, "0")}`);
+    for (const id of ids) await repository.recordConfirmedProcessInstance(publication(id));
+    const source = new PostgresqlWorkRecoveryCandidateSource(runtime);
+    const candidates = await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 200, 60_000);
+    await completeOpenCandidates(runtime, candidates, "Review");
+    const read = async () => await new PostgresqlWorkSnapshotReader({
+      runtime, maxAgeMs: 60_000, maxProcesses: 100, maxTasks: 100,
+    }).read();
+    await assert.rejects(read(), WorkSnapshotUnavailableError);
+    await repository.recordObservation("host-050", "closed");
+    assert.deepEqual((await read()).value.tasks.map(({ registration }) => registration.instance.processInstanceId),
+      ids.filter((id) => id !== "host-050"));
+  });
+
+  test("an open registration left out as closed, and content of a closed one, fail the read", async () => {
+    const notice = { processInstanceId: "damaged", elementId: "Assigned", reason: "assignee" };
+    const markClosed = "UPDATE bpmn_platform.work_snapshot_generation_items SET expected_observation = 'closed'";
+    const close = "UPDATE bpmn_platform.work_processes SET observation = 'closed'";
+    for (const [tasks, notices, damages, unavailable] of [
+      [[], [], [markClosed], true],
+      [[], [notice], [], false],
+      [[], [notice], [markClosed], true],
+      [[], [notice], [markClosed, close], true],
+      [[openTask("damaged", "Review", 1)], [], [markClosed, close], true],
+      [[openTask("damaged", "Review", 1)], [notice], [close], false],
+    ] as const) {
+      await resetDatabase(runtime);
+      await new PostgresqlWorkRepository(runtime).recordConfirmedProcessInstance(publication("damaged"));
+      const [key] = await new PostgresqlWorkRecoveryCandidateSource(runtime)
+        .listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 10, 5_000);
+      assert.ok(key !== undefined);
+      const step = await new PostgresqlWorkSnapshotRecoveryStep({
+        runtime,
+        gateway: { observeOpenWork: async () => ({ status: "open", openUserTasks: tasks, unsupportedTasks: notices }) },
+        catalogs: { readHumanTaskCatalog: async () => null },
+        maxTasks: 10,
+      }).prepare(key);
+      if (step.kind !== PostgresqlWorkSnapshotStepKind.Complete) assert.fail("the item did not complete");
+      await runtime.transaction(step.apply);
+      for (const text of damages) await runtime.query({ text });
+      const read = new PostgresqlWorkSnapshotReader(readerOptions(runtime)).read();
+      if (unavailable) {
+        await assert.rejects(read, (error: unknown) => error instanceof WorkSnapshotUnavailableError && error.cause instanceof TypeError);
+      } else {
+        assert.equal((await read).value.unsupportedTasks.length, damages.length === 0 ? 1 : 0);
+      }
+    }
+  });
+
   test("a registration committed after generation H prevents stale one-query success", async () => {
     await resetDatabase(runtime);
     const repository = new PostgresqlWorkRepository(runtime);

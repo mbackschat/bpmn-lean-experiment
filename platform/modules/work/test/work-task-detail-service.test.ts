@@ -193,7 +193,7 @@ test("projects exact catalog-ordered structured current values without applying 
   };
   const work = new WorkService({
     repository: {
-      listProcessRegistrations: async () => [registration],
+      listNonclosed: async () => [registration],
       recordObservation: async () => undefined,
       getClaim: async () => ({ claimGeneration: 0, claim: null }),
     },
@@ -317,7 +317,7 @@ function createDetailService(
   };
   const work = new WorkService({
     repository: {
-      listProcessRegistrations: async () => [structuredClone(registration)],
+      listNonclosed: async () => [structuredClone(registration)],
       recordObservation: async () => undefined,
       getClaim: async () => ({ claimGeneration: 0, claim: null }),
     },

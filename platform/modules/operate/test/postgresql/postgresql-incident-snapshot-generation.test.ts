@@ -190,6 +190,72 @@ if (baseUrl === undefined) {
     await assert.rejects(reader(runtime, { processes: 1 }).read(), IncidentSnapshotUnavailableError);
   });
 
+  test("the ceilings count what is open when the list is read, not when the generation was built", async () => {
+    await resetOperateDatabase(runtime);
+    const repository = new PostgresqlProcessInstanceRepository(runtime);
+    const ids = Array.from({ length: 101 }, (_, index) => `host-${String(index).padStart(3, "0")}`);
+    for (const id of ids) await repository.recordConfirmed(processPublication(id));
+    await completeCandidates(runtime, await list(candidates(runtime), 200), "open");
+    const read = async () => await reader(runtime, { processes: 100, total: 100 }).read();
+    await assert.rejects(read(), IncidentSnapshotUnavailableError);
+    await repository.recordObservation("host-050", "closed");
+    assert.deepEqual((await read()).value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId),
+      ids.filter((id) => id !== "host-050"));
+  });
+
+  test("an open registration left out as closed, and content of a closed one, fail the read", async () => {
+    const markClosed = "UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET expected_observation = 'closed'";
+    const close = "UPDATE bpmn_platform.operate_process_instances SET observation = 'closed'";
+    const incident = operationsIncident("damaged", "Task");
+    for (const [incidents, unsupportedIncidents, damages, unavailable] of [
+      [[], [], [markClosed], true],
+      [[], [notice("damaged")], [], false],
+      [[], [notice("damaged")], [markClosed], true],
+      [[], [notice("damaged")], [markClosed, close], true],
+      [[incident], [], [markClosed, close], true],
+      [[incident], [notice("damaged")], [close], false],
+    ] as const) {
+      await resetOperateDatabase(runtime);
+      await completeOne(async () => ({ status: "observed", incidents, unsupportedIncidents }));
+      for (const text of damages) await runtime.query({ text });
+      const read = reader(runtime).read();
+      if (unavailable) {
+        await assert.rejects(read, (error: unknown) => error instanceof IncidentSnapshotUnavailableError && error.cause instanceof TypeError);
+      } else {
+        assert.equal((await read).value.unsupportedIncidents?.length, damages.length === 0 ? 1 : undefined);
+      }
+    }
+  });
+
+  test("notices count toward the ceiling of their Process in the reader as in the writer", async () => {
+    for (const [incidents, notices, fits] of [[0, 1, true], [1, 0, true], [1, 1, false], [0, 2, false]] as const) {
+      await resetOperateDatabase(runtime);
+      const observed = {
+        status: "observed",
+        incidents: Array.from({ length: incidents }, (_, index) => operationsIncident("damaged", `Task-${String(index)}`)),
+        unsupportedIncidents: Array.from({ length: notices }, (_, index) => ({ ...notice("damaged"), elementId: `Timer-${String(index)}` })),
+      };
+      await completeOne(async () => observed);
+      const read = reader(runtime, { perProcess: 1, total: 100 }).read();
+      if (fits) await read;
+      else await assert.rejects(read, IncidentSnapshotUnavailableError);
+      const [key] = await list(candidates(runtime), 10, 1);
+      assert.ok(key);
+      assert.equal((await recovery(runtime, async () => observed, 1).prepare(key)).kind,
+        fits ? PostgresqlOperateRecoveryStepKind.Complete : PostgresqlOperateRecoveryStepKind.Fail);
+    }
+  });
+
+  /** Registers the instance `damaged` and completes a generation with this one observation of it. */
+  async function completeOne(observe: () => Promise<unknown>): Promise<void> {
+    await new PostgresqlProcessInstanceRepository(runtime).recordConfirmed(processPublication("damaged"));
+    const [key] = await list(candidates(runtime), 10);
+    assert.ok(key);
+    const prepared = await recovery(runtime, observe).prepare(key);
+    if (prepared.kind !== PostgresqlOperateRecoveryStepKind.Complete) assert.fail("the item did not complete");
+    await runtime.transaction(prepared.apply);
+  }
+
   test("a complete H becomes unavailable after H+1 or nonclosed registration drift", async () => {
     await resetOperateDatabase(runtime);
     const repository = new PostgresqlProcessInstanceRepository(runtime);
@@ -273,11 +339,12 @@ function candidates(runtime: PostgresqlRuntime) {
 async function list(
   source: PostgresqlOperateRecoveryCandidateSource,
   limit: number,
+  maxAgeMs = 60_000,
 ): Promise<ReadonlyArray<Uint8Array>> {
   return await source.listCandidateKeys(
     OperatePostgresqlRecoveryFamily.IncidentSnapshot,
     limit,
-    60_000,
+    maxAgeMs,
   );
 }
 

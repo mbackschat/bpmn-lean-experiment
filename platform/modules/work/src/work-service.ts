@@ -16,6 +16,7 @@ import type {
   OperationsAuthorizationPolicy,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
+import { OpenRegistrations } from "@bpmn-lean/platform-recovery-runtime";
 
 import type {
   BoundHumanTaskDefinitionV1,
@@ -89,7 +90,7 @@ export type WorkStructuredTaskReader = Readonly<{
 export type WorkTaskAccess = WorkVisibleTaskReader & WorkStructuredTaskReader;
 
 type WorkRepositoryPort = Readonly<{
-  listProcessRegistrations(): Promise<ReadonlyArray<WorkProcessRegistration>>;
+  listNonclosed(limit: number, after?: WorkProcessRegistration): Promise<ReadonlyArray<WorkProcessRegistration>>;
   recordObservation(
     processInstanceId: string,
     observation: "active" | "closed" | "indeterminate",
@@ -123,26 +124,34 @@ type WorkServiceOptions = Readonly<{
 /** Freshly aggregates engine-owned task facts before applying actor policy. */
 export class WorkService {
   readonly #options: WorkServiceOptions;
+  readonly #open: OpenRegistrations<WorkProcessRegistration>;
 
   constructor(options: WorkServiceOptions) {
     requirePositive(options.limits.maxProcesses, "maxProcesses");
     requirePositive(options.limits.maxTasks, "maxTasks");
     this.#options = options;
+    this.#open = new OpenRegistrations({
+      limit: options.limits.maxProcesses,
+      list: async (count, after) => await options.repository.listNonclosed(count, after),
+      observe: async (registration) => await this.#observe(registration),
+      recordClosed: async ({ instance }) => await options.repository.recordObservation(instance.processInstanceId, "closed"),
+    });
+  }
+
+  async #observe(registration: WorkProcessRegistration) {
+    return await this.#options.gateway.observeOpenWork({
+      locator: registration.locator,
+      hostingProcessInstanceId: registration.instance.processInstanceId,
+    });
   }
 
   async observeSystemTasks(): Promise<SystemWorkSnapshot> {
-    const registrations = (await this.#options.repository.listProcessRegistrations())
-      .filter(({ observation }) => observation !== "closed");
-    if (registrations.length > this.#options.limits.maxProcesses) {
-      throw new WorkSnapshotUnavailableError();
-    }
+    const registrations = await this.#open.read();
+    if (registrations === null) throw new WorkSnapshotUnavailableError();
     const tasks: SystemWorkTask[] = [];
     const unsupportedTasks: PublicUnsupportedTask[] = [];
     for (const registration of registrations) {
-      const observation = await this.#options.gateway.observeOpenWork({
-        locator: registration.locator,
-        hostingProcessInstanceId: registration.instance.processInstanceId,
-      }).catch((error: unknown) => {
+      const observation = await this.#observe(registration).catch((error: unknown) => {
         throw unreadableTasks(registration, error);
       });
       switch (observation.status) {

@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import {
@@ -10,6 +13,7 @@ import {
 import { decodeWorkTaskSnapshot, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 
 import {
+  SqliteWorkRepository,
   WorkService,
   WorkSnapshotUnavailableError,
 } from "@bpmn-lean/platform-work";
@@ -216,7 +220,7 @@ test("enforces both configured aggregation ceilings", async () => {
     {
       name: "Process ceiling",
       registrations: [registration("host-a"), registration("host-b")],
-      observations: {},
+      observations: { "host-a": { status: "open" as const, openUserTasks: [] }, "host-b": { status: "open" as const, openUserTasks: [] } },
       limits: { maxProcesses: 1, maxTasks: 10 },
     },
     {
@@ -238,6 +242,35 @@ test("enforces both configured aggregation ceilings", async () => {
     });
     await assert.rejects(service.observeSystemTasks(), WorkSnapshotUnavailableError, example.name);
   }
+});
+
+test("one hundred and one open registrations over the default ceiling recover by themselves once one instance has ended", async () => {
+  await withRepository(async (repository) => {
+    const ids = Array.from({ length: 101 }, (_, index) => `host-${String(index).padStart(3, "0")}`);
+    for (const id of ids) {
+      const { instance, locator } = registration(id);
+      await repository.recordConfirmedProcessInstance({ instance, locator });
+    }
+    let ended = "nobody";
+    let asked: string[] = [];
+    const service = createService({}, {
+      repository,
+      limits: { maxProcesses: 100, maxTasks: 1_000 },
+      observe: async (id) => {
+        asked.push(id);
+        return id === ended ? { status: "closed" } : { status: "open", openUserTasks: [] };
+      },
+    });
+    await assert.rejects(service.listTasks(), WorkSnapshotUnavailableError);
+    assert.deepEqual(asked, ids.slice(0, 100));
+    ended = "host-099";
+    asked = [];
+    await assert.rejects(service.listTasks(), WorkSnapshotUnavailableError);
+    assert.deepEqual(asked, [ids[100], ...ids.slice(0, 99)]);
+    asked = [];
+    assert.deepEqual((await service.listTasks()).tasks, []);
+    assert.deepEqual(asked, [ended, ...ids.filter((id) => id !== ended)]);
+  });
 });
 
 test("counts only the hosts that are not closed toward the Process ceiling", async () => {
@@ -288,7 +321,20 @@ type ServiceOptions = Readonly<{
   limits?: Readonly<{ maxProcesses: number; maxTasks: number }>;
   actorGroups?: string[];
   readHumanTaskCatalog?: () => Promise<ReturnType<typeof humanTaskCatalog> | null>;
+  repository?: SqliteWorkRepository;
+  observe?: (hostingProcessInstanceId: string) => Promise<WorkObservation>;
 }>;
+
+async function withRepository(run: (repository: SqliteWorkRepository) => Promise<void>): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-work-service-"));
+  const repository = new SqliteWorkRepository(join(root, "work.sqlite"));
+  try {
+    await run(repository);
+  } finally {
+    repository.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
 
 function createService(
   observations: Record<string, WorkObservation>,
@@ -296,14 +342,19 @@ function createService(
 ): WorkService {
   const registrations = options.registrations ?? [registration("host-b"), registration("host-a")];
   return new WorkService({
-    repository: {
-      listProcessRegistrations: async () => structuredClone(registrations),
+    repository: options.repository ?? {
+      listNonclosed: async (limit, after) => {
+        const open = registrations.filter(({ observation }) => observation !== "closed");
+        const from = open.findIndex(({ instance }) => instance.processInstanceId === after?.instance.processInstanceId) + 1;
+        return structuredClone(open.slice(from, from + limit));
+      },
       recordObservation: options.recordObservation ?? (async () => undefined),
       getClaim: async () => ({ claimGeneration: 0, claim: null }),
     },
     gateway: {
       observeOpenWork: async ({ hostingProcessInstanceId }: { hostingProcessInstanceId: string }) =>
-        structuredClone(withNotices(observations[hostingProcessInstanceId])) as never,
+        structuredClone(withNotices(options.observe === undefined
+          ? observations[hostingProcessInstanceId] : await options.observe(hostingProcessInstanceId))) as never,
     },
     actors: new FakeActorResolver({ id: "demo-user", groups: options.actorGroups ?? ["reviewers"] }),
     authorization: new TaskAuthorizationPolicy(),

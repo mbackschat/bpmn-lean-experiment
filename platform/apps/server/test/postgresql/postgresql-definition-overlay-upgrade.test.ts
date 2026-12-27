@@ -124,7 +124,7 @@ if (baseConnectionString === undefined) {
       assert.deepEqual((await runtime.query({ text: "SELECT public_instance_json FROM bpmn_platform.confirmed_process_instances WHERE process_instance_id = $1", values: [Buffer.from(processInstanceId)] })).rows, [{ public_instance_json: prior.slice(0, -2) + ',"sourceOverlay":null}}' }]);
       assert.deepEqual((await confirmed.get(processInstanceId))?.instance, { processInstanceId, definition });
     }
-    assert.equal((await work.listProcessRegistrations())[0]?.instance.definition.sourceOverlay, null);
+    assert.equal((await work.getProcessRegistration(instance.processInstanceId))?.instance.definition.sourceOverlay, null);
     assert.equal((await operate.getRegistration(instance.processInstanceId))?.instance.definition.sourceOverlay, null);
     assert.deepEqual((await workReader.read()).value, { tasks: [], unsupportedTasks: [] });
     assert.deepEqual((await operateReader.read()).value, { incidents: [] });
