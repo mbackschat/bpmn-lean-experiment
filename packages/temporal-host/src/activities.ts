@@ -7,7 +7,7 @@
  */
 import { createHash } from "node:crypto";
 
-import { ApplicationFailure, activityInfo } from "@temporalio/activity";
+import { ApplicationFailure, CancelledFailure, Context, activityInfo } from "@temporalio/activity";
 
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
@@ -32,7 +32,12 @@ export interface EffectContext {
 /** What a handler is asked: the request without its chain-local `key`, which `EffectContext.idempotencyKey` replaces. */
 export type HandlerRequest = Omit<EffectRequest, "key">;
 
-/** Answers one run of an effect; its answer names each output once. */
+/**
+ * Answers one run of an effect; its answer names each output once. An attempt whose time is over (`effectStartToCloseMs`),
+ * or whose effect was withdrawn, is abandoned, not ended: the handler may still run, its answer is dropped, and Temporal's
+ * next attempt may call it again beside the first, under the same idempotency key. A handler that can stop early listens to
+ * `Context.current().cancellationSignal`; one that never returns holds what it uses for as long as its Worker lives.
+ */
 export type EffectHandler = (request: HandlerRequest, context: EffectContext) => Promise<EffectResult>;
 
 export interface HostActivityOptions {
@@ -75,10 +80,30 @@ function idempotencyKey(key: string): string {
   return `effect-sha256:${createHash("sha256").update(canonicalJson([namespace, workflowExecution.workflowId, key])).digest("hex")}`;
 }
 
+/** The reason a stopping Worker cancels its attempts with (`coresdk.activity_task.ActivityCancelReason`). */
+const workerShutdown = "WORKER_SHUTDOWN";
+
+/**
+ * Fails once nobody waits for the attempt any more. The Worker cancels an attempt 5 s past its start-to-close time, also
+ * without a heartbeat, but holds the attempt's slot until its Activity settles (`@temporalio/core-bridge` 1.27.0,
+ * `sdk-core/crates/sdk-core/src/worker/activities.rs`, `ActivityLocalTimers` and `complete`), so without this a few
+ * handlers that never return would take every slot from the population's Activities too. A stopping Worker cancels as
+ * well, but takes the answers of what it has under way, and an attempt abandoned then would only repeat its effect.
+ */
+async function abandoned(): Promise<never> {
+  try {
+    return await Context.current().cancelled;
+  } catch (error) {
+    if (error instanceof CancelledFailure && error.message === workerShutdown) return new Promise<never>(() => undefined);
+    throw error;
+  }
+}
+
 export function createHostActivities(options: HostActivityOptions): HostActivities {
   return {
     ...createPopulationActivities(),
-    executeEffect: async ({ key, ...request }) => accepted(await options.effects(request, { idempotencyKey: idempotencyKey(key) })),
+    executeEffect: async ({ key, ...request }) =>
+      accepted(await Promise.race([options.effects(request, { idempotencyKey: idempotencyKey(key) }), abandoned()])),
     evaluateScript: async (request) => {
       try {
         return accepted(evaluateScript(request, { timeoutMs: options.scriptTimeoutMs }));
