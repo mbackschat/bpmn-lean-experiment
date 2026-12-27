@@ -51,6 +51,8 @@ const { answerReserve, restingIngressBytes } = await import(new URL("../dist/pop
 
 const { haltReserveBytes } = await import(new URL("../dist/chain-candidate.js", import.meta.url).href) as
   typeof import("../src/chain-candidate.ts");
+const { inputUpdateId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
+  typeof import("../src/population-address.ts");
 const { inputLedgerReserveBytes } = await import(new URL("../dist/input-ledger.js", import.meta.url).href) as
   typeof import("../src/input-ledger.ts");
 
@@ -362,6 +364,39 @@ test("start barrier: a start whose Signal the full ingress defers answers after 
   // Temporal keeps the outcome of an accepted Update under its ID, so a refusal after acceptance would answer this too.
   const repeated = await within("the same command again", behind());
   assert.ok("resolution" in repeated, JSON.stringify(repeated));
+});
+
+// The ingress accepts a hand-off by reference and reads its Signals from the chain (`ended-debt.test.ts` decides the orders).
+test("ended debt: an instance that ends while its hand-off is deferred continues as new, is closed to its callers, and closes once its Signal was delivered", async () => {
+  const population = `capacity-ended-debt-${randomUUID()}`;
+  const config = external(1);
+  const chains = { emitter: workflowId("ended-thrower"), receiver: workflowId("ended-receiver") };
+  const programs = await fx.handoffPrograms();
+  const ending = workflowId("ended-late-thrower");
+  const lateStart = (host: ProcessHost, deploymentId: number) => host.start({ workflowId: ending, program: programs.thrower, config,
+    population: { population, deploymentId },
+    start: { kind: "start", commandId: `start-${"x".repeat(20_000)}`, instanceId: "Thrower_2", variables: [] } });
+  const bound = await handoffBound(population, config, chains, "thrower", (memory) => lateStart(memory, 1));
+  const ingress = new PopulationClient(environment.client, taskQueue, population, config, null, bound);
+  assert.ok(await fx.handoffPopulation(client, ingress, config, chains, "thrower"));
+  assert.equal((await within("the late start", lateStart(client, 1))).outcome, "committed");
+  const completing = (commandId: string): JsonValue => ({ kind: "command", commandId,
+    occurrence: { processInstanceId: "Thrower_2", elementId: "Held", activation: 1 }, action: { kind: "completeUserTask", values: [] } });
+  const first = completing("end");
+  const ended = await within("the completion", client.command(ending, first, inputUpdateId("command", first)));
+  assert.equal(ended.outcome, "committed", JSON.stringify(ended));
+  // The completion's Run is due at once, so a later Run of the ended instance answers from here on.
+  await until("the ended instance's next Run", () => chainHistories(environment.client, ending), (runs) => runs.length >= 3);
+  const snapshot = await client.hostView(ending);
+  assert.deepEqual([snapshot.view?.status, snapshot.halt, snapshot.owed?.signals], ["completed", null, 1]);
+  assert.equal((await client.describe(ending))?.running, true, "its Workflow keeps the payload");
+  assert.deepEqual(await client.command(ending, completing("late")), { outcome: "rejected", code: "workflow-closed", revision: null });
+  assert.deepEqual(await within("the completion again", client.command(ending, first, inputUpdateId("command", first))), ended);
+  await fx.freeHandoffRoom(ingress);
+  const result = await within("the chain's end", client.result(ending));
+  assert.deepEqual(result, { kind: ResultKind.Ended, status: "completed", revision: ended.revision });
+  assert.equal((await client.hostView(ending)).owed, null);
+  await replayClosedRuns(ending, (await chainHistories(environment.client, ending)).slice(1));
 });
 
 // Another Update accepted by a Run that is ending keeps it open, so callers who never pause would keep it from ending.
