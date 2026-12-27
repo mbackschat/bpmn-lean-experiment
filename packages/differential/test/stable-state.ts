@@ -10,7 +10,8 @@
  *
  * Accepted limits: a parked arrival is not shown to be unable to fire (a join reach defect, the class DC3 and DC19 fixed,
  * would pass), and a Ready occurrence counts as stable although BPMN re-evaluates an InputSet once its sources become
- * available, which a variable write can do today (#200). Cancellation is never a resumption. The interpretation is the
+ * available, which a variable write can do today (#200). A wait that no input of a host can end is told apart by
+ * `unnamedFirings`. Cancellation is never a resumption. The interpretation is the
  * K2 review of 2026-12-06 recorded in PLAN's K2 closure.
  */
 import { Buffer } from "node:buffer";
@@ -98,6 +99,17 @@ export function classifyFinalState(views: ReadonlyArray<HostViewJson>, parentOf:
   if (stranded.length === 0) return { kind: FinalState.Leftover };
   return { kind: FinalState.Unstable, reason: `running with no open wait, leaving ${stranded.map(([key, { sourceType }]) => `${key} (${sourceType})`).join(", ")}` };
 }
+
+/**
+ * The waits of `views` that only a `timerFire` input ends and that name no due time, each by its element and role: that input
+ * must name the time, so no host can ever fire such a wait, and its instance stands still for good. It holds of every kind of
+ * wait, whatever its phase, so a kind that forgets its due time is told by the first scenario that opens one.
+ */
+export function unnamedFirings(views: ReadonlyArray<Readonly<{ openWaits: ReadonlyArray<unknown> }>>): readonly string[] {
+  return [...new Set(views.flatMap(({ openWaits }) => (openWaits as ReadonlyArray<FiredWait>).flatMap(({ id, input, deadlineMs }) =>
+    input === "timerFire" && !Number.isSafeInteger(deadlineMs) ? [`${id.elementId} (${id.role ?? "element"}) names no due time`] : [])))];
+}
+type FiredWait = Readonly<{ id: Readonly<{ elementId: string; role?: string }>; input?: string; deadlineMs?: number }>;
 
 /** A population's process states, each of which ends or waits: the population result carries no journal to classify a leftover by. */
 export function unstablePopulationStates(processStates: ReadonlyArray<unknown>): readonly string[] {

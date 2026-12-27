@@ -3,7 +3,8 @@
  * (`temporal-stand-in.ts`). A wait for a retry's due time is no work under way, so a Run that must continue as new does
  * not wait for it, and the retry runs once, at the time first set. The host's instant is never before the state's logical
  * time, whatever clock a Run is served by; and an arrival is dropped only when its wait is gone, any other the kernel
- * refuses halting the instance with its code. A handler's answer the kernel cannot read ends in its Activity, whose failure
+ * refuses halting the instance with its code. The job of an asynchronous continuation is a Timer to the host, due at the
+ * time its wait publishes. A handler's answer the kernel cannot read ends in its Activity, whose failure
  * for good is an arrival like the others.
  */
 import assert from "node:assert/strict";
@@ -11,9 +12,9 @@ import { test } from "node:test";
 
 import type { HandlerRequest } from "../src/activities.ts";
 import type { CommandResult, HostConfig, HostSnapshot, ProcessResult } from "../src/host-contract.ts";
-import type { EffectResult, JsonValue } from "../src/port.ts";
+import type { EffectResult, JsonValue, OccurrenceId } from "../src/port.ts";
 import { wireProgram } from "./fixtures/boundary-sequence.ts";
-import { flows, model, retryBeside, service, timer, user } from "./fixtures/service-tasks.ts";
+import { asyncAfter, asyncBefore, failingJob, flows, instances, model, readyPresent, retryBeside, service, timer, user } from "./fixtures/service-tasks.ts";
 import { TemporalStandIn, inOrder, type Scheduler } from "./temporal-stand-in.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
@@ -60,8 +61,14 @@ async function chain(program: JsonValue, handle: (request: HandlerRequest, nth: 
     void temporal.as("a client", call).then((value) => { sent.answer = value; });
     return sent;
   };
-  const complete = (elementId: string) => send(() => client.command("W", { kind: "command", commandId: `complete ${elementId}`,
-    occurrence: { processInstanceId: "W", elementId, activation: 1 }, action: { kind: "completeUserTask", values: [] } }));
+  const complete = (elementId: string, activation = 1) => send(() => client.command("W", { kind: "command", commandId: `complete ${elementId} ${String(activation)}`,
+    occurrence: { processInstanceId: "W", elementId, activation }, action: { kind: "completeUserTask", values: [] } }));
+  /** Retries the incident `generation` of `occurrence` once, as a person does. */
+  const retry = (occurrence: OccurrenceId, generation: number) => send(() => client.command("W",
+    { kind: "command", commandId: `retry ${String(generation)}`, occurrence, action: { kind: "retryIncident", generation } } as unknown as JsonValue));
+  /** Sets the variable `ready` to true at `occurrence`. */
+  const makeReady = (occurrence: OccurrenceId) => send(() => client.command("W", { kind: "command", commandId: "ready", occurrence,
+    action: { kind: "setVariables", values: [{ name: "ready", value: { kind: "boolean", value: true } }] } } as unknown as JsonValue));
   const snapshot = (): HostSnapshot | null => {
     const page = temporal.peek("W", "hostView", 0) as { readonly text: string } | undefined;
     return page === undefined ? null : JSON.parse(page.text) as HostSnapshot;
@@ -71,9 +78,9 @@ async function chain(program: JsonValue, handle: (request: HandlerRequest, nth: 
   /** Lets everything happen that needs no time to pass. */
   const quiet = (): Promise<boolean> => temporal.settle(undefined, { patient: false });
   await quiet();
-  assert.equal(started.answer?.outcome, "committed");
+  assert.equal(started.answer?.outcome, "committed", started.answer?.code ?? "no answer");
   return {
-    temporal, held, begun, complete, quiet, snapshot,
+    temporal, held, begun, complete, retry, makeReady, quiet, snapshot,
     /** The elements whose waits are open. */
     waits: (): readonly string[] => (snapshot()?.view?.openWaits ?? []).map(({ id }) => id.elementId),
     runs: (): number => temporal.run("W")!.ordinal,
@@ -284,4 +291,86 @@ test("a handler's result the kernel cannot read ends its Activity for good, and 
   assert.ok(result?.kind === "halted");
   assert.equal(result.halt.outcome, "hostFailure");
   assert.match(result.halt.code, /^malformed-effect-result: /u);
+});
+
+const line = flows(["Start", "T"], ["T", "V"], ["V", "End"]);
+const split = `<bpmn:parallelGateway id="Split"/>`;
+for (const [where, parts, tasks] of [
+  ["before a User Task", [asyncBefore(user("T")), user("V"), line], ["T"]],
+  ["after a User Task", [asyncAfter(user("T")), user("V"), line], ["T"]],
+  ["after a User Task without an outgoing flow", [asyncAfter(user("T")), split, user("V"), flows(["Start", "Split"], ["Split", "T"], ["Split", "V"], ["V", "End"])], ["T"]],
+  ["before a Gateway", [asyncBefore(`<bpmn:exclusiveGateway id="T"/>`), user("V"), line], []],
+  ["before each instance of a loop", [instances("T", 2, "asyncBefore"), user("V"), line], ["T", "T"]],
+  ["after each instance of a loop", [instances("T", 2, "asyncAfter"), user("V"), line], ["T", "T"]],
+] as const) {
+  test(`the job ${where} runs without a caller, and the instance goes on`, async () => {
+    const run = await chain(await model(...parts), () => success);
+    for (const [index, task] of tasks.entries()) {
+      await run.pass(minute);
+      run.complete(task, index + 1);
+      await run.quiet();
+    }
+    await run.pass(minute);
+    assert.deepEqual([run.waits(), run.snapshot()!.halt], [["V"], null]);
+  });
+}
+
+test("a job due after the Run ends is fired once by a later Run, at the time its retry cycle set, until its incident opens", async () => {
+  const run = await chain(await model(split, user("U"), user("V"), `<bpmn:endEvent id="Done"/>`, failingJob("R2/PT1H"),
+    flows(["Start", "Split"], ["Split", "Check"], ["Split", "U"], ["U", "V"], ["V", "Done"])), () => success);
+  const wait = () => run.snapshot()!.view!.openWaits.find(({ id }) => id.elementId === "Check")!;
+  const stood = run.temporal.now;
+  await run.pass(minute);
+  const due = wait().deadlineMs!;
+  assert.ok(due >= stood + hour && due < stood + hour + minute, "the first run failed at once");
+  run.complete("U");
+  await run.rollOver();
+  await run.pass(hour);
+  assert.deepEqual([run.runs(), wait().deadlineMs, wait().incident], [2, undefined, { generation: 1, cancellable: true }]);
+  const revision = run.snapshot()!.revision;
+  await run.pass(10 * hour);
+  assert.equal(run.snapshot()!.revision, revision, "nothing fires a job whose incident is open");
+  const retried = run.retry(wait().id, 1);
+  await run.quiet();
+  assert.equal(retried.answer?.outcome, "committed");
+  await run.pass(2 * hour);
+  assert.deepEqual([wait().incident?.generation, run.snapshot()!.halt], [2, null], "the person's retry ran once and failed again");
+  const ready = run.makeReady(wait().id);
+  await run.quiet();
+  assert.equal(ready.answer?.outcome, "committed", ready.answer?.code ?? "no answer");
+  run.retry(wait().id, 2);
+  await run.pass(2 * hour);
+  assert.deepEqual([run.waits(), run.snapshot()!.halt], [["V"], null], "the repaired job's run goes on");
+});
+
+test("a job's failed run without a retry cycle is due again at once, so three runs open its incident", async () => {
+  const run = await chain(await model(failingJob(null), flows(["Start", "Check"])), () => success);
+  const before = run.snapshot()!.revision;
+  await run.pass(minute);
+  const { view, revision, halt } = run.snapshot()!;
+  assert.deepEqual([view!.openWaits.map(({ incident }) => incident?.generation), revision > before, halt], [[1], true, null]);
+});
+
+test("jobs due together run in the order the host armed them", async () => {
+  const run = await chain(await model(split, ...["C", "A", "B"].map((id) => asyncBefore(user(id))), user("V"),
+    flows(["Start", "Split"], ["Split", "C"], ["Split", "A"], ["Split", "B"], ["Split", "V"], ["V", "End"])), () => success);
+  await run.pass(minute);
+  const page = run.temporal.peek("W", "publication", 0, 100) as { readonly execution: readonly { readonly commandId: string }[] };
+  assert.deepEqual(page.execution.map(({ commandId }) => /^host:timer:\["W","(\w)"/u.exec(commandId)?.[1]).filter((id) => id !== undefined), ["C", "A", "B"]);
+});
+
+test("under a profile without incidents a job whose run fails halts the instance, as a Timer whose firing fails does", async () => {
+  const failing = failingJob(null, readyPresent);
+  const program = (parts: string): Promise<JsonValue> => wireProgram("message", [], parts, null, { profile: "bpmn-2.0.2" });
+  const job = await chain(await program(`${failing}${flows(["Start", "Check"])}`), () => success);
+  const fired = await chain(await program(`<bpmn:intermediateCatchEvent id="Wait">${timer("PT1S")}</bpmn:intermediateCatchEvent>${
+    failing.replace(' camunda:asyncBefore="true"', "")}${flows(["Start", "Wait"], ["Wait", "Check"])}`), () => success);
+  const halts = [];
+  for (const run of [job, fired]) {
+    await run.pass(minute);
+    const result = run.result();
+    assert.ok(result?.kind === "halted", `the instance stands at ${run.waits().join()}`);
+    halts.push([result.halt.outcome, result.halt.code]);
+  }
+  assert.deepEqual(halts[0], halts[1]);
 });

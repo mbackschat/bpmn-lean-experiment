@@ -56,6 +56,17 @@ test("firing an asyncAfter job moves a fresh token on its flow, which reaches th
   assert.equal(status, "completed");
 });
 
+test("the host view names the due time of a job that waits to be fired, which its firing must name", () => {
+  const program = afterManual();
+  const decoded = decodeProgram(program);
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  const stood = driveFrom(program, [], { kind: "command", occurrence: job("T"), action: { kind: "setVariables", values: [] }, at: 7000 });
+  const { openWaits } = hostViewJson(decoded.value, committedState(stood)) as { openWaits: Json[] };
+  assert.deepEqual(openWaits, [{ id: job("T"), input: "timerFire", deadlineMs: 0 }], "the job stood at the start, at time 0");
+  const fired = driveFrom(program, [], { ...fire("T", 0), at: 7000 });
+  assert.equal(committedState(fired).status, "completed");
+});
+
 /** `S -> T -> E`, `T` a Call of `Called` (`CS -> CT -> CE`, `CT` a Receive Task) marked `asyncBefore`. */
 const beforeCall = (): Json => {
   const called = withFlows(

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { classifyFinalState, FinalState, unstablePopulationStates, type HostViewJson } from "./stable-state.ts";
+import { classifyFinalState, FinalState, unnamedFirings, unstablePopulationStates, type HostViewJson } from "./stable-state.ts";
 
 const occurrence = (elementId: string, role = "element", processInstanceId = "I") => ({ processInstanceId, elementId, activation: 1, role });
 const started = (elementId: string, sourceType: string, role = "element", instance = "I") =>
@@ -43,6 +43,14 @@ test("a task begun without its open wait, a dropped completion and an empty cont
     /leaving I\/Other#1\/element \(subProcess\)$/u);
   assert.match(reason([view([{ started: [started("B", "userTask", "multiInstanceBody")], ended: [] }])]), /multiInstanceBody/u);
   assert.match(reason([{ state: "running" } as unknown as HostViewJson]), /no readable final host view/u);
+});
+
+test("a wait only a firing ends names when it is due, whatever its kind; one that another input ends need not", () => {
+  const wait = (elementId: string, input: string, rest: object = {}, role?: string) => ({ id: { ...occurrence(elementId), role }, input, ...rest });
+  const timer = wait("Timer", "timerFire", { deadlineMs: 2_000 });
+  assert.deepEqual(unnamedFirings([view([], "running", [timer, wait("Job", "timerFire", { deadlineMs: 0 }, "job"), wait("Task", "command")])]), []);
+  assert.deepEqual(unnamedFirings([view([], "running", [timer]), view([], "running", [wait("Job", "timerFire", {}, "job")]), view([], "completed")]),
+    ["Job (job) names no due time"]);
 });
 
 test("a population state that runs with no open wait is unstable", () => {

@@ -56,7 +56,7 @@ import {
 import { projectRoot, scriptTimeoutMs } from "./pipeline-target-support.ts";
 import { populationStepDigests } from "./population-digest.ts";
 import { populationPrograms } from "./population-programs.ts";
-import { classifyFinalState, FinalState, unstablePopulationStates, type HostViewJson } from "./stable-state.ts";
+import { classifyFinalState, FinalState, unnamedFirings, unstablePopulationStates, type HostViewJson } from "./stable-state.ts";
 import { DiscoveredKind, discoverScenarios, kernelProgramFor, scenarioKernelInput } from "./scenario-discovery.ts";
 import type { CanonicalResult, DiscoveredScenario, ScenarioDocument } from "./scenario-discovery.ts";
 
@@ -86,7 +86,10 @@ const label = (scenario: DiscoveredScenario): string => `${scenario.document.id}
 /** A `--host-view` run: its `result` is the plain run's, so the host view costs one process, not a second one. */
 type HostViewRun = Readonly<{
   result: CanonicalResult;
-  hostViews: ReadonlyArray<Readonly<{ addresses?: ReadonlyArray<Readonly<{ message?: unknown; signal?: unknown }>> }>>;
+  hostViews: ReadonlyArray<Readonly<{
+    openWaits: ReadonlyArray<Readonly<{ id: Readonly<{ role?: string }>; input?: string }>>;
+    addresses?: ReadonlyArray<Readonly<{ message?: unknown; signal?: unknown }>>;
+  }>>;
 }>;
 
 test("the Lean and TypeScript kernels agree on every discovered scenario, and the kernel on every retained CIB result", {
@@ -106,6 +109,7 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
   let evidenceCount = 0;
   let messageAddresses = 0;
   let signalAddresses = 0;
+  let firedJobs = 0;
   try {
     for (const [index, scenario] of scenarios.entries()) {
       const scenarioPath = path.join(projectRoot, scenario.relativePath);
@@ -161,6 +165,8 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
             });
             if (final.kind === FinalState.Unstable) unstable.push(`${label(scenario)}: ${final.reason}`);
             if (final.kind === FinalState.Leftover) leftovers += 1;
+            unstable.push(...[lean, hosted].flatMap(({ hostViews }) => unnamedFirings(hostViews)).map((why) => `${label(scenario)}: ${why}`));
+            firedJobs += lean.hostViews.flatMap(({ openWaits }) => openWaits).filter(({ id, input }) => id.role === "job" && input === "timerFire").length;
             const difference = compared(label(scenario), lean, hosted);
             if (difference !== null) kernelDisagreements.push(difference);
             for (const address of lean.hostViews.flatMap((view) => view.addresses ?? [])) {
@@ -197,6 +203,7 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
   assert.ok(scenarios.length > populationCount && populationCount > 0, "discovery found no scenarios of a required kind");
   assert.ok(evidenceCount > 0, "discovery found no retained CIB evidence");
   assert.ok(messageAddresses > 0 && signalAddresses > 0, "the host views registered no Message or no Signal address");
+  assert.ok(firedJobs > 0, "no host view held a job that waits to be fired");
   // The stable-state check reached its leftover rule: a renamed host-view field would otherwise pass every scenario.
   assert.ok(leftovers > 0, "no final state ended running with a stable leftover");
   const violations = ledgerViolations(

@@ -65,7 +65,7 @@ import {
   type Transition,
   type UserTaskDetail,
   type DecisionEvaluation, type DecisionFact, type ScopeName, ScopeNameTag, type WriteFact, type WriteSource, WriteSourceTag,
-  type WaitView, instanceFacts, instanceStatusName, instanceText, nameRef, roleRank, spelledRole,
+  type WaitView, instanceFacts, jobIncidentOpen, instanceStatusName, instanceText, nameRef, roleRank, spelledRole,
 } from "./state.js";
 import { step, stepUnder } from "./step.js";
 import { defaultSchedule, type Schedule } from "./step/order.js";
@@ -608,9 +608,19 @@ function transitionJson(transition: Transition): JsonValue {
   };
 }
 
+/**
+ * The time a wait that only a `timerFire` input ends is due at, which that input must name: a Timer's deadline, or the
+ * due time of a job, whose own view states no deadline, since publication would take it for a Timer's. A wait whose
+ * incident is open takes no such input.
+ */
+function firingDueMs(view: WaitView): number | null {
+  return view.deadlineMs ?? (view.job === null || jobIncidentOpen(view.job) ? null : view.job.dueMs);
+}
+
 /** `lastFailure` is a failed job's or Timer's, which the state observation leaves out (CIB-LIM-0131). */
 function waitJson(wait: OpenWait): JsonValue {
   const view = wait.view;
+  const deadlineMs = firingDueMs(view);
   const failure = (view.job ?? view.timer)?.lastFailure;
   const period = view.recurrence === null ? null : periodMs(view.recurrence);
   const incident = openIncident(view);
@@ -618,7 +628,7 @@ function waitJson(wait: OpenWait): JsonValue {
     id: referenceJson(wait.id),
     ...(wait.definition === null ? {} : { definition: { ...wait.definition } }),
     ...(view.input === null ? {} : { input: view.input }),
-    ...(view.deadlineMs === null ? {} : { deadlineMs: view.deadlineMs }),
+    ...(deadlineMs === null ? {} : { deadlineMs }),
     ...(period === null ? {} : { period }),
     ...(view.channel === null ? {} : { channel: channelToJson(view.channel) }),
     ...(view.criteria.length === 0 ? {} : { criteria: [...view.criteria] }),

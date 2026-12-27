@@ -563,7 +563,7 @@ function signalTriggerOf(json: Json, elementId: string): Json | null {
 
 type OpenWait = Readonly<{ id: Json; userTask?: unknown; input?: string; deadlineMs?: number; effect?: unknown }>;
 
-/** What a host brings by itself at logical time `now`: each open Timer's firing when it is due, then each open effect's success and its failure with each Error code the model catches. */
+/** What a host brings by itself at logical time `now`: each open Timer's firing and each open job's run when it is due, then each open effect's success and its failure with each Error code the model catches. */
 function hostInputs(waits: readonly OpenWait[], vocabulary: Vocabulary, now: number): Stimulus[] {
   return [
     ...waits.flatMap(({ id, deadlineMs }): Stimulus[] => deadlineMs === undefined ? [] : [{ kind: "timerFire", occurrence: id, logicalTimeMs: deadlineMs, at: Math.max(deadlineMs, now) }]),
@@ -577,9 +577,8 @@ function hostInputs(waits: readonly OpenWait[], vocabulary: Vocabulary, now: num
  * with the state it commits there in that order: each open User Task's completion, bare and with every read name;
  * `setVariables` of every read name and of each alone, aimed at the first open wait, or without one at the first element
  * whose first activation takes it; then a broadcast of each open Signal subscription's Signal to it alone; then
- * `removeVariables` of every read name and of each alone, aimed as `setVariables` is; then the run of each job that stands
- * for an `asyncBefore` or `asyncAfter`; then each open Timer's firing when it is due; then each open effect's success and
- * its failure with each Error code the model catches. The Signal, removal, job, Timer and effect inputs come after the
+ * `removeVariables` of every read name and of each alone, aimed as `setVariables` is; then what a host brings by itself
+ * (`hostInputs`). The Signal, removal, job, Timer and effect inputs come after the
  * others, so a sequence the others reach keeps its place in the search. Last come the commands the own order does not
  * commit and another order may (`tries`), with no state: a sequence ends with one.
  */
@@ -611,7 +610,6 @@ export function commandsFor(program: Program, json: Json, vocabulary: Vocabulary
     if (trigger !== null) tried({ kind: "deliver", occurrence: wait.id, trigger, broadcast: true });
   }
   firstTaken((names) => ({ kind: "removeVariables", names }));
-  for (const wait of view.openWaits) if (wait.id.role === "job") tried({ kind: "timerFire", logicalTimeMs: 0, occurrence: wait.id });
   for (const input of hostInputs(view.openWaits, vocabulary, state.logicalTimeMs)) tried(input);
   return [...out.filter(([, next]) => next !== null), ...out.filter(([, next]) => next === null)];
 }

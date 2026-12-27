@@ -144,6 +144,21 @@ test("a failed run leaves its activity, code and time on its Timer, which a late
   ]);
 });
 
+test("the host view names the due time of a job's next run, which its cycle moves, and none once its incident is open", () => {
+  const cycled = { asyncBefore: true, retryCycles: [literalValue("R2/PT5S")] };
+  const program = jobModel(base(), [start("S"), activity("Check", "none", cycled), finish("E"), finish("F")], [
+    edge("f0", "S", "Check"), edge("f1", "Check", "E", never), edge("f2", "Check", "F", never)]);
+  const decoded = decodeProgram(wired(program));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  const occurrence = { processInstanceId: "I", elementId: "Check", activation: 1, role: "job" };
+  const run = runStimuli(decoded.value, [{ kind: "start", commandId: "start", instanceId: "I", variables: [], at: 1000 },
+    { kind: "timerFire", commandId: "f1", occurrence, logicalTimeMs: 1000, at: 1000 }, { kind: "timerFire", commandId: "f2", occurrence, logicalTimeMs: 6000, at: 6000 },
+    { kind: "command", commandId: "retry", occurrence, action: { kind: "retryIncident", generation: 1 }, at: 20_000 }]) as Json;
+  assert.deepEqual((run["hostViews"] as Json[]).map((view) => (view["openWaits"] as Json[]).map(({ input, deadlineMs, incident }) => [input, deadlineMs, (incident as Json | undefined)?.["generation"]])), [
+    [["timerFire", 1000, undefined]], [["timerFire", 6000, undefined]], [["command", undefined, 1]], [["timerFire", 11_000, undefined]],
+  ]);
+});
+
 /** The failure one firing of `Timer`, two seconds after the start with a `score` of 90, leaves on it. */
 function failureOf(program: Json): unknown {
   const decoded = decodeProgram(wired(program));
@@ -157,8 +172,9 @@ function failureOf(program: Json): unknown {
 const jobModel = (program: Json, elements: Json[], flows: Json[]): Json =>
   withOptions(model(elements, flows)(program), { branchSchedule: "declarationDepthFirst", continuationFailure: "incident", incidentProcessCancellation: true });
 
+const never = { simpleBoolean: { body: { literal: { value: false } } } };
+
 test("a failed run names the activity that failed, not the Timer whose job ran it nor the last one that completed", () => {
-  const never = { simpleBoolean: { body: { literal: { value: false } } } };
   assert.deepEqual(failureOf(jobModel(base(), [start("S"), catchEvent("Timer", duration("PT2S")), activity("Pass", "none"), activity("Check", "none"), finish("E"), finish("F")], [
     edge("f0", "S", "Timer"), edge("f1", "Timer", "Pass"), edge("f2", "Pass", "Check"), edge("f3", "Check", "E", never), edge("f4", "Check", "F", never),
   ])), { activity: "Check", code: "activity-no-outgoing-flow", atMs: 2000 });
