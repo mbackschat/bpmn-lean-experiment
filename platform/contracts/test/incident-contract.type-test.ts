@@ -24,6 +24,13 @@ incident.hostingInstance.definition.source.sha256 = "0".repeat(64);
 incident.availableInteractions.push(action);
 // @ts-expect-error aggregate incident order is immutable
 snapshot.incidents.push(incident);
+// A reader has to expect an incomplete list, whose instances it may not be told.
+// @ts-expect-error the note is present only in an incomplete list
+snapshot.unread.causes;
+// @ts-expect-error the instances are named only where the reader may see every instance
+snapshot.unread?.instances.length;
+// @ts-expect-error the note is immutable
+snapshot.unread?.causes.push({ cause: "unknown", processInstances: 1, sinceEpochMs: 1 });
 // @ts-expect-error action incident identity is immutable
 action.incidentId.generation = 2;
 // The generation is the engine's failure count for the effect, not a closed literal.
