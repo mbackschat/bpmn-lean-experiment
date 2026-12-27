@@ -16,7 +16,7 @@ M4 makes the implemented engine capability usable in the browser. An operator ca
 
 ## Scope
 
-Required scope is one complete current incident snapshot over Product 2-confirmed Process instances, one exact incident detail, durable Retry and Cancel actions, operator authorization, incident-action audit, an Operations workspace, and live browser evidence over the two graduated incident profiles.
+Required scope is one current incident snapshot over Product 2-confirmed Process instances that tells what it lacks, one exact incident detail, durable Retry and Cancel actions, operator authorization, incident-action audit, an Operations workspace, and live browser evidence over the two graduated incident profiles.
 
 Optional scope is an explicit manual refresh control. It may be omitted without changing the contract. The exact actor filter on the authorized audit collection is required.
 
@@ -26,7 +26,7 @@ Excluded scope includes general BPMN cancellation, causes, stack traces, retry o
 
 1. Product 1 adds a closed current-incident Query and a cohesive `process-operations` API. Product 2 never consumes the diagnostic trace Query.
 2. Definitions delivers the existing complete confirmed publication `{ instance, locator }` to Operate. The opaque locator bytes and codec remain Product 1-owned and byte-identical to the locator already used by Work.
-3. Operate fresh-queries every nonclosed confirmed registration and returns one all-or-error current snapshot. A successful zero-incident observation means active with no incident; only a retained instance that ended by BPMN or stopped without a BPMN end means closed.
+3. Operate fresh-queries every nonclosed confirmed registration and returns one current snapshot, which names what it lacks when an instance [could not be read](#instances-a-list-could-not-read). A successful zero-incident observation means active with no incident; only a retained instance that ended by BPMN or stopped without a BPMN end means closed.
 4. Product 2 publishes only the engine's exact current incident, of any generation, and its matching Retry/Cancel interactions. It adds no cause, priority, retry count, host identity, or inferred status. An open incident it cannot present is not published as an incident but told by its step and a fixed reason ([notices](#incidents-product-2-cannot-present)).
 5. One configured operations group authorizes incident list, detail, actions, and incident audit. The fake development actor belongs to both the existing `reviewers` group and the new `operators` group.
 6. Every action ID is durably bound to actor, exact published interaction, and complete incident identity before Product 1 is called. Equivalent retries converge; changed content conflicts.
@@ -144,9 +144,28 @@ The existing Definitions durable publication lifecycle retains its independent O
 
 Changing the subscriber alone cannot repair registrations whose existing Operate delivery was already acknowledged. Definitions therefore adds one read-only enumeration of every retained `confirmed` publication, including rows whose Operate and Work acknowledgement markers are both false. Before incident handlers, producer reconciliation, or the public server become ready, the composition root runs one bootstrap sweep that idempotently delivers every enumerated `{ instance, locator }` to Operate. A delivery that Operate refuses aborts readiness, while a row that cannot be read is reported to the operator log and passed over, so that one damaged row does not keep every later start from the others; restart repeats the complete sweep, and already-delivered equivalent publications remain idempotent. The sweep has no acknowledgement marker because every startup repeats it. An existing Operate row with identity or locator drift fails startup as an integrity error. Once the bootstrap completes, newly confirmed publications continue through the ordinary acknowledged delivery lifecycle.
 
-Operate classifies each registration privately as active, closed, or indeterminate. Initial confirmed registration is active. `observed`, including an empty incident set, records active; an instance that ended by BPMN or stopped without a BPMN end records closed and contributes no incident; unknown or unavailable records indeterminate, which decides nothing, keeps the registration counted as one that is not closed, and makes the request fail. A later successful observation may recover indeterminate to active or closed. Process-instance search remains identity-only and byte-identical.
+Operate classifies each registration privately as active, closed, or indeterminate. Initial confirmed registration is active. `observed`, including an empty incident set, records active; an instance that ended by BPMN or stopped without a BPMN end records closed and contributes no incident; unknown or unavailable records indeterminate, which decides nothing, keeps the registration counted as one that is not closed, and makes the list incomplete. A later successful observation may recover indeterminate to active or closed. Process-instance search remains identity-only and byte-identical.
 
-Every incident list request queries every nonclosed registration. Separate positive configuration ceilings bound registrations and incidents, defaulting to 100 and 1,000. One unknown or unavailable registration, one invalid Product 1 result, or an exceeded ceiling yields `incidentSnapshotUnavailable`; no partial snapshot or cached incident is returned. Operate persists no incident row as current semantic authority.
+Every incident list request queries every nonclosed registration. Separate positive configuration ceilings bound registrations and incidents, defaulting to 100 and 1,000. An exceeded ceiling, or an engine that answers for no instance, yields `incidentSnapshotUnavailable`; a local list returns no cached incident. Operate persists no incident row as current semantic authority.
+
+### Instances a list could not read
+
+One instance that cannot be read keeps neither the incident list nor the work list from the others. The snapshot then carries `unread`, and it does so exactly when an open instance is missing from it.
+
+| Field | Content | Told to |
+|---|---|---|
+| `causes` | for each cause the number of instances and the time since when | everyone who may read the list |
+| `instances` | for each instance its public identity, the cause and the time since when | the operations group |
+
+| Cause | Meaning |
+|---|---|
+| `unanswered` | the engine did not answer |
+| `unknown` | the engine does not know the instance |
+| `unreadable` | the engine answered, and the answer does not follow its published schema |
+
+The note holds no message, no value and no damaged place; those stay in the operator's records. An incomplete list is no proof of absence: a detail, an action or a task lookup that does not find its entry in one answers 503 and never 404 or 409. The page says above the entries that the list is incomplete, and never calls it empty while something is missing. If the engine answers for no instance at all, nothing is known, and the list is unavailable as a whole.
+
+A local list asks all open instances at the same time and stops waiting when no answer has come for 5 seconds, so several silent instances cost one wait and a slow engine that goes on answering is not cut off. The value is a judgement and not a measurement: a recovery attempt of the shared mode waits 7.5 seconds, and here a person waits. The cause and its time are kept in memory and begin anew after a restart. The rules of a shared list are in the [persistence proposal](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#instances-a-snapshot-could-not-read).
 
 ### Registrations that count toward the ceiling
 
@@ -160,7 +179,7 @@ A shared list counts at the moment of its one reading statement: the registratio
 
 The engine admits incidents this contract cannot carry: of an asynchronous job, of a Timer, of an effect with arguments, of a called Process, and of a Multi-Instance Activity as a whole. One such incident does not keep the others from the list (owner, 2026-12-27). The snapshot carries `unsupportedIncidents` exactly when there is one, and each entry holds only the hosting instance, the Process instance and element of the step, and one fixed reason: `job`, `timer`, `effectArguments`, `calledProcess` or `occurrenceRole`. It holds no value of the incident and offers no action. The page lists the entries below the incidents, each with its reason in words, and never calls the list empty while there is one. Two equal entries are two open incidents of one step.
 
-The gateway's [entry-facts.ts](../platform/foundation/engine-gateway/src/entry-facts.ts) alone decides what is presented, for incidents and for User Tasks. A test holds it to the engine's published schema, so a new kind of incident fails the test until it has a reason. Notices count toward the incident ceiling, and in shared mode toward the ceiling of their hosting instance, for the reader as for the writer. A notice is told only of an entry that follows the engine's published schema: the engine API reads each task and incident whole, and every other wait by its identity and form, before anything is decided about it ([open-waits.ts](../packages/engine-api/src/open-waits.ts)). A state that does not follow the schema is `unreadable`, for the work list as for the incident list, and never a notice, an empty list or a closed instance. It makes the snapshot unavailable; the operator log of the local server names the instance and the damaged place, and the shared worker records a permanent failure. In shared mode one such instance keeps the whole incident list from completing, for everyone and also after that instance has ended, because a list completes only when each of its instances was read and a failed item is never read again; the local list is unavailable for as long as the damage is published. An engine that does not answer is `unavailable` instead and is asked again.
+The gateway's [entry-facts.ts](../platform/foundation/engine-gateway/src/entry-facts.ts) alone decides what is presented, for incidents and for User Tasks. A test holds it to the engine's published schema, so a new kind of incident fails the test until it has a reason. Notices count toward the incident ceiling, and in shared mode toward the ceiling of their hosting instance, for the reader as for the writer. A notice is told only of an entry that follows the engine's published schema: the engine API reads each task and incident whole, and every other wait by its identity and form, before anything is decided about it ([open-waits.ts](../packages/engine-api/src/open-waits.ts)). A state that does not follow the schema is `unreadable`, for the work list as for the incident list, and never a notice, an empty list or a closed instance. The list goes on without that instance and [says so](#instances-a-list-could-not-read); the operator log of the local server names the instance and the damaged place once, when the instance begins to be missing. An engine that does not answer is `unavailable` instead.
 
 ## Authorization
 
@@ -292,7 +311,7 @@ The public routes are:
 - `PUT /api/v1/incident-actions/{actionId}` with one strict `IncidentActionRequest`;
 - `GET /api/v1/incident-audit` with exact optional filters and cursor.
 
-List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an absent current incident is 404, changed action content or a requested interaction not currently published is 409, and an incomplete aggregate is 503 `incidentSnapshotUnavailable`. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
+List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident absent from a complete snapshot is 404, changed action content or a requested interaction that a complete snapshot does not publish is 409, and an unavailable snapshot, or an incident absent from an incomplete one, is 503 `incidentSnapshotUnavailable`. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
 
 The single public error catalog gains `incidentSnapshotUnavailable`; existing codes and envelopes stay byte-identical. The exact route-owned unions are:
 
@@ -355,7 +374,7 @@ The smallest executable witness starts two Product 2-confirmed instances through
 
 1. Direct, Timer Schedule, and Message Start registrations retain their exact locator and remain separately addressable; replacing a Schedule execution locator with its configured base fails. A fully acknowledged pre-M4 registration is bootstrapped, a partial bootstrap failure converges after restart, and identity or locator drift fails startup.
 2. The dedicated Query returns current incident and interaction bytes from one committed state; trace use, missing or duplicate interactions, reordered Cancel-before-Retry, cross-incident identity, and Stage 1 Cancel synthesis fail; an incident with effect arguments is told as a notice.
-3. The complete aggregate distinguishes active zero-incident, active incident, closed, unknown, unavailable, recovered indeterminate, and both configured ceilings; any unresolved registration makes the whole request unavailable.
+3. The aggregate distinguishes active zero-incident, active incident, closed, unknown, unavailable, unreadable, recovered indeterminate, and both configured ceilings; an unresolved registration is told beside the incidents of the others.
 4. Unauthorized list, detail, action, and audit requests perform zero engine calls and zero writes; the exact configured group grants all four surfaces without changing M3 task authorization.
 5. Wrong generation, element-only matching, mismatched nested effect identity, generic cancellation without the published Cancel interaction, extra fields, and changed action content fail before an engine call.
 6. Response loss and restart converge on the same action ID and exact result. `processUnknown` remains indeterminate; `processClosed` preserves the exact status of a first submission as rejected, ends an earlier uncertain one as `outcomeUnknown`, and is never promoted to committed.
@@ -372,7 +391,7 @@ The rule-to-evidence matrix is:
 | Exact private address | Substitute the configured Schedule Workflow base for its stored execution locator; the incident must not be queried or commanded at another host |
 | Current publication only | Leave a historical incident in trace after Retry but remove it from current state; Product 2 must show no incident and must never query trace |
 | Interaction authority | Remove, duplicate, reorder, or cross-bind one interaction; strict Product 1 projection must fail instead of repairing it |
-| All-or-error aggregation | Make one nonclosed registration unknown or unavailable; returning the other incidents is a defect |
+| Incomplete aggregation | Make one nonclosed registration unknown, unavailable or unreadable; losing the other incidents, or returning them without the note, is a defect |
 | Authorization before observation | Use an actor outside the configured group; any Query, mutation, action row, outbox row, or audit row is a defect |
 | Content-bound recovery | Lose the first response after possible submission, restart, and retry with equal and changed content; only equal content may reconcile the same command |
 | No platform priority | Race distinct Retry and Cancel IDs and capture both Product 1 results; a platform one-winner slot or two committed semantic outcomes is a defect |
@@ -385,7 +404,7 @@ The rule-to-evidence matrix is:
 Required:
 
 - one dedicated current-incident Product 1 Query and cohesive engine operation over the existing opaque locator;
-- complete confirmed registration delivery to Operate and all-or-error current aggregation;
+- complete confirmed registration delivery to Operate and current aggregation that tells what it lacks;
 - the exact incident of any generation and engine-published Retry/Cancel interactions;
 - configured operator-group authorization, durable content-bound actions, and incident-action audit;
 - Operations tabs, responsive collection, full-width detail, diagram highlight, confirmation, and live browser evidence.
