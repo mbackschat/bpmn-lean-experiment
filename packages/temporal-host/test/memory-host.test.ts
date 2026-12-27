@@ -10,6 +10,7 @@ import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source"
 
 import type { JsonValue } from "../src/port.ts";
 import type { HostConfig } from "../src/protocol.ts";
+import { handoffPrograms } from "./fixtures/capacity-journey.ts";
 
 const { createMemoryProcessHost } = await import(new URL("../dist/memory-host.js", import.meta.url).href) as
   typeof import("../src/memory-host.ts");
@@ -158,4 +159,16 @@ test("a population lists its registered deployments in deploy order with their p
     { refused: "work.call.calledProcessMissing" });
   assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "c", digest: "c", program: tasks }));
   assert.deepEqual(await population.deployments(), [{ deploymentId: 1, program: tasks }, { deploymentId: 3, program: tasks }]);
+});
+
+// A caller's start names the deployment it is of, which its population may never have registered: the chain runs its own program.
+test("a population reaches a chain whose start names a deployment that the population does not hold", async () => {
+  const { receiver } = await handoffPrograms();
+  const host = createMemoryProcessHost({ taskQueue: "q", now: () => 5_000 });
+  const population = host.population("P", durable);
+  assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "d", digest: "d", program: receiver }));
+  assert.equal((await host.start({ workflowId: "W", program: receiver, config: durable, start, population: { population: "P", deploymentId: 99 } })).outcome, "committed");
+  const answer = await population.command("broadcast", { kind: "broadcast", commandId: "b", address: { kind: "named", name: "go" }, variables: [] } as never);
+  assert.deepEqual((answer as { resolution: JsonValue }).resolution,
+    { kind: "fanOut", entries: [{ kind: "delivered", target: { processInstanceId: "I", elementId: "Catch", activation: 1 } }] });
 });

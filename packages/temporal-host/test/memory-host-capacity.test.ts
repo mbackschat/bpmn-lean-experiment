@@ -12,6 +12,7 @@ import { test } from "node:test";
 import type { HostConfig } from "../src/protocol.ts";
 import type { JsonValue } from "../src/port.ts";
 import type { MemoryProcessHost } from "../src/memory-host.ts";
+import type { PopulationHost } from "../src/process-port.ts";
 import * as fx from "./fixtures/capacity-journey.ts";
 import { firstDisagreement } from "./large-values.ts";
 
@@ -21,6 +22,8 @@ const { Scheduling } = await import(new URL("../dist/protocol.js", import.meta.u
 const { canonicalBytes, chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as
   typeof import("../src/capacity.ts");
 const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as typeof import("../src/not-taken.ts");
+const { processInstanceWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
+  typeof import("../src/population-address.ts");
 const codec = await import(new URL("../dist/wire-codec.js", import.meta.url).href) as typeof import("../src/wire-codec.ts");
 const { planHost } = await import(new URL("../dist/host-machine.js", import.meta.url).href) as typeof import("../src/host-machine.ts");
 
@@ -472,4 +475,80 @@ test("a host arrival whose Signal throw the deferred hand-offs leave no room for
   assert.equal((await host.describe(workflowId))?.running, true, "its chain runs on for them");
   assert.equal((await host.arrive(workflowId, fx.tickerFiring(held + 1, 1))).code, "workflow-closed", "and takes no input");
   assert.ok((await host.hostView("R")).view?.openWaits.some((wait) => wait.id.elementId === "Catch"), "no hand-off was delivered");
+});
+
+/** The numbers of the *Fill* tasks of `fillable`. */
+const fills = [1, 2, 3, 4, 5, 6];
+
+/** The process `key` which the Signal *go* starts, its program at its own bound, and which waits at its *Fill* tasks in turn, then at *Final*, so that its Script never runs. */
+async function fillable(key: string): Promise<JsonValue> {
+  const chain = ["Go", ...fills.map((index) => `Fill${String(index)}`), "Final", "Script", "End"];
+  const programOf = (scriptPad: number) => fx.cibProgram(new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Definitions" targetNamespace="urn:capacity:handoff">
+  <signal id="Signal_Go" name="go" />
+  <process id="${key}" isExecutable="true">
+    <startEvent id="Go"><signalEventDefinition signalRef="Signal_Go" /></startEvent>
+    ${fills.map((index) => `<userTask id="Fill${String(index)}" />`).join("")}<userTask id="Final" />
+    <scriptTask id="Script" scriptFormat="javascript"><script>// ${"p".repeat(scriptPad)}
+</script></scriptTask><endEvent id="End" />
+    ${chain.slice(1).map((target, index) => `<sequenceFlow id="f${String(index)}" sourceRef="${chain[index]!}" targetRef="${target}" />`).join("")}
+  </process>
+</definitions>`));
+  const program = await programOf(chainCapacity.programBytes - canonicalBytes(await programOf(0)));
+  assert.equal(canonicalBytes(program), chainCapacity.programBytes);
+  return program;
+}
+
+// The new version frees the room its process's fired Timer start took, so the deferred hand-off starts an instance of it
+// before the registration answers. The oracle is the same hand-off thrown once the deployment is there.
+test("an instance that a deferred hand-off starts of the very deployment that freed its room is charged that deployment's program", async () => {
+  // Long enough that the hand-off outgrows what the deployments leave, and short enough for the identity it is part of.
+  const thrown = fx.emitterCompletion(1, 200);
+  const program = await fillable("Free_1");
+  const deploymentId = 8;
+  const startedId = `start:211:complete-1-${"x".repeat(200)}:1:8:2:Go:23:10:Instance_1:5:Throw:1`;
+  const started = processInstanceWorkflowId("P", startedId);
+  const fill = (index: number, values: readonly JsonValue[]): JsonValue => ({ kind: "command", commandId: `fill-${String(index)}`,
+    occurrence: { processInstanceId: startedId, elementId: `Fill${String(index)}`, activation: 1 }, action: { kind: "completeUserTask", values } });
+  const last = (knob: number) => fill(6, [...fx.sizingVariables(["fixed"], 15_000), { name: "last", value: fx.pad(fx.padLengths(knob), "last") }]);
+  const throwing = async (host: MemoryProcessHost) => assert.equal((await host.command(workflowId, thrown)).outcome, "committed");
+  const deploying = async (population: PopulationHost) => {
+    const deployed = await population.registerDeployment({ deploymentRequestId: "fillable", digest: "fillable", program });
+    assert.equal("deploymentId" in deployed ? deployed.deploymentId : deployed.refused, deploymentId);
+  };
+  const filled = async (host: MemoryProcessHost) => {
+    assert.deepEqual((await host.describe(started))?.memo, { populationStart: { population: "P", deploymentId, processInstanceId: startedId } });
+    for (const index of fills.slice(0, -1)) {
+      const variables = fx.sizingVariables(["a", "b", "c"].map((name) => `v${String(index)}${name}`), 15_000);
+      assert.equal((await host.command(started, fill(index, variables))).outcome, "committed");
+    }
+    return host;
+  };
+  const thrownAfter = async () => {
+    const { host, population } = await handoffSetup("emitter", chainCapacity.continuationBytes);
+    await fx.freeHandoffRoom(population, 1);
+    await deploying(population);
+    await throwing(host);
+    return filled(host);
+  };
+  const bound = await fx.handoffBound(async (candidate) => {
+    const { host, population, set } = await handoffSetup("emitter", candidate);
+    if (!set) return false;
+    await throwing(host);
+    return await population.backlog() === 0;
+  }) - fx.handoffGap;
+  const deferred = async () => {
+    const { host, population, set } = await handoffSetup("emitter", bound);
+    assert.ok(set, "the witness is set up below the bound");
+    await throwing(host);
+    await fx.freeHandoffRoom(population, 1);
+    assert.equal(await population.backlog(), 1, "the first new version frees too little");
+    assert.equal(await host.describe(started), null);
+    await deploying(population);
+    assert.equal(await population.backlog(), 0, "the second takes the hand-off");
+    return filled(host);
+  };
+  const knob = await fx.continuationKnob(async (candidate) => (await (await thrownAfter()).command(started, last(candidate))).outcome === "committed");
+  assert.equal((await (await deferred()).command(started, last(knob))).outcome, "committed", "exact fit");
+  assert.deepEqual(await (await deferred()).command(started, last(knob + 1)), { outcome: "rejected", code: "host.capacity.continuation", revision: null });
 });

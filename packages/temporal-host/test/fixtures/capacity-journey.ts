@@ -446,8 +446,8 @@ async function populated(host: ProcessHost, population: PopulationHost, config: 
 }
 
 /** Frees the room the freeable deployments hold: a new version of each, whose Timer start nothing fired. */
-export async function freeHandoffRoom(population: PopulationHost): Promise<void> {
-  for (let index = 0; index < freeable; index += 1) {
+export async function freeHandoffRoom(population: PopulationHost, count = freeable): Promise<void> {
+  for (let index = 0; index < count; index += 1) {
     const key = `Free_${String(index)}`;
     const answer = await population.registerDeployment({ deploymentRequestId: `${key}/next`, digest: `${key}/next`,
       program: await freeableProgram(key, "S_next") });
