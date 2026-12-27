@@ -6,7 +6,8 @@
  * carries no revision, as a refused Update never enters history), queries, populations run by the same driver as the
  * population ingress Workflow (`population-memory.ts`) over the host's own chains, and the retained description. It
  * judges every candidate against the same capacity bounds (`chain-candidate.ts`) and halts a chain as the Workflow does
- * when a host arrival or a registration is refused; it keeps no delivery ledger, so it measures no ledger entry. A
+ * when a host arrival over a bound or a registration is refused; an arrival the kernel does not commit it only answers, where
+ * the Workflow halts unless the arrival is stale; it keeps no delivery ledger, so it measures no ledger entry. A
  * population runs its driver at the host clock as soon as a command or a chain's committed input gives it work, so a
  * thrown Signal reaches its receivers before the input's caller resumes, unless the ingress deferred its hand-off: the
  * chain then carries it, as the Workflow does, and it is delivered once a later input frees room. The caller resumes
@@ -27,7 +28,7 @@ import {
   workflowClosed,
   workflowUnknown,
 } from "./host-contract.js";
-import { applyInput, assertNever, clockStimulus, hostOwnsLogicalTime } from "./host-machine.js";
+import { applyInput, assertNever, clockStimulus, hostInstant, hostOwnsLogicalTime } from "./host-machine.js";
 import { kernelPort } from "./kernel-port.js";
 import { populationCommandDigest, processInstanceWorkflowId } from "./population-address.js";
 import type {
@@ -343,7 +344,9 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
    * chain.
    */
   #apply(workflowId: string, chain: Chain<P, S>, stimulus: JsonValue, route: Route): CommandResult {
-    const clocked = chain.config.scheduling === Scheduling.Durable ? clockStimulus(stimulus, this.now()) : stimulus;
+    const clocked = chain.config.scheduling === Scheduling.Durable
+      ? clockStimulus(stimulus, hostInstant(this.port, chain.instance?.state ?? null, this.now()))
+      : stimulus;
     if (clocked === null) return { outcome: "rejected", code: hostOwnsLogicalTime, revision: null };
     const { commandId, input } = this.port.decodeStimulus(clocked);
     if (this.port.route(input) !== route) return { outcome: "rejected", code: "wrong-update", revision: null };

@@ -1,7 +1,9 @@
 /**
  * What the host itself brings a chain, over the compiled Workflow, Activities and client on the stand-in for Temporal
  * (`temporal-stand-in.ts`). A wait for a retry's due time is no work under way, so a Run that must continue as new does
- * not wait for it, and the retry runs once, at the time first set.
+ * not wait for it, and the retry runs once, at the time first set. The host's instant is never before the state's logical
+ * time, whatever clock a Run is served by; and an arrival is dropped only when its wait is gone, any other the kernel
+ * refuses halting the instance where everyone sees it.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -9,7 +11,8 @@ import { test } from "node:test";
 import type { EffectRequest } from "../src/host-machine.ts";
 import type { CommandResult, HostConfig, HostSnapshot, ProcessResult } from "../src/host-contract.ts";
 import type { EffectResult, JsonValue } from "../src/port.ts";
-import { retryBeside } from "./fixtures/service-tasks.ts";
+import { wireProgram } from "./fixtures/boundary-sequence.ts";
+import { flows, model, retryBeside, service, timer, user } from "./fixtures/service-tasks.ts";
 import { TemporalStandIn, inOrder, type Scheduler } from "./temporal-stand-in.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
@@ -22,6 +25,7 @@ const { ProcessClient } = await load("client") as typeof import("../src/client.t
 const minute = 60_000;
 const hour = 60 * minute;
 const success: EffectResult = { kind: "success", outputs: [] } as unknown as EffectResult;
+const text = (name: string, value: string): JsonValue => ({ name, value: { kind: "string", value } });
 const technicalFailure = { kind: "technicalFailure" } as unknown as EffectResult;
 
 interface Begun {
@@ -145,4 +149,87 @@ test("a retry whose Activity is interrupted while it waits for its due time neve
     await run.pass(10 * hour);
     assert.deepEqual([run.begun.map(({ element }) => element), run.runs() > 1], [["Slow", "Quick"], rolls]);
   }
+});
+
+/** `W` past its User Task `U`, in a Run whose clock is 20 ms behind the time its state was committed at. */
+async function behindItsState(program: JsonValue, handle: () => EffectResult = () => success) {
+  const run = await chain(program, handle);
+  await run.pass(minute);
+  run.complete("U");
+  await run.rollOver();
+  run.held.behind = 20;
+  await run.quiet();
+  return run;
+}
+
+test("an effect's result reaches a state whose logical time the next Run's clock has not reached", async () => {
+  const run = await behindItsState(await model(user("U"), service("S"), user("V"), flows(["Start", "U"], ["U", "S"], ["S", "V"], ["V", "End"])));
+  assert.deepEqual([run.begun.length, run.waits()], [1, ["V"]]);
+});
+
+test("a caller's input reaches a state whose logical time the next Run's clock has not reached", async () => {
+  const run = await behindItsState(await model(user("U"), user("V"), flows(["Start", "U"], ["U", "V"], ["V", "End"])));
+  const completed = run.complete("V");
+  await run.quiet();
+  assert.deepEqual([completed.answer?.outcome, run.result()?.kind], ["committed", "ended"]);
+});
+
+test("a population's delivery reaches a state whose logical time the next Run's clock has not reached", async () => {
+  const program = await wireProgram("message", ["M"], `${user("U")}<bpmn:intermediateCatchEvent id="Wait"><bpmn:messageEventDefinition messageRef="M"/></bpmn:intermediateCatchEvent>${
+    user("V")}${flows(["Start", "U"], ["U", "Wait"], ["Wait", "V"], ["V", "End"])}`);
+  const run = await behindItsState(program);
+  const { command } = populationPort.decodeCommand("publish", { kind: "publish", commandId: "m", address: { name: "M" }, criteria: [], variables: [], mode: "any" });
+  const decoded = kernelPort.decodeProgram(program);
+  const state = JSON.parse((run.temporal.peek("W", "state", 0) as { readonly text: string }).text) as JsonValue;
+  const scan = populationPort.messageReceivers(decoded, kernelPort.decodeState(decoded, state), populationPort.publication(command));
+  assert.ok(scan.kind === "receivers" && scan.receivers.length === 1);
+  const [target, channel] = scan.receivers[0]!;
+  void run.temporal.as("the ingress", () => run.temporal.client().workflow.getHandle("W").executeUpdate("populationDeliver",
+    { args: [{ deliveryId: "m#1", delivery: populationPort.messageDelivery(command, target, channel) }] }));
+  await run.quiet();
+  assert.deepEqual(run.waits(), ["V"]);
+});
+
+test("a Timer that fires while the clock has not reached its deadline still fires", async () => {
+  const run = await chain(await model(`<bpmn:intermediateCatchEvent id="Wait">${timer("PT1M")}</bpmn:intermediateCatchEvent>`, user("V"),
+    flows(["Start", "Wait"], ["Wait", "V"], ["V", "End"])), () => success);
+  run.held.behind = 5;
+  await run.pass(2 * minute);
+  assert.deepEqual(run.waits(), ["V"]);
+});
+
+test("a result the kernel rejects while its wait is open halts the instance with the kernel's code, never silently", async () => {
+  // The value domain takes Strings of up to 1,024 bytes (`Bounds.textBytes`).
+  const tooLong = { kind: "success", outputs: [text("report", "x".repeat(2_000))] } as unknown as EffectResult;
+  const run = await chain(await model(service("S"), user("V"), flows(["Start", "S"], ["S", "V"], ["V", "End"])), () => tooLong);
+  const result = run.result();
+  assert.ok(result?.kind === "halted", `the instance stands at ${run.waits().join()}`);
+  assert.deepEqual([result.halt.commandId, result.halt.outcome, result.halt.code], [`host:${run.begun[0]!.key}`, "rejected", "value-outside-domain"]);
+});
+
+test("a result whose wait a Timer of the same turn closed is dropped, and the instance goes on", async () => {
+  const program = await model(service("S"), user("V"), user("Late"), `<bpmn:boundaryEvent id="Deadline" attachedToRef="S">${timer("PT1M")}</bpmn:boundaryEvent><bpmn:endEvent id="E2"/>`,
+    flows(["Start", "S"], ["S", "V"], ["V", "End"], ["Deadline", "Late"], ["Late", "E2"]));
+  let gathers = false;
+  const run = await chain(program, async () => { await new Promise((answer) => { setTimeout(answer, minute); }); return success; },
+    (open) => gathers ? open.findIndex(({ label }) => !label.startsWith("task ")) : inOrder.pick(open));
+  gathers = true;
+  assert.ok(await run.temporal.settle(() => run.temporal.history.some((label) => label.startsWith("answer of executeEffect"))));
+  assert.equal(run.temporal.now - run.begun[0]!.at, minute, "the Timer and the result are due together");
+  gathers = false;
+  await run.quiet();
+  assert.deepEqual([run.waits(), run.snapshot()!.halt, run.result()], [["Late"], null, null]);
+});
+
+test("a Timer whose failed runs opened its incident is no arrival's wait, so the instance goes on beside it", async () => {
+  const refused = (id: string, target: string): string =>
+    `<bpmn:sequenceFlow id="${id}" sourceRef="Route" targetRef="${target}"><bpmn:conditionExpression>\${false}</bpmn:conditionExpression></bpmn:sequenceFlow>`;
+  const run = await chain(await model(`<bpmn:parallelGateway id="Split"/><bpmn:exclusiveGateway id="Route"/><bpmn:endEvent id="E1"/><bpmn:endEvent id="E2"/>`,
+    `<bpmn:intermediateCatchEvent id="Wait">${timer("PT1M")}</bpmn:intermediateCatchEvent>`, user("U"), user("V"), refused("G1", "E1"), refused("G2", "E2"),
+    flows(["Start", "Split"], ["Split", "Wait"], ["Split", "U"], ["U", "V"], ["V", "End"], ["Wait", "Route"])), () => success);
+  await run.pass(hour);
+  assert.deepEqual(run.snapshot()!.view!.openWaits.map(({ id, incident }) => [id.elementId, incident?.generation ?? null]).sort(), [["U", null], ["Wait", 1]]);
+  const completed = run.complete("U");
+  await run.quiet();
+  assert.deepEqual([completed.answer?.outcome, run.snapshot()!.halt], ["committed", null]);
 });

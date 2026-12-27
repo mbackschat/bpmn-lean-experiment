@@ -7,12 +7,14 @@
  * Inputs arrive as Updates whose validators run the kernel on the current state, so a rejected input is refused
  * before it enters Event History and never changes state. Host arrivals (a due timer, an Activity's result) are
  * queued as they resolve and applied one at a time in that recorded order (`nextArrival`), which is the schedule the
- * kernel sees; one that the kernel rejects is stale (its wait closed first) and is dropped.
+ * kernel sees. One whose wait is gone from the host view (it closed first) is stale and is dropped; the kernel's refusal of
+ * any other, a rejection included, halts the chain, since nothing would close its wait again.
  *
  * Under durable scheduling every input the host applies carries Workflow time in epoch milliseconds as its logical time,
- * which absolute Date and Cron Timers need; the kernel advances its clock to it. A caller's stimulus that states its own
- * time is refused (`hostOwnsLogicalTime`) rather than overridden. Under external scheduling the caller's stimuli keep
- * the logical times they state, since a scenario's times are its explicit inputs.
+ * never one before the state's own (`hostInstant`), which absolute Date and Cron Timers need; the kernel advances its clock
+ * to it. A caller's stimulus that states its own time is refused (`hostOwnsLogicalTime`) rather than overridden. Under
+ * external scheduling the caller's stimuli keep the logical times they state, since a scenario's times are its explicit
+ * inputs.
  *
  * The Run continues as new once a rollover trigger fires (`capacity.ts`, `rolloverDue`: Event History against the budget
  * derived from the program's requirements and the table's trigger, history bytes, accepted Updates, retained
@@ -71,8 +73,10 @@ import {
   arrivalCommandId,
   arrivalInput,
   assertNever,
+  awaits,
   clockStimulus,
   historyBudget,
+  hostInstant,
   hostOwnsLogicalTime,
   nextArrival,
   planHost,
@@ -236,10 +240,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   };
   const durable = config.scheduling === Scheduling.Durable;
   /** The stimulus as the kernel receives it, `null` when it states a time the host owns. */
-  const timed = (stimulus: JsonValue): JsonValue | null => durable ? clockStimulus(stimulus, Date.now()) : stimulus;
+  const timed = (stimulus: JsonValue): JsonValue | null => durable ? clockStimulus(stimulus, instant()) : stimulus;
 
   /** The committed state and its host view; `null` until a start commits. */
   let instance: { readonly state: S; readonly view: HostView } | null = null;
+  /** The logical time of an input the host applies now. */
+  const instant = (): number => hostInstant(port, instance?.state ?? null, Date.now());
   let log = openLog(args.kind === RunKind.Continue ? args.cursor : initialCursor);
   let halt: Halt | null = null;
   let commits = 0;
@@ -401,7 +407,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (known !== undefined) return known;
     if (instance === null || halt !== null) return { kind: "skipped" } as const;
     const outcome = derivedRefusal(CapacityBound.Stimulus, delivery, chainCapacity.stimulusBytes) ?? (() => {
-      const step = populationPort.populationReach(program, instance.state, delivery, Date.now());
+      const step = populationPort.populationReach(program, instance.state, delivery, instant());
       return step.kind === "skipped" ? step : reached(deliveryId, step, deliveryId);
     })();
     deliveries = [...deliveries, [deliveryId, outcome] as const].slice(-deliveryLedgerCapacity);
@@ -635,15 +641,16 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       (draining ? effects.size === 0 : rolloverDue()));
     while (arrivals.length > 0 && halt === null && !ended()) {
       const [arrival] = arrivals.splice(nextArrival(arrivals), 1);
-      if (arrival === undefined) break;
+      if (arrival === undefined || instance === null) break;
       ownerOf(arrival).delete(arrival.key);
+      if (!awaits(instance.view, arrival)) continue;
       const commandId = arrivalCommandId(arrival);
       if (arrival.kind === ArrivalKind.Effect && canonicalBytes(arrival.result) > chainCapacity.effectResultBytes) {
         halt = { commandId, outcome: "unsupported", code: capacityCode(CapacityBound.EffectResult) };
         break;
       }
-      const applied = commit(commandId, arrivalInput(port, arrival, Date.now()));
-      if (!applied.committed && !applied.rejected) halt = { commandId, outcome: applied.outcome, code: applied.code };
+      const applied = commit(commandId, arrivalInput(port, arrival, instant()));
+      if (!applied.committed) halt = { commandId, outcome: applied.outcome, code: applied.code };
     }
   }
 

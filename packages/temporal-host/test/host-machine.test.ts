@@ -192,6 +192,7 @@ const fakePort: KernelPort<null, FakeState, FakeInput> = {
   }),
   step: (_program, _before, input) => input.result,
   hostView: (_program, state) => state.view,
+  logicalTimeMs: () => 2_000,
   observation: () => null,
   encodeState: () => null,
   decodeState: () => ({ view: views.completed }),
@@ -230,6 +231,22 @@ test("a host arrival becomes the timer firing at its deadline or the effect's bu
     result: { kind: EffectResultKind.TechnicalFailure },
   }, 1500);
   assert.equal(effect.result.committed ? null : effect.result.code, "Task_Probe:technicalFailure/1500");
+});
+
+test("an input's instant is the clock's, but a state's own logical time when the clock lags it, and a fired Timer's deadline", () => {
+  const state = { view: views.effectOpen };
+  assert.deepEqual([machine.hostInstant(fakePort, null, 5), machine.hostInstant(fakePort, state, 1_999), machine.hostInstant(fakePort, state, 2_001)], [5, 2_000, 2_001]);
+  const early = machine.arrivalInput(fakePort, { kind: machine.ArrivalKind.Timer, key: "t", timer: views.occurrence("Deadline"), deadlineMs: 1000 }, 995);
+  assert.equal(early.result.committed ? null : early.result.code, "Deadline@1000/1000");
+});
+
+test("an arrival's wait is the Timer at that deadline or that run of the effect, and gone otherwise", () => {
+  const timer = views.boundedTask.openWaits[1]!.id;
+  assert.deepEqual([1000, 1001].map((deadlineMs) => machine.awaits(views.boundedTask,
+    { kind: machine.ArrivalKind.Timer, key: machine.timerKey(timer, deadlineMs), timer, deadlineMs })), [true, false]);
+  const effect = views.effectOpen.openWaits[0]!.id;
+  const first = { kind: machine.ArrivalKind.Effect, key: machine.effectKey(effect, 0, null), effect, result: { kind: EffectResultKind.TechnicalFailure } } as const;
+  assert.deepEqual([views.effectOpen, views.effectFailedRun, views.incidentOpen, views.effectRetried].map((view) => machine.awaits(view, first)), [true, false, false, false]);
 });
 
 test("a host-clocked stimulus gets the host's time, and one stating its own time is refused, never overridden", () => {

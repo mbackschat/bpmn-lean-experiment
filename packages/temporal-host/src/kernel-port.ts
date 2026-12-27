@@ -205,6 +205,7 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   },
   // The rendering is `Kernel.Run.hostViewJson`'s, which `HostView` types field by field.
   hostView: (program, state) => hostViewJson(hostView(program, state)) as unknown as HostView,
+  logicalTimeMs: (state) => state.logicalTimeMs,
   // Only a kernel defect fails an observation (an invariant failure); the host cannot publish such a state.
   observation: (program, state) => {
     const observed = observationJson(program, state);

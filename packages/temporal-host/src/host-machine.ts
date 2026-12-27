@@ -133,6 +133,15 @@ export function planHost(
   };
 }
 
+/**
+ * The logical time of an input the host applies to `state` when its clock reads `nowMs`: never before the state's own. A
+ * Run's clock is the server host's that serves it, so it may lag the one its predecessor committed by, and the kernel
+ * refuses an input before its clock.
+ */
+export function hostInstant<P, S, I>(port: KernelPort<P, S, I>, state: S | null, nowMs: number): number {
+  return state === null ? nowMs : Math.max(nowMs, port.logicalTimeMs(state));
+}
+
 /** Logical time is Workflow time in epoch milliseconds; a deadline already passed fires at once. */
 export function timerDelayMs(deadlineMs: number, nowMs: number): number {
   return Math.max(0, deadlineMs - nowMs);
@@ -179,10 +188,24 @@ export function nextArrival(queue: readonly Arrival[]): number {
   return chosen;
 }
 
-/** The kernel input of `arrival`, applied at logical time `atMs`. */
+/**
+ * Whether `view` still has the wait `arrival` is for: the Timer at that deadline, or that run of the effect. An arrival
+ * whose wait is gone is stale, and only such a one is.
+ */
+export function awaits(view: HostView, arrival: Arrival): boolean {
+  switch (arrival.kind) {
+    case ArrivalKind.Timer:
+      return view.openWaits.some(({ id, deadlineMs }) => deadlineMs !== undefined && timerKey(id, deadlineMs) === arrival.key);
+    case ArrivalKind.Effect:
+      return view.openWaits.some(({ id, effect }) => effect !== undefined && effectKey(id, effect.failures, effect.retries) === arrival.key);
+  }
+  return assertNever(arrival);
+}
+
+/** The kernel input of `arrival`, applied at logical time `atMs`; a Timer that fired is due, whatever the clock reads. */
 export function arrivalInput<P, S, I>(port: KernelPort<P, S, I>, arrival: Arrival, atMs: number): I {
   switch (arrival.kind) {
-    case ArrivalKind.Timer: return port.timerInput(arrival.timer, arrival.deadlineMs, atMs);
+    case ArrivalKind.Timer: return port.timerInput(arrival.timer, arrival.deadlineMs, Math.max(arrival.deadlineMs, atMs));
     case ArrivalKind.Effect: return port.effectInput(arrival.effect, arrival.result, atMs);
   }
   return assertNever(arrival);
