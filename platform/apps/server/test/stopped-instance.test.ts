@@ -14,7 +14,7 @@ import {
   workTasksPath,
 } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
-import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
+import { ChainState, createMemoryEngineHostRuntime, EndedUnreadableError } from "@bpmn-lean/platform-engine-gateway/testing";
 import { createPlatformServer } from "@bpmn-lean/platform-server";
 
 const profilePath = new URL("../../../../profiles/cibseven-2.2.0/profile.json", import.meta.url);
@@ -26,25 +26,41 @@ const source = `<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100
   </bpmn:process>
 </bpmn:definitions>`;
 
-test("an instance ended outside the engine keeps its last state with a mark, and its open step counts as stopped", async () => {
+/** How the engine answers for every instance. Ended ones were terminated in Temporal. */
+type Engine = "open" | "endedOutside" | "forgotten" | "endedUnreadable" | "silent";
+
+type Platform = Readonly<{
+  engine: (answers: Engine) => void;
+  send: (method: string, path: string, body?: string, contentType?: string) => Promise<Readonly<{ status: number; body: unknown }>>;
+  start: () => Promise<string>;
+  /** The population and the counts of `Review` in the version's statistics, `null` where they are unavailable. */
+  metrics: () => Promise<Readonly<{ population: object; review: object }> | null>;
+}>;
+
+/** Runs `use` over a local server with one deployed definition whose instances wait at `Review`. */
+async function withPlatform(use: (platform: Platform) => Promise<void>): Promise<void> {
   const profile = JSON.parse(await readFile(profilePath, "utf8")) as Readonly<{ id: string; bpmn: Readonly<{ relationships: string[] }> }>;
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-stopped-instance-"));
   const port = await allocatePort();
   const origin = `http://127.0.0.1:${port}`;
   const memory = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic" });
   const { processes } = memory.host;
-  let retained: "open" | "endedOutside" | "forgotten" = "open";
+  let retained: Engine = "open";
   const engineHostRuntime = { ...memory, host: { ...memory.host, processes: {
     start: (...given: Parameters<typeof processes.start>) => processes.start(...given),
     command: (...given: Parameters<typeof processes.command>) => processes.command(...given),
     deliver: (...given: Parameters<typeof processes.deliver>) => processes.deliver(...given),
     observation: (id: string) => processes.observation(id),
     hostView: (id: string) => processes.hostView(id),
-    publication: (...given: Parameters<typeof processes.publication>) => processes.publication(...given),
+    publication: async (...given: Parameters<typeof processes.publication>) => {
+      if (retained === "endedUnreadable") throw new EndedUnreadableError(given[0], new Error("its Workflow Task kept failing"));
+      if (retained === "silent") throw new Error("no Worker answers");
+      return await processes.publication(...given);
+    },
     describe: async (id: string) => {
       const described = await processes.describe(id);
       if (described === null || retained === "forgotten") return null;
-      return retained === "open" ? described : { ...described, chain: "endedOutside" as typeof described.chain };
+      return retained === "open" ? described : { ...described, chain: ChainState.EndedOutside };
     },
   } } };
   const runtime = await createPlatformServer({
@@ -53,7 +69,7 @@ test("an instance ended outside the engine keeps its last state with a mark, and
     engineDeployment: { profiles: { [profile.id]: profile.bpmn.relationships }, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true }, effectStartToCloseMs: 30_000 },
     fakeActorId: "demo-user", fakeActorGroups: ["reviewers", "operators"], operationsGroupId: "operators", maxWorkProcesses: 100, maxWorkTasks: 1_000,
   }, { engineHostRuntime });
-  const send = async (method: string, path: string, body?: string, contentType = "application/json") => {
+  const send: Platform["send"] = async (method, path, body, contentType = "application/json") => {
     const response = await fetch(`${origin}${path}`, {
       method,
       ...(body === undefined ? {} : { headers: { "content-type": contentType }, body }),
@@ -66,39 +82,70 @@ test("an instance ended outside the engine keeps its last state with a mark, and
     const deployed = await send("POST", `/api/v1/definitions?sourceId=stopped.bpmn&semanticProfile=${profile.id}`, source, "application/bpmn+xml");
     assert.equal(deployed.status, 201, JSON.stringify(deployed.body));
     const { definition } = deployed.body as Readonly<{ definition: DeployedDefinitionVersion }>;
-    const started = await send("POST", definitionVersionStartPath(processId, 1), JSON.stringify({ initialVariables: [] }));
-    assert.equal(started.status, 201, JSON.stringify(started.body));
-    const { processInstanceId } = (started.body as Readonly<{ instance: Readonly<{ processInstanceId: string }> }>).instance;
-
-    const metrics = async () => {
-      const read = await send("GET", `/api/v1/definitions/${processId}/versions/1/flow-node-metrics`);
-      const result = decodeFlowNodeMetricsResult(read.body, definition);
-      return result.kind === "available" ? result.snapshot : assert.fail(JSON.stringify(read));
-    };
-    const review = async () => {
-      const { elementId: _element, completedDuration: _duration, ...counts } =
-        (await metrics()).flowNodes.find(({ elementId }) => elementId === "Review")!;
-      return counts;
-    };
-    assert.deepEqual(await review(), { frequency: 1, running: 1, completed: 0, cancelled: 0, stopped: 0 });
-    assert.equal(decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body).tasks.length, 1);
-
-    retained = "endedOutside";
-    assert.deepEqual(await review(), { frequency: 1, running: 0, completed: 0, cancelled: 0, stopped: 1 });
-    assert.deepEqual((await metrics()).population, {
-      processInstances: 1,
-      label: "allRetainedEvidence",
-      stopped: { stoppedByEngine: 0, endedOutsideEngine: 1, stoppedUnknown: 0 },
+    await use({
+      engine: (answers) => { retained = answers; },
+      send,
+      start: async () => {
+        const started = await send("POST", definitionVersionStartPath(processId, 1), JSON.stringify({ initialVariables: [] }));
+        assert.equal(started.status, 201, JSON.stringify(started.body));
+        return (started.body as Readonly<{ instance: Readonly<{ processInstanceId: string }> }>).instance.processInstanceId;
+      },
+      metrics: async () => {
+        const read = await send("GET", `/api/v1/definitions/${processId}/versions/1/flow-node-metrics`);
+        if (read.status === 503) return null;
+        const result = decodeFlowNodeMetricsResult(read.body, definition);
+        if (result.kind !== "available") return assert.fail(JSON.stringify(read));
+        const { population: { label: _label, ...population }, flowNodes } = result.snapshot;
+        const { elementId: _element, completedDuration: _duration, ...review } = flowNodes.find(({ elementId }) => elementId === "Review")!;
+        return { population, review };
+      },
     });
-    assert.deepEqual(decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body).tasks, []);
-    assert.equal((await send("GET", workTaskPath({ processInstanceId, elementId: "Review", activation: 1 }))).status, 404);
-
-    retained = "forgotten";
-    assert.deepEqual(await review(), { frequency: 1, running: 0, completed: 0, cancelled: 0, stopped: 1 }, "the mark was read in time");
   } finally {
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });
   }
+}
+
+const running = { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 };
+const review = (counts: object) => ({ frequency: 1, running: 0, completed: 0, cancelled: 0, stopped: 0, ...counts });
+
+test("an instance ended outside the engine keeps its last state with a mark, and its open step counts as stopped", async () => {
+  await withPlatform(async ({ engine, send, start, metrics }) => {
+    const processInstanceId = await start();
+    assert.deepEqual(await metrics(), { population: { processInstances: 1, stopped: running, withoutSteps: 0 }, review: review({ running: 1 }) });
+    assert.equal(decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body).tasks.length, 1);
+
+    engine("endedOutside");
+    const ended = { population: { processInstances: 1, stopped: { ...running, endedOutsideEngine: 1 }, withoutSteps: 0 }, review: review({ stopped: 1 }) };
+    assert.deepEqual(await metrics(), ended);
+    assert.deepEqual(decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body).tasks, []);
+    assert.equal((await send("GET", workTaskPath({ processInstanceId, elementId: "Review", activation: 1 }))).status, 404);
+
+    engine("forgotten");
+    assert.deepEqual(await metrics(), ended, "the mark was read in time");
+  });
+});
+
+test("an instance that was ended and can be read no more keeps no statistics from its version, and says where its steps are missing", async () => {
+  await withPlatform(async ({ engine, start, metrics }) => {
+    await start();
+    assert.deepEqual((await metrics())?.review, review({ running: 1 }));
+    await start();
+    engine("silent");
+    assert.equal(await metrics(), null, "it may still run");
+
+    engine("endedUnreadable");
+    const ended = { population: { processInstances: 2, stopped: { ...running, endedOutsideEngine: 2 }, withoutSteps: 1 }, review: review({ stopped: 1 }) };
+    assert.deepEqual(await metrics(), ended, "of the second nothing was read");
+    for (const later of ["silent", "forgotten"] as const) {
+      engine(later);
+      assert.deepEqual(await metrics(), ended, later);
+    }
+
+    engine("open");
+    assert.deepEqual(await metrics(), { population: { processInstances: 2, stopped: running, withoutSteps: 0 }, review: review({ frequency: 2, running: 2 }) },
+      "a later reading replaces the mark");
+  });
 });
 
 async function allocatePort(): Promise<number> {

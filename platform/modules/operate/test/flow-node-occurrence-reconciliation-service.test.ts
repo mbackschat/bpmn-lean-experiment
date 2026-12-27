@@ -479,6 +479,27 @@ test("ends though another call moves the stored head before each of its answers"
   assert.deepEqual(cursors, [0, 1, 2]);
 });
 
+test("keeps the steps of an instance that was ended outside and can be read no more, until a page is answered", async () => {
+  await withProjections(async ({ executions, occurrences, registration }) => {
+    await executions.applyPage(registration, firstPage());
+    const ended = { kind: "unavailable", stopped: "endedOutsideEngine" };
+    const gateway = new QueueGateway([{ kind: "available", page: occurrenceFirstPage() }, ended, { kind: "unavailable" }, { kind: "notFound" }]);
+    const service = new FlowNodeOccurrenceReconciliationService({ publications: occurrences, gateway });
+    assert.equal((await service.reconcile(registration)).kind, FlowNodeOccurrenceReconciliationKind.Available);
+    for (const answer of ["it was ended", "no answer", "deleted by Temporal"]) {
+      const result = await service.reconcile(registration);
+      if (result.kind !== FlowNodeOccurrenceReconciliationKind.EndedOutside) return assert.fail(`${answer}: ${result.kind}`);
+      assert.equal(result.projection.occurrences.length, 2, answer);
+      assert.deepEqual(await service.retained("Instance_1"), result.projection, answer);
+    }
+    await executions.applyPage(registration, secondPage());
+    gateway.reset([{ kind: "available", page: occurrenceSecondPage() }]);
+    assert.equal((await service.reconcile(registration)).kind, FlowNodeOccurrenceReconciliationKind.Available);
+    await occurrences.mark(registration, FlowNodeOccurrenceProjectionStatus.Gap);
+    assert.equal(await occurrences.mark(registration, FlowNodeOccurrenceProjectionStatus.EndedOutside), false, "it settles no contradiction");
+  });
+});
+
 /** Runs `body` over one registered instance and its two empty SQLite projections. */
 async function withProjections(body: (context: Readonly<{
   databaseFile: string;

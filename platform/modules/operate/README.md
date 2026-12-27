@@ -18,6 +18,8 @@ The [failed-Process increment](../../../docs/BPM-PLATFORM-FAILED-PROCESS-SPEC.md
 
 The ordinal-0021 migration adds the reason an instance stopped for without a BPMN end, redundantly to its stored state, so that recovery stops reading it and the shared execution and metrics reads serve it without an age limit. A closed registration whose stored state is still running and has no reason yet stays unavailable until recovery has read it once more.
 
+The ordinal-0023 migration admits the projection status `endedOutside`, for an instance that was terminated in Temporal and answers no Query any more. The metrics then count what is stored of it ([rules](../../../docs/kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#platform-consumption)). Recovery asks for it again at growing intervals.
+
 ## Quick start
 
 ```sh

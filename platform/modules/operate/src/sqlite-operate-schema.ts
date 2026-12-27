@@ -84,7 +84,7 @@ const schemaObjects = new Map<string, string>([
     CREATE TABLE execution_publications (
       process_instance_id TEXT PRIMARY KEY NOT NULL,
       identity_json TEXT NOT NULL CHECK (length(identity_json) > 0),
-      status TEXT NOT NULL CHECK (status IN ('healthy','gap','unavailable')),
+      status TEXT NOT NULL CHECK (status IN ('healthy','gap','unavailable','endedOutside')),
       head_revision INTEGER NOT NULL CHECK (
         head_revision >= 0 AND head_revision <= 9007199254740991
       ),
@@ -129,7 +129,7 @@ const schemaObjects = new Map<string, string>([
     CREATE TABLE flow_node_occurrence_publications (
       process_instance_id TEXT PRIMARY KEY NOT NULL,
       identity_json TEXT NOT NULL CHECK (length(identity_json) > 0),
-      status TEXT NOT NULL CHECK (status IN ('healthy','gap','unavailable')),
+      status TEXT NOT NULL CHECK (status IN ('healthy','gap','unavailable','endedOutside')),
       head_revision INTEGER NOT NULL CHECK (
         head_revision >= 0 AND head_revision <= 9007199254740991
       ),

@@ -69,6 +69,19 @@ export enum ChainState {
   EndedOutside = "endedOutside",
 }
 
+/**
+ * The chain was terminated (`ChainState.EndedOutside`) and its last Run answers no Query: what a reader has of it is all
+ * there is. That lasts unless somebody resets the chain, or a Worker that can run it again answers, so a later reading may
+ * succeed.
+ */
+export class EndedUnreadableError extends Error {
+  override readonly name = "EndedUnreadableError";
+
+  constructor(workflowId: string, cause: unknown) {
+    super(`the chain ${workflowId} was terminated and answers no Query`, { cause });
+  }
+}
+
 /** A chain as Temporal retains it. */
 export interface ProcessDescription {
   readonly workflowId: string;
@@ -97,6 +110,7 @@ export interface ProcessHost {
   deliver(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult>;
   observation(workflowId: string): Promise<JsonValue>;
   hostView(workflowId: string): Promise<HostSnapshot>;
+  /** Throws `EndedUnreadableError` for a chain that was terminated and answers no more. */
   publication(workflowId: string, afterRevision: number, limit?: number): Promise<PublicationPage>;
   /** `null` when Temporal retains no chain under the Workflow ID. */
   describe(workflowId: string): Promise<ProcessDescription | null>;

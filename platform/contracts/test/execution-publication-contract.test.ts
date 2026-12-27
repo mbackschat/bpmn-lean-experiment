@@ -96,6 +96,14 @@ test("decodes one exact page and every closed result arm", () => {
   }
 });
 
+test("only an unavailable result tells that the instance ended outside the engine, and no other reason", () => {
+  const ended = { kind: "unavailable", stopped: "endedOutsideEngine" };
+  assert.deepEqual(decodeExecutionPublicationResult(ended, context), ended);
+  for (const refused of [{ ...ended, kind: "notFound" }, { ...ended, stopped: "stoppedUnknown" }, { ...ended, stopped: undefined }]) {
+    assert.throws(() => decodeExecutionPublicationResult(refused, context), TypeError);
+  }
+});
+
 test("refuses a page on a non-available arm, a missing page and the retired notReady kind", () => {
   const page = executionPublicationPage();
   for (const kind of ["notFound", "unavailable", "gap", "integrityFailure"]) {

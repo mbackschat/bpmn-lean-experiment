@@ -2,6 +2,8 @@ import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
 export const PostgresqlOperateRecoveryStepKind = {
   Complete: "complete",
+  /** The engine can tell no more of the instance for now, and may never: it is asked again, less and less often. */
+  Undecided: "undecided",
   Retry: "retry",
   Fail: "fail",
 } as const;
@@ -52,6 +54,10 @@ export type PostgresqlOperateRecoveryStepResult =
       apply: (session: PostgresqlSession) => Promise<void>;
     }>
   | Readonly<{
+      kind: typeof PostgresqlOperateRecoveryStepKind.Undecided;
+      apply?: (session: PostgresqlSession) => Promise<void>;
+    }>
+  | Readonly<{
       kind: typeof PostgresqlOperateRecoveryStepKind.Retry;
       reason: PostgresqlOperateRecoveryRetryReason;
     }>
@@ -74,6 +80,11 @@ export function completeWithoutDatabaseChange(): PostgresqlOperateRecoveryStepRe
     kind: PostgresqlOperateRecoveryStepKind.Complete,
     apply: async () => undefined,
   };
+}
+
+/** `apply` writes what the attempt learned, if anything. */
+export function undecided(apply?: (session: PostgresqlSession) => Promise<void>): PostgresqlOperateRecoveryStepResult {
+  return { kind: PostgresqlOperateRecoveryStepKind.Undecided, ...(apply === undefined ? {} : { apply }) };
 }
 
 export function retry(

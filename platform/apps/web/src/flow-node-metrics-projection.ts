@@ -50,3 +50,10 @@ export function stoppedInstanceTexts({ population: { stopped } }: FlowNodeMetric
     .filter((reason) => stopped[reason] > 0)
     .map((reason) => `${processStopLabels[reason]}: ${stopped[reason]}`);
 }
+
+/** That every step number leaves instances out, `null` while none does. */
+export function missingStepsText({ population: { withoutSteps } }: FlowNodeMetricsSnapshot): string | null {
+  if (withoutSteps === 0) return null;
+  const instances = withoutSteps === 1 ? "1 stopped Process instance" : `${withoutSteps} stopped Process instances`;
+  return `Every number below is incomplete: it leaves out ${instances}, whose steps could not be read in full before the end.`;
+}

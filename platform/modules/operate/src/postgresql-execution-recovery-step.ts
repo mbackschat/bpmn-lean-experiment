@@ -20,6 +20,7 @@ import {
 import {
   applyExecutionPublicationPage,
   createEmptyExecutionPublicationProjection,
+  markedExecutionPublication,
   projectionIdentityFromRegistration,
 } from "./execution-publication-projection.js";
 import {
@@ -27,7 +28,7 @@ import {
 } from "./execution-publication-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { decodeOperateRecoveryCandidateKey } from "./postgresql-operate-recovery-candidates.js";
-import { applyPreparedExecutionPublicationPage } from "./postgresql-execution-recovery-storage.js";
+import { applyPreparedExecutionPublicationMark, applyPreparedExecutionPublicationPage } from "./postgresql-execution-recovery-storage.js";
 import {
   completeWithoutDatabaseChange,
   fail,
@@ -36,6 +37,7 @@ import {
   PostgresqlOperateRecoveryRetryReason,
   PostgresqlOperateRecoveryStepKind,
   retry,
+  undecided,
 } from "./postgresql-operate-recovery-step.js";
 import type { PostgresqlOperateRecoveryStepResult } from "./postgresql-operate-recovery-step.js";
 
@@ -56,7 +58,8 @@ export type PostgresqlExecutionRecoveryStepOptions = Readonly<{
  * revalidates the prepared image before applying the suffix, so a stale lease or competing writer
  * cannot commit an obsolete page. Stored gaps, changed overlap and an engine integrity failure are
  * permanent failures, while gateway availability and a head page whose committed state the engine could
- * not read at a moving head are retryable.
+ * not read at a moving head are retryable. An instance that was ended outside the engine and can be read no more is marked
+ * so and asked for again at growing intervals.
  */
 export class PostgresqlExecutionRecoveryStep {
   readonly #options: PostgresqlExecutionRecoveryStepOptions;
@@ -133,13 +136,21 @@ export class PostgresqlExecutionRecoveryStep {
       case ExecutionPublicationResultKind.Available:
         return prepareAvailable(registration, image, structuredClone(result.page));
       case ExecutionPublicationResultKind.Unavailable:
-        return retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable);
+        return result.stopped === undefined
+          ? retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable)
+          : prepareEndedOutside(registration, image);
       case ExecutionPublicationResultKind.Gap:
         return fail(
           PostgresqlOperateRecoveryFailureCode.ProducerGap,
           PostgresqlOperateRecoveryFailureEvidence.ProducerResult,
         );
       case ExecutionPublicationResultKind.NotFound:
+        // Temporal deletes an instance some time after its end, which an ended one is known to have had.
+        if (image?.status === ExecutionPublicationProjectionStatus.EndedOutside) return undecided();
+        return fail(
+          PostgresqlOperateRecoveryFailureCode.ImpossibleAuthority,
+          PostgresqlOperateRecoveryFailureEvidence.ProducerResult,
+        );
       case ExecutionPublicationResultKind.IntegrityFailure:
         return fail(
           PostgresqlOperateRecoveryFailureCode.ImpossibleAuthority,
@@ -147,6 +158,18 @@ export class PostgresqlExecutionRecoveryStep {
         );
     }
   }
+}
+
+/** Marks, once, that the instance was ended outside the engine and can be read no more. */
+function prepareEndedOutside(
+  registration: OperateProcessRegistration,
+  image: ExecutionPublicationProjectionImage | null,
+): PostgresqlOperateRecoveryStepResult {
+  const prior = image ?? createEmptyExecutionPublicationProjection(projectionIdentityFromRegistration(registration));
+  const marked = markedExecutionPublication(prior, ExecutionPublicationProjectionStatus.EndedOutside);
+  return marked.status === prior.status
+    ? undecided()
+    : undecided(async (session) => { await applyPreparedExecutionPublicationMark(session, registration, image, marked); });
 }
 
 function prepareAvailable(

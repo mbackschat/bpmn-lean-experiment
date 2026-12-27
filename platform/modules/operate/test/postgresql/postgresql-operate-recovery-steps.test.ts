@@ -10,11 +10,13 @@ import {
   ExecutionPublicationProjectionStatus,
   FlowNodeOccurrenceProjectionStatus,
   OperatePostgresqlRecoveryFamily,
+  PostgresqlFlowNodeMetricsReader,
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 import type {
   OperateProcessRegistration,
+  PostgresqlOperateRecoveryStepResult,
 } from "@bpmn-lean/platform-operate";
 import type {
   PostgresqlRuntime,
@@ -365,6 +367,55 @@ if (baseUrl === undefined) {
     assert.deepEqual((await readExecution(runtime, registration.instance.processInstanceId))?.current, current(2));
   });
 
+  test("an instance that was ended outside and can be read no more is marked, counted with what is stored, and healed by a later page", async () => {
+    await resetOperateDatabase(runtime);
+    const exact = await register(runtime);
+    const { processInstanceId, definition } = registration.instance;
+    const ended = { kind: "unavailable", stopped: "endedOutsideEngine" };
+    const attempt = async (step: Readonly<{ prepare: (key: Uint8Array) => Promise<PostgresqlOperateRecoveryStepResult> }>) => {
+      const result = await step.prepare(candidateKey(exact));
+      if (result.kind !== PostgresqlOperateRecoveryStepKind.Undecided) return assert.fail(result.kind);
+      if (result.apply !== undefined) await runtime.transaction(result.apply);
+      return result.apply !== undefined;
+    };
+    const gateway = { observe: async () => ended };
+    const execution = new PostgresqlExecutionRecoveryStep({ runtime, gateway });
+    const occurrences = new PostgresqlFlowNodeOccurrenceRecoveryStep({ runtime, gateway });
+    const counted = async () => {
+      const answer = await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 60_000 }).read(definition);
+      if (answer.kind !== "available" || answer.read.value.kind !== "available") return answer.kind;
+      const { population: { stopped, withoutSteps }, flowNodes } = answer.read.value.snapshot;
+      return [stopped.endedOutsideEngine, withoutSteps, flowNodes.length];
+    };
+    const candidates = async (family: OperatePostgresqlRecoveryFamily) =>
+      textKeys(await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(family, 10));
+
+    assert.equal(await attempt(execution), true, "nothing was stored of it");
+    assert.deepEqual(await counted(), [1, 1, 0]);
+    assert.equal(await attempt(execution), false);
+    assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.CommittedExecution), [processInstanceId]);
+    assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence), []);
+
+    await observeExecution(runtime, exact, firstPage());
+    assert.equal(await counted(), "unavailable", "it can be read again, and its steps were not yet");
+    await observeOccurrence(runtime, exact, occurrenceFirstPage());
+    assert.deepEqual(await counted(), [0, 0, 2]);
+
+    assert.equal(await attempt(execution), true);
+    assert.deepEqual(await counted(), [1, 0, 2]);
+    await closeRegistration(runtime, exact);
+    assert.deepEqual(await counted(), [1, 0, 2], "closed or not");
+    const retained = await readExecution(runtime, processInstanceId);
+    assert.deepEqual([retained?.status, retained?.current], [ExecutionPublicationProjectionStatus.EndedOutside, current(2)]);
+
+    await observeExecution(runtime, exact, { ...headOnlyPage(2, false), current: { ...current(2), stopped: "endedOutsideEngine" } });
+    assert.equal(await attempt(occurrences), true);
+    assert.equal(await attempt(occurrences), false);
+    assert.equal((await readOccurrences(runtime, processInstanceId))?.status, FlowNodeOccurrenceProjectionStatus.EndedOutside);
+    assert.deepEqual(await counted(), [1, 0, 2], "its steps reach the state in which it stopped");
+    assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence), [processInstanceId]);
+  });
+
   test("occurrence preparation makes zero gateway calls until complete healthy E1 exists", async () => {
     let gatewayCalls = 0;
     const gateway = {
@@ -542,6 +593,8 @@ if (baseUrl === undefined) {
             switch (result.kind) {
               case PostgresqlOperateRecoveryStepKind.Complete:
                 return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+              case PostgresqlOperateRecoveryStepKind.Undecided:
+                return assert.fail("the engine answers every reading");
               case PostgresqlOperateRecoveryStepKind.Retry:
                 return { kind: RecoveryHandlerOutcomeKind.Retry };
               case PostgresqlOperateRecoveryStepKind.Fail:

@@ -29,7 +29,7 @@ import type {
 } from "./flow-node-occurrence-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { decodeOperateRecoveryCandidateKey } from "./postgresql-operate-recovery-candidates.js";
-import { applyPreparedFlowNodeOccurrencePage } from "./postgresql-flow-node-occurrence-recovery-storage.js";
+import { applyPreparedFlowNodeOccurrencePage, markFlowNodeOccurrencesEndedOutside } from "./postgresql-flow-node-occurrence-recovery-storage.js";
 import {
   completeWithoutDatabaseChange,
   fail,
@@ -38,6 +38,7 @@ import {
   PostgresqlOperateRecoveryRetryReason,
   PostgresqlOperateRecoveryStepKind,
   retry,
+  undecided,
 } from "./postgresql-operate-recovery-step.js";
 import type { PostgresqlOperateRecoveryStepResult } from "./postgresql-operate-recovery-step.js";
 
@@ -142,13 +143,24 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
           structuredClone(result.page),
         );
       case FlowNodeOccurrencePublicationResultKind.Unavailable:
-        return retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable);
+        if (result.stopped === undefined) return retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable);
+        return snapshot.occurrence?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside
+          ? undecided()
+          : undecided(async (session) => {
+              await markFlowNodeOccurrencesEndedOutside(session, snapshot.registration, snapshot.occurrence);
+            });
       case FlowNodeOccurrencePublicationResultKind.Gap:
         return fail(
           PostgresqlOperateRecoveryFailureCode.ProducerGap,
           PostgresqlOperateRecoveryFailureEvidence.ProducerResult,
         );
       case FlowNodeOccurrencePublicationResultKind.NotFound:
+        // As the execution's step.
+        if (snapshot.occurrence?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside) return undecided();
+        return fail(
+          PostgresqlOperateRecoveryFailureCode.ImpossibleAuthority,
+          PostgresqlOperateRecoveryFailureEvidence.ProducerResult,
+        );
       case FlowNodeOccurrencePublicationResultKind.IntegrityFailure:
         return fail(
           PostgresqlOperateRecoveryFailureCode.ImpossibleAuthority,

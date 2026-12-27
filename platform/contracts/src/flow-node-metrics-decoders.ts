@@ -75,6 +75,7 @@ function requireSnapshot(
     "processInstances",
     "label",
     "stopped",
+    "withoutSteps",
   ]);
   const processInstances = requireNonnegativeSafeInteger(
     readOwn(population, "processInstances"),
@@ -90,6 +91,11 @@ function requireSnapshot(
   if (stoppedInstances > processInstances) {
     throw new TypeError("flow-node metrics snapshot.population.stopped counts more than the process instances");
   }
+  const withoutSteps = requireNonnegativeSafeInteger(
+    readOwn(population, "withoutSteps"), "flow-node metrics snapshot.population.withoutSteps");
+  if (withoutSteps > stoppedInstances) {
+    throw new TypeError("flow-node metrics snapshot.population.withoutSteps counts more than the stopped instances");
+  }
   const flowNodes = readOwn(value, "flowNodes");
   if (!isDenseFlowNodeArray(flowNodes)) {
     throw new TypeError("flow-node metrics snapshot.flowNodes must be a dense array");
@@ -102,8 +108,8 @@ function requireSnapshot(
     index === 0 || compareFlowNodeCanonicalStrings(decoded[index - 1]!.elementId, metric.elementId) < 0)) {
     throw new TypeError("flow-node metrics snapshot.flowNodes must use canonical elementId order");
   }
-  if (stoppedInstances === 0 && decoded.some(({ stopped }) => stopped > 0)) {
-    throw new TypeError("flow-node metrics snapshot.flowNodes count stopped steps without a stopped instance");
+  if (stoppedInstances === withoutSteps && decoded.some(({ stopped }) => stopped > 0)) {
+    throw new TypeError("flow-node metrics snapshot.flowNodes count stopped steps without a stopped instance that adds steps");
   }
 }
 

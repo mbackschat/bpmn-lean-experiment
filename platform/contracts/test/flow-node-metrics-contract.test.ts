@@ -28,7 +28,7 @@ function availableMetrics() {
     kind: "available",
     snapshot: {
       definition,
-      population: { processInstances: 3, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 } },
+      population: { processInstances: 3, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0 },
       flowNodes: [{
         elementId: "Activity_A",
         frequency: 3,
@@ -62,7 +62,7 @@ test("decodes exact available, empty-population, and unavailable metric results"
     kind: FlowNodeMetricsResultKind.Available,
     snapshot: {
       definition,
-      population: { processInstances: 0, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 } },
+      population: { processInstances: 0, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0 },
       flowNodes: [],
     },
   };
@@ -78,16 +78,19 @@ test("decodes exact available, empty-population, and unavailable metric results"
 
 test("counts the open steps of stopped instances apart, and never without such an instance", () => {
   const available = availableMetrics();
-  const counting = (stopped: object, steps: number) => {
+  const counting = (stopped: object, steps: number, withoutSteps = 0) => {
     const { snapshot } = available;
     const step = { ...snapshot.flowNodes[1]!, frequency: 1 + steps, stopped: steps };
-    return { ...available, snapshot: { ...snapshot, population: { ...snapshot.population, stopped }, flowNodes: [snapshot.flowNodes[0]!, step] } };
+    return { ...available, snapshot: { ...snapshot, population: { ...snapshot.population, stopped, withoutSteps }, flowNodes: [snapshot.flowNodes[0]!, step] } };
   };
   const reasons = { stoppedByEngine: 1, endedOutsideEngine: 0, stoppedUnknown: 1 };
   assert.deepEqual(decodeFlowNodeMetricsResult(counting(reasons, 2), definition), counting(reasons, 2));
-  assert.throws(() => decodeFlowNodeMetricsResult(counting({ ...reasons, stoppedByEngine: 0, stoppedUnknown: 0 }, 1), definition), /without a stopped instance/u);
+  assert.throws(() => decodeFlowNodeMetricsResult(counting({ ...reasons, stoppedByEngine: 0, stoppedUnknown: 0 }, 1), definition), /without a stopped instance that adds steps/u);
   assert.throws(() => decodeFlowNodeMetricsResult(counting({ ...reasons, stoppedByEngine: 3 }, 1), definition), /counts more than the process instances/u);
   assert.throws(() => decodeFlowNodeMetricsResult(counting({ stoppedByEngine: 1 }, 1), definition), TypeError);
+  assert.deepEqual(decodeFlowNodeMetricsResult(counting(reasons, 2, 1), definition), counting(reasons, 2, 1));
+  assert.throws(() => decodeFlowNodeMetricsResult(counting(reasons, 0, 3), definition), /counts more than the stopped instances/u);
+  assert.throws(() => decodeFlowNodeMetricsResult(counting(reasons, 1, 2), definition), /stopped instance that adds steps/u);
   const uncounted = structuredClone(counting(reasons, 1)) as { snapshot: { flowNodes: { frequency: number }[] } };
   uncounted.snapshot.flowNodes[1]!.frequency = 1;
   assert.throws(() => decodeFlowNodeMetricsResult(uncounted, definition), /status-count sum/u);
@@ -180,7 +183,7 @@ test("requires canonical element order and exact completed-duration bounds", () 
     ...available,
     snapshot: {
       ...available.snapshot,
-      population: { processInstances: 101, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 } },
+      population: { processInstances: 101, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0 },
     },
   }, definition), /must not exceed 100/u);
 });

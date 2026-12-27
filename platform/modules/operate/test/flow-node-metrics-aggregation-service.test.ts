@@ -13,6 +13,7 @@ import {
 } from "@bpmn-lean/platform-operate";
 import type {
   ExecutionPublicationReconciliationResult,
+  FlowNodeOccurrenceProjectionImage,
   FlowNodeOccurrenceReconciliationResult,
   OperateProcessRegistration,
   ProjectedFlowNodeOccurrence,
@@ -65,6 +66,7 @@ test("returns an exact available empty aggregate for zero retained members", asy
         processInstances: 0,
         label: "allRetainedEvidence",
         stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 },
+        withoutSteps: 0,
       },
       flowNodes: [],
     });
@@ -235,6 +237,48 @@ test("keeps the unexpected failure behind an unavailable aggregate, and names no
   });
 });
 
+test("an instance that can be read no more counts as stopped, with its steps only where they reach its last state", async () => {
+  await withPopulation(async (population) => {
+    await record(population, "instance-1");
+    await record(population, "instance-2");
+    const steps = (registration: OperateProcessRegistration) => {
+      const id = registration.instance.processInstanceId;
+      return availableOccurrences(registration, [completed(id, "A", 1), running(id, "B", 1)]) as
+        Extract<FlowNodeOccurrenceReconciliationResult, { projection: unknown }>;
+    };
+    const whole = { status: "healthy", headRevision: 1, producerHeadRevision: 1, current: { revision: 1, state: { status: "running" } } };
+    const stoppedState = { ...whole, current: { ...whole.current, stopped: "stoppedByEngine" } };
+    /** Reads `instance-1` as `execution` and its steps as given, beside `instance-2`, which runs. */
+    const counted = async (execution: object, kind: "available" | "endedOutside", given: Partial<Record<"retained" | "reconciled", object | null>>) => {
+      const result = await aggregateService(population, {
+        executions: async (id) => (id === "instance-1" ? { kind, projection: execution } : { kind: "available", projection: whole }) as never,
+        occurrenceReconciliation: async (registration) => {
+          if (registration.instance.processInstanceId === "instance-2") return steps(registration);
+          assert.notEqual(kind, "endedOutside", "nothing is asked for it");
+          return { kind: FlowNodeOccurrenceReconciliationKind.EndedOutside, projection: { ...steps(registration).projection, ...given.reconciled } };
+        },
+        retained: async (registration) => given.retained === null ? null : { ...steps(registration).projection, ...given.retained },
+      }).get({ processId: definition.processId, version: 7 });
+      if (result?.kind !== "available") return result?.kind;
+      const { population: { stopped, withoutSteps }, flowNodes } = result.snapshot;
+      return [stopped.endedOutsideEngine, stopped.stoppedByEngine, withoutSteps, ...flowNodes.map((node) => [node.elementId, node.completed, node.running, node.stopped])];
+    };
+    const withTheirs = [["A", 2, 0, 0], ["B", 0, 1, 1]];
+    const alone = [["A", 1, 0, 0], ["B", 0, 1, 0]];
+    assert.deepEqual(await counted(whole, "endedOutside", { retained: { status: "unavailable" } }), [1, 0, 0, ...withTheirs]);
+    for (const [why, execution, retained] of [
+      ["no state is retained", { ...whole, headRevision: 0, producerHeadRevision: null, current: null }, null],
+      ["the engine had published more than was read", { ...whole, producerHeadRevision: 2, current: null }, {}],
+      ["no steps are retained", whole, null],
+      ["the steps end before the state", { ...whole, headRevision: 2, producerHeadRevision: 2 }, {}],
+      ["the steps contradicted the engine", whole, { status: "gap" }],
+    ] as const) assert.deepEqual(await counted(execution, "endedOutside", { retained }), [1, 0, 1, ...alone], why);
+    assert.deepEqual(await counted(stoppedState, "available", {}), [0, 1, 0, ...withTheirs]);
+    assert.deepEqual(await counted(stoppedState, "available", { reconciled: { headRevision: 0, producerHeadRevision: null } }), [0, 1, 1, ...alone]);
+    assert.equal(await counted(whole, "available", {}), "unavailable", "its next reading tells that it ended");
+  });
+});
+
 test("counts only the hosting instance's element occurrences and publishes no completed duration", async () => {
   await withPopulation(async (population) => {
     await record(population, "instance-1");
@@ -290,6 +334,7 @@ function aggregateService(
     occurrenceReconciliation?: (
       registration: OperateProcessRegistration,
     ) => Promise<FlowNodeOccurrenceReconciliationResult>;
+    retained?: (registration: OperateProcessRegistration) => Promise<FlowNodeOccurrenceProjectionImage | null>;
   }>,
 ) {
   return new FlowNodeMetricsAggregationService({
@@ -301,6 +346,10 @@ function aggregateService(
     occurrences: {
       reconcile: options.occurrenceReconciliation ?? (async (registration) =>
         availableOccurrences(registration, options.occurrences)),
+      retained: async (processInstanceId) => {
+        const registration = await population.getRegistration(processInstanceId);
+        return registration === null || options.retained === undefined ? null : await options.retained(registration);
+      },
     },
   });
 }

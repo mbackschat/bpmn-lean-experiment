@@ -156,9 +156,7 @@ export class SqliteFlowNodeOccurrenceRepository
 
   async mark(
     registration: OperateProcessRegistration,
-    status:
-      | FlowNodeOccurrenceProjectionStatus.Gap
-      | FlowNodeOccurrenceProjectionStatus.Unavailable,
+    status: Exclude<FlowNodeOccurrenceProjectionStatus, FlowNodeOccurrenceProjectionStatus.Healthy>,
     askedFrom?: number,
   ): Promise<boolean> {
     const processInstanceId = registration.instance.processInstanceId;
@@ -173,6 +171,9 @@ export class SqliteFlowNodeOccurrenceRepository
         return status === FlowNodeOccurrenceProjectionStatus.Gap;
       }
       if (askedFrom !== undefined && askedFrom !== (prior?.headRevision ?? 0)) return false;
+      if (prior?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside && status === FlowNodeOccurrenceProjectionStatus.Unavailable) {
+        return true;
+      }
       if (prior === null) {
         this.#writeHeader({
           ...createEmptyFlowNodeOccurrenceProjection(identity),
@@ -521,6 +522,7 @@ function requireStatus(value: SQLOutputValue | undefined): FlowNodeOccurrencePro
     case FlowNodeOccurrenceProjectionStatus.Healthy:
     case FlowNodeOccurrenceProjectionStatus.Gap:
     case FlowNodeOccurrenceProjectionStatus.Unavailable:
+    case FlowNodeOccurrenceProjectionStatus.EndedOutside:
       return value;
     default:
       throw new TypeError("stored occurrence status is invalid");

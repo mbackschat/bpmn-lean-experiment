@@ -5,7 +5,7 @@
  * a requested revision answers with a gap. The caller names the definition and instance it expects; a chain that
  * retains another is an integrity failure, never a page.
  */
-import { ChainState, PageKind, type Batch, type ExecutionTransition, type OccurrenceTransition } from "@bpmn-lean/temporal-host/host";
+import { ChainState, EndedUnreadableError, PageKind, type Batch, type ExecutionTransition, type OccurrenceTransition } from "@bpmn-lean/temporal-host/host";
 
 import { requireWireString, type EngineDefinitionIdentity } from "./common.js";
 import type { EngineHost } from "./host.js";
@@ -43,7 +43,13 @@ export type EngineCommittedState = Readonly<{ revision: number; state: EngineSta
 export type EnginePublicationResult<B, Head = Readonly<Record<never, never>>> =
   | (Readonly<{ status: EnginePublicationStatus.Available; headRevision: number; batches: readonly B[] }> & Head)
   | Readonly<{ status: EnginePublicationStatus.Gap; retainedAfterRevision: number }>
-  | Readonly<{ status: EnginePublicationStatus.Unknown | EnginePublicationStatus.Unavailable }>
+  | Readonly<{ status: EnginePublicationStatus.Unknown }>
+  /**
+   * `stopped` where the chain was terminated and answers no Query any more, so that what a reader has of the instance is
+   * all there is; without it another reading may tell more. One that closed in another way has no `stopped`: its instance
+   * may have ended.
+   */
+  | Readonly<{ status: EnginePublicationStatus.Unavailable; stopped?: EngineStop.EndedOutsideEngine }>
   | Readonly<{ status: EnginePublicationStatus.IntegrityFailure; evidence: string }>;
 
 export type EnginePublicationRequest = Readonly<{
@@ -138,7 +144,9 @@ async function observe<B>(
       case PageKind.Gap:
         return { status: EnginePublicationStatus.Gap, retainedAfterRevision: page.retainedAfterRevision };
     }
-  } catch {
-    return { status: EnginePublicationStatus.Unavailable };
+  } catch (error) {
+    return error instanceof EndedUnreadableError
+      ? { status: EnginePublicationStatus.Unavailable, stopped: EngineStop.EndedOutsideEngine }
+      : { status: EnginePublicationStatus.Unavailable };
   }
 }

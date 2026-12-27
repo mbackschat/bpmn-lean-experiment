@@ -54,8 +54,9 @@ const unreadable = { status: "unreadable", cause: new TypeError("damaged") } as 
 type SnapshotStep = PostgresqlIncidentSnapshotRecoveryStep | PostgresqlWorkSnapshotRecoveryStep;
 
 function outcome(result: Awaited<ReturnType<SnapshotStep["prepare"]>>): RecoveryHandlerOutcome {
-  if ("apply" in result) return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
-  if ("reason" in result) return { kind: RecoveryHandlerOutcomeKind.Retry };
+  if (result.kind === "complete") return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+  if (result.kind === "retry") return { kind: RecoveryHandlerOutcomeKind.Retry };
+  if (result.kind === "undecided") return assert.fail("a snapshot step leaves nothing undecided");
   return { kind: RecoveryHandlerOutcomeKind.Fail, failureCode: result.code, failureEvidence: new TextEncoder().encode(result.evidence) };
 }
 

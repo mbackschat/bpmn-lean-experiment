@@ -20,5 +20,6 @@ test("owns metrics in Operations with the existing honest metric states", () => 
   assert.match(panel, /All retained evidence/u);
   assert.match(panel, /No completed samples/u);
   assert.match(panel, /<td>\{metric\.stopped\}<\/td>/u);
+  assert.match(panel, /aria-describedby": missingSteps/u);
   assert.match(panel, /onMissingMetricElementIds/u);
 });

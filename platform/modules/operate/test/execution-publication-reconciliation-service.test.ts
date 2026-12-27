@@ -340,6 +340,54 @@ test("rebuild bounds a head without committed state and keeps retained state", a
   );
 });
 
+const ended = { kind: "unavailable", stopped: "endedOutsideEngine" };
+
+test("keeps the last state of an instance that was ended outside and can be read no more, until a page is answered", async () => {
+  await withService(
+    [
+      { kind: "available", page: firstPage() },
+      ended, { kind: "unavailable" }, { kind: "notFound" }, new Error("engine connection lost"),
+      { kind: "available", page: headOnlyPage(2, true) },
+    ],
+    async ({ service, publications, calls }) => {
+      assert.equal((await service.reconcile("Instance_1")).kind, ExecutionPublicationReconciliationKind.Available);
+      for (const answer of ["it was ended", "no answer", "deleted by Temporal", "a lost connection"]) {
+        const result = await service.reconcile("Instance_1");
+        if (result.kind !== ExecutionPublicationReconciliationKind.EndedOutside) return assert.fail(`${answer}: ${result.kind}`);
+        assert.deepEqual([result.projection.headRevision, result.projection.current], [2, current(2)], answer);
+        assert.equal((await publications.get("Instance_1"))?.status, ExecutionPublicationProjectionStatus.EndedOutside, answer);
+        assert.equal(await publications.page("Instance_1", { afterRevision: 0 }), null, answer);
+      }
+      assert.equal(calls.length, 5, "it is asked for every time");
+      assert.equal((await service.reconcile("Instance_1")).kind, ExecutionPublicationReconciliationKind.Available);
+      assert.equal((await publications.get("Instance_1"))?.status, ExecutionPublicationProjectionStatus.Healthy);
+    },
+  );
+});
+
+test("an instance that ended unread retains no state, and one that contradicted its history stays a gap", async () => {
+  for (const method of ["reconcile", "rebuild"] as const) {
+    await withService([ended, { kind: "integrityFailure" }, ended], async ({ service, publications }) => {
+      const result = await service[method]("Instance_1");
+      if (result.kind !== ExecutionPublicationReconciliationKind.EndedOutside) return assert.fail(result.kind);
+      assert.deepEqual([result.projection.headRevision, result.projection.current], [0, null]);
+      assert.equal((await service[method]("Instance_1")).kind, ExecutionPublicationReconciliationKind.Gap);
+      assert.equal((await service[method]("Instance_1")).kind, ExecutionPublicationReconciliationKind.Unavailable);
+      assert.equal((await publications.get("Instance_1"))?.status, ExecutionPublicationProjectionStatus.Gap);
+    });
+  }
+});
+
+test("an instance retained to its end stays so when it can be read no more", async () => {
+  const stopped = { ...firstPage(), current: { ...current(2), stopped: "stoppedByEngine" as const } };
+  await withService([{ kind: "available", page: stopped }, ended], async ({ service, publications }) => {
+    await service.reconcile("Instance_1");
+    await service.rebuild("Instance_1");
+    const retained = await publications.get("Instance_1");
+    assert.deepEqual([retained?.status, retained?.current?.stopped], [ExecutionPublicationProjectionStatus.Healthy, "stoppedByEngine"]);
+  });
+});
+
 async function withService(
   results: readonly unknown[],
   run: (context: Readonly<{

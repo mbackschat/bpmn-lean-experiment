@@ -149,6 +149,7 @@ export class ExecutionPublicationHttpRoutes {
         case ExecutionPublicationReconciliationKind.NotFound:
           return notFound();
         case ExecutionPublicationReconciliationKind.Unavailable:
+        case ExecutionPublicationReconciliationKind.EndedOutside:
         case ExecutionPublicationReconciliationKind.Gap:
           return publicationUnavailable();
         case ExecutionPublicationReconciliationKind.Available:

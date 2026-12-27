@@ -205,12 +205,14 @@ export const ExecutionPublicationResultKind = {
 
 /**
  * `notFound`: the engine holds no committed start for the instance; `gap`: the engine no longer retains the requested
- * revisions; `integrityFailure`: the instance's chain runs another definition or instance than expected.
+ * revisions; `integrityFailure`: the instance's chain runs another definition or instance than expected; `unavailable`
+ * with `stopped`: the instance was ended outside the engine and can be read no more, so what is retained of it is all
+ * there is, unless a later reading succeeds.
  */
 export type ExecutionPublicationResult =
   | Readonly<{ kind: typeof ExecutionPublicationResultKind.Available; page: ExecutionPublicationPage }>
   | Readonly<{ kind: typeof ExecutionPublicationResultKind.NotFound }>
-  | Readonly<{ kind: typeof ExecutionPublicationResultKind.Unavailable }>
+  | Readonly<{ kind: typeof ExecutionPublicationResultKind.Unavailable; stopped?: typeof ProcessStop.EndedOutsideEngine }>
   | Readonly<{ kind: typeof ExecutionPublicationResultKind.Gap }>
   | Readonly<{ kind: typeof ExecutionPublicationResultKind.IntegrityFailure }>;
 

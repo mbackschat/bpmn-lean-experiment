@@ -24,6 +24,24 @@ ALTER TABLE bpmn_platform.audit_incident_events
     outcome IN ('reserved', 'committed', 'rejected', 'indeterminate', 'outcomeUnknown')
   );
 
+-- What is retained of an instance that was ended outside the engine and can be read no more is the last there is. No stored
+-- row changes: one marked unavailable is asked for again and gets it then.
+ALTER TABLE bpmn_platform.operate_execution_publications
+  DROP CONSTRAINT operate_execution_publications_status_check;
+
+ALTER TABLE bpmn_platform.operate_execution_publications
+  ADD CONSTRAINT operate_execution_publications_status_check CHECK (
+    status IN ('healthy', 'gap', 'unavailable', 'endedOutside')
+  );
+
+ALTER TABLE bpmn_platform.operate_flow_node_occurrence_publications
+  DROP CONSTRAINT operate_flow_node_occurrence_publications_status_check;
+
+ALTER TABLE bpmn_platform.operate_flow_node_occurrence_publications
+  ADD CONSTRAINT operate_flow_node_occurrence_publications_status_check CHECK (
+    status IN ('healthy', 'gap', 'unavailable', 'endedOutside')
+  );
+
 ALTER TABLE bpmn_platform_meta.schema_epoch
   DROP CONSTRAINT schema_epoch_epoch_check;
 
