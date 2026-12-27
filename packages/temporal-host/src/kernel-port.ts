@@ -20,6 +20,7 @@ import {
   admit,
   bindingsFromJson,
   capabilitiesJson,
+  compareStrings,
   decodeProgram,
   definitionCapabilities,
   elementActivity,
@@ -93,18 +94,28 @@ function textField(value: unknown, field: string): string {
   return value;
 }
 
+/** `outputs` by name in the kernel's order; anything else than a list of named entries stays, for the decoder to refuse. */
+function inNameOrder(outputs: unknown): unknown {
+  const named = (entry: unknown): entry is Binding =>
+    typeof entry === "object" && entry !== null && "name" in entry && typeof entry.name === "string";
+  return Array.isArray(outputs) && outputs.every(named)
+    ? outputs.toSorted((left, right) => compareStrings(left.name, right.name)) : outputs;
+}
+
 /**
- * Why the kernel cannot read `result`, a handler's answer as JSON carries it; `null` when it can. The Activity asks, since
- * a decoder that throws in the Workflow stops the whole instance.
+ * The effect result of `answer`, a handler's answer as JSON carries it, or why the kernel cannot read it. The Activity
+ * reads it, since a decoder that throws in the Workflow stops the whole instance. The kernel takes outputs in name order
+ * alone, each name once, so their order says nothing, and a handler need not know it.
  */
-export function effectResultRefusal(result: unknown): string | null {
-  const kind = typeof result === "object" && result !== null && "kind" in result ? result.kind : null;
-  if (!Object.values<unknown>(EffectResultKind).includes(kind)) return "it names no known kind of result";
+export function readEffectResult(answer: unknown): { readonly result: EffectResult } | { readonly refusal: string } {
+  if (typeof answer !== "object" || answer === null || !("kind" in answer) ||
+      !Object.values<unknown>(EffectResultKind).includes(answer.kind)) return { refusal: "it names no known kind of result" };
+  const result = ("outputs" in answer ? { ...answer, outputs: inNameOrder(answer.outputs) } : answer) as EffectResult;
   try {
-    effectOutcome(result as EffectResult);
-    return null;
+    effectOutcome(result);
+    return { result };
   } catch (error) {
-    return error instanceof Error ? error.message : String(error);
+    return { refusal: error instanceof Error ? error.message : String(error) };
   }
 }
 
