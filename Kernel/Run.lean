@@ -752,9 +752,12 @@ def batchAnswer (case : Json) : Except String Json := do
   | "fixture" => fixtureAnswer (← case.getObjVal? "fixture")
   | other => throw s!"batch-entry-unknown: {other}"
 
-/-- Each case's `{answer}`, or `{error}` with the harness error that case raised, in file order. -/
+/-- Each case's `{answer}`, or `{error}` with the harness error that case raised, in file order. The array and its cases
+only wrap documents, so the file is not read as one (`readJson`): a document nested as deep as `Codec.jsonDepthLimit`
+admits would exceed the limit inside them, and one too deep would end every other case. Each document meets the limit in
+its own decoder. -/
 def runBatch (path : String) : IO Json := do
-  let cases ← orFail path ((← readJson path).getArr?)
+  let cases ← orFail path (Json.parse (← IO.FS.readFile path) >>= Json.getArr?)
   pure (Json.arr (cases.map fun case => match batchAnswer case with
     | .ok answer => Json.mkObj [("answer", answer)]
     | .error message => Json.mkObj [("error", Json.str message)]))
