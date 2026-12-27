@@ -74,10 +74,10 @@ function waitingChains(chains: readonly Chain[], width = 0) {
     chain.revision += 1;
     chain.waiting = waiting;
     if (waiting) chain.occurrence += 1;
-    const [next, { refused }] = registry.shardRegister({ population: "P", shard: chain.shard }, states[chain.shard]!, address.keyedRegistration({
+    const [next, { verdict }] = registry.shardRegister({ population: "P", shard: chain.shard }, states[chain.shard]!, address.keyedRegistration({
       workflowId: id, processInstanceId: chain.instanceId, deploymentId: 1, revision: chain.revision,
       addresses: waiting ? [{ signal: { name: "S" } }, { message: { channel: { name: "M" } } }] : [] }), true, "count", population.populationCapacity.addressKeys);
-    assert.equal(refused, null);
+    assert.equal(verdict.kind, "current");
     states[chain.shard] = next;
   };
   for (const { workflowId } of chains) register(workflowId, true);

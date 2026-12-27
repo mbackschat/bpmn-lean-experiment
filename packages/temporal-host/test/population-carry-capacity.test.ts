@@ -244,7 +244,9 @@ test("a population start is refused at each bound of its own, by the function bo
   temporal.begin("runProcess", { workflowId: "W", args: [{ kind: "populationStart", program: named(elementIdentifierBytes + 1), config,
     population: { population: "P", deploymentId: 1 }, request: populationPort.timerStartRequest("I", "Start") }] }, null);
   await temporal.settle(undefined, { patient: false });
-  assert.deepEqual(temporal.run("W")!.closed, { value: { kind: "notStarted", outcome: "failed", code: "host.capacity.elementIdentifier" } });
+  const code = "host.capacity.elementIdentifier";
+  assert.deepEqual(temporal.run("W")!.closed, { value: { kind: "notStarted", outcome: "failed", code,
+    populationStart: { kind: "failed", failure: populationPort.capacityFailure(code) } } });
 });
 
 // In memory alone: the ledger's bound is one function of both hosts (`withDelivery`), and the Workflow takes 18 seconds

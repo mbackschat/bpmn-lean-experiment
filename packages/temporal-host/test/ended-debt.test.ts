@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { CommandResult, HostSnapshot, ProcessResult } from "../src/host-contract.ts";
-import type { EmitRequest, EmitVerdict } from "../src/population-contract.ts";
+import type { EmitRequest, EmitVerdict, Told } from "../src/population-contract.ts";
 import type { PackedMessageScan } from "../src/population-scan.ts";
 import type { JsonValue, ReachOutcome } from "../src/port.ts";
 import type { RunProcessArgs } from "../src/protocol.ts";
@@ -50,7 +50,7 @@ async function open(args: RunProcessArgs) {
   const temporal = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort) },
     activities: {
-      registerPopulation: async () => ingress.refuses,
+      registerPopulation: async () => ingress.refuses === null ? { kind: "current" } : { kind: "refused", code: ingress.refuses },
       emitPopulation: ({ reference }: EmitRequest) => {
         offers.push(reference.revision);
         return ingress.verdict === null ? new Promise((answer) => { waiting.push(answer); }) : Promise.resolve(ingress.verdict);
@@ -358,7 +358,7 @@ test("a Message on its way to an instance that ended meanwhile finds it gone, wh
   const [target, channel] = found.receivers[0]!;
   const delivery = { deliveryId: "m#1", delivery: populationPort.messageDelivery(command, target, channel) };
   await run.command(completing("B"));
-  assert.deepEqual((await run.update<ReachOutcome>("populationDeliver", delivery)).answered, { kind: "skipped" });
+  assert.deepEqual((await run.update<Told<ReachOutcome>>("populationDeliver", delivery)).answered, { outcome: { kind: "skipped" }, handOver: null });
   assert.equal(scanned(), 0);
 });
 
@@ -443,7 +443,7 @@ test("the largest carry an admission allows, with the longest halt, failed deliv
   const oversized = "o".repeat(chainCapacity.stimulusBytes);
   const delivered = Array.from({ length: 40 }, (_, index) => `${String(index)}#`.padEnd(1_000, "d"));
   for (const deliveryId of delivered) {
-    assert.equal(((await widest.update<ReachOutcome>("populationDeliver", { deliveryId, delivery: oversized })).answered as ReachOutcome).kind, "failed");
+    assert.equal(((await widest.update<Told<ReachOutcome>>("populationDeliver", { deliveryId, delivery: oversized })).answered as Told<ReachOutcome>).outcome.kind, "failed");
   }
   assert.deepEqual((await widest.command(last(fits + 1))).answered, { outcome: "rejected", code: "host.capacity.continuation", revision: null });
   // A control character takes six bytes in JSON, so these 16 KiB are 96 KiB of the argument.

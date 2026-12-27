@@ -5,7 +5,7 @@
  */
 import type { PublicationCursor } from "./publication.js";
 import type { PopulationCarry, PopulationScope, UnsettledEmit } from "./population-contract.js";
-import type { HostView, JsonValue, Wire } from "./port.js";
+import type { HostView, JsonValue, ReachOutcome, Wire } from "./port.js";
 
 /** The Workflow type every process instance runs. */
 export const workflowType = "runProcess";
@@ -22,7 +22,7 @@ export enum Scheduling {
 
 export interface HostConfig {
   readonly scheduling: Scheduling;
-  /** Activity start-to-close bound, a transport limit: a breach is retried and never reaches the kernel. */
+  /** Start-to-close bound of an effect's Activity, a transport limit: a breach is retried and never reaches the kernel. */
   readonly effectStartToCloseMs: number;
   /** Overrides the history length derived from the program's requirements, so a test can force a rollover. */
   readonly historyEventBudget: number | null;
@@ -89,12 +89,21 @@ export enum ResultKind {
   Refused = "refused",
 }
 
+/**
+ * What a population start did, where the Run's own history keeps it for a population that may never have been told, once no
+ * Worker can replay the Run (`ClosedRun.startOutcome`); `null` when there is nothing to keep.
+ */
+export interface KeptStart {
+  readonly populationStart: ReachOutcome | null;
+}
+
 export type ProcessResult =
   | { readonly kind: ResultKind.Ended; readonly status: string; readonly revision: number }
-  | { readonly kind: ResultKind.NotStarted; readonly outcome: string; readonly code: string }
+  /** `populationStart` is `null` for a caller's start, whose verdict `outcome` and `code` are. */
+  | { readonly kind: ResultKind.NotStarted; readonly outcome: string; readonly code: string } & KeptStart
   | { readonly kind: ResultKind.Halted; readonly halt: Halt; readonly revision: number }
   /** A starting Run's program is refused: the admission registry's code, or `malformed-program: …` when the codec cannot read it. */
-  | { readonly kind: ResultKind.Refused; readonly code: string };
+  | { readonly kind: ResultKind.Refused; readonly code: string } & KeptStart;
 
 /** A host view without its journal, which the publication pages carry. */
 export type SnapshotView = Omit<HostView, "journal">;

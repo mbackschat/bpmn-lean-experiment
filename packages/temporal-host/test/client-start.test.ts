@@ -69,7 +69,7 @@ test("a committed start whose settle Update fails is committed if its chain answ
 
 test("a start whose settle Update fails is answered by the Run it began alone, never by another that holds its Workflow ID since", async () => {
   const failure = (message: string) => new WorkflowUpdateFailedError("Workflow Update failed", ApplicationFailure.create({ message, type: rejectionType, nonRetryable: true }));
-  const refusal = { kind: ResultKind.NotStarted, outcome: "rejected", code: "of another start" };
+  const refusal = { kind: ResultKind.NotStarted, outcome: "rejected", code: "of another start", populationStart: null };
   for (const [view, message] of [[committedView, "host.capacity.updatesInFlight"], [null, "host.capacity.updatesInFlight"], [null, "start-not-committed"]] as const) {
     for (const [began, held] of [["R", "another"], [null, "R"]] as const) {
       const client = chainClient(view, () => Promise.reject(failure(message)), { result: refusal, began, held });
@@ -80,7 +80,7 @@ test("a start whose settle Update fails is answered by the Run it began alone, n
 
 // The stand-ins answer what a test's author believes the SDK answers; here its own client names the Run a start began.
 test("a start that did not commit answers the verdict of the Run the SDK's client says it began", async () => {
-  const result = { kind: ResultKind.NotStarted, outcome: "rejected", code: "kernel-refusal" };
+  const result = { kind: ResultKind.NotStarted, outcome: "rejected", code: "kernel-refusal", populationStart: null };
   const asked: unknown[] = [];
   const began = { workflowId: "W", runId: "R" };
   const client = new Client({ connection: { workflowService: {
@@ -100,7 +100,7 @@ test("a start that did not commit answers the verdict of the Run the SDK's clien
 test("a start that did not commit answers the chain's own verdict without a Query", async () => {
   const failed = () => Promise.reject(new WorkflowUpdateFailedError("Workflow Update failed",
     ApplicationFailure.create({ message: "start-not-committed", type: rejectionType, nonRetryable: true })));
-  const result = { kind: ResultKind.NotStarted, outcome: "rejected", code: "kernel-refusal" };
+  const result = { kind: ResultKind.NotStarted, outcome: "rejected", code: "kernel-refusal", populationStart: null };
   const queries: number[] = [];
   assert.deepEqual(await new ProcessClient(chainClient(null, failed, { result, queries }), "queue").start(request),
     { outcome: "rejected", code: "kernel-refusal", revision: null });

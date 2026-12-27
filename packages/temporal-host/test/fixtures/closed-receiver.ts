@@ -19,3 +19,9 @@ export const listener = await wireProgram("message", ["Z"], [event("intermediate
 export const started = await wireProgram("message", ["N", "Q"], [event("intermediateThrowEvent", "Throw", "signal", "S"),
   event("intermediateCatchEvent", "Second", "message", "Q"), flows("Start", "Throw", "Second", "End")].join(""), "S",
 { key: "Started", starting: `<bpmn:messageEventDefinition id="StartD" messageRef="N"/>` });
+
+/** A Process that the Message `N` or a Timer starts, that throws `S` and then stands at a User Task, so that no address is due. */
+export const quiet = (by: "message" | "timer") => wireProgram("message", ["N"],
+  [event("intermediateThrowEvent", "Throw", "signal", "S"), `<bpmn:userTask id="U"/>`, flows("Start", "Throw", "U", "End")].join(""), "S",
+  { key: "Quiet", starting: by === "message" ? `<bpmn:messageEventDefinition id="StartD" messageRef="N"/>`
+    : `<bpmn:timerEventDefinition id="StartD"><bpmn:timeDuration>PT1S</bpmn:timeDuration></bpmn:timerEventDefinition>` });
