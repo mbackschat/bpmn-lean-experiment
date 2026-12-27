@@ -19,7 +19,7 @@ const definition = (event: "message" | "signal", id: string, name: string): stri
   `<bpmn:${event}EventDefinition id="${id}" ${event}Ref="${name}"/>`;
 
 /** The wire program of `body`, which references every event of `names`, and the Signal `thrown`, by its identifier. */
-async function wireProgram(event: "message" | "signal", names: Iterable<string>, body: string, thrown: string | null = null): Promise<JsonValue> {
+export async function wireProgram(event: "message" | "signal", names: Iterable<string>, body: string, thrown: string | null = null): Promise<JsonValue> {
   const xml = `<?xml version="1.0" encoding="UTF-8"?><bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
     xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:t">
     ${[...names].map((name) => `<bpmn:${event} id="${name}" name="${name}"/>`).join("")}${thrown === null ? "" : `<bpmn:signal id="${thrown}" name="${thrown}"/>`}

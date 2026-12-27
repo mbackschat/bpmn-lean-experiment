@@ -33,6 +33,7 @@ import {
   WorkflowNotFoundError, WorkflowUpdateFailedError, type Client,
 } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
+import { DefaultLogger } from "@temporalio/worker";
 
 export * from "@temporalio/workflow";
 
@@ -145,6 +146,9 @@ class ContinuedAsNew extends Error {
     this.args = args;
   }
 }
+
+/** Takes the worker's warning that an attempt failed, which a lost answer makes ordinary here. */
+const silent = new DefaultLogger("ERROR", () => undefined);
 
 /** Who acts: a Run's code, or the client or Activity attempt named `actor`. */
 interface Context {
@@ -598,8 +602,8 @@ export class TemporalStandIn {
     };
     for (let attempt = 1; ; attempt += 1) {
       const answered = await acting.run({ temporal: this, run: null, actor: label, scope: null }, async (): Promise<Settled | null> => {
-        await new Promise<void>((begin) => { this.move(label, label, () => { begin(); }); });
-        const environment = new MockActivityEnvironment({ taskQueue: "q", attempt }, { client: this.client() });
+        await new Promise<void>((begin) => { this.move(label, `${label} begins`, () => { begin(); }); });
+        const environment = new MockActivityEnvironment({ taskQueue: "q", attempt }, { client: this.client(), logger: silent });
         const settled = await environment.run(activity as (...given: unknown[]) => Promise<unknown>, ...copy(args)).then(
           (value: unknown) => ({ value: copy(value) }), (error: unknown) => ({ error }));
         return new Promise((arrive) => {
