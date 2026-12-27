@@ -1732,6 +1732,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/human-task-field-expressions/priority-quotient.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/human-task-metadata-composition/task-metadata-condition.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -1949,7 +1956,49 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/juel-core-forms/decimal-division.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/juel-core-forms/division.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-core-forms/double-arithmetic.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-core-forms/double-beside-decimal.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-core-forms/double-comparisons.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-core-forms/double-index.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-core-forms/double-members.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0009"
@@ -2173,7 +2222,84 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/juel-evaluation-failures/boolean-by-double.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-evaluation-failures/decimal-by-zero.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/juel-evaluation-failures/division-by-zero.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-evaluation-failures/double-below-boolean.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-evaluation-failures/double-below-word.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-evaluation-failures/double-equals-boolean.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-evaluation-failures/double-equals-list.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-evaluation-failures/double-equals-word.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-evaluation-failures/double-list-get.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-evaluation-failures/double-method-argument.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-evaluation-failures/double-property-infinite.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-evaluation-failures/double-property-nan.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0009"
@@ -2188,6 +2314,13 @@
   },
   {
     "evidence": "scenarios/open-rows/juel-evaluation-failures/execution-read.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-evaluation-failures/infinity-beside-decimal.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0009"
@@ -2212,6 +2345,20 @@
     "firstDifference": "trace[1].outcome",
     "owners": [
       "CIB-LIM-0010"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-evaluation-failures/nan-below-decimal.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/juel-evaluation-failures/not-double.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
     ]
   },
   {
@@ -2786,6 +2933,41 @@
     "firstDifference": "trace[1].outcome",
     "owners": [
       "CIB-LIM-0010"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/multi-instance-expression-results/count-quotient-exact.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/multi-instance-expression-results/count-quotient-fraction.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/multi-instance-expression-results/count-quotient-nan.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/multi-instance-expression-results/count-quotient-negative-fraction.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/multi-instance-expression-results/count-quotient-negative.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
     ]
   },
   {
@@ -3549,6 +3731,13 @@
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/script-task-javascript/number-types.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0009"
     ]
   },
   {
