@@ -104,7 +104,8 @@ export interface PopulationHost {
   readonly population: string;
   /**
    * Registers a deployment; the same request identifier answers as before, with another digest it is refused. A refusal
-   * before acceptance answers in the same `{ refused }` form, unrecorded.
+   * before acceptance answers in the same `{ refused }` form, unrecorded; `earlier` beside a refusal is the request's
+   * recorded answer.
    */
   registerDeployment(request: Omit<DeploymentRequest, "config">): Promise<RegistrationAnswer>;
   /**

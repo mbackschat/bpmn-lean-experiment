@@ -143,14 +143,18 @@ export type DefinitionVersionRegistrationRequest = Omit<DefinitionVersionStartRe
 
 export const DefinitionRegistrationStatus = EngineDeploymentStatus;
 
+/** The code of an undecided registration whose settings (`effectStartToCloseMs`) are not those the population runs with. */
+export { engineConfigurationConflictCode as definitionRegistrationSettingsCode } from "@bpmn-lean/engine-api";
+
 /**
- * `registered`, the engine's refusal (the population's code, or an integrity failure of the stored version), or `notTaken`:
- * the population had no room for the registration at that moment, which decides nothing about the version.
+ * `registered`, or the engine's refusal for good (the population's code, or an integrity failure of the stored version).
+ * Two answers decide nothing about the version: `notTaken`, for which the population had no room at that moment, and
+ * `undecided`, which an operator or another deployment ends, and never waiting alone.
  */
 export type DefinitionVersionRegistrationResult =
   | Readonly<{ status: EngineDeploymentStatus.Registered }>
   | Readonly<{
-      status: EngineDeploymentStatus.Refused | EngineDeploymentStatus.IntegrityFailure;
+      status: EngineDeploymentStatus.Refused | EngineDeploymentStatus.Undecided | EngineDeploymentStatus.IntegrityFailure;
       failure: Readonly<{ code: string; evidence: string }>;
     }>
   | Readonly<{ status: EngineDeploymentStatus.NotTaken; code: string }>;

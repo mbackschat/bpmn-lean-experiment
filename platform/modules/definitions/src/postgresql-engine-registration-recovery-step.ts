@@ -32,7 +32,8 @@ export type PostgresqlEngineRegistrationRecoveryStepOptions = Readonly<{
 /**
  * Registers one process's versions that have no recorded engine answer, in version order, as a deploy whose replica
  * stopped before the answer was recorded would have. Every answer, a refusal included, is recorded in the fenced
- * transaction; a host failure records nothing and retries the whole process, which the engine answers as before.
+ * transaction; a host failure, or a refusal that decides nothing about the version, records nothing and retries the whole
+ * process, which the engine answers as before.
  */
 export class PostgresqlEngineRegistrationRecoveryStep {
   readonly #options: PostgresqlEngineRegistrationRecoveryStepOptions;

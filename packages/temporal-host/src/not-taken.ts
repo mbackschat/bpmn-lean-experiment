@@ -1,10 +1,15 @@
 /**
  * The refusals time alone ends. Such a refusal says nothing about the request, only about the moment it came, so the
  * host's clients throw it as they throw a lost connection: a caller that records verdicts records none, and may make the
- * request again unchanged. Every other refusal is an answer, which a repeat would meet again.
+ * request again unchanged. Every other refusal is an answer, which a repeat meets again until an operator changes the
+ * settings or another request what the refuser holds; `registrationRefusedForGood` names those of a registration that
+ * nothing changes.
  */
 import { CapacityBound, capacityCode, passingRefuser, type Refuser } from "./capacity.js";
-import { drainingCodes } from "./population.js";
+import {
+  deploymentCapacityCode, deploymentDigestBoundCode, deploymentKeysBoundCode, deploymentMessageStartsBoundCode,
+  deploymentRequestConflictCode, deploymentRequestIdBoundCode, drainingCodes, messageStartNameBoundCode, processKeyBoundCode,
+} from "./population.js";
 
 /**
  * The refuser did not take the request: it ran nothing of it, changed nothing and recorded no answer, and `code` names
@@ -35,6 +40,25 @@ export class EarlierUnreadError extends Error {
 export function endsByItself(refuser: Refuser, code: string): boolean {
   return drainingCodes.has(code) ||
     Object.values(CapacityBound).some((bound) => passingRefuser[bound] === refuser && capacityCode(bound) === code);
+}
+
+/** Of these every sending of the request meets the same one, whenever it arrives. */
+const lastingRegistrationCodes: ReadonlySet<string> = new Set([
+  // The request's content alone.
+  capacityCode(CapacityBound.Program), capacityCode(CapacityBound.ElementIdentifier), deploymentRequestIdBoundCode,
+  deploymentDigestBoundCode, processKeyBoundCode, messageStartNameBoundCode, deploymentKeysBoundCode, deploymentMessageStartsBoundCode,
+  // The identifier's record, written once, and a count that never falls.
+  deploymentRequestConflictCode, deploymentCapacityCode,
+]);
+
+/**
+ * Whether the unrecorded refusal `code` of a registration holds for every sending of the request. Any other one, a code
+ * this list does not know included, judged the settings that one sending named, or what other deployments left in the
+ * registry as it came: an earlier sending may be registering at that moment, or still arrive and be taken, so whoever
+ * records verdicts records none. The kernel's refusals need no place here, since the request's record keeps them.
+ */
+export function registrationRefusedForGood(code: string): boolean {
+  return lastingRegistrationCodes.has(code) || code.startsWith("malformed-program: ");
 }
 
 /** `answer`, unless it is `refuser`'s refusal for the moment only, which is thrown. */

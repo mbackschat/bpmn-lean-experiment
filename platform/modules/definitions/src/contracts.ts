@@ -6,7 +6,9 @@ import type {
   DefinitionCompilationResult,
   DefinitionSourceOverlaySelection,
 } from "@bpmn-lean/platform-engine-gateway";
+import { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
 import type {
+  FailureDiagnosis,
   HumanTaskCatalogV1,
   PublicSourceOverlayIdentity,
 } from "@bpmn-lean/platform-contracts";
@@ -244,8 +246,8 @@ export class DefinitionStartIntegrityError extends Error {
 }
 
 /**
- * Raised after a version was stored when the engine did not register it, refusing it with `code`: the version is listed,
- * and every start of it and publication to it is the engine's `definition-not-deployed`.
+ * Raised after a version was stored when the engine refused it for good with `code`: the refusal is recorded, no listing
+ * offers the version, and every start of it and publication to it is the engine's `definition-not-deployed`.
  */
 export class DefinitionEngineRegistrationError extends Error {
   readonly definition: DefinitionReference;
@@ -270,6 +272,24 @@ export class DefinitionRegistrationNotTakenError extends Error {
   constructor(definition: DefinitionReference, code: string) {
     super(`the engine could not register definition ${definition.processId}/${definition.version} at that moment: ${code}`);
     this.name = "DefinitionRegistrationNotTakenError";
+    this.definition = { processId: definition.processId, version: definition.version };
+    this.code = code;
+  }
+}
+
+/**
+ * Raised when the engine refused a registration (`code`) for this deployment's settings, for what the population held or
+ * for its own reading limits. It decides nothing about the version, whose earlier sending may be registering meanwhile:
+ * the version stays pending, with every later version of its process, until a repeated registration is answered. Waiting
+ * does not end it, so the message tells the operator what does.
+ */
+export class DefinitionRegistrationUndecidedError extends DiagnosedFailure {
+  readonly definition: DefinitionReference;
+  readonly code: string;
+
+  constructor(definition: DefinitionReference, code: string, diagnosis: FailureDiagnosis) {
+    super(diagnosis);
+    this.name = "DefinitionRegistrationUndecidedError";
     this.definition = { processId: definition.processId, version: definition.version };
     this.code = code;
   }

@@ -40,9 +40,11 @@ import { endsByItself, unlessNotTaken } from "./not-taken.js";
 import { populationCommandDigest, processInstanceWorkflowId } from "./population-address.js";
 import type {
   CommandAnswer,
+  DeploymentAnswer,
   PopulationRefusal,
   PopulationResult,
   PopulationScope,
+  RegisteredAnswer,
   RegisteredDeployment,
   UnsettledEmit,
 } from "./population-contract.js";
@@ -198,10 +200,11 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       population: name,
       registerDeployment: async (request) => {
         const { driver, programs } = held();
-        const conflict = conflicting(() => {
-          const recorded = driver.requested(request.deploymentRequestId);
-          return recorded?.digest === request.digest && "deploymentId" in recorded.answer ? recorded.answer : null;
-        });
+        const recorded = (): DeploymentAnswer | null => {
+          const record = driver.requested(request.deploymentRequestId);
+          return record?.digest === request.digest ? record.answer : null;
+        };
+        const conflict = conflicting(recorded);
         if (conflict !== null) return conflict;
         if (canonicalBytes(request.program) > chainCapacity.programBytes) return { refused: capacityCode(CapacityBound.Program) };
         const received = readOrRefusal("malformed-program", () => this.port.decodeProgram(request.program));
@@ -214,7 +217,9 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         const answer = driver.deploy(request.deploymentRequestId, request.digest,
           refusal === null ? program : { refused: refusal }, this.now(),
           (deploymentId) => { programs.set(deploymentId, { wire: request.program, bytes: canonicalBytes(request.program) }); });
-        return unlessNotTaken(Refuser.Ingress, answer);
+        if (!("refused" in answer)) return answer;
+        const known = recorded();
+        return unlessNotTaken<RegisteredAnswer>(Refuser.Ingress, { ...answer, ...(known === null ? {} : { earlier: known }) });
       },
       deployment: async (deploymentRequestId): Promise<DeploymentRequestRecord | null> => {
         // A copy, as a Query answers one: the caller's record is not the registry's.

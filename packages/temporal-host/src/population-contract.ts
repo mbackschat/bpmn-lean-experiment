@@ -140,8 +140,12 @@ export type PopulationRefusal<Earlier = TakenCommand> = { readonly refused: stri
 /** A deployment as it was registered. */
 export type RegisteredAnswer = Extract<DeploymentAnswer, { readonly deploymentId: number }>;
 
-/** What a registration is told: the request's answer, or a refusal of this sending beside the deployment of an earlier one. */
-export type RegistrationAnswer = RegisteredAnswer | PopulationRefusal<RegisteredAnswer>;
+/**
+ * What a registration is told: the request's deployment, or a refusal of this sending, `earlier` then the answer the
+ * request's record holds, a deployment or the refusal it was recorded with, this sending's own included. Without one an
+ * earlier sending may still be registering, or on its way (`registrationRefusedForGood`).
+ */
+export type RegistrationAnswer = RegisteredAnswer | PopulationRefusal<DeploymentAnswer>;
 
 /** One delivery to a chain; `deliveryId` is its Update ID and its key in the chain's delivery ledger. */
 export interface PopulationDelivery {

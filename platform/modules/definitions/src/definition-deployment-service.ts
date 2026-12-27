@@ -17,6 +17,7 @@ import {
   DefinitionDeploymentStatus,
   DefinitionEngineRegistrationError,
   DefinitionRegistrationNotTakenError,
+  DefinitionRegistrationUndecidedError,
   DefinitionDeploymentIntegrityError,
 } from "./contracts.js";
 import type {
@@ -64,8 +65,8 @@ type HumanTaskCatalogProjector = Readonly<{
  * The engine orders a process's deployments by registration, not by the version a deployment's identity names: a later
  * registration supersedes the earlier ones and numbers the key's next version (`Kernel.Population.deploy`). So the
  * versions of one process register in version order: a deploy first registers every earlier pending version, and a
- * transport failure or an engine with no room for the registration stops the process's registrations, leaving that
- * version and every later one pending.
+ * transport failure, an engine with no room for the registration or a refusal that decides nothing about the version
+ * stops the process's registrations, leaving that version and every later one pending.
  */
 export class DefinitionDeploymentService {
   readonly #compiler: DefinitionCompiler & DefinitionVersionRegistrar;
@@ -179,27 +180,37 @@ export class DefinitionDeploymentService {
    * Registers every pending version with the engine, each process's in version order, as recovery does before any
    * start, Schedule or publication of a version is reconciled. A version the engine has no room for holds up only its
    * own process: it is asked for again after each of `registrationRetryDelaysMs`, and one still not taken stays pending
-   * without failing the caller. A transport failure ends the reconciliation.
+   * without failing the caller. One the engine refused without deciding about the version, as for a wrong setting, holds
+   * up its own process too, but no wait ends that: `reportFailure` is told of it once, and the next recovery asks again.
+   * A transport failure ends the reconciliation.
    */
-  async reconcileAll(): Promise<void> {
-    let complete = await this.#registerPending();
+  async reconcileAll({ reportFailure }: Readonly<{ reportFailure: (error: unknown) => void }>): Promise<void> {
+    const undecided = new Set<string>();
+    const registerPending = async (): Promise<boolean> => await this.#registerPending(undecided, reportFailure);
+    let complete = await registerPending();
     for (const delayMs of registrationRetryDelaysMs) {
       if (complete) return;
       await this.#wait(delayMs);
-      complete = await this.#registerPending();
+      complete = await registerPending();
     }
   }
 
-  /** One round over the pending versions; whether the engine had room for each. */
-  async #registerPending(): Promise<boolean> {
+  /**
+   * One round over the pending versions of every process but the `undecided` ones, to which it adds; whether the engine
+   * had room for each.
+   */
+  async #registerPending(undecided: Set<string>, reportFailure: (error: unknown) => void): Promise<boolean> {
     const notTaken = new Set<string>();
     for (const pending of await this.#repository.listPendingEngineRegistrations()) {
-      if (notTaken.has(pending.processId)) continue;
+      if (notTaken.has(pending.processId) || undecided.has(pending.processId)) continue;
       try {
         await this.#register(pending);
       } catch (error: unknown) {
-        if (!(error instanceof DefinitionRegistrationNotTakenError)) throw error;
-        notTaken.add(pending.processId);
+        if (error instanceof DefinitionRegistrationNotTakenError) notTaken.add(pending.processId);
+        else if (error instanceof DefinitionRegistrationUndecidedError) {
+          undecided.add(pending.processId);
+          reportFailure(error);
+        } else throw error;
       }
     }
     return notTaken.size === 0;

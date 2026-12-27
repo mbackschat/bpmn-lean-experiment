@@ -19,7 +19,7 @@ export {
 } from "./host-contract.js";
 export { canonicalJson } from "./canonical-json.js";
 export { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
-export { EarlierUnreadError, NotTakenError, endsByItself } from "./not-taken.js";
+export { EarlierUnreadError, NotTakenError, endsByItself, registrationRefusedForGood } from "./not-taken.js";
 export {
   timerFiringWorkflowType,
   type CommandAnswer,

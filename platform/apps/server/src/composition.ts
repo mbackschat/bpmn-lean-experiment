@@ -300,7 +300,14 @@ async function createLocalPlatformServer(
       { project: projectHumanTaskCatalog },
     );
     // Every start, Schedule and publication reconciled below needs its version registered with the engine.
-    await service.reconcileAll();
+    await service.reconcileAll({
+      reportFailure: (error) => reportInternalFailure({
+        route: "definitionRegistrationRecovery",
+        method: "START",
+        path: "/api/v1/definitions",
+        error,
+      }),
+    });
     const startService = new DefinitionStartService(
       engineRuntime.gateway,
       artifacts,

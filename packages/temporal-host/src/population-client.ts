@@ -259,7 +259,7 @@ export class PopulationClient implements PopulationHost {
         const answer = await recorded().catch((cause: unknown): never => {
           throw new EarlierUnreadError(sending.code, cause);
         });
-        return answer !== null && "deploymentId" in answer ? { refused: sending.code, earlier: answer } : { refused: sending.code };
+        return answer === null ? { refused: sending.code } : { refused: sending.code, earlier: answer };
       }
     }
   }

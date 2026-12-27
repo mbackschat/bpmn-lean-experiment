@@ -206,7 +206,7 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     });
     return open;
   };
-  return { temporal, call, publish, settled, until, run, suggest, standing, hold, gate, emitter, registration, calls, chains: [...chains.keys()],
+  return { temporal, client, call, publish, settled, until, run, suggest, standing, hold, gate, emitter, registration, calls, chains: [...chains.keys()],
     update: (name: string, request: unknown, updateId?: string) => call(() => update(name, request, updateId)), register: (workflowId: string) => call(() => register(workflowId)),
     backlog: () => temporal.peek(ingressId, "populationBacklog"), registered: () => shard.registrations.length,
     program: deployments.get(Order.GoesOn)!.json };
@@ -461,13 +461,17 @@ for (const [content, bytes, told] of [["other content under its identifier", 10,
 
 // Whoever finds the request's record takes the registration for complete, so it says so of every other shard too.
 test("a deployment request is recorded only once every other key shard took the deployment's records", async () => {
-  const { temporal, call, settled, program, calls, gate } = await ingress(1);
+  const { temporal, call, settled, program, calls, gate, client } = await ingress(1);
   const { deployments, requestRecords } = calls;
   let open = (): void => undefined;
   gate.keys = new Promise((resolve) => { open = resolve; });
   const registering = call((client) => client.registerDeployment({ deploymentRequestId: "request", digest: "d", program }));
   await temporal.settle(() => false, { patient: false });
   assert.deepEqual([calls.deployments - deployments, calls.requestRecords - requestRecords], [1, 0]);
+  // So a refusal that knows no earlier sending decides nothing about the request: this one is registering meanwhile.
+  const others = new PopulationClient(client, "queue", "P", { ...config, effectStartToCloseMs: 30_000 });
+  assert.deepEqual(await settled([call(() => others.registerDeployment({ deploymentRequestId: "request", digest: "d", program }))]),
+    [{ refused: "host.population.configurationConflict" }]);
   open();
   const [answer] = await settled([registering]);
   assert.ok(answer !== undefined && "deploymentId" in answer);

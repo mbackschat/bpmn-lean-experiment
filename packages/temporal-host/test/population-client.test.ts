@@ -200,7 +200,7 @@ test("a command of whose sending nothing is known is answered from its record, a
   }
 });
 
-test("a registration refused though an earlier sending was taken answers that one's deployment, or tells it beside a refusal for good", async () => {
+test("a registration refused though an earlier sending was answered gets that one's answer, or is told it beside a refusal for good", async () => {
   const held = { deploymentId: 7, versions: [], deployedAtMs: 1 };
   const register = (code: string, digest: string, answer: unknown = held) => new PopulationClient({ workflow: {
     executeUpdateWithStart: () => Promise.reject(rejected(code)),
@@ -210,7 +210,9 @@ test("a registration refused though an earlier sending was taken answers that on
   await assert.rejects(register("host.capacity.continuation", "another"), notTaken("host.capacity.continuation"));
   assert.deepEqual(await register(conflict, "d"), { refused: conflict, earlier: held });
   assert.deepEqual(await register(conflict, "another"), { refused: conflict });
-  assert.deepEqual(await register(conflict, "d", { refused: "work.call.calledProcessMissing" }), { refused: conflict });
+  const recorded = { refused: "work.call.calledProcessMissing" };
+  assert.deepEqual(await register(conflict, "d", recorded), { refused: conflict, earlier: recorded }, "a recorded refusal is the request's answer too");
+  assert.deepEqual(await register("host.capacity.continuation", "d", recorded), recorded);
 });
 
 test("a request an ending ingress Run refuses is made again until the next Run takes it, a bounded number of times", async () => {
