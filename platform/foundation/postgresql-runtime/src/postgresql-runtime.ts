@@ -89,6 +89,10 @@ export function createPostgresqlRuntime(
     lock_timeout: options.lockTimeoutMs,
     idle_in_transaction_session_timeout:
       options.idleInTransactionSessionTimeoutMs,
+    // PostgreSQL compiles a statement to machine code when its estimated, not its real, cost passes a threshold. Product
+    // statements are short, so compiling costs more than it saves: over a handful of rows, the Operate database suite
+    // took 33 to 59 s with it and 5 s without (hosted, PostgreSQL 18.4, 2026-12-27).
+    options: "-c jit=off",
   });
   // pg-pool re-emits an idle connection's error on the pool after it has discarded that client, and an
   // unhandled 'error' event is an uncaught exception: a database restart, failover or forced drop would end
