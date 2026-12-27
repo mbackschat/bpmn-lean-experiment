@@ -38,6 +38,8 @@ export const DefinitionScheduleHostPhase = {
   /** The action ran and the engine refused the occurrence. */
   Refused: "refused",
   Missed: "missed",
+  /** The deployment does not serve now what the version needs, so nothing was created; it may serve it again. */
+  Unserved: "unserved",
   IntegrityFailure: "integrityFailure",
 } as const;
 
@@ -108,8 +110,11 @@ export interface DefinitionScheduleRepository {
   listForDefinition(
     reference: DefinitionReference,
   ): Promise<ReadonlyArray<DefinitionScheduleRecord>>;
-  /** The open rows by identity alone, so that one that does not decode is found and reported by itself. */
-  listForReconciliation(): Promise<ReadonlyArray<DefinitionScheduleReference>>;
+  /**
+   * The open rows by identity alone, so that one that does not decode is found and reported by itself; an identity that
+   * itself cannot be read goes to `reportUnreadable`.
+   */
+  listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<DefinitionScheduleReference>>;
   compareAndSet(
     reference: DefinitionScheduleReference,
     expected: DefinitionScheduleState,
@@ -199,11 +204,17 @@ export type IntegrityDefinitionScheduleHostResult = Readonly<{
   evidence: string;
 }>;
 
+export type UnservedDefinitionScheduleHostResult = Readonly<{
+  phase: typeof DefinitionScheduleHostPhase.Unserved;
+  evidence: string;
+}>;
+
 export type DefinitionScheduleHostResult =
   | PendingDefinitionScheduleHostResult
   | StartedDefinitionScheduleHostResult
   | RefusedDefinitionScheduleHostResult
   | MissedDefinitionScheduleHostResult
+  | UnservedDefinitionScheduleHostResult
   | IntegrityDefinitionScheduleHostResult;
 
 /** Handle-free host capability consumed by the definition schedule lifecycle. */

@@ -159,7 +159,7 @@ export function registerDefinitionScheduleRepositoryContract(
         refusalCode: "occurrence-refused",
       });
       assert.deepEqual(
-        (await schedules.listForReconciliation()).map(({ scheduleId }) => scheduleId),
+        (await schedules.listForReconciliation((error) => { throw error; })).map(({ scheduleId }) => scheduleId),
         ["refused"],
       );
       await assert.rejects(
@@ -172,7 +172,7 @@ export function registerDefinitionScheduleRepositoryContract(
       assert.equal(unchanged?.state, DefinitionScheduleState.Refused);
       const cleaned = await schedules.markCleanupComplete(record.reference, DefinitionScheduleState.Refused);
       assert.deepEqual(cleaned, { ...refused, cleanupComplete: true });
-      assert.deepEqual(await schedules.listForReconciliation(), []);
+      assert.deepEqual(await schedules.listForReconciliation((error) => { throw error; }), []);
       assert.deepEqual(await schedules.get(record.reference), cleaned);
     });
   });

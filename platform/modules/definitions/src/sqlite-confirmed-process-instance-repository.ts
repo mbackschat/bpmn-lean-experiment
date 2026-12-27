@@ -22,6 +22,7 @@ import {
   encodePublicInstance,
   requireAllowedTransition,
   requireDirectEvidencePair,
+  requireOwnInstance,
   requireState,
   sameIntent,
   samePublication,
@@ -93,7 +94,7 @@ export class SqliteConfirmedProcessInstanceRepository
     const row = this.#database.prepare(`
       SELECT * FROM confirmed_process_instances WHERE process_instance_id = ?
     `).get(processInstanceId);
-    return row === undefined ? null : decodeRow(row);
+    return row === undefined ? null : requireOwnInstance(processInstanceId, decodeRow(row));
   }
 
   async listForReconciliation(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>> {
@@ -127,7 +128,7 @@ export class SqliteConfirmedProcessInstanceRepository
       WHERE process_instance_id = ? AND state = ?
       RETURNING *
     `).get(next, next, next, processInstanceId, expected);
-    return row === undefined ? null : decodeRow(row);
+    return row === undefined ? null : requireOwnInstance(processInstanceId, decodeRow(row));
   }
 
   async acknowledge(

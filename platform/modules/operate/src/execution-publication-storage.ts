@@ -464,7 +464,7 @@ function decodeByteText(value: unknown, name: string): string {
   if (!(value instanceof Uint8Array) || value.byteLength === 0) {
     throw new TypeError(`${name} must be nonempty bytes`);
   }
-  const decoded = new TextDecoder("utf-8", { fatal: true }).decode(value);
+  const decoded = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(value);
   if (!Buffer.from(decoded, "utf8").equals(Buffer.from(value))) {
     throw new TypeError(`${name} must be exact UTF-8`);
   }

@@ -64,8 +64,11 @@ export interface MessageStartPublicationRepository {
     record: NewMessageStartPublicationRecord,
   ): Promise<MessageStartPublicationReservation>;
   get(publicationId: string): Promise<MessageStartPublicationRecord | null>;
-  /** The publication IDs of the open rows, so that one that does not decode is found and reported by itself. */
-  listForReconciliation(): Promise<ReadonlyArray<string>>;
+  /**
+   * The publication IDs of the open rows, so that one that does not decode is found and reported by itself; an ID that
+   * itself cannot be read goes to `reportUnreadable`.
+   */
+  listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>>;
   compareAndSet(
     publicationId: string,
     expected: MessageStartPublicationState,

@@ -27,7 +27,7 @@ import {
 import type { CompiledDefinition } from "./definition.js";
 import { engineHostRefusal } from "./definition.js";
 import { engineDeploymentScope, programChanged, programSha256, scopeIssuedBy, type EngineDeploymentScope } from "./definition-deployment.js";
-import { engineDeploymentRequestId, engineHostConfig, type EngineHost } from "./host.js";
+import { engineDeploymentRequestId, engineHostConfig, engineProcessWorkflowId, type EngineHost } from "./host.js";
 
 export type PreparedStart = Readonly<{
   compiled: CompiledDefinition;
@@ -142,7 +142,8 @@ export type StartDispatch =
  * only cannot tell a reading that failed here from a lost start, so it reads the deployment beforehand. A Workflow ID already
  * taken by a chain with the same intent is this start, retried, answering that start's own verdict; with another intent it
  * is a different start holding the address. A start the kernel did not commit is rejected with the kernel's code. A retry
- * racing a start that is not confirmed yet throws, as a lost response does, for a later description to settle.
+ * racing a start that is not confirmed yet throws, as a lost response does, for a later description to settle; so does one
+ * whose taken address shows no chain, since evidence that is missing says nothing about who holds it.
  */
 export async function dispatchStart(host: EngineHost, prepared: PreparedStart, deployment: EngineDeploymentScope):
   Promise<StartDispatch> {
@@ -174,7 +175,10 @@ export async function dispatchStart(host: EngineHost, prepared: PreparedStart, d
     };
   }
   const described = await host.processes.describe(prepared.workflowId);
-  if (described === null || !holdsStart(host, described, prepared.intent)) {
+  if (described === null) {
+    throw new Error(`${prepared.workflowId} is taken and shows no Workflow, so the start is not confirmed yet.`);
+  }
+  if (!holdsStart(host, described, prepared.intent)) {
     return {
       kind: StartDispatchKind.IntegrityFailure,
       failure: { code: "startAddressTaken", evidence: "Another start already holds this process instance's host address." },
@@ -248,6 +252,20 @@ export async function describeStart(
   } catch {
     return EngineStartDescriptionStatus.Unavailable;
   }
+}
+
+/**
+ * What the chain the population started for `processInstanceId` says of its start, `missing` when Temporal retains none
+ * or another start holds the address.
+ */
+export async function populationInstanceStart(host: EngineHost, processInstanceId: string): Promise<
+  EngineStartDescriptionStatus.Matching | EngineStartDescriptionStatus.Pending |
+  EngineStartDescriptionStatus.NotCommitted | EngineStartDescriptionStatus.Missing
+> {
+  const described = await host.processes.describe(engineProcessWorkflowId(host.population.population, processInstanceId));
+  return described !== null && populationStarted(described.memo)?.processInstanceId === processInstanceId
+    ? retainedStartVerdict(host, described)
+    : EngineStartDescriptionStatus.Missing;
 }
 
 /** The instance the chain with `memo` hosts, whoever started it; `null` for a chain neither the engine nor its population started. */

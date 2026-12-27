@@ -189,7 +189,7 @@ export class DefinitionScheduleService {
    */
   async reconcileAll(options: StartRecoveryOptions): Promise<void> {
     await recoverAtStart(
-      await this.#dependencies.schedules.listForReconciliation(),
+      await this.#dependencies.schedules.listForReconciliation(options.reportFailure),
       (reference) => this.reconcileSchedule(reference),
       options,
     );
@@ -389,7 +389,7 @@ export class DefinitionScheduleService {
     knownBytes?: Uint8Array,
   ): Promise<DefinitionScheduleRecord> {
     const input = await this.#hostInput(record, knownBytes);
-    return await this.#judge(record, await this.#dependencies.host.createOrCompare(input), input, false);
+    return await this.#judge(record, this.#dependencies.host.createOrCompare(input), input, false);
   }
 
   async #reconcileScheduled(
@@ -397,7 +397,7 @@ export class DefinitionScheduleService {
     knownBytes?: Uint8Array,
   ): Promise<DefinitionScheduleRecord> {
     const input = await this.#hostInput(record, knownBytes);
-    return await this.#judge(record, await this.#dependencies.host.inspect(input), input, false);
+    return await this.#judge(record, this.#dependencies.host.inspect(input), input, false);
   }
 
   async #reconcileCancelling(
@@ -407,9 +407,9 @@ export class DefinitionScheduleService {
     const input = await this.#hostInput(record, knownBytes);
     switch (record.cancellationOrigin) {
       case DefinitionScheduleState.CreatingHost:
-        return await this.#judge(record, await this.#dependencies.host.hold(input), input, true);
+        return await this.#judge(record, this.#dependencies.host.hold(input), input, true);
       case DefinitionScheduleState.Scheduled:
-        return await this.#judge(record, await this.#dependencies.host.pause(input), input, true);
+        return await this.#judge(record, this.#dependencies.host.pause(input), input, true);
       case null:
         throw new DefinitionScheduleIntegrityError(
           "cancelling schedule has no legal cancellation origin",
@@ -422,16 +422,21 @@ export class DefinitionScheduleService {
   /**
    * Applies a host answer to the row it was asked for. A row that moved on meanwhile is reconciled anew: its lifecycle only
    * goes forward, and what the host answered for the earlier state, such as an unexpected pause, says nothing against it.
+   * One that was even cleaned up meanwhile has nobody left to remove a Schedule this call created, answered or not, and
+   * Temporal keeps a paused one for good, so it is deleted here.
    */
   async #judge(
     record: DefinitionScheduleRecord,
-    result: DefinitionScheduleHostResult,
+    call: Promise<DefinitionScheduleHostResult>,
     input: DefinitionScheduleHostRequest,
     paused: boolean,
   ): Promise<DefinitionScheduleRecord> {
+    const [answer] = await Promise.allSettled([call]);
     const current = await this.#requireCurrent(record.reference);
+    if (current.cleanupComplete) await this.#dependencies.host.delete(input);
+    if (answer.status === "rejected") throw answer.reason;
     return current.state === record.state
-      ? await this.#applyHostResult(current, result, input, paused)
+      ? await this.#applyHostResult(current, answer.value, input, paused)
       : await this.#reconcileLifecycle(current, input.bytes);
   }
 
@@ -442,6 +447,7 @@ export class DefinitionScheduleService {
     paused: boolean,
   ): Promise<DefinitionScheduleRecord> {
     switch (result.phase) {
+      case DefinitionScheduleHostPhase.Unserved:
       case DefinitionScheduleHostPhase.IntegrityFailure:
         throw new DefinitionScheduleIntegrityError(result.evidence);
       case DefinitionScheduleHostPhase.Pending:

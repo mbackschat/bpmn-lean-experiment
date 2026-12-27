@@ -5,3 +5,4 @@ export * from "./recovery-candidate-pager.js";
 export * from "./recovery-contracts.js";
 export * from "./recovery-loop.js";
 export * from "./start-recovery.js";
+export { isUnrecoverableKey } from "./unrecoverable-key.js";

@@ -172,7 +172,7 @@ test("creating cancellation is terminal locally and needs no cleanup", async () 
     const cancelled = await repository.requestCancellation(reference("local-cancel"));
     assert.equal(cancelled?.state, DefinitionScheduleState.Cancelled);
     assert.equal(cancelled?.cleanupComplete, true);
-    assert.deepEqual(await repository.listForReconciliation(), []);
+    assert.deepEqual(await repository.listForReconciliation((error) => { throw error; }), []);
   });
 });
 
@@ -186,7 +186,7 @@ test("a row that does not decode is found by its identity for recovery and fails
     await repository.reserve(record("sound", 2));
     database.prepare("UPDATE definition_schedules SET due_at = 'never' WHERE schedule_id = 'broken'").run();
 
-    assert.deepEqual(await repository.listForReconciliation(), [reference("broken"), reference("sound")]);
+    assert.deepEqual(await repository.listForReconciliation((error) => { throw error; }), [reference("broken"), reference("sound")]);
     await assert.rejects(repository.get(reference("broken")));
     assert.equal((await repository.get(reference("sound")))?.state, DefinitionScheduleState.Creating);
     await assert.rejects(repository.listForDefinition({ processId: "Process_Timer", version: 1 }));

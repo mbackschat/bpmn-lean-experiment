@@ -7,6 +7,7 @@ import {
 } from "./recovery-contracts.js";
 import { recoveryBackoffMs } from "./recovery-backoff.js";
 import type {
+  FailLeaseInput,
   RecoveryHandlerOutcome,
   RecoveryLease,
   RecoveryLeaseStore,
@@ -22,6 +23,7 @@ import {
   validateBoundedInteger,
   validateNonnegativeBoundedInteger,
 } from "./recovery-values.js";
+import { isUnrecoverableKey } from "./unrecoverable-key.js";
 
 type MutableRun = {
   claimed: number;
@@ -108,6 +110,10 @@ export class RecoveryLoop {
   }
 
   async #handleLease(lease: RecoveryLease, run: MutableRun): Promise<void> {
+    if (isUnrecoverableKey(lease.itemKey)) {
+      await this.#fail(lease, { failureCode: "unrecoverableKey", failureEvidence: lease.itemKey }, run);
+      return;
+    }
     const handlerLease = snapshotLease(lease);
     const fencedLease = snapshotLease(lease);
     let outcome: RecoveryHandlerOutcome;
@@ -148,18 +154,20 @@ export class RecoveryLoop {
         case RecoveryHandlerOutcomeKind.Retry:
           await this.#applyRetry(fencedLease, { retryDelayMs: this.#options.retryDelayMs }, run);
           return;
-        case RecoveryHandlerOutcomeKind.Fail: {
-          const failure = snapshotFailure(outcome);
-          recordMutation(
-            await this.#store.fail(fencedLease, failure),
-            run,
-            "permanentlyFailed",
-          );
+        case RecoveryHandlerOutcomeKind.Fail:
+          await this.#fail(fencedLease, outcome, run);
           return;
-        }
         default:
           throw new TypeError("recovery handler returned an unknown outcome kind");
       }
+    } catch {
+      run.errors += 1;
+    }
+  }
+
+  async #fail(lease: RecoveryLease, failure: FailLeaseInput, run: MutableRun): Promise<void> {
+    try {
+      recordMutation(await this.#store.fail(lease, snapshotFailure(failure)), run, "permanentlyFailed");
     } catch {
       run.errors += 1;
     }

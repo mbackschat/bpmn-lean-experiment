@@ -26,6 +26,7 @@ import {
   recoverBpmnDefinitionSchedule,
   pauseBpmnDefinitionSchedule,
   type EngineDefinitionScheduleBindingRequest,
+  type EngineDefinitionScheduleResult,
   type EngineReservedDefinitionScheduleRequest,
 } from "@bpmn-lean/engine-api";
 
@@ -244,7 +245,7 @@ test("a missing Schedule is created only while the deployment serves the registe
   const reduced = { ...host, served: { ...host.served, timers: false } };
   const selected = await request(host);
   const missing = await recoverBpmnDefinitionSchedule({ ...selected, host: reduced });
-  assert.equal(missing.status === EngineDefinitionScheduleStatus.Rejected && missing.failure.code, "host.timers");
+  assert.equal(missing.status === EngineDefinitionScheduleStatus.Unserved && missing.failure.code, "host.timers");
   assert.deepEqual(host.schedules.created, []);
   await createBpmnDefinitionSchedule(selected);
   assert.deepEqual(await recoverBpmnDefinitionSchedule({ ...selected, host: reduced }), { status: EngineDefinitionScheduleStatus.Pending, paused: false });
@@ -260,6 +261,31 @@ test("pause expects the Schedule paused afterwards; delete removes one that is n
   assert.equal(await deleteBpmnDefinitionSchedule({ host, scheduleId: other.scheduleId }), true);
   assert.deepEqual(host.schedules.deleted, [other.scheduleId]);
 });
+
+for (const retained of [true, false]) {
+  test(`a firing whose Schedule Temporal forgot is ${retained ? "found by the instance it started" : "uncertain once its instance is forgotten too"}`, async () => {
+    let now = 1_000;
+    const host = testHost(undefined, () => now);
+    const selected = await request(host);
+    await createBpmnDefinitionSchedule(selected);
+    now = due;
+    await host.schedules.fire(selected.scheduleId);
+    now += 8 * 24 * 3_600_000;
+    await host.schedules.delete(selected.scheduleId);
+    const asked = retained ? selected
+      : { ...selected, host: { ...host, processes: { ...host.processes, describe: async () => null } } };
+    const expect = async (answer: Promise<EngineDefinitionScheduleResult>, code: EngineDefinitionScheduleIntegrityCode) => {
+      const result = await answer;
+      if (retained) assert.equal(result.status === EngineDefinitionScheduleStatus.Started && result.processInstanceId, selected.processInstanceId);
+      else assert.equal(result.status === EngineDefinitionScheduleStatus.IntegrityFailure && result.failure.code, code);
+    };
+    await expect(inspectBpmnDefinitionSchedule(asked), EngineDefinitionScheduleIntegrityCode.ScheduleMissing);
+    await expect(pauseBpmnDefinitionSchedule(asked), EngineDefinitionScheduleIntegrityCode.ScheduleMissing);
+    await expect(recoverBpmnDefinitionSchedule(asked), EngineDefinitionScheduleIntegrityCode.FiringUnwitnessed);
+    await host.schedules.delete(selected.scheduleId);
+    await expect(holdBpmnDefinitionSchedule(asked), EngineDefinitionScheduleIntegrityCode.FiringUnwitnessed);
+  });
+}
 
 test("a selected Timer start the definition does not publish is capability drift", async () => {
   const host = testHost();

@@ -12,6 +12,7 @@ import type {
   PostgresqlRow,
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
 import {
   ExecutionPublicationProjectionStatus,
@@ -370,7 +371,7 @@ function exactByteText(value: unknown): string {
   if (!(value instanceof Uint8Array) || value.byteLength === 0) {
     throw new TypeError("metrics byte text is invalid");
   }
-  const decoded = new TextDecoder("utf-8", { fatal: true }).decode(value);
+  const decoded = decodeExactText(value);
   if (!Buffer.from(decoded, "utf8").equals(Buffer.from(value))) {
     throw new TypeError("metrics byte text is not exact UTF-8");
   }

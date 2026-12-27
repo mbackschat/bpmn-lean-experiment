@@ -17,11 +17,19 @@ import type { EngineHostRuntime } from "@bpmn-lean/platform-engine-gateway";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 import {
   ConfirmedProcessInstancePublicationService,
+  DefinitionScheduleConflictError,
+  DefinitionScheduleIntegrityError,
   DefinitionScheduleService,
   DefinitionScheduleState,
   InMemoryConfirmedProcessInstanceRepository,
+  PostgresqlDefinitionsRecoveryStepKind,
 } from "@bpmn-lean/platform-definitions";
-import type { DefinitionScheduleHost, ExactArtifactStore, NewDefinitionMetadata } from "@bpmn-lean/platform-definitions";
+import type {
+  DefinitionScheduleHost,
+  ExactArtifactStore,
+  NewDefinitionMetadata,
+  PostgresqlDefinitionsRecoveryStepResult,
+} from "@bpmn-lean/platform-definitions";
 
 import type { EngineChangeScheduleStore } from "./definition-schedule-engine-change-contract.ts";
 
@@ -30,6 +38,8 @@ const due = 2_000;
 const dueAt = new Date(due).toISOString();
 /** Long after the occurrence, by every clock involved. */
 const longAfter = 1_000_000;
+/** Longer than Temporal keeps a Schedule that has nothing left to do. */
+const forgottenAfter = 8 * 24 * 3_600_000;
 const hostScheduleId = "host-schedule";
 
 /** Holds one call until `release`, and tells when it was reached. */
@@ -88,6 +98,50 @@ export function registerScheduleCancellationContract(
     });
   }
 
+  for (const [who, late] of [
+    ["request", (fixture) => fixture.service().delete(fixture.reference)],
+    ["recovery", async (fixture) => { await fixture.recover(); }],
+  ] as ReadonlyArray<readonly [string, (fixture: Awaited<ReturnType<typeof scheduleFixture>>) => Promise<unknown>]>) {
+    for (const answered of [true, false]) {
+      scenario(`the paused create a ${who} sent before the cleanup is removed after it, its reply ${answered ? "received" : "lost"}`, async (fixture) => {
+        await fixture.reserveInterrupted();
+        await fixture.schedules.requestCancellation(fixture.reference);
+        fixture.at(longAfter);
+        const held = gate();
+        fixture.beforeNextCreate(held.pass, answered);
+        const stale = late(fixture).catch((error: unknown) => assert.match(String(error), /reply was lost/u));
+        await held.reached;
+        await fixture.service().delete(fixture.reference);
+        assert.equal((await fixture.schedules.get(fixture.reference))?.cleanupComplete, true);
+        held.release();
+        await stale;
+        assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "absent"]);
+      });
+    }
+  }
+
+  for (const cancelled of [false, true]) {
+    scenario(`a firing whose Schedule Temporal forgot before its row learned of it is ${cancelled ? "no cancellation" : "started, not missed"}`, async (fixture) => {
+      await fixture.reserveInterrupted("after");
+      fixture.at(due);
+      await fixture.host.schedules.fire(hostScheduleId);
+      fixture.at(due + forgottenAfter);
+      await fixture.host.schedules.delete(hostScheduleId);
+      if (cancelled) await assert.rejects(fixture.service().delete(fixture.reference), DefinitionScheduleConflictError);
+      else assert.deepEqual(await fixture.recover(), []);
+      assert.equal((await fixture.schedules.get(fixture.reference))?.state, DefinitionScheduleState.Started);
+    });
+
+    scenario(`a reservation ${cancelled ? "cancelled" : "recovered"} once Temporal may have forgotten its Schedule stays undecided`, async (fixture) => {
+      await fixture.reserveInterrupted();
+      fixture.at(due + forgottenAfter);
+      if (cancelled) await assert.rejects(fixture.service().delete(fixture.reference), DefinitionScheduleIntegrityError);
+      else assert.equal((await fixture.recover()).length, 1);
+      assert.equal((await fixture.schedules.get(fixture.reference))?.state,
+        cancelled ? DefinitionScheduleState.Cancelling : DefinitionScheduleState.CreatingHost);
+    });
+  }
+
   scenario("a cancelled Schedule is deleted once a late create could no longer fire", async (fixture) => {
     await fixture.service().put({ ...fixture.reference, dueAt });
     await fixture.service().delete(fixture.reference);
@@ -133,7 +187,8 @@ export function registerScheduleCancellationContract(
   scenario("a deployment that stopped serving the program creates no missing Schedule, and still cancels the reservation", async (fixture) => {
     await fixture.reserveInterrupted();
     fixture.serve({ timers: false });
-    assert.equal((await fixture.recover()).length, 1);
+    const [failure, ...others] = await fixture.recover();
+    assert.deepEqual([fixture.retries(failure), others], [true, []]);
     assert.deepEqual(fixture.host.schedules.created, []);
     assert.equal((await fixture.service().delete(fixture.reference))?.status, DefinitionScheduleState.Cancelled);
     assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "paused"]);
@@ -154,12 +209,15 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
   const bytes = new Uint8Array(await readFile(new URL("../../../../../scenarios/timer-start-event/process.bpmn", import.meta.url)));
   let now = 1_000;
   const { host } = createMemoryEngineHostRuntime({ taskQueue: profile, now: () => now });
-  const waiting: Array<() => Promise<void>> = [];
+  const waiting: Array<Readonly<{ step: () => Promise<void>; answered: boolean }>> = [];
   const schedules: EngineHostRuntime["host"]["schedules"] = {
     ...host.schedules,
     create: async (request) => {
-      await waiting.shift()?.();
-      return await host.schedules.create(request);
+      const next = waiting.shift();
+      await next?.step();
+      const creation = await host.schedules.create(request);
+      if (next?.answered === false) throw new Error("the create's reply was lost");
+      return creation;
     },
   };
   let served = host.served;
@@ -218,7 +276,10 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
     schedules: store.schedules,
     at: (epochMs: number) => { now = epochMs; },
     serve: (changed: Partial<typeof served>) => { served = { ...served, ...changed }; },
-    beforeNextCreate: (step: () => Promise<void>) => { waiting.push(step); },
+    beforeNextCreate: (step: () => Promise<void>, answered = true) => { waiting.push({ step, answered }); },
+    /** Whether recovery tries again after `failure`: a local platform does at its next start, the worker unless it failed for good. */
+    retries: (failure: unknown) => failure instanceof Error ||
+      (failure as PostgresqlDefinitionsRecoveryStepResult).kind === PostgresqlDefinitionsRecoveryStepKind.Retry,
     recover: () => store.recover(service(), gateway),
     /** Leaves the row reserved at the host, the platform having stopped before or after its create call. */
     reserveInterrupted: async (when: "before" | "after" = "before") => {

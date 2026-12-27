@@ -146,6 +146,17 @@ export function requireState(value: string): ConfirmedProcessInstanceState {
   throw new TypeError("stored confirmed Process-instance state is invalid");
 }
 
+/** The row a store returned for `processInstanceId`; one stored under another identity may not be followed, moved or answered from. */
+export function requireOwnInstance(
+  processInstanceId: string,
+  record: ConfirmedProcessInstanceRecord,
+): ConfirmedProcessInstanceRecord {
+  if (record.instance.processInstanceId !== processInstanceId) {
+    throw new ConfirmedProcessInstanceIntegrityError(processInstanceId, "the store answered with another instance's row");
+  }
+  return record;
+}
+
 export function requireAllowedTransition(
   expected: ConfirmedProcessInstanceState,
   next: ConfirmedProcessInstanceState,

@@ -90,6 +90,21 @@ export function projectDefinitionSchedule(
   }
 }
 
+/** The row a store returned for `reference`; one stored under another identity may not be followed, moved or answered from. */
+export function requireOwnSchedule(
+  reference: DefinitionScheduleReference,
+  record: DefinitionScheduleRecord,
+): DefinitionScheduleRecord {
+  if (
+    record.reference.processId !== reference.processId ||
+    record.reference.version !== reference.version ||
+    record.reference.scheduleId !== reference.scheduleId
+  ) {
+    throw new DefinitionScheduleIntegrityError("the store answered with another schedule's row");
+  }
+  return record;
+}
+
 export function requireScheduleReference(
   reference: DefinitionScheduleReference,
 ): void {

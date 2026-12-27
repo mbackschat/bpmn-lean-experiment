@@ -2,6 +2,7 @@ import type {
   PostgresqlRow,
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 import { columnKey, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
 import type {
   RecoveryCandidatePage,
@@ -49,7 +50,6 @@ export type DefinitionsRecoveryCandidate =
 const candidateLimit = 10_000;
 const itemKeyByteLimit = 4_096;
 const encoder = new TextEncoder();
-const decoder = new TextDecoder("utf-8", { fatal: true });
 
 /** Bounded, read-only candidate discovery for shared Definitions recovery; one source keeps the place of every family. */
 export class PostgresqlDefinitionsRecoveryCandidateSource {
@@ -225,7 +225,7 @@ export function decodeDefinitionsRecoveryCandidateKey(
   }
   let value: unknown;
   try {
-    value = JSON.parse(decoder.decode(itemKey));
+    value = JSON.parse(decodeExactText(itemKey));
   } catch (cause: unknown) {
     throw new TypeError("Definitions recovery candidate key is not UTF-8 JSON", {
       cause,
@@ -311,7 +311,7 @@ function decodeByteText(value: unknown): string {
   if (!(value instanceof Uint8Array)) {
     throw new TypeError("PostgreSQL Definitions recovery identity must be bytea");
   }
-  const decoded = decoder.decode(value);
+  const decoded = decodeExactText(value);
   requireIdentity(decoded, "PostgreSQL recovery identity");
   return decoded;
 }

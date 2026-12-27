@@ -6,6 +6,7 @@ import type {
 import { recoveryBounds } from "./recovery-contracts.js";
 import type { RecoveryCandidatePage } from "./recovery-contracts.js";
 import { validateBoundedInteger } from "./recovery-values.js";
+import { unrecoverableKey } from "./unrecoverable-key.js";
 
 /** What identifies one member, never null, in the order the pages follow, as SQL and as values. */
 export type RecoveryCandidateKey = Readonly<{
@@ -39,7 +40,8 @@ export type RecoveryCandidatePopulation = Readonly<{
  * member may stay a candidate for good, as an open instance or a permanently failed item does, and a
  * page that always began at the lowest key would never reach those behind it. The place lives with
  * this pager, so its owner keeps one for as long as it polls, and a restarted worker begins again at
- * the lowest key. A page is returned in key order, holds each member once, and has detached keys.
+ * the lowest key. A page is returned in key order, holds each member once, and has detached keys. A member whose key
+ * names no lease is in it under an `unrecoverableKey`, so that it holds up no other.
  */
 export class RecoveryCandidatePager {
   /** The key of the last member of each family's previous page, in the cycle's order. */
@@ -58,7 +60,15 @@ export class RecoveryCandidatePager {
       values: [limit, ...(place ?? [])],
     });
     const last = result.rows.filter((row) => row.wrapped).at(-1) ?? result.rows.at(-1);
-    const keys = result.rows.map((row) => detachedKey(itemKey(row)));
+    const keys = result.rows.map((row) => {
+      try {
+        const made = detachedKey(itemKey(row));
+        if (made.byteLength <= recoveryBounds.itemKeyBytes) return made;
+      } catch {
+        // The row itself is at fault: its family's other members have keys.
+      }
+      return unrecoverableKey(key.of(row));
+    });
     if (last !== undefined) this.#places.set(family, key.of(last));
     return asPage(keys);
   }
@@ -104,11 +114,10 @@ function pageStatement({ text, key: { columns, place } }: RecoveryCandidatePopul
 }
 
 function onlyColumn(key: RecoveryCandidateKey): (row: PostgresqlRow) => unknown {
-  return (row) => {
-    const [value, ...others] = key.of(row);
-    if (others.length > 0) throw new TypeError("a recovery population with several key columns must encode its item key");
-    return value;
-  };
+  if (key.columns.includes(",")) {
+    throw new TypeError("a recovery population with several key columns must encode its item key");
+  }
+  return (row) => key.of(row)[0];
 }
 
 function detachedKey(value: unknown): Uint8Array {

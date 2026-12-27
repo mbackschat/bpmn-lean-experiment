@@ -103,6 +103,17 @@ export function equalMessageStart(
     left.channel.messageId === right.channel.messageId;
 }
 
+/** The row a store returned for `publicationId`; one stored under another identity may not be followed, moved or answered from. */
+export function requireOwnPublication(
+  publicationId: string,
+  record: MessageStartPublicationRecord,
+): MessageStartPublicationRecord {
+  if (record.publicationId !== publicationId) {
+    throw new MessageStartPublicationIntegrityError("the store answered with another publication's row");
+  }
+  return record;
+}
+
 export function requirePublicationId(publicationId: string): void {
   requireIdentity(publicationId, "publicationId");
 }

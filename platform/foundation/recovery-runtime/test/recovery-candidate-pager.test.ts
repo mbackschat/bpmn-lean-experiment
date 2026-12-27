@@ -4,7 +4,7 @@ import type { SQLInputValue } from "node:sqlite";
 import { test } from "node:test";
 
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { columnKey, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+import { columnKey, isUnrecoverableKey, recoveryBounds, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
 import type {
   RecoveryCandidatePage,
   RecoveryCandidatePopulation,
@@ -78,6 +78,26 @@ test("each family keeps its own place, and a singleton has none", async () => {
   assert.deepEqual(texts(await pager.singleton(session, key, items.text)), ["stream"]);
   assert.deepEqual(texts(await pager.singleton(session, key, items.text)), ["stream"]);
   assert.deepEqual(await pager.singleton(session, key, "SELECT id FROM items WHERE state = 'lost'"), []);
+});
+
+test("a member whose key cannot name a lease takes its turn under a key of its own and holds up no other", async () => {
+  const { database, session } = open();
+  for (const id of ["a", "b", "c"]) insertItem(database, id);
+  const population: RecoveryCandidatePopulation = {
+    ...items,
+    itemKey: ({ id }) => {
+      if (text(id) === "a") throw new TypeError("the key does not decode");
+      return text(id) === "b" ? new Uint8Array(recoveryBounds.itemKeyBytes + 1) : id as Uint8Array;
+    },
+  };
+  const pager = new RecoveryCandidatePager();
+  const first = await pager.page(session, population, 2);
+  const second = await pager.page(session, population, 1);
+  assert.deepEqual([...first, ...second].map(isUnrecoverableKey), [true, true, false]);
+  assert.deepEqual(texts(second), ["c"]);
+  assert.notDeepEqual(first[0], first[1]);
+  assert.deepEqual(await pager.page(session, population, 2), first, "it keeps its key");
+  for (const key of first) assert.ok(key.byteLength <= recoveryBounds.itemKeyBytes);
 });
 
 test("a recovery loop takes its candidates from the shared pager alone", () => {

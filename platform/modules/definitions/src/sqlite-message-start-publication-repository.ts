@@ -1,5 +1,6 @@
 import { messageStartPublicationsTableSql } from "./definition-sqlite-tables.js";
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
+import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 
@@ -22,6 +23,7 @@ import type {
   MessageStartPublicationReservation,
   NewMessageStartPublicationRecord,
 } from "./message-start-publication-contracts.js";
+import { requireOwnPublication } from "./message-start-publication-values.js";
 
 const defaultBusyTimeoutMs = 5_000;
 
@@ -80,12 +82,12 @@ implements MessageStartPublicationRepository {
     return this.#get(publicationId);
   }
 
-  async listForReconciliation(): Promise<ReadonlyArray<string>> {
-    return this.#database.prepare(`
+  async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>> {
+    return readableItems(this.#database.prepare(`
       SELECT publication_id FROM message_start_publications
       WHERE state IN ('reserved', 'starting', 'indeterminate', 'accepted')
       ORDER BY publication_id COLLATE BINARY ASC
-    `).all().map((row) => requireNonemptyString(row, "publication_id"));
+    `).all(), (row) => requireNonemptyString(row, "publication_id"), reportUnreadable);
   }
 
   async compareAndSet(
@@ -100,7 +102,7 @@ implements MessageStartPublicationRepository {
       WHERE publication_id = ? AND state = ?
       RETURNING *
     `).get(next, publicationId, expected);
-    return row === undefined ? null : decodeRecord(row);
+    return row === undefined ? null : requireOwnPublication(publicationId, decodeRecord(row));
   }
 
   close(): void {
@@ -114,7 +116,7 @@ implements MessageStartPublicationRepository {
       ${selectColumns}
       WHERE publication_id = ?
     `).get(publicationId);
-    return row === undefined ? null : decodeRecord(row);
+    return row === undefined ? null : requireOwnPublication(publicationId, decodeRecord(row));
   }
 
   #require(publicationId: string): MessageStartPublicationRecord {

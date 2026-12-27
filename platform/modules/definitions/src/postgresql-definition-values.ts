@@ -5,6 +5,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
+import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
 import type {
   DefinitionMetadata,
@@ -18,7 +19,6 @@ import {
 
 const sha256Pattern = /^[0-9a-f]{64}$/u;
 const utf8Encoder = new TextEncoder();
-const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
 export function snapshotNewDefinitionMetadata(
   metadata: NewDefinitionMetadata,
@@ -121,7 +121,7 @@ export function encodeBoundHumanTaskCatalog(
   ) {
     throw new TypeError("Human Task catalog identity does not match its definition");
   }
-  return utf8Decoder.decode(serializeHumanTaskCatalogV1(catalog));
+  return decodeExactText(serializeHumanTaskCatalogV1(catalog));
 }
 
 export function decodeBoundHumanTaskCatalog(
@@ -131,7 +131,7 @@ export function decodeBoundHumanTaskCatalog(
   const encoded = requireNullableString(row, "human_task_catalog_json");
   if (encoded === null) return null;
   const catalog = decodeCanonicalHumanTaskCatalogV1(utf8Encoder.encode(encoded));
-  const canonical = utf8Decoder.decode(serializeHumanTaskCatalogV1(catalog));
+  const canonical = decodeExactText(serializeHumanTaskCatalogV1(catalog));
   if (
     canonical !== encoded ||
     catalog.processId !== reference.processId ||
@@ -196,7 +196,7 @@ export function requireByteText(row: PostgresqlRow, field: string): string {
     throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
   }
   try {
-    return utf8Decoder.decode(value);
+    return decodeExactText(value);
   } catch (error: unknown) {
     throw new TypeError(`PostgreSQL stored value has invalid ${field}`, {
       cause: error,

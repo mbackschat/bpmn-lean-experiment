@@ -2,6 +2,7 @@ import type {
   PostgresqlRuntime,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
 import type { HumanTaskCatalogReader } from "./human-task-catalog-reader.js";
 import { readBoundHumanTaskDefinition } from "./human-task-catalog-reader.js";
@@ -193,7 +194,7 @@ export function decodeWorkSnapshotCandidateKey(value: Uint8Array): string {
   }
   let decoded: string;
   try {
-    decoded = new TextDecoder("utf-8", { fatal: true }).decode(value);
+    decoded = decodeExactText(value);
   } catch {
     throw new TypeError("Work snapshot candidate key must be nonempty exact UTF-8");
   }

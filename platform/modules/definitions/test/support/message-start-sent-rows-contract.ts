@@ -11,6 +11,7 @@ import {
   ConfirmedProcessInstancePublicationService,
   DefinitionsRecoveryFamily,
   InMemoryConfirmedProcessInstanceRepository,
+  MessageStartPublicationConflictError,
   MessageStartPublicationIntegrityError,
   MessageStartPublicationService,
   MessageStartPublicationState,
@@ -27,6 +28,7 @@ import type {
   MessageStartPublicationHost,
   MessageStartPublicationIdentityPolicy,
   MessageStartPublicationRepository,
+  NewMessageStartPublicationRecord,
 } from "@bpmn-lean/platform-definitions";
 
 import { testDeployment } from "./direct-start-host.ts";
@@ -114,12 +116,12 @@ type Fixture = Readonly<{
   host: ScriptedHost;
   /** A platform process over the store; its reads and identities may differ from the first one's. */
   reader: (changed?: Partial<MessageStartRowReader>) => MessageStartRowReader;
-  put: (reader?: MessageStartRowReader) => Promise<unknown>;
+  put: (reader?: MessageStartRowReader, version?: number) => Promise<unknown>;
   get: (reader?: MessageStartRowReader) => Promise<Awaited<ReturnType<MessageStartPublicationService["get"]>>>;
   recover: (reader?: MessageStartRowReader) => Promise<void>;
   state: () => Promise<MessageStartPublicationState | undefined>;
   /** Stores the publication and leaves it in `state`, sent at most once. */
-  leaveIn: (state: MessageStartPublicationState) => Promise<void>;
+  leaveIn: (state: MessageStartPublicationState, stored?: Partial<NewMessageStartPublicationRecord>) => Promise<void>;
   /** Another process moves the row along `states`. */
   move: (...states: MessageStartPublicationState[]) => Promise<void>;
 }>;
@@ -282,6 +284,18 @@ export function registerMessageStartSentRowsContract(name: string, open: () => P
       });
     }
 
+    scenario(`the one dispatch of ${step} that started accepts a row a reader left indeterminate meanwhile, asking nothing more`, async (fixture) => {
+      await fixture.leaveIn(Reserved);
+      fixture.host.description = "missing";
+      fixture.host.answers.start = async () => {
+        assert.equal((await fixture.get())?.status, "indeterminate");
+        return { status: "started" };
+      };
+      await fixture[judge]();
+      assert.equal(await fixture.state(), Accepted);
+      assert.equal(fixture.host.calls.filter((call) => call === "describe").length, 1, "only the reader asked");
+    });
+
     scenario(`a refused dispatch of ${step} does not end a row another process saw accepted`, async (fixture) => {
       await fixture.leaveIn(Reserved);
       fixture.host.answers.start = async () => {
@@ -326,6 +340,24 @@ export function registerMessageStartSentRowsContract(name: string, open: () => P
     }
   }
 
+  for (const state of [Reserved, Starting, Indeterminate, Accepted] as const) {
+    scenario(`a request for a row left ${state} that contradicts itself ends it, whatever it asks for`, async (fixture) => {
+      const { definition } = fixture.store;
+      const [published] = definition.startCapabilities.messageStarts;
+      assert(published !== undefined);
+      await fixture.leaveIn(state, { messageStart: { ...published, startEventId: "Unpublished" } });
+      await assert.rejects(fixture.put(), MessageStartPublicationIntegrityError);
+      assert.equal(await fixture.state(), IntegrityFailure);
+    });
+
+    scenario(`another request for a valid row left ${state} conflicts and changes nothing`, async (fixture) => {
+      await fixture.leaveIn(state);
+      await assert.rejects(fixture.put(fixture.reader(), fixture.store.definition.version + 1), MessageStartPublicationConflictError);
+      assert.equal(await fixture.state(), state);
+      assert.deepEqual(fixture.host.calls, []);
+    });
+  }
+
   for (const [step, judge] of [["a request", "get"], ["recovery", "recover"]] as const) {
     scenario(`${step} ends an open row whose stored definition is not the catalog's`, async (fixture) => {
       await fixture.leaveIn(Starting);
@@ -368,10 +400,11 @@ function fixtureOver(store: MessageStartRowStore): Fixture {
   };
   return {
     store, host, reader, state, move,
-    put: async (own = reader()) => await service(own).put(publicationId, request),
+    put: async (own = reader(), version = definition.version) =>
+      await service(own).put(publicationId, { ...request, definition: { ...request.definition, version } }),
     get: async (own = reader()) => await service(own).get(publicationId),
     recover: async (own = reader()) => await store.recover(publicationId, own, service(own)),
-    leaveIn: async (wanted) => {
+    leaveIn: async (wanted, stored = {}) => {
       await publications.reserve({
         publicationId, definition, messageStart,
         identity: {
@@ -380,6 +413,7 @@ function fixtureOver(store: MessageStartRowStore): Fixture {
           workflowId: identities.workflowId(identities.processInstanceId(publicationId)),
         },
         intent: { protocol: "message-start-v1", intentSha256: "1".repeat(64) },
+        ...stored,
       });
       if (wanted !== Reserved) await move(Reserved, Starting, ...wanted === Starting ? [] : [wanted]);
     },

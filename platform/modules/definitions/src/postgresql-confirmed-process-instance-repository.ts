@@ -22,6 +22,7 @@ import {
   encodePublicInstance,
   requireAllowedTransition,
   requireDirectEvidencePair,
+  requireOwnInstance,
   requireState,
   sameIntent,
   samePublication,
@@ -79,7 +80,7 @@ export class PostgresqlConfirmedProcessInstanceRepository
       `,
       values: [encodePostgresqlText(processInstanceId)],
     });
-    return decodeOptionalRow(result.rows[0]);
+    return decodeOptionalRow(processInstanceId, result.rows[0]);
   }
 
   async listForReconciliation(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>> {
@@ -122,7 +123,7 @@ export class PostgresqlConfirmedProcessInstanceRepository
       `,
       values: [next, encodePostgresqlText(processInstanceId), expected],
     });
-    return decodeOptionalRow(result.rows[0]);
+    return decodeOptionalRow(processInstanceId, result.rows[0]);
   }
 
   async acknowledge(
@@ -146,7 +147,7 @@ export class PostgresqlConfirmedProcessInstanceRepository
       `,
       values: [encodePostgresqlText(processInstanceId)],
     });
-    return decodeOptionalRow(result.rows[0]);
+    return decodeOptionalRow(processInstanceId, result.rows[0]);
   }
 
   async #insert(
@@ -180,7 +181,7 @@ export class PostgresqlConfirmedProcessInstanceRepository
       });
       const insertedRow = inserted.rows[0];
       if (insertedRow !== undefined) {
-        return { inserted: true, record: decodeRow(insertedRow) };
+        return { inserted: true, record: requireOwnInstance(exact.instance.processInstanceId, decodeRow(insertedRow)) };
       }
       const existingResult = await session.query({
         text: `
@@ -211,9 +212,10 @@ export class PostgresqlConfirmedProcessInstanceRepository
 }
 
 function decodeOptionalRow(
+  processInstanceId: string,
   row: PostgresqlRow | undefined,
 ): ConfirmedProcessInstanceRecord | null {
-  return row === undefined ? null : decodeRow(row);
+  return row === undefined ? null : requireOwnInstance(processInstanceId, decodeRow(row));
 }
 
 export function decodePostgresqlConfirmedProcessInstanceRecord(

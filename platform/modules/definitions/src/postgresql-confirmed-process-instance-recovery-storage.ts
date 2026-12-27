@@ -10,6 +10,7 @@ import type {
 import {
   encodeDirectIntent,
   encodePublicInstance,
+  requireOwnInstance,
   sameStartCommandBytes,
   sameIntent,
   samePublication,
@@ -38,7 +39,7 @@ export async function readConfirmedRecoveryRecord(
   const row = result.rows[0];
   if (row === undefined) return null;
   try {
-    return decodePostgresqlConfirmedProcessInstanceRecord(row);
+    return requireOwnInstance(processInstanceId, decodePostgresqlConfirmedProcessInstanceRecord(row));
   } catch {
     throw new PostgresqlDefinitionsRecoveryStoredValueError();
   }

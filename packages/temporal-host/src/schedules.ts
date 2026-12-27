@@ -22,6 +22,12 @@ export const scheduleCatchupWindowMs = 60_000;
  */
 const scheduleTakeUpBoundMs = 2 * scheduleCatchupWindowMs;
 
+/**
+ * How long after its last event Temporal keeps a Schedule with nothing left to do before it forgets it and lets its
+ * identifier be used again (Server 1.31.2, `service/worker/scheduler/workflow.go`, `RetentionTime`); a paused one it keeps.
+ */
+const scheduleForgottenAfterMs = 7 * 24 * 60 * 60 * 1_000;
+
 /** The instant a Schedule fires the occurrence due at `dueMs`: the first whole UTC second not before it. */
 export function scheduleActionAtMs(dueMs: number): number {
   return Math.ceil(dueMs / 1_000) * 1_000;
@@ -53,12 +59,17 @@ export enum SchedulePhase {
    * after the instant or was paused across it. Nothing is left to fire.
    */
   Lapsed = "lapsed",
+  /**
+   * As `Lapsed`, but created so long after the action instant that Temporal may have forgotten an earlier Schedule of the
+   * identifier: this one's counters do not tell whether that one fired.
+   */
+  Unwitnessed = "unwitnessed",
   Drift = "drift",
   InvalidPhase = "invalidPhase",
 }
 
 export type ScheduleAssessment =
-  | { readonly phase: SchedulePhase.Pending | SchedulePhase.Firing | SchedulePhase.Lapsed; readonly paused: boolean }
+  | { readonly phase: SchedulePhase.Pending | SchedulePhase.Firing | SchedulePhase.Lapsed | SchedulePhase.Unwitnessed; readonly paused: boolean }
   | { readonly phase: SchedulePhase.Started; readonly paused: boolean; readonly workflowId: string }
   | { readonly phase: SchedulePhase.Missed; readonly paused: boolean }
   | { readonly phase: SchedulePhase.Drift | SchedulePhase.InvalidPhase; readonly evidence: string };
@@ -83,6 +94,8 @@ export interface StoredSchedule {
   /** Workflow IDs of the taken actions' firing Workflows, recent ones first-to-last, then running ones. */
   readonly recentWorkflowIds: readonly string[];
   readonly runningWorkflowIds: readonly string[];
+  /** When Temporal created the Schedule, by its clock. */
+  readonly createdAtEpochMs: number;
   /** When the host read this, by the reader's clock. */
   readonly observedAtEpochMs: number;
 }
@@ -131,6 +144,9 @@ function immutableDrift(stored: StoredSchedule, expected: ExpectedSchedule): str
  * `processTimeRange`), so an instant passed either way leaves the action unspent with none to come. Temporal spends the remaining action before it starts the Workflow and counts the action as taken
  * only after, so a read between the two shows neither; an action whose start failed shows the same for good, and
  * only the time tells them apart.
+ *
+ * Counters speak for the Schedule that holds the identifier now. Until Temporal can have forgotten one that fired, no
+ * other held it before; both instants compared for that are Temporal's own, so a late reader changes nothing.
  */
 export function assessSchedule(stored: StoredSchedule, expected: ExpectedSchedule): ScheduleAssessment {
   const drift = immutableDrift(stored, expected);
@@ -160,7 +176,9 @@ export function assessSchedule(stored: StoredSchedule, expected: ExpectedSchedul
   if (stored.remainingActions === 1 && stored.actionsTaken === 0 && stored.actionsMissed <= 1 && quiet &&
       stored.recentWorkflowIds.length === 0 && stored.runningWorkflowIds.length === 0 &&
       stored.nextActionEpochMs.length === 0) {
-    return { phase: stored.actionsMissed === 1 ? SchedulePhase.Missed : SchedulePhase.Lapsed, paused: stored.paused };
+    if (stored.actionsMissed === 1) return { phase: SchedulePhase.Missed, paused: stored.paused };
+    const only = stored.createdAtEpochMs < scheduleActionAtMs(expected.dueAtEpochMs) + scheduleForgottenAfterMs;
+    return { phase: only ? SchedulePhase.Lapsed : SchedulePhase.Unwitnessed, paused: stored.paused };
   }
   return { phase: SchedulePhase.InvalidPhase, evidence: "Schedule counters describe neither pending, firing, started, missed nor lapsed." };
 }

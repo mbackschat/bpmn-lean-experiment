@@ -8,6 +8,7 @@ import type {
   DefinitionScheduleReference,
   DefinitionScheduleTransition,
 } from "./definition-schedule-contracts.js";
+import { requireOwnSchedule } from "./definition-schedule-values.js";
 import {
   confirmProcessInstanceForRecovery,
 } from "./postgresql-confirmed-process-instance-recovery-storage.js";
@@ -42,7 +43,7 @@ export async function readDefinitionScheduleRecoveryRecord(
   const row = result.rows[0];
   if (row === undefined) return null;
   try {
-    return decodePostgresqlDefinitionScheduleRecord(row);
+    return requireOwnSchedule(reference, decodePostgresqlDefinitionScheduleRecord(row));
   } catch {
     throw new PostgresqlDefinitionsRecoveryStoredValueError();
   }

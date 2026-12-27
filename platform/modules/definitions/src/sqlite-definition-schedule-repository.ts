@@ -1,5 +1,6 @@
 import { definitionSchedulesTableSql } from "./definition-sqlite-tables.js";
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
+import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 
@@ -16,7 +17,7 @@ import {
   DefinitionScheduleIntegrityError,
   DefinitionScheduleState,
 } from "./definition-schedule-contracts.js";
-import { requireCanonicalDueAt } from "./definition-schedule-values.js";
+import { requireCanonicalDueAt, requireOwnSchedule } from "./definition-schedule-values.js";
 import { requireDefinitionDatabaseSchemaEpoch } from "./database-schema-epoch.js";
 import type {
   DefinitionScheduleCancellationOrigin,
@@ -101,17 +102,20 @@ implements DefinitionScheduleRepository {
       ${selectColumns}
       WHERE process_id = ? AND version = ?
       ORDER BY schedule_id COLLATE BINARY ASC
-    `).all(reference.processId, reference.version).map(decodeRecord);
+    `).all(reference.processId, reference.version).map((row) => {
+      const record = decodeRecord(row);
+      return requireOwnSchedule({ ...reference, scheduleId: record.reference.scheduleId }, record);
+    });
   }
 
-  async listForReconciliation(): Promise<ReadonlyArray<DefinitionScheduleReference>> {
-    return this.#database.prepare(`
+  async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<DefinitionScheduleReference>> {
+    return readableItems(this.#database.prepare(`
       SELECT process_id, version, schedule_id FROM definition_schedules
       WHERE state IN ('creating', 'creatingHost', 'scheduled', 'cancelling', 'started')
          OR cleanup_complete = 0
       ORDER BY process_id COLLATE BINARY ASC, version ASC,
         schedule_id COLLATE BINARY ASC
-    `).all().map(decodeReference);
+    `).all(), decodeReference, reportUnreadable);
   }
 
   async compareAndSet(
@@ -142,7 +146,7 @@ implements DefinitionScheduleRepository {
       reference.scheduleId,
       expected,
     );
-    return row === undefined ? null : decodeRecord(row);
+    return row === undefined ? null : requireOwnSchedule(reference, decodeRecord(row));
   }
 
   async requestCancellation(
@@ -236,7 +240,7 @@ implements DefinitionScheduleRepository {
       ${selectColumns}
       WHERE process_id = ? AND version = ? AND schedule_id = ?
     `).get(reference.processId, reference.version, reference.scheduleId);
-    return row === undefined ? null : decodeRecord(row);
+    return row === undefined ? null : requireOwnSchedule(reference, decodeRecord(row));
   }
 
   #require(reference: DefinitionScheduleReference): DefinitionScheduleRecord {
