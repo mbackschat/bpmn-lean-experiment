@@ -513,10 +513,10 @@ export function issueOccurrence(state: State, scope: ScopeOccurrenceId, element:
   return [issued, occurrenceId(scope, element, ordinal), ordinal];
 }
 
-export function signal(state: State, next: Signal): State { return signals(state, [next]); }
+export function signal(state: State, next: Signal): State { return signalAll(state, [next]); }
 
 /** `signal` for each of `next` in turn, in one copy of the batch: a loop queues thousands at once. */
-export function signals(state: State, next: readonly Signal[]): State { return { ...state, batchSignals: [...state.batchSignals, ...next] }; }
+export function signalAll(state: State, next: readonly Signal[]): State { return { ...state, batchSignals: [...state.batchSignals, ...next] }; }
 
 /**
  * Lean's `State.allTokens`: every queued token, the closure's queued content and the running micro-step's batch. A

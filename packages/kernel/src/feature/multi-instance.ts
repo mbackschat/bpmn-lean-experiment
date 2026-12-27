@@ -67,7 +67,7 @@ import {
   rollBack,
   leaveOutgoing,
   signal,
-  signals,
+  signalAll,
   type BeginRequest,
   type Binding,
   type EvalContext,
@@ -232,7 +232,7 @@ function holdsCounts(ctx: Ctx, variables: readonly Binding[], counts: Counts): b
  * before, where CIB's `createNextInstance` starts it (`SequentialMultiInstanceActivityBehavior:59`).
  */
 function queueInstances(ctx: Ctx, mode: MultiInstanceMode, requests: readonly BeginRequest[], state: State): State {
-  const signalled = (): State => signals(state, requests.map((request) => ({ tag: SignalTag.Begin, request })));
+  const signalled = (): State => signalAll(state, requests.map((request) => ({ tag: SignalTag.Begin, request })));
   switch (ctx.program.options.branchSchedule) {
     case BranchSchedule.OrderInvariant:
       return signalled();
