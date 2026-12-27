@@ -10,8 +10,8 @@ import { test } from "node:test";
 
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 import {
-  FailureTag, FanOutEntryTag, ReceiverTag, SignalAddressTag, cascadeBound, compareStrings, fanOutBegin, PendingTag, timerInstanceId, type FanOutEntry,
-  type FanOutMachine, type Program, type State,
+  FailureTag, FanOutEntryTag, ReceiverTag, SignalAddressTag, cascadeBound, compareStrings, fanOutBegin, keptDouble, PendingTag, timerInstanceId, type FanOutEntry,
+  type FanOutMachine, type Program, type State, type Value,
 } from "@bpmn-lean/kernel";
 
 import type { PopulationChain } from "../src/population-memory.ts";
@@ -113,6 +113,45 @@ test("a fan-out machine of 10,000 pending items crosses the wire flat and comes 
   const decoded = binding.machineFromWire(JSON.parse(JSON.stringify(wire)) as Wire);
   assert.equal(firstDisagreement(binding.machineToWire(decoded), wire), null);
   assert.equal(decoded.budget, machine.budget);
+});
+
+const negativeZero = 0x8000000000000000n;
+const outside = { kind: "double", bits: String(negativeZero) };
+
+test("a command is refused for a number no value can hold wherever it carries one", () => {
+  const values = [{ name: "x", value: { kind: "list", value: [outside] } }];
+  const publish = { commandId: "c", address: { name: "M" }, criteria: [], variables: [], mode: "any" };
+  const cases: readonly (readonly [string, JsonValue])[] = [
+    ["publish", { ...publish, variables: values }], ["publish", { ...publish, payload: outside }],
+    ["publish", { ...publish, localVariables: values }], ["publish", { ...publish, triggeredScopeVariables: values }],
+    ["publish", { ...publish, criteria: [{ target: { kind: "processVariable", name: "x" }, expected: outside }] }],
+    ["broadcast", { commandId: "c", address: { name: "S" }, variables: values }], ["evaluateConditions", { commandId: "c", variables: values }],
+  ];
+  for (const [kind, command] of cases) {
+    assert.throws(() => binding.populationPort.decodeCommand(kind, command), /codec\.valueOutsideDomain/u, JSON.stringify(command));
+  }
+});
+
+// A queue holds a command as it came and decodes it on use, and a Run that continues rebuilds the broadcast it was in.
+test("a queued command with a number no value can hold stops the ingress instead of being skipped", () => {
+  const command = { commandId: "c", address: { name: "S" }, variables: [{ name: "x", value: outside }] };
+  const [queued, ticket] = enqueueCommand(emptyIngress, "c", "broadcast", command, "d");
+  assert.notEqual(ticket, null);
+  assert.throws(() => advance(binding.populationPort as never, queued, 0), /codec\.valueOutsideDomain/u);
+});
+
+test("a broadcast under way whose stored state holds a number no value can hold is not resumed", () => {
+  const kept = keptDouble(0x3ff8000000000000n);
+  assert.ok(kept !== null);
+  const machine = fanOutBegin("c", [{ tag: PendingTag.Intent, emitter: "I", intent: {
+    address: { tag: SignalAddressTag.Named, name: "S" }, variables: [["x", { tag: "double", bits: kept } as unknown as Value]], businessKey: null,
+    origin: { processInstanceId: "I", element: "Throw", activation: 1 }, issuer: null,
+  } }], populationCapacity.receivers);
+  const stored = JSON.stringify(binding.machineToWire(machine));
+  assert.equal(JSON.stringify(binding.machineToWire(binding.machineFromWire(JSON.parse(stored) as Wire))), stored);
+  const damaged = stored.replace(String(kept), String(negativeZero));
+  assert.notEqual(damaged, stored);
+  assert.throws(() => binding.machineFromWire(JSON.parse(damaged) as Wire), /state-decode-value/u);
 });
 
 test("a full queue refuses a command before acceptance, and an emit is not counted against the queue's command capacity", () => {

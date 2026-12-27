@@ -176,6 +176,27 @@ for (const [where, host] of hosts) {
   });
 }
 
+for (const [where, host] of hosts) {
+  test(`a command with a number no value can hold is refused, whether its identifier is free, in flight or settled, ${where}`, async () => {
+    const { population, ask } = host();
+    await ask(() => population.registerDeployment({ deploymentRequestId: "D", digest: "digest", program: readable }));
+    const outside = { kind: "double", bits: "9223372036854775808" };
+    const sent = (commandId: string, over: Readonly<Record<string, JsonValue>>) =>
+      population.command("publish", { ...publication(commandId), ...over }) as Promise<{ readonly refused?: string }>;
+    const refusal = /^malformed-command: .*codec\.valueOutsideDomain/u;
+    const outsideVariable = { variables: [{ name: "x", value: outside }] };
+    assert.match((await ask(() => sent("next", outsideVariable))).refused ?? "", refusal);
+    assert.match((await ask(() => sent("nobody", { address: { name: "unheard" }, payload: outside }))).refused ?? "", refusal);
+    assert.deepEqual(await ask(() => population.result("next")), { kind: "unknown" });
+    const [answered, beside] = await ask(() => Promise.all([sent("next", {}), sent("next", outsideVariable)]));
+    assert.match(JSON.stringify(answered), new RegExp(await startedBy("next"), "u"));
+    assert.match(beside.refused ?? "", refusal);
+    const settled = await ask(() => population.result("next"));
+    assert.match((await ask(() => sent("next", outsideVariable))).refused ?? "", refusal);
+    assert.deepEqual(await ask(() => population.result("next")), settled);
+  });
+}
+
 for (const [what, program, failure] of [["cannot read", unreadable, /malformed-program: .*codec\.malformed/u], ["refuses", unadmitted, /work\.call\.calledProcessMissing/u]] as const) {
   test(`a continued Run whose program this version ${what} keeps its instance: the Workflow Task fails until a version takes it`, async () => {
     const { temporal } = overTemporal();
