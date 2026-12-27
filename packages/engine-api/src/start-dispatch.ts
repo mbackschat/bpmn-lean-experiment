@@ -26,11 +26,12 @@ import {
 } from "./common.js";
 import type { CompiledDefinition } from "./definition.js";
 import { engineHostRefusal } from "./definition.js";
-import { engineDeploymentScope, type EngineDeploymentScope } from "./definition-deployment.js";
+import { engineDeploymentScope, programChanged, programSha256, type EngineDeploymentScope } from "./definition-deployment.js";
 import { engineHostConfig, type EngineHost } from "./host.js";
 
 export type PreparedStart = Readonly<{
   compiled: CompiledDefinition;
+  programSha256: string;
   workflowId: string;
   processInstanceId: string;
   stimulus: JsonValue;
@@ -80,17 +81,19 @@ export function prepareStart(
   if (oversized !== null) return oversized;
   const decoded = stimulusFromJson(stimulus);
   if (!decoded.ok) return { code: "stimulus.malformed", evidence: decoded.refusal };
+  const digest = programSha256(compiled);
   const content = {
     protocol,
     workflowId,
     workflowType,
     taskQueue: host.taskQueue,
     definition: compiled.compilation.definition,
-    programSha256: sha256Hex(canonicalJson(compiled.program)),
+    programSha256: digest,
     stimulus,
   };
   return {
     compiled,
+    programSha256: digest,
     workflowId,
     processInstanceId,
     stimulus,
@@ -133,21 +136,24 @@ export type StartDispatch =
   | Readonly<{ kind: StartDispatchKind.Rejected | StartDispatchKind.IntegrityFailure; failure: EngineFailure }>;
 
 /**
- * Starts the prepared chain under `deployment`, the one its definition version registered, so the population's commands
- * reach its waits. The start is the first request made of the host: a caller that sends a stored start once only cannot
- * tell a reading that failed here from a lost start, so it reads the deployment beforehand. A Workflow ID already taken
- * by a chain with the same intent is this start, retried, answering that start's own verdict; with another intent it is
- * a different start holding the address. A start the kernel did not commit is rejected with the kernel's code. A retry
- * racing a start that has no verdict yet throws, as a lost response does, for a later description to settle.
+ * Starts the prepared chain under `deployment`, the one its definition version registered, so the population's
+ * commands reach its waits; a program other than the registered one is refused and nothing is sent. The start is the
+ * first request made of the host: a caller that sends a stored start once only cannot tell a reading that failed here
+ * from a lost start, so it reads the deployment beforehand. A Workflow ID already taken by a chain with the same
+ * intent is this start, retried, answering that start's own verdict; with another intent it is a different start
+ * holding the address. A start the kernel did not commit is rejected with the kernel's code. A retry racing a start
+ * that has no verdict yet throws, as a lost response does, for a later description to settle.
  */
 export async function dispatchStart(host: EngineHost, prepared: PreparedStart, deployment: EngineDeploymentScope):
   Promise<StartDispatch> {
+  const changed = programChanged(deployment, prepared.programSha256);
+  if (changed !== null) return { kind: StartDispatchKind.Rejected, failure: changed };
   const result = await host.processes.start({
     workflowId: prepared.workflowId,
     program: prepared.compiled.program,
     config: engineHostConfig(host),
     start: prepared.stimulus,
-    population: deployment,
+    population: { population: deployment.population, deploymentId: deployment.deploymentId },
     memo: startMemo(prepared) as unknown as Readonly<Record<string, JsonValue>>,
   });
   if (result.outcome === "committed") return { kind: StartDispatchKind.Started };

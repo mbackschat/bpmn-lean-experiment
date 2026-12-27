@@ -104,6 +104,8 @@ export {
   engineCrossDeploymentCallCode,
   engineDefinitionNotDeployedCode,
   engineDeploymentScope,
+  engineProgramChangedCode,
+  engineStartDeployment,
   registerEngineDeployment,
   type EngineDeploymentRequest,
   type EngineDeploymentResult,

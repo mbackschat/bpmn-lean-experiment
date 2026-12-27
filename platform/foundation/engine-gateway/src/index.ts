@@ -169,7 +169,10 @@ export interface DefinitionCompiler {
 
 export interface DefinitionVersionStarter {
   prepareDefinitionVersion(request: DefinitionVersionStartRequest): Promise<DefinitionStartPreparationResult>;
-  /** The registered deployment a start prepared earlier runs under, `null` when the engine holds none. */
+  /**
+   * The registered deployment a start prepared earlier runs under, `null` when the engine holds none. It names the
+   * registered program, which `startPreparedDefinitionVersion` compares with the one it would send.
+   */
   definitionVersionDeployment(request: DefinitionVersionDeploymentRequest): Promise<DefinitionDeploymentScope | null>;
   /** Sends the start; the first request it makes of the engine is the start itself. */
   startPreparedDefinitionVersion(request: PreparedDefinitionVersionStartRequest): Promise<DefinitionStartResult>;
@@ -395,6 +398,8 @@ export {
   type DefinitionMessageStartIntent,
   type DefinitionMessageStartPreparationResult,
   type DefinitionMessageStartRequest,
+  type DefinitionStartDeploymentRefusal,
+  type DefinitionStartDeploymentRequest,
   type DefinitionMessageStartResult,
 } from "./definition-message-start-gateway.js";
 export {

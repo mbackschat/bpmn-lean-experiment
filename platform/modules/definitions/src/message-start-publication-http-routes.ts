@@ -15,6 +15,7 @@ import type {
 import {
   MessageStartPublicationConflictError,
   MessageStartPublicationNotFoundError,
+  MessageStartPublicationProgramChangedError,
   MessageStartPublicationUnregisteredError,
   MessageStartPublicationValidationError,
 } from "./message-start-publication-contracts.js";
@@ -104,6 +105,13 @@ export class MessageStartPublicationHttpRoutes {
         422,
         PublicApiErrorCode.InvalidRequest,
         "The engine has not registered this definition version, so nothing was published. Publish again once its deployment has completed.",
+      );
+    }
+    if (error instanceof MessageStartPublicationProgramChangedError) {
+      return errorResponse(
+        422,
+        PublicApiErrorCode.InvalidRequest,
+        "The engine now compiles this definition version to another program than the registered one (host.deployment.programChanged), so nothing was published. Deploy the document again and publish to the new version.",
       );
     }
     if (error instanceof MessageStartPublicationValidationError) {

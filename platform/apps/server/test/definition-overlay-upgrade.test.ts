@@ -61,7 +61,7 @@ test("populated previous SQLite schemas upgrade to strict current Definitions, s
       const starter: DefinitionVersionStarter = {
         prepareDefinitionVersion: async () => { throw new Error("recovery cannot reprepare"); },
         startDefinitionVersion: async () => { throw new Error("recovery cannot unconditionally start"); },
-        definitionVersionDeployment: async () => ({ population: "test-population", deploymentId: 1 }),
+        definitionVersionDeployment: async () => ({ population: "test-population", deploymentId: 1, programSha256: "0".repeat(64) }),
         startPreparedDefinitionVersion: async (request) => { dispatched.push(request.processInstanceId); return { status: DefinitionStartStatus.Started, processInstanceId: request.processInstanceId, source, definition: { processId: metadata.processId, semanticProfile: metadata.semanticProfile, sourceOverlay: null } }; },
         describeDefinitionVersionStart: async (request) => { described.push(request.processInstanceId); return { status: DefinitionStartDescriptionStatus.Matching }; },
       };

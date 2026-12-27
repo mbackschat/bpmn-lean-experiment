@@ -26,6 +26,7 @@ import {
 import { member, requireWireString, sha256Hex, type EngineFailure, type JsonValue } from "./common.js";
 import {
   EngineDefinitionScheduleIntegrityCode,
+  TimerStartUse,
   occurrenceAt,
   prepareTimerStart,
   type EngineTimerStartDefinitionRequest,
@@ -76,7 +77,7 @@ export type EngineDefinitionScheduleAddressRequest = Readonly<{ host: EngineHost
 export async function createBpmnDefinitionSchedule(
   request: EngineDefinitionScheduleBindingRequest,
 ): Promise<EngineDefinitionScheduleResult> {
-  const prepared = await prepare(request);
+  const prepared = await prepare(request, TimerStartUse.Fresh);
   if ("status" in prepared) return prepared;
   const created = await request.host.schedules.create({
     scheduleId: prepared.expected.scheduleId,
@@ -93,14 +94,14 @@ export async function createBpmnDefinitionSchedule(
 export async function inspectBpmnDefinitionSchedule(
   request: EngineDefinitionScheduleBindingRequest,
 ): Promise<EngineDefinitionScheduleResult> {
-  const prepared = await prepare(request);
+  const prepared = await prepare(request, TimerStartUse.Stored);
   return "status" in prepared ? prepared : inspect(request.host, prepared, false);
 }
 
 export async function pauseBpmnDefinitionSchedule(
   request: EngineDefinitionScheduleBindingRequest,
 ): Promise<EngineDefinitionScheduleResult> {
-  const prepared = await prepare(request);
+  const prepared = await prepare(request, TimerStartUse.Stored);
   if ("status" in prepared) return prepared;
   await request.host.schedules.pause(prepared.expected.scheduleId);
   return inspect(request.host, prepared, true);
@@ -112,11 +113,12 @@ export function deleteBpmnDefinitionSchedule(request: EngineDefinitionScheduleAd
 
 type PreparedSchedule = Readonly<{ firing: TimerFiringArgs; expected: ExpectedSchedule }>;
 
-async function prepare(request: EngineDefinitionScheduleBindingRequest): Promise<PreparedSchedule | EngineDefinitionScheduleResult> {
+async function prepare(request: EngineDefinitionScheduleBindingRequest, use: TimerStartUse):
+  Promise<PreparedSchedule | EngineDefinitionScheduleResult> {
   const scheduleId = requireWireString(request.scheduleId, "scheduleId");
   const dueAtEpochMs = request.dueAtEpochMs;
   if (!Number.isSafeInteger(dueAtEpochMs) || dueAtEpochMs < 0) throw new RangeError("dueAtEpochMs must be a non-negative safe integer");
-  const prepared = await prepareTimerStart(request);
+  const prepared = await prepareTimerStart(request, use);
   if ("refusal" in prepared) return refused(prepared);
   const occurrence = occurrenceAt(prepared, dueAtEpochMs);
   if ("code" in occurrence) return { status: EngineDefinitionScheduleStatus.Rejected, failure: occurrence };

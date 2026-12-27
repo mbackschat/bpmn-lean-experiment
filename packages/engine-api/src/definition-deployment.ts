@@ -46,6 +46,13 @@ import { engineDeploymentRequestId, type EngineHost } from "./host.js";
 export const engineDefinitionNotDeployedCode = "definition-not-deployed";
 
 /**
+ * The refusal of a fresh start whose compiled program is not the one its version registered. A version compiles
+ * otherwise after an update of the engine or of its profile, while called instances, Schedules and Messages run the
+ * registered program for good; the version keeps meaning one program, so the changed one needs a version of its own.
+ */
+export const engineProgramChangedCode = "host.deployment.programChanged";
+
+/**
  * The refusal of a deploying document one of whose Calls only another registered deployment's process answers. The
  * kernel's population binds such a Call (PC-SCOPE-03), but the host compiles each deployment's own document and never
  * assembles another deployment's processes into its program
@@ -106,7 +113,7 @@ export async function registerEngineDeployment(request: EngineDeploymentRequest)
   try {
     answer = await request.host.population.registerDeployment({
       deploymentRequestId: engineDeploymentRequestId(compiled.compilation.definition),
-      digest: sha256Hex(canonicalJson(compiled.program)),
+      digest: programSha256(compiled),
       program: compiled.program,
     });
   } catch (error) {
@@ -162,26 +169,71 @@ async function admittedWithRegistered(host: EngineHost, program: JsonValue): Pro
   return decoded.ok && admit(decoded.value) === null;
 }
 
-/** The registered deployment of `definition`, `null` when no registration holds it or the population refused it. */
+/** A definition version's registered deployment with the digest of the program it runs. */
+export type EngineRegisteredDeployment =
+  Extract<DeploymentAnswer, { readonly deploymentId: number }> & Readonly<{ programSha256: string }>;
+
+/**
+ * The registered deployment of `definition`, or `definition-not-deployed` when no registration holds it or the
+ * population refused it. It is for operations that run the registered program or only name it; a fresh start, which sends
+ * a compiled program, needs `registeredDeployment`.
+ */
 export async function engineDeployment(host: EngineHost, definition: EngineDefinitionIdentity):
-  Promise<Extract<DeploymentAnswer, { readonly deploymentId: number }> | null> {
-  const answer = await host.population.deployment(engineDeploymentRequestId(definition));
-  return answer === null || "refused" in answer ? null : answer;
+  Promise<EngineRegisteredDeployment | EngineFailure> {
+  const record = await host.population.deployment(engineDeploymentRequestId(definition));
+  return record === null || "refused" in record.answer
+    ? { code: engineDefinitionNotDeployedCode, evidence: "No population registration holds the definition version." }
+    : { ...record.answer, programSha256: record.digest };
+}
+
+/** The digest a program registers under, which every comparison with the registration uses. */
+export function programSha256(compiled: CompiledDefinition): string {
+  return sha256Hex(canonicalJson(compiled.program));
+}
+
+/** Why a start of the program with digest `compiledSha256` may not run under a deployment: it registered another one. */
+export function programChanged(registered: Readonly<{ programSha256: string }>, compiledSha256: string): EngineFailure | null {
+  return registered.programSha256 === compiledSha256 ? null : {
+    code: engineProgramChangedCode,
+    evidence: "The engine now compiles the definition version to another program than the registered one, so nothing " +
+      "started. Deploy the document again and start the new version.",
+  };
+}
+
+/** The registered deployment a fresh operation of `compiled` runs under, or the refusal of an unregistered or changed program. */
+export async function registeredDeployment(host: EngineHost, compiled: CompiledDefinition):
+  Promise<EngineRegisteredDeployment | EngineFailure> {
+  const deployment = await engineDeployment(host, compiled.compilation.definition);
+  return "code" in deployment ? deployment : programChanged(deployment, programSha256(compiled)) ?? deployment;
 }
 
 /**
- * The registered deployment a start runs under. A registration is never withdrawn, so one read before a start is stored
- * or dispatched serves that start whenever it is sent.
+ * The registered deployment a start runs under and the digest of the program it registered, which the dispatch compares
+ * with the program it sends. A registration is never withdrawn or replaced, so one read before a start is stored or
+ * dispatched serves that start whenever it is sent.
  */
-export type EngineDeploymentScope = PopulationScope;
+export type EngineDeploymentScope = PopulationScope & Readonly<{ programSha256: string }>;
 
-/** The deployment every start of `definition` runs under, or `definition-not-deployed`. */
+export function deploymentScope(host: EngineHost, deployment: EngineRegisteredDeployment): EngineDeploymentScope {
+  return { population: host.population.population, deploymentId: deployment.deploymentId, programSha256: deployment.programSha256 };
+}
+
+/** The deployment a stored start of `definition` runs under, or `definition-not-deployed`; its dispatch compares the program. */
 export async function engineDeploymentScope(host: EngineHost, definition: EngineDefinitionIdentity):
   Promise<EngineDeploymentScope | EngineFailure> {
   const deployment = await engineDeployment(host, definition);
-  return deployment === null
-    ? { code: engineDefinitionNotDeployedCode, evidence: "No population registration holds the definition version." }
-    : { population: host.population.population, deploymentId: deployment.deploymentId };
+  return "code" in deployment ? deployment : deploymentScope(host, deployment);
+}
+
+/**
+ * The deployment a fresh start of the stored version runs under, compiled and compared with the registered program
+ * before its caller stores the start. A direct start's preparation answers the same.
+ */
+export async function engineStartDeployment(request: EngineDeploymentRequest): Promise<EngineDeploymentScope | EngineFailure> {
+  const compiled = await compileStored(request);
+  if ("status" in compiled) return compiled.failure;
+  const deployment = await registeredDeployment(request.host, compiled);
+  return "code" in deployment ? deployment : deploymentScope(request.host, deployment);
 }
 
 type Failed = Extract<EngineDeploymentResult, { readonly failure: EngineFailure }>;

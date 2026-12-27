@@ -1,4 +1,4 @@
-import type { DefinitionDeploymentScope, DefinitionSourceOverlaySelection } from "@bpmn-lean/platform-engine-gateway";
+import type { DefinitionDeploymentScope, DefinitionSourceOverlaySelection, DefinitionStartDeploymentRefusal } from "@bpmn-lean/platform-engine-gateway";
 import type {
   MessageStartPublication,
   PutMessageStartPublicationRequest,
@@ -130,12 +130,12 @@ export interface MessageStartPublicationHost {
     request: MessageStartPublicationHostRequest,
   ) => Promise<MessageStartPublicationPreparationResult>;
   /**
-   * The deployment the engine registered the request's definition version under, `null` when it holds none. A stored
-   * publication is dispatched once only, so this reading, which may fail, precedes the dispatch.
+   * The deployment the engine registered the request's definition version under, or why it starts nothing: no
+   * registration, or one of another program than the version compiles to now. A stored publication is dispatched once only, so this reading, which may fail, precedes the dispatch.
    */
   readonly deployment: (
     request: MessageStartPublicationHostRequest,
-  ) => Promise<DefinitionDeploymentScope | null>;
+  ) => Promise<DefinitionDeploymentScope | DefinitionStartDeploymentRefusal>;
   readonly start: (
     request: MessageStartPublicationHostRequest & Readonly<{
       expectedIntent: MessageStartPublicationIntent;
@@ -202,6 +202,17 @@ export class MessageStartPublicationUnregisteredError extends Error {
   constructor() {
     super("The engine does not hold the definition version's registration.");
     this.name = "MessageStartPublicationUnregisteredError";
+  }
+}
+
+/**
+ * The engine compiles the version to another program than the registered one, so nothing was reserved: only a new
+ * version of the same document can start.
+ */
+export class MessageStartPublicationProgramChangedError extends Error {
+  constructor() {
+    super("The engine compiles the definition version to another program than the registered one.");
+    this.name = "MessageStartPublicationProgramChangedError";
   }
 }
 

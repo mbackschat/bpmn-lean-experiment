@@ -116,8 +116,8 @@ async function replay(relativePath: string, document: PopulationScenarioDocument
     const definitionRef = order[next] as string;
     const deploymentRequestId = `${name}:${String(next)}`;
     const answer = await population.registerDeployment({ deploymentRequestId, digest: definitionRef, program });
-    // The registry records the answer the caller received, deploy time included, across the start Activity's await.
-    assert.deepEqual(await population.deployment(deploymentRequestId), answer, `${relativePath}: deployment ${deploymentRequestId}`);
+    // The registry records the digest and the answer the caller received, deploy time included, across the start Activity's await.
+    assert.deepEqual(await population.deployment(deploymentRequestId), { deploymentRequestId, digest: definitionRef, answer }, `${relativePath}: deployment ${deploymentRequestId}`);
     if ("deploymentId" in answer) deployed.set(definitionRef, { deploymentId: answer.deploymentId, program });
     next += 1;
   };

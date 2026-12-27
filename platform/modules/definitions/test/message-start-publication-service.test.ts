@@ -19,6 +19,7 @@ import {
   MessageStartPublicationIntegrityError,
   MessageStartPublicationService,
   MessageStartPublicationState,
+  MessageStartPublicationProgramChangedError,
   MessageStartPublicationUnregisteredError,
   SqliteMessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
@@ -347,22 +348,37 @@ test("a lost response over an undecided Message start stays pending, and the ker
   });
 });
 
+test("a publication of a version that compiles to another program than the registered one reserves nothing", async () => {
+  await withDatabase(async ({ databaseFile, artifacts, definitions }) => {
+    const repository = new SqliteMessageStartPublicationRepository(databaseFile);
+    const host = new RecordingHost();
+    host.deploymentRefusal = "programChanged";
+    const sut = service(repository, host, artifacts, definitions);
+    await assert.rejects(sut.put("changed", request()), MessageStartPublicationProgramChangedError);
+    host.deploymentRefusal = "integrityFailure";
+    await assert.rejects(sut.put("changed", request()), MessageStartPublicationIntegrityError);
+    assert.equal(await repository.get("changed"), null);
+    assert.equal(host.starts, 0);
+    repository.close();
+  });
+});
+
 test("a publication before its version is registered reserves nothing, and the same identity starts once it is registered", async () => {
   await withDatabase(async ({ databaseFile, artifacts, definitions }) => {
     const repository = new SqliteMessageStartPublicationRepository(databaseFile);
     const host = new RecordingHost();
-    host.versionRegistered = false;
+    host.deploymentRefusal = "unregistered";
     const sut = service(repository, host, artifacts, definitions);
 
     await assert.rejects(sut.put("early", request()), MessageStartPublicationUnregisteredError);
     assert.equal(await repository.get("early"), null);
     assert.equal(host.starts, 0);
 
-    host.versionRegistered = true;
+    host.deploymentRefusal = null;
     assert.equal((await sut.put("early", request())).publication.status, "accepted");
 
     // A stored publication is judged by its own start, so reading it asks nothing of the registration.
-    host.versionRegistered = false;
+    host.deploymentRefusal = "unregistered";
     assert.equal((await sut.get("early"))?.status, "accepted");
     assert.equal((await sut.put("early", request())).publication.status, "accepted");
     repository.close();
@@ -396,7 +412,7 @@ class CrashAfterReservationRepository extends SqliteMessageStartPublicationRepos
 }
 
 class RecordingHost implements MessageStartPublicationHost {
-  versionRegistered = true;
+  deploymentRefusal: "unregistered" | "programChanged" | "integrityFailure" | null = null;
   registryReadable = true;
   prepares = 0;
   starts = 0;
@@ -430,7 +446,7 @@ class RecordingHost implements MessageStartPublicationHost {
 
   async deployment() {
     if (!this.registryReadable) throw new Error("the registry could not be read");
-    return this.versionRegistered ? testDeployment : null;
+    return this.deploymentRefusal === null ? testDeployment : { refused: this.deploymentRefusal, evidence: "refused" };
   }
 
   async start(request: MessageStartPublicationHostRequest) {

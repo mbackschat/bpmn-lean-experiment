@@ -33,7 +33,7 @@ export {
 export {
   configurationConflictCode, deploymentRequestConflictCode, handOffsWaitingCode, populationCapacity, queueFullCode,
 } from "./population.js";
-export { keyShardCapacity } from "./population-keys.js";
+export { keyShardCapacity, type DeploymentRequestRecord } from "./population-keys.js";
 export { registryCapacity } from "./population-registry.js";
 export { historyBudget } from "./population-history.js";
 export { inputUpdateId, processInstanceWorkflowId, timerFiringWorkflowId } from "./population-address.js";

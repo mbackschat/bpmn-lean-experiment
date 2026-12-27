@@ -17,7 +17,7 @@ import {
   type JsonValue,
 } from "./common.js";
 import { atVersion, compileProgram, type CompiledDefinition } from "./definition.js";
-import { engineDeploymentScope, type EngineDeploymentScope } from "./definition-deployment.js";
+import { deploymentScope, registeredDeployment, type EngineDeploymentScope } from "./definition-deployment.js";
 import { engineProcessWorkflowId, type EngineHost } from "./host.js";
 import { engineProcessLocatorForCanonicalProcess, type EngineProcessLocator } from "./process-locator.js";
 import {
@@ -96,9 +96,9 @@ export type EngineDefinitionStartDescriptionRequest = Readonly<{
 }>;
 
 /**
- * Recompiles and binds one direct start, and starts nothing. A version no registration holds is refused here rather than
- * at its dispatch, because a caller stores the prepared start and may dispatch it once only: refused then, it could
- * never succeed after the version registers.
+ * Recompiles and binds one direct start, and starts nothing. A version no registration holds, or one that now compiles to
+ * another program than the registered one, is refused here rather than at its dispatch, because a caller stores the
+ * prepared start and may dispatch it once only: refused then, it could never succeed after the version registers.
  */
 export async function prepareBpmnDefinitionVersionStart(
   request: EngineDefinitionStartPreparationRequest & Readonly<{ host: EngineHost }>,
@@ -106,8 +106,8 @@ export async function prepareBpmnDefinitionVersionStart(
   const prepared = await prepare(snapshot(request), request.host);
   if ("failure" in prepared) return prepared;
   const { source, definition } = prepared.compiled.compilation;
-  const scope = await engineDeploymentScope(request.host, definition);
-  if ("code" in scope) return { status: EngineDefinitionStartStatus.Rejected, source, definition, failure: scope };
+  const deployment = await registeredDeployment(request.host, prepared.compiled);
+  if ("code" in deployment) return { status: EngineDefinitionStartStatus.Rejected, source, definition, failure: deployment };
   return {
     status: EngineDefinitionStartStatus.Admitted,
     source,
@@ -115,7 +115,7 @@ export async function prepareBpmnDefinitionVersionStart(
     processInstanceId: prepared.processInstanceId,
     locator: engineProcessLocatorForCanonicalProcess(request.host.population.population, prepared.processInstanceId),
     intent: prepared.intent,
-    deployment: scope,
+    deployment: deploymentScope(request.host, deployment),
   };
 }
 

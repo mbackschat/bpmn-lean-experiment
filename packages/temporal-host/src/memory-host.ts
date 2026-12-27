@@ -36,7 +36,6 @@ import { unlessNotTaken } from "./not-taken.js";
 import { populationCommandDigest, processInstanceWorkflowId } from "./population-address.js";
 import type {
   CommandAnswer,
-  DeploymentAnswer,
   PopulationRefusal,
   PopulationResult,
   PopulationScope,
@@ -45,6 +44,7 @@ import type {
 } from "./population-contract.js";
 import { continuationBound } from "./population-carry.js";
 import { historyBudget } from "./population-history.js";
+import type { DeploymentRequestRecord } from "./population-keys.js";
 import { MemoryPopulation, type PopulationChain, type PopulationChains } from "./population-memory.js";
 import { distinctAddresses } from "./population-registry.js";
 import { populationPort } from "./population-port.js";
@@ -202,7 +202,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         if ("deploymentId" in answer) held.programs.set(answer.deploymentId, request.program);
         return unlessNotTaken(Refuser.Ingress, answer);
       },
-      deployment: async (deploymentRequestId): Promise<DeploymentAnswer | null> => {
+      deployment: async (deploymentRequestId): Promise<DeploymentRequestRecord | null> => {
         return this.#populations.get(name)?.driver.requested(deploymentRequestId) ?? null;
       },
       deployments: async (): Promise<readonly RegisteredDeployment[]> => {

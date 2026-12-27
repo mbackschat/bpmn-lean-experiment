@@ -13,7 +13,7 @@ import {
   type DefinitionVersionStartRequest,
 } from "@bpmn-lean/platform-engine-gateway";
 
-import { limits, profileRelations, register, scenarioBytes, sha256, standardProfile, testHost } from "./support.ts";
+import { changedRelations, limits, profileRelations, register, scenarioBytes, sha256, standardProfile, testHost } from "./support.ts";
 
 const processInstanceId = "work-instance";
 const taskId = { processInstanceId, elementId: "UserTask_Approve", activation: 1 };
@@ -51,6 +51,15 @@ test("a prepared start yields a serialized locator, starts once, and recovery fi
   assert.equal(retried.status, DefinitionStartStatus.Started);
   assert.deepEqual(await gateway.describeDefinitionVersionStart({ processInstanceId, expectedIntent: prepared.intent }),
     { status: DefinitionStartDescriptionStatus.Matching });
+});
+
+test("a version the engine now compiles to another program is refused with its code before a start is stored", async () => {
+  const host = testHost();
+  await register(new BpmnEngineGateway({ ...limits, host, profileRelations }), await request());
+  const gateway = new BpmnEngineGateway({ ...limits, host, profileRelations: changedRelations });
+  const refused = await gateway.prepareDefinitionVersion(await request());
+  assert.equal(refused.status, DefinitionStartStatus.Rejected);
+  if (refused.status === DefinitionStartStatus.Rejected) assert.equal(refused.failure.code, "host.deployment.programChanged");
 });
 
 test("the started process's Work shows its task, reads its detail and completes it", async () => {
