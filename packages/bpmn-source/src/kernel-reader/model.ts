@@ -52,7 +52,8 @@ export class ReadRefusal extends Error {
 
 /**
  * Something an accepted source holds that the program does not carry and its author must be told. `element` is the id of
- * the BPMN element concerned and `detail` the id of what the notice is about. A notice refuses nothing.
+ * the BPMN element concerned and `detail` the id of what the notice is about: for an ignored data arrow its source, since
+ * BPMN lets the association itself have no id. A notice refuses nothing.
  */
 export type ReaderNotice = Readonly<{
   code: "reader.dataArrowIgnored";

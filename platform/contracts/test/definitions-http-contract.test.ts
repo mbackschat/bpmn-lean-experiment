@@ -58,7 +58,7 @@ test("decodes an exact deployed-definition result", () => {
   assert.deepEqual(decodeDefinitionDeployResult(input), input);
 });
 
-const notice = { code: "reader.dataArrowIgnored", element: "Task_1", detail: "DataInputAssociation_1" };
+const notice = { code: "reader.dataArrowIgnored", element: "Task_1", detail: "DataObjectReference_1" };
 
 test("decodes a deployment's notices in order, without interpreting their codes", () => {
   const input = {

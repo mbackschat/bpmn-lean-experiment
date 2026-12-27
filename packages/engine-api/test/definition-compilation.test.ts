@@ -30,8 +30,8 @@ test("an accepted compilation carries the reader's notices, in order and unchang
 
   // The reader cannot yet produce a notice, so two are stated on its result before admission.
   const notices = [
-    { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataInputAssociation_1" },
-    { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataInputAssociation_2" },
+    { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataObjectReference_1" },
+    { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataObjectReference_2" },
   ] as const;
   const read = await readDefinition(request);
   assert.ok("decoded" in read);

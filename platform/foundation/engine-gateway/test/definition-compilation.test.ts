@@ -60,7 +60,7 @@ test("an accepted compilation carries the engine's notices, in order and unchang
   if (compiled.status !== EngineDefinitionCompilationStatus.Accepted) return;
   // The reader cannot yet produce a notice, so two are stated on the engine's answer.
   const notices = [
-    { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataInputAssociation_1" },
+    { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataObjectReference_1" },
     { code: "reader.futureNotice", element: "Task_Review", detail: "Flow_1" },
   ];
   const result = platformCompilationResult({ ...compiled, notices });

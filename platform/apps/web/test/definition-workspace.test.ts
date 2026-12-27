@@ -115,7 +115,7 @@ function deployedWorkspace(notices: readonly DeploymentNotice[]): string {
 
 test("lists a deployment's notices as sentences, not as an error", () => {
   const html = deployedWorkspace([
-    { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataInputAssociation_1" },
+    { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataObjectReference_1" },
     { code: "reader.futureNotice", element: "Task_Approve", detail: "Flow_9" },
   ]);
 
@@ -123,7 +123,7 @@ test("lists a deployment's notices as sentences, not as an error", () => {
   const labelled = /<p id="([^"]+)"><strong>2 notices about this model<\/strong><\/p><ul aria-labelledby="([^"]+)">/u.exec(html);
   assert.ok(labelled !== null && labelled[1] === labelled[2], "the list is named by its visible heading");
   assert.equal(html.match(/<li>/gu)?.length, 2);
-  assert.match(html, /<li>Task <code>Task_Review<\/code>: the drawn data arrow <code>DataInputAssociation_1<\/code> has no effect on execution, in both CIB Seven and this engine\.<\/li>/u);
+  assert.match(html, /<li>Task <code>Task_Review<\/code>: the data arrow drawn from <code>DataObjectReference_1<\/code> has no effect on execution, in both CIB Seven and this engine\.<\/li>/u);
   // A code this page does not know is shown with what it names, never dropped and never a crash.
   assert.match(html, /<li>Element <code>Task_Approve<\/code>:[^<]*<code>reader\.futureNotice<\/code>[^<]*<code>Flow_9<\/code>/u);
   assert.doesNotMatch(html, /role="alert"|Not deployed|rejected/u);

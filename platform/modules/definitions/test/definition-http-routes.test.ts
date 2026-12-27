@@ -39,7 +39,7 @@ import {
 const encoder = new TextEncoder();
 const compilerFailure = new Error("private compiler detail");
 /** The reader cannot yet produce a notice, so the compiler stub states one. */
-const ignoredArrow = { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataInputAssociation_1" };
+const ignoredArrow = { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataObjectReference_1" };
 
 const CompilerBehavior = {
   Accept: "accept",

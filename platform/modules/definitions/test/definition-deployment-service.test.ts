@@ -42,7 +42,7 @@ import { registeringEngine } from "./support/engine-registration.ts";
 const encoder = new TextEncoder();
 
 /** The reader cannot yet produce a notice, so the compiler stub states one. */
-const ignoredArrow = { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataInputAssociation_1" };
+const ignoredArrow = { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataObjectReference_1" };
 
 function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
