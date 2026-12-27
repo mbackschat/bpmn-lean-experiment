@@ -5,7 +5,7 @@
  * most a chain asks of the ingress while a fan-out waits for it.
  */
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
 
 import { WorkflowUpdateFailedError } from "@temporalio/client";
@@ -27,6 +27,7 @@ const { answerReserve, restingIngressBytes } = await load("population-carry") as
 const { packMessageScan, packReceivers } = await load("population-scan") as typeof import("../src/population-scan.ts");
 const { noRecords } = await load("population-keys") as typeof import("../src/population-keys.ts");
 const { fireTimerStart } = await load("timer-firing") as typeof import("../src/timer-firing.ts");
+const { receiverLoad } = await load("population-fence") as typeof import("../src/population-fence.ts");
 const { Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
 type Contract = import("../src/population-contract.ts").PopulationActivities;
 
@@ -118,7 +119,7 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
   runtime.start(createRunPopulationIngress(kernelPort, populationPort), {
     population: "P", config, rolloverEvents: null, continuationBytes, historyBytes: lowered.historyBytes ?? null, carried: null,
   });
-  const client = () => new PopulationClient(runtime.client(), "queue", "P", config);
+  const client = (pollMs?: number) => new PopulationClient(runtime.client(), "queue", "P", config, null, null, null, pollMs);
   for (const [order, { deploymentId, json }] of deployments) {
     const deployed = await client().registerDeployment({ deploymentRequestId: order, digest: "d", program: json });
     assert.equal("deploymentId" in deployed ? deployed.deploymentId : deployed.refused, deploymentId);
@@ -190,9 +191,10 @@ async function updatePlaces(): Promise<readonly { readonly receiver: string; rea
 }
 
 test("the places table classes every Update the host defines, and only commands wait on the fan-out", async () => {
-  const protocol = await readFile(new URL("../src/protocol.ts", import.meta.url), "utf8");
-  const defined = [...protocol.matchAll(/defineUpdate<[^;]*>\("(\w+)"\)/g)].map(([, name]) => name!);
-  assert.equal(defined.length, protocol.split("defineUpdate<").length - 1);
+  const src = new URL("../src/", import.meta.url);
+  const sources = (await Promise.all((await readdir(src)).filter((name) => name.endsWith(".ts")).map((name) => readFile(new URL(name, src), "utf8")))).join("\n");
+  const defined = [...sources.matchAll(/\bdefineUpdate\b(?:<[^;]*>)?\("(\w+)"\)/g)].map(([, name]) => name!);
+  assert.equal(defined.length, sources.match(/\bdefineUpdate\b\s*[<(]/g)!.length);
   const places = await updatePlaces();
   assert.deepEqual(places.map(({ name }) => name).sort(), defined.sort());
   assert.deepEqual(places.filter(({ waits }) => waits).map(({ receiver, name }) => `${receiver} ${name}`), ["Ingress command"]);
@@ -386,6 +388,67 @@ const boundWith = (bytes: number): number => {
   return restingIngressBytes(frame, emptyIngress) + answerReserve(frame) + bytes;
 };
 
+/** Waits until the Run takes no more Updates, its count standing. */
+async function standing(runtime: WorkflowRuntime): Promise<void> {
+  for (let last = -1; last !== runtime.updates;) {
+    last = runtime.updates;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+test("a broadcast under way reaches every receiver though commands behind it lengthen what the next Run must carry", async () => {
+  const recalled = 30;
+  const { runtime, client, hold, register, chains } = await ingress(serverPlaces, recalled, boundWith(190_000), { idLength: 12_000 });
+  let stop = false;
+  try {
+    const open = hold();
+    const broadcast = client().command("broadcast", recall);
+    await until("the fan-out", async () => await client().backlog() === 1);
+    // Room at rest for each, which the receivers still to reach need as well.
+    const behind = [0, 1, 2].map((index) => client(1).command("publish", wide(`behind-${String(index)}`, 60_000)).then(inAWord, (error: unknown) => notTaken(error) || String(error)));
+    await standing(runtime);
+    const registering = Promise.all(chains.slice(0, serverPlaces).map(async (workflowId) => {
+      while (!stop) await register(workflowId);
+    }));
+    registering.catch(() => undefined);
+    await standing(runtime);
+    open();
+    const [answer] = await settledWithin([broadcast]);
+    assert.ok(answer !== undefined, "not answered");
+    assert.deepEqual(reachedBy(answer), Array.from({ length: recalled }, () => "delivered"));
+    stop = true;
+    await registering;
+    for (const each of await settledWithin(behind)) assert.ok(each === true || each === "noMatch", String(each));
+  } finally {
+    stop = true;
+    runtime.close();
+  }
+});
+
+test("a receiver not yet reached registers once while the ingress turns others away", async () => {
+  const { runtime, client, hold, register, chains } = await ingress(serverPlaces, 30, boundWith(60_000), { idLength: 12_000 });
+  let stop = false;
+  try {
+    const open = hold();
+    const broadcast = client().command("broadcast", recall);
+    await until("the fan-out", async () => await client().backlog() === 1);
+    const registering = Promise.all(chains.slice(0, serverPlaces).map(async (workflowId) => {
+      while (!stop) await register(workflowId);
+    }));
+    registering.catch(() => undefined);
+    await standing(runtime);
+    // The last ones the broadcast reaches.
+    assert.equal((await settledWithin(chains.slice(-5).map(register))).length, 5);
+    open();
+    assert.equal((await settledWithin([broadcast])).length, 1);
+    stop = true;
+    await registering;
+  } finally {
+    stop = true;
+    runtime.close();
+  }
+});
+
 test("a fan-out no Run could carry yet ends though registrations of others would use up the Run's Updates", async () => {
   const recalled = 30;
   // The Workflow IDs of the receivers still to reach take 360,000 bytes, which the next Run could not carry.
@@ -400,11 +463,7 @@ test("a fan-out no Run could carry yet ends though registrations of others would
       while (!stop) await register(workflowId);
     }));
     registering.catch(() => undefined);
-    // The Run takes no more of them once its count stands.
-    for (let last = -1; last !== runtime.updates;) {
-      last = runtime.updates;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
+    await standing(runtime);
     open();
     const [answer] = await settledWithin([broadcast]);
     assert.ok(answer !== undefined, `not answered; the Run took ${String(runtime.updates)} Updates`);
@@ -419,7 +478,7 @@ test("a fan-out no Run could carry yet ends though registrations of others would
 });
 
 test("a broadcast whose fan-out no Run can bring to where it is carried is refused before its first receiver", async () => {
-  const { runtime, client, calls } = await ingress(0, 34, boundWith(90_000), { idLength: 12_000, historyBytes: 1_300_000 });
+  const { runtime, client, calls } = await ingress(0, 34, boundWith(90_000), { idLength: 12_000, historyBytes: receiverLoad.addresses + 1_300_000 });
   try {
     // The next Run's history begins without the registrations.
     runtime.suggested = true;
