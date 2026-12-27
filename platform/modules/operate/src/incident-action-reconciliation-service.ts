@@ -1,3 +1,6 @@
+import { recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
+import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
+
 import type { IncidentActionAuditOutboxService } from "./incident-audit-outbox-service.js";
 import type { IncidentActionRepository } from "./incident-contracts.js";
 import type { IncidentMutationService } from "./incident-mutation-service.js";
@@ -11,11 +14,14 @@ export class IncidentActionReconciliationService {
     private readonly outbox: IncidentActionAuditOutboxService,
   ) {}
 
-  async reconcileAll(): Promise<void> {
+  /** Recovers every open action of a local platform once, at its start, within a bounded wait. */
+  async reconcileAll(options: StartRecoveryOptions): Promise<void> {
     await this.outbox.reconcileAll();
-    for (const action of await this.repository.listReconciliableActions()) {
-      await this.mutations.reconcileRetained(action);
-    }
+    await recoverAtStart(
+      await this.repository.listReconciliableActions(),
+      (action) => this.mutations.reconcileRetained(action),
+      options,
+    );
     await this.outbox.reconcileAll();
   }
 

@@ -100,7 +100,14 @@ test("an action nobody can decide is asked once a start and holds up no other", 
     const answers: Engine = async (commandId) => commandId === "complete-unknown"
       ? { kind: "processUnknown", commandId, processInstanceId: task.hostingProcessInstanceId }
       : committed(commandId);
-    assert.equal((await start(answers)).requests.length, 2);
+    // The engine answers nobody before it was asked for both, which a start that asks one by one never does.
+    let bothAsked = (): void => undefined;
+    const both = new Promise<void>((resolve) => { bothAsked = resolve; });
+    assert.equal((await start(async (commandId, call) => {
+      if (call === 2) bothAsked();
+      await both;
+      return answers(commandId, call);
+    })).requests.length, 2);
     assert.equal((await repository.getCompletionAction("complete-unknown"))?.state, "indeterminate");
     assert.deepEqual((await repository.getClaim(task)).claim, { actorId: "actor\u0000a", generation: 1 });
     assert.equal((await repository.getCompletionAction(other.actionId))?.state, "committed");

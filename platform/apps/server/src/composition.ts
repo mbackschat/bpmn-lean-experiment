@@ -276,7 +276,14 @@ async function createLocalPlatformServer(
       repository: confirmedRepository,
       operate: processInstances,
     }).bootstrap();
-    await incidentReconciliation.reconcileAll();
+    await incidentReconciliation.reconcileAll({
+      reportFailure: (error) => reportInternalFailure({
+        route: "incidentActionRecovery",
+        method: "START",
+        path: "/api/v1/incident-actions",
+        error,
+      }),
+    });
     const confirmedInstances = new ConfirmedProcessInstancePublicationService({
       repository: confirmedRepository,
       operate: processInstances,

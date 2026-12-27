@@ -172,6 +172,45 @@ test("an action the engine cannot decide, or answers too late, stays undecided u
   });
 });
 
+test("a start asks for every open incident action at once and waits for no silent engine", async (context) => {
+  await withStore(async ({ processes, incidents }) => {
+    await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+    const actions = ["silent-action", "decided-action", "failing-action"];
+    for (const actionId of actions) {
+      const binding = incidentBinding(actionId);
+      await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+      await incidents.beginSubmission(actionId, binding);
+    }
+    const asked: string[] = [];
+    let allAsked = (): void => undefined;
+    const all = new Promise<void>((resolve) => { allAsked = resolve; });
+    const fixture = recoveryFixture(processes, incidents, async (commandId) => {
+      asked.push(commandId);
+      if (asked.length === actions.length) allAsked();
+      await all;
+      if (commandId === "silent-action") return new Promise(() => undefined);
+      return { kind: "semantic", commandId, outcome: "committed", code: null };
+    });
+    const record = incidents.recordOutcome.bind(incidents);
+    incidents.recordOutcome = async (binding, ...outcome) => {
+      if (binding.actionId === "failing-action") throw new Error("the store refused the outcome");
+      return record(binding, ...outcome);
+    };
+    const reported: unknown[] = [];
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    const started = fixture.reconciliation.reconcileAll({ reportFailure: (error) => reported.push(error) });
+    while (reported.length === 0 || (await incidents.get("decided-action"))?.state !== "committed") {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    context.mock.timers.tick(10_000);
+    await started;
+    assert.deepEqual(asked.toSorted(), actions.toSorted());
+    assert.equal((await incidents.get("decided-action"))?.state, "committed");
+    assert.equal((await incidents.get("silent-action"))?.state, "submitting");
+    assert.deepEqual(reported.map((error) => (error as Error).message), ["the store refused the outcome"]);
+  });
+});
+
 test("a stale terminal candidate is complete without touching another action", async () => {
   await withStore(async ({ processes, incidents }) => {
     await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
@@ -199,7 +238,7 @@ test("a stale terminal candidate is complete without touching another action", a
 function recoveryFixture(
   processes: SqliteProcessInstanceRepository,
   incidents: SqliteIncidentActionRepository,
-  answer?: () => Promise<unknown>,
+  answer?: (commandId: string) => Promise<unknown>,
 ) {
   const delivered: IncidentAuditOutboxItem[] = [];
   const gatewayCalls: unknown[] = [];
@@ -213,8 +252,8 @@ function recoveryFixture(
     observeIncidents: async () => ({ status: "observed", incidents: [] }),
     submitIncidentOperation: async (request: unknown) => {
       gatewayCalls.push(structuredClone(request));
-      if (answer !== undefined) return answer();
       const commandId = (request as { stimulus: { commandId: string } }).stimulus.commandId;
+      if (answer !== undefined) return answer(commandId);
       return { kind: "semantic", commandId, outcome: "committed", code: null };
     },
   };

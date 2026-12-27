@@ -1,4 +1,6 @@
 import type { WorkCompletionResult } from "@bpmn-lean/platform-contracts";
+import { recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
+import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { StoredWorkCompletionAction } from "./work-contracts.js";
 import type {
@@ -27,42 +29,23 @@ export async function recoverCompletion(
   return action === null ? null : submission.advanceRetained(action);
 }
 
-export type WorkCompletionReconciliationOptions = Readonly<{
+export type WorkCompletionReconciliationOptions = StartRecoveryOptions & Readonly<{
   repository: Readonly<{ listOpenCompletionActionIds(): Promise<readonly string[]> }>;
   mutations: Readonly<{ recoverCompletion(actionId: string): Promise<WorkCompletionResult | null> }>;
   outbox: Readonly<{ reconcileAll(): Promise<void> }>;
-  /** Told why an action could not be recovered; the action stays as it is stored. */
-  reportFailure: (error: unknown) => void;
-  answerWaitMs?: number;
 }>;
-
-/** An engine without a Worker answers nobody, and a start must not wait for one. */
-const defaultAnswerWaitMs = 10_000;
 
 /** Recovers every open completion action of a local platform once, at its start, after the pending audit. */
 export class WorkCompletionReconciliationService {
   constructor(private readonly options: WorkCompletionReconciliationOptions) {}
 
-  /**
-   * Sends all actions at once, so that a silent instance holds up no other, and waits a bounded time. An answer that
-   * comes later is still recorded by the running server.
-   */
   async reconcileAll(): Promise<void> {
-    const { repository, mutations, outbox, reportFailure, answerWaitMs = defaultAnswerWaitMs } = this.options;
+    const { repository, mutations, outbox } = this.options;
     await outbox.reconcileAll();
-    const recovered = Promise.all((await repository.listOpenCompletionActionIds()).map(async (actionId) => {
-      try {
-        await mutations.recoverCompletion(actionId);
-      } catch (error: unknown) {
-        reportFailure(error);
-      }
-    }));
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const waited = new Promise<void>((resolve) => { timer = setTimeout(resolve, answerWaitMs); });
-    try {
-      await Promise.race([recovered, waited]);
-    } finally {
-      clearTimeout(timer);
-    }
+    await recoverAtStart(
+      await repository.listOpenCompletionActionIds(),
+      (actionId) => mutations.recoverCompletion(actionId),
+      this.options,
+    );
   }
 }
