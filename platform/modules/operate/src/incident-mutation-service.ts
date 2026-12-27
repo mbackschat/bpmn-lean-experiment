@@ -409,6 +409,8 @@ function classifyEngineResult(
           }
         : indeterminateResult(binding);
     }
+    // A full instance took nothing, but recovery submits an open action again without being asked, while a rejection would end it.
+    case "notTaken":
     default:
       return indeterminateResult(binding);
   }

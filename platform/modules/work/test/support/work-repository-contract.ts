@@ -37,6 +37,10 @@ export type ContractWorkRepository = Readonly<{
     actionId: string,
     binding: WorkCompletionBinding,
   ): Promise<WorkCompletionSubmissionResult>;
+  resumeCompletionSubmission(
+    actionId: string,
+    binding: WorkCompletionBinding,
+  ): Promise<WorkCompletionSubmissionResult>;
   recordCompletionOutcome(input: WorkCompletionOutcomeInput): Promise<WorkCompletionOutcomeResult>;
   listUndeliveredAuditEvents(limit?: number): Promise<ReadonlyArray<WorkAuditOutboxItem>>;
   acknowledgeAuditEvent(eventId: string): Promise<void>;
@@ -221,6 +225,48 @@ export function registerWorkRepositoryContract(
       assert.deepEqual(
         (await harness.first.listUndeliveredAuditEvents()).map(({ ordinal }) => ordinal),
         [1, 2, 3],
+      );
+    } finally {
+      await harness.dispose();
+    }
+  });
+
+  test(`${label}: a completion not taken frees its slot only while no earlier answer was lost`, async () => {
+    const harness = await create();
+    const first = completionBinding("completion-first");
+    const later = completionBinding("completion-later");
+    const notTaken = (binding: WorkCompletionBinding): WorkCompletionOutcomeInput => ({
+      binding,
+      outcome: { kind: "notTaken" },
+      audit: {
+        nothingTaken: completionAudit(binding, "rejected"),
+        answerLostBefore: completionAudit(binding, "indeterminate"),
+      },
+    });
+    const reserve = (repository: ContractWorkRepository, binding: WorkCompletionBinding) =>
+      repository.reserveCompletion({ binding, audit: completionAudit(binding, "reserved") });
+    try {
+      await harness.first.recordConfirmedProcessInstance(publication);
+      await harness.first.claimTask(claimInput("claim", "actor\u0000a", 0, "claim"));
+      await reserve(harness.first, first);
+      await harness.first.beginCompletionSubmission(first.actionId, first);
+      const freed = await harness.first.recordCompletionOutcome(notTaken(first));
+      assert.equal(freed.kind === "recorded" ? freed.action.state : freed.kind, "rejected");
+      assert.equal((await harness.second.recordCompletionOutcome(notTaken(first))).kind, "retained");
+      assert.deepEqual((await harness.second.getClaim(task)).claim, { actorId: "actor\u0000a", generation: 1 });
+
+      assert.equal((await reserve(harness.second, later)).kind, "reserved");
+      await harness.second.beginCompletionSubmission(later.actionId, later);
+      assert.equal((await harness.first.resumeCompletionSubmission(later.actionId, later)).kind, "acquired");
+      const kept = await harness.second.recordCompletionOutcome(notTaken(later));
+      assert.equal(kept.kind === "recorded" ? kept.action.state : kept.kind, "indeterminate");
+      assert.equal((await reserve(harness.first, completionBinding("completion-third"))).kind, "conflict");
+      await harness.first.beginCompletionSubmission(later.actionId, later);
+      const again = await harness.first.recordCompletionOutcome(notTaken(later));
+      assert.equal(again.kind === "recorded" ? again.action.state : again.kind, "indeterminate");
+      assert.deepEqual(
+        (await harness.first.listUndeliveredAuditEvents()).map(({ event }) => event.action.outcome),
+        ["claimed", "reserved", "rejected", "reserved", "indeterminate"],
       );
     } finally {
       await harness.dispose();

@@ -262,6 +262,12 @@ test("decodes every closed completion result without inventing engine success", 
       taskId,
       engineResult: { kind: "processClosed" },
     },
+    {
+      state: "rejected",
+      actionId: "complete-6",
+      taskId,
+      engineResult: { kind: "notTaken" },
+    },
     { state: "indeterminate", actionId: "complete-4", taskId },
   ] as const;
 

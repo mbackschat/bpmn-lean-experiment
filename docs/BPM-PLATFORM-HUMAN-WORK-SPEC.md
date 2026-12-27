@@ -222,7 +222,7 @@ type WorkCompletionRequest = LegacyWorkCompletionRequest | StructuredWorkComplet
 
 type WorkCompletionResult =
   | DeepReadonly<{ state: "committed"; actionId: string; taskId: PublicWorkTask["task"]["id"] }>
-  | DeepReadonly<{ state: "rejected"; actionId: string; taskId: PublicWorkTask["task"]["id"]; engineResult: { kind: "semantic"; outcome: "rolledBack" | "rejected" | "semanticFailure" | "unsupported" } | { kind: "processClosed" } }>
+  | DeepReadonly<{ state: "rejected"; actionId: string; taskId: PublicWorkTask["task"]["id"]; engineResult: { kind: "semantic"; outcome: "rolledBack" | "rejected" | "semanticFailure" | "unsupported" } | { kind: "processClosed" } | { kind: "notTaken" } }>
   | DeepReadonly<{ state: "indeterminate"; actionId: string; taskId: PublicWorkTask["task"]["id"] }>;
 
 type WorkAuditAction =
@@ -281,7 +281,7 @@ reserved      -> submitting -> committed
 indeterminate -> submitting
 ```
 
-Only `reserved` may initiate the first engine call. Reconciliation may move `indeterminate` back to `submitting` only for the byte-equivalent retained action. A possibly transmitted action never becomes a different dispatchable action. Exact retries use the same content-bound engine command, so response loss or platform restart cannot create a second semantic completion. A chain that had no room for the completion at that moment (`host.capacity.updatesInFlight`, `host.capacity.updates`) judged nothing: the engine throws, as for a lost connection, and the action is `indeterminate`, never `rejected`.
+Only `reserved` may initiate the first engine call. Reconciliation may move `indeterminate` back to `submitting` only for the byte-equivalent retained action. A possibly transmitted action never becomes a different dispatchable action. Exact retries use the same content-bound engine command, so response loss or platform restart cannot create a second semantic completion. A chain that had no room for the completion at that moment (`host.capacity.updatesInFlight`, `host.capacity.updates`) judged nothing, and the engine answers `notTaken`. If the action was never submitted before, that proves nothing was taken: the action ends as `rejected` with `notTaken`, gives the claim's place free, and the user, told that the instance is busy, may complete the task again under a new action. If an answer to an earlier submission of the action was lost, that submission may have committed, so the action stays `indeterminate`. The stored action decides between the two, not the memory of a server: it has a result from the first lost answer on, and a server that takes over a `submitting` action nobody answers for stores that loss before it submits again.
 
 The retained-action lookup and actor/content binding run before current-task authorization only when `actionId` already exists. That rule applies equally to retained `committed`, `rejected`, `indeterminate`, and `processClosed` results. It lets an exact response-loss retry observe the original result after the engine task and platform claim have disappeared, while a new action still requires a fresh visible task and live claim.
 
@@ -292,7 +292,8 @@ The existing engine result maps exactly:
 | `semantic/committed` with matching command identity | `committed` | increment the claim generation, clear the claim, retain the terminal action result, and await the next fresh task observation |
 | `semantic/rolledBack`, `semantic/rejected`, `semantic/semanticFailure`, or `semantic/unsupported` | `rejected` preserving the exact semantic outcome | retain the current claim, retain the terminal action result, clear its active-action slot, and permit a new action after refresh |
 | `processClosed` with an exact matching retained receipt | `rejected` preserving `processClosed` | close the registration, increment the generation, clear the claim, and retain the terminal action result |
-| `processUnknown`, retention-indistinguishable absence, infrastructure loss after possible transmission, or a chain without room at that moment | `indeterminate` | retain the claim and active-action slot; permit only the same action to reconcile |
+| `notTaken` at the first submission of the action | `rejected` preserving `notTaken` | retain the current claim, retain the terminal action result, clear its active-action slot, and permit a new action at once |
+| `processUnknown`, retention-indistinguishable absence, infrastructure loss after possible transmission, or `notTaken` after an earlier submission whose answer was lost | `indeterminate` | retain the claim and active-action slot; permit only the same action to reconcile |
 
 The `processClosed` receipt is checked against the exact hosting Process before classification and remains engine evidence rather than a new Work HTTP field. Its public engine discriminator is preserved as `processClosed`; success is never inferred from a closed Process.
 

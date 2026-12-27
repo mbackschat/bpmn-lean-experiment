@@ -242,7 +242,7 @@ export function requireAuditMatches(
 
 export function completionResult(
   binding: WorkCompletionBinding,
-  outcome: WorkCompletionOutcome,
+  outcome: WorkCompletionOutcome | Readonly<{ kind: "notTaken" }>,
 ): WorkCompletionResult {
   switch (outcome.kind) {
     case "committed":
@@ -259,11 +259,12 @@ export function completionResult(
         engineResult: { kind: "semantic", outcome: outcome.outcome },
       };
     case "processClosed":
+    case "notTaken":
       return {
         state: "rejected",
         actionId: binding.actionId,
         taskId: binding.task.taskId,
-        engineResult: { kind: "processClosed" },
+        engineResult: { kind: outcome.kind },
       };
     case "indeterminate":
       return {
