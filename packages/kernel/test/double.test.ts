@@ -72,6 +72,18 @@ test("the operators give this platform's IEEE 754 results", () => {
   }
 });
 
+test("a number of 100 to 5000 digits is read as this platform reads it", () => {
+  for (const length of [100, 767, 1_100, 3_500, 5_000]) {
+    const digits = Array.from({ length }, (_, index) => String((index * index * 7 + index + 3) % 10)).join("");
+    // Of magnitude 1, near both ends of a double's range, and beyond each.
+    for (const magnitude of [0, 308, 320, -307, -323, -340]) {
+      const text = `${digits}e${String(magnitude - length)}`;
+      assert.equal(double("read", [text]), bitsOf(Number(text)), `${String(length)} digits at 10^${String(magnitude)}`);
+      assert.equal(double("ofDecimal", [digits, String(length - magnitude)]), bitsOf(Number(text)), `${String(length)} digits at 10^${String(magnitude)}`);
+    }
+  }
+});
+
 test("a text is the shortest decimal of at least two digits that this platform reads back as the double", () => {
   for (const [x] of pairs(27_122_026n, sample)) {
     if (!Number.isFinite(x)) continue;

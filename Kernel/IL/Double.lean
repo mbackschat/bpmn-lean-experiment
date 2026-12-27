@@ -78,13 +78,15 @@ def ofRatio (negative : Bool) (numerator denominator : Nat) : UInt64 :=
 def ofDyadic (negative : Bool) (significand : Nat) (exponent : Int) : UInt64 :=
   ofRatio negative (raised significand exponent) (raised 1 (-exponent))
 
-/-- The double nearest `coefficient × base^exponent`, for the bases 2 and 10. An exponent far outside a double's range
-answers before its power is built, since a text may name any exponent: `coefficient × base^exponent` is at least
-`2^leading` for an exponent that is not negative, and below `2^(leading + 1)` for a negative one. -/
+/-- The double nearest `coefficient × base^exponent`, for the bases 2 and 10. A text may name any exponent, so one that
+settles the answer does so before its power is built. `leading` rounds both logarithms down, so it bounds the number from
+one side only, by the exponent's sign: at least `2^leading` for one that is not negative, which can prove an infinity,
+and below `2^(leading + 1)` for a negative one, which can prove a zero. Past both exits the power is short: its exponent
+is at most 1100, or its bits are at most a constant more than 4/3 of the coefficient's. -/
 def ofPower (negative : Bool) (coefficient base : Nat) (exponent : Int) : UInt64 :=
   let leading : Int := coefficient.log2 + base.log2 * exponent
-  if coefficient == 0 || leading < -1100 then encode negative 0
-  else if leading > 1100 then infinity negative
+  if coefficient == 0 || (exponent < 0 && leading < -1100) then encode negative 0
+  else if exponent ≥ 0 && leading > 1100 then infinity negative
   else ofRatio negative (coefficient * base ^ exponent.toNat) (base ^ (-exponent).toNat)
 
 /-! ## Arithmetic (`NumberOperations`; JLS 21 §15.15.4, §15.17, §15.18.2) -/
@@ -275,7 +277,9 @@ def layout (count : Nat) (exponent : Int) : String :=
       kept.take point.toNat ++ List.replicate (point.toNat - kept.length) '0' ++ '.' :: after (kept.drop point.toNat))
 
 /-- `Double.toString`: of the decimals that round to the double, the shortest one, where one digit counts as two, so
-that a second digit is spent on coming nearer; of several the nearest. Seventeen digits always suffice. -/
+that a second digit is spent on coming nearer; of several the nearest. Seventeen digits always suffice: at `10^n ≤ value`
+their half step, `10^(n - 16) / 2`, is below a quarter of the step above a power of two, `2^-54` of it, and below half of
+any other step, more than `2^-54` of the number. -/
 def text (bits : UInt64) : String :=
   match decode bits with
   | .nan => "NaN"

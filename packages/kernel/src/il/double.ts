@@ -85,18 +85,17 @@ const doubleOfDyadic = (negative: boolean, significand: bigint, exponent: number
   doubleOfRatio(negative, raised(significand, exponent), raised(1n, -exponent));
 
 /**
- * The double nearest `coefficient × base^exponent`, for the bases 2 and 10. An exponent far outside a double's range
- * answers before its power is built, since a text may name any exponent: `coefficient × base^exponent` is at least
- * `2^leading` for an exponent that is not negative, and below `2^(leading + 1)` for a negative one.
+ * The double nearest `coefficient × base^exponent`, for the bases 2 and 10. A text may name any exponent, so one that
+ * settles the answer does so before its power is built. `leading` rounds both logarithms down, so it bounds the number
+ * from one side only, by the exponent's sign: at least `2^leading` for one that is not negative, which can prove an
+ * infinity, and below `2^(leading + 1)` for a negative one, which can prove a zero. Past both exits the power is short:
+ * its exponent is at most 1100, or its bits are at most a constant more than 4/3 of the coefficient's.
  */
 function doubleOfPower(negative: boolean, coefficient: bigint, base: 2n | 10n, exponent: bigint): bigint {
   if (coefficient === 0n) return encode(negative, 0n);
   const leading = BigInt(log2(coefficient)) + BigInt(log2(base)) * exponent;
-  if (leading < -1100n) return encode(negative, 0n);
-  if (leading > 1100n) return infinity(negative);
-  return exponent < 0n
-    ? doubleOfRatio(negative, coefficient, base ** -exponent)
-    : doubleOfRatio(negative, coefficient * base ** exponent, 1n);
+  if (exponent < 0n) return leading < -1100n ? encode(negative, 0n) : doubleOfRatio(negative, coefficient, base ** -exponent);
+  return leading > 1100n ? infinity(negative) : doubleOfRatio(negative, coefficient * base ** exponent, 1n);
 }
 
 // Arithmetic (`NumberOperations`; JLS 21 §15.15.4, §15.17, §15.18.2)
@@ -298,7 +297,9 @@ function layout(count: bigint, exponent: number): string {
 
 /**
  * `Double.toString`: of the decimals that round to the double, the shortest one, where one digit counts as two, so that
- * a second digit is spent on coming nearer; of several the nearest. Seventeen digits always suffice.
+ * a second digit is spent on coming nearer; of several the nearest. Seventeen digits always suffice: at `10^n ≤ value`
+ * their half step, `10^(n - 16) / 2`, is below a quarter of the step above a power of two, `2^-54` of it, and below half
+ * of any other step, more than `2^-54` of the number.
  */
 export function textOfDouble(bits: bigint): string {
   const decoded = decode(bits);
