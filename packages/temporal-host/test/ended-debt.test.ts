@@ -225,7 +225,11 @@ for (const [name, over, kind] of [["ended", ended, "ended"], ["halted", halted, 
     await run.update("settle");
     assert.deepEqual([run.runs(), run.args().carry.emits.map(({ accepted }) => accepted), run.offers.length, run.result()], [2, [true], 2, null],
       "carried as accepted, so it is not offered again");
-    assert.notEqual(run.temporal.peek("W", "pendingIntents", run.offers[0], 0), null);
+    const { text } = run.temporal.peek("W", "pendingIntents", run.offers[0], 0) as { readonly text: string };
+    assert.deepEqual(JSON.parse(text), run.args().carry.emits[0]?.held, "the next Run answers what it was given");
+    const { instanceId, intents } = JSON.parse(text) as { readonly instanceId: string; readonly intents: readonly { readonly address: JsonValue; readonly origin: JsonValue }[] };
+    assert.deepEqual([instanceId, intents.map(({ address, origin }) => [address, origin])],
+      ["I", [[{ tag: "named", name: "Z" }, { processInstanceId: "I", element: "Throw", activation: 1 }]]]);
     await run.update("emitSettled", run.offers[0]);
     assert.equal(run.result()?.kind, kind);
   });
@@ -299,6 +303,43 @@ test("a full ended instance tells a new input that it is closed, and one it reme
   await run.answerOffers({ kind: "accepted" });
   assert.equal(outcome(senders[0]!), "committed");
 });
+
+test("an ended instance whose places are all taken still knows an input an earlier Run took, and answers it once one is free", async () => {
+  const run = await ended();
+  run.ingress.suggests = true;
+  await run.handBack();
+  run.ingress.suggests = false;
+  assert.equal(run.runs(), 2);
+  run.ingress.verdict = null;
+  await run.update("emitWake", { run: "Y", revisions: run.offers.slice(0, 1) });
+  const senders = [];
+  for (let index = 0; index < chainCapacity.updatesInFlight; index += 1) senders.push(await run.update("settle"));
+  assert.deepEqual(senders.map(({ answered }) => answered), senders.map(() => null), "every place is taken");
+  const { answered } = await run.command(completing("B"));
+  assert.ok(answered instanceof Error, JSON.stringify(answered));
+  assert.match(answered.message, /committed/u);
+  assert.deepEqual((await run.command(completing("H2"))).answered, closed, "one it never took is none of its inputs");
+  run.ingress.verdict = { kind: "deferred", run: "Z" };
+  await run.answerOffers(run.ingress.verdict);
+  assert.deepEqual((await run.command(completing("B"))).answered, run.thrower.answered);
+});
+
+for (const [name, over] of [["ended", ended], ["halted", halted]] as const) {
+  for (const verdict of [{ kind: "accepted" }, { kind: "deferred", run: "Y" }] as const) {
+    test(`an ${name} instance whose ingress is lost once it ${verdict.kind} the hand-off keeps its debt and stands still`, async () => {
+      const run = await over();
+      run.ingress.verdict = verdict;
+      run.ingress.suggests = true;
+      await run.update("emitWake", { run: "X", revisions: run.offers.slice(0, 1) });
+      const before = [run.runs(), run.offers.length, run.snapshot()];
+      assert.deepEqual([run.runs(), run.snapshot().owed], [2, { signals: 1, sinceRevision: run.offers[0] }]);
+      // Whatever a clock could still bring about happens here.
+      await run.temporal.settle();
+      assert.deepEqual([run.runs(), run.offers.length, run.snapshot()], before, "no Run, no offer and no loss without the ingress");
+      assert.equal(run.result(), null);
+    });
+  }
+}
 
 test("a Message on its way to an instance that ended meanwhile finds it gone, whether its Workflow still runs or not", async () => {
   const run = await open(startOf(await boundarySequenceThrowing("Z", ["B", ["M"]])));

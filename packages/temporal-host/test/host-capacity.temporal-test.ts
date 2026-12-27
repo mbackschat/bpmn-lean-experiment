@@ -370,15 +370,15 @@ test("start barrier: a start whose Signal the full ingress defers answers after 
 test("ended debt: an instance that ends while its hand-off is deferred continues as new, is closed to its callers, and closes once its Signal was delivered", async () => {
   const population = `capacity-ended-debt-${randomUUID()}`;
   const config = external(1);
-  const chains = { emitter: workflowId("ended-thrower"), receiver: workflowId("ended-receiver") };
+  const chains = { emitter: workflowId("ended-thrower"), receiver: workflowId("ended-collector") };
   const programs = await fx.handoffPrograms();
   const ending = workflowId("ended-late-thrower");
   const lateStart = (host: ProcessHost, deploymentId: number) => host.start({ workflowId: ending, program: programs.thrower, config,
     population: { population, deploymentId },
     start: { kind: "start", commandId: `start-${"x".repeat(20_000)}`, instanceId: "Thrower_2", variables: [] } });
-  const bound = await handoffBound(population, config, chains, "thrower", (memory) => lateStart(memory, 1));
+  const bound = await handoffBound(population, config, chains, "thrower", (memory) => lateStart(memory, 1), "collector");
   const ingress = new PopulationClient(environment.client, taskQueue, population, config, null, bound);
-  assert.ok(await fx.handoffPopulation(client, ingress, config, chains, "thrower"));
+  assert.ok(await fx.handoffPopulation(client, ingress, config, chains, "thrower", "collector"));
   assert.equal((await within("the late start", lateStart(client, 1))).outcome, "committed");
   const completing = (commandId: string): JsonValue => ({ kind: "command", commandId,
     occurrence: { processInstanceId: "Thrower_2", elementId: "Held", activation: 1 }, action: { kind: "completeUserTask", values: [] } });
@@ -392,10 +392,17 @@ test("ended debt: an instance that ends while its hand-off is deferred continues
   assert.equal((await client.describe(ending))?.running, true, "its Workflow keeps the payload");
   assert.deepEqual(await client.command(ending, completing("late")), { outcome: "rejected", code: "workflow-closed", revision: null });
   assert.deepEqual(await within("the completion again", client.command(ending, first, inputUpdateId("command", first))), ended);
+  const caught = async () => (await client.hostView(chains.receiver)).view?.openWaits.map((wait) => [wait.id.elementId, wait.id.activation]);
+  assert.deepEqual(await caught(), [["Catch", 2]], "the collector caught the first instance's Signal alone");
   await fx.freeHandoffRoom(ingress);
   const result = await within("the chain's end", client.result(ending));
   assert.deepEqual(result, { kind: ResultKind.Ended, status: "completed", revision: ended.revision });
   assert.equal((await client.hostView(ending)).owed, null);
+  // The settlement follows the delivery, so the ended instance's Signal is there once its Workflow closed.
+  assert.deepEqual(await caught(), [["Catch", 3]], "the ended instance's Signal reached the collector, once");
+  const delivered = scheduled(await chainHistories(environment.client, populationIngressWorkflowId(population)), "deliverPopulation");
+  assert.deepEqual(delivered.map((request) => [request.workflowId, [chains.emitter, ending].find((thrower) => request.deliveryId.includes(`"${thrower}"`))]),
+    [[chains.receiver, chains.emitter], [chains.receiver, ending]], "a delivery's identifier names the chain that threw");
   await replayClosedRuns(ending, (await chainHistories(environment.client, ending)).slice(1));
 });
 
