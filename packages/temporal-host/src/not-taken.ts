@@ -26,7 +26,7 @@ export class NotTakenError extends Error {
 
 /**
  * Of a `NotTakenError` no refuser threw: each Run the client asked in turn continued as new without ever accepting the
- * input, and showed so when it was asked again after it had closed.
+ * input, and showed so when it was asked again after it had closed; and the chain remembers no commit of it.
  */
 export const chainMovedOnCode = "host.chain.movedOn";
 
