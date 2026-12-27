@@ -423,6 +423,7 @@ export {
   decodeEngineDeployment,
   engineDeploymentEnvironmentVariable,
   engineDeploymentRuntimeOptions,
+  EngineDeploymentError,
   readEngineDeploymentEnvironment,
   type EngineDeployment,
 } from "./engine-deployment.js";

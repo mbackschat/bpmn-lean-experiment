@@ -5,6 +5,7 @@ import { test } from "node:test";
 import {
   decodeEngineDeployment,
   engineDeploymentRuntimeOptions,
+  EngineDeploymentError,
   readEngineDeploymentEnvironment,
 } from "@bpmn-lean/platform-engine-gateway";
 
@@ -55,6 +56,21 @@ test("every member is exact: no unknown, missing or loosely typed field is defau
     { ...deployment, effectStartToCloseMs: 0 },
     { ...deployment, effectStartToCloseMs: 1.5 },
   ]) {
-    assert.throws(() => decodeEngineDeployment(candidate), TypeError);
+    assert.throws(() => decodeEngineDeployment(candidate), EngineDeploymentError);
+  }
+});
+
+test("a refusal names the member at fault, a profile by its place, and quotes nothing the deployment holds", () => {
+  const marker = "PRIVATE204\nsecond";
+  for (const [candidate, message] of [
+    [{ ...deployment, [marker]: true }, 'engine deployment must have exactly the members ["effectStartToCloseMs","profiles","servedRequirements"]'],
+    [{ ...deployment, profiles: { standard: [], [marker]: false } }, "profile 2 of engine deployment.profiles must be an array of nonempty well-formed relation identifiers"],
+    [{ ...deployment, profiles: { [marker]: [marker, 7] } }, "profile 1 of engine deployment.profiles must be an array of nonempty well-formed relation identifiers"],
+    [{ ...deployment, profiles: { [marker]: [marker, marker] } }, "profile 1 of engine deployment.profiles must not repeat a relation"],
+    [{ ...deployment, profiles: { [`${marker}\ud800`]: [] } }, "profile 1 of engine deployment.profiles must have a nonempty well-formed identifier"],
+    [{ ...deployment, servedRequirements: { ...served, timers: marker } }, "engine deployment.servedRequirements.timers must be a boolean"],
+    [{ ...deployment, effectStartToCloseMs: marker }, "engine deployment.effectStartToCloseMs must be a positive safe integer"],
+  ] as const) {
+    assert.throws(() => decodeEngineDeployment(candidate), { name: "EngineDeploymentError", message });
   }
 });

@@ -5,7 +5,7 @@ import { createPlatformServer } from "./composition.js";
 import { readPlatformServerConfig } from "./config.js";
 import { PlatformConfigurationError } from "./configuration-error.js";
 import { writeFailureLine, writeToStderr } from "./internal-failure-stderr-reporter.js";
-import type { PlatformServerRuntime } from "./runtime.js";
+import { closeAfterFailure } from "./runtime.js";
 
 export type PlatformServerLifecycle = Readonly<{
   once(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
@@ -53,34 +53,19 @@ export async function runPlatformServer(
     try {
       origin = await runtime.listen();
     } catch (error: unknown) {
-      return await closeAfterFailure(runtime, error);
+      return await closeAfterFailure(error, () => runtime.close());
     }
     try {
       (overrides.writeOrigin ?? writeOrigin)(origin);
       await stopped;
     } catch (error: unknown) {
       if (shutdown !== null) throw new PlatformServerCloseError(error);
-      return await closeAfterFailure(runtime, error);
+      return await closeAfterFailure(error, () => runtime.close());
     }
   } finally {
     lifecycle.off("SIGINT", stop);
     lifecycle.off("SIGTERM", stop);
   }
-}
-
-async function closeAfterFailure(
-  runtime: PlatformServerRuntime,
-  error: unknown,
-): Promise<never> {
-  try {
-    await runtime.close();
-  } catch (cleanupError: unknown) {
-    throw new AggregateError(
-      [error, cleanupError],
-      "Platform server and cleanup both failed",
-    );
-  }
-  throw error;
 }
 
 /** Tells the operator once why the server ended: a wrong setting in its own words, anything else as the HTTP log does. */

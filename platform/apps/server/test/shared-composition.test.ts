@@ -43,6 +43,36 @@ test("shared startup performs one bounded readiness query and closes engine befo
   assert.deepEqual(events, ["engine-ready", "engine-close", "database-close"]);
 });
 
+test("a failed shared start keeps its first error when closing fails too, and closes everything", async () => {
+  const events: string[] = [];
+  const first = new Error("not ready");
+  const closing = new Error("engine close");
+  const started = createPlatformServer(sharedConfig(), {
+    createSharedServer: (config) => createSharedPlatformServer(config, {
+      createPostgresqlRuntime: () => fakeDatabase([], events),
+      createEngineRuntime: () => ({ ...fakeEngine(events), close: async () => { throw closing; } }),
+      checkReadiness: async () => { throw first; },
+    }),
+  });
+  await assert.rejects(started, (error: unknown) => {
+    assert.ok(error instanceof AggregateError);
+    assert.deepEqual(error.errors, [first, closing]);
+    return true;
+  });
+  assert.deepEqual(events, ["database-close"]);
+});
+
+test("a wrong web root ends the shared start before anything is opened", async () => {
+  const opened: string[] = [];
+  await assert.rejects(createPlatformServer({ ...sharedConfig(), webAssetDirectory: "/nowhere/PRIVATE204" }, {
+    createSharedServer: (config) => createSharedPlatformServer(config, {
+      createPostgresqlRuntime: () => { opened.push("database"); return fakeDatabase([], []); },
+      createEngineRuntime: () => { opened.push("engine"); return fakeEngine([]); },
+    }),
+  }), { name: "PlatformConfigurationError", message: "PLATFORM_WEB_ASSET_DIRECTORY must name a directory that the server can read" });
+  assert.deepEqual(opened, []);
+});
+
 test("shared composition reports an unexpected request failure through its reporter while answering the generic 500", async () => {
   const reports: InternalFailureReport[] = [];
   const port = await allocatePort();

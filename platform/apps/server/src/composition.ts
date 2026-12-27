@@ -97,6 +97,7 @@ import {
 } from "./internal-failure-stderr-reporter.js";
 import {
   NodePlatformServerRuntime,
+  closeAfterFailure,
   closeResources,
 } from "./runtime.js";
 import type {
@@ -146,6 +147,9 @@ async function createLocalPlatformServer(
   engineHostRuntime: EngineHostRuntime | undefined,
   reportInternalFailure: InternalFailureReporter,
 ): Promise<PlatformServerRuntime> {
+  const staticAssets = snapshot.webAssetDirectory === null
+    ? []
+    : [await createStaticAssetsRoute(snapshot.webAssetDirectory)];
   await mkdir(snapshot.dataDirectory, { recursive: true });
 
   const engineRuntime = createBpmnEngineGatewayRuntime({
@@ -507,9 +511,7 @@ async function createLocalPlatformServer(
         (request) => correlatedMessageRoutes.handle(request),
         (request) => scheduleRoutes.handle(request),
         (request) => definitionRoutes.handle(request),
-        ...(snapshot.webAssetDirectory === null
-          ? []
-          : [createStaticAssetsRoute(snapshot.webAssetDirectory)]),
+        ...staticAssets,
       ],
     });
     return new NodePlatformServerRuntime(
@@ -518,14 +520,6 @@ async function createLocalPlatformServer(
       snapshot,
     );
   } catch (error: unknown) {
-    try {
-      await closeResources(resources);
-    } catch (cleanupError: unknown) {
-      throw new AggregateError(
-        [error, cleanupError],
-        "Platform server composition and cleanup both failed",
-      );
-    }
-    throw error;
+    return await closeAfterFailure(error, () => closeResources(resources));
   }
 }
