@@ -6,6 +6,7 @@
 import { Client, Connection } from "@temporalio/client";
 
 import { ProcessClient } from "./client.js";
+import { engineQueueRefusal } from "./handler-queue.js";
 import type { HostConfig } from "./host-contract.js";
 import { PopulationClient } from "./population-client.js";
 import type { PopulationHost, ProcessHost } from "./process-port.js";
@@ -15,6 +16,7 @@ import type { ScheduleHost } from "./schedules.js";
 export interface HostClientOptions {
   readonly address: string;
   readonly namespace: string;
+  /** The engine's Task Queue, which a Worker must be able to serve (`engineQueueRefusal`). */
   readonly taskQueue: string;
   readonly connectTimeoutMs: number;
 }
@@ -30,6 +32,8 @@ export interface HostClientRuntime {
 }
 
 export function createHostClientRuntime(options: HostClientOptions): HostClientRuntime {
+  const refusal = engineQueueRefusal(options.taskQueue);
+  if (refusal !== null) throw new TypeError(refusal);
   const connection = Connection.lazy({ address: options.address, connectTimeout: options.connectTimeoutMs });
   const client = new Client({ connection, namespace: options.namespace });
   let closing: Promise<void> | undefined;

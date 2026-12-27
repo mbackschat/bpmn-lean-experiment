@@ -3,6 +3,7 @@
  * connects. The business handlers it serves are `BPMN_WORKER_EFFECTS_JSON`, decoded by `configured-effects.ts`.
  */
 import { parseConfiguredEffects, type ConfiguredEffect } from "./configured-effects.js";
+import { engineQueueRefusal } from "./handler-queue.js";
 
 export interface EvaluationWorkerConfig {
   readonly address: string;
@@ -44,7 +45,7 @@ export function loadEvaluationWorkerConfig(environment: NodeJS.ProcessEnv): Eval
   return Object.freeze({
     address: readText(environment, variables.address),
     namespace: readText(environment, variables.namespace),
-    taskQueue: readText(environment, variables.taskQueue),
+    taskQueue: readEngineQueue(environment, variables.taskQueue),
     identity: readText(environment, variables.identity),
     healthPort: readInteger(environment, variables.healthPort, 65_535),
     scriptTimeoutMs: readInteger(environment, variables.scriptTimeoutMs, maximumTimeoutMs),
@@ -57,6 +58,13 @@ function readText(environment: NodeJS.ProcessEnv, name: string): string {
   if (value === undefined || value.length === 0 || value.trim() !== value || !value.isWellFormed()) {
     throw new TypeError(`${name} must be an exact well-formed nonempty string`);
   }
+  return value;
+}
+
+function readEngineQueue(environment: NodeJS.ProcessEnv, name: string): string {
+  const value = readText(environment, name);
+  const refusal = engineQueueRefusal(value);
+  if (refusal !== null) throw new TypeError(`${name}: ${refusal}`);
   return value;
 }
 

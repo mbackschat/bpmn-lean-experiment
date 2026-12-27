@@ -6,12 +6,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
-const { engineQueueRefusal, handlerKeyBytes, handlerKeysRefusal, handlerQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
+const { createHostClientRuntime } = await load("host-runtime") as typeof import("../src/host-runtime.ts");
+const { engineQueueRefusal, handlerKeysRefusal, handlerQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
 const { chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
 
 /** The server's default bound on a Task Queue's name, in bytes (`limit.maxIDLength`, Temporal Server 1.31.2). */
 const temporalNameLimit = 1_000;
 const bytes = (text: string): number => new TextEncoder().encode(text).length;
+/** What a key takes in its queue's name, brackets included. */
+const keyBytes = ({ protocol, operation }: { readonly protocol: string; readonly operation: string }): number => bytes(JSON.stringify([protocol, operation]));
 
 test("the queue's name keeps the engine queue, the protocol and the operation apart, whatever characters they hold", () => {
   assert.equal(handlerQueue("bpmn-semantic", { protocol: "urn:p", operation: "ship/order:1" }), '["bpmn-lean-effect","bpmn-semantic","urn:p","ship/order:1"]');
@@ -24,13 +27,13 @@ test("the longest admitted engine queue and handler key give a name Temporal tak
   const engineQueue = "q".repeat(255);
   assert.equal(engineQueueRefusal(engineQueue), null);
   const key = { protocol: "p".repeat(100), operation: "" };
-  const longest = { ...key, operation: "o".repeat(chainCapacity.handlerKeyBytes - handlerKeyBytes(key)) };
-  assert.equal(handlerKeyBytes(longest), chainCapacity.handlerKeyBytes);
+  const longest = { ...key, operation: "o".repeat(chainCapacity.handlerKeyBytes - keyBytes(key)) };
+  assert.equal(keyBytes(longest), chainCapacity.handlerKeyBytes);
   assert.equal(handlerKeysRefusal([longest]), null);
   assert.ok(bytes(handlerQueue(engineQueue, longest)) <= temporalNameLimit);
   // Characters JSON escapes count as they are written.
   const escaped = { protocol: "p", operation: '"'.repeat((chainCapacity.handlerKeyBytes - 8) / 2) };
-  assert.equal(handlerKeyBytes(escaped), chainCapacity.handlerKeyBytes);
+  assert.equal(keyBytes(escaped), chainCapacity.handlerKeyBytes);
   assert.ok(bytes(handlerQueue(engineQueue, escaped)) <= temporalNameLimit);
   assert.match(engineQueueRefusal('"'.repeat(200)) ?? "", /at most 255/u, "200 quotes are written as 400 bytes");
 });
@@ -53,4 +56,10 @@ test("a handler list with an empty part, a key that is too long or one named twi
     [[{ ...key, operation: "o".repeat(chainCapacity.handlerKeyBytes) }], /at most 720/u],
     [[key, { ...key, operation: "o2" }, { ...key }], /twice/u],
   ] as const) assert.match(handlerKeysRefusal(keys) ?? "", reason);
+});
+
+test("a client refuses an engine queue no Worker can serve before it opens a connection", () => {
+  const over = (taskQueue: string) => () => createHostClientRuntime({ address: "127.0.0.1:1", namespace: "n", taskQueue, connectTimeoutMs: 1 });
+  assert.throws(over("q".repeat(256)), /at most 255/u);
+  assert.throws(over(handlerQueue("q", { protocol: "p", operation: "o" })), /handler's own/u);
 });

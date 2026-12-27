@@ -28,17 +28,12 @@ export function handlerQueue(engineQueue: string, { protocol, operation }: Handl
   return canonicalJson([mark, engineQueue, protocol, operation]);
 }
 
-/** The bytes a key takes in its queue's name, brackets included. */
-export function handlerKeyBytes({ protocol, operation }: HandlerKey): number {
-  return canonicalBytes([protocol, operation]);
-}
-
 /** Why `text` can be no part of a queue's name, `null` when it can. */
 function textRefusal(text: string): string | null {
   return text.length === 0 ? "must be nonempty" : text.isWellFormed() ? null : "must be well-formed Unicode";
 }
 
-/** Why a Worker cannot serve `engineQueue` as the engine's own, `null` when it can. */
+/** Why a Worker cannot serve `engineQueue` as the engine's own, `null` when it can; a client refuses to start work on such a queue. */
 export function engineQueueRefusal(engineQueue: string): string | null {
   const text = textRefusal(engineQueue);
   if (text !== null) return `the engine's Task Queue ${text}`;
@@ -48,16 +43,24 @@ export function engineQueueRefusal(engineQueue: string): string | null {
   return engineQueue.startsWith(`["${mark}",`) ? "the engine's Task Queue must not be a handler's own" : null;
 }
 
+/**
+ * Why a Worker cannot serve the handler `key`, `null` when it can. A chain asks the same before it commits an effect with
+ * the key (`chain-candidate.ts`), so none commits that would wait for a Worker nobody can start.
+ */
+export function handlerKeyRefusal(key: HandlerKey): string | null {
+  const text = textRefusal(key.protocol) ?? textRefusal(key.operation);
+  if (text !== null) return text;
+  return canonicalBytes([key.protocol, key.operation]) > chainCapacity.handlerKeyBytes
+    ? `must take at most ${String(chainCapacity.handlerKeyBytes)} bytes` : null;
+}
+
 /** Why a Worker cannot serve `keys` together, `null` when it can; none at all is a Worker without handlers. */
 export function handlerKeysRefusal(keys: readonly HandlerKey[]): string | null {
   const seen = new Set<string>();
   for (const key of keys) {
     const name = canonicalJson([key.protocol, key.operation]);
-    const text = textRefusal(key.protocol) ?? textRefusal(key.operation);
-    if (text !== null) return `the protocol and operation of a handler ${text}: ${name}`;
-    if (handlerKeyBytes(key) > chainCapacity.handlerKeyBytes) {
-      return `the protocol and operation of a handler must take at most ${String(chainCapacity.handlerKeyBytes)} bytes: ${name}`;
-    }
+    const refusal = handlerKeyRefusal(key);
+    if (refusal !== null) return `the protocol and operation of a handler ${refusal}: ${name}`;
     if (seen.has(name)) return `a handler is registered twice: ${name}`;
     seen.add(name);
   }

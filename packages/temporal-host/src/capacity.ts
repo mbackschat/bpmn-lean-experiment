@@ -161,8 +161,8 @@ export interface ChainMeasures {
   readonly batchBytes: number;
   /** The Activities the candidate's open waits need, under durable scheduling; empty otherwise. */
   readonly activityRequestBytes: readonly number[];
-  /** The handler key of each effect among them that a handler answers (`handlerKeyBytes`). */
-  readonly handlerKeyBytes: readonly number[];
+  /** The effects among them whose handler no Worker can register (`handlerKeyRefusal`), over `handlerKeyBytes` or no text. */
+  readonly unservableHandlers: number;
   /** The durable Timers its open waits need, under durable scheduling; 0 otherwise. */
   readonly timers: number;
   readonly continuationBytes: number;
@@ -174,7 +174,7 @@ export function chainRefusal(measures: ChainMeasures): CapacityBound | null {
   if (measures.batchBytes > chainCapacity.publicationBatchBytes) return CapacityBound.PublicationBatch;
   if (measures.activityRequestBytes.length > chainCapacity.pendingActivities) return CapacityBound.PendingActivities;
   if (measures.activityRequestBytes.some((bytes) => bytes > chainCapacity.effectRequestBytes)) return CapacityBound.EffectRequest;
-  if (measures.handlerKeyBytes.some((bytes) => bytes > chainCapacity.handlerKeyBytes)) return CapacityBound.HandlerKey;
+  if (measures.unservableHandlers > 0) return CapacityBound.HandlerKey;
   if (measures.timers > chainCapacity.pendingTimers) return CapacityBound.PendingTimers;
   if (measures.continuationBytes > chainCapacity.continuationBytes) return CapacityBound.Continuation;
   return null;

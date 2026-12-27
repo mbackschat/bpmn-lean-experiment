@@ -84,6 +84,7 @@ test("a variable of the Worker's namespaces that the contract does not declare i
 test("a malformed scalar is refused by name", () => {
   const bad: ReadonlyArray<readonly [string, string]> = [
     ["BPMN_TEMPORAL_ADDRESS", ""], ["BPMN_TEMPORAL_NAMESPACE", " padded "], ["BPMN_TEMPORAL_TASK_QUEUE", "\ud800"],
+    ["BPMN_TEMPORAL_TASK_QUEUE", "q".repeat(256)], ["BPMN_TEMPORAL_TASK_QUEUE", '["bpmn-lean-effect","q","p","o"]'],
     ["BPMN_WORKER_HEALTH_PORT", "0"], ["BPMN_WORKER_HEALTH_PORT", "65536"], ["BPMN_WORKER_HEALTH_PORT", "80.5"],
     ["BPMN_WORKER_SCRIPT_TIMEOUT_MS", "-1"], ["BPMN_WORKER_SCRIPT_TIMEOUT_MS", "2147483648"],
   ];
