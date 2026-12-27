@@ -55,10 +55,32 @@ export async function readStoredExecutionPublication(
   }
 }
 
+/** Whether whoever wrote `image` saw the instance whole: up to its producer's head, with the state committed there. */
+function isWhole(image: ExecutionPublicationProjectionImage): boolean {
+  return image.status === ExecutionPublicationProjectionStatus.Healthy &&
+    image.current !== null &&
+    image.headRevision === image.producerHeadRevision;
+}
+
+/** Writes what one page made of `prior`. A whole image is written even where nothing changed, for the time it was seen at. */
+export async function writeAppliedExecutionPublication(
+  session: PostgresqlSession,
+  prior: ExecutionPublicationProjectionImage,
+  next: ExecutionPublicationProjectionImage,
+): Promise<void> {
+  if (sameCanonicalValue(prior, next) && !isWhole(next)) return;
+  await writeExecutionPublicationHeader(session, next);
+  await insertExecutionPublicationBatches(
+    session,
+    next.identity.processInstanceId,
+    next.batches.slice(prior.batches.length),
+  );
+}
+
+/** Writes the header, stamped with the database's time exactly where `image` is whole. */
 export async function writeExecutionPublicationHeader(
   session: PostgresqlSession,
   image: ExecutionPublicationProjectionImage,
-  completeObservation = false,
 ): Promise<void> {
   await session.query({
     text: `
@@ -89,7 +111,7 @@ export async function writeExecutionPublicationHeader(
       image.headRevision,
       image.producerHeadRevision,
       image.current === null ? null : canonicalText(image.current),
-      completeObservation,
+      isWhole(image),
       image.current?.state.status ?? null,
     ],
   });
@@ -281,6 +303,7 @@ function decodeImage(
     throw new TypeError("stored publication identity disagrees with registration");
   }
   const header = decodeHeader(first);
+  const current = decodeRetainedCurrent(identity, header, first.current_json);
   const batches = decodeBatches(rows);
   requireExactRecords(batches, rows);
   let image = createEmptyExecutionPublicationProjection(identity);
@@ -296,23 +319,19 @@ function decodeImage(
         pageThroughRevision: batch.throughRevision,
         headRevision: header.producerHeadRevision,
         batches: [batch],
-        current: reachesProducer ? header.current : null,
+        current: reachesProducer ? current : null,
       }, {
         ...identity,
         afterRevision: batch.fromRevision,
         limit: 1,
       }));
     }
-  } else if (
-    batches.length > 0 ||
-    header.producerHeadRevision !== null ||
-    header.current !== null
-  ) {
+  } else if (batches.length > 0 || header.producerHeadRevision !== null) {
     throw new TypeError("revision-zero projection retained positive publication content");
   }
   if (
     image.headRevision !== header.headRevision ||
-    !sameCanonicalValue(image.current, header.current)
+    !sameCanonicalValue(image.current, current)
   ) {
     throw new TypeError("stored publication projection columns disagree");
   }
@@ -323,7 +342,6 @@ function decodeHeader(row: PostgresqlRow): Readonly<{
   status: ExecutionPublicationProjectionStatus;
   headRevision: number;
   producerHeadRevision: number | null;
-  current: CurrentCommittedExecution | null;
 }> {
   return {
     status: requireStatus(row.status),
@@ -331,13 +349,36 @@ function decodeHeader(row: PostgresqlRow): Readonly<{
     producerHeadRevision: row.producer_head_revision === null
       ? null
       : requirePositive(row.producer_head_revision, "producer_head_revision"),
-    current: row.current_json === null
-      ? null
-      : decodeExactJson(
-          requireText(row.current_json, "current_json"),
-          (value) => value as CurrentCommittedExecution,
-        ),
   };
+}
+
+/**
+ * The state a projection retains, `null` for none, by the one rule of recovery and every reader: it is the state committed
+ * at the projection's head, and is retained only while that is the producer's head too. Whether the projection is current
+ * enough to be served is another question.
+ */
+export function decodeRetainedCurrent(
+  identity: PublicationIdentity,
+  { headRevision, producerHeadRevision }: Readonly<{ headRevision: number; producerHeadRevision: number | null }>,
+  currentJson: unknown,
+): CurrentCommittedExecution | null {
+  if (currentJson === null) return null;
+  const current = decodeExactJson(
+    requireText(currentJson, "current_json"),
+    (value) => value as CurrentCommittedExecution,
+  );
+  if (headRevision !== producerHeadRevision) {
+    throw new TypeError("a stored current state is not of the producer's head");
+  }
+  decodeExecutionPublicationPage({
+    ...identity,
+    requestedAfterRevision: headRevision,
+    pageThroughRevision: headRevision,
+    headRevision,
+    batches: [],
+    current,
+  }, { ...identity, afterRevision: headRevision, limit: 1 });
+  return current;
 }
 
 function decodeBatches(rows: readonly PostgresqlRow[]): CommittedTransitionBatch[] {

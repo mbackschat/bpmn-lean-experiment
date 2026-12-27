@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { constants } from "node:os";
 import { dirname, resolve, sep } from "node:path";
@@ -45,7 +45,7 @@ const errorBudget = 9;
  *
  * A message can quote stored business data, as `JSON.parse` and PostgreSQL quote the value they refuse, and a stack
  * repeats the message. So the line holds only the error's class, a code of the lists below, locations in installed files
- * and Node's modules, and the message of a {@link DiagnosedFailure}. The throw site names the message that is left out.
+ * and Node's modules, and the message of a {@link DiagnosedFailure}. The throw site leads to the message that is left out.
  */
 function renderError(error: unknown, budget = errorBudget): Readonly<Record<string, unknown>> {
   try {
@@ -121,11 +121,20 @@ const installation = ((): string => {
   return deployed;
 })();
 
-/** `module` where it is one of Node's public modules or an existing file of the installation, without detours in its path. */
+/** `module` where it is one of Node's public modules or a file of the installation, without detours in its path. */
 function installedModule(module: string): string | null {
   if (module.startsWith("node:")) return isBuiltin(module) ? module : null;
   const file = module.startsWith("file:") ? decodedPath(module) : resolve(module);
-  return file.startsWith(`${installation}${sep}`) && existsSync(file) ? pathToFileURL(file).href : null;
+  return file.startsWith(`${installation}${sep}`) && isFile(file) ? pathToFileURL(file).href : null;
+}
+
+/** False too for a path that nobody can look up, such as one with a null byte. */
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /** The path of a file URL, empty where it holds none. */
@@ -140,9 +149,10 @@ function decodedPath(url: string): string {
 /**
  * The code locations of the stack's frames, without the function names, which a computed key can set.
  *
- * A message may hold lines that look like frames. The frames count only behind the exact message, but a message can be
- * shortened after the stack was made, and its lost lines then look like frames. So a location counts only where it names
- * what is installed, which no stored value adds to.
+ * A location is a hint, not a proof that the error was thrown there. A message may hold lines that look like frames. The
+ * frames count only behind the exact message, but a message can be shortened after the stack was made, and its lost lines
+ * then look like frames. So a location counts only where it names an installed file or one of Node's modules. That it
+ * names one is all that is checked: its line and column are not, so such a lost line can still put two numbers here.
  */
 function throwSites({ message, stack }: Error): readonly string[] {
   if (typeof stack !== "string" || typeof message !== "string") return [];

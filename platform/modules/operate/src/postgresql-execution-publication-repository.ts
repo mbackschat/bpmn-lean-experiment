@@ -34,7 +34,7 @@ import {
   deleteExecutionPublicationPrefix,
   insertExecutionPublicationBatches,
   readStoredExecutionPublication,
-  sameCanonicalValue,
+  writeAppliedExecutionPublication,
   writeExecutionPublicationHeader,
 } from "./execution-publication-storage.js";
 import type { StoredExecutionPublication } from "./execution-publication-storage.js";
@@ -85,14 +85,7 @@ export class PostgresqlExecutionPublicationRepository
       requireMatchingRegistration(stored, exactRegistration);
       const prior = stored?.image ?? createEmptyExecutionPublicationProjection(identity);
       const next = applyExecutionPublicationPage(prior, exactPage);
-      if (!sameCanonicalValue(prior, next)) {
-        await writeExecutionPublicationHeader(session, next);
-        await insertExecutionPublicationBatches(
-          session,
-          next.identity.processInstanceId,
-          next.batches.slice(prior.batches.length),
-        );
-      }
+      await writeAppliedExecutionPublication(session, prior, next);
       return structuredClone(next);
     });
   }

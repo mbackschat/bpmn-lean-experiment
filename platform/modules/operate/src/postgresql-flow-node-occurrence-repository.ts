@@ -89,10 +89,7 @@ export class PostgresqlFlowNodeOccurrenceRepository
         snapshot.execution,
         "mayBeAhead",
       );
-      if (JSON.stringify(prior) !== JSON.stringify(next)) {
-        await writePostgresqlOccurrenceHeader(session, next);
-        await appendPostgresqlOccurrenceSuffix(session, prior, next);
-      }
+      await writeAppliedPostgresqlOccurrences(session, prior, next);
       return structuredClone(next);
     });
   }
@@ -236,10 +233,27 @@ function snapshotMarkStatus(
   }
 }
 
-export async function writePostgresqlOccurrenceHeader(
+/** Whether whoever wrote `image` saw the instance's occurrences whole: up to their producer's head. */
+function isWhole(image: FlowNodeOccurrenceProjectionImage): boolean {
+  return image.status === FlowNodeOccurrenceProjectionStatus.Healthy &&
+    image.headRevision === image.producerHeadRevision;
+}
+
+/** Writes what one page made of `prior`. A whole image is written even where nothing changed, for the time it was seen at. */
+export async function writeAppliedPostgresqlOccurrences(
+  session: PostgresqlSession,
+  prior: FlowNodeOccurrenceProjectionImage,
+  next: FlowNodeOccurrenceProjectionImage,
+): Promise<void> {
+  if (JSON.stringify(prior) === JSON.stringify(next) && !isWhole(next)) return;
+  await writePostgresqlOccurrenceHeader(session, next);
+  await appendPostgresqlOccurrenceSuffix(session, prior, next);
+}
+
+/** Writes the header, stamped with the database's time exactly where `image` is whole. */
+async function writePostgresqlOccurrenceHeader(
   session: PostgresqlSession,
   image: FlowNodeOccurrenceProjectionImage,
-  completeObservation = false,
 ): Promise<void> {
   await session.query({
     text: `
@@ -265,7 +279,7 @@ export async function writePostgresqlOccurrenceHeader(
       image.status,
       image.headRevision,
       image.producerHeadRevision,
-      completeObservation,
+      isWhole(image),
     ],
   });
 }
@@ -294,7 +308,7 @@ async function replace(
   await insertOccurrences(session, processInstanceId, image.occurrences);
 }
 
-export async function appendPostgresqlOccurrenceSuffix(
+async function appendPostgresqlOccurrenceSuffix(
   session: PostgresqlSession,
   prior: FlowNodeOccurrenceProjectionImage,
   next: FlowNodeOccurrenceProjectionImage,
