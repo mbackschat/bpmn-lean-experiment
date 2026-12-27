@@ -926,13 +926,19 @@ function errorPatchAccepted(ctx: Ctx, patch: readonly Binding[]): Result<null> {
   return assertNever(ctx.program.options.errorPathOutputs);
 }
 
-/** The outputs the raising Activity `host` writes as it leaves (`mappedErrorOutputs`). */
+/**
+ * The outputs the raising Activity `host` writes as it leaves (`mappedErrorOutputs`): an `installed` value takes the
+ * place of the reported one of its name.
+ */
 function errorExitOutputs(ctx: Ctx, state: State, host: OccurrenceId, origin: Origin, envelope: Envelope | null,
   installed: readonly Binding[]): Result<readonly Binding[]> {
   switch (ctx.program.options.errorPathOutputs) {
-    case ErrorPathOutputs.Mapped:
+    case ErrorPathOutputs.Mapped: {
+      const reported = origin.patch.map(([name, value]): Binding => [name, installed.find(([caught]) => caught === name)?.[1] ?? value]);
+      const unreported = installed.filter(([name]) => !origin.patch.some(([held]) => held === name));
       return ctxCompletionOutputs(ctx, state.logicalTimeMs, ctx.program.options.localValues, envelope?.outputs ?? [],
-        ctxActivityScope(ctx, state, host, origin.scope), installed, origin.patch);
+        ctxActivityScope(ctx, state, host, origin.scope), unreported, reported);
+    }
     case ErrorPathOutputs.None:
       return committed([]);
   }
@@ -949,11 +955,13 @@ export type WriteOutputs = (ctx: Ctx, scope: ScopeOccurrenceId, writes: readonly
  * written. Under `ErrorPathOutputs.mapped` CIB sets those on the task's execution before `deleteCascade` destroys it and
  * runs its output parameters (`BpmnExceptionHandler.java:146-154`, `PvmAtomicOperationCancelActivity.java:60`,
  * `PvmExecutionImpl.java:613-626`, `ExecutionEntity.java:521-525`). An installed value of a name the frame holds, an
- * input local or a result value the delegate set with `setVariableLocal`, is that local and ends with the Activity; any
- * other is written outward from the frame first, so an output of its name is written after it. The outputs read the
- * result `origin.patch` as a completion's do (`completionOutputs`). Both writes apply at once through `write`
- * (`Data.writeOutputs`), so that the interrupted host's outputs the search evaluates next read them; the Activity's
- * removal is Propagation's to queue (`hostLeaves`).
+ * input local or a value reported as a local, whoever reported it, is that local and ends with the Activity; any other is
+ * written outward from the frame first, so an output of its name is written after it. The outputs read the result
+ * `origin.patch` as a completion's do (`completionOutputs`), an installed value in place of the reported one of its name:
+ * CIB's `setVariable` replaces the local it meets (`AbstractVariableScope.java:327-346`), so the two are one value, which
+ * only the outputs read before it is lost with the task, a peculiarity of CIB (CIB-EXT-0028). Both writes apply at once
+ * through `write` (`Data.writeOutputs`), so that the interrupted host's outputs the search evaluates next read them; the
+ * Activity's removal is Propagation's to queue (`hostLeaves`).
  */
 export function mappedErrorOutputs(write: WriteOutputs, ctx: Ctx, origin: Origin, installed: readonly Binding[], state: State): Outcome {
   const host = origin.host;
