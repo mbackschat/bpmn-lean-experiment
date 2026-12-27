@@ -8,6 +8,10 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [family, cycle, gap]
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,4 +45,4 @@ jobs:
         run: ./scripts/pnpm.sh run build:kernel
 
       - name: Run the probe
-        run: bash probe/run.sh
+        run: bash probe/run.sh ${{ matrix.kind }}
