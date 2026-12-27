@@ -102,7 +102,12 @@ async function lastRunClosed(client: Client, workflowId: string): Promise<Closed
   };
 }
 
-/** What `ClosedRun.startOutcome` finds in the Run `runId`: the commands of a Workflow Task follow its completion. */
+/**
+ * What `ClosedRun.startOutcome` finds in the Run `runId`: the commands of a Workflow Task follow its completion. No place
+ * is left for another attempt, since a reader ends with that one Task, which schedules no more than `pendingActivities`
+ * Activities and `pendingTimers` Timers (`capacity.ts`). Beside them stand the Updates in flight and what Temporal records
+ * of the Activities, in all a few hundred Events; only Signals or cancellations sent by somebody else could add to them.
+ */
 async function keptStart(client: Client, workflowId: string, runId: string): Promise<ReachOutcome | undefined> {
   let tasked = false;
   for await (const event of runHistoryEvents(client, workflowId, runId)) {
