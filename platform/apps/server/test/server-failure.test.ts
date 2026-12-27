@@ -84,7 +84,7 @@ for (const [file, store] of [
       assert.match(error.name, /SchemaResetRequiredError$/u);
       assert.equal(
         error.message,
-        `The local ${store} database does not have the schema of this release; start with an empty PLATFORM_DATA_DIRECTORY, because the local databases belong together`,
+        `The local ${store} database does not have the schema of this release; keep the old PLATFORM_DATA_DIRECTORY and set it to a new, empty directory, because the local databases belong together`,
       );
     } finally {
       rmSync(dataDirectory, { recursive: true, force: true });
