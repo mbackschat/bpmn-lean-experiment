@@ -66,8 +66,8 @@ def negate (value : JVal) : Eval JVal :=
   | .int value .long => .ok (long (-value))
   -- `(short) -value` (`NumberOperations.java:171-173`).
   | .int value .short => .ok (.int (wrap16 (-value)) .short)
-  -- dynamic-only(capacity CIB-LIM-0010): the least Integer or Short negates to itself, the same number as a Long does not.
   | .int value .unknown =>
+    -- dynamic-only(capacity CIB-LIM-0010): the least Integer or Short negates to itself, the same number as a Long does not.
     if value == -2147483648 || value == -32768 then limit "juel.integerCarrier" else .ok (.int (wrap64 (-value)) .unknown)
   | .bool _ | .list _ | .map _ => fail elError
 
