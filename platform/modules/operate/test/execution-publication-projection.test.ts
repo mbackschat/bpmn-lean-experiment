@@ -6,6 +6,7 @@ import {
   applyExecutionPublicationPage,
   createEmptyExecutionPublicationProjection,
 } from "@bpmn-lean/platform-operate";
+import { ProcessStop } from "@bpmn-lean/platform-contracts";
 import type { ExecutionPublicationPage } from "@bpmn-lean/platform-contracts";
 
 import {
@@ -82,6 +83,30 @@ test("rejects a state that changed at an accepted revision", () => {
     () => applyExecutionPublicationPage(prior, changed),
     /current state changed at an accepted revision/u,
   );
+});
+
+test("learns at an accepted revision why the instance stopped, and neither forgets nor changes it", () => {
+  const prior = applyExecutionPublicationPage(createEmptyExecutionPublicationProjection(identity), firstPage());
+  const page = headOnlyPage(2, true);
+  const stopped = (reason: ProcessStop) => ({ ...page, current: { ...page.current!, stopped: reason } });
+  const marked = applyExecutionPublicationPage(prior, stopped(ProcessStop.StoppedByEngine));
+  assert.deepEqual([prior.current?.stopped, marked.current?.stopped], [undefined, "stoppedByEngine"]);
+  assert.deepEqual(applyExecutionPublicationPage(marked, page), marked, "a reading that began before the stop");
+  assert.throws(() => applyExecutionPublicationPage(marked, stopped(ProcessStop.EndedOutsideEngine)), /current state changed/u);
+});
+
+test("a Signal thrown at an accepted revision stays known although a later reading, after a rollover, names it no more", () => {
+  const page = headOnlyPage(2, true);
+  const threw = (name: string) => ({ ...page, current: { ...page.current!, state: { ...page.current!.state, broadcasts: [{
+    name, variables: [], origin: { processInstanceId: identity.processInstanceId, elementId: "Throw", activation: 1 },
+  }] } } });
+  const prior = applyExecutionPublicationPage(createEmptyExecutionPublicationProjection(identity), firstPage());
+  const thrown = applyExecutionPublicationPage(prior, threw("Go"));
+  assert.deepEqual(thrown.current?.state.broadcasts?.length, 1);
+  assert.deepEqual(applyExecutionPublicationPage(thrown, page), thrown);
+  const stopped = applyExecutionPublicationPage(thrown, { ...page, current: { ...page.current!, stopped: ProcessStop.StoppedByEngine } });
+  assert.deepEqual(stopped.current, { ...thrown.current, stopped: "stoppedByEngine" });
+  assert.throws(() => applyExecutionPublicationPage(thrown, threw("Halt")), /current state changed/u);
 });
 
 test("treats an exact overlap as a no-op and a changed overlap as integrity failure", () => {

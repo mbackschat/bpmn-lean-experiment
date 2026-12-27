@@ -86,6 +86,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>) {
       population: {
         processInstances: exactDefinition.version,
         label: "allRetainedEvidence",
+        stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 },
       },
       flowNodes: [{
         elementId: "EndEvent_1",
@@ -93,6 +94,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>) {
         running: 0,
         completed: 2,
         cancelled: 0,
+        stopped: 0,
         completedDuration: {
           sampleCount: 2,
           minimumMs: 0,
@@ -105,6 +107,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>) {
         running: 0,
         completed: 3,
         cancelled: 0,
+        stopped: 0,
         completedDuration: {
           sampleCount: 3,
           minimumMs: 0,
@@ -117,6 +120,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>) {
         running: 1,
         completed: 2,
         cancelled: 0,
+        stopped: 0,
         completedDuration: {
           sampleCount: 2,
           minimumMs: 10,
@@ -129,6 +133,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>) {
         running: 0,
         completed: 1,
         cancelled: 0,
+        stopped: 0,
         completedDuration: {
           sampleCount: 1,
           minimumMs: 100,
@@ -141,6 +146,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>) {
         running: 1,
         completed: 0,
         cancelled: 0,
+        stopped: 0,
         completedDuration: null,
       }],
     },

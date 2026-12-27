@@ -6,6 +6,7 @@ import type {
   PublicApiErrorResponse,
 } from "./definitions.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+import type { PublicUnsupportedTask } from "./unsupported-entries.js";
 import type {
   PublicTaskForm,
   WorkFormValidationErrorResponse,
@@ -79,8 +80,13 @@ export type PublicWorkTask = DeepReadonly<{
   catalogPresentation?: PublicWorkTaskCatalogPresentation;
 }>;
 
+/**
+ * `unsupportedTasks` is present exactly when the reader belongs to the operations group and an open task cannot be
+ * presented; `tasks` never holds such a task, and nobody else is told of one.
+ */
 export type WorkTaskSnapshot = DeepReadonly<{
   tasks: PublicWorkTask[];
+  unsupportedTasks?: [PublicUnsupportedTask, ...PublicUnsupportedTask[]];
 }>;
 
 export type PublicFormValue =

@@ -28,7 +28,6 @@ import {
 } from "./incident-contracts.js";
 import {
   decodeStoredAction,
-  isAuditableIncident,
   requireNonemptyString,
   sameJson,
   snapshotActionBinding,
@@ -126,7 +125,6 @@ export class PostgresqlIncidentActionRepository
     return await this.#runtime.transaction(async (session) => {
       const retained = await selectAction(session, actionId, true);
       if (retained !== null) return classifyReservation(retained, binding);
-      if (!isAuditableIncident(binding.incident.id)) return { kind: "conflict" };
       await requireRegistration(session, binding);
       const inserted = await session.query({
         text: `

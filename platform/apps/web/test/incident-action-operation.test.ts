@@ -20,7 +20,7 @@ import {
   refusedIncidentActionMessage,
   retainedIncidentActionLabel,
 } from "../src/incident-action-operation.ts";
-import { IncidentOperationsApiClient } from "../src/incident-operations-api.ts";
+import { IncidentOperationsApiClient, IncidentOperationsApiError } from "../src/incident-operations-api.ts";
 
 const incidentId = {
   effectId: {
@@ -216,6 +216,18 @@ test("an ended action is told before the incident has been read afresh", async (
     message: "Retry was refused. The current incident could not be confirmed. gone",
     currentness: "unavailable",
   });
+});
+
+test("an action whose generation is over is told so, and that a later failure is an incident of its own", async () => {
+  const notices = endedIncidentActionNotices("Retry rejected with rejected.", async () => {
+    throw new IncidentOperationsApiError(404, "notFound", "The current incident was not found.");
+  });
+  await notices.next();
+  assert.deepEqual((await notices.next()).value, {
+    message: "Retry rejected with rejected. This incident is no longer current. If the step failed again, Incidents lists that failure as a new generation.",
+    currentness: "over",
+  });
+  assert.equal((await notices.next()).done, true);
 });
 
 test("a refusal says that nothing was sent, why, and what the operator can do", () => {

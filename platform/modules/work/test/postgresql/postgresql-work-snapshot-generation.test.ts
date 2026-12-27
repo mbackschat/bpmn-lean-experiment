@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   FakeActorResolver,
+  OperationsAuthorizationPolicy,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 import {
@@ -60,7 +61,7 @@ if (baseUrl === undefined) {
       [],
     );
     const zero = await new PostgresqlWorkSnapshotReader(readerOptions(runtime)).read();
-    assert.deepEqual(zero.value, []);
+    assert.deepEqual(zero.value, noWork);
     assert.ok(zero.freshness !== null);
 
     await resetDatabase(runtime);
@@ -72,7 +73,7 @@ if (baseUrl === undefined) {
       [],
     );
     const terminal = await new PostgresqlWorkSnapshotReader(readerOptions(runtime)).read();
-    assert.deepEqual(terminal.value, []);
+    assert.deepEqual(terminal.value, noWork);
     assert.ok(
       terminal.freshness !== null &&
       terminal.freshness.observedAfterEpochMs <= Date.now() + 1_000,
@@ -98,13 +99,14 @@ if (baseUrl === undefined) {
     `), "2");
 
     const observedTask = openTask("é😀\u0000z", "Review\u0000task", 1);
+    const notice = { processInstanceId: "called\u0000process", elementId: "Assigned", reason: "assignee" };
     let gatewayCalls = 0;
     const step = new PostgresqlWorkSnapshotRecoveryStep({
       runtime,
       gateway: {
         observeOpenWork: async () => {
           gatewayCalls += 1;
-          return { status: "open", openUserTasks: [structuredClone(observedTask)] };
+          return { status: "open", openUserTasks: [structuredClone(observedTask)], unsupportedTasks: [notice] };
         },
       },
       catalogs: { readHumanTaskCatalog: async () => catalog("Review\u0000task") },
@@ -144,22 +146,105 @@ if (baseUrl === undefined) {
     const reader = new PostgresqlWorkSnapshotReader(readerOptions(counted.runtime));
     const read = await reader.read();
     assert.equal(counted.queries(), 1);
-    const projected = read.value.find(({ registration }) =>
+    const projected = read.value.tasks.find(({ registration }) =>
       registration.instance.processInstanceId === "é😀\u0000z");
     assert.equal(projected?.claim.claim?.actorId, "demo-user");
     assert.equal(projected?.structuredTask?.taskDefinition.worklistPriority, 90);
     assert.notEqual(projected?.task, observedTask);
-    (read.value[0]!.task as { name: string | null }).name = "mutated by caller";
-    assert.notEqual((await reader.read()).value[0]?.task.name, "mutated by caller");
+    (read.value.tasks[0]!.task as { name: string | null }).name = "mutated by caller";
+    assert.notEqual((await reader.read()).value.tasks[0]?.task.name, "mutated by caller");
 
     const service = new PostgresqlWorkSnapshotService({
       reader,
       actors: new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] }),
       authorization: new TaskAuthorizationPolicy(),
+      operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     });
     const publicRead = await service.listTasks();
     assert.equal(publicRead.value.tasks[0]?.catalogPresentation?.worklistPriority, 90);
+    assert.equal("unsupportedTasks" in publicRead.value, false);
+    const operations = new PostgresqlWorkSnapshotService({
+      reader,
+      actors: new FakeActorResolver({ id: "demo-user", groups: ["operators"] }),
+      authorization: new TaskAuthorizationPolicy(),
+      operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
+    });
+    const { tasks, unsupportedTasks } = (await operations.listTasks()).value;
+    assert.deepEqual(tasks, []);
+    assert.deepEqual(unsupportedTasks?.map(({ hostingInstance, entry }) => [hostingInstance.processInstanceId, entry]),
+      [["é😀\u0000z", notice]]);
     assert.equal(counted.closes(), 0);
+  });
+
+  test("closed registrations do not count toward the Process ceiling, which still bounds the open ones", async () => {
+    await resetDatabase(runtime);
+    const repository = new PostgresqlWorkRepository(runtime);
+    for (const id of ["open-1", "closed-1", "closed-2", "open-2"]) {
+      await repository.recordConfirmedProcessInstance(publication(id));
+      if (id.startsWith("closed")) await repository.recordObservation(id, "closed");
+    }
+    const source = new PostgresqlWorkRecoveryCandidateSource(runtime);
+    const candidates = await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 10, 5_000);
+    assert.deepEqual(candidates.map(decodeWorkSnapshotCandidateKey), ["open-1", "open-2"]);
+    await completeOpenCandidates(runtime, candidates, "Review");
+    const read = await new PostgresqlWorkSnapshotReader({ ...readerOptions(runtime), maxProcesses: 2 }).read();
+    assert.deepEqual(read.value.tasks.map(({ registration }) => registration.instance.processInstanceId), ["open-1", "open-2"]);
+    await assert.rejects(
+      new PostgresqlWorkSnapshotReader({ ...readerOptions(runtime), maxProcesses: 1 }).read(),
+      WorkSnapshotUnavailableError,
+    );
+  });
+
+  test("the ceilings count what is open when the list is read, not when the generation was built", async () => {
+    await resetDatabase(runtime);
+    const repository = new PostgresqlWorkRepository(runtime);
+    const ids = Array.from({ length: 101 }, (_, index) => `host-${String(index).padStart(3, "0")}`);
+    for (const id of ids) await repository.recordConfirmedProcessInstance(publication(id));
+    const source = new PostgresqlWorkRecoveryCandidateSource(runtime);
+    const candidates = await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 200, 60_000);
+    await completeOpenCandidates(runtime, candidates, "Review");
+    const read = async () => await new PostgresqlWorkSnapshotReader({
+      runtime, maxAgeMs: 60_000, maxProcesses: 100, maxTasks: 100,
+    }).read();
+    await assert.rejects(read(), WorkSnapshotUnavailableError);
+    await repository.recordObservation("host-050", "closed");
+    assert.deepEqual((await read()).value.tasks.map(({ registration }) => registration.instance.processInstanceId),
+      ids.filter((id) => id !== "host-050"));
+  });
+
+  test("an open registration left out as closed, and content of a closed one, fail the read", async () => {
+    const notice = { processInstanceId: "damaged", elementId: "Assigned", reason: "assignee" };
+    const markClosed = "UPDATE bpmn_platform.work_snapshot_generation_items SET expected_observation = 'closed'";
+    const close = "UPDATE bpmn_platform.work_processes SET observation = 'closed'";
+    for (const [tasks, notices, damages, unavailable] of [
+      [[], [], [markClosed], true],
+      [[], [notice], [], false],
+      [[], [notice], [markClosed], true],
+      [[], [notice], [markClosed, close], true],
+      [[openTask("damaged", "Review", 1)], [], [markClosed, close], true],
+      [[openTask("damaged", "Review", 1)], [notice], [close], false],
+    ] as const) {
+      await resetDatabase(runtime);
+      await new PostgresqlWorkRepository(runtime).recordConfirmedProcessInstance(publication("damaged"));
+      const [key] = await new PostgresqlWorkRecoveryCandidateSource(runtime)
+        .listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 10, 5_000);
+      assert.ok(key !== undefined);
+      const step = await new PostgresqlWorkSnapshotRecoveryStep({
+        runtime,
+        gateway: { observeOpenWork: async () => ({ status: "open", openUserTasks: tasks, unsupportedTasks: notices }) },
+        catalogs: { readHumanTaskCatalog: async () => null },
+        maxTasks: 10,
+      }).prepare(key);
+      if (step.kind !== PostgresqlWorkSnapshotStepKind.Complete) assert.fail("the item did not complete");
+      await runtime.transaction(step.apply);
+      for (const text of damages) await runtime.query({ text });
+      const read = new PostgresqlWorkSnapshotReader(readerOptions(runtime)).read();
+      if (unavailable) {
+        await assert.rejects(read, (error: unknown) => error instanceof WorkSnapshotUnavailableError && error.cause instanceof TypeError);
+      } else {
+        assert.equal((await read).value.unsupportedTasks.length, damages.length === 0 ? 1 : 0);
+      }
+    }
   });
 
   test("a registration committed after generation H prevents stale one-query success", async () => {
@@ -252,6 +337,13 @@ if (baseUrl === undefined) {
       maxTasks: 10,
     }).prepare(key);
     assert.equal(retry.kind, PostgresqlWorkSnapshotStepKind.Retry);
+    const damaged = await new PostgresqlWorkSnapshotRecoveryStep({
+      runtime,
+      gateway: { observeOpenWork: async () => ({ status: "unreadable", cause: new TypeError("damaged") }) },
+      catalogs: { readHumanTaskCatalog: async () => null },
+      maxTasks: 10,
+    }).prepare(key);
+    assert.equal(damaged.kind, PostgresqlWorkSnapshotStepKind.Fail);
     assert.equal(await scalar(runtime, "SELECT count(*)::text AS value FROM bpmn_platform.work_snapshot_tasks"), "0");
 
     const oldStep = await openStep(runtime, key, "Old");
@@ -293,13 +385,15 @@ if (baseUrl === undefined) {
       5_000,
     );
     assert.ok(key !== undefined);
-    const prepared = await openStep(runtime, key, "Must not survive");
+    const prepared = await openStep(runtime, key, "Must not survive", [
+      { processInstanceId: "closed-during-observation", elementId: "Assigned", reason: "assignee" },
+    ]);
     if (prepared.kind !== PostgresqlWorkSnapshotStepKind.Complete) assert.fail("unreachable");
     await repository.recordObservation("closed-during-observation", "closed");
     await runtime.transaction(prepared.apply);
     assert.deepEqual(
       (await new PostgresqlWorkSnapshotReader(readerOptions(runtime)).read()).value,
-      [],
+      noWork,
     );
     assert.equal(await scalar(runtime, "SELECT count(*)::text AS value FROM bpmn_platform.work_snapshot_tasks"), "0");
   });
@@ -415,6 +509,8 @@ if (baseUrl === undefined) {
   });
 }
 
+const noWork = { tasks: [], unsupportedTasks: [] };
+
 async function completeOpenCandidates(
   runtime: PostgresqlRuntime,
   candidates: readonly Uint8Array[],
@@ -427,7 +523,7 @@ async function completeOpenCandidates(
   }
 }
 
-async function openStep(runtime: PostgresqlRuntime, key: Uint8Array, name: string) {
+async function openStep(runtime: PostgresqlRuntime, key: Uint8Array, name: string, unsupportedTasks: readonly unknown[] = []) {
   const processInstanceId = decodeWorkSnapshotCandidateKey(key);
   return await new PostgresqlWorkSnapshotRecoveryStep({
     runtime,
@@ -435,6 +531,7 @@ async function openStep(runtime: PostgresqlRuntime, key: Uint8Array, name: strin
       observeOpenWork: async () => ({
         status: "open",
         openUserTasks: [openTask(processInstanceId, name, 1)],
+        unsupportedTasks,
       }),
     },
     catalogs: { readHumanTaskCatalog: async () => null },

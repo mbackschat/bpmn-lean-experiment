@@ -166,6 +166,13 @@ export {
   type EngineTimerStartSelection,
 } from "./definition-timer-occurrences.js";
 export {
+  EngineObservationIntegrityError,
+  type EngineIncidentDetail,
+  type EngineIncidentWait,
+  type EngineUserTaskDetail,
+  type EngineUserTaskWait,
+} from "./open-waits.js";
+export {
   type EngineCommandResult,
   type EngineOpenWait,
   type EngineStateObservation,
@@ -197,6 +204,7 @@ export {
 } from "./process-operations.js";
 export {
   EnginePublicationStatus,
+  EngineStop,
   observeEngineProcessExecution,
   observeEngineProcessFlowNodeOccurrences,
   type EngineCommittedState,

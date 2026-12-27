@@ -18,7 +18,7 @@ import type {
   PlatformServerRuntime,
 } from "@bpmn-lean/platform-server";
 import { ProcessClient, ResultKind, processInstanceWorkflowId, workflowType } from "@bpmn-lean/temporal-host/client";
-import { timerFiringWorkflowType } from "@bpmn-lean/temporal-host/host";
+import { ChainState, timerFiringWorkflowType } from "@bpmn-lean/temporal-host/host";
 import { replayHistory } from "@bpmn-lean/temporal-host/worker";
 
 import { showcaseEngineDeploymentEnvironment } from "../../engine-deployment.ts";
@@ -380,7 +380,7 @@ test("M2 schedules engine occurrences, refuses a superseded version, decides can
     assert.ok(completedDescription !== null);
     assert.equal(completedDescription.workflowType, workflowType);
     assert.equal(completedDescription.taskQueue, taskQueue);
-    assert.equal(completedDescription.running, false);
+    assert.equal(completedDescription.chain, ChainState.Ended);
 
     const completedHistory = await fetchHistory(handle, "scheduled version-2 Process history");
     assertCompletedTimerStartHistory(completedHistory);

@@ -1,4 +1,5 @@
 export * from "./lease-fenced-database.js";
+export * from "./open-registrations.js";
 export * from "./postgresql-recovery-lease-store.js";
 export * from "./recovery-answer.js";
 export * from "./recovery-candidate-pager.js";

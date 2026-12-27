@@ -41,6 +41,8 @@ import * as fx from "./fixtures/capacity-journey.ts";
 import type { PageName, readPage } from "./fixtures/page-caller.ts";
 import { Order, inAWord, orderInstances, orderProgram, orderPublication, reachedBy, reachedTask, recall } from "./fixtures/order-burst.ts";
 
+const { ChainState } = await import(new URL("../dist/process-port.js", import.meta.url).href) as
+  typeof import("../src/process-port.ts");
 const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as typeof import("../src/not-taken.ts");
 const { commandRecordWorkflowId, populationCommandDigest, populationIngressWorkflowId } =
   await import(new URL("../dist/population-address.js", import.meta.url).href) as typeof import("../src/population-address.ts");
@@ -398,7 +400,7 @@ test("ended debt: an instance that ends while its hand-off is deferred continues
   await until("the ended instance's next Run", () => chainHistories(environment.client, ending), (runs) => runs.length >= 3);
   const snapshot = await client.hostView(ending);
   assert.deepEqual([snapshot.view?.status, snapshot.halt, snapshot.owed?.signals], ["completed", null, 1]);
-  assert.equal((await client.describe(ending))?.running, true, "its Workflow keeps the payload");
+  assert.equal((await client.describe(ending))?.chain, ChainState.Running, "its Workflow keeps the payload");
   assert.deepEqual(await client.command(ending, completing("late")), { outcome: "rejected", code: "workflow-closed", revision: null });
   assert.deepEqual(await within("the completion again", client.command(ending, first, inputUpdateId("command", first))), ended);
   const caught = async () => (await client.hostView(chains.receiver)).view?.openWaits.map((wait) => [wait.id.elementId, wait.id.activation]);

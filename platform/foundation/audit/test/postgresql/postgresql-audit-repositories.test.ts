@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -27,6 +28,10 @@ import type {
 } from "../support/audit-repository-contract.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
+const incidentGenerationsMigration = new URL(
+  "../../migrations/0020_audit-incident-generations__7cfe4f4132f3962fcc5575f4c06fc25c7e696363af263998eaab06611b4c67c4.sql",
+  import.meta.url,
+);
 
 if (baseUrl === undefined) {
   test("PostgreSQL audit repositories require the explicit real-database witness", {
@@ -57,6 +62,58 @@ if (baseUrl === undefined) {
     "PostgreSQL audit repositories",
     async () => await createHarness(runtime),
   );
+
+  test("migration 0020 keeps every recorded incident event and admits the later generations", async () => {
+    const harness = await createHarness(runtime);
+    try {
+      const items = [incidentItem(1), incidentItem(2)];
+      for (const item of items) {
+        await harness.publishIncident(item);
+        await harness.incident.record(item);
+      }
+      const sql = await readFile(incidentGenerationsMigration, "utf8");
+      const recorded = `
+        SELECT ordinal::text, event_id, action_id, incident_generation::text, event_json
+        FROM bpmn_platform.audit_incident_events ORDER BY ordinal
+      `;
+      const setGeneration = "UPDATE bpmn_platform.audit_incident_events SET incident_generation = $1 WHERE ordinal = 2";
+      await runtime.withDedicatedSession(async (session) => {
+        await session.query({ text: "BEGIN" });
+        try {
+          await session.query({ text: `
+            ALTER TABLE bpmn_platform.audit_incident_events
+              DROP CONSTRAINT audit_incident_events_incident_generation_check;
+            ALTER TABLE bpmn_platform.audit_incident_events ALTER COLUMN incident_generation TYPE integer;
+            ALTER TABLE bpmn_platform.audit_incident_events
+              ADD CONSTRAINT audit_incident_events_incident_generation_check CHECK (incident_generation = 1);
+            ALTER TABLE bpmn_platform_meta.schema_epoch DROP CONSTRAINT schema_epoch_epoch_check;
+            UPDATE bpmn_platform_meta.schema_epoch SET epoch = 19 WHERE singleton = true;
+            ALTER TABLE bpmn_platform_meta.schema_epoch ADD CONSTRAINT schema_epoch_epoch_check CHECK (epoch = 19)
+          ` });
+          const before = (await session.query({ text: recorded })).rows;
+          assert.equal(before.length, items.length);
+          await session.query({ text: sql });
+          assert.deepEqual((await session.query({ text: recorded })).rows, before);
+          assert.deepEqual((await session.query({ text: "SELECT epoch FROM bpmn_platform_meta.schema_epoch" })).rows, [{ epoch: 20 }]);
+          for (const generation of [2, Number.MAX_SAFE_INTEGER]) {
+            await session.query({ text: setGeneration, values: [generation] });
+          }
+          await session.query({ text: "SAVEPOINT invalid_generation" });
+          await assert.rejects(session.query({ text: setGeneration, values: [0] }), { code: "23514" });
+          await session.query({ text: "ROLLBACK TO SAVEPOINT invalid_generation" });
+        } finally {
+          await session.query({ text: "ROLLBACK" });
+        }
+      });
+      await assert.rejects(
+        runtime.transaction(async (session) => { await session.query({ text: sql }); }),
+        /unexpected schema epoch before migration 0020/u,
+      );
+      assert.deepEqual(await harness.incident.search({ limit: 10 }), items);
+    } finally {
+      await harness.dispose();
+    }
+  });
 
   test("reads fail closed while either exact source stream is ahead", async () => {
     const harness = await createHarness(runtime);
@@ -459,7 +516,7 @@ async function publishIncident(
           incident_process_instance_id, incident_element_id,
           incident_activation, incident_generation, action_kind,
           binding_json, state, result_json
-        ) VALUES ($1, $2, $3, $4, $5, $6, 1, $7, '{}', 'reserved', NULL)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '{}', 'reserved', NULL)
       `,
       values: [
         Buffer.from(event.actionId),
@@ -468,6 +525,7 @@ async function publishIncident(
         Buffer.from(event.incidentId.effectId.processInstanceId),
         Buffer.from(event.incidentId.effectId.elementId),
         event.incidentId.effectId.activation,
+        event.incidentId.generation,
         event.actionKind,
       ],
     });

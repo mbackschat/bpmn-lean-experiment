@@ -273,6 +273,13 @@ test("loading task snapshots are explicit", async ({ page }) => {
   await expect(page.getByRole("table", { name: "Current tasks" })).toBeVisible();
 });
 
+test("a task that cannot be shown is told with its step and reason, and the inbox is not called empty @responsive", async ({ page }) => {
+  await openFixture(page, { work: FixtureWorkState.Unsupported });
+  const notices = page.getByRole("table", { name: "Open tasks that cannot be shown here" });
+  await expect(notices).toContainText("It has several candidate groups");
+  await expect(page.getByText("No current tasks.")).toHaveCount(0);
+});
+
 test("empty task snapshots keep Refresh content-sized in narrow containers @responsive", async ({ page }) => {
   await openFixture(page, { work: FixtureWorkState.Empty });
   await expect(page.getByText("No current tasks.", { exact: true })).toBeVisible();

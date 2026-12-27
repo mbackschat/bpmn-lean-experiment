@@ -1,3 +1,5 @@
+import { decodeUnsupportedEntries, decodeUnsupportedIncident } from "@bpmn-lean/platform-contracts";
+
 import type {
   CancelIncidentProcessInteraction,
   ConfirmedProcessOperationsPublication,
@@ -49,8 +51,10 @@ export function snapshotObservationResult(
         throw new TypeError("incident observation is malformed");
       }
       return { status: value.status };
+    case "unreadable":
+      return { status: value.status, cause: value.cause };
     case "observed": {
-      if (!hasOnlyKeys(value, ["status", "incidents"]) || !Array.isArray(value.incidents)) {
+      if (!hasOnlyKeys(value, ["status", "incidents", "unsupportedIncidents"]) || !Array.isArray(value.incidents)) {
         throw new TypeError("incident observation is malformed");
       }
       const incidents = value.incidents.map((candidate) =>
@@ -61,7 +65,15 @@ export function snapshotObservationResult(
           throw new TypeError("incident observation is not canonically ordered");
         }
       }
-      return { status: "observed", incidents };
+      return {
+        status: "observed",
+        incidents,
+        unsupportedIncidents: decodeUnsupportedEntries(
+          value.unsupportedIncidents,
+          "unsupportedIncidents",
+          decodeUnsupportedIncident,
+        ),
+      };
     }
     default:
       throw new TypeError("incident observation has an unsupported status");
@@ -121,14 +133,6 @@ export function snapshotActionBinding(value: IncidentActionBinding): IncidentAct
     incident,
     interaction,
   };
-}
-
-/**
- * Whether the incident audit can record an action on this incident. Both audit stores hold generation 1 only, and an
- * event they refuse stops every later one, so such an action is refused before its reservation writes the event.
- */
-export function isAuditableIncident(incidentId: IncidentId): boolean {
-  return incidentId.generation === 1;
 }
 
 export function snapshotActionResult(value: IncidentActionResult): IncidentActionResult {

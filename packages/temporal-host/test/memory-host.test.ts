@@ -16,6 +16,8 @@ const { createMemoryProcessHost } = await import(new URL("../dist/memory-host.js
   typeof import("../src/memory-host.ts");
 const { Scheduling } = await import(new URL("../dist/protocol.js", import.meta.url).href) as
   typeof import("../src/protocol.ts");
+const { ChainState } = await import(new URL("../dist/process-port.js", import.meta.url).href) as
+  typeof import("../src/process-port.ts");
 const { PageKind } = await import(new URL("../dist/publication.js", import.meta.url).href) as
   typeof import("../src/publication.ts");
 const { processInstanceWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
@@ -50,7 +52,7 @@ test("a start commits once per Workflow ID and keeps the caller's memo for descr
   assert.deepEqual(await host.start({ workflowId: "W", program, config: durable, start }),
     { outcome: "rejected", code: "workflow-already-started", revision: null });
   assert.deepEqual(await host.describe("W"),
-    { workflowId: "W", firstRunId: "W", workflowType: "runProcess", taskQueue: "queue", running: true, memo: { tag: "x" } });
+    { workflowId: "W", firstRunId: "W", workflowType: "runProcess", taskQueue: "queue", chain: ChainState.Running, memo: { tag: "x" } });
   assert.equal(await host.describe("absent"), null);
 });
 
@@ -62,7 +64,7 @@ test("a command commits through the kernel and publishes its journal; the ended 
   const completed = await host.command("W", complete);
   assert.equal(completed.outcome, "committed");
   assert.ok((completed.revision ?? 0) > before.revision);
-  assert.equal((await host.describe("W"))?.running, false);
+  assert.equal((await host.describe("W"))?.chain, ChainState.Ended);
   const page = await host.publication("W", 0);
   assert.equal(page.kind, PageKind.Available);
   assert.deepEqual(await host.command("W", complete), { outcome: "rejected", code: "workflow-closed", revision: null });
@@ -133,7 +135,7 @@ test("two populations of one host that derive the same kernel instance identity 
   }
   assert.notEqual(chains[0], chains[1]);
   for (const chain of chains) {
-    assert.equal((await host.describe(chain))?.running, true, "each population started the instance under its own chain");
+    assert.equal((await host.describe(chain))?.chain, ChainState.Running, "each population started the instance under its own chain");
   }
 });
 

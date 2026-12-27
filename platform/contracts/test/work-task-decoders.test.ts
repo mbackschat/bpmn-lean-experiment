@@ -93,6 +93,24 @@ test("decodes a complete Work snapshot and enforces canonical occurrence order",
   );
 });
 
+test("a snapshot tells tasks it cannot present by step and fixed reason alone, in canonical order", () => {
+  const notice = (elementId: string, reason: string) => ({
+    hostingInstance: workTask.hostingInstance, entry: { processInstanceId: "process-child", elementId, reason },
+  });
+  const twice = notice("Step", "assignee");
+  const snapshot = { tasks: [], unsupportedTasks: [twice, twice, notice("Step_B", "assignee")] };
+  assert.deepEqual(decodeWorkTaskSnapshot(snapshot), snapshot);
+  for (const invalid of [
+    [],
+    [notice("Step_B", "assignee"), twice],
+    [notice("Step", "weather")],
+    [{ ...twice, entry: { ...twice.entry, value: "private" } }],
+    null,
+  ]) {
+    assert.throws(() => decodeWorkTaskSnapshot({ tasks: [], unsupportedTasks: invalid }), TypeError);
+  }
+});
+
 test("rejects a Boolean field whose current string value is called compatible", () => {
   assert.throws(
     () => decodePublicTaskDetail({

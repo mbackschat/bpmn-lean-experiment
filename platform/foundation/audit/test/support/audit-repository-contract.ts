@@ -69,6 +69,22 @@ export function registerAuditRepositoryContract(
     });
   });
 
+  test(`${name} records every generation of one incident in source order`, async () => {
+    await withHarness(createHarness, async ({ incident, publishIncident }) => {
+      const generations = [1, 2, 3, Number.MAX_SAFE_INTEGER];
+      const items = generations.map((generation, index) => incidentItem(index + 1, { incidentId: serviceIncident(generation) }));
+      for (const item of items) {
+        await publishIncident(item);
+        assert.equal(await incident.record(item), item.ordinal);
+        assert.equal(await incident.record(item), item.ordinal);
+      }
+      assert.deepEqual(await incident.search({ limit: 10 }), items);
+      for (const [index, generation] of generations.entries()) {
+        assert.deepEqual(await incident.search({ incidentId: serviceIncident(generation), limit: 10 }), [items[index]]);
+      }
+    });
+  });
+
   test(`${name} preserves numeric Work ordering, filters, paging, snapshots, and NUL`, async () => {
     await withHarness(createHarness, async ({ work, publishWork }) => {
       for (let ordinal = 1; ordinal <= 12; ordinal += 1) {
@@ -166,6 +182,10 @@ export function registerAuditRepositoryContract(
       assert.equal(snapshot.headEventId, "incident-event-12");
     });
   });
+}
+
+function serviceIncident(generation: number): IncidentAuditEvent["incidentId"] {
+  return { effectId: { processInstanceId: "host", elementId: "Service", activation: 1 }, generation };
 }
 
 export function workItem(

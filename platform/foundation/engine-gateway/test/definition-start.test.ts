@@ -8,13 +8,11 @@ import {
   DefinitionStartDescriptionStatus,
   DefinitionStartReadinessStatus,
   definitionUnregisteredCode,
-  processWorkTask,
   DefinitionStartStatus,
   ProcessWorkDetailStatus,
   ProcessWorkObservationStatus,
   type DefinitionVersionStartRequest,
 } from "@bpmn-lean/platform-engine-gateway";
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 
 import { changedRelations, limits, profileRelations, register, scenarioBytes, sha256, standardProfile, testHost } from "./support.ts";
 
@@ -88,6 +86,7 @@ test("the started process's Work shows its task, reads its detail and completes 
   assert.deepEqual(open, {
     status: ProcessWorkObservationStatus.Open,
     openUserTasks: [{ id: taskId, name: "Approve", state: "active" }],
+    unsupportedTasks: [],
   });
   const detail = await work.readWorkDetail({
     locator, hostingProcessInstanceId: processInstanceId, taskId, inputVariableNames: ["requester"] });
@@ -107,48 +106,4 @@ test("completing Work through a locator the host holds no instance for is proces
   const stimulus = { kind: "completeUserTaskInstance", commandId: "complete-1", taskId, submittedValues: [] } as const;
   assert.deepEqual(await work.completeWork({ locator: work.canonicalLocator(processInstanceId), hostingProcessInstanceId: processInstanceId, stimulus }),
     { kind: "processUnknown", commandId: "complete-1", processInstanceId });
-});
-
-const userTask = {
-  name: "Review",
-  assignee: null,
-  candidateUsers: [],
-  candidateGroups: ["reviewers"],
-  formKey: null,
-  formFields: [{ key: "approved", type: "boolean" }],
-};
-
-function wait(detail: object) {
-  return { id: taskId, definition: null, input: "completeUserTask", detail: { kind: "userTask", ...detail } } as const;
-}
-
-test("a User Task's one candidate group and one boolean form field become the Work task's assignment and form", () => {
-  assert.deepEqual(processWorkTask(wait(userTask)), {
-    id: taskId,
-    name: "Review",
-    state: "active",
-    metadata: {
-      assignment: { candidates: [{ kind: "group", id: "reviewers" }] },
-      form: { fields: [{ key: "approved", type: "boolean" }] },
-    },
-  });
-});
-
-test("a User Task whose assignment or form Work cannot present is refused, not narrowed", () => {
-  const field = { key: "approved", type: "boolean" };
-  for (const [detail, diagnosis] of [
-    [{ ...userTask, assignee: "ada" }, FailureDiagnosis.TaskAssignee],
-    [{ ...userTask, candidateUsers: ["ada"] }, FailureDiagnosis.TaskCandidateUsers],
-    [{ ...userTask, candidateGroups: ["a", "b"] }, FailureDiagnosis.TaskSeveralGroups],
-    [{ ...userTask, formKey: "embedded:app:forms/review.html" }, FailureDiagnosis.TaskFormKey],
-    [{ ...userTask, formFields: [field, field] }, FailureDiagnosis.TaskSeveralFormFields],
-    [{ ...userTask, formFields: [{ key: "amount", type: "long" }] }, FailureDiagnosis.TaskFormFieldType],
-    [{ ...userTask, candidateGroups: [] }, FailureDiagnosis.TaskFormWithoutGroup],
-  ] as const) {
-    assert.throws(() => processWorkTask(wait(detail)), (error: unknown) => {
-      assert.ok(error instanceof DiagnosedFailure);
-      assert.deepEqual([error.diagnosis, error.processInstanceId], [diagnosis, taskId.processInstanceId]);
-      return true;
-    });
-  }
 });

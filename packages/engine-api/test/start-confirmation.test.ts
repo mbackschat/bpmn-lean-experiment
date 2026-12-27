@@ -25,6 +25,7 @@ import {
 } from "@bpmn-lean/engine-api";
 import { createMemoryEngineHost } from "@bpmn-lean/engine-api/testing";
 
+import { ChainState } from "@bpmn-lean/temporal-host/host";
 import { TemporalStandIn } from "../../temporal-host/test/temporal-stand-in.ts";
 import { cibProfile, deployed, limits, servesEverything, sha256 } from "./support.ts";
 
@@ -218,7 +219,7 @@ for (const kind of kinds) {
       await start.dispatched();
       if (held !== null) start.temporal.terminate(start.workflowId);
       const processes = Object.assign(Object.create(start.processes) as typeof start.processes, {
-        describe: async (workflowId: string) => ({ ...(await start.processes.describe(workflowId))!, running: true }),
+        describe: async (workflowId: string) => ({ ...(await start.processes.describe(workflowId))!, chain: ChainState.Running }),
       });
       assert.equal(await start.described({ processes }), verdict);
     });

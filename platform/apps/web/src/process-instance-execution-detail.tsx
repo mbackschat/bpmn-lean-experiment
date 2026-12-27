@@ -3,6 +3,7 @@ import type { RefObject } from "react";
 
 import { ProcessStatus } from "@bpmn-lean/platform-contracts";
 import type {
+  CurrentCommittedExecution,
   ExecutionPublicationExport,
   PublicProcessInstanceIdentity,
   StateInstanceFailure,
@@ -28,6 +29,7 @@ import { ProcessOperatorHistory } from "./process-operator-history.tsx";
 import styles from "./process-instance-execution-detail.module.css";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
+import { processStopLabels } from "./process-stop-label.ts";
 import { ProcessDescriptionLink } from "./process-description-link.tsx";
 import { owedFocus, queueFocus } from "./queued-focus.ts";
 import type { FocusOwed } from "./queued-focus.ts";
@@ -322,7 +324,7 @@ function ProcessInstanceExecutionDetail({
           <strong>{showcase.title}</strong>
           <p>In the RC demo, participants and services act automatically. This example may finish before you open it. History shows what happened.</p>
           <p role="status" aria-live="polite">{state.kind === ProcessExecutionDetailLoadKind.Current
-            ? demonstrationStatus(state.publication.current.state.status)
+            ? demonstrationStatus(state.publication.current)
             : state.kind === ProcessExecutionDetailLoadKind.Failed ? "Process status unavailable" : "Checking process status…"}</p>
           <Button variant={ButtonVariant.Secondary} onPress={() => selectTab("history")} isDisabled={state.kind !== ProcessExecutionDetailLoadKind.Current}>View execution history</Button>
         </div>
@@ -338,7 +340,8 @@ function ProcessInstanceExecutionDetail({
   );
 }
 
-function demonstrationStatus(status: ProcessStatus): string {
+function demonstrationStatus({ state: { status }, stopped }: CurrentCommittedExecution): string {
+  if (stopped !== undefined) return `${processStopLabels[stopped]} — open History to see how far the process came.`;
   switch (status) {
     case ProcessStatus.Running: return "Process running — progress updates automatically.";
     case ProcessStatus.Completed: return "Process completed — open History to explore the recorded steps.";
@@ -373,7 +376,7 @@ function ExecutionOverview({
         <Fact label="Source digest" value={instance.definition.source.sha256} />
         <Fact label="Semantic profile" value={instance.definition.semanticProfile} />
         <Fact label="Head revision" value={String(publication.headRevision)} />
-        <Fact label="Current status" value={publication.current.state.status} />
+        <Fact label="Current status" value={currentStatus(publication.current)} />
         <Fact label="Logical time" value={`${publication.current.state.logicalTimeMs} ms`} />
       </dl>
       {publication.current.state.failure === undefined ? null : (
@@ -389,6 +392,11 @@ function ExecutionOverview({
       </div>
     </section>
   );
+}
+
+/** An instance that stopped without a BPMN end shows its last status beside why it goes on no more. */
+export function currentStatus({ state: { status }, stopped }: CurrentCommittedExecution): string {
+  return stopped === undefined ? status : `${processStopLabels[stopped]}, last status ${status}`;
 }
 
 function FailureDetails({ failure }: Readonly<{ failure: StateInstanceFailure }>) {

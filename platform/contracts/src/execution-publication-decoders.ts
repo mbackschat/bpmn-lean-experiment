@@ -12,6 +12,7 @@ import {
   ExecutionPublicationResultKind,
   ExecutionRoleKind,
   ProcessStatus,
+  ProcessStop,
   executionPublicationExportFormat,
   stateOccurrenceRoles,
 } from "./execution-publications.js";
@@ -37,6 +38,7 @@ const defaultLimit = 50;
 const maximumLimit = 100;
 const inputKinds: ReadonlySet<unknown> = new Set(Object.values(ExecutionInputKind));
 const statuses: ReadonlySet<unknown> = new Set(Object.values(ProcessStatus));
+const processStops: ReadonlySet<unknown> = new Set(Object.values(ProcessStop));
 
 export function decodeExecutionPublicationRequest(
   value: unknown,
@@ -244,11 +246,15 @@ function requireRole(value: unknown, label: string): void {
 
 function requireCurrent(value: unknown, processInstanceId: string, head: number): void {
   requireObject(value, "execution publication current");
-  exact(value, "execution publication current", ["revision", "state"]);
+  const stopped = Object.hasOwn(value, "stopped");
+  exact(value, "execution publication current", ["revision", "state", ...(stopped ? ["stopped"] : [])]);
   if (readOwn(value, "revision") !== head) {
     throw new TypeError("execution publication current revision does not equal head");
   }
-  requireState(readOwn(value, "state"), processInstanceId, "execution publication current.state");
+  const { status } = requireState(readOwn(value, "state"), processInstanceId, "execution publication current.state");
+  if (stopped && (status !== ProcessStatus.Running || !processStops.has(readOwn(value, "stopped")))) {
+    throw new TypeError("execution publication current.stopped is no reason of a running state");
+  }
 }
 
 function requireState(value: unknown, processInstanceId: string, label: string): ExecutionState {

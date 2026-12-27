@@ -19,7 +19,7 @@ import type {
   ExecutionPublicationProjectionImage,
   ExecutionPublicationRepository,
 } from "./execution-publication-contracts.js";
-import { projectionIdentityFromRegistration } from "./execution-publication-projection.js";
+import { isFinal, projectionIdentityFromRegistration } from "./execution-publication-projection.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 
 export enum ExecutionPublicationReconciliationKind {
@@ -94,6 +94,10 @@ export class ExecutionPublicationReconciliationService {
     let pageCount = 0;
     while (pageCount < this.#options.maxPagesPerReconciliation) {
       const prior = await this.#options.publications.get(processInstanceId);
+      // The engine forgets an instance some time after its end and then has no answer, though everything is retained here.
+      if (prior !== null && isFinal(prior)) {
+        return { kind: ExecutionPublicationReconciliationKind.Available, projection: prior };
+      }
       const afterRevision = prior?.headRevision ?? 0;
       const observed = await this.#observe(registration, afterRevision);
       if (observed.kind === ExecutionPublicationReconciliationKind.Unavailable) {

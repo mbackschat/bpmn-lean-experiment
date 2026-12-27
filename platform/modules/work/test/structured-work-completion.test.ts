@@ -15,6 +15,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import {
   FakeActorResolver,
+  OperationsAuthorizationPolicy,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 import {
@@ -299,6 +300,7 @@ async function createHarness(options: Readonly<{
     observeOpenWork: async () => ({
       status: "open" as const,
       openUserTasks: [structuredClone(task)],
+      unsupportedTasks: [],
     }),
     readWorkDetail: async () => ({
       status: "found" as const,
@@ -324,6 +326,7 @@ async function createHarness(options: Readonly<{
     gateway,
     actors,
     authorization: new TaskAuthorizationPolicy(),
+    operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     limits: { maxProcesses: 10, maxTasks: 10 },
     catalogs: {
       readHumanTaskCatalog: async () => structuredClone(options.catalog ?? catalog),

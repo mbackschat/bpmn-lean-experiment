@@ -39,16 +39,32 @@ const encoder = new TextEncoder();
 const unreported = { reportFailure: (error: unknown): never => { throw error; } };
 
 /** What the scripted engine does with the next registration of `processId/version`. */
-type Answer = "register" | "refuse" | "unproducible" | "undecide" | "unknownProfile" | "busy" | "unavailable";
+type Answer = "register" | "refuse" | "unproducible" | "undecide" | "unknownProfile" | "busy" | "unavailable" | "silent";
 
 /** A compiler that admits every source as the process its text names before `:`, and a scripted engine registrar. */
 class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
   /** Every registration the engine was asked for, as `processId/version`, including the unavailable ones. */
   readonly requests: string[] = [];
   readonly #answers = new Map<string, Answer[]>();
+  readonly #silence = Promise.withResolvers<DefinitionVersionRegistrationResult>();
 
   answer(key: string, ...answers: Answer[]): void {
     this.#answers.set(key, answers);
+  }
+
+  /** Gives the answer every `silent` registration has waited for. */
+  speak(result: DefinitionVersionRegistrationResult): void {
+    this.#silence.resolve(result);
+  }
+
+  /** Fails every `silent` registration. */
+  hangUp(): void {
+    this.#silence.reject(new Error("the call ended without an answer"));
+  }
+
+  /** The versions of `processId` the engine was asked for, in the order it was; processes ask side by side. */
+  asked(processId: string): readonly string[] {
+    return this.requests.filter((key) => key.startsWith(`${processId}/`));
   }
 
   async compileDefinition(request: DefinitionCompilationRequest): Promise<DefinitionCompilationResult> {
@@ -88,6 +104,8 @@ class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
         return { status: DefinitionRegistrationStatus.NotTaken, code: "host.population.queueFull" };
       case "unavailable":
         throw new Error("engine unavailable");
+      case "silent":
+        return await this.#silence.promise;
     }
   }
 }
@@ -254,9 +272,10 @@ test("recovery registers every pending version, each process's in version order"
     await assert.rejects(deploy(service, "B", "1"), /engine unavailable/u);
     engine.requests.length = 0;
     await service.reconcileAll(unreported);
-    assert.deepEqual(engine.requests, ["A/1", "A/2", "B/1"]);
+    assert.deepEqual([engine.asked("A"), engine.asked("B")], [["A/1", "A/2"], ["B/1"]]);
+    engine.requests.length = 0;
     await service.reconcileAll(unreported);
-    assert.deepEqual(engine.requests, ["A/1", "A/2", "B/1"]);
+    assert.deepEqual(engine.requests, []);
   });
 });
 
@@ -385,18 +404,115 @@ test("a deploy given its number beside a pending version of no usable one regist
   });
 });
 
-test("recovery stops at a version the engine cannot reach, so no later version registers before it", async () => {
-  await withService(async (service, engine) => {
+test("recovery asks again for a version the engine did not answer, registers no later one before it and holds up no other process", async () => {
+  await withService(async (service, engine, waits) => {
     engine.answer("P/1", "unavailable", "unavailable", "unavailable");
     await assert.rejects(deploy(service, "P", "1"), /engine unavailable/u);
     await assert.rejects(deploy(service, "P", "2"), /engine unavailable/u);
+    engine.answer("Q/1", "unavailable");
+    await assert.rejects(deploy(service, "Q", "1"), /engine unavailable/u);
     engine.requests.length = 0;
-    await assert.rejects(service.reconcileAll(unreported), /engine unavailable/u);
-    assert.deepEqual(engine.requests, ["P/1"]);
     await service.reconcileAll(unreported);
-    assert.deepEqual(engine.requests, ["P/1", "P/1", "P/2"]);
+    assert.deepEqual([engine.asked("P"), engine.asked("Q")], [["P/1", "P/1", "P/2"], ["Q/1"]]);
+    assert.equal(waits.length, 1);
   });
 });
+
+test("recovery ends with the versions pending when the engine never answers, tells so once, and the next one registers them", async () => {
+  await withService(async (service, engine) => {
+    engine.answer("P/1", ...Array.from({ length: 7 }, () => "unavailable" as const));
+    await assert.rejects(deploy(service, "P", "1"), /engine unavailable/u);
+    engine.requests.length = 0;
+    const reports: unknown[] = [];
+    await service.reconcileAll({ reportFailure: (error) => reports.push(error) });
+    assert.deepEqual(engine.requests, Array.from({ length: 6 }, () => "P/1"));
+    assert.deepEqual(reports.map(diagnosisAndCause), [[FailureDiagnosis.EngineRegistrationUnanswered, "engine unavailable"]]);
+    assert.deepEqual(await listedVersions(service, "P"), [1], "an undecided version is not a refused one");
+    engine.answer("P/1", "refuse");
+    await service.reconcileAll(unreported);
+    assert.deepEqual(await listedVersions(service, "P"), [], "a definite refusal is still recorded");
+  });
+});
+
+test("recovery does not wait for a silent engine, and records an answer that comes later", { timeout: 5_000 }, async () => {
+  await withService(async (service, engine) => {
+    engine.answer("P/1", "unavailable", "silent");
+    await assert.rejects(deploy(service, "P", "1"), /engine unavailable/u);
+    const reports: unknown[] = [];
+    await service.reconcileAll({ reportFailure: (error) => reports.push(error), answerWaitMs: 10 });
+    assert.deepEqual(reports.map(diagnosisAndCause), [[FailureDiagnosis.EngineRegistrationUnanswered, undefined]]);
+    engine.speak({ status: DefinitionRegistrationStatus.Registered });
+    await new Promise((resolve) => { setImmediate(resolve); });
+    engine.requests.length = 0;
+    await service.reconcileAll(unreported);
+    assert.deepEqual(engine.requests, []);
+  });
+});
+
+/** Reconciles `P/1`, on which the engine is silent, with `P/2` and `Q/1`; answers what was reported, also later. */
+async function recoverPastSilence(service: DefinitionDeploymentService, engine: ScriptedEngine, ...later: Answer[]): Promise<unknown[]> {
+  engine.answer("P/1", "unavailable", "unavailable", "silent", ...later);
+  for (const text of ["1", "2"]) await assert.rejects(deploy(service, "P", text), /engine unavailable/u);
+  engine.answer("Q/1", "unavailable");
+  await assert.rejects(deploy(service, "Q", "1"), /engine unavailable/u);
+  engine.requests.length = 0;
+  const reports: unknown[] = [];
+  await service.reconcileAll({ reportFailure: (error) => reports.push(error), answerWaitMs: 10 });
+  assert.deepEqual([engine.asked("P"), engine.asked("Q")], [["P/1"], ["Q/1"]], "only P waits for P/1");
+  assert.deepEqual(reports.map(diagnosisAndCause), [[FailureDiagnosis.EngineRegistrationUnanswered, undefined]]);
+  return reports;
+}
+
+/** Lets everything the running reconciliation does without a wait of its own come to pass. */
+async function settle(): Promise<void> {
+  for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => { setImmediate(resolve); });
+}
+
+test("recovery registers another process beside a silent registration, and the later version once the answer came", { timeout: 5_000 }, async () => {
+  await withService(async (service, engine) => {
+    const reports = await recoverPastSilence(service, engine);
+    engine.speak({ status: DefinitionRegistrationStatus.Registered });
+    await settle();
+    assert.deepEqual([engine.asked("P"), reports.length], [["P/1", "P/2"], 1]);
+    engine.requests.length = 0;
+    await service.reconcileAll(unreported);
+    assert.deepEqual(engine.requests, []);
+  });
+});
+
+for (const [ending, answer] of [["fails", "unavailable"], ["finds the engine full", "busy"], ["meets a wrong setting", "undecide"]] as const) {
+  test(`a version told as unanswered is not told again when its registration later ${ending}`, { timeout: 5_000 }, async () => {
+    await withService(async (service, engine) => {
+      const reports = await recoverPastSilence(service, engine, ...Array.from({ length: 5 }, () => answer));
+      engine.hangUp();
+      await settle();
+      assert.equal(reports.length, 1);
+      assert.equal(engine.asked("P").at(-1), "P/1", "P/2 stays behind it");
+      assert.deepEqual(await listedVersions(service, "P"), [1, 2]);
+    });
+  });
+}
+
+test("recovery asks for four processes at once, and for the next as soon as one of them has its answer", { timeout: 5_000 }, async () => {
+  await withService(async (service, engine) => {
+    const processes = ["A", "B", "C", "D", "E", "F"];
+    for (const processId of processes) {
+      engine.answer(`${processId}/1`, "unavailable", ...(processId < "E" ? ["silent" as const] : []));
+      await assert.rejects(deploy(service, processId, "1"), /engine unavailable/u);
+    }
+    engine.requests.length = 0;
+    await service.reconcileAll({ reportFailure: () => undefined, answerWaitMs: 10 });
+    assert.deepEqual(engine.requests, ["A/1", "B/1", "C/1", "D/1"]);
+    engine.speak({ status: DefinitionRegistrationStatus.Registered });
+    await settle();
+    assert.deepEqual(engine.requests, processes.map((processId) => `${processId}/1`));
+  });
+});
+
+function diagnosisAndCause(error: unknown): readonly unknown[] {
+  assert.ok(error instanceof DiagnosedFailure);
+  return [error.diagnosis, error.cause instanceof Error ? error.cause.message : error.cause];
+}
 
 test("recovery asks again, after a wait, for a version the engine had no room for, and holds up no other process", async () => {
   await withService(async (service, engine, waits) => {
@@ -407,7 +523,8 @@ test("recovery asks again, after a wait, for a version the engine had no room fo
     await assert.rejects(deploy(service, "Q", "1"), /engine unavailable/u);
     engine.requests.length = 0;
     await service.reconcileAll(unreported);
-    assert.deepEqual(engine.requests, ["P/1", "Q/1", "P/1", "P/1", "P/2"], "no later version of P registers before P/1");
+    assert.deepEqual(engine.asked("P"), ["P/1", "P/1", "P/1", "P/2"], "no later version of P registers before P/1");
+    assert.deepEqual(engine.asked("Q"), ["Q/1"]);
     assert.equal(waits.length, 2);
   });
 });

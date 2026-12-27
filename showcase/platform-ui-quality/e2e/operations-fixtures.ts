@@ -12,6 +12,7 @@ export enum FixtureIncidentCollectionState {
   Loading = "loading",
   Error = "error",
   Unavailable = "unavailable",
+  Unsupported = "unsupported",
 }
 
 export enum FixtureIncidentActionState {
@@ -64,12 +65,14 @@ const primaryIncident = incident(
   operationsFixtureLabels.element,
   definition,
   true,
+  1,
 );
 const secondaryIncident = incident(
   operationsFixtureLabels.secondProcess,
   operationsFixtureLabels.secondElement,
   retryOnlyDefinition,
   false,
+  2,
 );
 
 export async function installOperationsApiFixtures(
@@ -152,9 +155,10 @@ function incident(
   elementId: string,
   exactDefinition: ReturnType<typeof definitionVersion>,
   cancellable: boolean,
+  generation: number,
 ) {
   const effectId = { processInstanceId, elementId, activation: 1 } as const;
-  const incidentId = { effectId, generation: 1 } as const;
+  const incidentId = { effectId, generation } as const;
   const retry = { kind: "retryIncident", incidentId } as const;
   const cancel = {
     kind: "cancelIncidentProcess",
@@ -188,6 +192,10 @@ async function fulfillIncidentCollection(
       return json(route, { incidents: [primaryIncident, secondaryIncident] });
     case FixtureIncidentCollectionState.Empty:
       return json(route, { incidents: [] });
+    case FixtureIncidentCollectionState.Unsupported: {
+      const { hostingInstance, incident: { id: { effectId: { processInstanceId, elementId } } } } = primaryIncident;
+      return json(route, { incidents: [], unsupportedIncidents: [{ hostingInstance, entry: { processInstanceId, elementId, reason: "timer" } }] });
+    }
     case FixtureIncidentCollectionState.Loading:
       await delay(500);
       return json(route, { incidents: [primaryIncident, secondaryIncident] });

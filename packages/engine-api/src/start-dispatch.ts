@@ -12,6 +12,7 @@ import {
   chainCapacity,
   populationStarted,
   workflowType,
+  ChainState,
   type ProcessDescription,
 } from "@bpmn-lean/temporal-host/host";
 
@@ -262,7 +263,7 @@ async function retainedStartVerdict(
   const snapshot = await host.processes.hostView(workflowId);
   if (snapshot.firstRunId !== firstRunId) throw new Error(`another instance took ${workflowId} while its start was checked`);
   if (snapshot.view !== null) return snapshot.startAnswered ? EngineStartDescriptionStatus.Matching : EngineStartDescriptionStatus.Pending;
-  return described.running ? EngineStartDescriptionStatus.Pending : EngineStartDescriptionStatus.NotCommitted;
+  return described.chain === ChainState.Running ? EngineStartDescriptionStatus.Pending : EngineStartDescriptionStatus.NotCommitted;
 }
 
 /** Compares what the host retained under `workflowId` with the expected intent; transport failures are `unavailable`. */

@@ -57,14 +57,26 @@ export function populationStarted(memo: Readonly<Record<string, JsonValue>> | nu
     : null;
 }
 
-/** A chain as Temporal retains it; `running` is false once the chain has ended, however it ended. */
+/** How a chain stands on Temporal, which says nothing of the instance: that may have ended or halted in a chain that runs. */
+export enum ChainState {
+  Running = "running",
+  /** It closed by itself, or by a failure, a time limit or a cancellation, whose status does not tell whose doing it was. */
+  Ended = "ended",
+  /**
+   * It was terminated, which the host never does. That need be nobody's act: the server terminates a Run itself once its
+   * history passes the hard limit (`enforceHistorySizeCheck`).
+   */
+  EndedOutside = "endedOutside",
+}
+
+/** A chain as Temporal retains it. */
 export interface ProcessDescription {
   readonly workflowId: string;
   /** The chain's first Run, as its own snapshot names it (`HostSnapshot.firstRunId`). */
   readonly firstRunId: string;
   readonly workflowType: string;
   readonly taskQueue: string;
-  readonly running: boolean;
+  readonly chain: ChainState;
   readonly memo: Readonly<Record<string, JsonValue>> | null;
 }
 

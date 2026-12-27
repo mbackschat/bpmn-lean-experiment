@@ -7,6 +7,7 @@ import {
 import type {
   DeployedDefinitionVersion,
   FlowNodeMetricsResult,
+  ProjectionRead,
 } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -22,9 +23,11 @@ import {
 } from "./execution-publication-reconciliation-service.js";
 import {
   createEmptyExecutionPublicationProjection,
+  isOver,
   projectionIdentityFromRegistration,
 } from "./execution-publication-projection.js";
-import { FlowNodeMetricsAggregationService } from "./flow-node-metrics-aggregation-service.js";
+import { FlowNodeMetricsAggregationService, unavailableFlowNodeMetrics } from "./flow-node-metrics-aggregation-service.js";
+import type { FlowNodeMetricsAnswer } from "./flow-node-metrics-aggregation-service.js";
 import {
   createEmptyFlowNodeOccurrenceProjection,
   FlowNodeOccurrenceProjectionStatus,
@@ -41,6 +44,7 @@ import type {
 } from "./flow-node-occurrence-storage.js";
 import {
   PostgresqlProjectionReadKind,
+  ProjectionNotCurrentError,
   requireProjectionMaximumAge,
   unavailableProjectionRead,
 } from "./postgresql-projection-read.js";
@@ -60,7 +64,9 @@ export type PostgresqlFlowNodeMetricsReaderOptions = Readonly<{
  * The statement fixes the population head, registrations, E1 projections, occurrence projections,
  * and database clock in one PostgreSQL snapshot. An empty exact population is available with empty
  * metrics. Missing, stale, future-dated, incomplete, corrupt, or over-limit retained facts fail
- * closed as `Unavailable`; a database query failure still propagates as infrastructure failure.
+ * closed as `Unavailable`; a database query failure still propagates as infrastructure failure. The result carries the
+ * cause of what nobody expects, a stored value no writer leaves, which is judged for every member first, so that it is
+ * reported also while another member is only not current.
  * Returned values are detached, and this reader neither owns nor closes the supplied runtime.
  */
 export class PostgresqlFlowNodeMetricsReader {
@@ -88,10 +94,19 @@ export class PostgresqlFlowNodeMetricsReader {
     });
     try {
       return await decodeMetricsRead(result.rows, definition, this.#maxAgeMs);
-    } catch {
-      return unavailableProjectionRead();
+    } catch (error: unknown) {
+      return unavailableProjectionRead(error);
     }
   }
+}
+
+/** The answer of the metrics route that `read` amounts to. */
+export function flowNodeMetricsAnswer(
+  read: PostgresqlProjectionRead<FlowNodeMetricsResult>,
+): FlowNodeMetricsAnswer | ProjectionRead<FlowNodeMetricsResult> {
+  return read.kind === PostgresqlProjectionReadKind.Available
+    ? read.read
+    : unavailableFlowNodeMetrics("cause" in read ? read.cause : undefined);
 }
 
 /**
@@ -140,6 +155,7 @@ const metricsReadSql = `
     e.current_json AS execution_current_json,
     e.last_complete_observed_at_epoch_ms::text AS execution_observed_at_epoch_ms,
     e.current_process_status,
+    e.current_stopped,
     o.identity_json AS occurrence_identity_json,
     o.status AS occurrence_status,
     o.head_revision::text AS occurrence_head_revision,
@@ -206,7 +222,7 @@ async function decodeMetricsRead(
     throw new TypeError("metrics population control drifted");
   }
   const populationCount = nonnegative(first.exact_population_count);
-  if (populationCount > 100) throw new TypeError("metrics population ceiling exceeded");
+  if (populationCount > 100) return unavailableProjectionRead();
   if (populationCount === 0) {
     if (rows.length !== 1 || first.registration_ordinal !== null) {
       throw new TypeError("empty population retained a member row");
@@ -215,19 +231,26 @@ async function decodeMetricsRead(
   }
   if (rows.length !== populationCount) throw new TypeError("metrics population is incomplete");
 
-  const snapshots: PostgresqlOccurrenceSnapshot[] = [];
-  const observedAt: number[] = [];
   const ordinals = new Set<number>();
-  for (const row of rows) {
+  const members = rows.map((row) => {
     const snapshot = decodePostgresqlOccurrenceSnapshotRow(row);
     requireExactRegistration(row, snapshot, definition, populationHead, ordinals);
+    const current = snapshot.execution?.current ?? null;
+    if ((current?.state.status ?? null) !== row.current_process_status || (current?.stopped ?? null) !== row.current_stopped) {
+      throw new TypeError("metrics execution state drifted from redundant columns");
+    }
+    const stamps = [row.execution_observed_at_epoch_ms, row.occurrence_observed_at_epoch_ms]
+      .map((stamp) => stamp === null ? null : nonnegative(stamp));
+    return { snapshot, stamps };
+  });
+  const observedAt: number[] = [];
+  for (const { snapshot, stamps } of members) {
     if (snapshot.registration.observation === "indeterminate") {
-      throw new TypeError("indeterminate registration cannot prove metrics coverage");
+      throw new ProjectionNotCurrentError("indeterminate registration cannot prove metrics coverage");
     }
     if (snapshot.execution === null || snapshot.occurrence === null) {
-      throw new TypeError("metrics projection pair is incomplete");
+      throw new ProjectionNotCurrentError("metrics projection pair is incomplete");
     }
-    const stamps = [row.execution_observed_at_epoch_ms, row.occurrence_observed_at_epoch_ms];
     if (
       snapshot.execution.status !== ExecutionPublicationProjectionStatus.Healthy ||
       snapshot.execution.current === null ||
@@ -235,35 +258,29 @@ async function decodeMetricsRead(
       snapshot.occurrence.status !== FlowNodeOccurrenceProjectionStatus.Healthy ||
       snapshot.occurrence.headRevision !== snapshot.occurrence.producerHeadRevision ||
       snapshot.occurrence.headRevision !== snapshot.execution.headRevision ||
-      row.current_process_status !== snapshot.execution.current.state.status ||
-      stamps.some((stamp) => stamp !== null && nonnegative(stamp) > nowEpochMs)
+      stamps.some((stamp) => stamp !== null && stamp > nowEpochMs)
     ) {
-      throw new TypeError("metrics projection pair is not complete and aligned");
+      throw new ProjectionNotCurrentError("metrics projection pair is not complete and aligned");
     }
-    const terminal = snapshot.registration.observation === "closed" &&
-      (snapshot.execution.current.state.status === "completed" ||
-        snapshot.execution.current.state.status === "cancelled" ||
-        snapshot.execution.current.state.status === "failed" ||
-        snapshot.execution.current.state.status === "terminated") &&
-      snapshot.occurrence.occurrences.every((occurrence) => occurrence.terminal !== null);
-    if (snapshot.registration.observation === "closed" && !terminal) {
-      throw new TypeError("closed metrics projection pair is not terminal");
-    }
+    const { current } = snapshot.execution;
+    const closed = snapshot.registration.observation === "closed";
+    const terminal = closed && isOver(current) && (current.stopped !== undefined ||
+      snapshot.occurrence.occurrences.every((occurrence) => occurrence.terminal !== null));
+    if (closed && !terminal) throw new ProjectionNotCurrentError("closed metrics projection pair is not terminal");
     // A finished pair needs no observation, and rows older than the stamps have none (`PostgresqlExecutionProjectionReader`).
-    if (!terminal) observedAt.push(...stamps.map(nonnegative));
-    snapshots.push(snapshot);
-  }
-  if (snapshots.length !== populationCount || ordinals.size !== populationCount) {
-    throw new TypeError("metrics population membership drifted");
+    for (const stamp of terminal ? [] : stamps) {
+      if (stamp === null) throw new ProjectionNotCurrentError("metrics projection was never observed whole");
+      observedAt.push(stamp);
+    }
   }
   const observedAfterEpochMs = observedAt.length === 0
     ? nowEpochMs
     : Math.min(...observedAt);
   if (nowEpochMs - observedAfterEpochMs > maxAgeMs) {
-    throw new TypeError("metrics projection freshness expired");
+    throw new ProjectionNotCurrentError("metrics projection freshness expired");
   }
   return available(
-    await aggregate(definition, snapshots),
+    await aggregate(definition, members.map(({ snapshot }) => snapshot)),
     observedAfterEpochMs,
     maxAgeMs,
   );
@@ -335,7 +352,7 @@ async function aggregate(
     version: definition.version,
   });
   if (result === null || result.kind !== FlowNodeMetricsResultKind.Available) {
-    throw new TypeError("validated metrics cut did not aggregate");
+    throw new TypeError("validated metrics cut did not aggregate", { cause: result?.cause });
   }
   return result;
 }
@@ -413,4 +430,5 @@ type MetricsReadRow = PostgresqlRow & Readonly<{
   execution_observed_at_epoch_ms: unknown;
   occurrence_observed_at_epoch_ms: unknown;
   current_process_status: unknown;
+  current_stopped: unknown;
 }>;

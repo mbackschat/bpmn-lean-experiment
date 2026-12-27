@@ -47,6 +47,15 @@ test("Operations is a primary keyboard-reachable workspace", async ({ page }) =>
   await expect(page.getByRole("heading", { name: "Operations", level: 1 })).toBeFocused();
 });
 
+test("an incident that cannot be shown is told with its step and reason, and the list is not called empty @responsive", async ({ page }) => {
+  await openIncidents(page, { incidents: FixtureIncidentCollectionState.Unsupported });
+  const notices = page.getByRole("table", { name: "Open incidents that cannot be shown here" });
+  await expect(notices).toContainText(operationsFixtureLabels.element);
+  await expect(notices).toContainText("A Timer failed");
+  await expect(page.getByText("No current incidents.")).toHaveCount(0);
+  await assertNoOverflow(page.locator('[data-ui="incident-collection"]'), "incident collection with notices");
+});
+
 test("incident collection and full-width detail remain contained and focus-safe @responsive", async ({ page }) => {
   await openIncidents(page);
   const workspace = page.locator('[data-ui="operations-workspace"]');
@@ -177,6 +186,28 @@ test("pending Retry blocks duplicates and returns focus after commitment", async
   await expect(pending).toBeFocused();
   await expect(retry).toBeDisabled();
   await expect(page.getByRole("heading", { name: "Current incidents" })).toBeFocused();
+});
+
+test("a repeated Retry says first that the handler runs again, and names the later generation @responsive", async ({ page }) => {
+  const capture = await openIncident(page);
+  const warning = page.getByText(
+    "This step failed again after an earlier Retry. Another Retry calls its handler again, and anything the handler writes outside this Process can be written again.",
+    { exact: true },
+  );
+  await expect(warning).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to incidents" }).click();
+  await page.getByRole("button", {
+    name: `View incident ${operationsFixtureLabels.secondProcess} ${operationsFixtureLabels.secondElement} activation 1 generation 2`,
+  }).click();
+  await expect(warning).toBeVisible();
+  const overview = page.locator('[data-ui="incident-overview"]');
+  await assertNoOverflow(overview, "repeated incident overview");
+  await assertOwnedActionsFit(overview);
+  const retry = page.getByRole("button", { name: "Retry", exact: true });
+  await expect(retry).toHaveAccessibleDescription(await warning.innerText());
+  await retry.click();
+  await expect(page.getByRole("heading", { name: "Current incidents" })).toBeFocused();
+  expect(capture.actions.map(({ body }) => JSON.parse(body).incidentId.generation)).toEqual([2]);
 });
 
 test("response-loss Retry keeps exact public bytes and private facts absent", async ({ page }) => {

@@ -87,6 +87,13 @@ export function registerProcessInstanceRepositoryContract(
           .map(({ instance }) => instance.processInstanceId),
         ["instance-\u00001"],
       );
+      const { version, ...others } = first.instance.definition;
+      assert.deepEqual(
+        (await fixture.repository.listExactDefinitionVersion({ version, ...others }))
+          .map(({ instance }) => instance.processInstanceId),
+        ["instance-\u00001"],
+        "a definition is the same value whatever order its keys come in",
+      );
     } finally {
       await fixture.dispose();
     }
@@ -105,6 +112,9 @@ export function registerProcessInstanceRepositoryContract(
         "closed",
       );
       assert.deepEqual(await fixture.repository.listNonclosed(1), []);
+      for (const id of ["open-1", "open-2", "open-3"]) await fixture.repository.recordConfirmed(processPublication(id));
+      const [first] = await fixture.repository.listNonclosed(1);
+      assert.deepEqual((await fixture.repository.listNonclosed(5, first)).map(({ instance }) => instance.processInstanceId), ["open-2", "open-3"]);
       await assert.rejects(
         fixture.repository.recordObservation("unknown-instance", "active"),
         { name: "ProcessInstanceIdentityIntegrityError" },

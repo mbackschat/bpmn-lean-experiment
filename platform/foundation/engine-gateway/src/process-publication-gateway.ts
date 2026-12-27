@@ -5,15 +5,18 @@
  */
 import {
   EnginePublicationStatus,
+  EngineStop,
   observeEngineProcessExecution,
   observeEngineProcessFlowNodeOccurrences,
   parseEngineProcessLocator,
+  type EngineCommittedState,
   type EngineHost,
   type EnginePublicationRequest,
 } from "@bpmn-lean/engine-api";
 import {
   ExecutionPublicationResultKind,
   FlowNodeOccurrencePublicationResultKind,
+  ProcessStop,
   type CommittedTransitionBatch,
   type CurrentCommittedExecution,
   type ExecutionPublicationResult,
@@ -77,6 +80,20 @@ function unavailablePage(status: Exclude<EnginePublicationStatus, EnginePublicat
   }
 }
 
+const processStops: Readonly<Record<EngineStop, ProcessStop>> = {
+  [EngineStop.StoppedByEngine]: ProcessStop.StoppedByEngine,
+  [EngineStop.EndedOutsideEngine]: ProcessStop.EndedOutsideEngine,
+  [EngineStop.StoppedUnknown]: ProcessStop.StoppedUnknown,
+};
+
+function currentExecution({ revision, state, stopped }: EngineCommittedState): CurrentCommittedExecution {
+  return {
+    revision,
+    state: structuredClone(state) as unknown as CurrentCommittedExecution["state"],
+    ...(stopped === undefined ? {} : { stopped: processStops[stopped] }),
+  };
+}
+
 export class BpmnProcessExecutionPublicationGateway {
   readonly #host: EngineHost;
 
@@ -95,7 +112,7 @@ export class BpmnProcessExecutionPublicationGateway {
       page: {
         ...pageFrame(request, result.headRevision, batches),
         batches,
-        current: structuredClone(result.current) as unknown as CurrentCommittedExecution | null,
+        current: result.current === null ? null : currentExecution(result.current),
       },
     };
   }

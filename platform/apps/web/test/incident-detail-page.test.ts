@@ -13,17 +13,22 @@ import type { IncidentDetailPageProps } from "../src/incident-detail-workspace.t
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
 const { IncidentDetailPage } = await loadPage();
 
-const incident = {
-  incident: {
-    id: { generation: 1, effectId: { processInstanceId: "process-1", elementId: "Charge", activation: 1 } },
-    effect: { id: { processInstanceId: "process-1", elementId: "Charge", activation: 1 }, descriptor: { protocol: "activity", operation: "charge" } },
-  },
-  hostingInstance: { processInstanceId: "process-1", definition: { processId: "Order", version: 1 } },
-  availableInteractions: [
-    { kind: "retryIncident", incidentId: { generation: 1, effectId: { processInstanceId: "process-1", elementId: "Charge", activation: 1 } } },
-    { kind: "cancelIncidentProcess", processInstanceId: "process-1", incidentId: { generation: 1, effectId: { processInstanceId: "process-1", elementId: "Charge", activation: 1 } } },
-  ],
-} as unknown as PublicIncident;
+const incident = incidentOf(1);
+
+function incidentOf(generation: number): PublicIncident {
+  const effectId = { processInstanceId: "process-1", elementId: "Charge", activation: 1 };
+  return {
+    incident: {
+      id: { generation, effectId },
+      effect: { id: effectId, descriptor: { protocol: "activity", operation: "charge" } },
+    },
+    hostingInstance: { processInstanceId: "process-1", definition: { processId: "Order", version: 1 } },
+    availableInteractions: [
+      { kind: "retryIncident", incidentId: { generation, effectId } },
+      { kind: "cancelIncidentProcess", processInstanceId: "process-1", incidentId: { generation, effectId } },
+    ],
+  } as unknown as PublicIncident;
+}
 
 type Notice = NonNullable<IncidentDetailPageProps["actionNotice"]>;
 const notices: readonly Notice[] = ([
@@ -64,6 +69,21 @@ test("the old interactions are withheld while the incident is being read again",
   const current = render({ actionNotice: { ...ended, checking: false } });
   assert.doesNotMatch(current, /Being checked/u);
   assert.match(current, />Retry<\/button>[\s\S]*>Cancel Process<\/button>/u);
+});
+
+test("a repeated Retry is offered with the warning that the handler runs and may write again", () => {
+  const warning = /<p[^>]* id="([^"]+)"[^>]*>This step failed again after an earlier Retry\. Another Retry calls its handler again, and anything the handler writes outside this Process can be written again\.<\/p>/u;
+  assert.doesNotMatch(render({}), warning);
+  for (const generation of [2, 3]) {
+    const repeated = incidentOf(generation);
+    const html = render({ incident: repeated });
+    const id = warning.exec(html)?.[1];
+    assert.ok(id !== undefined, `generation ${generation}`);
+    assert.match(html, new RegExp(`<button[^>]* aria-describedby="${id}"[^>]*>Retry</button>`, "u"));
+    assert.match(html, />Cancel Process<\/button>/u);
+    const checking: Notice = { message: "Retry was refused.", view: "refused", retryable: false, checking: true };
+    assert.doesNotMatch(render({ incident: repeated, actionNotice: checking }), warning, "no Retry is offered");
+  }
 });
 
 function render(props: Partial<IncidentDetailPageProps>): string {

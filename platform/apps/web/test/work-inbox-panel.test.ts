@@ -399,6 +399,21 @@ test("omits the inbox table when the current actor snapshot is empty", () => {
   assert.doesNotMatch(html, /<table/u);
 });
 
+test("an inbox whose only open task cannot be shown says so with step and reason, never that it is empty", () => {
+  const client = new QueryClient();
+  const unsupported = { hostingInstance: task.hostingInstance, entry: { processInstanceId: "called-1", elementId: "Approve", reason: "assignee" } };
+  client.setQueryData(["work", "tasks"], { tasks: [], unsupportedTasks: [unsupported, unsupported] });
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, {
+    client,
+    children: createElement(WorkInboxPanel, { api: inertApi() }),
+  }));
+
+  assert.doesNotMatch(html, /No current tasks/u);
+  assert.match(html, /Open tasks that cannot be shown here/u);
+  assert.match(html, /Review_Process.*host-1.*Approve.*It is assigned to one person/su);
+  assert.equal(html.match(/It is assigned to one person/gu)?.length, 2);
+});
+
 test("falls back to the collection heading when the selected task disappears", () => {
   assert.match(
     workInboxSource,

@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
+import { decodeDeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 
 import {
@@ -100,9 +101,9 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     return row === undefined ? null : decodeRegistrationRow(row);
   }
 
-  /** Returns every nonclosed registration plus one overflow sentinel at most. */
   async listNonclosed(
     limit: number,
+    after?: OperateProcessRegistration,
   ): Promise<ReadonlyArray<OperateProcessRegistration>> {
     requirePositiveSafeInteger(limit, "limit");
     return this.#database.prepare(`
@@ -116,10 +117,10 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
         process_locator,
         observation
       FROM process_instances
-      WHERE observation != 'closed'
+      WHERE observation != 'closed' AND ordinal > ?
       ORDER BY ordinal ASC
       LIMIT ?
-    `).all(limit).map(decodeRegistrationRow);
+    `).all(after?.ordinal ?? 0, limit).map(decodeRegistrationRow);
   }
 
   /** Linearizes the complete bounded exact-version membership in one SQLite read. */
@@ -240,11 +241,7 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
 function snapshotDefinition(
   definition: DeployedDefinitionVersion,
 ): DeployedDefinitionVersion {
-  const instance = decodeStoredProcessInstanceIdentity(JSON.stringify({
-    processInstanceId: "population-snapshot",
-    definition,
-  }));
-  return instance.definition;
+  return decodeDeployedDefinitionVersion(definition, "population definition");
 }
 
 function decodeRegistrationRow(

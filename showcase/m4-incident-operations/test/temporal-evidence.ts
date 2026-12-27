@@ -69,8 +69,8 @@ export async function verifyIncidentTerminalEvidence(
     await withDeadline(replayHistory(history, replayId), replayDeadlineMs, `${replayId} history replay`);
   }
   return {
-    retry: evidenceFor(retryHistory, "completed", retryIncidents),
-    cancellation: evidenceFor(cancellationHistory, "cancelled", cancellationIncidents),
+    retry: evidenceFor(retryHistory, "completed", retryIncidents, 2),
+    cancellation: evidenceFor(cancellationHistory, "cancelled", cancellationIncidents, 1),
   };
 }
 
@@ -88,9 +88,10 @@ function evidenceFor(
   history: TemporalHistory,
   status: "completed" | "cancelled",
   incidents: number,
+  operatorActions: number,
 ): ProcessEvidence {
-  assert.deepEqual(acceptedUpdateNames(history), ["settle", "command"]);
-  assert.deepEqual(updateOutcomes(history), ["committed"]);
+  assert.deepEqual(acceptedUpdateNames(history), ["settle", ...Array<string>(operatorActions).fill("command")]);
+  assert.deepEqual(updateOutcomes(history), Array<string>(operatorActions).fill("committed"));
   return {
     status,
     activityCompletions: historyEvents(history, "activityTaskCompletedEventAttributes").length,

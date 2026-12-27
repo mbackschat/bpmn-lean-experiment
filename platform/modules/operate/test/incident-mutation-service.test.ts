@@ -368,7 +368,7 @@ function gatewayFor(
     },
     observeIncidents: async () => {
       observationCalls += 1;
-      return { status: "observed", incidents: structuredClone(incidents) };
+      return { status: "observed", incidents: structuredClone(incidents), unsupportedIncidents: [] };
     },
     submitIncidentOperation: async (request: Readonly<{ stimulus: IncidentActionRequest & { commandId: string } }>) => {
       actionCalls.push(structuredClone(request));

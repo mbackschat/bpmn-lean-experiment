@@ -67,10 +67,19 @@ export class FlowNodeOccurrenceReconciliationService {
     );
   }
 
-  reconcile(
+  /** With the final revision of an instance that is over, occurrences that reach it are answered without asking. */
+  async reconcile(
     registration: OperateProcessRegistration,
+    finalRevision?: number,
   ): Promise<FlowNodeOccurrenceReconciliationResult> {
-    return this.#reconcile(registration, false);
+    if (finalRevision !== undefined) {
+      const retained = await this.#options.publications.get(registration.instance.processInstanceId);
+      if (retained?.status === FlowNodeOccurrenceProjectionStatus.Healthy &&
+          retained.headRevision === finalRevision && retained.producerHeadRevision === finalRevision) {
+        return { kind: FlowNodeOccurrenceReconciliationKind.Available, projection: retained };
+      }
+    }
+    return await this.#reconcile(registration, false);
   }
 
   rebuild(

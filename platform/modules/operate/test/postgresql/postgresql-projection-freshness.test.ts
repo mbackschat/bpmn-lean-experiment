@@ -90,10 +90,10 @@ if (baseUrl === undefined) {
       assert.equal(metrics.read.value.snapshot.population.processInstances, 1);
       assert.deepEqual(metrics.read.value.snapshot.flowNodes, [{
         elementId: "StartEvent_1", frequency: 1, running: 0, completed: 1,
-        cancelled: 0, completedDuration: null,
+        cancelled: 0, stopped: 0, completedDuration: null,
       }, {
         elementId: "Task_1", frequency: 1, running: 1, completed: 0,
-        cancelled: 0, completedDuration: null,
+        cancelled: 0, stopped: 0, completedDuration: null,
       }]);
     }
   });
@@ -424,6 +424,32 @@ if (baseUrl === undefined) {
     assert.equal(watermarks.rows[0]?.current_process_status, "running");
   });
 
+  test("an instance that stopped without an end is read until the reason is stored, and served from then on", async () => {
+    await resetOperateDatabase(runtime);
+    const exact = await register(runtime, registration.instance.processInstanceId);
+    await observeComplete(runtime, exact);
+    await new PostgresqlProcessInstanceRepository(runtime).recordObservation(exact.instance.processInstanceId, "closed");
+    const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 1 });
+    const metrics = new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 1 });
+    assert.equal((await metrics.read(exact.instance.definition)).kind, PostgresqlProjectionReadKind.Unavailable);
+    assert.deepEqual(await candidates(runtime), [[candidateKey(exact)], []]);
+
+    const page = noSuffixExecutionPage();
+    await observeExecution(runtime, exact, { ...page, current: { ...page.current!, stopped: "endedOutsideEngine" } });
+    await clearStamps(runtime);
+    assert.deepEqual(await candidates(runtime), [[], []]);
+    const execution = await reader.export(exact.instance.processInstanceId);
+    assert.equal(execution.kind === PostgresqlProjectionReadKind.Available && execution.read.value.current.stopped, "endedOutsideEngine");
+    const read = await metrics.read(exact.instance.definition);
+    if (read.kind !== PostgresqlProjectionReadKind.Available || read.read.value.kind !== FlowNodeMetricsResultKind.Available) {
+      return assert.fail(JSON.stringify(read));
+    }
+    const { population, flowNodes } = read.read.value.snapshot;
+    assert.deepEqual(population.stopped, { stoppedByEngine: 0, endedOutsideEngine: 1, stoppedUnknown: 0 });
+    assert.deepEqual(flowNodes.map(({ elementId, running, stopped }) => [elementId, running, stopped]), [["StartEvent_1", 0, 0], ["Task_1", 0, 1]]);
+    await assert.rejects(runtime.query({ text: "UPDATE bpmn_platform.operate_execution_publications SET current_process_status = 'completed'" }), { code: "23514" });
+  });
+
   test("failed E1 with aligned but still open occurrences stays unavailable and retains E2 recovery", async () => {
     await resetOperateDatabase(runtime);
     const exact = await register(runtime, registration.instance.processInstanceId);
@@ -506,10 +532,10 @@ if (baseUrl === undefined) {
         if (terminal === "failed" && metrics.read.value.kind === FlowNodeMetricsResultKind.Available) {
           assert.deepEqual(metrics.read.value.snapshot.flowNodes, [{
             elementId: "StartEvent_1", frequency: 1, running: 0, completed: 1,
-            cancelled: 0, completedDuration: null,
+            cancelled: 0, stopped: 0, completedDuration: null,
           }, {
             elementId: "Task_1", frequency: 1, running: 0, completed: 0,
-            cancelled: 1, completedDuration: null,
+            cancelled: 1, stopped: 0, completedDuration: null,
           }]);
         }
       }

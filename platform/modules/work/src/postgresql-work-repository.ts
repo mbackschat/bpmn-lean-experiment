@@ -175,16 +175,6 @@ export class PostgresqlWorkRepository {
     }
   }
 
-  async listProcessRegistrations(): Promise<ReadonlyArray<WorkProcessRegistration>> {
-    const result = await this.runtime.query({
-      text: `
-        SELECT * FROM bpmn_platform.work_processes
-        ORDER BY process_instance_id ASC
-      `,
-    });
-    return result.rows.map(decodePostgresqlRegistration);
-  }
-
   async getProcessRegistration(processInstanceId: string): Promise<WorkProcessRegistration | null> {
     return await readRegistration(
       this.runtime,

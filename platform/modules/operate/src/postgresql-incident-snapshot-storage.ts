@@ -1,5 +1,5 @@
 import { decodePublicIncident } from "@bpmn-lean/platform-contracts";
-import type { PublicIncident } from "@bpmn-lean/platform-contracts";
+import type { PublicIncident, UnsupportedIncident } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
   PostgresqlSession,
@@ -22,6 +22,12 @@ export type PreparedIncidentSnapshotItem = Readonly<{
   populationOrdinal: number;
   expectedRegistration: OperateProcessRegistration;
   currentRegistration: OperateProcessRegistration;
+}>;
+
+/** One Process's open incidents: the ones Product 2 presents and the notices of the ones it cannot. */
+export type PreparedIncidents = Readonly<{
+  incidents: readonly PublicIncident[];
+  unsupportedIncidents: readonly UnsupportedIncident[];
 }>;
 
 export const IncidentSnapshotObservationKind = {
@@ -102,7 +108,7 @@ export async function applyPreparedIncidentSnapshot(
   session: PostgresqlSession,
   preparedValue: PreparedIncidentSnapshotItem,
   observationKindValue: IncidentSnapshotObservationKind,
-  incidentsValue: readonly PublicIncident[],
+  incidentsValue: PreparedIncidents,
   maximumIncidents: number,
   productObservationContributed: boolean,
 ): Promise<void> {
@@ -169,7 +175,7 @@ export async function applyPreparedIncidentSnapshot(
   const current = decodePostgresqlOperateRegistration(registrationRow);
 
   let observationKind = observationKindValue;
-  let incidents = incidentsValue.map((incident) => structuredClone(incident));
+  let { incidents, unsupportedIncidents } = structuredClone(incidentsValue);
   if (current.ordinal !== prepared.currentRegistration.ordinal ||
       !sameJson(current.instance, prepared.currentRegistration.instance) ||
       current.locator !== prepared.currentRegistration.locator) {
@@ -178,11 +184,13 @@ export async function applyPreparedIncidentSnapshot(
   if (current.observation === "closed") {
     observationKind = IncidentSnapshotObservationKind.RetainedClosed;
     incidents = [];
+    unsupportedIncidents = [];
   } else if (current.observation !== prepared.currentRegistration.observation) {
     return;
   }
-  if (incidents.length > maximumIncidents ||
-      (observationKind !== IncidentSnapshotObservationKind.Observed && incidents.length !== 0)) {
+  const count = incidents.length + unsupportedIncidents.length;
+  if (count > maximumIncidents ||
+      (observationKind !== IncidentSnapshotObservationKind.Observed && count !== 0)) {
     throw new PostgresqlIncidentSnapshotStoredValueError();
   }
   const normalized = normalizeIncidents(incidents, current, maximumIncidents);
@@ -234,7 +242,8 @@ export async function applyPreparedIncidentSnapshot(
       UPDATE bpmn_platform.operate_incident_snapshot_generation_items
       SET state = 'succeeded',
           observed_at = CASE WHEN $3 THEN clock_timestamp() ELSE NULL END,
-          expected_observation = $4
+          expected_observation = $4,
+          unsupported_incidents_json = $5
       WHERE generation = $1 AND population_ordinal = $2 AND state = 'pending'
     `,
     values: [
@@ -242,6 +251,7 @@ export async function applyPreparedIncidentSnapshot(
       prepared.populationOrdinal,
       productObservationContributed,
       nextObservation,
+      JSON.stringify(unsupportedIncidents),
     ],
   });
   if (succeeded.rowCount !== 1) throw new PostgresqlIncidentSnapshotStoredValueError();

@@ -27,6 +27,7 @@ import type {
 
 import type {
   FlowNodeMetricsAggregationService,
+  FlowNodeMetricsAnswer,
 } from "./flow-node-metrics-aggregation-service.js";
 
 type FlowNodeMetricsHttpRoutesOptions = Readonly<{
@@ -35,7 +36,7 @@ type FlowNodeMetricsHttpRoutesOptions = Readonly<{
   aggregation: Readonly<{
     get(
       reference: Parameters<FlowNodeMetricsAggregationService["get"]>[0],
-    ): Promise<FlowNodeMetricsResult | ProjectionRead<FlowNodeMetricsResult> | null>;
+    ): Promise<FlowNodeMetricsAnswer | ProjectionRead<FlowNodeMetricsResult> | null>;
   }>;
   reportInternalFailure: InternalFailureReporter;
 }>;
@@ -82,7 +83,7 @@ export class FlowNodeMetricsHttpRoutes {
       const resultValue = await this.options.aggregation.get(reference);
       if (resultValue === null) return notFound();
       let read: ProjectionRead<FlowNodeMetricsResult> | null;
-      let result: FlowNodeMetricsResult;
+      let result: FlowNodeMetricsAnswer;
       if (isProjectionRead(resultValue)) {
         read = resultValue;
         result = resultValue.value;
@@ -94,6 +95,7 @@ export class FlowNodeMetricsHttpRoutes {
         case FlowNodeMetricsResultKind.Available:
           return metricsResponse(result, read);
         case FlowNodeMetricsResultKind.Unavailable:
+          if (result.cause !== undefined) this.#report(request, result.cause);
           return metricsUnavailable();
       }
       throw new TypeError("the flow-node metrics aggregate returned an unsupported result kind");
@@ -103,18 +105,22 @@ export class FlowNodeMetricsHttpRoutes {
   }
 
   #internalFailure(request: Request, error: unknown): Response {
+    this.#report(request, error);
+    return internalFailure();
+  }
+
+  #report(request: Request, error: unknown): void {
     reportInternalFailure(
       this.options.reportInternalFailure,
       "FlowNodeMetricsHttpRoutes",
       request,
       error,
     );
-    return internalFailure();
   }
 }
 
 function isProjectionRead(
-  value: FlowNodeMetricsResult | ProjectionRead<FlowNodeMetricsResult>,
+  value: FlowNodeMetricsAnswer | ProjectionRead<FlowNodeMetricsResult>,
 ): value is ProjectionRead<FlowNodeMetricsResult> {
   return "value" in value && "freshness" in value;
 }

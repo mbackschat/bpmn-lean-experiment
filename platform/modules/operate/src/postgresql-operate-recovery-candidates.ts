@@ -69,7 +69,7 @@ export class PostgresqlOperateRecoveryCandidateSource {
                OR execution.status <> 'healthy'
                OR execution.current_json IS NULL
                OR execution.head_revision <> execution.producer_head_revision
-               OR execution.current_process_status NOT IN ('completed', 'cancelled', 'failed', 'terminated')
+               OR (execution.current_process_status = 'running' AND execution.current_stopped IS NULL)
           `,
           key: columnKey("candidate_key"),
         }, limit);
@@ -88,18 +88,18 @@ export class PostgresqlOperateRecoveryCandidateSource {
                OR (
                  execution.current_json IS NOT NULL
                  AND execution.head_revision = execution.producer_head_revision
-                 AND execution.current_process_status IN ('completed', 'cancelled', 'failed', 'terminated')
+                 AND (execution.current_process_status <> 'running' OR execution.current_stopped IS NOT NULL)
                  AND (
                    occurrence.process_instance_id IS NULL
                    OR occurrence.status <> 'healthy'
                    OR occurrence.head_revision <> execution.head_revision
                    OR occurrence.producer_head_revision <> execution.head_revision
-                   OR EXISTS (
+                   OR (execution.current_stopped IS NULL AND EXISTS (
                      SELECT 1
                      FROM bpmn_platform.operate_flow_node_occurrences AS open_occurrence
                      WHERE open_occurrence.hosting_process_instance_id = process.process_instance_id
                        AND open_occurrence.occurrence_json::jsonb ->> 'terminal' IS NULL
-                   )
+                   ))
                  )
                )
           `,

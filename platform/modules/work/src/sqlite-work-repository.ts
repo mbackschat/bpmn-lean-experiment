@@ -102,11 +102,17 @@ export class SqliteWorkRepository {
     });
   }
 
-  async listProcessRegistrations(): Promise<ReadonlyArray<WorkProcessRegistration>> {
+  /** At most `limit` registrations that are not closed, in the order of their identities, from the one behind `after` on. */
+  async listNonclosed(limit: number, after?: WorkProcessRegistration): Promise<ReadonlyArray<WorkProcessRegistration>> {
+    // The first page has no lower bound: a damaged row whose key sorts first must fail its decoding, not be left out.
+    const from = after === undefined ? [] : [after.instance.processInstanceId];
     return this.#database.prepare(`
       SELECT process_instance_id, public_instance_json, work_locator, observation
-      FROM work_processes ORDER BY process_instance_id COLLATE BINARY ASC
-    `).all().map((row) => decodeRegistrationRow(
+      FROM work_processes
+      WHERE observation != 'closed' ${after === undefined ? "" : "AND process_instance_id > ?"}
+      ORDER BY process_instance_id COLLATE BINARY ASC
+      LIMIT ?
+    `).all(...from, requirePositiveSafeInteger(limit, "limit")).map((row) => decodeRegistrationRow(
       requireString(row.process_instance_id, "process_instance_id"),
       row,
     ));

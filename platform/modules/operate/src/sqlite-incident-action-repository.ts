@@ -21,7 +21,6 @@ import {
 } from "./incident-contracts.js";
 import {
   decodeStoredAction,
-  isAuditableIncident,
   requireNonemptyString,
   requirePositiveSafeInteger,
   sameJson,
@@ -94,7 +93,6 @@ export class SqliteIncidentActionRepository implements IncidentActionRepository 
           ? { kind: "retained", action: retained }
           : { kind: "conflict" };
       }
-      if (!isAuditableIncident(binding.incident.id)) return { kind: "conflict" };
       this.#requireRegistration(binding);
       this.#database.prepare(`
         INSERT INTO incident_actions (

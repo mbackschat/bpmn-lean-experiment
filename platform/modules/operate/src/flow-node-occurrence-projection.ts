@@ -176,13 +176,18 @@ export function replayStoredFlowNodeOccurrences(
   batches: readonly FlowNodeOccurrenceBatch[],
   execution: ExecutionPublicationProjectionImage,
 ): FlowNodeOccurrenceProjectionImage {
-  return batches.reduce((image, batch) => foldPage(image, {
-    ...identity,
-    requestedAfterRevision: batch.fromRevision,
-    pageThroughRevision: batch.throughRevision,
-    headRevision: producerHeadRevision,
-    batches: [batch],
-  }, execution), createEmptyFlowNodeOccurrenceProjection(identity));
+  let image = createEmptyFlowNodeOccurrenceProjection(identity);
+  for (let index = 0; index < batches.length; index += 100) {
+    const page = batches.slice(index, index + 100);
+    image = foldPage(image, {
+      ...identity,
+      requestedAfterRevision: page[0]!.fromRevision,
+      pageThroughRevision: page.at(-1)!.throughRevision,
+      headRevision: producerHeadRevision,
+      batches: page,
+    }, execution);
+  }
+  return image;
 }
 
 /**
