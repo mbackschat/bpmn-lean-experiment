@@ -20,7 +20,7 @@ import type {
   DefinitionVersionStarter,
   EngineHostRuntime,
 } from "@bpmn-lean/platform-engine-gateway";
-import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
+import { ChainState, createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 import {
   ConfirmedProcessInstancePublicationService,
   ConfirmedProcessInstanceState,
@@ -723,7 +723,7 @@ function undecidedStart(processes: EngineProcesses) {
     publication: (workflowId, afterRevision, limit) => processes.publication(workflowId, afterRevision, limit),
     describe: async (workflowId) => {
       const described = await processes.describe(workflowId);
-      return described === null || !hidden() ? described : { ...described, running: phase === "inFlight" };
+      return described === null || !hidden() ? described : { ...described, chain: phase === "inFlight" ? ChainState.Running : ChainState.Ended };
     },
   };
   return {
