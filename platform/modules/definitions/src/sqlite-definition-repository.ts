@@ -1,5 +1,6 @@
 import { definitionEngineRegistrationsTableSql, definitionVersionsTableSql } from "./definition-sqlite-tables.js";
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
+import { withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 
@@ -225,12 +226,7 @@ export class SqliteDefinitionRepository implements
       WHERE process_id = ? AND version = ?
     `).get(reference.processId, reference.version);
     // A registration names the engine these three, so a damaged one must not become another name.
-    return row === undefined ? null : decodeMetadata({
-      ...row,
-      source_id: exactText(row, "source_id"),
-      source_overlay_id: row.source_overlay_id === null ? null : exactText(row, "source_overlay_id"),
-      semantic_profile: exactText(row, "semantic_profile"),
-    });
+    return row === undefined ? null : decodeMetadata(withExactTexts(row, "source_id", "source_overlay_id", "semantic_profile"));
   }
 
   async getHumanTaskCatalog(
@@ -341,15 +337,8 @@ function encodeBoundCatalog(
   );
 }
 
-/** A text read as bytes, since SQLite's text answers a replacement character for each byte that is no UTF-8. */
-function exactText(row: Record<string, SQLOutputValue>, field: string): string {
-  const bytes = row[field];
-  if (!(bytes instanceof Uint8Array)) throw new TypeError(`SQLite definition row has invalid ${field}`);
-  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-}
-
 function decodePendingReference(row: Record<string, SQLOutputValue>): PendingDefinitionReference {
-  const processId = exactText(row, "process_id");
+  const processId = requireStringField(withExactTexts(row, "process_id"), "process_id");
   if (processId.length === 0) throw new TypeError("SQLite definition row has invalid process_id");
   return { processId, version: storedVersionNumber(row.version) };
 }

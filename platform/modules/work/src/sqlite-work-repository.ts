@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 
 import type { WorkAuditEvent } from "@bpmn-lean/platform-contracts";
-import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
+import { readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   WorkRepositoryIntegrityError,
@@ -280,10 +280,10 @@ export class SqliteWorkRepository {
   /** Every action without a final outcome, for the recovery at a start; an identity that cannot be read is reported. */
   async listOpenCompletionActionIds(reportUnreadable: (error: unknown) => void): Promise<readonly string[]> {
     return readableItems(this.#database.prepare(`
-      SELECT action_id FROM work_completions
+      SELECT CAST(action_id AS BLOB) AS action_id FROM work_completions
       WHERE state IN ('reserved', 'submitting', 'indeterminate')
       ORDER BY action_id COLLATE BINARY ASC
-    `).all(), (row) => requireString(row.action_id, "action_id"), reportUnreadable);
+    `).all(), (row) => requireString(withExactTexts(row, "action_id").action_id, "action_id"), reportUnreadable);
   }
 
   async reserveCompletion(

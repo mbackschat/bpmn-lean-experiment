@@ -257,6 +257,63 @@ test("a start of the local platform reports each open row whose identity cannot 
   }
 });
 
+// SQLite's text answers a replacement character for a byte that is no UTF-8: a name that finds no row, or another row.
+test("a start of the local platform reports each open row whose identity is no UTF-8 and takes it for no other's", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-encoding-"));
+  const databaseFile = join(root, "definitions.sqlite");
+  const publications = new SqliteMessageStartPublicationRepository(databaseFile);
+  const schedules = new SqliteDefinitionScheduleRepository(databaseFile);
+  const instances = new SqliteConfirmedProcessInstanceRepository(databaseFile);
+  const database = new DatabaseSync(databaseFile);
+  const reported: unknown[] = [];
+  const report = (error: unknown) => reported.push(error);
+  const assertReported = (count: number) => {
+    assert.deepEqual(reported.map((error) => (error as Error).name), Array(count).fill("TypeError"));
+    reported.length = 0;
+  };
+  try {
+    for (const id of ["a", "b", "c", "c\uFFFD"]) {
+      await publications.reserve(publication(id));
+      await schedules.reserve(schedule(id));
+      await instances.reserveDirect(instance(id));
+    }
+    for (const [table, column] of [
+      ["message_start_publications", "publication_id"],
+      ["definition_schedules", "schedule_id"],
+      ["confirmed_process_instances", "process_instance_id"],
+    ]) {
+      database.exec(`UPDATE ${table} SET ${column} = CAST(X'61FF' AS TEXT) WHERE ${column} = 'a'`);
+      database.exec(`UPDATE ${table} SET ${column} = CAST(X'63FF' AS TEXT) WHERE ${column} = 'c'`);
+    }
+    const readable = ["b", "c\uFFFD"];
+
+    assert.deepEqual(await publications.listForReconciliation(report), readable);
+    assertReported(2);
+    const started: string[] = [];
+    await publicationService(publications, started).reconcileAll({ reportFailure: report });
+    assertReported(2);
+    assert.deepEqual(started.toSorted(), readable.map((id) => `workflow:instance:${id}`));
+
+    assert.deepEqual(await schedules.listForReconciliation(report), readable.map(scheduleReference));
+    assertReported(2);
+    database.exec("UPDATE definition_schedules SET process_id = CAST(X'50FF' AS TEXT) WHERE schedule_id = 'b'");
+    assert.deepEqual(await schedules.listForReconciliation(report), [scheduleReference("c\uFFFD")]);
+    assertReported(3);
+
+    assert.deepEqual(await instances.listForReconciliation(report), readable);
+    assertReported(2);
+    database.exec("UPDATE confirmed_process_instances SET state = 'confirmed', operate_pending = 1");
+    assert.deepEqual(await instances.listConfirmed(report), readable);
+    assertReported(2);
+  } finally {
+    database.close();
+    publications.close();
+    schedules.close();
+    instances.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("the shared store reports each open row whose identity cannot be read and lists its sibling", async () => {
   const stored = new ByteKeyedPostgresql();
   const { publications, schedules, instances } = overPostgresql(stored.runtime);

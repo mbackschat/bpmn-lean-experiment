@@ -142,14 +142,18 @@ test("an action that cannot be recovered is reported and keeps neither the start
   });
 });
 
-test("an action whose identity cannot be read is reported and keeps neither the start nor another one", async () => {
+for (const [identity, sql] of [
+  ["is empty", "''"],
+  // SQLite's text answers a replacement character for such a byte, under which no row is found.
+  ["is no UTF-8", "CAST(X'63FF' AS TEXT)"],
+] as const) test(`an action whose identity ${identity} is reported and keeps neither the start nor another one`, async () => {
   await withPlatform(async ({ databaseFile, claim, reserve, start, repository, reported }) => {
     await claim();
     await reserve("complete-1");
     await reserve("complete-nameless", 1, "other-task");
     const database = new DatabaseSync(databaseFile);
     try {
-      database.exec("UPDATE work_completions SET action_id = '' WHERE action_id = 'complete-nameless'");
+      database.exec(`UPDATE work_completions SET action_id = ${sql} WHERE action_id = 'complete-nameless'`);
     } finally {
       database.close();
     }

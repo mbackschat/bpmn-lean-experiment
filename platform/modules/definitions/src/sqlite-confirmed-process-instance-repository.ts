@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 
-import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
+import { readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   ConfirmedProcessInstanceIntegrityError,
@@ -104,19 +104,19 @@ export class SqliteConfirmedProcessInstanceRepository
 
   async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>> {
     return readableItems(this.#database.prepare(`
-      SELECT process_instance_id FROM confirmed_process_instances
+      SELECT CAST(process_instance_id AS BLOB) AS process_instance_id FROM confirmed_process_instances
       WHERE state IN ('reserved', 'starting', 'indeterminate')
         OR (state = 'confirmed' AND (operate_pending = 1 OR work_pending = 1))
       ORDER BY process_instance_id COLLATE BINARY ASC
-    `).all(), (row) => requireStringField(row, "process_instance_id"), reportUnreadable);
+    `).all(), (row) => requireStringField(withExactTexts(row, "process_instance_id"), "process_instance_id"), reportUnreadable);
   }
 
   async listConfirmed(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>> {
     return readableItems(this.#database.prepare(`
-      SELECT process_instance_id FROM confirmed_process_instances
+      SELECT CAST(process_instance_id AS BLOB) AS process_instance_id FROM confirmed_process_instances
       WHERE state = 'confirmed'
       ORDER BY process_instance_id COLLATE BINARY ASC
-    `).all(), (row) => requireStringField(row, "process_instance_id"), reportUnreadable);
+    `).all(), (row) => requireStringField(withExactTexts(row, "process_instance_id"), "process_instance_id"), reportUnreadable);
   }
 
   async compareAndSetState(

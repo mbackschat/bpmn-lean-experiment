@@ -300,7 +300,7 @@ test("startup reconciliation reports each pending delivery that cannot be read o
       await repository.confirm({ ...publication, instance: { ...publication.instance, processInstanceId } });
     }
     database.exec("UPDATE confirmed_process_instances SET public_instance_json = '{}' WHERE process_instance_id = 'a'");
-    // Not UTF-8, so SQLite answers a replacement character, under which no row is found.
+    // Not UTF-8, so the list cannot name it and reports it before the first delivery.
     database.exec("UPDATE confirmed_process_instances SET process_instance_id = CAST(X'FF' AS TEXT) WHERE process_instance_id = 'c'");
 
     refuses = true;
@@ -309,7 +309,7 @@ test("startup reconciliation reports each pending delivery that cannot be read o
     reported.length = 0;
     await recover();
 
-    assert.deepEqual(reported.map((error) => (error as Error).name), ["ConfirmedProcessInstanceStoredValueError", "ConfirmedProcessInstanceIntegrityError"]);
+    assert.deepEqual(reported.map((error) => (error as Error).name), ["TypeError", "ConfirmedProcessInstanceStoredValueError"]);
     assert.deepEqual(delivered, ["b", "b"]);
     assert.equal((await repository.get("b"))?.workPending, false);
   } finally {

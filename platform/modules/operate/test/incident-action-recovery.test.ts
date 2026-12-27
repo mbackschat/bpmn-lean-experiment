@@ -239,6 +239,30 @@ test("a start reports each open incident action that cannot be read once and dec
   });
 });
 
+// SQLite's text answers a replacement character for a byte that is no UTF-8, which here is another action's name.
+test("a start reports an open incident action whose identity is no UTF-8 and asks once for the one it reads like", async () => {
+  await withStore(async ({ databaseFile, processes, incidents }) => {
+    await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+    for (const actionId of ["a", "a\uFFFD"]) {
+      const binding = incidentBinding(actionId);
+      await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+      await incidents.beginSubmission(actionId, binding);
+    }
+    const database = new DatabaseSync(databaseFile);
+    try {
+      database.exec("UPDATE incident_actions SET action_id = CAST(X'61FF' AS TEXT) WHERE action_id = 'a'");
+    } finally {
+      database.close();
+    }
+    const fixture = recoveryFixture(processes, incidents);
+    const reported: unknown[] = [];
+    await fixture.reconciliation.reconcileAll({ reportFailure: (error) => reported.push(error) });
+    assert.deepEqual(reported.map((error) => (error as Error).name), ["TypeError"]);
+    assert.equal(fixture.gatewayCalls.length, 1);
+    assert.equal((await incidents.get("a\uFFFD"))?.state, "committed");
+  });
+});
+
 test("the shared store lists the open incident actions beside one whose identity cannot be read", async () => {
   const rows = [Uint8Array.of(0xff), Buffer.from("sound")].map((action_id) => ({ action_id }));
   const incidents = new PostgresqlIncidentActionRepository({ query: async () => ({ rowCount: rows.length, rows }) } as never);

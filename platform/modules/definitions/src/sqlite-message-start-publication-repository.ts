@@ -1,6 +1,6 @@
 import { messageStartPublicationsTableSql } from "./definition-sqlite-tables.js";
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
-import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
+import { readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
@@ -86,10 +86,10 @@ implements MessageStartPublicationRepository {
 
   async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>> {
     return readableItems(this.#database.prepare(`
-      SELECT publication_id FROM message_start_publications
+      SELECT CAST(publication_id AS BLOB) AS publication_id FROM message_start_publications
       WHERE state IN ('reserved', 'starting', 'indeterminate', 'accepted')
       ORDER BY publication_id COLLATE BINARY ASC
-    `).all(), (row) => requireNonemptyString(row, "publication_id"), reportUnreadable);
+    `).all(), (row) => requireNonemptyString(withExactTexts(row, "publication_id"), "publication_id"), reportUnreadable);
   }
 
   async compareAndSet(
