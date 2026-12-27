@@ -179,14 +179,15 @@ def fromValue : Value → Eval JVal
 
 /-- A result as the Multi-Instance count and collection sites read it, before the domain predicate: any Integer within
 ±(2^53−1), the bound the TypeScript kernel's numbers share, of the class it evaluated to as `portable` keeps it, and a
-Decimal at any scale, a negative one rescaled to 0; no Double, as the domain takes none. -/
+Decimal at any scale, a negative one rescaled to 0. A Double is its exact Decimal: a count reads the same number, negative
+zero as 0, and no Decimal is a collection either. An infinity or a NaN has none. -/
 def siteValue : JVal → Option Value
   | .null => some (.null .untyped)
   | .bool value => some (.bool value)
   | .int value carrier => if portableInteger value then some (.int value carrier) else none
   | .decimal coefficient scale =>
     some (if scale < 0 then .decimal (coefficient * 10 ^ scale.natAbs) 0 else .decimal coefficient scale.toNat)
-  | .double _ => none
+  | .double bits => (Double.decimalOfDouble? bits).map fun (coefficient, scale) => .decimal coefficient scale.toNat
   | .string value => some (.string value)
   | .list items => some (.list items)
   | .map entries => some (.map entries)

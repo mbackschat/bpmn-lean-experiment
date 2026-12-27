@@ -305,7 +305,7 @@ Under `integer`, BPMN 2.0.2 Table 10.29 says the `loopCardinality` expression "M
    - A negative count fails as `multiInstance.negativeCount` (`invalidAmountException`, `:68-69`). So `${count - 5}` with `count` 3 gives −2 and that code, never `juel.resultOutsideDomain`.
    - Zero completes the Activity at once (`:65-66`).
    - Otherwise it is the number of instances.
-2. **Decimal**: one with a nonzero fraction is `unsupported` (`multiInstance.fractionalCount`); CIB's `BigDecimal.intValue` truncates it toward zero. An integral Decimal follows rule 1 with its value (`:148-149`).
+2. **Decimal and Double**: one with a nonzero fraction is `unsupported` (`multiInstance.fractionalCount`); CIB's `BigDecimal.intValue` and `Double.intValue` truncate it toward zero. An integral one follows rule 1 with its value (`:148-149`). A Double, a variable's, a literal's or an evaluated one, counts by its exact value, so a negative zero is 0. An infinity and a NaN are `unsupported` (`juel.resultOutsideDomain`), where CIB takes a bound of `int` and 0.
 3. **String**:
    - A String with a non-ASCII character is `unsupported` (`juel.nonAsciiText`).
    - Text in `Integer.parseInt`'s ASCII grammar (an optional `+` or `-`, at least one digit, within `int`) follows rule 1 (`:150-151`).
@@ -388,13 +388,13 @@ The fields are evaluated once, when the User Task opens: after its input mapping
 
 ### Results
 
-A literal is the String it states. A failing evaluation rolls back the input that opened the task, as every exception in CIB's synchronous command does. A Double or a Date is `unsupported` (`value-kind`) until A3 gives them a meaning.
+A literal is the String it states. A failing evaluation rolls back the input that opened the task, as every exception in CIB's synchronous command does. A Date is `unsupported` (`value-kind`) until A3 gives it a meaning.
 
 | Field | CIB 2.2.0 (`TaskDecorator.java`) | Kernel |
 |---|---|---|
 | name, description, assignee | cast to `String` (`:69`, `:77`, `:157`): `null` sets no value, another type throws | a String is published; `null` publishes none; another type rolls back (`task-name-type`, `task-description-type`, `task-assignee-type`) |
 | due and follow-up dates | a `Date` is set; a String is resolved by `DueDateBusinessCalendar`, a duration from the clock or a date in the JVM's zone; `null` sets none; another type throws (`:82-119`) | a String in the UTC instant form is published, the one form CIB reads as that same instant; any other String is `unsupported` (`task-date-text`); `null` publishes none; another type rolls back (`task-date-type`) |
-| priority | a String through `Integer.parseInt`, whose failure throws; a `Number` through `intValue`, which truncates and wraps; `null` keeps CIB's default; another type throws (`:121-143`) | a String by `taskPriority?`, failing as rolled back (`task-priority-text`); an Integer or an integral Decimal within `int`; outside `int` `unsupported` (`task-priority-range`), a fractional Decimal `unsupported` (`task-priority-fraction`); `null` `unsupported` (`task-priority-default`); another type rolls back (`task-priority-type`) |
+| priority | a String through `Integer.parseInt`, whose failure throws; a `Number` through `intValue`, which truncates and wraps; `null` keeps CIB's default; another type throws (`:121-143`) | a String by `taskPriority?`, failing as rolled back (`task-priority-text`); an Integer or an integral Decimal or Double within `int`; outside `int`, an infinity and a NaN included, `unsupported` (`task-priority-range`), a fractional Decimal or Double `unsupported` (`task-priority-fraction`); `null` `unsupported` (`task-priority-default`); another type rolls back (`task-priority-type`) |
 | each candidate entry | a String split by `[\s]*,[\s]*`; a `Collection` added member by member, each cast to `String`; `null` and another type throw (`:162-206`, `persistence/entity/TaskEntity.java:797-813`) | a String split as CIB splits it (`candidateSplit`: `\s` is ASCII whitespace only, trailing empty entries drop); a List of Strings taken as it is; a member that is no String rolls back, a `null` member is `unsupported` (`task-candidate-null`); `null` and another type roll back (`task-candidate-type`); an empty identifier anywhere is `unsupported` (`task-candidate-empty`), the run-time twin of `work.user.emptyCandidate` |
 
 Each `unsupported` code is marked dynamic-only at its site (guard 20). Four are declared restrictions where CIB answers: a duration or zoned date, which CIB resolves against its clock and zone; a priority outside `int`, which CIB wraps (the `priority-long` witness: CIB publishes `-1294967296` for `3000000000`); `null`, which leaves CIB's default priority, a product constant the kernel does not publish; and an empty candidate, which CIB publishes with the empty ID the canonical result cannot hold.
