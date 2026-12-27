@@ -10,6 +10,8 @@ A module whose recovery uses its server's own transitions gives its repository `
 
 `recoverAtStart` serves the local mode, which has no Worker: it takes every open item one step at the platform's start, all at once and within a bounded wait, and reports each failure by itself; `readableItems` does the same for a stored identity that cannot be read. A SQLite repository selects such an identity as bytes and reads it through `withExactTexts`, because SQLite's own text turns a damaged one into another name instead of failing.
 
+`OpenRegistrations` also serves the local mode: it gives a work or incident list the registrations it has to cover and, above the ceiling, asks some of them whether they have ended ([rule](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#registrations-that-count-toward-the-ceiling)).
+
 The continuous polling API requires an observer and reports every bounded run before sleeping or starting another batch. Observer failures propagate to the application supervisor so permanent failures, lease loss, and infrastructure errors cannot disappear inside a silent loop.
 
 The default package test is database-free. Run the explicit PostgreSQL 18 witness through the repository wrapper:
