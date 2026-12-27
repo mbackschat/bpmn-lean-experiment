@@ -6,15 +6,17 @@
  * carries no revision, as a refused Update never enters history), queries, populations run by the same driver as the
  * population ingress Workflow (`population-memory.ts`) over the host's own chains, and the retained description. It
  * judges every candidate against the same capacity bounds (`chain-candidate.ts`) and halts a chain as the Workflow does
- * when a host arrival over a bound or a registration is refused; an arrival the kernel does not commit it only answers, where
- * the Workflow halts unless the arrival is stale. A population runs its driver at the host clock as soon as a command or
+ * when a registration is refused or a host arrival whose wait is open does not commit. An arrival names no run of its work, as a
+ * host that runs none has none under way: it is taken for the run now open, so the late answer of an earlier run, which the
+ * Workflow drops, cannot be told here. `arrive` is the host's own arrival under either scheduling, where a Workflow whose
+ * caller submits arrivals (`Scheduling.External`) refuses one and stays open. A population runs its driver at the host clock as soon as a command or
  * a chain's committed input gives it work, so a thrown Signal reaches its receivers before the input's caller resumes,
  * unless the ingress deferred its hand-off: the chain then carries it, as the Workflow does, and it is delivered once a
  * later input frees room. The caller resumes without waiting for that acceptance, where the Workflow's Update waits. It
  * drives no timers or Activities; a test that needs them uses the hosted witnesses. It has no Runs and answers every call
  * before the next, so it never refuses one for the Updates or the Event History of a Run (`host.capacity.updates`,
  * `host.capacity.updatesInFlight`, `host.capacity.history`), and `arrive` does not refuse a stimulus over 64 KiB, which
- * the Workflow does where its caller submits arrivals (`Scheduling.External`). A continuation drops the answers of refused
+ * that Workflow does. A continuation drops the answers of refused
  * deliveries it has no room for; this host never continues, so once a chain answered more than the ledger's 1,024
  * deliveries, most of them refusals, it can hold fewer committed ones than the Workflow and take a larger input.
  */
@@ -33,9 +35,12 @@ import {
   workflowClosed,
   workflowUnknown,
 } from "./host-contract.js";
-import { applyInput, assertNever, clockStimulus, decodeRouted, hostInstant, hostOwnsLogicalTime, readOrRefusal } from "./host-machine.js";
+import {
+  ArrivalKind, applyInput, arrivalCommandId, arrivalInstant, awaited, clockStimulus, decodeRouted, effectKey, hostFailureHalt, hostInstant, hostOwnsLogicalTime, readOrRefusal,
+  timerKey, type InputArrival, type ReadOrRefused,
+} from "./host-machine.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
-import { kernelPort } from "./kernel-port.js";
+import { kernelPort, malformedEffectResult, readEffectResult } from "./kernel-port.js";
 import { endsByItself, unlessNotTaken } from "./not-taken.js";
 import { populationCommandDigest, processInstanceWorkflowId } from "./population-address.js";
 import type {
@@ -58,7 +63,7 @@ import { registeredDeploymentIds } from "./population-registration.js";
 
 export { MemoryPopulation, heldChains, type PopulationChain, type PopulationChains } from "./population-memory.js";
 export { populationPort } from "./population-port.js";
-import { Route, type HostView, type JsonValue, type KernelPort, type PopulationPort } from "./port.js";
+import { Route, type DecodedStimulus, type HostView, type JsonValue, type KernelPort, type OccurrenceId, type PopulationPort } from "./port.js";
 import { initialCursor, openLog, readPage, type PublicationLog, type PublicationPage } from "./publication.js";
 import { ChainState, populationStartMemo, type PopulationHost, type ProcessDescription, type ProcessHost, type StartRequest } from "./process-port.js";
 
@@ -97,7 +102,12 @@ export interface MemoryProcessHostOptions {
 
 /** A `ProcessHost` whose test can also deliver what the Workflow itself would: a due timer or an effect's result. */
 export interface MemoryProcessHost extends ProcessHost {
-  /** Applies a `timerFire` or `effectResult` stimulus as the host's own arrival, at the host clock under durable scheduling. */
+  /**
+   * Applies a `timerFire` or `effectResult` stimulus as the host's own arrival, at the host clock under durable scheduling:
+   * the Timer due at its `logicalTimeMs`, or the run of the effect that is open now. One whose wait is gone is answered
+   * unread and changes nothing; any other that does not commit halts the instance, an outcome the kernel cannot read
+   * included. The stimulus around the outcome is the test's own, so one the codec cannot read throws.
+   */
   arrive(workflowId: string, stimulus: JsonValue): Promise<CommandResult>;
   /** The chain's encoded kernel state, `null` before a committed start, as the Workflow's `state` query answers it. */
   state(workflowId: string): Promise<JsonValue>;
@@ -166,18 +176,34 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   async arrive(workflowId: string, stimulus: JsonValue): Promise<CommandResult> {
     const chain = this.#chains.get(workflowId);
     if (chain === undefined) return { outcome: "rejected", code: workflowUnknown, revision: null };
-    if (!this.#open(workflowId, chain)) return { outcome: "rejected", code: workflowClosed, revision: null };
-    const route = this.port.route(this.port.decodeStimulus(stimulus).input);
-    switch (route) {
-      case Route.TimerFire:
-      case Route.EffectResult:
-        return this.#apply(workflowId, chain, stimulus, route);
-      case Route.Start:
-      case Route.Command:
-      case Route.Deliver:
-        throw new TypeError(`a ${route} stimulus is a client's input, not a host arrival`);
+    if (chain.instance === null || !this.#open(workflowId, chain)) return { outcome: "rejected", code: workflowClosed, revision: null };
+    const arrival = arrivalOf(chain.instance.view, stimulus);
+    const wait = arrival.key === null ? null : awaited(chain.instance.view, { kind: arrival.kind, key: arrival.key });
+    // Told before the outcome is read, as the Workflow drops such an arrival unread; the kernel names it by the same codes.
+    if (arrival.key === null || wait === null) {
+      return { outcome: "rejected", code: arrival.kind === ArrivalKind.Timer ? "unknown-timer" : "unknown-effect", revision: null };
     }
-    return assertNever(route);
+    const halted = (halt: Halt): CommandResult => {
+      chain.halt = halt;
+      return { outcome: halt.outcome, code: halt.code, revision: chain.log.cursor.revision };
+    };
+    const commandId = arrivalCommandId({ key: arrival.key });
+    let readable = arrival.stimulus;
+    if (arrival.kind === ArrivalKind.Effect) {
+      const outcome = readable["outcome"] ?? null;
+      if (canonicalBytes(outcome) > chainCapacity.effectResultBytes) {
+        return halted({ commandId, outcome: "unsupported", code: capacityCode(CapacityBound.EffectResult) });
+      }
+      const answer = readEffectResult(outcome);
+      if ("refusal" in answer) return halted(hostFailureHalt(arrival.key, `${malformedEffectResult}: ${answer.refusal}`));
+      readable = { ...readable, outcome: answer.result as unknown as JsonValue };
+    }
+    const decoded = this.#decoded(chain, readable, arrival.kind === ArrivalKind.Timer ? Route.TimerFire : Route.EffectResult,
+      (nowMs) => arrivalInstant(arrival.kind, wait, nowMs));
+    if ("refused" in decoded) throw new TypeError(decoded.refused);
+    const judged = this.#take(workflowId, chain, decoded.read);
+    return judged.committed ? { outcome: "committed", code: null, revision: judged.log.cursor.revision }
+      : halted({ commandId, outcome: judged.outcome, code: judged.code });
   }
 
   population(name: string, config: HostConfig): PopulationHost {
@@ -401,58 +427,59 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     chain.carry = judged.carry;
   }
 
-  /**
-   * One of the chain's own inputs; under a population, its registration and thrown Signals go to the population. A
-   * candidate over a bound is a caller's rejection, as the Workflow's validator refuses it; a host arrival's halts the
-   * chain.
-   */
-  #apply(workflowId: string, chain: Chain<P, S>, stimulus: JsonValue, route: Route): CommandResult {
+  /** `stimulus` as the input `route` takes, under durable scheduling at the host's instant or what `at` makes of it. */
+  #decoded(chain: Chain<P, S>, stimulus: JsonValue, route: Route, at: (nowMs: number) => number = (nowMs) => nowMs): ReadOrRefused<DecodedStimulus<I>> {
     const clocked = chain.config.scheduling === Scheduling.Durable
-      ? clockStimulus(stimulus, hostInstant(this.port, chain.instance?.state ?? null, this.now()))
+      ? clockStimulus(stimulus, at(hostInstant(this.port, chain.instance?.state ?? null, this.now())))
       : stimulus;
-    if (clocked === null) return { outcome: "rejected", code: hostOwnsLogicalTime, revision: null };
-    const decoded = decodeRouted(this.port, route, clocked);
+    return clocked === null ? { refused: hostOwnsLogicalTime } : decodeRouted(this.port, route, clocked);
+  }
+
+  /** A caller's input. One over a bound is the caller's rejection, as the Workflow's validator refuses it. */
+  #apply(workflowId: string, chain: Chain<P, S>, stimulus: JsonValue, route: Route): CommandResult {
+    const decoded = this.#decoded(chain, stimulus, route);
     if ("refused" in decoded) return { outcome: "rejected", code: decoded.refused, revision: null };
-    const { commandId, input } = decoded.read;
-    const arrival = route === Route.TimerFire || route === Route.EffectResult;
-    const halted = (code: string): CommandResult => {
-      chain.halt = { commandId, outcome: "unsupported", code };
-      return { outcome: "unsupported", code, revision: chain.log.cursor.revision };
-    };
-    if (route === Route.EffectResult && effectResultBytes(clocked) > chainCapacity.effectResultBytes) {
-      return halted(capacityCode(CapacityBound.EffectResult));
-    }
+    const judged = this.#take(workflowId, chain, decoded.read);
+    if (judged.committed) return { outcome: "committed", code: null, revision: judged.log.cursor.revision };
+    if (judged.capacity) return { outcome: "rejected", code: judged.code, revision: null };
+    return { outcome: judged.outcome, code: judged.code, revision: judged.rejected ? null : chain.log.cursor.revision };
+  }
+
+  /** One of the chain's own inputs through the kernel and its bounds; under a population, what it committed goes there. */
+  #take(workflowId: string, chain: Chain<P, S>, { commandId, input }: DecodedStimulus<I>): Judged<S> {
     const applied = applyInput(this.port, chain.program, chain.instance?.state ?? null, input);
-    if (!applied.committed) {
-      return { outcome: applied.outcome, code: applied.code, revision: applied.rejected ? null : chain.log.cursor.revision };
-    }
+    if (!applied.committed) return { ...applied, capacity: false };
     const judged = this.#judge(workflowId, chain, { kind: InputOrigin.Chain }, commandId, applied.state, applied.view);
-    if (!judged.committed) {
-      if (arrival) return halted(judged.code);
-      return { outcome: "rejected", code: judged.code, revision: null };
-    }
+    if (!judged.committed) return judged;
     this.#commit(chain, judged);
-    const revision = chain.log.cursor.revision;
     const scope = chain.population;
     if (scope !== null) {
       const population = this.#population(scope.population, chain.config).driver;
-      population.committed(workflowId, scope.deploymentId, chain.program, applied.state, commandId, revision);
+      population.committed(workflowId, scope.deploymentId, chain.program, applied.state, commandId, judged.log.cursor.revision);
       population.run(this.now());
     }
-    return { outcome: "committed", code: null, revision };
+    return judged;
   }
 }
 
-/** A `ProcessHost` bound to the TypeScript kernel. */
-/**
- * The bytes of an effect-result stimulus's result as the Activity returns it: the scenario form's outcome is the
- * Activity's result, so its own member measures it.
- */
-function effectResultBytes(stimulus: JsonValue): number {
-  const outcome = stimulus !== null && typeof stimulus === "object" && !Array.isArray(stimulus) ? (stimulus as Readonly<Record<string, JsonValue>>)["outcome"] : undefined;
-  return outcome === undefined ? 0 : canonicalBytes(outcome);
+/** A host arrival's stimulus and the key of its work, `null` when `view` has no open run of the effect it names. */
+function arrivalOf(view: HostView, stimulus: JsonValue): {
+  readonly kind: InputArrival["kind"]; readonly key: string | null; readonly stimulus: Readonly<Record<string, JsonValue>>;
+} {
+  const members = stimulus !== null && typeof stimulus === "object" && !Array.isArray(stimulus) ? stimulus as Readonly<Record<string, JsonValue>> : {};
+  const { kind, occurrence, logicalTimeMs } = members;
+  if (kind !== Route.TimerFire && kind !== Route.EffectResult) throw new TypeError(`a ${JSON.stringify(kind)} stimulus is no host arrival`);
+  if (occurrence === null || typeof occurrence !== "object") throw new TypeError("a host arrival names the occurrence of its work");
+  const id = occurrence as unknown as OccurrenceId;
+  if (kind === Route.TimerFire) {
+    if (typeof logicalTimeMs !== "number") throw new TypeError("a Timer's arrival names the time it was due");
+    return { kind: ArrivalKind.Timer, key: timerKey(id, logicalTimeMs), stimulus: members };
+  }
+  const run = view.openWaits.find((wait) => wait.effect !== undefined && effectKey(wait.id, 0, null) === effectKey(id, 0, null));
+  return { kind: ArrivalKind.Effect, key: run?.effect === undefined ? null : effectKey(id, run.effect.failures, run.effect.retries), stimulus: members };
 }
 
+/** A `ProcessHost` bound to the TypeScript kernel. */
 export function createMemoryProcessHost(options: MemoryProcessHostOptions): MemoryProcessHost {
   return new MemoryHost(kernelPort, populationPort, options.taskQueue, options.now ?? Date.now, options.populationContinuationBytes ?? null);
 }
