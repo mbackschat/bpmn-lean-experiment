@@ -739,7 +739,10 @@ test("no documented or scripted Lean command bypasses the wrapper", async () => 
       ...executableSurfacePaths(worktreePaths()),
       ...documentedInstructionSurfaces,
     ]),
-  ].sort();
+  ]
+    // The wrapper's own calls run under the lock, the brake and the parallelism the others are sent to it for.
+    .filter((relativePath) => relativePath !== "scripts/lake.sh")
+    .sort();
   const surfaces = await Promise.all(relativePaths.map(async (relativePath) => ({
     relativePath,
     source: await readFile(
