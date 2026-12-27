@@ -10,9 +10,9 @@ import type { HostConfig } from "./host-contract.js";
 import { entryBytes, roomFor, withEntry } from "./population-answer.js";
 import { loweredHistory } from "./population-history.js";
 import {
-  occurrenceKey, populationCapacity, type InFlight, type IngressState, type Phase, type Settled, type ShardCount,
+  identityFailure, isFanningOut, occurrenceKey, populationCapacity, type FanningOut, type InFlight, type IngressState, type Phase, type Settled, type ShardCount,
 } from "./population.js";
-import type { PopulationPort, Wire } from "./port.js";
+import type { PopulationPort, ReceiverView, Wire } from "./port.js";
 import { registryCapacity } from "./population-registry.js";
 
 /** The code of a registration, deployment, command or Timer start the ingress could no longer carry across Continue-As-New. */
@@ -23,12 +23,15 @@ export const ingressContinuationCode = capacityCode(CapacityBound.Continuation);
  * summaries the item read those a start it has still to reach needs: a later snapshot reads its own.
  */
 export function carriedState<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>): IngressState<Wire> {
-  const current = state.current;
-  if (current === null) return { ...state, current };
+  return { ...state, current: state.current === null ? null : carriedItem(port, state.current) };
+}
+
+/** The item in flight as `carriedState` holds it. */
+export function carriedItem<P, S, M>(port: PopulationPort<P, S, M>, current: InFlight<M>): InFlight<Wire> {
   const phase = current.phase;
   const ahead = phase.kind === "fanOut" && current.summaries.length > 0 ? new Set(startsAhead(port, phase.machine).values()) : null;
-  return { ...state, current: { ...current, phase: machinePhase(phase, (machine) => port.machineWire(machine)),
-    summaries: ahead === null ? current.summaries : current.summaries.filter(([deploymentId]) => ahead.has(deploymentId)) } };
+  return { ...current, phase: machinePhase(phase, (machine) => port.machineWire(machine)),
+    summaries: ahead === null ? current.summaries : current.summaries.filter(([deploymentId]) => ahead.has(deploymentId)) };
 }
 
 /** The deployment of each start the fan-out has still to reach, by the start's position among what is ahead. */
@@ -203,26 +206,30 @@ export function admittedAtRest<M>(frame: IngressFrame, state: IngressState<M>): 
  */
 export interface FanOutWalk {
   readonly bytes: number;
-  /** The bytes gone once the receivers up to and with each one were reached, for as many as its answer has room for. */
+  /** The bytes gone once the receivers up to and with each one were reached, for as many as the fan-out may reach and its answer has room for. */
   readonly freed: readonly number[];
 }
 
-export function fanOutWalk<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>, current: InFlight<M>): FanOutWalk {
-  const bytes = canonicalBytes(carriedState(port, { ...state, current }).current);
+/** The walk of `current`, which holds all it reads: a walk is kept while its item stays the same, whatever else the ingress takes. */
+export function fanOutWalk<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, current: InFlight<M>): FanOutWalk {
+  const bytes = canonicalBytes(carriedItem(port, current));
   const freed: number[] = [];
-  if (current.phase.kind !== "fanOut") return { bytes, freed };
+  if (!isFanningOut(current)) return { bytes, freed };
   let phase = current.phase;
+  const reach = port.fanOutReach(phase.machine);
   const starts = startsAhead(port, phase.machine);
   const lastStart = new Map([...starts].map(([index, deploymentId]) => [deploymentId, index]));
   const summaries = new Map(current.summaries);
   const routes = new Map(current.routes);
   let sum = 0;
-  for (const [index, { receiver, bytes: held }] of port.fanOutAhead(phase.machine).entries()) {
+  for (const [index, { receiver, emission, bytes: held }] of port.fanOutAhead(phase.machine).entries()) {
     if (receiver === null) continue;
-    const entry = committedEntry(port, current, receiver);
+    // A fan-out that was stopped or reached its most ends before this receiver, and nothing of it is carried.
+    if (freed.length >= reach) break;
+    const entry = committedEntry(port, current, receiver, emission);
     const rendered = entryBytes(port, entry);
-    // Without room for its entry the fan-out ends before this receiver, and nothing of it is carried.
-    if (!roomFor(port, state, phase, rendered, answerReserve(frame))) break;
+    // So does one without room for the receiver's entry.
+    if (!roomFor(phase, rendered, answerReserve(frame))) break;
     phase = { ...phase, answer: withEntry(phase.answer, rendered) };
     const view = port.receiverView(receiver);
     const key = view.kind === "occurrence" ? occurrenceKey(view.occurrence) : null;
@@ -247,14 +254,28 @@ export function besideFanOutBytes<M>(frame: IngressFrame, state: IngressState<M>
   return argumentBytes(frame, canonicalBytes({ ...withoutAnswers(state), ledger: [], current: null, registered })) - canonicalBytes(null);
 }
 
-/** What the fan-out records once `receiver` committed; every started identity the population derives is as long. */
-function committedEntry<P, S, M>(port: PopulationPort<P, S, M>, current: InFlight<M>, receiver: Wire): Wire {
+/**
+ * What the fan-out records once `receiver`, reached by `emission`, committed, or the failure of a start past the identity
+ * bound, which is never made. Every measure of an entry not yet recorded reads it here: a start's identity embeds the
+ * command's identifier and, in a cascade, the throw it answers, so no two emissions' entries need be as long. It reads
+ * the item in flight alone, so no input the ingress takes meanwhile changes an entry that was judged.
+ */
+export function committedEntry<P, S, M>(port: PopulationPort<P, S, M>, current: FanningOut<M>, receiver: Wire, emission: Wire | null): Wire {
   const view = port.receiverView(receiver);
   if (view.kind === "occurrence") return port.deliveredEntry(port.receiverTarget(receiver));
   const summary = current.summaries.find(([held]) => held === view.deploymentId)?.[1];
   if (summary === undefined) throw new TypeError(`deployment ${String(view.deploymentId)} is not registered`);
-  return port.startedEntry(summary, port.startedInstanceId(current.item.kind === "command" ? current.item.commandId : current.item.reference.commandId,
-    view.deploymentId, view.startEvent), view.startEvent);
+  const instanceId = startIdentity(port, current, emission, view);
+  const refused = identityFailure(port, current.phase.identityBytes, instanceId);
+  return refused === null ? port.startedEntry(summary, instanceId, view.startEvent) : port.failedEntry(receiver, refused);
+}
+
+/** The identity of the instance the fan-out of `current` starts at `start`: `emission`'s, or the command's without one. */
+export function startIdentity<P, S, M>(port: PopulationPort<P, S, M>, current: InFlight<M>, emission: Wire | null,
+  start: Extract<ReceiverView, { kind: "start" }>): string {
+  const commandId = current.item.kind === "command" ? current.item.commandId : current.item.reference.commandId;
+  return emission === null ? port.startedInstanceId(commandId, start.deploymentId, start.startEvent)
+    : port.emissionStartedId(emission, commandId, start.deploymentId, start.startEvent);
 }
 
 /** What a Timer start in flight may add to the state at rest before its queue entry makes up for it, and to spare. */

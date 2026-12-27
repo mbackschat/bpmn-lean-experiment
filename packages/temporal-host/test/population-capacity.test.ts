@@ -184,14 +184,14 @@ test("a chain registering an identity past its deployment's bound is refused wit
   assert.equal(population.registeredChains(memory.ingress), 1, "the refused chain holds no registration");
 });
 
-test("the fan-out's stop reserve is the entry of an identity at the deployments' bound, however short the registered ones", async () => {
+test("the fan-out's stop reserve is the entry of an identity at the deployments' bound and an identifier at a program's, however short the registered ones", async () => {
   const memory = hourlyPopulation(frame.continuationBytes);
   const signalled = await program(signalStartXml);
   memory.deploy("d", "digest", signalled, 0);
-  const identifiers = binding.populationPort.identifierBytes(signalled);
+  const identifiers = Math.max(binding.populationPort.identifierBytes(signalled), chainCapacity.elementIdentifierBytes + 2);
   // Escaping makes a control character six bytes of canonical JSON: the most UTF-8 bytes of identity can take.
   const reserve = binding.populationPort.stopEntryBytes(6 * identityBound(signalled) + 2, identifiers);
-  assert.equal(answer.stopRoom(binding.populationPort, memory.ingress), reserve);
+  assert.deepEqual(answer.fanOutBounds(binding.populationPort, memory.ingress), { identityBytes: identityBound(signalled), stopBytes: reserve });
 });
 
 /** A process `id` that starts and ends at once. */

@@ -126,7 +126,7 @@ import {
 } from "./population-keys.js";
 import { populationResult, takeAnswer } from "./population-record.js";
 import { emptyShard, shardIdentityLookup, shardLookup, shardRegister, type KeyedRegistration } from "./population-registry.js";
-import { RunFence, loads, updateBudget, type Load, type Sender } from "./population-fence.js";
+import { RunFence, loads, noLoad, updateBudget, type Load, type Sender } from "./population-fence.js";
 import { budgetedScan, historyBound, loweredHistory, type ScanRun } from "./population-history.js";
 import { scanPages } from "./population-scan.js";
 import type { JsonValue, KernelPort, PopulationPort } from "./port.js";
@@ -170,8 +170,6 @@ function rejection(code: string): ApplicationFailure {
 function rollingOver(workflow = "the population ingress"): ApplicationFailure {
   return ApplicationFailure.create({ message: `${workflow} is continuing as new`, type: "PopulationIngressRollingOver" });
 }
-
-const noLoad: Load = { bytes: 0, events: 0 };
 
 /** The key shards' records of `ask`, one read for each shard it spreads to. */
 async function readAsked(population: string, ask: RegistryAsk): Promise<RegistryRecords> {
@@ -461,8 +459,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
    */
   const rolloverDue = (): boolean => workflowInfo().continueAsNewSuggested || fence.spent ||
     (acted && args.rolloverEvents !== null && workflowInfo().historyLength >= args.rolloverEvents);
-  /** Whether the ingress could carry its state now, whose item in flight shrinks as its receivers are reached. */
-  const carriable = (): boolean => fence.needed(state) === 0;
+  /** Whether the ingress could carry its state now, whose item in flight shrinks or grows as its receivers are reached. */
+  const carriable = (): boolean => fence.fits(state);
   /**
    * A driver step, whose settled item the ingress could not carry even with an empty ledger, fails the ingress closed:
    * admission makes that unreachable from admitted inputs, so it marks a broken invariant, never a capacity outcome.
@@ -538,6 +536,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     }
     const reaches = action.kind === "deliver" || action.kind === "start";
     if (reaches && state.current?.phase.kind === "fanOut") {
+      rollsFirst = worthRolling() && fence.rollsBefore(state);
+      if (rollsFirst) continue;
       const lacking = fence.lacksNext(action);
       if (lacking !== null) {
         // The Run holds no further receiver. What the receivers threw may have made the fan-out need more of them than its
@@ -559,8 +559,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       continue;
     }
     const next = closed(() => answer(port, frame, state, answered, populationCapacity.receivers));
-    if (reaches && answered.kind === "reached" && answered.outcome.kind === "committed" && answered.outcome.intents.length === 0) {
-      fence.reachedNext(state, next);
+    if (reaches && answered.kind === "reached" && (answered.outcome.kind !== "committed" || answered.outcome.intents.length === 0)) {
+      fence.reachedNext(state, next, answered.outcome.kind === "committed");
     }
     const scans = action.kind === "scanSignal" || action.kind === "scanConditionalStarts" || action.kind === "scanSnapshot";
     state = scans ? closed(() => scanned(action, next)) : next;
