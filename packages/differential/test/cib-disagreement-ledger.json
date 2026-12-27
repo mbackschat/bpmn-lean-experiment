@@ -2318,6 +2318,20 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/message-correlation-criteria/stored-integer-criterion-class.cibseven-evidence.json",
+    "firstDifference": "trace[3].outcome",
+    "owners": [
+      "CIB-LIM-0040"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/message-correlation-criteria/stored-long-criterion-class.cibseven-evidence.json",
+    "firstDifference": "trace[3].outcome",
+    "owners": [
+      "CIB-LIM-0040"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/message-esp-interrupting/process-cancel-inside-region.cibseven-evidence.json",
     "firstDifference": "trace[6].variables.length",
     "owners": [
@@ -3449,6 +3463,104 @@
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/throw-handler-order/called-heard-inside-interrupting-later-name.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-OP-0019"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/throw-handler-order/called-heard-inside-non-interrupting-later-name.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-OP-0019"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/throw-handler-order/escalation-event-subprocess.cibseven-evidence.json",
+    "firstDifference": "trace[2].variables[0].value.value",
+    "owners": [
+      "CIB-INT-0101"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/throw-handler-order/fork-gateway.cibseven-evidence.json",
+    "firstDifference": "trace[2].variables[0].value.value",
+    "owners": [
+      "CIB-INT-0101"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/throw-handler-order/interrupting-later-sibling.cibseven-evidence.json",
+    "firstDifference": "trace[2].variables[1].value.value",
+    "owners": [
+      "CIB-INT-0101"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/throw-handler-order/nested-throw.cibseven-evidence.json",
+    "firstDifference": "trace[2].variables[1].value.value",
+    "owners": [
+      "CIB-INT-0101"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/throw-handler-order/signal-boundary.cibseven-evidence.json",
+    "firstDifference": "trace[2].variables[0].value.value",
+    "owners": [
+      "CIB-INT-0101"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/throw-handler-order/signal-event-subprocess.cibseven-evidence.json",
+    "firstDifference": "trace[2].variables[0].value.value",
+    "owners": [
+      "CIB-INT-0101"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/throw-handler-order/signal-interrupting-boundary.cibseven-evidence.json",
+    "firstDifference": "trace[2].variables[0].value.value",
+    "owners": [
+      "CIB-INT-0101"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/throw-handler-order/signal-interrupting-event-subprocess.cibseven-evidence.json",
+    "firstDifference": "trace[2].variables[0].value.value",
+    "owners": [
+      "CIB-INT-0101"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/throw-handler-order/signal-two-receivers.cibseven-evidence.json",
+    "firstDifference": "trace[2].variables[0].value.value",
+    "owners": [
+      "CIB-INT-0101"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/throw-handler-order/two-receivers-order-reversed.cibseven-evidence.json",
+    "firstDifference": "trace[2].variables[2].value.value",
+    "owners": [
+      "CIB-INT-0101"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/throw-handler-order/two-receivers-order.cibseven-evidence.json",
+    "firstDifference": "trace[2].variables[2].value.value",
+    "owners": [
+      "CIB-INT-0101"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/throw-handler-order/two-throws.cibseven-evidence.json",
+    "firstDifference": "trace[2].variables[1].value.value",
+    "owners": [
+      "CIB-INT-0101"
     ]
   },
   {
