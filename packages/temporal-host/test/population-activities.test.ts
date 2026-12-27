@@ -192,7 +192,11 @@ for (const [how, failure, status] of [["terminated", unfinished, "TERMINATED"], 
 // `gone` settles the command, so only evidence that the receiver closed may say it.
 test("a delivery whose handler fails in a receiver that runs on is no verdict", async () => {
   const other = failedUpdate(ApplicationFailure.create({ message: "boom", type: "Other", nonRetryable: true }));
-  for (const failure of [other, cancelled]) await assert.rejects(deliveredAfter(failure, new Map(), "RUNNING"), failure);
+  await assert.rejects(deliveredAfter(other, new Map(), "TERMINATED"), other);
+  // A successor, a pause or a status this SDK does not know shows no chain that closed.
+  for (const status of ["RUNNING", "PAUSED", "CONTINUED_AS_NEW", "UNSPECIFIED", "UNKNOWN"]) {
+    await assert.rejects(deliveredAfter(cancelled, new Map(), status), cancelled, status);
+  }
 });
 
 test("a delivery whose closed receiver cannot be read is no verdict", async () => {

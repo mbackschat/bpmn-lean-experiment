@@ -11,6 +11,7 @@ import {
   WorkflowUpdateFailedError,
   isGrpcServiceError,
   type Client,
+  type WorkflowExecutionStatusName,
   type WorkflowHandle,
 } from "@temporalio/client";
 
@@ -99,16 +100,20 @@ async function unlessGone<T>(read: () => Promise<T>): Promise<T | null> {
   }
 }
 
+/** The statuses of a chain that never runs again; any other, one this SDK does not know included, is no such evidence. */
+const closedStatuses: ReadonlySet<WorkflowExecutionStatusName> = new Set(["COMPLETED", "FAILED", "CANCELLED", "TERMINATED", "TIMED_OUT"]);
+
 /**
  * Whether `error` is what a Run leaves an Update it accepted and had not finished when it closed, which every repeat of the
  * Update's ID is told as well (Server 1.31.2, `service/history/workflow/update/registry.go` 205-220,
  * `errors_failures.go` 27-35): the server's own failure, or its handler's cancellation. A handler may be cancelled in a Run
- * that goes on, so only a closed Run makes that one final. Any other failure of an Update is no evidence that its Run closed.
+ * that goes on, so only a chain shown closed for good makes that one final. Any other failure of an Update is no evidence
+ * that its Run closed.
  */
 async function closedUnfinished(handle: WorkflowHandle, error: unknown): Promise<boolean> {
   if (!(error instanceof WorkflowUpdateFailedError)) return false;
   if (error.cause instanceof ApplicationFailure) return error.cause.type === "AcceptedUpdateCompletedWorkflow";
-  return error.cause instanceof CancelledFailure && (await handle.describe()).status.name !== "RUNNING";
+  return error.cause instanceof CancelledFailure && closedStatuses.has((await handle.describe()).status.name);
 }
 
 /**
