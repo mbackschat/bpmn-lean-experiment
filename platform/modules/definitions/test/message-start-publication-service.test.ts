@@ -155,7 +155,7 @@ test("restart republishes a stored accepted Message Start after confirmation per
         unavailable.definitions,
         capture,
         confirmed,
-      ).reconcileAll();
+      ).reconcileAll({ reportFailure: assert.ifError });
       assert.deepEqual(unavailable.calls, {
         prepare: 0,
         artifactGet: 0,
@@ -233,7 +233,7 @@ test("revalidation turns private drift in an accepted row into a stable integrit
     const database = new DatabaseSync(databaseFile);
     database.prepare(`
       UPDATE message_start_publications
-      SET workflow_id = 'drifted-private-workflow'
+      SET command_id = 'drifted-private-command'
       WHERE publication_id = 'drift'
     `).run();
     database.close();
@@ -270,30 +270,6 @@ test("pre-SDK constructor failure persists integrityFailure with zero Workflow c
     assert.equal(host.sdkStarts, 0);
     assert.equal(
       (await repository.get("constructor-failure"))?.state,
-      MessageStartPublicationState.IntegrityFailure,
-    );
-    repository.close();
-  });
-});
-
-test("accepted exact-definition disappearance becomes integrityFailure rather than not-found", async () => {
-  await withDatabase(async ({
-    databaseFile,
-    artifacts,
-    definitions,
-    removeDefinition,
-  }) => {
-    const repository = new SqliteMessageStartPublicationRepository(databaseFile);
-    const sut = service(repository, new RecordingHost(), artifacts, definitions);
-    await sut.put("definition-drift", request());
-    removeDefinition();
-
-    await assert.rejects(
-      () => sut.get("definition-drift"),
-      (error: unknown) => error instanceof MessageStartPublicationIntegrityError,
-    );
-    assert.equal(
-      (await repository.get("definition-drift"))?.state,
       MessageStartPublicationState.IntegrityFailure,
     );
     repository.close();
@@ -381,6 +357,25 @@ test("a publication before its version is registered reserves nothing, and the s
     host.deploymentRefusal = "unregistered";
     assert.equal((await sut.get("early"))?.status, "accepted");
     assert.equal((await sut.put("early", request())).publication.status, "accepted");
+    repository.close();
+  });
+});
+
+test("a stored row that cannot be recovered is reported, and the start recovers the others", async () => {
+  await withDatabase(async ({ databaseFile, artifacts, definitions }) => {
+    const repository = new CrashAfterReservationRepository(databaseFile);
+    const host = new RecordingHost();
+    const sut = service(repository, host, artifacts, definitions);
+    for (const id of ["a", "b"]) await assert.rejects(sut.put(id, request()), /simulated crash/u);
+    let read = 0;
+    host.deployment = async () => {
+      if (++read === 1) throw new Error("the registry could not be read");
+      return testDeployment;
+    };
+    const failures: unknown[] = [];
+    await sut.reconcileAll({ reportFailure: (error) => failures.push(error) });
+    assert.match(String(failures), /the registry could not be read/u);
+    assert.deepEqual([(await repository.get("a"))?.state, (await repository.get("b"))?.state], ["reserved", "accepted"]);
     repository.close();
   });
 });
@@ -590,7 +585,6 @@ async function withDatabase(
     databaseFile: string;
     artifacts: ExactArtifactStore;
     definitions: DefinitionRepository;
-    removeDefinition: () => void;
   }>) => Promise<void>,
 ): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-publication-service-"));
@@ -603,14 +597,12 @@ async function withDatabase(
       ? Uint8Array.from(bytes)
       : null,
   };
-  let definitionAvailable = true;
   const definitions: DefinitionRepository = {
     allocateNext: async () => stored,
     listLatest: async () => [stored],
     listVersions: async () => [stored],
     get: async (reference) =>
-      definitionAvailable &&
-        reference.processId === stored.processId &&
+      reference.processId === stored.processId &&
         reference.version === stored.version
         ? structuredClone(stored)
         : null,
@@ -620,9 +612,6 @@ async function withDatabase(
       databaseFile,
       artifacts,
       definitions,
-      removeDefinition: () => {
-        definitionAvailable = false;
-      },
     });
   } finally {
     await rm(root, { recursive: true, force: true });

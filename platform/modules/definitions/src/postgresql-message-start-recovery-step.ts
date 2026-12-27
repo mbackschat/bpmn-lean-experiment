@@ -4,7 +4,7 @@ import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type { DefinitionDeploymentScope, DefinitionStartDeploymentRefusal } from "@bpmn-lean/platform-engine-gateway";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
-import type { ExactArtifactStore } from "./contracts.js";
+import type { DefinitionRepository, ExactArtifactStore } from "./contracts.js";
 import type { ProcessWorkLocatorFactory } from "./confirmed-process-instance-contracts.js";
 import { toPublicDefinition } from "./definition-public-values.js";
 import {
@@ -15,9 +15,15 @@ import {
 } from "./message-start-publication-contracts.js";
 import type {
   MessageStartPublicationHost,
+  MessageStartPublicationIdentityPolicy,
   MessageStartPublicationRecord,
   MessageStartPublicationState as MessageStartState,
 } from "./message-start-publication-contracts.js";
+import {
+  messageStartDefinitionFault,
+  messageStartRowFault,
+} from "./message-start-publication-row.js";
+import type { MessageStartRowFault } from "./message-start-publication-row.js";
 import {
   decodeDefinitionsRecoveryCandidateKey,
   DefinitionsRecoveryFamily,
@@ -30,6 +36,7 @@ import {
   PostgresqlDefinitionsRecoveryIntermediateResult,
   PostgresqlDefinitionsRecoveryStepKind,
   PostgresqlDefinitionsRecoveryStoredValueError,
+  retryEvidenceMissing,
   retryHostUnavailable,
   retryStartPending,
   undecidedStart,
@@ -45,11 +52,17 @@ import {
 export type PostgresqlMessageStartRecoveryStepOptions = Readonly<{
   runtime: PostgresqlRuntime;
   artifacts: ExactArtifactStore;
+  definitions: Pick<DefinitionRepository, "get">;
+  identities: MessageStartPublicationIdentityPolicy;
   host: Pick<MessageStartPublicationHost, "deployment" | "start" | "describe">;
   locators: Pick<ProcessWorkLocatorFactory, "canonicalLocator">;
 }>;
 
-/** Recovers one retained Message Start identity without preparation or redispatch. */
+/**
+ * Recovers one retained Message Start identity without preparation or redispatch, judging the row as the request path
+ * does (`MessageStartPublicationService`): each write takes only the exact row it judged, and a row another process moved
+ * is left to a later pass.
+ */
 export class PostgresqlMessageStartRecoveryStep {
   readonly #options: PostgresqlMessageStartRecoveryStepOptions;
 
@@ -82,16 +95,21 @@ export class PostgresqlMessageStartRecoveryStep {
       );
     }
     if (record === null) return completeWithoutDatabaseChange();
+    if (record.state === MessageStartPublicationState.IntegrityFailure) return completeWithoutDatabaseChange();
+    const corrupt = messageStartRowFault(record, this.#options.identities);
+    if (corrupt !== null) return refuse(record, corrupt);
+    if (record.state === MessageStartPublicationState.Accepted) return apply(record, null, this.#confirmation(record));
+    const drifted = messageStartDefinitionFault(record, await this.#options.definitions.get({
+      processId: record.definition.processId,
+      version: record.definition.version,
+    }));
+    if (drifted !== null) return refuse(record, drifted);
     switch (record.state) {
       case MessageStartPublicationState.Reserved:
         return await this.#dispatch(record);
       case MessageStartPublicationState.Starting:
       case MessageStartPublicationState.Indeterminate:
         return await this.#observe(record);
-      case MessageStartPublicationState.Accepted:
-        return apply(record, null, this.#confirmation(record));
-      case MessageStartPublicationState.IntegrityFailure:
-        return completeWithoutDatabaseChange();
       default:
         return assertNever(record.state);
     }
@@ -120,7 +138,12 @@ export class PostgresqlMessageStartRecoveryStep {
     } catch {
       return retryHostUnavailable();
     }
-    if ("refused" in deployment) return apply(record, MessageStartPublicationState.IntegrityFailure);
+    if ("refused" in deployment) {
+      // The registration may still arrive, and nothing was sent.
+      return deployment.refused === "unregistered"
+        ? retryEvidenceMissing()
+        : apply(record, MessageStartPublicationState.IntegrityFailure);
+    }
     const scope = deployment;
     const starting = {
       ...structuredClone(record),
@@ -217,6 +240,10 @@ export class PostgresqlMessageStartRecoveryStep {
       ),
     };
   }
+}
+
+function refuse(record: MessageStartPublicationRecord, fault: MessageStartRowFault): PostgresqlDefinitionsRecoveryStepResult {
+  return fault.proven ? apply(record, MessageStartPublicationState.IntegrityFailure) : retryEvidenceMissing();
 }
 
 function apply(

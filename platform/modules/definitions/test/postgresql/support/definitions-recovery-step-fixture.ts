@@ -7,6 +7,7 @@ import { PostgresqlDefinitionRepository } from "@bpmn-lean/platform-definitions"
 import type {
   ConfirmedProcessInstancePublication,
   DefinitionMetadata,
+  MessageStartPublicationIdentityPolicy,
   NewDefinitionScheduleRecord,
   NewMessageStartPublicationRecord,
 } from "@bpmn-lean/platform-definitions";
@@ -292,10 +293,15 @@ export function scheduleRecord(
   };
 }
 
+export const messageIdentities: MessageStartPublicationIdentityPolicy = {
+  processInstanceId: (publicationId) => `instance:${publicationId}`,
+  commandId: (publicationId) => `command:${publicationId}`,
+  workflowId: (processInstanceId) => `workflow:${processInstanceId}`,
+};
+
 export function messageRecord(
   definition: DefinitionMetadata,
   publicationId: string,
-  processInstanceId: string,
 ): NewMessageStartPublicationRecord {
   const messageStart = definition.startCapabilities.messageStarts[0];
   assert(messageStart !== undefined);
@@ -304,9 +310,9 @@ export function messageRecord(
     definition: structuredClone(definition),
     messageStart: structuredClone(messageStart),
     identity: {
-      processInstanceId,
-      commandId: `command:${publicationId}`,
-      workflowId: `workflow:${publicationId}`,
+      processInstanceId: messageIdentities.processInstanceId(publicationId),
+      commandId: messageIdentities.commandId(publicationId),
+      workflowId: messageIdentities.workflowId(messageIdentities.processInstanceId(publicationId)),
     },
     intent: { protocol: "message-start-v1", intentSha256: "c".repeat(64) },
   };

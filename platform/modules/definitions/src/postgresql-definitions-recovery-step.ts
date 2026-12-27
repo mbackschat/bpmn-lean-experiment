@@ -16,6 +16,7 @@ export type PostgresqlDefinitionsRecoveryStepKind =
 export const PostgresqlDefinitionsRecoveryRetryReason = {
   HostUnavailable: "hostUnavailable",
   StartPending: "startPending",
+  EvidenceMissing: "evidenceMissing",
 } as const;
 
 export type PostgresqlDefinitionsRecoveryRetryReason =
@@ -107,6 +108,14 @@ export function retryStartPending(): PostgresqlDefinitionsRecoveryStepResult {
   return {
     kind: PostgresqlDefinitionsRecoveryStepKind.Retry,
     reason: PostgresqlDefinitionsRecoveryRetryReason.StartPending,
+  };
+}
+
+/** Something the row must be judged by is absent for now, which proves nothing about the row. */
+export function retryEvidenceMissing(): PostgresqlDefinitionsRecoveryStepResult {
+  return {
+    kind: PostgresqlDefinitionsRecoveryStepKind.Retry,
+    reason: PostgresqlDefinitionsRecoveryRetryReason.EvidenceMissing,
   };
 }
 

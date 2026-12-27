@@ -96,6 +96,24 @@ test("the selected Message start runs once under its address, opening the model'
     EngineStartDescriptionStatus.Matching);
 });
 
+test("a start another constructor's protocol marked is never established by the memo it retains", async () => {
+  const host = testHost();
+  const prepared = await prepareBpmnDefinitionMessageStart(await request(host));
+  if (prepared.status !== EngineDefinitionMessageStartStatus.Admitted) throw new Error("not admitted");
+  await startBpmnDefinitionMessageStart({
+    ...await request(host), expectedIntent: prepared.intent, deployment: await deploymentOf(host) });
+  const older = { ...prepared.intent, protocol: "message-start-v0" };
+  const processes: EngineHost["processes"] = Object.assign(Object.create(host.processes), {
+    describe: async (workflowId: string) => {
+      const retained = await host.processes.describe(workflowId);
+      return retained === null ? null : { ...retained, memo: { ...retained.memo, intent: older } };
+    },
+  });
+  assert.equal(await describeBpmnDefinitionMessageStart({
+    host: { ...host, processes }, workflowId: engineDefinitionMessageStartWorkflowId(testPopulation, "message-instance"),
+    expectedIntent: older }), EngineStartDescriptionStatus.Missing);
+});
+
 for (const verdict of ["commits", "refuses"] as const) {
   test(`a description racing a Message start the kernel ${verdict} answers pending, then that start's own verdict`, async () => {
     const held = heldStart(testHost());

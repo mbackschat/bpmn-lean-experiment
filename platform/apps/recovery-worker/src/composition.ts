@@ -23,6 +23,9 @@ import {
 import {
   createBpmnEngineGatewayRuntime,
   engineDeploymentRuntimeOptions,
+  messageStartPublicationCommandId,
+  messageStartPublicationProcessInstanceId,
+  messageStartPublicationWorkflowId,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
   BpmnEngineGatewayRuntime,
@@ -283,6 +286,12 @@ function createDomainRecoveryBindings(
   const messageStart = new PostgresqlMessageStartRecoveryStep({
     runtime: database,
     artifacts,
+    definitions,
+    identities: {
+      processInstanceId: messageStartPublicationProcessInstanceId,
+      commandId: messageStartPublicationCommandId,
+      workflowId: (processInstanceId) => messageStartPublicationWorkflowId(engine.population, processInstanceId),
+    },
     host: engine.messageStartHost,
     locators: engine.processWork,
   });
