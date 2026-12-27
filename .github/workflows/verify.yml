@@ -556,6 +556,13 @@ jobs:
           node-version: ${{ steps.pins.outputs.node }}
           cache: pnpm
 
+      # The contributor check and its test ask for the whole pinned toolchain, Java included; the lane runs nothing on it.
+      - name: Set up Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
       - name: Set up Lean
         uses: ./.github/actions/set-up-lean
 
