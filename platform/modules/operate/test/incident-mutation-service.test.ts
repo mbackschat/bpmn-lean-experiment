@@ -404,7 +404,7 @@ test("maps only exact committed semantic results to committed and every uncertai
 function service(
   processRepository: SqliteProcessInstanceRepository,
   actionRepository: SqliteIncidentActionRepository,
-  gateway: ReturnType<typeof gatewayFor>,
+  gateway: Omit<ReturnType<typeof gatewayFor>, "observeIncidents"> & Readonly<{ observeIncidents: () => Promise<unknown> }>,
   sink = { record: async (_item: IncidentAuditOutboxItem) => 1 },
   deliveryMode: IncidentMutationDeliveryMode = IncidentMutationDeliveryMode.Immediate,
 ) {
