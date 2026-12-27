@@ -6,6 +6,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { scriptProtocol } from "@bpmn-lean/kernel";
+
 import type { HostConfig, HostSnapshot } from "../src/host-contract.ts";
 import type { EffectResult, JsonValue } from "../src/port.ts";
 import { flows, model, retried, service, user } from "./fixtures/service-tasks.ts";
@@ -92,4 +94,15 @@ test("a later run of an effect goes to the same queue, in the next Run of the ch
 test("a Script stays on the engine's queue", async () => {
   const run = await instance(await model(`<bpmn:scriptTask id="S" scriptFormat="javascript"><bpmn:script>1</bpmn:script></bpmn:scriptTask>`, flows(["Start", "S"], ["S", "End"])));
   assert.deepEqual(run.sent(), [[1, "evaluateScript", engine]]);
+});
+
+test("a Service Task whose binding names the protocol of Scripts goes to its handler as any other, and a Script beside it is evaluated", async () => {
+  const text = JSON.stringify(await model(service("Bound"), `<bpmn:scriptTask id="S" scriptFormat="javascript"><bpmn:script>1</bpmn:script></bpmn:scriptTask>`,
+    flows(["Start", "S"], ["S", "Bound"], ["Bound", "End"])));
+  const bound = text.replaceAll("urn:bpmn-lean:effect-protocol:activity-v1", scriptProtocol);
+  assert.notEqual(bound, text, "the model's Service Task has the protocol that is replaced");
+  const run = await instance(JSON.parse(bound) as JsonValue);
+  assert.deepEqual(run.sent(), [[1, "evaluateScript", engine],
+    [1, "executeEffect", handlerQueue(engine, { protocol: scriptProtocol, operation: "urn:bpmn-lean:effect-operation:probe-v1" })]]);
+  assert.equal(run.temporal.run("W")!.status, "COMPLETED");
 });
