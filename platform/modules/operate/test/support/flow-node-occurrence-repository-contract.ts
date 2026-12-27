@@ -43,7 +43,7 @@ export function registerFlowNodeOccurrenceRepositoryContract(
       await fixture.executions.applyPage(registration, firstPage());
       await assert.rejects(
         fixture.occurrences.applyPage(registration, occurrenceSecondPage()),
-        { name: "FlowNodeOccurrenceIntegrityError" },
+        { name: "FlowNodeOccurrenceAuthorityNotReadyError" },
       );
       assert.equal(
         await fixture.occurrences.get(registration.instance.processInstanceId),

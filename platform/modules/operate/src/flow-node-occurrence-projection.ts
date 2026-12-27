@@ -78,6 +78,14 @@ export class FlowNodeOccurrenceIntegrityError extends Error {
   }
 }
 
+/** The execution under which a page would be admitted is not whole, or not at that page's revisions, at this moment. */
+export class FlowNodeOccurrenceAuthorityNotReadyError extends Error {
+  constructor() {
+    super("occurrence publication has no matching complete E1 authority yet");
+    this.name = "FlowNodeOccurrenceAuthorityNotReadyError";
+  }
+}
+
 export class FlowNodeOccurrenceStoredValueError extends Error {
   constructor(cause: unknown) {
     super("stored flow-node occurrence publication is invalid or inconsistent", {
@@ -119,12 +127,59 @@ export function createEmptyFlowNodeOccurrenceProjection(
   };
 }
 
-/** Folds one strict page from the retained occurrences and checks its E1 authority. */
+/** Whether the retained execution can admit occurrences now: healthy, read up to its producer's head, with its state. */
+export function isCompleteExecution(execution: ExecutionPublicationProjectionImage | null): execution is ExecutionPublicationProjectionImage {
+  return execution !== null &&
+    execution.status === ExecutionPublicationProjectionStatus.Healthy &&
+    execution.current !== null &&
+    execution.headRevision === execution.producerHeadRevision;
+}
+
+/**
+ * Admits one strict page onto the retained occurrences, under a complete E1. While E1 is not complete or not as far as
+ * the page, which a running instance passes through again and again, it throws `FlowNodeOccurrenceAuthorityNotReadyError`.
+ */
 export function applyFlowNodeOccurrencePage(
+  prior: FlowNodeOccurrenceProjectionImage,
+  page: FlowNodeOccurrencePage,
+  execution: ExecutionPublicationProjectionImage,
+  executionHead: "exact" | "mayBeAhead" = "exact",
+): FlowNodeOccurrenceProjectionImage {
+  if (
+    !isCompleteExecution(execution) ||
+    (executionHead === "exact"
+      ? execution.headRevision !== page.headRevision
+      : execution.headRevision < page.headRevision)
+  ) {
+    throw new FlowNodeOccurrenceAuthorityNotReadyError();
+  }
+  return foldPage(prior, page, execution);
+}
+
+/**
+ * The occurrences that stored batches amount to. The batches were admitted when they were written, so they are judged by
+ * what they are, against the execution's batches: that E1 is not complete at the moment says nothing about them.
+ */
+export function replayStoredFlowNodeOccurrences(
+  identity: PublicationIdentity,
+  producerHeadRevision: number,
+  batches: readonly FlowNodeOccurrenceBatch[],
+  execution: ExecutionPublicationProjectionImage,
+): FlowNodeOccurrenceProjectionImage {
+  return batches.reduce((image, batch) => foldPage(image, {
+    ...identity,
+    requestedAfterRevision: batch.fromRevision,
+    pageThroughRevision: batch.throughRevision,
+    headRevision: producerHeadRevision,
+    batches: [batch],
+  }, execution), createEmptyFlowNodeOccurrenceProjection(identity));
+}
+
+/** Folds one page onto `priorValue`, against the batches that E1 retains, whole or not. */
+function foldPage(
   priorValue: FlowNodeOccurrenceProjectionImage,
   pageValue: FlowNodeOccurrencePage,
   execution: ExecutionPublicationProjectionImage,
-  executionHead: "exact" | "mayBeAhead" = "exact",
 ): FlowNodeOccurrenceProjectionImage {
   const prior = structuredClone(priorValue);
   const identity = structuredClone(prior.identity);
@@ -132,7 +187,9 @@ export function applyFlowNodeOccurrencePage(
     structuredClone(pageValue),
     { ...identity, afterRevision: pageValue.requestedAfterRevision, limit: 100 },
   );
-  requireHealthyExecution(execution, identity, page.headRevision, executionHead);
+  if (!samePublicationIdentity(execution.identity, identity) || execution.headRevision < page.headRevision) {
+    throw integrity("occurrence publication belongs to another or a shorter E1");
+  }
   if (
     page.requestedAfterRevision > prior.headRevision ||
     page.pageThroughRevision < prior.headRevision ||
@@ -205,25 +262,6 @@ export function applyFlowNodeOccurrencePage(
     batches,
     occurrences,
   };
-}
-
-function requireHealthyExecution(
-  execution: ExecutionPublicationProjectionImage,
-  identity: PublicationIdentity,
-  producerHead: number,
-  executionHead: "exact" | "mayBeAhead",
-): void {
-  if (
-    execution.status !== ExecutionPublicationProjectionStatus.Healthy ||
-    execution.current === null ||
-    execution.headRevision !== execution.producerHeadRevision ||
-    (executionHead === "exact"
-      ? execution.headRevision !== producerHead
-      : execution.headRevision < producerHead) ||
-    !samePublicationIdentity(execution.identity, identity)
-  ) {
-    throw integrity("occurrence publication has no matching complete E1 authority");
-  }
 }
 
 /** Every committed input has one occurrence batch over the same command and revisions as its execution batch. */

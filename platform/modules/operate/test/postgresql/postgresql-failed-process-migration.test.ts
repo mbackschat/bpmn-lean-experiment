@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 
-import { PostgresqlExecutionPublicationRepository, PostgresqlProcessInstanceRepository } from "@bpmn-lean/platform-operate";
+import { PostgresqlProcessInstanceRepository } from "@bpmn-lean/platform-operate";
 import { firstPage, registration } from "../execution-publication-fixture.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
+import { observeExecution } from "./postgresql-projection-fixture.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const migrationUrl = new URL(
@@ -26,7 +27,7 @@ if (baseUrl === undefined) {
     const ordinal = await new PostgresqlProcessInstanceRepository(runtime).recordConfirmed({
       instance: registration.instance, locator: registration.locator,
     });
-    await new PostgresqlExecutionPublicationRepository(runtime).applyPage({ ...registration, ordinal }, firstPage());
+    await observeExecution(runtime, { ...registration, ordinal }, firstPage());
     const sql = await readFile(migrationUrl, "utf8");
     await runtime.withDedicatedSession(async (session) => {
       await session.query({ text: "BEGIN" });

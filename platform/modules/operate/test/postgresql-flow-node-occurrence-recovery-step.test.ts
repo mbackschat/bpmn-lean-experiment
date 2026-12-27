@@ -1,0 +1,90 @@
+/**
+ * The occurrence recovery reads its own projection together with the execution's. An execution that is not whole at the
+ * moment is an ordinary state of a running instance: the step waits for it and never calls it corruption, because a
+ * failed lease is never claimed again.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  ExecutionPublicationProjectionStatus,
+  FlowNodeOccurrenceProjectionStatus,
+  PostgresqlFlowNodeOccurrenceRecoveryStep,
+  PostgresqlOperateRecoveryFenceError,
+} from "@bpmn-lean/platform-operate";
+import type { ExecutionPublicationProjectionImage, FlowNodeOccurrenceProjectionImage } from "@bpmn-lean/platform-operate";
+import type { PostgresqlQuery } from "@bpmn-lean/platform-postgresql-runtime";
+
+import { firstPage, headOnlyPage, headPageWithoutCurrent, registration, secondPage } from "./execution-publication-fixture.ts";
+import { occurrenceFirstPage, occurrenceSecondPage } from "./flow-node-occurrence-fixture.ts";
+import { storedExecution, storedOccurrences, storedPairRow } from "./stored-occurrence-pair-fixture.ts";
+
+const key = new TextEncoder().encode(registration.instance.processInstanceId);
+const whole = storedExecution(firstPage());
+const retained = storedOccurrences(occurrenceFirstPage(), whole);
+const withoutState = storedExecution(firstPage(), headPageWithoutCurrent(secondPage()));
+
+type Pair = Readonly<{ execution: ExecutionPublicationProjectionImage | null; occurrence: FlowNodeOccurrenceProjectionImage | null }>;
+
+/** Prepares the step over one stored pair; the producer answers the page that follows the retained occurrences. */
+async function prepare(pair: Pair) {
+  let observed = 0;
+  const result = await new PostgresqlFlowNodeOccurrenceRecoveryStep({
+    runtime: { query: async () => ({ rows: [storedPairRow(pair.execution, pair.occurrence)] }) } as never,
+    gateway: { observe: async () => (observed += 1, { kind: "available", page: occurrenceSecondPage() }) },
+  }).prepare(key);
+  return { result, observed };
+}
+
+test("the step waits for an execution that is not whole and completes once it is", async () => {
+  for (const [label, execution] of Object.entries({
+    "the head moved while the state was read": withoutState,
+    "behind its producer": storedExecution(firstPage(3)),
+    "a gap": { ...whole, status: ExecutionPublicationProjectionStatus.Gap },
+    "unavailable": { ...whole, status: ExecutionPublicationProjectionStatus.Unavailable },
+  })) {
+    const { result, observed } = await prepare({ execution, occurrence: retained });
+    assert.deepEqual(result, { kind: "retry", reason: "executionAuthorityNotReady" }, label);
+    assert.equal(observed, 0, label);
+  }
+  const caughtUp = storedExecution(firstPage(), headPageWithoutCurrent(secondPage()), headOnlyPage(3, true));
+  const { result, observed } = await prepare({ execution: caughtUp, occurrence: retained });
+  assert.deepEqual([result.kind, observed], ["complete", 1]);
+});
+
+test("occurrences that disagree with the execution are corruption, whether it is whole or not", async () => {
+  const [batch] = retained.batches;
+  const drifted = { ...retained, batches: [{ ...batch!, commandId: "command-drift" }] };
+  for (const [label, pair] of Object.entries<Pair>({
+    "another command, whole execution": { execution: whole, occurrence: drifted },
+    "another command, no state": { execution: withoutState, occurrence: drifted },
+    "a producer head beyond the execution": { execution: storedExecution(firstPage(3)), occurrence: { ...retained, producerHeadRevision: 3 } },
+    "a missing occurrence, no state": { execution: withoutState, occurrence: { ...retained, occurrences: retained.occurrences.slice(1) } },
+    "no execution": { execution: null, occurrence: retained },
+  })) {
+    const { result, observed } = await prepare(pair);
+    assert.deepEqual([result.kind, "code" in result ? result.code : null, observed], ["fail", "storedCorruption", 0], label);
+  }
+});
+
+test("a prepared page is fenced off when the execution stopped being whole meanwhile", async () => {
+  const caughtUp = storedExecution(firstPage(), secondPage());
+  const { result } = await prepare({ execution: caughtUp, occurrence: retained });
+  assert.equal(result.kind, "complete");
+  const apply = async (execution: ExecutionPublicationProjectionImage) => {
+    const written: string[] = [];
+    await (result as Extract<typeof result, { kind: "complete" }>).apply({
+      query: async ({ text }: PostgresqlQuery) => {
+        if (!text.trimStart().startsWith("SELECT")) written.push(text);
+        return { rows: [storedPairRow(execution, retained)], rowCount: 1 };
+      },
+    } as never).catch((error: unknown) => {
+      assert.deepEqual(written, []);
+      throw error;
+    });
+    return written.length;
+  };
+  await assert.rejects(apply({ ...caughtUp, current: null }), PostgresqlOperateRecoveryFenceError);
+  assert.ok(await apply(caughtUp) > 0);
+  assert.equal(retained.status, FlowNodeOccurrenceProjectionStatus.Healthy);
+});

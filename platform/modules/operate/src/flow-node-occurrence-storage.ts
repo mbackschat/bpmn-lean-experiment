@@ -6,7 +6,6 @@ import {
 import type {
   CommittedTransitionBatch,
   FlowNodeOccurrenceBatch,
-  FlowNodeOccurrencePage,
 } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -27,15 +26,15 @@ import {
 } from "./execution-publication-projection.js";
 import { decodeRetainedCurrent } from "./execution-publication-storage.js";
 import {
-  applyFlowNodeOccurrencePage,
   canonicalBatchText,
   canonicalOccurrenceText,
   createEmptyFlowNodeOccurrenceProjection,
-  FlowNodeOccurrenceIntegrityError,
   FlowNodeOccurrenceProjectionStatus,
   FlowNodeOccurrenceStoredValueError,
+  isCompleteExecution,
   occurrenceIdentityFromRegistration,
   occurrenceIdentityText,
+  replayStoredFlowNodeOccurrences,
 } from "./flow-node-occurrence-projection.js";
 import type {
   FlowNodeOccurrenceProjectionImage,
@@ -49,7 +48,17 @@ export type PostgresqlOccurrenceSnapshot = Readonly<{
   occurrence: FlowNodeOccurrenceProjectionImage | null;
 }>;
 
-/** Reads registration, occurrence state, and complete E1 authority in one statement snapshot. */
+/** Whether the execution of a coherent read can admit a page now; until then occurrence recovery waits. */
+export function hasReadyExecutionAuthority(
+  snapshot: PostgresqlOccurrenceSnapshot,
+): snapshot is PostgresqlOccurrenceSnapshot & Readonly<{
+  execution: ExecutionPublicationProjectionImage;
+}> {
+  return isCompleteExecution(snapshot.execution) &&
+    snapshot.execution.headRevision >= (snapshot.occurrence?.headRevision ?? 0);
+}
+
+/** Reads registration, occurrence state, and the retained E1, complete or not, in one statement snapshot. */
 export async function readPostgresqlOccurrenceSnapshot(
   session: PostgresqlSession,
   processInstanceId: string,
@@ -138,37 +147,6 @@ export function decodePostgresqlOccurrenceSnapshotRow(
     execution,
     occurrence: decodeOccurrence(row, registration, execution),
   };
-}
-
-export function snapshotRegistration(
-  value: OperateProcessRegistration,
-): OperateProcessRegistration {
-  const instance = decodePublicProcessInstanceIdentity(structuredClone(value.instance));
-  const ordinal = requireInputPositive(value.ordinal, "registration.ordinal");
-  const locator = requireInputText(value.locator, "registration.locator");
-  switch (value.observation) {
-    case "active":
-    case "closed":
-    case "indeterminate":
-      return { instance, ordinal, locator, observation: value.observation };
-    default:
-      throw new TypeError("registration.observation is invalid");
-  }
-}
-
-export function snapshotProcessInstanceId(value: string): string {
-  return requireInputText(value, "processInstanceId");
-}
-
-export function requireMatchingRegistration(
-  expected: OperateProcessRegistration,
-  actual: OperateProcessRegistration,
-): void {
-  if (canonicalText(expected) !== canonicalText(actual)) {
-    throw new FlowNodeOccurrenceIntegrityError(
-      "occurrence publication registration changed",
-    );
-  }
 }
 
 export function encodePostgresqlText(value: string): Buffer {
@@ -317,16 +295,7 @@ function decodeOccurrence(
     if (producerHeadRevision === null || execution === null) {
       throw new TypeError("positive occurrence head has no E1 authority");
     }
-    for (const batch of batches) {
-      const page: FlowNodeOccurrencePage = {
-        ...identity,
-        requestedAfterRevision: batch.fromRevision,
-        pageThroughRevision: batch.throughRevision,
-        headRevision: producerHeadRevision,
-        batches: [batch],
-      };
-      image = applyFlowNodeOccurrencePage(image, page, execution, "mayBeAhead");
-    }
+    image = replayStoredFlowNodeOccurrences(identity, producerHeadRevision, batches, execution);
   } else if (batches.length > 0 || producerHeadRevision !== null) {
     throw new TypeError("revision-zero occurrence projection retained content");
   }
@@ -486,13 +455,6 @@ function requireSafeInteger(row: PostgresqlRow, field: string): number {
 function requireInputText(value: string, field: string): string {
   if (typeof value !== "string" || value.length === 0 || !value.isWellFormed()) {
     throw new TypeError(`${field} must be nonempty well-formed text`);
-  }
-  return value;
-}
-
-function requireInputPositive(value: number, field: string): number {
-  if (!Number.isSafeInteger(value) || value <= 0) {
-    throw new TypeError(`${field} must be a positive safe integer`);
   }
   return value;
 }

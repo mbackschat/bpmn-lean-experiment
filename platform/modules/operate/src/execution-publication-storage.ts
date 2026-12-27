@@ -41,10 +41,9 @@ export type StoredExecutionPublication = Readonly<{
 export async function readStoredExecutionPublication(
   session: PostgresqlSession,
   processInstanceId: string,
-  lockRegistration: boolean,
 ): Promise<StoredExecutionPublication | null> {
   const result = await session.query({
-    text: publicationReadSql(lockRegistration),
+    text: publicationReadSql,
     values: [encodeByteText(processInstanceId)],
   });
   try {
@@ -53,6 +52,22 @@ export async function readStoredExecutionPublication(
     if (error instanceof ExecutionPublicationStoredValueError) throw error;
     throw new ExecutionPublicationStoredValueError(error);
   }
+}
+
+/**
+ * Keeps every other writer of the instance's projections out until the transaction ends. It is a statement of its own,
+ * before the read: a statement that waits for the lock goes on with the snapshot it took before it waited.
+ */
+export async function lockProjectedInstance(session: PostgresqlSession, processInstanceId: string): Promise<void> {
+  await session.query({
+    text: `
+      SELECT process_instance_id
+      FROM bpmn_platform.operate_process_instances
+      WHERE process_instance_id = $1
+      FOR UPDATE
+    `,
+    values: [encodeByteText(processInstanceId)],
+  });
 }
 
 /** Whether whoever wrote `image` saw the instance whole: up to its producer's head, with the state committed there. */
@@ -78,7 +93,7 @@ export async function writeAppliedExecutionPublication(
 }
 
 /** Writes the header, stamped with the database's time exactly where `image` is whole. */
-export async function writeExecutionPublicationHeader(
+async function writeExecutionPublicationHeader(
   session: PostgresqlSession,
   image: ExecutionPublicationProjectionImage,
 ): Promise<void> {
@@ -117,7 +132,7 @@ export async function writeExecutionPublicationHeader(
   });
 }
 
-export async function insertExecutionPublicationBatches(
+async function insertExecutionPublicationBatches(
   session: PostgresqlSession,
   processInstanceId: string,
   batches: readonly CommittedTransitionBatch[],
@@ -155,27 +170,6 @@ export async function insertExecutionPublicationBatches(
   }
 }
 
-export async function deleteExecutionPublicationPrefix(
-  session: PostgresqlSession,
-  processInstanceId: string,
-): Promise<void> {
-  const encodedId = encodeByteText(processInstanceId);
-  await session.query({
-    text: `
-      DELETE FROM bpmn_platform.operate_execution_publication_records
-      WHERE process_instance_id = $1
-    `,
-    values: [encodedId],
-  });
-  await session.query({
-    text: `
-      DELETE FROM bpmn_platform.operate_execution_publication_batches
-      WHERE process_instance_id = $1
-    `,
-    values: [encodedId],
-  });
-}
-
 export function encodeByteText(value: string): Uint8Array {
   if (value.length === 0 || !value.isWellFormed()) {
     throw new TypeError("PostgreSQL byte text must be nonempty well-formed Unicode");
@@ -187,8 +181,7 @@ export function sameCanonicalValue(left: unknown, right: unknown): boolean {
   return canonicalText(left) === canonicalText(right);
 }
 
-function publicationReadSql(lockRegistration: boolean): string {
-  return `
+const publicationReadSql = `
     WITH registration AS MATERIALIZED (
       SELECT
         ordinal,
@@ -201,7 +194,6 @@ function publicationReadSql(lockRegistration: boolean): string {
         observation
       FROM bpmn_platform.operate_process_instances
       WHERE process_instance_id = $1
-      ${lockRegistration ? "FOR UPDATE" : ""}
     )
     SELECT
       r.ordinal AS registration_ordinal,
@@ -233,8 +225,7 @@ function publicationReadSql(lockRegistration: boolean): string {
       ON x.process_instance_id = b.process_instance_id
       AND x.batch_from_revision = b.from_revision
     ORDER BY b.from_revision ASC NULLS LAST, x.revision ASC NULLS LAST
-  `;
-}
+`;
 
 function decodeStoredPublication(
   rows: readonly PostgresqlRow[],

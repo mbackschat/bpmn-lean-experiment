@@ -1,31 +1,16 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
 
 import {
   IncidentActionAuditOutboxService,
   IncidentActionReconciliationService,
   IncidentAggregationService,
   IncidentMutationService,
-  PostgresqlExecutionPublicationRepository,
-  PostgresqlFlowNodeOccurrenceRepository,
   PostgresqlIncidentActionRepository,
   PostgresqlProcessInstanceRepository,
   ProcessInstanceIdentityIntegrityError,
 } from "@bpmn-lean/platform-operate";
-import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
-import {
-  firstPage,
-  failedPage,
-  registration,
-} from "../execution-publication-fixture.ts";
-import {
-  registerExecutionPublicationRepositoryContract,
-} from "../support/execution-publication-repository-contract.ts";
-import {
-  registerFlowNodeOccurrenceRepositoryContract,
-} from "../support/flow-node-occurrence-repository-contract.ts";
 import {
   incidentAudit,
   incidentBinding,
@@ -99,60 +84,6 @@ if (baseUrl === undefined) {
               return;
           }
         },
-        dispose: async () => undefined,
-      };
-    },
-  );
-
-  registerExecutionPublicationRepositoryContract(
-    "PostgreSQL committed execution",
-    async () => {
-      await resetOperateDatabase(runtime);
-      return {
-        processes: new PostgresqlProcessInstanceRepository(runtime),
-        executions: new PostgresqlExecutionPublicationRepository(runtime),
-        dispose: async () => undefined,
-      };
-    },
-  );
-
-  test("failed publication resumes after independent PostgreSQL runtime replacement and rebuilds exactly", async () => {
-    await resetOperateDatabase(runtime);
-    const ordinal = await new PostgresqlProcessInstanceRepository(runtime).recordConfirmed({
-      instance: registration.instance, locator: registration.locator,
-    });
-    const exact = { ...registration, ordinal };
-    const writer = createOperateTestRuntime(baseUrl, "failed-prefix-writer");
-    try {
-      await new PostgresqlExecutionPublicationRepository(writer).applyPage(exact, firstPage(3));
-    } finally {
-      await writer.close();
-    }
-    const replacement = createOperateTestRuntime(baseUrl, "failed-suffix-writer");
-    let bytes: Uint8Array;
-    try {
-      const repository = new PostgresqlExecutionPublicationRepository(replacement);
-      await repository.applyPage(exact, failedPage());
-      const exported = await repository.export("Instance_1");
-      assert.deepEqual(exported?.current, failedPage().current);
-      bytes = serializeCanonicalExecutionPublicationValue(exported);
-    } finally {
-      await replacement.close();
-    }
-    const reopened = new PostgresqlExecutionPublicationRepository(runtime);
-    assert.deepEqual(serializeCanonicalExecutionPublicationValue(await reopened.export("Instance_1")), bytes);
-    await reopened.replaceFromPages(exact, [firstPage(3), failedPage()]);
-    assert.deepEqual(serializeCanonicalExecutionPublicationValue(await reopened.export("Instance_1")), bytes);
-  });
-
-  registerFlowNodeOccurrenceRepositoryContract(
-    "PostgreSQL flow-node occurrences",
-    async () => {
-      await resetOperateDatabase(runtime);
-      return {
-        processes: new PostgresqlProcessInstanceRepository(runtime),
-        executions: new PostgresqlExecutionPublicationRepository(runtime),
-        occurrences: new PostgresqlFlowNodeOccurrenceRepository(runtime),
         dispose: async () => undefined,
       };
     },
@@ -354,32 +285,5 @@ if (baseUrl === undefined) {
       `,
     });
     assert.equal(head.rows[0]?.head, "2");
-  });
-
-  test("execution get is one coherent query and caller runtime remains usable", async () => {
-    await resetOperateDatabase(runtime);
-    const processes = new PostgresqlProcessInstanceRepository(runtime);
-    const ordinal = await processes.recordConfirmed({
-      instance: registration.instance,
-      locator: registration.locator,
-    });
-    const repository = new PostgresqlExecutionPublicationRepository(runtime);
-    await repository.applyPage({ ...registration, ordinal }, firstPage());
-    let queryCount = 0;
-    const countedRuntime: PostgresqlRuntime = {
-      query: async (query: Parameters<typeof runtime.query>[0]) => {
-        queryCount += 1;
-        return await runtime.query(query);
-      },
-      transaction: async (run) => await runtime.transaction(run),
-      withDedicatedSession: async (run) => await runtime.withDedicatedSession(run),
-      databaseClockEpochMs: async () => await runtime.databaseClockEpochMs(),
-      close: async () => await runtime.close(),
-    };
-    const image = await new PostgresqlExecutionPublicationRepository(countedRuntime)
-      .get(registration.instance.processInstanceId);
-    assert.equal(image?.headRevision, 2);
-    assert.equal(queryCount, 1);
-    assert.equal((await runtime.query({ text: "SELECT 1 AS value" })).rows[0]?.value, 1);
   });
 }

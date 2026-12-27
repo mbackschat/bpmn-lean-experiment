@@ -19,11 +19,13 @@ import {
   canonicalBatchText,
   canonicalOccurrenceText,
   createEmptyFlowNodeOccurrenceProjection,
+  FlowNodeOccurrenceAuthorityNotReadyError,
   FlowNodeOccurrenceIntegrityError,
   FlowNodeOccurrenceProjectionStatus,
   FlowNodeOccurrenceStoredValueError,
   occurrenceIdentityFromRegistration,
   occurrenceIdentityText,
+  replayStoredFlowNodeOccurrences,
 } from "./flow-node-occurrence-projection.js";
 import type {
   FlowNodeOccurrenceProjectionImage,
@@ -220,21 +222,7 @@ export class SqliteFlowNodeOccurrenceRepository
       if (producerHeadRevision === null || execution === null) {
         throw new TypeError("positive occurrence head has no producer authority");
       }
-      for (const batch of batches) {
-        const page: FlowNodeOccurrencePage = {
-          ...identity,
-          requestedAfterRevision: batch.fromRevision,
-          pageThroughRevision: batch.throughRevision,
-          headRevision: producerHeadRevision,
-          batches: [batch],
-        };
-        image = applyFlowNodeOccurrencePage(
-          image,
-          page,
-          execution,
-          "mayBeAhead",
-        );
-      }
+      image = replayStoredFlowNodeOccurrences(identity, producerHeadRevision, batches, execution);
     } else if (batches.length > 0 || producerHeadRevision !== null) {
       throw new TypeError("revision-zero occurrence projection retained content");
     }
@@ -330,11 +318,7 @@ export class SqliteFlowNodeOccurrenceRepository
     processInstanceId: string,
   ): Promise<ExecutionPublicationProjectionImage> {
     const execution = await this.#executions.get(processInstanceId);
-    if (execution === null) {
-      throw new FlowNodeOccurrenceIntegrityError(
-        "occurrence publication has no retained E1 projection",
-      );
-    }
+    if (execution === null) throw new FlowNodeOccurrenceAuthorityNotReadyError();
     return execution;
   }
 

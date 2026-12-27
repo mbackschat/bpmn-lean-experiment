@@ -1,13 +1,13 @@
 /**
- * The stamps of whole observations (`last_complete_observed_at_epoch_ms`): every writer sets them by one rule, and the
- * flow-node metrics need none of a finished instance, whose rows may be older than the stamps.
+ * The stamps of whole observations (`last_complete_observed_at_epoch_ms`): recovery, the only writer, sets them exactly
+ * for a whole execution, and the flow-node metrics need none of a finished instance, whose rows may be older than them.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
 import {
-  PostgresqlExecutionPublicationRepository,
+  PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeMetricsReader,
 } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
@@ -35,7 +35,7 @@ async function headerOf(table: string, row: Row, write: (runtime: PostgresqlRunt
   return headers[0]!;
 }
 
-test("both ways to write an execution stamp exactly a whole one", async () => {
+test("recovery stamps exactly a whole execution", async () => {
   const registered = {
     registration_ordinal: 1, registration_process_instance_id: Buffer.from(instance.processInstanceId),
     registration_process_id: Buffer.from(instance.definition.processId), registration_definition_version: 1, registration_source_sha256: digest,
@@ -43,12 +43,16 @@ test("both ways to write an execution stamp exactly a whole one", async () => {
     identity_json: null, status: null, head_revision: null, producer_head_revision: null, current_json: null, from_revision: null,
     through_revision: null, command_id: null, batch_json: null, revision: null, batch_from_revision: null, record_json: null,
   };
-  const stamped = async (write: (repository: PostgresqlExecutionPublicationRepository) => Promise<unknown>) =>
-    (await headerOf("operate_execution_publications", registered, async (runtime) => await write(new PostgresqlExecutionPublicationRepository(runtime))))[6];
-  assert.equal(await stamped((repository) => repository.applyPage(registration, firstPage())), true);
-  assert.equal(await stamped((repository) => repository.applyPage(registration, firstPage(3))), false, "behind its producer");
-  assert.equal(await stamped((repository) => repository.applyPage(registration, { ...firstPage(), current: null })), false, "no state read");
-  assert.equal(await stamped((repository) => repository.replaceFromPages(registration, [firstPage()])), true);
+  const stamped = async (page: ReturnType<typeof firstPage>) =>
+    (await headerOf("operate_execution_publications", registered, async (runtime) => {
+      const step = await new PostgresqlExecutionRecoveryStep({ runtime, gateway: { observe: async () => ({ kind: "available", page }) } })
+        .prepare(new TextEncoder().encode(instance.processInstanceId));
+      assert.ok(step.kind === "complete");
+      await runtime.transaction(step.apply);
+    }))[6];
+  assert.equal(await stamped(firstPage()), true);
+  assert.equal(await stamped(firstPage(3)), false, "behind its producer");
+  assert.equal(await stamped({ ...firstPage(), current: null }), false, "no state read");
 });
 
 /** The one row of a finished instance, as the metrics statement gives it. */

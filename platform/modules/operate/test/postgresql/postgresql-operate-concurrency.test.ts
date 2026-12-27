@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 
 import {
-  PostgresqlExecutionPublicationRepository,
-  PostgresqlFlowNodeOccurrenceRepository,
   PostgresqlIncidentActionRepository,
+  PostgresqlOperateRecoveryFenceError,
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
+import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import {
   firstPage,
+  headOnlyPage,
   registration,
   secondPage,
 } from "../execution-publication-fixture.ts";
@@ -31,6 +32,14 @@ import {
   migrateOperateDatabase,
   resetOperateDatabase,
 } from "./postgresql-operate-test-support.ts";
+import {
+  observeExecution,
+  observeOccurrence,
+  prepareExecution,
+  prepareOccurrence,
+  readExecution,
+  readOccurrences,
+} from "./postgresql-projection-fixture.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -149,26 +158,49 @@ if (baseUrl === undefined) {
       locator: registration.locator,
     });
     const exactRegistration = { ...registration, ordinal };
-    await new PostgresqlExecutionPublicationRepository(runtime)
-      .applyPage(exactRegistration, firstPage());
+    await observeExecution(runtime, exactRegistration, firstPage());
     const changed = withChangedExecutionCommand(secondPage(), "changed-command");
+    const exactSuffix = await prepareExecution(runtime, exactRegistration, secondPage());
+    const changedSuffix = await prepareExecution(runtime, exactRegistration, changed);
     const left = createOperateTestRuntime(baseUrl, "operate-e1-left", 2);
     const right = createOperateTestRuntime(baseUrl, "operate-e1-right", 2);
     try {
       const outcomes = await Promise.allSettled([
-        new PostgresqlExecutionPublicationRepository(left)
-          .applyPage(exactRegistration, secondPage()),
-        new PostgresqlExecutionPublicationRepository(right)
-          .applyPage(exactRegistration, changed),
+        left.transaction(exactSuffix),
+        right.transaction(changedSuffix),
       ]);
-      assert.equal(outcomes.filter(({ status }) => status === "fulfilled").length, 1);
-      assert.equal(outcomes.filter(({ status }) => status === "rejected").length, 1);
-      const retained = await new PostgresqlExecutionPublicationRepository(runtime)
-        .get(registration.instance.processInstanceId);
+      requireOneFenced(outcomes);
+      const retained = await readExecution(runtime, registration.instance.processInstanceId);
       assert.equal(retained?.headRevision, 3);
       assert.equal(retained?.batches.length, 2);
     } finally {
       await Promise.all([left.close(), right.close()]);
+    }
+  });
+
+  test("a writer that waited for another one judges what that one left, not what it saw before it waited", async () => {
+    const ordinal = await new PostgresqlProcessInstanceRepository(runtime).recordConfirmed({
+      instance: registration.instance,
+      locator: registration.locator,
+    });
+    const exactRegistration = { ...registration, ordinal };
+    await observeExecution(runtime, exactRegistration, firstPage());
+    const suffix = await prepareExecution(runtime, exactRegistration, secondPage());
+    const sameHead = await prepareExecution(runtime, exactRegistration, headOnlyPage(2, true));
+    const waiting = createOperateTestRuntime(baseUrl, "operate-e1-waiting", 2);
+    try {
+      let waited: Promise<PromiseSettledResult<void>[]> | undefined;
+      await runtime.transaction(async (session) => {
+        await suffix(session);
+        waited = Promise.allSettled([waiting.transaction(sameHead)]);
+        await waitForLock(runtime, "operate-e1-waiting");
+      });
+      const [outcome] = await waited!;
+      assert.ok(outcome?.status === "rejected" && outcome.reason instanceof PostgresqlOperateRecoveryFenceError);
+      const retained = await readExecution(runtime, registration.instance.processInstanceId);
+      assert.deepEqual([retained?.headRevision, retained?.batches.length], [3, 2]);
+    } finally {
+      await waiting.close();
     }
   });
 
@@ -179,25 +211,20 @@ if (baseUrl === undefined) {
       locator: occurrenceRegistration.locator,
     });
     const exactRegistration = { ...occurrenceRegistration, ordinal };
-    await new PostgresqlExecutionPublicationRepository(runtime).replaceFromPages(
-      exactRegistration,
-      [firstPage(), secondPage()],
-    );
-    await new PostgresqlFlowNodeOccurrenceRepository(runtime)
-      .applyPage(exactRegistration, occurrenceFirstPage());
+    await observeExecution(runtime, exactRegistration, firstPage());
+    await observeOccurrence(runtime, exactRegistration, occurrenceFirstPage());
+    await observeExecution(runtime, exactRegistration, secondPage());
+    const completing = await prepareOccurrence(runtime, exactRegistration, occurrenceSecondPage());
+    const cancelling = await prepareOccurrence(runtime, exactRegistration, cancellingSecondPage());
     const left = createOperateTestRuntime(baseUrl, "operate-occurrence-left", 2);
     const right = createOperateTestRuntime(baseUrl, "operate-occurrence-right", 2);
     try {
       const outcomes = await Promise.allSettled([
-        new PostgresqlFlowNodeOccurrenceRepository(left)
-          .applyPage(exactRegistration, occurrenceSecondPage()),
-        new PostgresqlFlowNodeOccurrenceRepository(right)
-          .applyPage(exactRegistration, cancellingSecondPage()),
+        left.transaction(completing),
+        right.transaction(cancelling),
       ]);
-      assert.equal(outcomes.filter(({ status }) => status === "fulfilled").length, 1);
-      assert.equal(outcomes.filter(({ status }) => status === "rejected").length, 1);
-      const retained = await new PostgresqlFlowNodeOccurrenceRepository(runtime)
-        .get(registration.instance.processInstanceId);
+      requireOneFenced(outcomes);
+      const retained = await readOccurrences(runtime, registration.instance.processInstanceId);
       assert.equal(retained?.occurrences.length, 2);
       assert.equal(
         retained?.occurrences[1]?.terminal,
@@ -207,6 +234,25 @@ if (baseUrl === undefined) {
       await Promise.all([left.close(), right.close()]);
     }
   });
+}
+
+function requireOneFenced(outcomes: readonly PromiseSettledResult<void>[]): void {
+  const rejected = outcomes.filter((outcome) => outcome.status === "rejected");
+  assert.equal(rejected.length, 1);
+  assert.ok(rejected[0]?.reason instanceof PostgresqlOperateRecoveryFenceError);
+}
+
+/** Returns once a statement of `applicationName` waits for a lock; the server says so. */
+async function waitForLock(runtime: PostgresqlRuntime, applicationName: string): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const waiting = await runtime.query({
+      text: "SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock'",
+      values: [applicationName],
+    });
+    if (waiting.rows.length > 0) return;
+    await runtime.query({ text: "SELECT pg_sleep(0.01)" });
+  }
+  assert.fail(`${applicationName} never waited for a lock`);
 }
 
 function withChangedIncidentElementId(

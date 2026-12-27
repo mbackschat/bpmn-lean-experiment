@@ -80,8 +80,9 @@ export function applyExecutionPublicationPage(
   }
 
   // A head page may carry no `current` when the engine's head moved while it read the state; the state already
-  // retained at this same revision is still the state committed there, so it is kept rather than discarded.
-  const retainedCurrent = prior.current !== null && prior.current.revision === headRevision
+  // retained at this same revision is still the state committed there, so it is kept rather than discarded. A page that
+  // ends before its producer's head shows that the retained state is an earlier one.
+  const retainedCurrent = headRevision === page.headRevision && prior.current?.revision === headRevision
     ? prior.current
     : null;
   const current = page.current === null ? retainedCurrent : structuredClone(page.current);

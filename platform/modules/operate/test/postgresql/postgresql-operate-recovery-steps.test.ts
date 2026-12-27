@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 
 import {
@@ -9,8 +10,6 @@ import {
   ExecutionPublicationProjectionStatus,
   FlowNodeOccurrenceProjectionStatus,
   OperatePostgresqlRecoveryFamily,
-  PostgresqlExecutionPublicationRepository,
-  PostgresqlFlowNodeOccurrenceRepository,
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
@@ -20,6 +19,8 @@ import type {
 import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { PostgresqlRecoveryLeaseStore, RecoveryHandlerOutcomeKind, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryHandlerOutcome } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   PostgresqlExecutionRecoveryStep,
@@ -35,6 +36,7 @@ import {
 } from "@bpmn-lean/platform-operate";
 import {
   current,
+  failedPage,
   firstPage,
   headOnlyPage,
   headPageWithoutCurrent,
@@ -51,6 +53,13 @@ import {
   migrateOperateDatabase,
   resetOperateDatabase,
 } from "./postgresql-operate-test-support.ts";
+import {
+  candidateKey,
+  observeExecution,
+  observeOccurrence,
+  readExecution,
+  readOccurrences,
+} from "./postgresql-projection-fixture.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -72,7 +81,6 @@ if (baseUrl === undefined) {
   test("execution preparation is read-only and applies one page outside the gateway call", async () => {
     await resetOperateDatabase(runtime);
     const exactRegistration = await register(runtime);
-    const repository = new PostgresqlExecutionPublicationRepository(runtime);
     let gatewayCalls = 0;
     let transactionCalls = 0;
     const step = new PostgresqlExecutionRecoveryStep({
@@ -91,10 +99,10 @@ if (baseUrl === undefined) {
     assertComplete(prepared);
     assert.equal(gatewayCalls, 1);
     assert.equal(transactionCalls, 0);
-    assert.equal(await repository.get(registration.instance.processInstanceId), null);
+    assert.equal(await readExecution(runtime, registration.instance.processInstanceId), null);
 
     await runtime.transaction(async (session) => await prepared.apply(session));
-    const first = await repository.get(registration.instance.processInstanceId);
+    const first = await readExecution(runtime, registration.instance.processInstanceId);
     assert.equal(first?.headRevision, 2);
     assert.equal(first?.producerHeadRevision, 3);
     assert.equal(first?.status, ExecutionPublicationProjectionStatus.Healthy);
@@ -120,15 +128,14 @@ if (baseUrl === undefined) {
     const preparedNext = await next.prepare(candidateKey(exactRegistration));
     assertComplete(preparedNext);
     await runtime.transaction(async (session) => await preparedNext.apply(session));
-    assert.equal((await repository.get(registration.instance.processInstanceId))?.headRevision, 3);
+    assert.equal((await readExecution(runtime, registration.instance.processInstanceId))?.headRevision, 3);
     assert.equal(gatewayCalls, 2);
   });
 
-  test("execution apply rejects a lost expected cursor while the legacy mark would regress it", async () => {
+  test("execution apply rejects a lost expected cursor", async () => {
     await resetOperateDatabase(runtime);
     const exactRegistration = await register(runtime);
-    const repository = new PostgresqlExecutionPublicationRepository(runtime);
-    await repository.applyPage(exactRegistration, firstPage());
+    await observeExecution(runtime, exactRegistration, firstPage());
     const step = new PostgresqlExecutionRecoveryStep({
       runtime,
       gateway: {
@@ -148,22 +155,14 @@ if (baseUrl === undefined) {
       runtime.transaction(async (session) => await workerA.apply(session)),
       PostgresqlOperateRecoveryFenceError,
     );
-    const retained = await repository.get(registration.instance.processInstanceId);
+    const retained = await readExecution(runtime, registration.instance.processInstanceId);
     assert.equal(retained?.headRevision, 3);
     assert.equal(retained?.status, ExecutionPublicationProjectionStatus.Healthy);
-
-    await repository.mark(exactRegistration, ExecutionPublicationProjectionStatus.Gap);
-    assert.equal(
-      (await repository.get(registration.instance.processInstanceId))?.status,
-      ExecutionPublicationProjectionStatus.Gap,
-      "the old unfenced mark directly demonstrates the downgrade the prepared step avoids",
-    );
   });
 
   test("execution apply participates in caller rollback without retaining a suffix", async () => {
     await resetOperateDatabase(runtime);
     const exactRegistration = await register(runtime);
-    const repository = new PostgresqlExecutionPublicationRepository(runtime);
     const prepared = await new PostgresqlExecutionRecoveryStep({
       runtime,
       gateway: {
@@ -178,9 +177,37 @@ if (baseUrl === undefined) {
       await prepared.apply(session);
       throw new Error("force rollback after prepared apply");
     }), /force rollback/u);
-    assert.equal(await repository.get(registration.instance.processInstanceId), null);
+    assert.equal(await readExecution(runtime, registration.instance.processInstanceId), null);
     assert.equal(await countExecutionBatches(runtime), 0);
   });
+
+  for (const message of [null, "", "échec 😀\u0000"]) {
+    test(`exact failed bytes survive another process of the worker and refuse a changed failure (${JSON.stringify(message)})`, async () => {
+      await resetOperateDatabase(runtime);
+      const exact = await register(runtime);
+      const suffix = failedPage(message);
+      for (const [applicationName, page] of [["failed-prefix-writer", firstPage(3)], ["failed-suffix-writer", suffix]] as const) {
+        const writer = createOperateTestRuntime(baseUrl, applicationName, 2);
+        try {
+          await observeExecution(writer, exact, page);
+        } finally {
+          await writer.close();
+        }
+      }
+      const { processInstanceId } = registration.instance;
+      const stored = await readExecution(runtime, processInstanceId);
+      assert.deepEqual([stored?.batches, stored?.current], [[...firstPage(3).batches, ...suffix.batches], suffix.current]);
+
+      const sameHead = { ...headOnlyPage(3, false), current: suffix.current };
+      await observeExecution(runtime, exact, sameHead);
+      const changed = await new PostgresqlExecutionRecoveryStep({
+        runtime,
+        gateway: { observe: async () => ({ kind: "available", page: { ...sameHead, current: failedPage("substituted").current } }) },
+      }).prepare(candidateKey(exact));
+      assert.deepEqual([changed.kind, "code" in changed && changed.code], ["fail", PostgresqlOperateRecoveryFailureCode.ChangedOverlap]);
+      assert.deepEqual(await readExecution(runtime, processInstanceId), stored);
+    });
+  }
 
   test("execution stale, closed, retry, and failure results never write classifications", async () => {
     await resetOperateDatabase(runtime);
@@ -256,14 +283,13 @@ if (baseUrl === undefined) {
         expected.detail,
       );
     }
-    assert.equal(
-      await new PostgresqlExecutionPublicationRepository(runtime)
-        .get(registration.instance.processInstanceId),
-      null,
-    );
+    assert.equal(await readExecution(runtime, registration.instance.processInstanceId), null);
 
-    const repository = new PostgresqlExecutionPublicationRepository(runtime);
-    await repository.mark(active, ExecutionPublicationProjectionStatus.Gap);
+    await observeExecution(runtime, active, firstPage());
+    await runtime.query({
+      text: "UPDATE bpmn_platform.operate_execution_publications SET status = 'gap' WHERE process_instance_id = $1",
+      values: [candidateKey(active)],
+    });
     let retainedGapGatewayCalls = 0;
     const retainedGap = await new PostgresqlExecutionRecoveryStep({
       runtime,
@@ -283,19 +309,11 @@ if (baseUrl === undefined) {
     );
     assert.equal("apply" in retainedGap, false);
     assert.equal(retainedGapGatewayCalls, 0);
-    await runtime.query({
-      text: `
-        DELETE FROM bpmn_platform.operate_execution_publications
-        WHERE process_instance_id = $1
-      `,
-      values: [candidateKey(active)],
-    });
 
-    await repository.applyPage(active, firstPage());
     await runtime.query({
       text: `
         UPDATE bpmn_platform.operate_execution_publications
-        SET identity_json = '{}'
+        SET status = 'healthy', identity_json = '{}'
         WHERE process_instance_id = $1
       `,
       values: [candidateKey(active)],
@@ -321,8 +339,7 @@ if (baseUrl === undefined) {
   test("execution preparation retries a head page whose state the engine could not read yet", async () => {
     await resetOperateDatabase(runtime);
     const active = await register(runtime);
-    const repository = new PostgresqlExecutionPublicationRepository(runtime);
-    await repository.applyPage(active, headPageWithoutCurrent(firstPage()));
+    await observeExecution(runtime, active, headPageWithoutCurrent(firstPage()));
     const unread = await new PostgresqlExecutionRecoveryStep({
       runtime,
       gateway: {
@@ -345,7 +362,7 @@ if (baseUrl === undefined) {
     }).prepare(candidateKey(active));
     assertComplete(read);
     await runtime.transaction(async (session) => await read.apply(session));
-    assert.deepEqual((await repository.get(registration.instance.processInstanceId))?.current, current(2));
+    assert.deepEqual((await readExecution(runtime, registration.instance.processInstanceId))?.current, current(2));
   });
 
   test("occurrence preparation makes zero gateway calls until complete healthy E1 exists", async () => {
@@ -366,10 +383,12 @@ if (baseUrl === undefined) {
       .prepare(candidateKey(exactRegistration));
     assertRetry(result, PostgresqlOperateRecoveryRetryReason.ExecutionAuthorityNotReady);
 
-    const executions = new PostgresqlExecutionPublicationRepository(runtime);
-    await executions.applyPage(exactRegistration, firstPage());
-    const occurrences = new PostgresqlFlowNodeOccurrenceRepository(runtime);
-    await occurrences.mark(exactRegistration, FlowNodeOccurrenceProjectionStatus.Gap);
+    await observeExecution(runtime, exactRegistration, firstPage());
+    await observeOccurrence(runtime, exactRegistration, occurrenceFirstPage());
+    await runtime.query({
+      text: "UPDATE bpmn_platform.operate_flow_node_occurrence_publications SET status = 'gap' WHERE process_instance_id = $1",
+      values: [candidateKey(exactRegistration)],
+    });
     result = await new PostgresqlFlowNodeOccurrenceRecoveryStep({ runtime, gateway })
       .prepare(candidateKey(exactRegistration));
     assert.equal(result.kind, PostgresqlOperateRecoveryStepKind.Fail);
@@ -409,8 +428,7 @@ if (baseUrl === undefined) {
 
     await resetOperateDatabase(runtime);
     exactRegistration = await register(runtime);
-    await new PostgresqlExecutionPublicationRepository(runtime)
-      .applyPage(exactRegistration, firstPage(3));
+    await observeExecution(runtime, exactRegistration, firstPage(3));
     result = await new PostgresqlFlowNodeOccurrenceRecoveryStep({ runtime, gateway })
       .prepare(candidateKey(exactRegistration));
     assertRetry(result, PostgresqlOperateRecoveryRetryReason.ExecutionAuthorityNotReady);
@@ -420,10 +438,8 @@ if (baseUrl === undefined) {
   test("occurrence recovery applies one E1-authorized page and fences a stale worker", async () => {
     await resetOperateDatabase(runtime);
     const exactRegistration = await register(runtime);
-    const executions = new PostgresqlExecutionPublicationRepository(runtime);
-    await executions.applyPage(exactRegistration, firstPage(3));
-    await executions.applyPage(exactRegistration, secondPage());
-    const occurrences = new PostgresqlFlowNodeOccurrenceRepository(runtime);
+    await observeExecution(runtime, exactRegistration, firstPage(3));
+    await observeExecution(runtime, exactRegistration, secondPage());
     const firstStep = new PostgresqlFlowNodeOccurrenceRecoveryStep({
       runtime,
       gateway: {
@@ -438,10 +454,10 @@ if (baseUrl === undefined) {
     });
     const preparedFirst = await firstStep.prepare(candidateKey(exactRegistration));
     assertComplete(preparedFirst);
-    assert.equal(await occurrences.get(registration.instance.processInstanceId), null);
+    assert.equal(await readOccurrences(runtime, registration.instance.processInstanceId), null);
     await runtime.transaction(async (session) => await preparedFirst.apply(session));
     assert.deepEqual(
-      pickOccurrence(await occurrences.get(registration.instance.processInstanceId)),
+      pickOccurrence(await readOccurrences(runtime, registration.instance.processInstanceId)),
       { status: FlowNodeOccurrenceProjectionStatus.Healthy, head: 2, producer: 3 },
     );
 
@@ -467,7 +483,7 @@ if (baseUrl === undefined) {
       PostgresqlOperateRecoveryFenceError,
     );
     assert.deepEqual(
-      pickOccurrence(await occurrences.get(registration.instance.processInstanceId)),
+      pickOccurrence(await readOccurrences(runtime, registration.instance.processInstanceId)),
       { status: FlowNodeOccurrenceProjectionStatus.Healthy, head: 3, producer: 3 },
     );
   });
@@ -475,12 +491,10 @@ if (baseUrl === undefined) {
   test("occurrence recovery retries when Product 1 advances beyond retained E1 authority", async () => {
     await resetOperateDatabase(runtime);
     const exactRegistration = await register(runtime);
-    const executions = new PostgresqlExecutionPublicationRepository(runtime);
-    await executions.applyPage(exactRegistration, firstPage(3));
-    await executions.applyPage(exactRegistration, secondPage());
-    const occurrences = new PostgresqlFlowNodeOccurrenceRepository(runtime);
-    await occurrences.applyPage(exactRegistration, occurrenceFirstPage(3));
-    await occurrences.applyPage(exactRegistration, occurrenceSecondPage());
+    await observeExecution(runtime, exactRegistration, firstPage(3));
+    await observeExecution(runtime, exactRegistration, secondPage());
+    await observeOccurrence(runtime, exactRegistration, occurrenceFirstPage(3));
+    await observeOccurrence(runtime, exactRegistration, occurrenceSecondPage());
 
     const result = await new PostgresqlFlowNodeOccurrenceRecoveryStep({
       runtime,
@@ -495,12 +509,79 @@ if (baseUrl === undefined) {
     assertRetry(result, PostgresqlOperateRecoveryRetryReason.ExecutionAuthorityNotReady);
   });
 
+  test("an execution stored without its state delays the occurrences and never ends their recovery", async () => {
+    await resetOperateDatabase(runtime);
+    await register(runtime);
+    const { CommittedExecution, FlowNodeOccurrence } = OperatePostgresqlRecoveryFamily;
+    await runtime.query({
+      text: "DELETE FROM bpmn_platform.recovery_leases WHERE family = ANY($1::text[])",
+      values: [[CommittedExecution, FlowNodeOccurrence]],
+    });
+    const recover = async (
+      family: OperatePostgresqlRecoveryFamily,
+      Step: typeof PostgresqlExecutionRecoveryStep | typeof PostgresqlFlowNodeOccurrenceRecoveryStep,
+      page: unknown,
+    ) => {
+      const step = new Step({ runtime, gateway: { observe: async () => ({ kind: "available", page }) } });
+      const candidates = new PostgresqlOperateRecoveryCandidateSource(runtime);
+      const { claimed, completed, retried, permanentlyFailed, errors } = await new RecoveryLoop(
+        new PostgresqlRecoveryLeaseStore(runtime),
+        {
+          family,
+          workerId: new TextEncoder().encode("worker"),
+          batchSize: 1,
+          leaseDurationMs: 30_000,
+          itemDeadlineMs: 10_000,
+          retryDelayMs: 0,
+          concurrency: 1,
+          pollingDelayMs: 1,
+          createLeaseToken: randomUUID,
+          listCandidateKeys: async () => await candidates.listCandidateKeys(family, 10),
+          handle: async (lease): Promise<RecoveryHandlerOutcome> => {
+            const result = await step.prepare(lease.itemKey);
+            switch (result.kind) {
+              case PostgresqlOperateRecoveryStepKind.Complete:
+                return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+              case PostgresqlOperateRecoveryStepKind.Retry:
+                return { kind: RecoveryHandlerOutcomeKind.Retry };
+              case PostgresqlOperateRecoveryStepKind.Fail:
+                return {
+                  kind: RecoveryHandlerOutcomeKind.Fail,
+                  failureCode: result.code,
+                  failureEvidence: new TextEncoder().encode(result.evidence),
+                };
+            }
+          },
+        },
+      ).runOnce();
+      return { claimed, completed, retried, permanentlyFailed, errors };
+    };
+    const executions = async (page: unknown) => await recover(CommittedExecution, PostgresqlExecutionRecoveryStep, page);
+    const occurrences = async (page: unknown) => await recover(FlowNodeOccurrence, PostgresqlFlowNodeOccurrenceRecoveryStep, page);
+    const completed = { claimed: 1, completed: 1, retried: 0, permanentlyFailed: 0, errors: 0 };
+
+    assert.deepEqual(await executions(firstPage()), completed);
+    assert.deepEqual(await occurrences(occurrenceFirstPage()), completed);
+    assert.deepEqual(await executions(headPageWithoutCurrent(secondPage())), completed);
+    for (const attempt of [1, 2]) {
+      assert.deepEqual(
+        await occurrences(occurrenceSecondPage()),
+        { ...completed, completed: 0, retried: 1 },
+        `attempt ${attempt}`,
+      );
+    }
+    assert.deepEqual(await executions(headOnlyPage(3, true)), completed);
+    assert.deepEqual(await occurrences(occurrenceSecondPage()), completed);
+    assert.deepEqual(
+      pickOccurrence(await readOccurrences(runtime, registration.instance.processInstanceId)),
+      { status: FlowNodeOccurrenceProjectionStatus.Healthy, head: 3, producer: 3 },
+    );
+  });
+
   test("occurrence apply rollback retains neither header nor suffix", async () => {
     await resetOperateDatabase(runtime);
     const exactRegistration = await register(runtime);
-    const executions = new PostgresqlExecutionPublicationRepository(runtime);
-    await executions.applyPage(exactRegistration, firstPage());
-    const occurrences = new PostgresqlFlowNodeOccurrenceRepository(runtime);
+    await observeExecution(runtime, exactRegistration, firstPage());
     const prepared = await new PostgresqlFlowNodeOccurrenceRecoveryStep({
       runtime,
       gateway: {
@@ -515,7 +596,7 @@ if (baseUrl === undefined) {
       await prepared.apply(session);
       throw new Error("force occurrence rollback");
     }), /occurrence rollback/u);
-    assert.equal(await occurrences.get(registration.instance.processInstanceId), null);
+    assert.equal(await readOccurrences(runtime, registration.instance.processInstanceId), null);
     assert.equal(await countOccurrenceBatches(runtime), 0);
   });
 }
@@ -542,10 +623,6 @@ async function closeRegistration(
     `,
     values: [candidateKey(exactRegistration)],
   });
-}
-
-function candidateKey(exactRegistration: OperateProcessRegistration): Uint8Array {
-  return new TextEncoder().encode(exactRegistration.instance.processInstanceId);
 }
 
 function textKeys(keys: readonly Uint8Array[]): readonly string[] {
@@ -597,7 +674,7 @@ async function countOccurrenceBatches(runtime: PostgresqlRuntime): Promise<numbe
 }
 
 function pickOccurrence(
-  image: Awaited<ReturnType<PostgresqlFlowNodeOccurrenceRepository["get"]>>,
+  image: Awaited<ReturnType<typeof readOccurrences>>,
 ): Readonly<{ status: string | undefined; head: number | undefined; producer: number | null | undefined }> {
   return {
     status: image?.status,

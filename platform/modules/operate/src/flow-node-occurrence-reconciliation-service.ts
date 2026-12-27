@@ -5,6 +5,7 @@ import {
 import type { FlowNodeOccurrencePage } from "@bpmn-lean/platform-contracts";
 
 import {
+  FlowNodeOccurrenceAuthorityNotReadyError,
   FlowNodeOccurrenceIntegrityError,
   FlowNodeOccurrenceProjectionStatus,
   FlowNodeOccurrenceStoredValueError,
@@ -42,7 +43,8 @@ export type FlowNodeOccurrenceReconciliationServiceOptions = Readonly<{
 
 /**
  * Reconciles only strict public suffixes from the exact retained occurrence cursor; paging is complete when a page
- * reaches the producer head. An engine `integrityFailure` is classified `gap`, like a local integrity failure.
+ * reaches the producer head. An engine `integrityFailure` is classified `gap`, like a local integrity failure. While the
+ * execution cannot admit the page yet the answer is `unavailable`, and nothing is marked, so that a later call goes on.
  */
 export class FlowNodeOccurrenceReconciliationService {
   readonly #options: Required<FlowNodeOccurrenceReconciliationServiceOptions>;
@@ -121,6 +123,9 @@ export class FlowNodeOccurrenceReconciliationService {
               ? await this.#options.publications.replaceFromPages(registration, pages)
               : await this.#options.publications.applyPage(registration, result.page);
           } catch (error: unknown) {
+            if (error instanceof FlowNodeOccurrenceAuthorityNotReadyError) {
+              return { kind: FlowNodeOccurrenceReconciliationKind.Unavailable };
+            }
             if (isIntegrityFailure(error)) {
               await this.#mark(registration, FlowNodeOccurrenceProjectionStatus.Gap);
               return { kind: FlowNodeOccurrenceReconciliationKind.Gap };

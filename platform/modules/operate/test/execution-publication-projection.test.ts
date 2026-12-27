@@ -62,6 +62,12 @@ test("keeps the state retained at its revision when a head page carries none", (
   assert.equal(advanced.current, null);
 });
 
+test("drops the retained state once a page shows that the producer is ahead of it", () => {
+  const prior = applyExecutionPublicationPage(createEmptyExecutionPublicationProjection(identity), firstPage());
+  const behind = applyExecutionPublicationPage(prior, firstPage(3));
+  assert.deepEqual([behind.headRevision, behind.producerHeadRevision, behind.current], [2, 3, null]);
+});
+
 test("rejects a state that changed at an accepted revision", () => {
   const prior = applyExecutionPublicationPage(
     createEmptyExecutionPublicationProjection(identity),

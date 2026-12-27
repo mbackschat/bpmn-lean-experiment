@@ -74,7 +74,6 @@ export class PostgresqlExecutionRecoveryStep {
       stored = await readStoredExecutionPublication(
         this.#options.runtime,
         processInstanceId,
-        false,
       );
     } catch (error: unknown) {
       if (error instanceof ExecutionPublicationStoredValueError) {

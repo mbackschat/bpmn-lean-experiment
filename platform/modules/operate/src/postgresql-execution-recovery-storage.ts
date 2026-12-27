@@ -14,6 +14,7 @@ import {
   projectionIdentityFromRegistration,
 } from "./execution-publication-projection.js";
 import {
+  lockProjectedInstance,
   readStoredExecutionPublication,
   sameCanonicalValue,
   writeAppliedExecutionPublication,
@@ -21,18 +22,16 @@ import {
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { PostgresqlOperateRecoveryFenceError } from "./postgresql-operate-recovery-step.js";
 
-/** Applies one prepared suffix inside the caller's existing lease-fenced transaction. */
+/** Applies one prepared suffix inside the caller's existing lease-fenced transaction. Nothing else writes executions. */
 export async function applyPreparedExecutionPublicationPage(
   session: PostgresqlSession,
   expectedRegistration: OperateProcessRegistration,
   expectedImage: ExecutionPublicationProjectionImage | null,
   page: ExecutionPublicationPage,
 ): Promise<void> {
-  const stored = await readStoredExecutionPublication(
-    session,
-    expectedRegistration.instance.processInstanceId,
-    true,
-  );
+  const { processInstanceId } = expectedRegistration.instance;
+  await lockProjectedInstance(session, processInstanceId);
+  const stored = await readStoredExecutionPublication(session, processInstanceId);
   if (
     stored === null ||
     !sameCanonicalValue(stored.registration, expectedRegistration) ||

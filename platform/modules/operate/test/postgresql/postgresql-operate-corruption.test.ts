@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 
 import {
-  PostgresqlExecutionPublicationRepository,
-  PostgresqlFlowNodeOccurrenceRepository,
   PostgresqlIncidentActionRepository,
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
@@ -31,6 +29,12 @@ import {
   migrateOperateDatabase,
   resetOperateDatabase,
 } from "./postgresql-operate-test-support.ts";
+import {
+  observeExecution,
+  observeOccurrence,
+  readExecution,
+  readOccurrences,
+} from "./postgresql-projection-fixture.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -203,7 +207,7 @@ if (baseUrl === undefined) {
   });
 
   test("E1 header and batch canonical or redundant corruption fails closed", async () => {
-    const { repository, processInstanceId } = await prepareExecution();
+    const processInstanceId = await prepareExecution();
     await runtime.query({
       text: `
         UPDATE bpmn_platform.operate_execution_publications
@@ -212,7 +216,7 @@ if (baseUrl === undefined) {
       `,
       values: [Buffer.from(processInstanceId, "utf8")],
     });
-    await assert.rejects(repository.get(processInstanceId), {
+    await assert.rejects(readExecution(runtime, processInstanceId), {
       name: "ExecutionPublicationStoredValueError",
     });
     await runtime.query({
@@ -231,13 +235,13 @@ if (baseUrl === undefined) {
       `,
       values: [Buffer.from("changed-command", "utf8"), Buffer.from(processInstanceId, "utf8")],
     });
-    await assert.rejects(repository.get(processInstanceId), {
+    await assert.rejects(readExecution(runtime, processInstanceId), {
       name: "ExecutionPublicationStoredValueError",
     });
   });
 
-  test("occurrence batch and row corruption fails closed and one get uses one query", async () => {
-    const { repository, processInstanceId } = await prepareOccurrence();
+  test("occurrence batch and row corruption fails closed and each read uses one query", async () => {
+    const processInstanceId = await prepareOccurrence();
     let queryCount = 0;
     const countedRuntime: PostgresqlRuntime = {
       query: async (query: Parameters<typeof runtime.query>[0]) => {
@@ -249,12 +253,9 @@ if (baseUrl === undefined) {
       databaseClockEpochMs: async () => await runtime.databaseClockEpochMs(),
       close: async () => await runtime.close(),
     };
-    assert.equal(
-      (await new PostgresqlFlowNodeOccurrenceRepository(countedRuntime)
-        .get(processInstanceId))?.headRevision,
-      3,
-    );
-    assert.equal(queryCount, 1);
+    assert.equal((await readOccurrences(countedRuntime, processInstanceId))?.headRevision, 3);
+    assert.equal((await readExecution(countedRuntime, processInstanceId))?.headRevision, 3);
+    assert.equal(queryCount, 2);
     await runtime.query({
       text: `
         UPDATE bpmn_platform.operate_flow_node_occurrence_batches
@@ -263,7 +264,7 @@ if (baseUrl === undefined) {
       `,
       values: [Buffer.from("changed-command", "utf8"), Buffer.from(processInstanceId, "utf8")],
     });
-    await assert.rejects(repository.get(processInstanceId), {
+    await assert.rejects(readOccurrences(runtime, processInstanceId), {
       name: "FlowNodeOccurrenceStoredValueError",
     });
     await runtime.query({
@@ -282,7 +283,7 @@ if (baseUrl === undefined) {
       `,
       values: [Buffer.from(processInstanceId, "utf8")],
     });
-    await assert.rejects(repository.get(processInstanceId), {
+    await assert.rejects(readOccurrences(runtime, processInstanceId), {
       name: "FlowNodeOccurrenceStoredValueError",
     });
   });
@@ -293,12 +294,8 @@ if (baseUrl === undefined) {
       instance: registration.instance,
       locator: registration.locator,
     });
-    const repository = new PostgresqlExecutionPublicationRepository(runtime);
-    await repository.applyPage({ ...registration, ordinal }, firstPage());
-    return {
-      repository,
-      processInstanceId: registration.instance.processInstanceId,
-    };
+    await observeExecution(runtime, { ...registration, ordinal }, firstPage());
+    return registration.instance.processInstanceId;
   }
 
   async function prepareOccurrence() {
@@ -308,15 +305,10 @@ if (baseUrl === undefined) {
       locator: occurrenceRegistration.locator,
     });
     const exactRegistration = { ...occurrenceRegistration, ordinal };
-    const executions = new PostgresqlExecutionPublicationRepository(runtime);
-    await executions.applyPage(exactRegistration, firstPage());
-    const repository = new PostgresqlFlowNodeOccurrenceRepository(runtime);
-    await repository.applyPage(exactRegistration, occurrenceFirstPage());
-    await executions.applyPage(exactRegistration, secondPage());
-    await repository.applyPage(exactRegistration, occurrenceSecondPage());
-    return {
-      repository,
-      processInstanceId: occurrenceRegistration.instance.processInstanceId,
-    };
+    await observeExecution(runtime, exactRegistration, firstPage());
+    await observeOccurrence(runtime, exactRegistration, occurrenceFirstPage());
+    await observeExecution(runtime, exactRegistration, secondPage());
+    await observeOccurrence(runtime, exactRegistration, occurrenceSecondPage());
+    return occurrenceRegistration.instance.processInstanceId;
   }
 }
