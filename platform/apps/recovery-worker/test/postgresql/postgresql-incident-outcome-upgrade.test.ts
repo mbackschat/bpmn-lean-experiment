@@ -89,7 +89,7 @@ if (baseUrl === undefined) {
     const storedBefore = await stored();
     const auditBefore = await sink.search({ limit: 100 });
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
-    assert.deepEqual((await runtime.query({ text: "SELECT epoch FROM bpmn_platform_meta.schema_epoch" })).rows, [{ epoch: 26 }]);
+    assert.deepEqual((await runtime.query({ text: "SELECT epoch FROM bpmn_platform_meta.schema_epoch" })).rows, [{ epoch: 27 }]);
     assert.deepEqual(await stored(), storedBefore);
     assert.deepEqual(await sink.search({ limit: 100 }), auditBefore);
 

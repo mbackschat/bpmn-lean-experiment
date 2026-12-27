@@ -293,6 +293,34 @@ test("a repeat under one action that submits other fields is a conflict, whateve
   }
 });
 
+test("a repeat of an action whose named fields an upgrade could not know is a conflict", async () => {
+  const [earlier, harness] = [await createHarness(), await createHarness()];
+  const request = structuredRequest("abort", { resolutionReason: "Duplicate", riskFlags: ["high"] });
+  try {
+    await claim(earlier);
+    await earlier.service.completeTask("abort-1", request);
+    const binding = (await earlier.repository.getCompletionAction("abort-1"))?.binding;
+    if (binding === undefined || !("structuredCompletion" in binding)) assert.fail("the structured action is stored");
+    await claim(harness);
+    // As migration 0027 leaves it: the resolution variable is among the names, which no request can send.
+    const submittedKeys = binding.structuredCompletion.submittedValues.map(({ key }) => key);
+    assert.deepEqual(submittedKeys, ["resolution", "resolutionReason", "riskFlags"]);
+    assert.equal((await harness.repository.reserveCompletion({
+      binding: { ...binding, structuredCompletion: { ...binding.structuredCompletion, submittedKeys } },
+      audit: {
+        eventId: "reserved-1", actorId: binding.actorId, recordedAt: "2026-08-16T10:00:00.000Z",
+        hostingProcessInstanceId: binding.task.hostingProcessInstanceId, taskId: binding.task.taskId,
+        action: { kind: "completion", actionId: "abort-1", outcome: "reserved" },
+      },
+    })).kind, "reserved");
+    assert.deepEqual(await harness.service.completeTask("abort-1", request), { kind: "conflict" });
+    assert.equal(harness.completionCalls, 0);
+  } finally {
+    await earlier.close();
+    await harness.close();
+  }
+});
+
 test("a repeat that names the same fields in another order is the same request", async () => {
   const harness = await createHarness();
   try {

@@ -12,6 +12,8 @@ The migration cannot repair a completion whose claim had already passed on befor
 
 Migration 0022 refuses to run while a recovery Worker holds a snapshot item, and an earlier Worker left running after it can make a list unavailable for good. The [shared persistence proposal](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#snapshot-items-an-earlier-worker-failed) says how to see both and where the earlier diagnoses stay.
 
+Across migration 0027 an earlier server that goes on running cannot read a structured completion any more, and stores new ones without the names of their submitted fields, which the new epoch cannot read. After it, a user who repeats a structured completion sent before the upgrade is told a conflict; the recovery Worker [still finishes the action](../../../docs/BPM-PLATFORM-STRUCTURED-HUMAN-WORK-SPEC.md).
+
 ## Tests
 
 The ordinary package loop is database-free:
