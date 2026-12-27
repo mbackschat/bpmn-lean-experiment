@@ -165,13 +165,15 @@ test("a memory population refuses the broadcast alike, leaves every instance wai
   };
   begin(180);
   const held = new Map(chains);
+  /** The instances that took a step since, each of which holds another state object. */
+  const stepped = () => [...chains].filter(([id, { state }]) => held.get(id)?.state !== state).length;
   const send = (commandId: string) => {
     const answered = memory.command(commandId, "broadcast", { ...recall, commandId }, commandId, 1);
     assert.ok("answer" in answered);
     return (answered.answer as unknown as { readonly resolution: Resolution }).resolution;
   };
   assert.deepEqual(send("wide"), refusal);
-  assert.deepEqual([...chains], [...held], "no instance took a step");
+  assert.equal(stepped(), 0, "no instance took a step");
   for (const instanceId of [...chains.keys()].slice(160)) {
     const { deploymentId, state } = chains.get(instanceId)!;
     memory.committed(instanceId, deploymentId, program, { ...state, status: "cancelled" as State["status"] }, "cancel");
@@ -179,4 +181,5 @@ test("a memory population refuses the broadcast alike, leaves every instance wai
   }
   assert.deepEqual(send("wide"), refusal, "the first answer stands");
   assert.deepEqual(send("fits").entries?.map((entry) => entry.kind), Array.from({ length: 160 }, () => "delivered"));
+  assert.equal(stepped(), 160);
 });
