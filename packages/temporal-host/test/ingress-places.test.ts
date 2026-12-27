@@ -27,7 +27,7 @@ const { answerReserve, restingIngressBytes } = await load("population-carry") as
 const { packMessageScan, packReceivers } = await load("population-scan") as typeof import("../src/population-scan.ts");
 const { noRecords } = await load("population-keys") as typeof import("../src/population-keys.ts");
 const { fireTimerStart } = await load("timer-firing") as typeof import("../src/timer-firing.ts");
-const { receiverLoad } = await load("population-fence") as typeof import("../src/population-fence.ts");
+const { receiverLoad, updateBudget } = await load("population-fence") as typeof import("../src/population-fence.ts");
 const { Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
 type Contract = import("../src/population-contract.ts").PopulationActivities;
 
@@ -36,10 +36,11 @@ const ingressId = populationIngressWorkflowId("P");
 
 /**
  * An ingress, its continuation and history bounds lowered to `lowered`, with `published` orders waiting for their
- * Messages and `recalled` for the Signal, all registered (`orderInstances`), these under Workflow IDs of `idLength` characters.
+ * Messages and `recalled` for the Signal, all registered (`orderInstances`), these under Workflow IDs of `idLength` characters,
+ * and `starts` deployments that the Signal starts.
  */
 async function ingress(published: number, recalled = 0, continuationBytes: number | null = null,
-  lowered: { readonly idLength?: number; readonly historyBytes?: number } = {}) {
+  lowered: { readonly idLength?: number; readonly historyBytes?: number; readonly starts?: number } = {}) {
   const deployments = new Map(await Promise.all(Object.values(Order).map(async (order, index) => {
     const json = await orderProgram(order);
     return [order, { deploymentId: index + 1, json, program: kernelPort.decodeProgram(json) }] as const;
@@ -63,8 +64,8 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
   };
   /** An Update of the ingress by whoever acts. */
   const update = (name: string, request: unknown) => client.workflow.getHandle(ingressId).executeUpdate(name, { args: [request] });
-  const register = async (workflowId: string): Promise<void> => {
-    const registered = registration(workflowId);
+  const register = async (workflowId: string, as: string | null = null): Promise<void> => {
+    const registered = registration(workflowId, as);
     for (;;) {
       try {
         assert.equal(await update("register", registered), null);
@@ -76,6 +77,12 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
       }
     }
   };
+  const starts = Array.from({ length: lowered.starts ?? 0 }, (_, index) => {
+    const { program } = deployments.get(Order.Recalled)!;
+    const held = populationPort.registerSummary(populationPort.emptyRegistry, index + 1, populationPort.deploymentSummary(program), 0);
+    if (!("summary" in held)) throw new Error(held.refused);
+    return { deploymentId: index + 1, refusesVariables: false, summary: held.summary, receivers: [populationPort.startReceiver(index + 1, "Start")] };
+  });
   const calls = { scans: 0, deliveries: 0 };
   /** What a delivery waits for before it registers, so a test holds a fan-out under way, and what the shard waits for. */
   const gate = { opened: Promise.resolve(), shard: Promise.resolve() };
@@ -105,9 +112,14 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
       return { next: null, answer: action.kind === "scanMessage"
         ? { kind: "messageScan", chains: found.map(({ workflowId, program, state }) =>
           ({ workflowId, scan: packMessageScan(populationPort.messageReceivers(program, state, action.publication)) })) }
-        : { kind: "signalScan", starts: [], chains: found.map(({ workflowId, instanceId, program, state }) => ({ workflowId, instanceId,
+        : { kind: "signalScan", starts, chains: found.map(({ workflowId, instanceId, program, state }) => ({ workflowId, instanceId,
           refusesVariables: populationPort.refusesSignalVariables(program),
           receivers: packReceivers(populationPort.signalReceivers(program, state, action.address, action.emitter) as readonly JsonValue[]) })) } };
+    },
+    startPopulation: async ({ instanceId }) => {
+      // Its first waits, and those after an input it committed meanwhile: the most one receiver may bring.
+      for (let registrations = 0; registrations < updateBudget.receiver; registrations += 1) await register(chains.keys().next().value!, instanceId);
+      return { kind: "committed", instanceId, intents: [] };
     },
     readPopulationIntents: async () => null,
     settlePopulationEmit: async () => undefined,
@@ -462,6 +474,24 @@ test("a broadcast whose fan-out no Run can bring to where it is carried is refus
   assert.deepEqual(answer.resolution, { kind: "rejected", code: "host.population.historyBudget" });
   assert.ok(calls.scans > 0);
   assert.equal(calls.deliveries, 0);
+});
+
+test("a broadcast whose starts lengthen the carry past the bound goes on in the next Run before they do", async () => {
+  const starts = 160;
+  const { call, settled } = await ingress(1, 0, boundWith(44_000), { starts });
+  const budget = updateBudget as { perRun: number };
+  const { perRun } = budget;
+  try {
+    // Enough for the starts until the carry has grown, or for those from there until it fits again, and not for both.
+    budget.perRun = updateBudget.margin + 160;
+    const broadcast = call((client) => client.command("broadcast", { ...recall, commandId: "c".repeat(980),
+      variables: Array.from({ length: 44 }, (_, index) => ({ name: `v${String(index).padStart(2, "0")}`, value: { kind: "string", value: "n".repeat(860) } })) }));
+    const [answer] = await settled([broadcast]);
+    assert.ok(answer !== undefined, "not answered");
+    assert.deepEqual(reachedBy(answer), Array.from({ length: starts }, () => "started"));
+  } finally {
+    budget.perRun = perRun;
+  }
 });
 
 test("a new chain registers beside others while the population's count has room for it", async () => {

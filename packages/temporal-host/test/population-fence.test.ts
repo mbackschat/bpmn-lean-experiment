@@ -41,8 +41,8 @@ const enqueue = (state: State, commandId: string, kind: "broadcast" | "publish",
   population.enqueueCommand(frame, state, commandId, kind, command, digest, []);
 
 /** The ingress about to scan for the broadcast, beside a queue filled with what it admits. */
-function scanning(identityBytes: number): State {
-  const first = enqueue({ ...population.emptyIngress, identityBytes, identifierBytes: 20 }, "recall", "broadcast", recall);
+function scanning(identityBytes: number, broadcast: { readonly commandId: string } & JsonValue = recall): State {
+  const first = enqueue({ ...population.emptyIngress, identityBytes, identifierBytes: 20 }, broadcast.commandId, "broadcast", broadcast);
   assert.ok("state" in first);
   let [state] = advancedPastRecords(population, port, frame, first.state, 1);
   for (let bytes = 60_000, index = 0; bytes >= 1;) {
@@ -101,7 +101,7 @@ function reached(fence: Fence, state: State): State {
   assert.ok(action?.kind === "deliver" || action?.kind === "start");
   const after = population.answer(port, frame, next, { kind: "reached", outcome: { kind: "committed", instanceId: "", intents: [] } },
     populationCapacity.receivers);
-  fence.reachedNext(next, after);
+  fence.reachedNext(next, after, true);
   return after;
 }
 
@@ -171,6 +171,68 @@ test("a cascade stopped for its Run's history at a start needs no receiver more"
   assert.ok(action?.kind === "writeRecord");
   const { entries } = action.record.answer.resolution as unknown as { readonly entries: readonly { readonly code?: string }[] };
   assert.deepEqual(entries.map((entry) => entry.code), [undefined, historyBudgetCode]);
+});
+
+/** The broadcast of `bytes` of variables that starts an instance of each of `count` deployments, its identifier long, once scanned. */
+function starting(count: number, bytes: number): State {
+  const variables = Array.from({ length: Math.ceil(bytes / 900) }, (_, index) =>
+    ({ name: `v${String(index).padStart(3, "0")}`, value: { kind: "string", value: "x".repeat(860) } }));
+  return population.answer(port, frame, scanning(1_024, { ...recall, commandId: "c".repeat(980), variables }), snapshotOf(count), populationCapacity.receivers);
+}
+
+for (const taken of [0, 1_780, 1_840]) {
+  test(`starts that lengthen the carry past the bound again are all reached, though the Run took ${String(taken)} Updates before`, async () => {
+    const count = 160;
+    let state = starting(count, 36_000);
+    let fence = fenceOf(state);
+    await accept(fence, taken);
+    assert.equal(fence.lacks(state, 0, noLoad, "receiver"), null, "not refused");
+    let [runs, longest] = [1, 0];
+    for (let index = 0; index < count; index += 1) {
+      // What the ingress does before each receiver.
+      if (fence.rollsBefore(state) || (fence.spent && fence.fits(state))) {
+        assert.notEqual(carry.fittedIngress(port, frame, state), null);
+        [fence, runs] = [fenceOf(state), runs + 1];
+      }
+      assert.equal(fence.lacksNext({ start: 0 }), null, `stopped after ${String(index)}`);
+      longest = Math.max(longest, fence.needed(state));
+      await accept(fence, updateBudget.receiver);
+      state = reached(fence, state);
+      if (!fence.fits(state)) assert.equal(fence.lacks(state, 0, noLoad, "receiver"), null, `lacking after ${String(index + 1)}`);
+    }
+    assert.ok(longest > 50 && longest < count, String(longest));
+    assert.equal(runs, taken === 0 ? 1 : 2);
+  });
+}
+
+test("a broadcast is refused only when a fresh Run could not hold the longest stretch it cannot be carried in", () => {
+  const state = starting(160, 36_000);
+  const lacksIn = (historyBytes: number) => new RunFence(port, { ...frame, historyBytes }, state, () => noLoad).lacks(state, 0, noLoad, "receiver");
+  let [refused, held] = [0, historyBudget.bytes];
+  while (held - refused > 1) {
+    const middle = Math.floor((held + refused) / 2);
+    if (lacksIn(middle) === null) held = middle;
+    else refused = middle;
+  }
+  assert.equal(lacksIn(refused), historyBudgetCode);
+  const each = receiverLoad.each.bytes + canonicalBytes(state.current!.item);
+  const receivers = (held - record.bytes - receiverLoad.addresses - frame.continuationBytes - 1_024) / each;
+  assert.ok(Number.isInteger(receivers) && receivers > 50 && receivers < 100, String(receivers));
+});
+
+test("receivers that fail free less than told, and the need is that of a walk begun after them", () => {
+  let state = scanned(36, 85);
+  const fence = fenceOf(state);
+  const told = fence.needed(state);
+  for (let index = 0; index < 40; index += 1) {
+    const next = population.answer(port, frame, state,
+      { kind: "reached", outcome: { kind: "failed", failure: port.capacityFailure("host.capacity.publicationBatch") } }, populationCapacity.receivers);
+    fence.reachedNext(state, next, false);
+    state = next;
+  }
+  const needed = fence.needed(state);
+  assert.ok(needed > told - 40, String([told, needed]));
+  assert.ok(Math.abs(needed - fenceOf(state).needed(state)) <= 1);
 });
 
 test("the Run holds a fan-out exactly while its Updates last for the receivers still needed, and others leave one more for each", async () => {
