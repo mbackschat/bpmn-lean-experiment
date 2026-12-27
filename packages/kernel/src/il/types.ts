@@ -1103,6 +1103,15 @@ export function elementJobAfter(element: Element): boolean {
 }
 
 /**
+ * Lean's `Element.leavesByJobs`: whether the element's `asyncAfter` mark is asked as it completes (`elementJobAfter`): not
+ * a Compensation Activity's, as CIB ends a handler without asking its marks (CIB-LIM-0042). The one decision the leave
+ * (`leavesByJobs` in `feature/flow.ts`) and the host's requirements (`host.ts`) read.
+ */
+export function elementLeavesByJobs(element: Element): boolean {
+  return elementJobAfter(element) && !elementIsCompensationActivity(element);
+}
+
+/**
  * Lean's `Element.standsHandler`: whether the element is a Compensation Event Sub-Process marked `asyncBefore`, whose job
  * stands in its handler context in place of the handler's begin (R-07): CIB starts a compensation handler that is an
  * Event Sub-Process by `executeActivity` (`CompensationEventHandler.java:70-71`), whose start reaches the async-capable

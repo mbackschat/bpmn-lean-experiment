@@ -169,8 +169,8 @@ element its scope begins without a flow; an `asyncAfter` no job stands for, whic
 other `asyncAfter` stands a job, kept as the premise `marks` needs; an `asyncAfter` with no outgoing flow on an element
 CIB keeps as a scope (`EventSite.keepsScope`), whose `finish` job's run would destroy state the kernel does not hold, or
 beside a compensation boundary, the timing of whose subscription is unprobed there; any other `asyncBefore` no job stands
-for, an effect host's. A looping handler is refused whole before (`compensation.handlerMultiInstance`), as CIB's marks are
-untraced there.
+for, an effect host's. A looping Activity handler is refused whole before (`compensation.handlerMultiInstance`); a looping
+Sub-Process handler is not, and its loop's marks stand its instances' jobs as any other loop's.
 
 An intermediate or End Event's marks each stand a job on the Event's job counter (`Element.jobBefore`,
 `Element.jobAfter`), so its arms are the positions those jobs cannot stand at or CIB reads otherwise, under every

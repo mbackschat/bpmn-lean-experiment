@@ -13,9 +13,10 @@ import {
   elementExecutionListeners,
   elementHeader,
   elementBodyStanding,
-  elementIsCompensationActivity,
+  elementIncoming,
   elementJobAfter,
   elementJobBefore,
+  elementLeavesByJobs,
   elementScope,
   elementStandsHandler,
   elementStandsParent,
@@ -168,29 +169,28 @@ function declaresListeners(program: Program): boolean {
  * The jobs of asynchronous continuations `element` stands itself, its boundaries' apart, as the state names them
  * (`JobDefinitionRef`): its `asyncBefore` job, its `asyncAfter` job, then its instances' `asyncBefore` job where it stages
  * them (`programStagesInstances`), a start Event's `asyncBefore`, an Event Sub-Process's, and its instances' `asyncAfter`
- * job. The one list of these positions, which the job definitions and the host's requirements read. A compensation
- * handler's are named here though no job ever waits at them (`standsJob`).
+ * job. The one list of these positions, which the job definitions and the host's requirements read. Beside each stands
+ * whether a job can open there, as the run decides it: an arrival's only where a flow arrives (`arrive` in `step.ts`), a
+ * leave's only where the leave asks the mark (`elementLeavesByJobs`), so neither of a compensation handler's own marks
+ * (CIB-LIM-0042), whose definitions are published all the same; every other position's always.
  */
-function continuationJobs(program: Program, element: Element): readonly JobDefinitionRef[] {
+function continuationJobs(program: Program, element: Element): readonly (readonly [JobDefinitionRef, boolean])[] {
   const id = elementHeader(element).id;
-  const job = (kind: JobDefinitionKind, inner = false): JobDefinitionRef => ({ element: id, kind, inner });
+  const job = (kind: JobDefinitionKind, opens = true, inner = false) => [{ element: id, kind, inner }, opens] as const;
   return [
-    ...(elementJobBefore(element) ? [job(JobDefinitionKind.AsyncBefore)] : []),
-    ...(elementJobAfter(element) ? [job(JobDefinitionKind.AsyncAfter)] : []),
-    ...(programStagesInstances(program, id) ? [job(JobDefinitionKind.AsyncBefore, true)] : []),
+    ...(elementJobBefore(element) ? [job(JobDefinitionKind.AsyncBefore, elementIncoming(element).length > 0)] : []),
+    ...(elementJobAfter(element) ? [job(JobDefinitionKind.AsyncAfter, elementLeavesByJobs(element))] : []),
+    ...(programStagesInstances(program, id) ? [job(JobDefinitionKind.AsyncBefore, true, true)] : []),
     ...(programStartStands(program, id) ? [job(JobDefinitionKind.AsyncBefore)] : []),
     // A Compensation Event Sub-Process's `asyncBefore` job (R-07, `elementStandsHandler`).
     ...(elementStandsHandler(element) || elementStandsParent(element) ? [job(JobDefinitionKind.AsyncBefore)] : []),
-    ...(elementEnvelope(element)?.multiInstance?.asyncAfter ?? false ? [job(JobDefinitionKind.AsyncAfter, true)] : []),
+    ...(elementEnvelope(element)?.multiInstance?.asyncAfter ?? false ? [job(JobDefinitionKind.AsyncAfter, true, true)] : []),
   ];
 }
 
-/**
- * Whether an asynchronous continuation of `element` or of one of its boundaries can stand as a job. A compensation
- * handler's own marks cannot, as CIB begins and ends one without asking them (CIB-LIM-0042, `roleMarks`, `leavesByJobs`).
- */
+/** Whether an asynchronous continuation of `element` or of one of its boundaries can stand as a job. */
 function standsJob(program: Program, element: Element): boolean {
-  return (!elementIsCompensationActivity(element) && continuationJobs(program, element).length > 0) ||
+  return continuationJobs(program, element).some(([, opens]) => opens) ||
     (elementEnvelope(element)?.boundaries ?? []).some((boundary) => boundary.envelope.asyncAfter);
 }
 
@@ -293,7 +293,7 @@ export function jobDefinitionRefs(program: Program): readonly JobDefinitionRef[]
       elementStart(element)?.[1].subscription ?? null,
     ];
     return [
-      ...continuationJobs(program, element),
+      ...continuationJobs(program, element).map(([definition]) => definition),
       ...own.filter(timed).map(() => job(id, JobDefinitionKind.Timer)),
       ...(elementEnvelope(element)?.boundaries ?? []).flatMap((boundary) => [
         ...(boundary.envelope.asyncAfter ? [job(boundary.id, JobDefinitionKind.AsyncAfter)] : []),

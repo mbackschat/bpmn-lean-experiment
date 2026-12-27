@@ -159,6 +159,27 @@ export function stimulusFromJson(json: unknown): Decoded<readonly [string, Input
   return { ok: true, value: [commandId, input] };
 }
 
+/** Whether each program asked so far asks its host for timers. */
+const timersOf = new WeakMap<Program, boolean>();
+
+/**
+ * Every state a test reaches holds no job its program did not declare to its host (`hostRequirements`): a deployment that
+ * serves no timers starts a program that asks for none, and the job would wait for a firing that never comes. The jobs of
+ * two positions stay undeclared while admission refuses them: a boundary's `asyncBefore` (`job.asynchronous.boundary`) and
+ * a Signal thrown with `camunda:async` (`throw.signal.asynchronous`).
+ */
+function requireDeclaredJobs(program: Program, state: State): void {
+  const timers = timersOf.get(program) ?? kernel.hostRequirements(program).timers;
+  timersOf.set(program, timers);
+  if (timers) return;
+  const undeclared = valuesOf(state.openItems).filter(({ element, kind }) => {
+    if (kind.tag !== kernel.OpenKindTag.Job) return false;
+    const exempt = (kind.detail.phase.tag as string) === "delivery" || kernel.programElement(program, element) === null;
+    return !exempt || kernel.admit(program) === null;
+  });
+  if (undeclared.length > 0) throw new Error(`a job waits at ${undeclared.map(({ element }) => element).join(", ")}, and the program asks for no timers`);
+}
+
 /**
  * One input through the runner's step (`runStep`, which refuses a Timer firing that is not on time) from `state`, or from
  * no instance; the replay runs every stimulus that committed `state`, then this one. A failure is returned without the
@@ -169,8 +190,10 @@ export function step(program: Program, state: State | null, input: Input): Outco
   const stimuli = [...(state === null ? [] : wireOf(pathOf, state, "state")), json];
   record(run(program, stimuli, true));
   const outcome = kernel.runStep(program, state, input, firing);
-  if (outcome.ok) pathOf.set(outcome.value, stimuli);
-  else if (outcome.failure.tag === kernel.HaltTag.Located) return { ok: false, failure: outcome.failure.failure };
+  if (outcome.ok) {
+    pathOf.set(outcome.value, stimuli);
+    requireDeclaredJobs(program, outcome.value);
+  } else if (outcome.failure.tag === kernel.HaltTag.Located) return { ok: false, failure: outcome.failure.failure };
   return outcome;
 }
 

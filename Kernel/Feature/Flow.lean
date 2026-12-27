@@ -263,13 +263,13 @@ def openJob (ctx : Ctx) (scope : ScopeOccurrenceId) (source : Option FlowSource)
 
 /-- Whether `occurrence` leaves by its `asyncAfter` jobs (`leaveBy`): an occurrence of an element's own counter whose
 element stands them, a looping element's Multi-Instance body, which its marks stand at, and any other element's own,
-but no compensation handler's, as CIB ends one without asking its marks (CIB-LIM-0042); and a boundary's own
+but no compensation handler's (`Element.leavesByJobs`); and a boundary's own
 occurrence where the boundary is marked, whose jobs CIB creates one per transition as an Activity's
 (`PvmAtomicOperationTransitionDestroyScope.java:96-135`), on the boundary's own job counter (R-36). -/
 def leavesByJobs (ctx : Ctx) (occurrence : Occurrence) : Bool :=
   match ctx.program.element? occurrence.element with
   | some found =>
-    found.jobAfter && !found.isCompensationActivity &&
+    found.leavesByJobs &&
       if found.bodyStanding then occurrence.role.isBody else occurrence.role.isElement
   | none => (ctx.program.boundary? occurrence.element).any (·.2.envelope.asyncAfter) && occurrence.role.isElement
 

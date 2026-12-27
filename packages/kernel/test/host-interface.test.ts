@@ -20,6 +20,7 @@ import {
   rootStarts,
   step,
   stimulusFromJson,
+  valuesOf,
 } from "./lean-paired.ts";
 
 import {
@@ -68,6 +69,7 @@ import {
   wired,
   type Json,
 } from "./admission-refusal-support.ts";
+import { chain, compensateAll, handlerScope, userTask } from "./compensation-support.ts";
 
 function admitted(json: Json): Program {
   const decoded = decodeProgram(wired(json));
@@ -162,6 +164,7 @@ test("an asynchronous continuation needs the host's timers wherever its job stan
     flow("cs", "CS", "CT"), flow("ce", "CT", "CE")),
     processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] });
   const scoped = (kind: Json | string) => (env: Json): Json => append(base(), scope("P", kind, {}, env));
+  const reached = (id: string, json: Json): Json => withFlows(json, flow("reach", "T", id));
   const evented = (element: Json) => (env: Json): Json => replace(base(), elementId(element), withEventEnvelope(element, env));
   const sites: Readonly<Record<string, readonly [(env: Json) => Json, readonly ("asyncBefore" | "asyncAfter")[]]>> = {
     "an Activity": [(env) => replace(base(), "T", activity("T", "manual", env)), ["asyncBefore", "asyncAfter"]],
@@ -170,11 +173,11 @@ test("an asynchronous continuation needs the host's timers wherever its job stan
     "a Service Task": [(env) => replace(base(), "T", activity("T", serviceWork(), env)), ["asyncAfter"]],
     "a boundary Event": [(env) => replace(base(), "T", activity("T", "manual", { boundaries: [
       boundary("B", signal(), { envelope: { ...(boundary("B", signal()).envelope as Json), ...env } })] })), ["asyncAfter"]],
-    "a Gateway": [(env) => append(base(), gateway("G", "parallel", { envelope: eventEnvelope(env) })), ["asyncBefore", "asyncAfter"]],
+    "a Gateway": [(env) => reached("G", append(base(), gateway("G", "parallel", { envelope: eventEnvelope(env) }))), ["asyncBefore", "asyncAfter"]],
     "a catch Event": [evented(catchEvent("T", signal())), ["asyncBefore", "asyncAfter"]],
     "an End Event": [evented(end("E")), ["asyncBefore", "asyncAfter"]],
     "a start Event": [evented(start("S")), ["asyncBefore", "asyncAfter"]],
-    "a Sub-Process": [scoped("embedded"), ["asyncBefore", "asyncAfter"]],
+    "a Sub-Process": [(env) => reached("P", scoped("embedded")(env)), ["asyncBefore", "asyncAfter"]],
     "an Event Sub-Process": [scoped(eventSubProcess(signal(), true)), ["asyncBefore"]],
     "a Compensation Event Sub-Process": [scoped(eventSubProcess(compensationTrigger, true)), ["asyncBefore"]],
   };
@@ -198,6 +201,60 @@ test("a compensation handler's inert marks ask for no timers and keep their job 
   }
   const inner = (env: Json): Json => activity("C", "manual", { incoming: [], outgoing: [], ...env }, "H");
   assert.deepEqual([{}, { asyncAfter: true }].map((env) => hostRequirements(compensated({ asyncAfter: true }, inner(env))).timers), [false, true]);
+});
+
+/** The jobs waiting in `state`, each by its element, activation and role, with the input that ends it. */
+const jobWaits = (program: Program, state: State): Json[] => ((hostViewJson(program, state) as Json).openWaits as Json[])
+  .filter(({ input }) => input === "timerFire").map(({ id }) => id as Json);
+
+/** The jobs waiting after `stimuli`, and the state after the first of them fired at 0. */
+function firedJob(program: Program, ...stimuli: Json[]): readonly [Json[], State] {
+  let state: State | null = null;
+  for (const [index, stimulus] of stimuli.entries()) state = committed(run(program, state, { commandId: `c${index}`, ...stimulus }));
+  assert.ok(state !== null);
+  const waits = jobWaits(program, state);
+  assert.equal(waits.length, 1, JSON.stringify(waits));
+  return [waits, committed(run(program, state, { kind: "timerFire", commandId: "fired", logicalTimeMs: 0, occurrence: { processInstanceId: "Instance_1", ...waits[0] } }))];
+}
+
+test("an Event Sub-Process marked for compensation stands its asyncBefore job at its firing, so it needs the host's timers", () => {
+  // Nothing compensates it: its Message start fires it, whatever its `isForCompensation` says.
+  const order = message({ messageRef: "M", name: text("M") });
+  const fired = (env: Json): Program => admitted(withOptions(withFlows(append(replace(base(), "T", activity("T", userWork())),
+    scope("H", eventSubProcess(order, true), {}, { incoming: [], outgoing: [], ...env }), start("HS", order, [], "H"), activity("HT", userWork(), {}, "H"), end("HE", "none", "H")),
+  flow("h1", "HS", "HT"), flow("h2", "HT", "HE")), { branchSchedule: "declarationDepthFirst", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" }));
+  const deliver: Json = { kind: "deliver", occurrence: { processInstanceId: "Instance_1", elementId: "HS", activation: 1 },
+    trigger: { kind: "message", channel: { kind: "directMessage", messageId: "M" } }, variables: [] };
+  for (const forCompensation of [false, true]) {
+    const program = fired({ asyncBefore: true, forCompensation });
+    const [waits, after] = firedJob(program, begin(), deliver);
+    assert.deepEqual(waits.map(({ elementId, role }) => [elementId, role]), [["H", "job"]]);
+    assert.deepEqual(valuesOf(after.openItems).map(({ element }) => element), ["HT"]);
+    assert.equal(hostRequirements(program).timers, true, `forCompensation ${forCompensation}`);
+    assert.equal(hostRequirements(fired({ forCompensation })).timers, false);
+  }
+});
+
+test("a looping Sub-Process handler stands its instances' jobs, so it needs the host's timers", () => {
+  const looping = (env: Json): Program => {
+    const part = handlerScope("H", []);
+    const [handler, ...inside] = part.elements as [Json, ...Json[]];
+    const { header, payload } = handler.scope as { header: Json; payload: Json };
+    const json = chain([userTask("A", "H")], compensateAll, { ...part, elements: [
+      { scope: { header, payload: { ...payload, envelope: { ...(payload.envelope as Json), multiInstance: loop({ outputDataItem: null, ...env }) } } } }, ...inside] },
+    { branchSchedule: "declarationDepthFirst" });
+    return admitted({ ...json, variables: ["items", "item", "result"] });
+  };
+  const items = begin([{ name: "items", value: { kind: "stringList", value: ["a"] } }]);
+  const complete: Json = { kind: "command", occurrence: { processInstanceId: "Instance_1", elementId: "A", activation: 1 }, action: { kind: "completeUserTask", values: [] } };
+  for (const [mark, role] of [["asyncBefore", undefined], ["asyncAfter", "job"]] as const) {
+    const program = looping({ [mark]: true });
+    const [waits, after] = firedJob(program, items, complete);
+    assert.deepEqual(waits.map(({ elementId, role: read }) => [elementId, read]), [["H", role]], mark);
+    assert.equal(after.status, "completed", mark);
+    assert.equal(hostRequirements(program).timers, true, mark);
+  }
+  assert.equal(hostRequirements(looping({})).timers, false);
 });
 
 test("a retry cycle needs the host's timers exactly where the runtime reads one that delays an effect's next run", () => {

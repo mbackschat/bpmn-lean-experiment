@@ -33,8 +33,7 @@ import { programJobPrioritySource,
   elementBodyStanding,
   elementDeclares,
   elementHeader,
-  elementIsCompensationActivity,
-  elementJobAfter,
+  elementLeavesByJobs,
   elementJobBefore,
   elementOutgoing,
   eventPayloadLinkThrow,
@@ -267,7 +266,7 @@ function openJobs(
 /**
  * Lean's `leavesByJobs`: whether `occurrence` leaves by its `asyncAfter` jobs: an occurrence of an element's own counter
  * whose element stands them, a looping element's Multi-Instance body, which its marks stand at, and any other element's
- * own, but no compensation handler's, as CIB ends one without asking its marks (CIB-LIM-0042); and a boundary's own
+ * own, but no compensation handler's (`elementLeavesByJobs`); and a boundary's own
  * occurrence where the boundary is marked, on the boundary's own job counter (R-36).
  */
 function leavesByJobs(ctx: Ctx, occurrence: Occurrence): boolean {
@@ -276,7 +275,7 @@ function leavesByJobs(ctx: Ctx, occurrence: Occurrence): boolean {
     return (programBoundary(ctx.program, occurrence.element)?.[1].envelope.asyncAfter ?? false) &&
       activationRoleIsElement(occurrence.role);
   }
-  return elementJobAfter(element) && !elementIsCompensationActivity(element) &&
+  return elementLeavesByJobs(element) &&
     (elementBodyStanding(element) ? activationRoleIsBody(occurrence.role) : activationRoleIsElement(occurrence.role));
 }
 
