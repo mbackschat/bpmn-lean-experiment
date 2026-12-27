@@ -29,6 +29,10 @@ let runnable = transformed.code
   .replace(
     /import styles from "\.\/process-operator-history\.module\.css";/u,
     "const styles = new Proxy({}, { get: (_target, key) => String(key) });",
+  )
+  .replaceAll(
+    JSON.stringify("./incident-action-operation.ts"),
+    JSON.stringify(import.meta.resolve("../src/incident-action-operation.ts")),
   );
 for (const dependency of [
   "react/jsx-runtime",
