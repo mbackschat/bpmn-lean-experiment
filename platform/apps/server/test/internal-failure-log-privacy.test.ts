@@ -93,6 +93,7 @@ test("a stored PostgreSQL value never reaches the log line of the snapshot it ma
     succeeded_count: 1,
     item_count: 1,
     open_item_count: 1,
+    closed_content_count: 0,
     actual_succeeded_count: 1,
     actual_observed_after_at: null,
     item_state: "succeeded",
