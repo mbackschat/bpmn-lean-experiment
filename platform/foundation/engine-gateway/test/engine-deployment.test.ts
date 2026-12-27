@@ -29,6 +29,15 @@ test("a deployment decodes into its profile catalog, served requirements and eff
   assert.equal(options.effectStartToCloseMs, 30_000);
 });
 
+test("a profile keeps its relations whatever its identifier is", () => {
+  const encoded = JSON.stringify(deployment).replace('"standard"', '"__proto__"');
+  const decoded = readEngineDeploymentEnvironment({ PLATFORM_ENGINE_DEPLOYMENT_JSON: encoded });
+  assert.deepEqual(Object.keys(decoded.profiles), ["__proto__", "incidents"]);
+  const { profileRelations } = engineDeploymentRuntimeOptions(decodeEngineDeployment(structuredClone(decoded)));
+  assert.deepEqual(profileRelations("__proto__"), []);
+  assert.deepEqual(profileRelations("incidents"), ["CIB-EXT-0013", "CIB-OP-0009"]);
+});
+
 test("the environment variable is required and strict JSON", () => {
   assert.deepEqual(
     readEngineDeploymentEnvironment({ PLATFORM_ENGINE_DEPLOYMENT_JSON: JSON.stringify(deployment) }),

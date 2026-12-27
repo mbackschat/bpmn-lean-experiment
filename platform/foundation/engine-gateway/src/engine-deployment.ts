@@ -72,7 +72,7 @@ export function decodeEngineDeployment(value: unknown): EngineDeployment {
   const record = requireRecord(value, "engine deployment");
   requireKeys(record, "engine deployment", ["profiles", "servedRequirements", "effectStartToCloseMs"]);
   const profiles = requireRecord(record.profiles, "engine deployment.profiles");
-  const catalog: Record<string, readonly string[]> = {};
+  const catalog: [string, readonly string[]][] = [];
   for (const [index, [profileId, relations]] of Object.entries(profiles).entries()) {
     const member: DeploymentProfile = `profile ${index + 1} of engine deployment.profiles`;
     if (!isIdentifier(profileId)) throw new EngineDeploymentError(member, "must have a nonempty well-formed identifier");
@@ -80,7 +80,7 @@ export function decodeEngineDeployment(value: unknown): EngineDeployment {
       throw new EngineDeploymentError(member, "must be an array of nonempty well-formed relation identifiers");
     }
     if (new Set(relations).size !== relations.length) throw new EngineDeploymentError(member, "must not repeat a relation");
-    catalog[profileId] = [...relations];
+    catalog.push([profileId, [...relations]]);
   }
   const served = requireRecord(record.servedRequirements, "engine deployment.servedRequirements");
   requireKeys(served, "engine deployment.servedRequirements", capabilities);
@@ -94,7 +94,8 @@ export function decodeEngineDeployment(value: unknown): EngineDeployment {
     throw new EngineDeploymentError("engine deployment.effectStartToCloseMs", "must be a positive safe integer");
   }
   return {
-    profiles: catalog,
+    // An assignment to `__proto__` would set the catalog's prototype instead of the profile.
+    profiles: Object.fromEntries(catalog),
     servedRequirements: Object.fromEntries(capabilities.map((capability) => [capability, served[capability]])) as
       EngineServedRequirements,
     effectStartToCloseMs: bound,
