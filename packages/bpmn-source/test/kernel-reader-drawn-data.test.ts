@@ -238,8 +238,6 @@ const readers: ReadonlyArray<Readonly<{ description: string; reader: string; fre
   { description: "a declared input", reader: `<bpmn:userTask id="U">${declaredInput("R")}</bpmn:userTask>`, free: `<bpmn:userTask id="U">${declaredInput("O9")}</bpmn:userTask>` },
   { description: "a declared input inside a Sub-Process", reader: `<bpmn:subProcess id="Sub"><bpmn:userTask id="U">${declaredInput("O")}</bpmn:userTask></bpmn:subProcess>`,
     free: `<bpmn:subProcess id="Sub"><bpmn:userTask id="U"/></bpmn:subProcess>` },
-  { description: "a throw Event's input", reader: `<bpmn:endEvent id="U">${arrow("EA", "R", "O9")}<bpmn:messageEventDefinition id="ED"/></bpmn:endEvent>`,
-    free: `<bpmn:endEvent id="U"><bpmn:messageEventDefinition id="ED"/></bpmn:endEvent>` },
 ];
 
 for (const { description, reader, free } of readers) {

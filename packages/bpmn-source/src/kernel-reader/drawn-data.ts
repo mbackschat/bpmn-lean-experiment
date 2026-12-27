@@ -16,8 +16,9 @@
  */
 import { asElement } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
+import { isItemOf, scopesAround } from "./association-ends.js";
 import { carriesOnly, referrersOf } from "./containment.js";
-import { FlowElementKind, containerItems, isUnboundReference, itemName, list, namesElement, optionalId, requireId } from "./model.js";
+import { FlowElementKind, itemName, list, namesElement, optionalId, requireId } from "./model.js";
 import type { ModelNode, ReaderNotice } from "./model.js";
 import { assertNever } from "./wire.js";
 import { calledQName, correspondingData } from "./work.js";
@@ -86,47 +87,18 @@ function relationsOf(kind: FlowElementKind): Readonly<{ input: string | null; ou
   return assertNever(kind);
 }
 
-/** The Process and Sub-Processes around `node`, whose items its Data Associations may name (BPMN 2.0.2 §10.4.1). */
-function enclosing(nodes: ReadonlyMap<string, ModelNode>, node: ModelNode): ElementRecord[] {
-  const containers = [node.container];
-  for (let parent = node.parent; parent !== null;) {
-    const outer = nodes.get(parent);
-    if (outer === undefined) break;
-    containers.push(outer.container);
-    parent = outer.parent;
-  }
-  return containers;
-}
-
-/**
- * Whether the far end of an arrow at a task inside `containers` may be `end`: an item one of them declares, or a Data
- * Store or a reference to one drawn in one of them. Admission never sees the arrow, so this holds what it refuses of an
- * association it does see, an item of another Scope (`data.itemInaccessible`) and a Data Object Reference naming no Data
- * Object (`data.objectReferenceUnbound`).
- */
-function accessibleEnd(containers: readonly ElementRecord[], end: ElementRecord): boolean {
-  if (end.$type === "bpmn:DataStore") return true;
-  if (end.$type === "bpmn:DataStoreReference") return containers.some((container) => list(container, "flowElements").includes(end));
-  if (optionalId(end) === null || isUnboundReference(end)) return false;
-  const name = itemName(end);
-  return containers.some((container) => {
-    const io = asElement(container.ioSpecification) ?? {};
-    return containerItems(container).includes(name) || [...list(io, "dataInputs"), ...list(io, "dataOutputs")].some((item) => item.id === name);
-  });
-}
-
 /** The arrows into `node` where its Properties and every Data Input Association have the exact form, else `null`. */
 function arrowsInto(nodes: ReadonlyMap<string, ModelNode>, node: ModelNode, properties: readonly ElementRecord[],
   referrers: (target: ElementRecord) => readonly ElementRecord[]): readonly ElementRecord[] | null {
   const { element } = node;
   const arrows = list(element, "dataInputAssociations");
-  const containers = enclosing(nodes, node);
+  const containers = scopesAround(nodes, node);
   const exact = element.ioSpecification === undefined &&
     properties.every((property) => optionalId(property) !== null && carriesOnly(property, propertyKeys)) &&
     arrows.every((arrow) => {
       const [source, ...others] = list(arrow, "sourceRef");
       return carriesOnly(arrow, inputKeys) && source !== undefined && others.length === 0 &&
-        properties.some((property) => arrow.targetRef === property) && accessibleEnd(containers, source);
+        properties.some((property) => arrow.targetRef === property) && isItemOf(containers, source);
     }) &&
     properties.every((property) => referrers(property).every((referrer) => arrows.includes(referrer)));
   return exact ? arrows : null;
@@ -135,10 +107,10 @@ function arrowsInto(nodes: ReadonlyMap<string, ModelNode>, node: ModelNode, prop
 /** The arrows out of `node` of the exact form, whatever its other Data Output Associations are. */
 function arrowsOutOf(nodes: ReadonlyMap<string, ModelNode>, node: ModelNode): readonly ElementRecord[] {
   if (node.element.ioSpecification !== undefined) return [];
-  const containers = enclosing(nodes, node);
+  const containers = scopesAround(nodes, node);
   return list(node.element, "dataOutputAssociations").filter((arrow) => {
     const target = asElement(arrow.targetRef);
-    return carriesOnly(arrow, outputKeys) && target !== undefined && accessibleEnd(containers, target);
+    return carriesOnly(arrow, outputKeys) && target !== undefined && isItemOf(containers, target);
   });
 }
 
