@@ -20,6 +20,14 @@ export const started = await wireProgram("message", ["N", "Q"], [event("intermed
   event("intermediateCatchEvent", "Second", "message", "Q"), flows("Start", "Throw", "Second", "End")].join(""), "S",
 { key: "Started", starting: `<bpmn:messageEventDefinition id="StartD" messageRef="N"/>` });
 
+/** Waits for the Messages `N` at `First` and `Q` at `Second` side by side, then for one more behind each. */
+export const forked = await wireProgram("message", ["N", "Q", "N2", "Q2"], [`<bpmn:parallelGateway id="Fork"/><bpmn:endEvent id="End2"/>`,
+  event("intermediateCatchEvent", "First", "message", "N"), event("intermediateCatchEvent", "Second", "message", "Q"),
+  event("intermediateCatchEvent", "AfterFirst", "message", "N2"), event("intermediateCatchEvent", "AfterSecond", "message", "Q2"),
+  flows("Start", "Fork", "First", "AfterFirst", "End"),
+  ...[["Fork", "Second"], ["Second", "AfterSecond"], ["AfterSecond", "End2"]].map(([source, target], index) =>
+    `<bpmn:sequenceFlow id="G${String(index)}" sourceRef="${source}" targetRef="${target}"/>`)].join(""), null, { key: "Forked" });
+
 /** A Process that the Message `N` or a Timer starts, that throws `S` and then stands at a User Task, so that no address is due. */
 export const quiet = (by: "message" | "timer") => wireProgram("message", ["N"],
   [event("intermediateThrowEvent", "Throw", "signal", "S"), `<bpmn:userTask id="U"/>`, flows("Start", "Throw", "U", "End")].join(""), "S",

@@ -30,11 +30,11 @@ export const chainOf = (instanceId: string): string => processInstanceWorkflowId
 type AtShard = readonly [workflowId: string, revision: number, addresses: number, verdict: RegistrationVerdict];
 
 /**
- * A population with the instance `R` of `receiver` and `L` of `listener`; `registering` stands for what `R`'s registration
+ * A population with the instance `R` of `asReceiver` and `L` of `listener`; `registering` stands for what `R`'s registration
  * does from now on, `refusing` for the refusal a shard gives one, or for how long it takes, and what `held` names happens only once nothing else can.
  * `atShard` tells of every registration the ingress brought to a shard.
  */
-export async function hosted() {
+export async function hosted(asReceiver: JsonValue = receiver) {
   let registering: ((make: () => Promise<RegistrationVerdict>) => Promise<RegistrationVerdict>) | null = null;
   let refusing: (registration: KeyedRegistration) => string | null | Promise<string | null> = () => null;
   const atShard: AtShard[] = [];
@@ -69,7 +69,7 @@ export async function hosted() {
     if (told.error !== undefined) throw told.error;
     return told.answer ?? assert.fail("no answer");
   };
-  const programs = { R: [1, receiver], L: [2, listener] } as const;
+  const programs = { R: [1, asReceiver], L: [2, listener] } as const;
   const starting = (instanceId: string, role: Role) => {
     const [deploymentId, program] = programs[role];
     const start = { kind: "start", commandId: "start", instanceId, at: 1, variables: [] };

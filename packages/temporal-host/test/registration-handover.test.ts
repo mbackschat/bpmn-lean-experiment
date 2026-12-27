@@ -9,6 +9,7 @@ import { test } from "node:test";
 
 import type { NamedRegistration } from "../src/population-contract.ts";
 import type { KeyedRegistration, RegistrationVerdict } from "../src/population-registry.ts";
+import { forked } from "./fixtures/closed-receiver.ts";
 import { chainOf, hosted, reached, waitsAt } from "./fixtures/hosted-population.ts";
 
 const { RegistrationOrder } = await import(new URL("../dist/registration-order.js", import.meta.url).href) as typeof import("../src/registration-order.ts");
@@ -126,6 +127,59 @@ test("an answer that arrives after the instance ended puts no address back", asy
   assert.deepEqual(reached(await answer(sent)), ["committed", "R", [["delivered", "L"]]]);
   await lets(world);
   assert.equal(toldOf(world).at(-1), 0, "the last word at the shard is the removal");
+});
+
+const haltOf = ({ temporal }: World): unknown => (JSON.parse((temporal.peek(R, "hostView", 0) as { readonly text: string }).text) as { readonly halt: unknown }).halt;
+/** Refuses the first registration of `R` that holds addresses from now on, as where key room becomes free after it. */
+const refusesOnce = ({ refuses }: World): void => {
+  let first: number | null = null;
+  refuses(({ workflowId, revision, addresses }) => workflowId === R && addresses.length > 0 && (first ??= revision) === revision ? "host.population.registryShardFull" : null);
+};
+
+test("a refusal the ingress tells after a newer registration stands halts nobody", async () => {
+  const world = await hosted(forked);
+  const { temporal, publish, deliver, answer, holds } = world;
+  const updates = () => [...temporal.run(R)!.updates.values()].map(({ name }) => name);
+  let [caller, refused] = [false, false];
+  refusesOnce(world);
+  // The caller's input commits in the Workflow Task that takes the delivery, so the chain itself registers only what is due after both.
+  holds(({ actor }) => !caller && actor === `task ${R}` && updates().includes("populationDeliver") ||
+    actor.startsWith("refuseRegistration") || !refused && actor.startsWith(`registerPopulation of ${R}`));
+  const sent = publish("first", "N");
+  assert.ok(await temporal.settle(() => updates().includes("populationDeliver")));
+  const second = deliver("R", "Second", "Q");
+  assert.ok(await temporal.settle(() => updates().includes("deliver")));
+  caller = true;
+  assert.ok(await temporal.settle(() => world.atShard.at(-1)?.[3].kind === "refused", { patient: false }));
+  refused = true;
+  assert.equal((await answer(second)).outcome, "committed");
+  assert.deepEqual([sent.answer, updates().includes("registrationRefused"), toldOf(world).at(-1)], [undefined, false, 2], "the newer registration stands before the refusal is told");
+  holds(() => false);
+  assert.deepEqual(reached(await answer(sent)), ["committed", "R", undefined]);
+  await lets(world);
+  assert.deepEqual([updates().includes("registrationRefused"), haltOf(world)], [true, null]);
+  assert.deepEqual(reached(await answer(publish("third", "Q2"))), ["committed", "R", undefined]);
+});
+
+test("the refusal of a chain's own registration that it hears after it handed over a newer one halts nobody", async () => {
+  const world = await hosted(forked);
+  const { publish, deliver, answer, registers } = world;
+  const { promise, resolve } = Promise.withResolvers<void>();
+  refusesOnce(world);
+  registers(async (make) => {
+    const verdict = await make();
+    if (verdict.kind === "refused") await promise;
+    return verdict;
+  });
+  const first = deliver("R", "First", "N");
+  await lets(world);
+  assert.deepEqual([first.answer, world.atShard.at(-1)?.[3].kind], [undefined, "refused"]);
+  assert.deepEqual(reached(await answer(publish("second", "Q"))), ["committed", "R", undefined]);
+  resolve();
+  assert.equal((await answer(first)).outcome, "committed");
+  await lets(world);
+  assert.equal(haltOf(world), null);
+  assert.deepEqual(reached(await answer(publish("third", "N2"))), ["committed", "R", undefined]);
 });
 
 /** An order over a shard that answers when told to; `reached` is the chain under way. */

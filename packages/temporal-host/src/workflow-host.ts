@@ -336,8 +336,10 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     workflowId: workflowInfo().workflowId, processInstanceId: populationPort.instanceIdOf(now.state),
     deploymentId, revision: log.cursor.revision, addresses: internStrings(addressesDue() as unknown as JsonValue),
   });
-  /** The last registration an answer handed over, as canonical JSON, and the reach it answered. */
-  let handedOver: { readonly registration: string; readonly reach: string } | null = null;
+  /** The last registration an answer handed over, as canonical JSON, its revision, and the reach it answered. */
+  let handedOver: { readonly registration: string; readonly revision: number; readonly reach: string } | null = null;
+  /** The latest revision whose registration this Run was told stands, -1 before the first. */
+  let standing = -1;
   /**
    * The answer to a population Update, in the turn that commits, so that no close comes between: with it goes the
    * registration the registry has yet to acknowledge, and the ingress takes no other command before it made that. The main
@@ -347,7 +349,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (instance === null || scope === null || !populationOwed()) return alone(outcome);
     const registration = registrationDue(instance, scope);
     const sent = canonicalJson(registration as unknown as JsonValue);
-    handedOver = { registration: sent, reach };
+    handedOver = { registration: sent, revision: registration.revision, reach };
     if (registry.kind !== "outstanding" || registry.registration !== sent) registry = { kind: "unsure" };
     return { outcome, handOver: { reach, registration } };
   };
@@ -498,7 +500,11 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (outcome.kind !== "committed") held = withDelivery(held, deliveryId, outcome);
     return told(outcome, reach);
   }));
-  setHandler(registrationRefusedUpdate, counted(({ code }: RefusedRegistration) => { haltUnregistered(code); }));
+  // A refusal may arrive long after its registration: it says nothing once a later one was handed over, or one of its
+  // revision or a later one stands. The main loop's own registration then decides.
+  setHandler(registrationRefusedUpdate, counted(({ revision, code }: RefusedRegistration) => {
+    if (handedOver?.revision === revision && standing < revision) haltUnregistered(code);
+  }));
   let startAsked = false;
   setHandler(populationStartedUpdate, counted(async (reach: string) => {
     startAsked = true;
@@ -628,13 +634,15 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       const undisturbed = (registry as Registry) === outstanding;
       switch (verdict.kind) {
         case "refused":
+          if (!undisturbed) break;
           haltUnregistered(verdict.code);
-          if (undisturbed) registry = before;
+          registry = before;
           break;
         // No answer handed over a later one, so what superseded this one is not of this chain's making: an address used
         // again or a Reset, which the lifecycle specification excludes.
         case "superseded":
         case "current":
+          if (verdict.kind === "current") standing = Math.max(standing, registration.revision);
           if (undisturbed) registry = { kind: "acknowledged", addresses };
           break;
         default: assertNever(verdict);

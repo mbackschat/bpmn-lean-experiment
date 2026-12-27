@@ -126,7 +126,7 @@ export const populationMessageQuery = defineQuery<PackedMessageScan, [publicatio
 /** The `HeldIntents` of the commit that reached `revision`, `null` once settled or never held. */
 export const pendingIntentsQuery = defineQuery<TextPage, [revision: number, from: number]>("pendingIntents");
 export const populationDeliverUpdate = defineUpdate<Told<ReachOutcome>, [PopulationDelivery]>("populationDeliver");
-/** That the ingress was refused a registration the chain handed over, which halts the chain as its own refused one does. */
+/** That the ingress was refused a registration the chain handed over, which halts the chain as its own refused one does, unless a later one was handed over or stands. */
 export const registrationRefusedUpdate = defineUpdate<void, [RefusedRegistration]>("registrationRefused");
 export const emitSettledUpdate = defineUpdate<void, [revision: number]>("emitSettled");
 /** The ingress Run's hand-back of a chain's deferred emits as it continues as new. */
