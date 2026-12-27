@@ -64,23 +64,26 @@ fi
 # No full Lean build runs on a development computer (owner, 2026-12-26: it must stay usable at any time): GitHub's
 # hosted runners build the library, and only the owner lifts the refusal, with `--full-build` as the first argument.
 # Classification fails closed: only up to three named modules of `Kernel` are targeted; the whole library, an
-# executable, Lake's tests and every package, facet or default-target spelling count as full. It does not measure the
-# rebuild set, and never sees a build started through the `env` subcommand. A permitted invocation prints nothing,
-# because retained Lean memory receipts hash the build output.
+# executable, Lake's tests, every package, facet or default-target spelling, and every option but verbosity and
+# `--no-build` count as full. A name says nothing about the work, so `refuse_stale_imports` measures it below. A permitted
+# invocation prints nothing, because retained Lean memory receipts hash the build output.
 targeted_modules=3
 full_build=false
+measure_build=false
 case "${1:-}" in
   test | exe) full_build=true ;;
+  env) case "${2:-}" in lake | */lake | */lake.sh) full_build=true ;; esac ;;
   build)
     modules=0
     for target in "$@"; do
       case "$target" in
-        build | -*) ;;
+        build | -q | -v | --quiet | --verbose | --no-build) ;;
         Kernel.?* | +Kernel.?*) modules=$((modules + 1)) ;;
         *) full_build=true ;;
       esac
     done
     if [ "$modules" -eq 0 ] || [ "$modules" -gt "$targeted_modules" ]; then full_build=true; fi
+    if [ "$github_hosted" = false ] && [ "$owner_full_build" = false ]; then measure_build=true; fi
     ;;
 esac
 if [ "$full_build" = true ] && [ "$github_hosted" = false ] && [ "$owner_full_build" = false ]; then
@@ -140,6 +143,42 @@ export LEAN_NUM_THREADS
 # Every Lean process tree runs under the memory brake; see scripts/memory-brake.sh.
 "$script_dir/memory-brake.sh" "$$" "$((lean_memory_brake_mib * 1024))" "$lean_memory_brake_marker" &
 lean_memory_brake_pid=$!
+
+# Lake compiles every stale module below a named one: on 2026-12-27 builds of one to three named modules compiled up to
+# 191 of about 450. So all that the named modules import must be current, which Lake answers without building; then only
+# the named modules compile. An unreadable source or a failed answer refuses too.
+refuse_stale_imports() {
+  named=" "
+  sources=
+  for target in "$@"; do
+    case "$target" in build | -*) continue ;; esac
+    module=${target#+}
+    module=${module%%:*}
+    source_file="$(printf '%s' "$module" | tr . /).lean"
+    if [ ! -r "$source_file" ]; then
+      echo "LEAN_BUILD_REFUSED cannot read $source_file, so what $module would build is unknown; run from the checkout's root, or push the branch and let GitHub CI build it" >&2
+      exit 64
+    fi
+    named="$named$module "
+    sources="$sources $source_file"
+  done
+  set --
+  # Module names and their paths hold no space, so both lists split safely.
+  for module in $(sed -nE 's/^[[:space:]]*((public|private|meta)[[:space:]]+)*import[[:space:]]+(all[[:space:]]+)?(Kernel[A-Za-z0-9_.]*).*$/\4/p' $sources | sort -u); do
+    case "$named" in *" $module "*) ;; *) set -- "$@" "$module" ;; esac
+  done
+  if [ "$#" -eq 0 ]; then return; fi
+  if lake build --no-build "$@" >/dev/null 2>&1; then import_status=0; else import_status=$?; fi
+  # 3 is Lake's `noBuildCode` (Lake/Build/Run.lean).
+  case "$import_status" in
+    0) return ;;
+    3) why="modules below${named}are not current, so more than the named modules would compile" ;;
+    *) why="Lake could not say (exit $import_status) whether the modules below${named}are current" ;;
+  esac
+  echo "LEAN_BUILD_REFUSED $why; push the branch and let GitHub CI build it. Only the owner may add --full-build" >&2
+  exit 64
+}
+if [ "$measure_build" = true ]; then refuse_stale_imports "$@"; fi
 
 if lake "$@"; then
   lake_status=0
