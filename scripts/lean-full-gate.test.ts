@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -19,7 +19,10 @@ async function fakeToolchain() {
   const lockOwner = path.basename(fakeBin);
   const lockPath = `/tmp/bpmn-lean-experiment-${lockOwner}.lake-build.lock`;
   await writeFile(path.join(fakeBin, "id"), `#!/bin/sh\nprintf '%s\\n' '${lockOwner}'\n`, { mode: 0o755 });
-  await writeFile(path.join(fakeBin, "lake"), "#!/bin/sh\nprintf '%s\\n' \"$*\"\n", { mode: 0o755 });
+  await writeFile(path.join(fakeBin, "lake"), `#!/bin/sh
+case "$*" in *--no-build*) printf '%s\\n' "$*" >> '${fakeBin}/asked'; exit "\${FAKE_NO_BUILD_STATUS:-0}" ;; esac
+printf '%s\\n' "$*"
+`, { mode: 0o755 });
   const { GITHUB_ACTIONS: _hosted, ...ambient } = process.env;
   return { fakeBin, lockPath, local: { ...ambient, PATH: `${fakeBin}:${process.env.PATH ?? ""}` } };
 }
@@ -37,6 +40,7 @@ test("the Lean wrapper refuses every full build off GitHub's runners without the
     ["build"], ["build", "-v"], ["test"], ["exe", "kernelRun"], ["build", "Kernel"], ["build", "kernelRun"],
     ["build", "Kernel.Step", "kernelRun"], ["build", "@bpmn-lean-experiment"], ["build", "Kernel:olean"],
     ["build", "Kernel.Step", ":default"], ["build", "Kernel.A", "Kernel.B", "Kernel.C", "Kernel.D"],
+    ["build", "-R", "Kernel.Step"], ["env", "lake", "build", "Kernel.Step"],
   ];
   try {
     for (const args of full) {
@@ -54,6 +58,55 @@ test("the Lean wrapper refuses every full build off GitHub's runners without the
       assert.equal(allowed.stdout, `${args.join(" ")}\n`);
       assert.equal(allowed.stderr, "", "a permitted invocation must add no output");
     }
+  } finally {
+    await rm(lockPath, { recursive: true, force: true });
+    await rm(fakeBin, { recursive: true, force: true });
+  }
+});
+
+/**
+ * A name says nothing about the work: on 2026-12-27 builds of one to three named modules compiled up to 191 of about
+ * 450, every stale module below the named ones. So everything a named module imports must be current, which Lake answers
+ * without building.
+ */
+test("the Lean wrapper compiles the named modules only, never a stale module below them", async () => {
+  const { fakeBin, lockPath, local } = await fakeToolchain();
+  const run = (status: number, ...modules: string[]) => spawnSync(lakeWrapperPath, ["build", ...modules], {
+    cwd: fakeBin, encoding: "utf8", timeout: 10_000, env: { ...local, FAKE_NO_BUILD_STATUS: String(status) },
+  });
+  const asked = async () => {
+    const text = existsSync(path.join(fakeBin, "asked")) ? await readFile(path.join(fakeBin, "asked"), "utf8") : "";
+    await rm(path.join(fakeBin, "asked"), { force: true });
+    return text;
+  };
+  try {
+    await mkdir(path.join(fakeBin, "Kernel", "D"), { recursive: true });
+    await writeFile(path.join(fakeBin, "Kernel", "A.lean"),
+      "module\n\npublic import Kernel.B\nimport all Kernel.C\npublic meta import Kernel.D.E -- why\nimport Init.Data\n");
+    await writeFile(path.join(fakeBin, "Kernel", "C.lean"), "module\n\nimport Kernel.F\n");
+    await writeFile(path.join(fakeBin, "Kernel", "Leaf.lean"), "module\n");
+
+    const current = run(0, "Kernel.A");
+    assert.equal(current.status, 0, current.stderr);
+    assert.equal(current.stdout, "build Kernel.A\n");
+    assert.equal(current.stderr, "", "a permitted build must add no output");
+    assert.equal(await asked(), "build --no-build Kernel.B Kernel.C Kernel.D.E\n");
+
+    assert.equal(run(0, "Kernel.A", "+Kernel.C:olean").status, 0);
+    assert.equal(await asked(), "build --no-build Kernel.B Kernel.D.E Kernel.F\n", "a named module is not asked for");
+
+    assert.equal(run(3, "Kernel.Leaf").status, 0, "a module without project imports compiles alone");
+    assert.equal(await asked(), "");
+
+    for (const [status, why] of [[3, /are not current/u], [1, /could not say \(exit 1\)/u]] as const) {
+      const stale = run(status, "Kernel.A");
+      assert.equal(stale.status, 64, `${stale.stdout}${stale.stderr}`);
+      assert.equal(stale.stdout, "", "a build with stale imports reached Lake");
+      assert.match(stale.stderr, /LEAN_BUILD_REFUSED .*GitHub CI/u);
+      assert.match(stale.stderr, why);
+      assert.ok(!existsSync(lockPath), "a refused build left its lock behind");
+    }
+    assert.equal(run(0, "Kernel.Missing").status, 64, "a module whose imports cannot be read is refused");
   } finally {
     await rm(lockPath, { recursive: true, force: true });
     await rm(fakeBin, { recursive: true, force: true });

@@ -3,20 +3,40 @@
  * owner's computer ends before its first test, whichever script starts it (owner, 2026-12-26). A run must name at most
  * five test files, set `--test-concurrency` to 1 or 2, and be the only one on this computer; GitHub CI runs the suites.
  * A run that a test of an allowed run starts belongs to that run.
+ *
+ * It also counts TypeScript builds: each package build is small, but twelve in a row were the full build under another
+ * name (2026-12-27), so a checkout compiles at most three different projects within half an hour.
  */
 "use strict";
 const { mkdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { resolve } = require("node:path");
 
 const options = process.execArgv;
 const alive = (pid: string | undefined): boolean => { try { process.kill(Number(pid), 0); return Number(pid) > 0; } catch { return false; } };
+const refuse = (why: string, status: number): never => {
+  process.stderr.write(`REFUSED on the owner's computer: ${why}. GitHub CI runs full builds and suites.\n`);
+  process.exit(status);
+};
+
+const compiler = /^(.*?)\/node_modules\/(?:.*\/)?(?:typescript\/(?:bin|lib)|\.bin)\/tsc(?:\.js)?$/u.exec(process.argv[1] ?? "");
+if (compiler !== null && !alive(process.env.BPMN_ALLOWED_TEST_RUN)) {
+  const words = process.argv.slice(2);
+  if (words.some((word) => word === "-b" || word === "--build")) refuse("tsc --build compiles every package below the named one", 64);
+  const at = words.findIndex((word) => word === "-p" || word === "--project");
+  const project = resolve(at < 0 ? "." : words[at + 1] ?? ".");
+  const ledger = `${compiler[1]}/node_modules/.recent-tsc.json`;
+  const now = Date.now();
+  let recent: Record<string, number> = {};
+  try { recent = JSON.parse(readFileSync(ledger, "utf8")); } catch { /* the first build of this checkout */ }
+  recent = Object.fromEntries(Object.entries(recent).filter(([, time]) => now - time < 30 * 60_000));
+  if (!(project in recent) && Object.keys(recent).length >= 3) refuse("a fourth TypeScript project of this checkout within half an hour", 64);
+  writeFileSync(ledger, JSON.stringify({ ...recent, [project]: now }));
+}
+
 if (options.includes("--test") && !alive(process.env.BPMN_ALLOWED_TEST_RUN)) {
   const files = process.argv.slice(1).filter((word) => !word.startsWith("-"));
   const at = options.findIndex((word) => word.startsWith("--test-concurrency"));
   const concurrency = at < 0 ? NaN : Number(options[at].split("=")[1] ?? options[at + 1]);
-  const refuse = (why: string, status: number): never => {
-    process.stderr.write(`REFUSED on the owner's computer: ${why}. GitHub CI runs the suites.\n`);
-    process.exit(status);
-  };
   if (files.length === 0) refuse("a test run that names no file runs every test it finds", 64);
   if (files.length > 5) refuse(`${files.length} test files, more than 5`, 64);
   if (files.some((file) => /[*?{]/u.test(file) || !/\.[cm]?[jt]s$/u.test(file))) refuse("test files must be named literally", 64);

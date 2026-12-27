@@ -86,3 +86,23 @@ test("inside Node, a hidden suite and a second test run end before their first t
     if (mine) rmSync(lock, { recursive: true, force: true });
   }
 });
+
+/** Twelve single package builds in a row are the full TypeScript build under another name (2026-12-27). */
+test("inside Node, a chain of TypeScript package builds ends at the fourth package of a checkout", () => {
+  const { BPMN_ALLOWED_TEST_RUN: _run, NODE_TEST_CONTEXT: _context, NODE_OPTIONS: _options, ...environment } = process.env;
+  const checkout = mkdtempSync(join(tmpdir(), "run-guard-tsc-"));
+  const compiler = join(checkout, "node_modules", "typescript", "bin", "tsc");
+  mkdirSync(join(compiler, ".."), { recursive: true });
+  writeFileSync(compiler, "");
+  const compile = (...args: string[]): number | null =>
+    spawnSync(process.execPath, ["--require", preload, compiler, ...args], { cwd: checkout, encoding: "utf8", env: environment, timeout: 20_000 }).status;
+  try {
+    assert.equal(compile("--build"), 64);
+    assert.equal(compile("-b", "a"), 64);
+    for (const project of ["a", "b", "c", "a", "./a"]) assert.equal(compile("-p", project), 0, project);
+    assert.equal(compile("-p", "d"), 64);
+    assert.equal(compile("--project", "b"), 0);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
