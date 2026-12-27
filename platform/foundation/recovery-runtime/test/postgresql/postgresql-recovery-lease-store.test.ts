@@ -341,6 +341,57 @@ if (baseUrl === undefined) {
     assert.deepEqual(claimed, [1, 2, 3, 1, 2, 3]);
   });
 
+  test("a claim deletes the rows nobody asked for in a day, and no other", async () => {
+    await reset(firstRuntime);
+    const store = new PostgresqlRecoveryLeaseStore(firstRuntime);
+    const other = new PostgresqlRecoveryLeaseStore(secondRuntime);
+    const [decided, died, waiting, recent, failed, candidate, locked] = [1, 2, 3, 4, 5, 6, 7].map((id) => Uint8Array.of(id));
+    const seeded = await store.claimCandidates(claim("old", [decided!, died!, waiting!, recent!, failed!, candidate!, locked!], "seed"));
+    for (const lease of seeded) {
+      if (lease.itemKey[0] === 5) await store.fail(lease, { failureCode: "kept", failureEvidence: Uint8Array.of(1) });
+      else if (lease.itemKey[0] !== 2) await store.retry(lease, { retryDelayMs: lease.itemKey[0] === 3 ? 60_000 : 0 });
+    }
+    const [elsewhere] = await store.claimCandidates(claim("other", [decided!], "seed"));
+    await store.retry(elsewhere!, { retryDelayMs: 0 });
+    await firstRuntime.query({
+      text: `
+        UPDATE bpmn_platform.recovery_leases
+        SET next_attempt_at = next_attempt_at - interval '25 hours',
+            lease_expires_at = lease_expires_at - interval '25 hours'
+        WHERE item_key = ANY($1::bytea[])
+      `,
+      values: [[decided!, died!, candidate!, locked!].map((key) => Buffer.from(key))],
+    });
+
+    const next = Uint8Array.of(8);
+    await firstRuntime.transaction(async (session) => {
+      await session.query({
+        text: "SELECT 1 FROM bpmn_platform.recovery_leases WHERE family = 'old' AND item_key = $1 FOR UPDATE",
+        values: [Buffer.from(locked!)],
+      });
+      const [claimed] = await other.claimCandidates(claim("old", [candidate!, next], "worker", 1));
+      assert.deepEqual([...claimed!.itemKey], [6], "a candidate that waited a day keeps its place");
+      assert.equal(claimed!.attempt, 2);
+    });
+    assert.deepEqual(await retained("old"), [3, 4, 5, 6, 7, 8]);
+    assert.deepEqual(await retained("other"), [1], "a family deletes its own rows alone");
+
+    // An owner that returns after its row is gone has lost its lease.
+    const stale = seeded.find(({ itemKey }) => itemKey[0] === 2)!;
+    assert.equal(await store.complete(stale, async () => { assert.fail("a lost lease applies nothing"); }), LeaseMutationResult.LeaseLost);
+    const [again] = await store.claimCandidates(claim("old", [died!], "worker"));
+    assert.equal(again?.attempt, 1, "a deleted item that is a candidate after all is claimed as a new one");
+    assert.deepEqual(await retained("old"), [2, 3, 4, 5, 6, 8]);
+  });
+
+  async function retained(family: string): Promise<readonly number[]> {
+    const result = await firstRuntime.query<PostgresqlRow & Readonly<{ item_key: Uint8Array }>>({
+      text: "SELECT item_key FROM bpmn_platform.recovery_leases WHERE family = $1 ORDER BY item_key",
+      values: [family],
+    });
+    return result.rows.map((row) => row.item_key[0]!);
+  }
+
   test("a locked first candidate cannot block an unrelated candidate", async () => {
     await reset(firstRuntime);
     const store = new PostgresqlRecoveryLeaseStore(firstRuntime);

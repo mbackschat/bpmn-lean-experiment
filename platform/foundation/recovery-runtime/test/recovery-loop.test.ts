@@ -103,6 +103,31 @@ test("rejects unsafe lease values before any PostgreSQL callback", async () => {
   assert.equal(transactionCalls, 0);
 });
 
+test("a claim deletes abandoned rows as its last statement, so that it waits for no other claim while it holds them", async () => {
+  const statements: Array<Readonly<{ text: string; values?: readonly unknown[] }>> = [];
+  const key = Uint8Array.of(1);
+  const store = new PostgresqlRecoveryLeaseStore({
+    transaction: async (run: (session: unknown) => Promise<unknown>) => await run({
+      query: async (statement: Readonly<{ text: string; values?: readonly unknown[] }>) => {
+        statements.push(statement);
+        if (statement.text.includes("recovery:select-candidates")) return { rows: [{ item_key: key }], rowCount: 1 };
+        return { rows: [{ lease_expires_at_epoch_ms: 1, attempt_count: 1 }], rowCount: 1 };
+      },
+    }),
+  } as never);
+  const claimed = await store.claimCandidates({
+    family: "ordinary-test",
+    candidateKeys: [key],
+    batchSize: 1,
+    leaseDurationMs: 1_000,
+    workerId: Uint8Array.of(9),
+    createLeaseToken: () => "00000000-0000-4000-8000-000000000001",
+  });
+  assert.equal(claimed.length, 1);
+  assert.deepEqual(statements.map(({ text }) => /INSERT INTO|select-candidates|SET|DELETE FROM/u.exec(text)?.[0]), ["INSERT INTO", "select-candidates", "SET", "DELETE FROM"]);
+  assert.deepEqual(statements.at(-1)?.values, ["ordinary-test", [Buffer.from(key)]], "the supplied candidates keep their rows");
+});
+
 test("runs handlers after claims close and bounds independent work concurrency", async () => {
   const leases = [lease(1), lease(2), lease(3)];
   const store = new FakeLeaseStore(leases);
