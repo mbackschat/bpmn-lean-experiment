@@ -1,5 +1,5 @@
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import { RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+import { columnKey, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
 
 import { PostgresqlIncidentSnapshotGeneration } from "./postgresql-incident-snapshot-generation.js";
@@ -47,7 +47,7 @@ export class PostgresqlOperateRecoveryCandidateSource {
             FROM bpmn_platform.operate_incident_actions
             WHERE state IN ('reserved', 'submitting', 'indeterminate')
           `,
-          keyColumns: ["candidate_key"],
+          key: columnKey("candidate_key"),
         }, limit);
       case OperatePostgresqlRecoveryFamily.IncidentAudit:
         return await this.#pager.singleton(this.runtime, auditStreamKey, `
@@ -70,7 +70,7 @@ export class PostgresqlOperateRecoveryCandidateSource {
                OR execution.head_revision <> execution.producer_head_revision
                OR execution.current_process_status NOT IN ('completed', 'cancelled', 'failed', 'terminated')
           `,
-          keyColumns: ["candidate_key"],
+          key: columnKey("candidate_key"),
         }, limit);
       case OperatePostgresqlRecoveryFamily.FlowNodeOccurrence:
         return await this.#pager.page(this.runtime, {
@@ -102,7 +102,7 @@ export class PostgresqlOperateRecoveryCandidateSource {
                  )
                )
           `,
-          keyColumns: ["candidate_key"],
+          key: columnKey("candidate_key"),
         }, limit);
       case OperatePostgresqlRecoveryFamily.IncidentSnapshot:
         if (incidentSnapshotMaxAgeMs === undefined) {

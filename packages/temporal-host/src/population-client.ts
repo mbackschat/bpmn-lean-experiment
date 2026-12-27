@@ -14,7 +14,9 @@
  * The server's refusal of an Update past the ingress's unfinished ones is no such answer but transport's, which the SDK's
  * client retries (RESOURCE_EXHAUSTED, ten attempts over about forty seconds) before it throws; a call that threw may be
  * made again, since a command's Update ID and a deployment's request identifier name it. An ingress Run that is ending
- * takes nothing either (`nextRunCode`): the client asks again as long, so its caller seldom learns of a rollover.
+ * takes nothing either, and one whose fan-out needs what is left of it takes nothing until that fan-out can be carried,
+ * which may last minutes (`nextRunCode`): the client asks again for about forty seconds, which covers the end of a Run but
+ * not a long fan-out, and then throws.
  */
 import {
   ApplicationFailure,
@@ -132,7 +134,7 @@ export class PopulationClient implements PopulationHost {
     private readonly pollMs = 200,
   ) {}
 
-  /** `call`'s answer once a Run of the ingress takes it, asked again while one is ending, `nextRunAttempts` times in all. */
+  /** `call`'s answer once a Run of the ingress takes it, asked again while it takes nothing, `nextRunAttempts` times in all. */
   private async taken<T extends object>(call: () => Promise<T>): Promise<T | PopulationRefusal> {
     for (let attempt = 1, pauseMs = this.pollMs; ; attempt += 1, pauseMs = Math.min(longestPollMs, pauseMs * 1.7)) {
       try {

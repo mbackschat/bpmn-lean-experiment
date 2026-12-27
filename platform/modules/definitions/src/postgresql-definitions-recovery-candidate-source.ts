@@ -2,7 +2,7 @@ import type {
   PostgresqlRow,
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
-import { RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+import { columnKey, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
 import type {
   RecoveryCandidatePage,
   RecoveryCandidatePopulation,
@@ -75,7 +75,7 @@ export class PostgresqlDefinitionsRecoveryCandidateSource {
 
 function recoveryPopulation(
   family: DefinitionsRecoveryFamily,
-): Pick<RecoveryCandidatePopulation, "text" | "keyColumns"> {
+): Pick<RecoveryCandidatePopulation, "text" | "key"> {
   switch (family) {
     case DefinitionsRecoveryFamily.EngineRegistration:
       return {
@@ -88,7 +88,7 @@ function recoveryPopulation(
               AND registration.version = definition.version
           )
         `,
-        keyColumns: ["process_id"],
+        key: columnKey("process_id"),
       };
     case DefinitionsRecoveryFamily.ConfirmedRegistration:
       return {
@@ -97,7 +97,7 @@ function recoveryPopulation(
           FROM bpmn_platform.confirmed_process_instances
           WHERE state = 'confirmed' AND (operate_pending OR work_pending)
         `,
-        keyColumns: ["process_instance_id"],
+        key: columnKey("process_instance_id"),
       };
     case DefinitionsRecoveryFamily.DirectStart:
       return {
@@ -106,7 +106,7 @@ function recoveryPopulation(
           FROM bpmn_platform.confirmed_process_instances
           WHERE state IN ('reserved', 'starting', 'indeterminate')
         `,
-        keyColumns: ["process_instance_id"],
+        key: columnKey("process_instance_id"),
       };
     case DefinitionsRecoveryFamily.Schedule:
       return {
@@ -125,7 +125,11 @@ function recoveryPopulation(
               )
             )
         `,
-        keyColumns: ["process_id", "version", "schedule_id"],
+        key: {
+          columns: "process_id, version, schedule_id",
+          place: "$2, $3, $4",
+          of: (row) => [row.process_id, row.version, row.schedule_id],
+        },
       };
     case DefinitionsRecoveryFamily.MessageStart:
       return {
@@ -143,7 +147,7 @@ function recoveryPopulation(
               )
             )
         `,
-        keyColumns: ["publication_id"],
+        key: columnKey("publication_id"),
       };
     default:
       return assertNever(family);

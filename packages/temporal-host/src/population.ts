@@ -93,7 +93,7 @@ export const queueFullCode = "host.population.queueFull";
  * which every retry meets again, it ends as the hand-offs are taken (#142).
  */
 export const handOffsWaitingCode = "host.population.handOffsWaiting";
-/** A command or deployment only the ingress's next Run takes: this one is ending, or keeps the Updates it has left. */
+/** A command or deployment this Run of the ingress does not take: it is ending, or keeps what it has left for its fan-out. */
 export const nextRunCode = "host.population.nextRun";
 /** The refusals before acceptance that a drain or the next Run ends, so a caller retries them as it retries transport. */
 export const drainingCodes: ReadonlySet<string> = new Set([queueFullCode, handOffsWaitingCode, nextRunCode]);
@@ -664,15 +664,17 @@ function queuedEmit<M>(frame: IngressFrame, state: IngressState<M>, reference: E
 
 /**
  * The waiting hand-offs the ingress can hold now, accepted in arrival order until the first that does not fit, which
- * holds back the rest: the ingress with them queued, those `taken`, and those still `waiting`.
+ * holds back the rest: the ingress with them queued, those `taken`, and those still `waiting`. `holds` is what the
+ * ingress's Run asks of its state beside that room (`population-fence.ts`).
  */
-export function admitWaiting<M>(frame: IngressFrame, state: IngressState<M>, waiting: readonly EmitReference[]):
+export function admitWaiting<M>(frame: IngressFrame, state: IngressState<M>, waiting: readonly EmitReference[],
+  holds: (state: IngressState<M>) => boolean = () => true):
   { readonly state: IngressState<M>; readonly taken: readonly EmitReference[]; readonly waiting: readonly EmitReference[] } {
   let admitted = state;
   let count = 0;
   for (const reference of waiting) {
     const fitted = queuedEmit(frame, admitted, reference);
-    if (fitted === null) break;
+    if (fitted === null || !holds(fitted)) break;
     admitted = fitted;
     count += 1;
   }
