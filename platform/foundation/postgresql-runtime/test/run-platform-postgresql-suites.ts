@@ -77,6 +77,7 @@ async function runIsolatedSuite(
   await admin.query(`CREATE DATABASE "${databaseName}"`);
   const databaseUrl = new URL(baseUrl);
   databaseUrl.pathname = `/${databaseName}`;
+  databaseUrl.searchParams.set("options", "-c jit=off");
   try {
     await runSuiteProcess(suite, databaseUrl.toString(), environment);
   } finally {
