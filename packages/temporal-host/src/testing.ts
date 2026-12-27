@@ -11,6 +11,7 @@ export {
   createCachedTimeSkippingEnvironment,
   temporalCliVersion,
   type CachedEnvironmentOptions,
+  type LocalEnvironmentOptions,
 } from "./ephemeral-server.js";
 export { chainHistories, fetchRunHistory, replayClosedRuns, type RunHistory, type RunHistoryEvent } from "./chain-history.js";
 export type { ScenarioHost } from "./scenario-runner.js";
