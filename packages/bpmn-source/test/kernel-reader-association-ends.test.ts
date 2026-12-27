@@ -56,7 +56,9 @@ test("an own end in another Activity is refused, an enclosing one's included", a
   await refusedAt(other + activity("userTask", input("R", "UI")), "T", "dataInputAssociation.targetRef UI is no item of the Activity");
   await refusedAt(other + activity("userTask", output(["UO"], "O2")), "T", "dataOutputAssociation.sourceRef UO is no item of the Activity");
   const around = (content: string): string => activity("subProcess", `${io("S")}<bpmn:property id="SP"/>${input("R", "SI", "Fill")}${content}<bpmn:dataObject id="SD"/>`, "S");
-  await refusedAt(around(activity("userTask", output(["SI"], "O2"))), "T", "dataOutputAssociation.sourceRef SI is no item of the Activity");
+  for (const kind of ["userTask", ...scopeKinds]) {
+    await refusedAt(around(activity(kind, output(["SI"], "O2"))), "T", "dataOutputAssociation.sourceRef SI is no item of the Activity");
+  }
   for (const item of ["SP", "SD"]) {
     await refusedAt(around(activity("subProcess", output([item], "O2"))), "T", `dataOutputAssociation.sourceRef ${item} is no item of the Activity`);
     await refusedAt(around(activity("subProcess", input("R", item))), "T", `dataInputAssociation.targetRef ${item} is no item of the Activity`);
@@ -83,8 +85,6 @@ const own: ReadonlyArray<Readonly<{ description: string; body: string }>> = [
     { description: `a ${kind}'s Property`, body: activity(kind, `<bpmn:property id="SP"/>${input("R", "SP")}${output(["SP"], "O2")}`) },
     { description: `a ${kind}'s Data Object, by itself and by its Reference`, body: activity(kind, `${input("R", "SD")}${output(["SR"], "O2")}` +
       `<bpmn:dataObject id="SD"/><bpmn:dataObjectReference id="SR" dataObjectRef="SD"/>`) },
-    { description: `a Data Input of the Sub-Process around a ${kind}`, body: activity("subProcess", io("S") + input("R", "SI", "Fill") +
-      activity(kind, output(["SI"], "O2")), "S") },
   ]),
   { description: "a throw Event's and a catch Event's association", body: `<bpmn:intermediateThrowEvent id="T">${input("R", "O2")}</bpmn:intermediateThrowEvent>` +
     `<bpmn:intermediateCatchEvent id="C">${output(["O"], "O2")}<bpmn:messageEventDefinition id="M"/></bpmn:intermediateCatchEvent>` },

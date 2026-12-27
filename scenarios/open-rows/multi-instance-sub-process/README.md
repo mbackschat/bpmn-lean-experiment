@@ -25,7 +25,7 @@ Three further models are standards-profile witnesses for the racing instances of
 | Model | Body | Race |
 |---|---|---|
 | [concurrent-condition-race](concurrent-condition-race.bpmn) | `Lot_Start → Lot_End` | the Simple Boolean completion condition `stringEquals(item,"b")` may hold in the closure that begins an instance, so which instances it cancels depends on the order |
-| [concurrent-write-race](concurrent-write-race.bpmn) | `Lot_Start → SubProcess_Inner → Lot_End`; `SubProcess_Inner` is `Inner_Start → Inner_End` | its Data Output Association writes `x` from `item` before any wait, so the last instance's item is the one left |
+| [concurrent-write-race](concurrent-write-race.bpmn) | `Lot_Start → SubProcess_Inner → Lot_End`; `SubProcess_Inner` is `Inner_Start → Inner_End` | its own Data Input is filled from `item`, and its Data Output Association writes `x` from that input before any wait, so the last instance's item is the one left |
 | [concurrent-write-race-call](concurrent-write-race-call.bpmn) | `Lot_Start → Call_Q → Lot_End` | `Call_Q` takes `din` from `item` and writes `x` from `din`; it calls the process `Q` (`QS → QE`) in the same definitions |
 
 ## Schedules

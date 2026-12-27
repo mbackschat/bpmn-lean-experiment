@@ -456,30 +456,22 @@ function ownItems({ element, kind }: ModelNode): string[] | null {
 /**
  * Refuses an Activity's Data Association whose own end, an input's target or an output's source, is no item of that
  * Activity (BPMN 2.0.2 §10.4.1). The kernel would copy such an association between two items of the Scope, and one whose
- * source stays absent would wait for ever. An output of a Sub-Process may also read a Data Input of a Sub-Process around
- * it, which is filled before anything inside starts.
+ * source stays absent would wait for ever.
  */
 export function requireOwnAssociationEnds(ctx: ReadContext): void {
   for (const node of ctx.nodes.values()) {
-    const { element, kind } = node;
+    const { element } = node;
     const own = ownItems(node);
     if (own === null) continue;
-    const readable = [...own];
-    if (kind === FlowElementKind.SubProcess || kind === FlowElementKind.Transaction) {
-      for (let outer = node.parent === null ? undefined : ctx.nodes.get(node.parent); outer !== undefined;
-        outer = outer.parent === null ? undefined : ctx.nodes.get(outer.parent)) {
-        readable.push(...parameterIds(outer.element, "dataInputs"));
-      }
-    }
-    const requireOwn = (items: readonly string[], end: ElementRecord, name: string): void => {
-      if (items.includes(itemName(end))) return;
+    const requireOwn = (end: ElementRecord, name: string): void => {
+      if (own.includes(itemName(end))) return;
       throw new ReadRefusal(ReadRefusalCode.SourceDataAssociationEnd, requireId(element), `${name} ${requireId(end)} is no item of the Activity`);
     };
     for (const association of ctx.dataInputAssociations(element)) {
-      requireOwn(own, association.targetRef as ElementRecord, "dataInputAssociation.targetRef");
+      requireOwn(association.targetRef as ElementRecord, "dataInputAssociation.targetRef");
     }
     for (const association of ctx.dataOutputAssociations(element)) {
-      for (const source of list(association, "sourceRef")) requireOwn(readable, source, "dataOutputAssociation.sourceRef");
+      for (const source of list(association, "sourceRef")) requireOwn(source, "dataOutputAssociation.sourceRef");
     }
   }
 }
