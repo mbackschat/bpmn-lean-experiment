@@ -108,8 +108,8 @@ export function requireOccurrence(value: EngineOccurrenceId, name: string): Engi
  * instance's fate; or the chain having no room for the command at that moment, or moving on to a new Run each time it was
  * sent (`notTaken`, `code` names what was full or is `host.chain.movedOn`), and remembering no commit of it. A full chain
  * that does remember one is no verdict but an answer still owed, which is thrown as a lost one. `notTaken` speaks of this
- * submission: an earlier one whose answer was lost may have committed in a chain whose memory of it yielded, and a copy of
- * this one that a full chain has not judged yet may still commit.
+ * submission: an earlier one whose answer was lost may have committed in a chain whose memory of it yielded. A refusal that
+ * came while an earlier transmission of the command may still be taken is thrown as a lost answer too.
  */
 export type EngineCommandResult =
   | Readonly<{ kind: "semantic"; commandId: string; outcome: string; code: string | null }>

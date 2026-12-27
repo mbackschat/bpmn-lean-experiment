@@ -11,6 +11,7 @@ import { PopulationClient } from "./population-client.js";
 import type { PopulationHost, ProcessHost } from "./process-port.js";
 import { ScheduleClient } from "./schedule-client.js";
 import type { ScheduleHost } from "./schedules.js";
+import { recordingRetries } from "./transmissions.js";
 
 export interface HostClientOptions {
   readonly address: string;
@@ -30,7 +31,7 @@ export interface HostClientRuntime {
 }
 
 export function createHostClientRuntime(options: HostClientOptions): HostClientRuntime {
-  const connection = Connection.lazy({ address: options.address, connectTimeout: options.connectTimeoutMs });
+  const connection = Connection.lazy({ address: options.address, connectTimeout: options.connectTimeoutMs, interceptors: [recordingRetries] });
   const client = new Client({ connection, namespace: options.namespace });
   let closing: Promise<void> | undefined;
   return {

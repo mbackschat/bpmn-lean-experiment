@@ -86,6 +86,9 @@
       "@bpmn-lean/temporal-host/testing": [
         "./packages/temporal-host/src/testing.ts"
       ],
+      "@bpmn-lean/temporal-host/transmissions": [
+        "./packages/temporal-host/src/transmissions.ts"
+      ],
       "@bpmn-lean/temporal-host/worker": [
         "./packages/temporal-host/src/worker.ts"
       ],

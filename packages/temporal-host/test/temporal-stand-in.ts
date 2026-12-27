@@ -57,6 +57,8 @@ import {
 import { MockActivityEnvironment } from "@temporalio/testing";
 import { DefaultLogger } from "@temporalio/worker";
 
+import { currentTransmissions } from "@bpmn-lean/temporal-host/transmissions";
+
 import { overQueryService, type QueryAnswer, type ServedQuery } from "./fixtures/query-service.ts";
 
 export * from "@temporalio/workflow";
@@ -104,6 +106,8 @@ export interface Scheduler {
   readonly loses: (move: Move) => boolean;
   /** Whether that answer does not arrive but its client is there still and makes the same call again; without it, never. */
   readonly repeats?: (move: Move) => boolean;
+  /** Whether that request is held up on its way while its client hears an error and makes the same call again (`arrive`); without it, never. */
+  readonly delays?: (move: Move) => boolean;
   /** Whether the Workflow Task `task` tells its Run that Continue-As-New is suggested, as it stays told. */
   readonly suggests: (task: Move) => boolean;
 }
@@ -284,6 +288,8 @@ export class TemporalStandIn {
   readonly history: string[] = [];
   private readonly moves: (Move & { readonly make: () => void | Promise<void> })[] = [];
   private timers: { readonly at: number; readonly move: Move; readonly make: () => void }[] = [];
+  /** The requests `delays` holds up. */
+  private onTheWay: { readonly actor: string; readonly label: string; readonly make: () => Promise<void> }[] = [];
   private readonly counted = new Map<string, number>();
   private readonly names = new Map<string, string>();
   /** What the Worker fails every activation of a chain with that it cannot run, by Workflow ID. */
@@ -318,6 +324,11 @@ export class TemporalStandIn {
   /** Whether the move `label` can be made and was not yet. */
   waits(label: string): boolean {
     return this.moves.some((move) => move.label === label);
+  }
+
+  /** Lets the requests held up on their way arrive, whose answers nobody waits for. */
+  arrive(): void {
+    for (const { actor, label, make } of this.onTheWay.splice(0)) this.move(actor, label, make);
   }
 
   /** The acting client's turn to begin something: a move of its own. */
@@ -555,13 +566,21 @@ export class TemporalStandIn {
 
   /**
    * A request `label` of the acting client, applied by `apply` when it arrives, and its answer, which may be lost. An
-   * Update's outcome may still be open when its request was applied; other moves go on meanwhile.
+   * Update's outcome may still be open when its request was applied; other moves go on meanwhile. The client's connection
+   * records the transmissions of its call as a deployment's does (`transmissions.ts`).
    */
   private async exchange<T>(label: string, apply: () => Applied<T> | Promise<Applied<T>>): Promise<T> {
     const actor = this.actor();
+    const transmissions = currentTransmissions();
+    transmissions?.seen();
     for (let attempt = 1; ; attempt += 1) {
-      const applied = await new Promise<{ readonly settled: Promise<Settled> }>((resolve) => {
-        this.move(actor, label, async () => {
+      const applied = await new Promise<{ readonly settled: Promise<Settled> } | null>((resolve) => {
+        this.move(actor, label, async (move) => {
+          if (attempt < clientAttempts && this.scheduler.delays?.(move) === true) {
+            this.history.push(`  held up: ${move.label}`);
+            this.onTheWay.push({ actor, label: `late ${move.label}`, make: async () => { await apply(); } });
+            return resolve(null);
+          }
           try {
             const { outcome } = await apply();
             resolve({ settled: Promise.resolve(outcome).then((value) => ({ value }), (error: unknown) => ({ error })) });
@@ -570,8 +589,14 @@ export class TemporalStandIn {
           }
         });
       });
+      if (applied === null) {
+        transmissions?.unanswered();
+        await this.backoff(actor, clientWaits.unanswered, attempt);
+        continue;
+      }
       const settled = await applied.settled;
       if ("error" in settled && settled.error instanceof ServiceError && !isFinal(settled.error) && attempt < clientAttempts) {
+        if (codeOf(settled.error) !== grpc.resourceExhausted) transmissions?.unanswered();
         await this.backoff(actor, clientWaits.refused, attempt);
         continue;
       }
@@ -589,6 +614,7 @@ export class TemporalStandIn {
         });
       });
       if (!arrives) {
+        transmissions?.unanswered();
         await this.backoff(actor, clientWaits.unanswered, attempt);
         continue;
       }

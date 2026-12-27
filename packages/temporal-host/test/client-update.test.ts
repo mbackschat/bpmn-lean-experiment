@@ -17,6 +17,8 @@ const { rejectionType } = await import(new URL("../dist/protocol.js", import.met
   typeof import("../src/protocol.ts");
 const { CapacityBound, capacityCode } = await import(new URL("../dist/capacity.js", import.meta.url).href) as
   typeof import("../src/capacity.ts");
+const { currentTransmissions } = await import(new URL("../dist/transmissions.js", import.meta.url).href) as
+  typeof import("../src/transmissions.ts");
 const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as
   typeof import("../src/not-taken.ts");
 
@@ -64,17 +66,23 @@ test("a describe that fails otherwise, or finds the address running, propagates 
     /is RUNNING/u);
 });
 
+type Transmissions = NonNullable<ReturnType<typeof currentTransmissions>>;
+const codes = Object.values(CapacityBound).map(capacityCode);
+/** A client whose Run refuses every Update with `code`; `transmitted` is what its connection records of the call. */
+const refusing = (code: string, transmitted: (call: Transmissions) => void): Client => ({ workflow: { getHandle: () => ({
+  describe: () => Promise.resolve({ runId: "W-run", raw: {} }),
+  startUpdate: () => {
+    transmitted(currentTransmissions()!);
+    return Promise.reject(new WorkflowUpdateFailedError("Workflow Update failed",
+      ApplicationFailure.create({ message: code, type: rejectionType, nonRetryable: true })));
+  },
+}) } }) as unknown as Client;
+
 // A full fence opens again by itself, so its refusal says nothing about the command and no caller may record it.
 test("a chain that could not take the Update at that moment is a not-taken error, and every other refusal a verdict", async () => {
-  const refusing = (code: string): Client => ({ workflow: { getHandle: () => ({
-    describe: () => Promise.resolve({ runId: "W-run", raw: {} }),
-    startUpdate: () => Promise.reject(new WorkflowUpdateFailedError("Workflow Update failed",
-      ApplicationFailure.create({ message: code, type: rejectionType, nonRetryable: true }))),
-  }) } }) as unknown as Client;
-  const codes = Object.values(CapacityBound).map(capacityCode);
   const thrown: string[] = [];
   for (const code of [...codes, "unknown-user-task"]) {
-    const client = new ProcessClient(refusing(code), "queue");
+    const client = new ProcessClient(refusing(code, (call) => { call.seen(); }), "queue");
     for (const submit of ["command", "deliver", "timerFire", "effectResult"] as const) {
       const answer = await client[submit]("W", stimulus).catch((error: unknown) => error);
       if (answer instanceof NotTakenError) {
@@ -84,6 +92,18 @@ test("a chain that could not take the Update at that moment is a not-taken error
     }
   }
   assert.deepEqual(thrown, ["host.capacity.history", "host.capacity.updates", "host.capacity.updatesInFlight"]);
+});
+
+test("no refusal is a verdict once a transmission before it went unanswered, or where the connection records none", async () => {
+  for (const code of [...codes, "unknown-user-task", "workflow-closed"]) {
+    for (const [transmitted, told] of [
+      [(call: Transmissions) => { call.seen(); call.unanswered(); }, /may still be taken/u],
+      [() => undefined, /records no transmissions/u],
+    ] as const) {
+      await assert.rejects(new ProcessClient(refusing(code, transmitted), "queue").command("W", stimulus, "a name"),
+        (error: Error) => !(error instanceof NotTakenError) && error.message.includes(code) && told.test(error.message));
+    }
+  }
 });
 
 const answered = { outcome: "committed", code: null, revision: 7 };

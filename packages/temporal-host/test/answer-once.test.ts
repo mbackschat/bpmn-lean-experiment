@@ -156,13 +156,19 @@ test("a repeat that meets a full fence after a rollover is an answer still owed,
   assert.deepEqual(await once(completing("T0")), first);
 });
 
-// `NotTakenError` is no verdict on the input: a copy of it that the server still held can pass the fence later, and nobody hears that one's answer.
-test("a copy of an input that was still on its way when its repeat met a full fence is taken once there is room, and the next call is told so", async () => {
-  const tasks = Array.from({ length: chainCapacity.updatesInFlight + 1 }, (_, index) => `T${String(index)}`);
+test("an input whose repeat meets a full fence while its first transmission is still on its way has no verdict, and the next call is told what became of it", async () => {
+  const tasks = Array.from({ length: chainCapacity.updatesInFlight + 2 }, (_, index) => `T${String(index)}`);
+  const [heldUp, once] = tasks.slice(-2) as [string, string];
   let held: (() => void)[] | null = null;
+  let delays = false;
   const temporal = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort) } as unknown as typeof workflows,
     activities: { registerPopulation: () => new Promise((resolve) => { if (held === null) resolve({ kind: "current" }); else held.push(() => { resolve({ kind: "current" }); }); }) },
+    scheduler: { ...inOrder, delays: ({ label }) => {
+      const delayed = delays && label.startsWith("command W");
+      if (delayed) delays = false;
+      return delayed;
+    } },
   });
   const client = new ProcessClient(temporal.client(), "q");
   const sent = (task: string): { answer: unknown } => {
@@ -175,25 +181,43 @@ test("a copy of an input that was still on its way when its repeat met a full fe
     program: await boundarySequence("message", true, ...tasks.map((task) => [task, [`M${task}`]] as [string, string[]])) }] }, null);
   await temporal.settle();
   held = [];
-  const waiters = tasks.slice(0, -1).map(sent);
+  const waiters = tasks.slice(0, -2).map(sent);
   await temporal.settle();
   assert.deepEqual(waiters.map(({ answer }) => answer), waiters.map(() => null), "every place is taken");
-  const last = tasks.at(-1)!;
-  const refused = sent(last);
+  delays = true;
+  const repeated = sent(heldUp);
   await temporal.settle();
-  assert.ok(refused.answer instanceof NotTakenError);
+  assert.ok(repeated.answer instanceof Error && !(repeated.answer instanceof NotTakenError), String(repeated.answer));
+  assert.match(repeated.answer.message, /host\.capacity\.updatesInFlight.*may still be taken/u);
+  const single = sent(once);
+  await temporal.settle();
+  assert.ok(single.answer instanceof NotTakenError, "a call sent once is told at once that nothing was taken");
 
   const waited = held;
   held = null;
   for (const answer of waited) answer();
   await temporal.settle();
-  const late = completing(last);
-  void temporal.as("nobody", () => temporal.client().workflow.getHandle("W").startUpdate("command", { args: [late], updateId: inputUpdateId("command", late), waitForStage: "ACCEPTED" }));
+  temporal.arrive();
   await temporal.settle();
-  assert.equal(temporal.run("W")!.status, "COMPLETED", "the late copy took effect");
-  const again = sent(last);
+  const next = sent(heldUp);
   await temporal.settle();
-  committed(again.answer as CommandResult);
+  committed(next.answer as CommandResult);
+  const last = sent(once);
+  await temporal.settle();
+  committed(last.answer as CommandResult);
+  assert.equal(temporal.run("W")!.status, "COMPLETED");
+});
+
+test("an input whose repeat the kernel refuses while its first transmission is still on its way has no verdict either", async () => {
+  let delays = true;
+  const { temporal, answers, send, once } = await begun({ delays: ({ label }) => label === "command W" && delays });
+  const [early] = await Promise.allSettled([answers(send(completing("T2")))]);
+  assert.match(String((early as PromiseRejectedResult).reason), /unknown-user-task.*may still be taken/u);
+  delays = false;
+  committed(await once(completing("T1")));
+  temporal.arrive();
+  await temporal.settle();
+  committed(await once(completing("T2")));
 });
 
 test("a chain that ended before it took any input still answers that it remembers none", async () => {

@@ -347,7 +347,11 @@ test("the shared store lists the open incident actions beside one whose identity
   assert.equal(reported.length, 1);
 });
 
-test("a repair the engine had no room for is recorded as committed once a copy of it was taken after all", async () => {
+for (const [first, answer] of [
+  ["had no room for", async (commandId: string) => ({ kind: "notTaken", commandId, code: "host.capacity.updatesInFlight" })],
+  // As the engine answers a refusal that came while an earlier transmission was still on its way.
+  ["could not decide", async () => { throw new Error("a repeat of the request was refused"); }],
+] as const) test(`a repair the engine ${first} is recorded as committed once a copy of it was taken after all`, async () => {
   await withStore(async ({ processes, incidents }) => {
     await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
     const binding = incidentBinding("late-action");
@@ -356,7 +360,7 @@ test("a repair the engine had no room for is recorded as committed once a copy o
     let room = false;
     const fixture = recoveryFixture(processes, incidents, async (commandId) => room
       ? { kind: "semantic", commandId, outcome: "committed", code: null }
-      : { kind: "notTaken", commandId, code: "host.capacity.updatesInFlight" });
+      : answer(commandId));
     const reportFailure = (error: unknown): void => assert.fail(error as Error);
     await fixture.reconciliation.reconcileAll({ reportFailure });
     assert.equal((await incidents.get(binding.actionId))?.state, "indeterminate", "nothing is decided");

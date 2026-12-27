@@ -27,6 +27,7 @@ import { NotTakenError, chainMovedOnCode, endsByItself } from "./not-taken.js";
 import type { PublicationPage } from "./publication.js";
 import type { JsonValue } from "./port.js";
 import { ChainState, type ProcessDescription, type ProcessHost, type StartRequest } from "./process-port.js";
+import { Transmissions } from "./transmissions.js";
 import {
   ResultKind,
   RunKind,
@@ -89,13 +90,16 @@ const runsAsked = 3;
  * call goes on to the next Run only when the one it asked closed and shows, on being asked anew, that it never accepted
  * the input (`missedBy`); whatever else hides the answer is thrown, as a lost answer is.
  *
- * The chain's fence refuses in its validator, which leaves no trace, so a submission it did not take is judged anew when
- * repeated, and an earlier transmission of it that is still on its way may be taken after its repeat was refused. The
- * fence refuses a repeat too, whose first submission may have committed in an earlier Run. So a chain that refused a named
- * input for the moment is asked whether it remembers it, and one that does still owes its answer. The recorded answer is
- * not returned here, since a Query answers before the waits of that commit are registered, and the caller may send its
- * next population command on it. An ordinary error, as for a lost answer, has the caller repeat the input, which waits for
- * them.
+ * A validator's refusal leaves no trace, so an earlier transmission that is still on its way may be taken after its repeat
+ * was refused. A refusal is therefore an answer only for a request that was sent once, or whose earlier transmissions the
+ * server is known not to have taken (`transmissions.ts`), and is thrown like a lost answer otherwise. Copies that the
+ * server or a proxy makes stay unseen.
+ *
+ * A submission the chain's fence did not take is judged anew when repeated. The fence refuses a repeat too, whose first
+ * submission may have committed in an earlier Run. So a chain that refused a named input for the moment is asked whether
+ * it remembers it, and one that does still owes its answer. The recorded answer is not returned here, since a Query
+ * answers before the waits of that commit are registered, and the caller may send its next population command on it. An
+ * ordinary error, as for a lost answer, has the caller repeat the input, which waits for them.
  */
 export async function submitUpdate(
   client: Client,
@@ -152,14 +156,16 @@ async function currentRun(client: Client, workflowId: string): Promise<{ readonl
 async function answerOfRun(client: Client, workflowId: string, runId: string, update: typeof commandUpdate, stimulus: JsonValue,
   name: string): Promise<CommandResult | null> {
   let accepted = false;
+  const transmissions = new Transmissions();
   try {
-    const taken = await client.workflow.getHandle<ProcessWorkflow>(workflowId, runId)
-      .startUpdate(update, { args: [stimulus], updateId: name, waitForStage: "ACCEPTED" });
+    const taken = await transmissions.run(() => client.workflow.getHandle<ProcessWorkflow>(workflowId, runId)
+      .startUpdate(update, { args: [stimulus], updateId: name, waitForStage: "ACCEPTED" }));
     accepted = true;
     return await taken.result();
   } catch (error) {
     if (error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
         error.cause.type === rejectionType) {
+      transmissions.requireWholeAnswer(error.cause.message);
       if (endsByItself(Refuser.Chain, error.cause.message)) {
         if (await recordedAnswerOf(client, workflowId, name) !== null) {
           throw new Error(`the input committed and its answer is still owed: ${workflowId} has no room to give it (${error.cause.message})`);

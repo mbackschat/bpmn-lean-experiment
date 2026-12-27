@@ -10,7 +10,10 @@ import { mkdir, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 
+import type { ConnectionOptions } from "@temporalio/client";
 import { TestWorkflowEnvironment, type EphemeralServerExecutable } from "@temporalio/testing";
+
+import { recordingRetries } from "./transmissions.js";
 
 /** Pinned Temporal CLI release providing the local ephemeral server. */
 export const temporalCliVersion = "v1.8.1";
@@ -22,11 +25,18 @@ export interface CachedEnvironmentOptions {
   readonly downloadDirectory: string;
 }
 
+/** Gives an environment's client the connection a deployment has (`host-runtime.ts`), which the SDK lets only a plugin do. */
+const recordingConnection = {
+  name: "recording-connection",
+  configureConnection: (options: ConnectionOptions): ConnectionOptions => ({ ...options, interceptors: [recordingRetries] }),
+};
+
 /** Starts a local ephemeral server that advances time with the host clock. */
 export async function createCachedLocalEnvironment(options: CachedEnvironmentOptions): Promise<TestWorkflowEnvironment> {
   return TestWorkflowEnvironment.createLocal({
     server: { executable: await cachedExecutable(options.downloadDirectory, temporalCliVersion, `temporal-${temporalCliVersion}`) },
     client: { identity: options.identity },
+    plugins: [recordingConnection],
   });
 }
 
@@ -41,6 +51,7 @@ export async function createCachedTimeSkippingEnvironment(options: CachedEnviron
       executable: await cachedExecutable(options.downloadDirectory, "default", `temporal-test-server-sdk-typescript-${sdkVersion}`),
     },
     client: { identity: options.identity },
+    plugins: [recordingConnection],
   });
 }
 

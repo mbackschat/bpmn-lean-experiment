@@ -28,6 +28,10 @@
     "./testing": {
       "types": "./dist/testing.d.ts",
       "import": "./dist/testing.js"
+    },
+    "./transmissions": {
+      "types": "./dist/transmissions.d.ts",
+      "import": "./dist/transmissions.js"
     }
   },
   "files": [
