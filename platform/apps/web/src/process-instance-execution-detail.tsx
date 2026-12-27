@@ -29,6 +29,8 @@ import styles from "./process-instance-execution-detail.module.css";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
 import { ProcessDescriptionLink } from "./process-description-link.tsx";
+import { owedFocus, queueFocus } from "./queued-focus.ts";
+import type { FocusOwed } from "./queued-focus.ts";
 
 export enum ProcessExecutionDetailLoadKind {
   Pending = "pending",
@@ -192,9 +194,9 @@ function ProcessInstanceExecutionDetail({
   const [downloadStatus, setDownloadStatus] = useState<"pending" | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const interactiveFocusClaimed = useRef(false);
-  // Loading owes the reader one focus: the status takes it, or the heading where the publication arrives before the
-  // frame the status waits for, as it does from a server that answers within a few milliseconds.
-  const focusOwed = useRef(false);
+  // The loading status takes it, or the heading where the publication arrives before the frame the status waits for, as
+  // it does from a server that answers within a few milliseconds.
+  const focusOwed = useRef<FocusOwed | null>(null);
   const downloadRequests = useMemo(() => new LatestRequest(), []);
 
   useEffect(() => {
@@ -206,7 +208,7 @@ function ProcessInstanceExecutionDetail({
       state.kind === ProcessExecutionDetailLoadKind.Current &&
       !interactiveFocusClaimed.current
     ) {
-      queueHeadingFocus(heading.current, focusOwed);
+      queueFocus(heading.current, focusOwed);
     }
   }, [instance, state.kind]);
 
@@ -438,18 +440,13 @@ function Fact({ label, value }: Readonly<{ label: string; value: string }>) {
 
 function ExecutionAvailability({ state, focusOwed }: Readonly<{
   state: ProcessExecutionDetailLoadState;
-  focusOwed: RefObject<boolean>;
+  focusOwed: RefObject<FocusOwed | null>;
 }>) {
   const status = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (state.kind === ProcessExecutionDetailLoadKind.Current) return;
-    focusOwed.current = true;
-    const element = status.current;
-    requestAnimationFrame(() => {
-      if (element?.isConnected !== true) return;
-      focusOwed.current = false;
-      element.focus();
-    });
+    focusOwed.current = owedFocus();
+    queueFocus(status.current, focusOwed);
   }, [focusOwed, state]);
   switch (state.kind) {
     case ProcessExecutionDetailLoadKind.Current:
@@ -459,16 +456,6 @@ function ExecutionAvailability({ state, focusOwed }: Readonly<{
     case ProcessExecutionDetailLoadKind.Failed:
       return <p className={styles.error} ref={status} role="alert" tabIndex={-1}>Committed execution publication unavailable. {state.message} Overview, History, Diagram, and execution export are suppressed. Operator history remains available.</p>;
   }
-}
-
-/** Focuses the heading where loading still owes a focus, or where nothing holds it; never where the reader put it since. */
-function queueHeadingFocus(element: HTMLElement | null, focusOwed: RefObject<boolean>): void {
-  requestAnimationFrame(() => {
-    const active = document.activeElement;
-    if (!focusOwed.current && active !== null && active !== document.body && active.isConnected) return;
-    focusOwed.current = false;
-    element?.focus();
-  });
 }
 
 function errorMessage(error: unknown): string {

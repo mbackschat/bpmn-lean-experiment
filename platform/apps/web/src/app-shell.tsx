@@ -2,6 +2,8 @@ import { Activity, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import styles from "./app-shell.module.css";
+import { owedFocus, queueFocus } from "./queued-focus.ts";
+import type { FocusOwed } from "./queued-focus.ts";
 
 export const AppWorkspace = {
   Work: "work",
@@ -63,6 +65,7 @@ export function AppShell({
   work,
 }: AppShellProps) {
   const pageHeading = useRef<HTMLHeadingElement>(null);
+  const focusOwed = useRef<FocusOwed | null>(null);
   const previousWorkspace = useRef(activeWorkspace);
   const [visited, setVisited] = useState<ReadonlySet<AppWorkspace>>(() => new Set([activeWorkspace]));
   const active = workspaceDetails.find(({ id }) => id === activeWorkspace);
@@ -71,7 +74,8 @@ export function AppShell({
     setVisited((current) => current.has(activeWorkspace) ? current : new Set([...current, activeWorkspace]));
     if (previousWorkspace.current === activeWorkspace) return;
     previousWorkspace.current = activeWorkspace;
-    requestAnimationFrame(() => { pageHeading.current?.focus(); });
+    focusOwed.current = owedFocus();
+    queueFocus(pageHeading.current, focusOwed);
   }, [activeWorkspace]);
   return (
     <div className={styles.shell}>
