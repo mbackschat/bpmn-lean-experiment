@@ -10,7 +10,7 @@
  * writes some doubles differently. Every NaN result is the one pattern `nanBits`, as `Double.doubleToLongBits` gives it,
  * because a processor chooses the bits of its own.
  */
-import { assertNever, decimalNumeral, javaTrim } from "./types.js";
+import { assertNever, decimalNumeral, javaTrim, numeralExponent } from "./types.js";
 
 /** The pattern `Double.doubleToLongBits` gives every NaN. */
 export const nanBits = 0x7ff8000000000000n;
@@ -220,7 +220,7 @@ function hexNumeral(text: string): readonly [digits: string, exponent: bigint] |
   const match = /^0[xX]([0-9a-fA-F]*)(?:\.([0-9a-fA-F]*))?[pP]([+-]?[0-9]+)$/u.exec(text);
   if (match === null) return null;
   const [, whole = "", fraction = "", exponent = "0"] = match;
-  return whole.length + fraction.length === 0 ? null : [whole + fraction, BigInt(exponent) - 4n * BigInt(fraction.length)];
+  return whole.length + fraction.length === 0 ? null : [whole + fraction, numeralExponent(exponent) - 4n * BigInt(fraction.length)];
 }
 
 export enum DoubleNumeralTag { Nan = "nan", Infinite = "infinite", Decimal = "decimal", Hexadecimal = "hexadecimal" }

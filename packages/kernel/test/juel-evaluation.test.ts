@@ -70,6 +70,8 @@ const marked = (t: Table): number => t.call(t.str("b"), "concat", t.call(longest
 const faces = (t: Table): number => t.call(t.str(page), "replace", t.str(""), t.str("\u{1F600}".repeat(256)));
 const tooLong: Expected = { unsupported: "juel.textCapacity" };
 const tooManyDigits: Expected = { unsupported: "juel.decimalRange" };
+/** A number of 4,097 digits before its exponent. */
+const longOne = `1.${"0".repeat(4096)}`;
 
 const bindings = (entries: readonly (readonly [string, Value])[]): unknown[] => [...entries].sort(byName).map(([name, value]) => ({ name, value }));
 
@@ -147,6 +149,15 @@ const rows: readonly Row[] = [
   { name: "a hexadecimal text of 4,097 digits is not", build: (t) => t.bin("add", t.str(`0x${"f".repeat(4096)}.Ep-9`), t.int("1")), expect: tooManyDigits },
   { name: "blanks, a sign, an exponent and a suffix are no digits of a Double", build: (t) => t.un("neg", t.str(` -${"9".repeat(4095)}.0e-400d `)), expect: { unsupported: "juel.double" } },
   { name: "a text of 4,098 digits before another letter is no Double", build: (t) => t.bin("add", t.str("1." + "0".repeat(4097) + "x"), t.int("1")), expect: { failure: "juel.error" } },
+  { name: "a long left operand is refused before the right one is converted", build: (t) => t.bin("add", t.str(longOne), t.str("bad")), expect: tooManyDigits },
+  { name: "a text that is no number fails before a long right operand is counted", build: (t) => t.bin("add", t.str("bad"), t.str(longOne)), expect: { failure: "juel.error" } },
+  { name: "a long text that is no number fails as a Double", build: (t) => t.bin("add", t.str(`${longOne}x`), t.int("1")), expect: { failure: "juel.error" } },
+  { name: "both operands are evaluated before a long text is counted", build: (t) => t.bin("add", t.str(longOne), t.id("missing")), expect: { failure: "unknown-variable" } },
+  { name: "the same beside a Decimal: a long left operand", build: (t) => t.bin("add", t.bin("add", t.id("price"), t.str(longOne)), t.str("bad")), expect: tooManyDigits },
+  { name: "the same beside a Decimal: a long right operand after one that is no number", build: (t) => t.bin("add", t.bin("add", t.id("price"), t.str("bad")), t.str(longOne)), expect: { failure: "juel.error" } },
+  { name: "the same beside a Decimal: an unknown right operand", build: (t) => t.bin("add", t.bin("mul", t.id("price"), t.int("1")), t.id("missing")), expect: { failure: "unknown-variable" } },
+  { name: "an exponent of 4,096 zeros has no digits of a Double's number", build: (t) => t.bin("add", t.str(`1.0e${"0".repeat(4096)}`), t.int("1")), expect: { unsupported: "juel.double" } },
+  { name: "an exponent of 20,000 digits is read as a Double", build: (t) => t.bin("add", t.str(`1.0e-${"9".repeat(20_000)}`), t.int("1")), expect: { unsupported: "juel.double" } },
   // Relational and equality (BooleanOperations; EL §1.8)
   { name: "text order is by code unit", build: (t) => t.bin("lt", t.str("10"), t.str("9")), expect: { value: bool(true) } },
   { name: "Integer against text compares numbers", build: (t) => t.bin("lt", t.int("10"), t.str("9")), expect: { value: bool(false) } },
