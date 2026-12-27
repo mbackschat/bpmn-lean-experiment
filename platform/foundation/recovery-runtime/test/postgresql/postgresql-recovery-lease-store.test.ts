@@ -133,8 +133,14 @@ if (baseUrl === undefined) {
     const first = new PostgresqlRecoveryLeaseStore(withClaimBarrier(firstRuntime, barrier));
     const second = new PostgresqlRecoveryLeaseStore(withClaimBarrier(secondRuntime, barrier));
     const [firstClaims, secondClaims] = await Promise.all([
-      first.claimCandidates(claim("shared", [key], "worker-a")),
-      second.claimCandidates(claim("shared", [key], "worker-b")),
+      first.claimCandidates({
+        ...claim("shared", [key], "worker-a"),
+        leaseDurationMs: 30_000,
+      }),
+      second.claimCandidates({
+        ...claim("shared", [key], "worker-b"),
+        leaseDurationMs: 30_000,
+      }),
     ]);
 
     assert.equal(firstClaims.length + secondClaims.length, 1);
@@ -148,16 +154,25 @@ if (baseUrl === undefined) {
     await reset(firstRuntime);
     const first = new PostgresqlRecoveryLeaseStore(firstRuntime);
     const second = new PostgresqlRecoveryLeaseStore(secondRuntime);
+    // Exclusion and expiry need separate leases: one lease short enough to wait out can also expire during a stalled
+    // host's next statement.
+    const heldKey = Uint8Array.of(2, 0, 3);
+    const [held] = await first.claimCandidates({
+      ...claim("expiry", [heldKey], "worker-a"),
+      leaseDurationMs: 30_000,
+    });
+    assert.ok(held);
+    assert.deepEqual(
+      await second.claimCandidates(claim("expiry", [heldKey], "worker-b")),
+      [],
+    );
+
     const key = Uint8Array.of(2, 0, 2);
     const [workerA] = await first.claimCandidates({
       ...claim("expiry", [key], "worker-a"),
       leaseDurationMs: 100,
     });
     assert.ok(workerA);
-    assert.deepEqual(
-      await second.claimCandidates(claim("expiry", [key], "worker-b")),
-      [],
-    );
 
     await firstRuntime.query({ text: "SELECT pg_sleep(0.12)" });
     const [workerB] = await second.claimCandidates(claim("expiry", [key], "worker-b"));
@@ -220,8 +235,18 @@ if (baseUrl === undefined) {
       await store.retry(retried, { retryDelayMs: 100 }),
       LeaseMutationResult.Applied,
     );
+    // The not-yet-due check has its own item, whose delay no stalled host can outlast.
+    const delayedKey = Uint8Array.of(7, 0, 249);
+    const [delayed] = await store.claimCandidates(
+      claim("ordered", [delayedKey], "retry-worker"),
+    );
+    assert.ok(delayed);
+    assert.equal(
+      await store.retry(delayed, { retryDelayMs: 30_000 }),
+      LeaseMutationResult.Applied,
+    );
     assert.deepEqual(
-      await store.claimCandidates(claim("ordered", [retried.itemKey], "retry-worker")),
+      await store.claimCandidates(claim("ordered", [delayedKey], "retry-worker")),
       [],
     );
     await firstRuntime.query({ text: "SELECT pg_sleep(0.12)" });

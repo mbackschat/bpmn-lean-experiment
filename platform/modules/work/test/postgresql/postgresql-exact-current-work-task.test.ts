@@ -96,7 +96,7 @@ if (baseUrl === undefined) {
     const snapshot = new PostgresqlWorkSnapshotService({
       reader: new PostgresqlWorkSnapshotReader({
         runtime: counted.runtime,
-        maxAgeMs: 5_000,
+        maxAgeMs: 30_000,
         maxProcesses: 10,
         maxTasks: 10,
       }),
