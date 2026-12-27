@@ -21,13 +21,16 @@ const { PopulationClient } = await load("population-client") as typeof import(".
 const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
 const { emptyShard, distinctAddresses, shardLookupAll, shardRegister } = await load("population-registry") as typeof import("../src/population-registry.ts");
-const { keyedLookup, keyedRegistration, populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
+const { emitUpdateId, keyedLookup, keyedRegistration, populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
 const { emptyIngress, populationCapacity, registrationCapacityCode } = await load("population") as typeof import("../src/population.ts");
-const { answerReserve, restingIngressBytes } = await load("population-carry") as typeof import("../src/population-carry.ts");
+const { answerReserve, besideFanOutBytes, restingIngressBytes, widestCounts } = await load("population-carry") as typeof import("../src/population-carry.ts");
 const { packMessageScan, packReceivers } = await load("population-scan") as typeof import("../src/population-scan.ts");
 const { noRecords } = await load("population-keys") as typeof import("../src/population-keys.ts");
 const { fireTimerStart } = await load("timer-firing") as typeof import("../src/timer-firing.ts");
-const { receiverLoad, updateBudget } = await load("population-fence") as typeof import("../src/population-fence.ts");
+const { countedDigits, receiverLoad, updateBudget } = await load("population-fence") as typeof import("../src/population-fence.ts");
+const { dueOffers, handedBack, noOffers, offered } = await load("emit-offers") as typeof import("../src/emit-offers.ts");
+const { canonicalBytes, chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
+const { historyBudget } = await load("population-history") as typeof import("../src/population-history.ts");
 const { Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
 type Contract = import("../src/population-contract.ts").PopulationActivities;
 
@@ -63,7 +66,8 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
       addresses: view.status === "running" ? distinctAddresses(view.addresses ?? []) : [] });
   };
   /** An Update of the ingress by whoever acts. */
-  const update = (name: string, request: unknown) => client.workflow.getHandle(ingressId).executeUpdate(name, { args: [request] });
+  const update = (name: string, request: unknown, updateId?: string) =>
+    client.workflow.getHandle(ingressId).executeUpdate(name, { args: [request], ...(updateId === undefined ? {} : { updateId }) });
   const register = async (workflowId: string, as: string | null = null): Promise<void> => {
     const registered = registration(workflowId, as);
     for (;;) {
@@ -83,9 +87,11 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     if (!("summary" in held)) throw new Error(held.refused);
     return { deploymentId: index + 1, refusesVariables: false, summary: held.summary, receivers: [populationPort.startReceiver(index + 1, "Start")] };
   });
-  const calls = { scans: 0, deliveries: 0 };
-  /** What a delivery waits for before it registers, so a test holds a fan-out under way, and what the shard waits for. */
-  const gate = { opened: Promise.resolve(), shard: Promise.resolve() };
+  const calls = { scans: 0, deliveries: 0, deployments: 0 };
+  /** What a delivery waits for before it registers, so a test holds a fan-out under way, and what the shard and a deployment's start wait for. */
+  const gate = { opened: Promise.resolve(), shard: Promise.resolve(), deployment: Promise.resolve() };
+  /** The chain that offered an emit, told that it was handed back or settled. */
+  const emitter = { wake: (_wake: import("../src/population-contract.ts").EmitWake): void => undefined, settle: (_revision: number): void => undefined };
   /** The commands' records, as their Workflows keep them. */
   const records = new Map<string, import("../src/population-contract.ts").CommandRecord>();
   const activities: Partial<Contract> = {
@@ -97,7 +103,10 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     readDeploymentRequest: async () => null,
     readKeyShard: async () => noRecords,
     keyShardRoom: async () => null,
-    startDeployment: async () => undefined,
+    startDeployment: async () => {
+      calls.deployments += 1;
+      await gate.deployment;
+    },
     writeKeyShard: async () => null,
     registerInShard: async ({ registration, admitsNew, keyRoom }) => {
       await gate.shard;
@@ -122,7 +131,8 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
       return { kind: "committed", instanceId, intents: [] };
     },
     readPopulationIntents: async () => null,
-    settlePopulationEmit: async () => undefined,
+    settlePopulationEmit: async ({ revision }) => { emitter.settle(revision); },
+    wakePopulationEmit: async ({ wake }) => { emitter.wake(wake); },
     deliverPopulation: async ({ workflowId, delivery }) => {
       calls.deliveries += 1;
       const reached = chain(workflowId);
@@ -192,8 +202,8 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     });
     return open;
   };
-  return { temporal, call, publish, settled, until, run, suggest, standing, hold, gate, registration, calls, chains: [...chains.keys()],
-    update: (name: string, request: unknown) => call(() => update(name, request)), register: (workflowId: string) => call(() => register(workflowId)),
+  return { temporal, call, publish, settled, until, run, suggest, standing, hold, gate, emitter, registration, calls, chains: [...chains.keys()],
+    update: (name: string, request: unknown, updateId?: string) => call(() => update(name, request, updateId)), register: (workflowId: string) => call(() => register(workflowId)),
     backlog: () => temporal.peek(ingressId, "populationBacklog"), registered: () => shard.registrations.length,
     program: deployments.get(Order.GoesOn)!.json };
 }
@@ -492,6 +502,86 @@ test("a broadcast whose starts lengthen the carry past the bound goes on in the 
   } finally {
     budget.perRun = perRun;
   }
+});
+
+test("a Run that began to end and goes on, since a deployment took the room, keeps its deferred emits and hands them back once", async () => {
+  /** A broadcast to receivers of 12,000-byte Workflow IDs, a command behind it, and the Run told to end at its 13th delivery, which is held. */
+  const fanning = async (bound: number | null) => {
+    const population = await ingress(1, 30, bound, { idLength: 12_000 });
+    const { call, until, backlog, hold, calls, run } = population;
+    let open = hold();
+    const answers = [call((client) => client.command("broadcast", recall))];
+    await until("the fan-out", () => backlog() === 1);
+    answers.push(call((client) => client.command("publish", wide("behind", 50_000))));
+    await until("the queue", () => backlog() === 2);
+    for (let delivery = 1; delivery < 13; delivery += 1) {
+      await until("the delivery", () => calls.deliveries === delivery);
+      const next = hold();
+      open();
+      open = next;
+    }
+    await until("the 13th delivery", () => calls.deliveries === 13);
+    run().info.continueAsNewSuggested = true;
+    return { ...population, answers, open };
+  };
+  // What an ingress carries at that instant tells the bound that has room for it and not for a deployment more.
+  const roomy = await fanning(null);
+  roomy.open();
+  await roomy.until("the next Run", () => roomy.run().ordinal === 2);
+  const { carried } = roomy.run().args as { readonly carried: import("../src/population.ts").IngressState<import("../src/port.ts").Wire> };
+  const frame = { population: "P", config, rolloverEvents: null, continuationBytes: 300_000, historyBytes: historyBudget.bytes, queryBytes: chainCapacity.queryBytes };
+  // The digits the fence spares, less the one its counts gained since the scan, and half of the six bytes three deployments take.
+  const bound = besideFanOutBytes(frame, carried, widestCounts(emptyIngress, updateBudget.perRun)) + canonicalBytes(carried.current) + countedDigits - 1 + 3;
+
+  const { call, until, settled, standing, hold, run, gate, emitter, update, calls, program, answers, open } = await fanning(bound);
+  const first = run();
+  const reference = { workflowId: "emitter", revision: 1, commandId: "e".repeat(40_000), count: 1, digest: "" };
+  // The chain's side as its Workflow keeps it, which offers whatever is due; bounded, as one that spins would not end.
+  let emits: readonly import("../src/population-contract.ts").UnsettledEmit[] = [{ revision: 1, commandId: reference.commandId, held: { instanceId: "emitter", intents: [] }, accepted: false }];
+  let offers = noOffers;
+  const verdicts: string[] = [];
+  const offerDue = async (): Promise<void> => {
+    while (dueOffers(emits, offers).length > 0 && verdicts.length < 50) {
+      try {
+        const verdict = await update("emit", reference, emitUpdateId(reference, offers.handedBack)) as import("../src/population-contract.ts").EmitVerdict;
+        verdicts.push(verdict.kind === "deferred" ? verdict.run : verdict.kind);
+        ({ emits, offers } = offered(emits, offers, 1, verdict));
+      } catch (error) {
+        if (!(error instanceof WorkflowUpdateFailedError || error instanceof ServiceError)) throw error;
+        await call(() => new Promise((resolve) => setTimeout(resolve, 1_000)));
+      }
+    }
+  };
+  const wakes: string[] = [];
+  emitter.wake = (wake) => {
+    wakes.push(wake.run);
+    offers = handedBack(offers, wake);
+    void offerDue();
+  };
+  emitter.settle = () => { emits = []; };
+  void offerDue();
+  await until("the deferral", () => verdicts.length === 1);
+  assert.deepEqual(verdicts, [first.info.runId]);
+  let start = (): void => undefined;
+  gate.deployment = new Promise((resolve) => { start = resolve; });
+  const before = calls.deployments;
+  const deployed = [0, 1, 2].map((index) => call((client) => client.registerDeployment({ deploymentRequestId: `late-${String(index)}`, digest: "d", program })));
+  await until("the deployment's start", () => calls.deployments === before + 1);
+  const go = hold();
+  open();
+  await standing();
+  assert.equal(calls.deliveries, 13, "the Run began to end");
+  start();
+  await until("the 14th delivery", () => calls.deliveries === 14);
+  await standing();
+  assert.equal(run(), first, "the Run goes on");
+  assert.deepEqual([verdicts, wakes], [[first.info.runId], []], "the emit waits where it is");
+  go();
+  assert.equal((await settled(deployed)).length, deployed.length);
+  assert.deepEqual((await settled(answers)).length, answers.length);
+  await until("the emit's settlement", () => emits.length === 0);
+  assert.deepEqual(wakes.filter((woken) => woken === first.info.runId), [first.info.runId]);
+  assert.equal(new Set(wakes).size, wakes.length, "no Run hands it back twice");
 });
 
 test("a new chain registers beside others while the population's count has room for it", async () => {
