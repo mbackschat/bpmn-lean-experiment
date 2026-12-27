@@ -131,7 +131,8 @@ if (baseUrl === undefined) {
     for (let round = 0; round < 2; round += 1) {
       pages.push(textKeys(await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkCompletion, 2)));
     }
-    assert.deepEqual(pages, [open.slice(0, 2), open.slice(2)]);
+    // The second page goes on after the first and fills up from the beginning, in key order.
+    assert.deepEqual(pages, [["a-lost", "d-interrupted\u0000"], ["a-lost", "f-reserved"]]);
     assert.deepEqual(textKeys(await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkCompletion, 10)), open);
   });
 
