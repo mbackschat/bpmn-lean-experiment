@@ -80,6 +80,11 @@ export type {
   WorkReleaseServiceResult,
 } from "./work-mutation-service.js";
 export { WorkCompletionService } from "./work-completion-service.js";
+export { WorkCompletionReconciliationService } from "./work-completion-recovery.js";
+export type {
+  WorkCompletionReconciliationOptions,
+  WorkCompletionRecoveryRepository,
+} from "./work-completion-recovery.js";
 export { WorkCompletionIntegrityError } from "./work-completion-submission.js";
 export type {
   WorkCompletionServiceOptions,

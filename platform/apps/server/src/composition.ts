@@ -74,6 +74,7 @@ import {
   SqliteWorkRepository,
   WorkAuditOutboxService,
   WorkAuditService,
+  WorkCompletionReconciliationService,
   WorkHttpRoutes,
   WorkMutationService,
   WorkService,
@@ -417,6 +418,17 @@ async function createLocalPlatformServer(
         now: () => new Date(),
       }),
     });
+    await new WorkCompletionReconciliationService({
+      repository: work,
+      mutations: workMutations,
+      outbox: auditOutbox,
+      reportFailure: (error) => reportInternalFailure({
+        route: "workCompletionRecovery",
+        method: "START",
+        path: "/api/v1/work-task-completions",
+        error,
+      }),
+    }).reconcileAll();
     const workAudit = new WorkAuditService({
       actors,
       authorization,

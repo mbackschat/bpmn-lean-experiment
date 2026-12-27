@@ -10,7 +10,6 @@ import type {
 import type { ActorResolver } from "@bpmn-lean/platform-identity-policy";
 
 import type {
-  StoredWorkCompletionAction,
   WorkCompletionBinding,
   WorkCompletionReservationInput,
   WorkCompletionReservationResult,
@@ -18,10 +17,9 @@ import type {
   WorkTaskReference,
 } from "./work-contracts.js";
 import { WorkCompletionSubmission } from "./work-completion-submission.js";
-import type {
-  WorkCompletionSubmissionOptions,
-  WorkCompletionSubmissionRepository,
-} from "./work-completion-submission.js";
+import type { WorkCompletionSubmissionOptions } from "./work-completion-submission.js";
+import { recoverCompletion } from "./work-completion-recovery.js";
+import type { WorkCompletionRecoveryRepository } from "./work-completion-recovery.js";
 import type { WorkStructuredTaskReader } from "./work-service.js";
 import type {
   ActorVisibleWorkTaskDetail,
@@ -40,8 +38,7 @@ export type WorkCompletionServiceResult =
       issues: readonly [FormValidationIssue, ...FormValidationIssue[]];
     }>;
 
-export type WorkCompletionRepository = WorkCompletionSubmissionRepository & Readonly<{
-  getCompletionAction(actionId: string): Promise<StoredWorkCompletionAction | null>;
+export type WorkCompletionRepository = WorkCompletionRecoveryRepository & Readonly<{
   reserveCompletion(
     input: WorkCompletionReservationInput,
   ): Promise<WorkCompletionReservationResult>;
@@ -60,6 +57,11 @@ export class WorkCompletionService {
 
   constructor(private readonly options: WorkCompletionServiceOptions) {
     this.#submission = new WorkCompletionSubmission(options);
+  }
+
+  /** Advances one retained action for the recovery of a restarted platform, beside the requests this service answers. */
+  recoverCompletion(actionId: string): Promise<WorkCompletionResult | null> {
+    return recoverCompletion(this.options.repository, this.#submission, actionId);
   }
 
   async completeTask(

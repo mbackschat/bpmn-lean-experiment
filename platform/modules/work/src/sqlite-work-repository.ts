@@ -261,6 +261,15 @@ export class SqliteWorkRepository {
     return row === undefined ? null : decodeCompletionRow(row);
   }
 
+  /** Every action without a final outcome, for the recovery at a start. */
+  async listOpenCompletionActionIds(): Promise<readonly string[]> {
+    return this.#database.prepare(`
+      SELECT action_id FROM work_completions
+      WHERE state IN ('reserved', 'submitting', 'indeterminate')
+      ORDER BY action_id COLLATE BINARY ASC
+    `).all().map((row) => requireString(row.action_id, "action_id"));
+  }
+
   async reserveCompletion(
     input: WorkCompletionReservationInput,
   ): Promise<WorkCompletionReservationResult> {

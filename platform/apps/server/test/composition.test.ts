@@ -11,8 +11,15 @@ import {
 } from "@bpmn-lean/platform-audit";
 import {
   decodeResolvedBpmnDiagramPresentation,
+  decodeWorkAuditPage,
+  decodeWorkTaskSnapshot,
   DefinitionDeployStatus,
+  definitionVersionStartPath,
   messageStartPublicationPath,
+  workAuditPath,
+  workTaskClaimPath,
+  workTaskCompletionPath,
+  workTasksPath,
 } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReport } from "@bpmn-lean/platform-contracts";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
@@ -25,6 +32,7 @@ import {
 } from "@bpmn-lean/platform-work";
 
 const messageStartSourcePath = new URL("../../../../scenarios/message-start-event/process.bpmn", import.meta.url);
+const profilePath = new URL("../../../../profiles/cibseven-2.2.0/profile.json", import.meta.url);
 const metadataSourcePath = new URL(
   "../../../../scenarios/user-task-assignment-form-metadata/process.bpmn",
   import.meta.url,
@@ -314,6 +322,84 @@ test("publishes a Message start to a deployed version on the in-process engine h
       signal: AbortSignal.timeout(2_000),
     });
     assert.equal(publication.status, 201, await publication.clone().text());
+  } finally {
+    await runtime.close();
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
+test("a restarted server decides a completion whose answer was lost before anyone asks again", async () => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-completion-recovery-"));
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const engineHostRuntime = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic" });
+  const { processes } = engineHostRuntime.host;
+  const command = processes.command.bind(processes);
+  const sent: (string | undefined)[] = [];
+  let lose = true;
+  Object.defineProperty(processes, "command", {
+    value: async (...[workflowId, stimulus, updateId]: Parameters<typeof command>) => {
+      sent.push(updateId);
+      const result = await command(workflowId, stimulus, updateId);
+      if (lose) throw new Error("the answer was lost");
+      return result;
+    },
+  });
+  const request = async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(`${origin}${path}`, {
+      method,
+      headers: { accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(2_000),
+    });
+    return { status: response.status, body: await response.json() };
+  };
+  const base = platformConfig(origin, port, dataDirectory);
+  // Only the catalog's own selection installs a submitted form value that the task maps to no output.
+  const profile = JSON.parse(await readFile(profilePath, "utf8")) as Readonly<{ id: string; bpmn: Readonly<{ relationships: string[] }> }>;
+  const config = { ...base, engineDeployment: { ...base.engineDeployment, profiles: { [profile.id]: profile.bpmn.relationships } } };
+  let runtime = await createPlatformServer(config, { engineHostRuntime });
+  try {
+    await runtime.listen();
+    const deploy = await fetch(`${origin}/api/v1/definitions?sourceId=m3.bpmn&semanticProfile=cibseven-2.2.0`, {
+      method: "POST",
+      headers: { "content-type": "application/bpmn+xml" },
+      body: await readFile(metadataSourcePath),
+      signal: AbortSignal.timeout(2_000),
+    });
+    assert.equal(deploy.status, 201, await deploy.clone().text());
+    const { definition } = await deploy.json() as Readonly<{ definition: Readonly<{ processId: string; version: number }> }>;
+    const started = await request("POST", definitionVersionStartPath(definition.processId, definition.version), { initialVariables: [] });
+    assert.equal(started.status, 201, JSON.stringify(started.body));
+    const listed = await request("GET", workTasksPath());
+    assert.equal(listed.status, 200, JSON.stringify(listed.body));
+    const [open] = decodeWorkTaskSnapshot(listed.body).tasks;
+    assert.ok(open !== undefined);
+    const claimed = await request("PUT", workTaskClaimPath(open.task.id), { actionId: "claim-1", expectedGeneration: 0 });
+    assert.equal(claimed.status, 201, JSON.stringify(claimed.body));
+    const completion = {
+      taskId: open.task.id,
+      expectedClaimGeneration: 1,
+      submittedValues: [{ key: "approved", value: { kind: "boolean", value: true } }],
+    };
+    const uncertain = await request("PUT", workTaskCompletionPath("complete-1"), completion);
+    assert.deepEqual([uncertain.status, uncertain.body.state], [202, "indeterminate"]);
+    await runtime.close();
+
+    lose = false;
+    runtime = await createPlatformServer(config, { engineHostRuntime });
+    await runtime.listen();
+    assert.equal(sent.length, 2);
+    assert.equal(sent[1], sent[0]);
+    assert.deepEqual(
+      decodeWorkAuditPage((await request("GET", workAuditPath())).body).events.map(({ actorId, action }) => [actorId, action.outcome]),
+      ["claimed", "reserved", "indeterminate", "committed"].map((outcome) => ["demo-user", outcome]),
+    );
+    assert.deepEqual(await request("PUT", workTaskCompletionPath("complete-1"), completion), {
+      status: 200,
+      body: { state: "committed", actionId: "complete-1", taskId: open.task.id },
+    });
+    assert.equal(sent.length, 2);
   } finally {
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });

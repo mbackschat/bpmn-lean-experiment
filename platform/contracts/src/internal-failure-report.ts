@@ -3,6 +3,8 @@
  *
  * `path` is the URL pathname only: the query string, headers and body may carry business data and never reach the operator log.
  * `error` is the caught value untouched, so the sink decides how to render it.
+ *
+ * The recovery at a server's start answers no request and reports here too, with `START` as its method.
  */
 export type InternalFailureReport = Readonly<{
   route: string;
