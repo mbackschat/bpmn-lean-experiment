@@ -47,7 +47,7 @@ const { createPopulationActivities } = await import(new URL("../dist/population-
   typeof import("../src/population-activities.ts");
 const { deliveryUpdateId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
-const { populationDeliverUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
+const { deliverUpdate, emitSettledUpdate, populationDeliverUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
 
 const projectRoot = new URL("../../../", import.meta.url);
 const taskQueue = "bpmn-lean-temporal-host-test";
@@ -400,6 +400,40 @@ test("closed scan: a publication finds no receiver in a registered instance that
     assert.deepEqual(await publish("alone"), ["noMatch", undefined]);
     await start("live");
     assert.deepEqual(await publish("beside"), ["committed", "live"]);
+  });
+});
+
+/** The Workflow Task Events around the Update `name`, taken once: the last one before its acceptance, and those until its answer. */
+async function tasksAround(chain: WorkflowHandle, name: string) {
+  const events = (await chain.fetchHistory()).events ?? [];
+  const accepted = events.flatMap((event, index) => event.workflowExecutionUpdateAcceptedEventAttributes?.acceptedRequest?.input?.name === name
+    ? [{ index, updateId: event.workflowExecutionUpdateAcceptedEventAttributes.protocolInstanceId }] : []);
+  assert.equal(accepted.length, 1, `${name} was accepted once`);
+  const [{ index: from, updateId } = assert.fail()] = accepted;
+  const to = events.findIndex((event) => event.workflowExecutionUpdateCompletedEventAttributes?.meta?.updateId === updateId);
+  assert.ok(to > from, `${name} was answered after its acceptance`);
+  const tasks = (part: typeof events) => part.flatMap((event) => event.workflowTaskScheduledEventAttributes ? ["scheduled"]
+    : event.workflowTaskStartedEventAttributes ? ["started"] : event.workflowTaskCompletedEventAttributes ? ["completed"]
+    : event.workflowTaskFailedEventAttributes ? ["failed"] : event.workflowTaskTimedOutEventAttributes ? ["timedOut"] : []);
+  return { before: tasks(events.slice(0, from)).at(-1), between: tasks(events.slice(from, to)) };
+}
+
+// The caller's input waits for the registration of the instance's next wait, an Activity, so its answer needs a later task.
+test("an Update whose handler waits for nothing is accepted and answered by one Workflow Task, and one that waits for an Activity is answered by a later one", async () => {
+  const queue = `${taskQueue}-update-task`;
+  const worker = await workerOf(queue);
+  await worker.runUntil(async () => {
+    const { start } = await receivers(queue);
+    const chain = await start("thrower");
+    assert.equal((await new ProcessClient(environment.client, queue).deliver(chain.workflowId, { kind: "deliver", commandId: "deliver-first",
+      occurrence: { processInstanceId: "thrower", elementId: "First", activation: 1 },
+      trigger: { kind: "message", channel: { kind: "directMessage", messageId: "N" } } })).outcome, "committed");
+    await until("the settlement of its Signal", () => chain.fetchHistory(), ({ events }) => events?.some((event) =>
+      event.workflowExecutionUpdateAcceptedEventAttributes?.acceptedRequest?.input?.name === emitSettledUpdate.name) ?? false);
+    assert.deepEqual(await tasksAround(chain, emitSettledUpdate.name), { before: "completed", between: [] });
+    const waited = await tasksAround(chain, deliverUpdate.name);
+    assert.equal(waited.before, "completed");
+    assert.ok(waited.between.includes("completed"), waited.between.join(" "));
   });
 });
 
