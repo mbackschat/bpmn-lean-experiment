@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
+import { engineObservation } from "@bpmn-lean/engine-api/testing";
 import {
   BpmnEngineGateway,
   BpmnProcessOperationsGateway,
@@ -64,7 +65,13 @@ const incidentExamples: Readonly<Record<UnsupportedIncidentReason, Readonly<{ id
 };
 
 function wait(detail: object, occurrence: object = id) {
-  return { id: occurrence, definition: null, input: "command", detail } as Parameters<typeof processWorkTask>[0];
+  return { id: occurrence, definition: null, input: "command", detail };
+}
+
+/** The entry both gateways would be given: what the engine API reads of the wait. */
+function read(detail: object, occurrence: object = id) {
+  const { userTasks, incidents } = engineObservation({ status: "running", openWaits: [wait(detail, occurrence)] });
+  return { userTask: userTasks[0]!, incident: incidents[0]! };
 }
 
 test("every member the engine's schema publishes of a task and an incident has its rule", async () => {
@@ -88,7 +95,7 @@ test("an entry with none but presented and left-out facts is presented in its st
     { ...userTask, description: "text", dueDate: "2027-01-01T00:00:00Z", priority: "50", owner: "ada", locals: [] },
     { ...userTask, name: null, formFields: [] },
     { ...userTask, candidateGroups: [], formFields: [] },
-  ].map((detail) => processWorkTask(wait(detail)));
+  ].map((detail) => processWorkTask(read(detail).userTask));
   assert.deepEqual(tasks[0], {
     id, name: "Review", state: "active",
     metadata: {
@@ -99,7 +106,7 @@ test("an entry with none but presented and left-out facts is presented in its st
   for (const task of tasks) assert.equal("reason" in task, false);
   assert.equal(userTaskFacts["priority"], FactUse.LeftOut);
 
-  const shown = processIncident(wait({ ...incident, cause: "connection refused" }), hosting);
+  const shown = processIncident(read({ ...incident, cause: "connection refused" }).incident, hosting);
   assert.ok("incident" in shown);
   assert.deepEqual(decodePublicEffectIncident(shown.incident), shown.incident);
 });
@@ -107,13 +114,13 @@ test("an entry with none but presented and left-out facts is presented in its st
 test("each fact Product 2 cannot present is told as the step and its fixed reason, never as a value", () => {
   for (const [reason, details] of Object.entries(taskExamples)) {
     for (const detail of details) {
-      const entry = processWorkTask(wait(detail));
+      const entry = processWorkTask(read(detail).userTask);
       assert.deepEqual(entry, { processInstanceId: hosting, elementId: "Step", reason });
       assert.deepEqual(decodeUnsupportedTask(entry), entry);
     }
   }
   for (const [reason, example] of Object.entries(incidentExamples)) {
-    const entry = processIncident(wait(example.detail, example.id), hosting);
+    const entry = processIncident(read(example.detail, example.id).incident, hosting);
     assert.deepEqual(entry, {
       processInstanceId: reason === UnsupportedIncidentReason.CalledProcess ? "called-instance" : hosting, elementId: "Step", reason,
     });
@@ -139,7 +146,7 @@ test("a group or field name is presented exactly where the Work contract decodes
     ] as const) {
       const task = { id, name: "Review", state: "active", metadata };
       const snapshot = { tasks: [{ hostingInstance: instance, task, claimGeneration: 0, claim: null, claimableByCurrentActor: true }] };
-      const presented = !("reason" in processWorkTask(wait(detail)));
+      const presented = !("reason" in processWorkTask(read(detail).userTask));
       if (presented) assert.doesNotThrow(() => decodeWorkTaskSnapshot(snapshot), JSON.stringify(name));
       else assert.throws(() => decodeWorkTaskSnapshot(snapshot), TypeError, JSON.stringify(name));
     }
