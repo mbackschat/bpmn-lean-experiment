@@ -237,8 +237,8 @@ export type IdentityEntry = readonly [workflowId: string, instanceId: string, se
 
 /**
  * The chains `lookup` finds past `after`, in the kernel's order of instance identities (`compareStrings`, as
- * `linearizeReceivers` orders occurrences) and by sequence among equal identities, at most `limit` of them; `more` when
- * others follow. A snapshot merges the shards' answers into that order across the population (`scanSnapshot`).
+ * `linearizeReceivers` orders the chains' lists) and by sequence among equal identities, at most `limit` of them; `more`
+ * when others follow. A snapshot merges the shards' answers into that order across the population (`scanSnapshot`).
  */
 export function shardIdentityLookup(state: RegistryShardState, lookup: KeyedLookup, after: IdentityAfter | null,
   limit: number): Readonly<{ chains: readonly IdentityEntry[]; more: boolean }> {
