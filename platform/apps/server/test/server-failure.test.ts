@@ -8,9 +8,22 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { SqliteConfirmedProcessInstanceRepository, SqliteDefinitionRepository } from "@bpmn-lean/platform-definitions";
-import { createPlatformServer, reportPlatformServerFailure, runPlatformServer } from "@bpmn-lean/platform-server";
+import {
+  SqliteConfirmedProcessInstanceRepository,
+  SqliteDefinitionRepository,
+  SqliteDefinitionScheduleRepository,
+  SqliteMessageStartPublicationRepository,
+} from "@bpmn-lean/platform-definitions";
+import { SqliteIncidentActionRepository } from "@bpmn-lean/platform-operate";
+import {
+  createPlatformServer,
+  createStderrInternalFailureReporter,
+  readPlatformServerConfig,
+  reportPlatformServerFailure,
+  runPlatformServer,
+} from "@bpmn-lean/platform-server";
 import type { PlatformServerLifecycle } from "@bpmn-lean/platform-server";
+import { SqliteWorkRepository } from "@bpmn-lean/platform-work";
 
 const marker = "PRIVATE204";
 const engineDeployment = {
@@ -101,29 +114,94 @@ test("a web root that is missing or no directory ends the start once, before any
   }
 });
 
-test("a stored value that fails the start stays out of the log, and the process exits with 1", () => {
+/** A stored JSON text that nobody can read, and that a parser's message quotes. */
+const unreadable = `{"${marker}":?}`;
+
+/** A data directory with the local databases of this release, all empty, before `damage` writes to them. */
+async function withLocalData(
+  damage: (insert: (file: string, table: string, row: Readonly<Record<string, string | number | Uint8Array>>) => void) => void,
+  use: (dataDirectory: string) => void | Promise<void>,
+): Promise<void> {
   const dataDirectory = mkdtempSync(join(tmpdir(), "bpmn-server-failure-"));
   try {
-    const databaseFile = join(dataDirectory, "definitions.sqlite");
-    new SqliteDefinitionRepository(databaseFile).close();
-    new SqliteConfirmedProcessInstanceRepository(databaseFile).close();
-    const database = new DatabaseSync(databaseFile);
-    database.prepare(`
-      INSERT INTO confirmed_process_instances
-        (process_instance_id, public_instance_json, work_locator, state, operate_pending, work_pending)
-      VALUES ('process-1', ?, 'locator-1', 'confirmed', 0, 0)
-    `).run(`{"${marker}":?}`);
-    database.close();
-
-    const { status, stdout, stderr } = serverProcess({ ...environment, PLATFORM_DATA_DIRECTORY: dataDirectory });
-    assert.deepEqual([status, stdout], [1, ""]);
-    const { message, error } = toldFailure(stderr);
-    assert.equal(message, "The platform server could not start");
-    assert.deepEqual([error.name, error.cause?.name], ["ConfirmedProcessInstanceStoredValueError", "SyntaxError"]);
-    assert.ok(error.cause!.stack!.some((site) => site.includes("confirmed-process-instance-values.js")));
+    const definitions = join(dataDirectory, "definitions.sqlite");
+    new SqliteDefinitionRepository(definitions).close();
+    new SqliteConfirmedProcessInstanceRepository(definitions).close();
+    new SqliteDefinitionScheduleRepository(definitions).close();
+    new SqliteMessageStartPublicationRepository(definitions).close();
+    new SqliteIncidentActionRepository(join(dataDirectory, "process-instances.sqlite")).close();
+    await new SqliteWorkRepository(join(dataDirectory, "work.sqlite")).close();
+    damage((file, table, row) => {
+      const database = new DatabaseSync(join(dataDirectory, file));
+      const columns = Object.keys(row);
+      database.prepare(`INSERT INTO ${table} (${columns.join()}) VALUES (${columns.map(() => "?").join()})`).run(...Object.values(row));
+      database.close();
+    });
+    await use(dataDirectory);
   } finally {
     rmSync(dataDirectory, { recursive: true, force: true });
   }
+}
+
+// The audit outboxes are delivered in order, so an event that cannot be read stops the start instead of being passed over.
+for (const [file, table, thrownIn] of [
+  ["work.sqlite", "work_audit_outbox", "sqlite-work-repository.js"],
+  ["process-instances.sqlite", "incident_action_audit_outbox", "sqlite-incident-action-repository.js"],
+] as const) {
+  test(`a stored value of ${table} that fails the start stays out of the log, and the process exits with 1`, async () => {
+    await withLocalData((insert) => {
+      insert(file, table, { event_id: marker, action_id: marker, action_outcome: "committed", event_json: unreadable, delivered: 0 });
+    }, (dataDirectory) => {
+      const { status, stdout, stderr } = serverProcess({ ...environment, PLATFORM_DATA_DIRECTORY: dataDirectory });
+      assert.deepEqual([status, stdout], [1, ""]);
+      const { message, error } = toldFailure(stderr);
+      assert.equal(message, "The platform server could not start");
+      assert.equal(error.cause?.name ?? error.name, "SyntaxError");
+      assert.ok((error.cause ?? error).stack!.some((site) => site.includes(thrownIn)), stderr);
+    });
+  });
+}
+
+test("a stored value of a row the start passes over stays out of the log that tells of it", async () => {
+  const sha256 = "a".repeat(64);
+  const definition = {
+    process_id: marker, version: 1, source_kind: "bpmnSource", source_id: marker, source_sha256: sha256, source_byte_length: 1,
+    semantic_profile: marker, start_capabilities_json: unreadable,
+  };
+  const instance = { public_instance_json: unreadable, work_locator: marker, operate_pending: 0, work_pending: 0 };
+  const lines: string[] = [];
+  await withLocalData((insert) => {
+    insert("definitions.sqlite", "definition_versions", definition);
+    insert("definitions.sqlite", "definition_schedules", {
+      ...definition, schedule_id: marker, timer_start_event_id: marker, timer_duration_ms: 1, due_at: marker,
+      process_instance_id: marker, host_schedule_id: marker, state: "creating", cleanup_complete: 0,
+    });
+    insert("definitions.sqlite", "message_start_publications", {
+      ...definition, publication_id: marker, message_start_event_id: marker, message_interface_id: marker, message_interface_operation_id: marker,
+      message_id: marker, process_instance_id: marker, command_id: marker, workflow_id: marker, intent_protocol: marker, intent_sha256: sha256, state: "reserved",
+    });
+    insert("definitions.sqlite", "confirmed_process_instances", { ...instance, process_instance_id: marker, state: "confirmed" });
+    insert("definitions.sqlite", "confirmed_process_instances", { ...instance, process_instance_id: `${marker}-reserved`, state: "reserved", direct_intent_json: unreadable, direct_start_command: Buffer.from(marker) });
+    insert("process-instances.sqlite", "incident_actions", {
+      action_id: marker, actor_id: marker, hosting_process_instance_id: marker, incident_process_instance_id: marker, incident_element_id: marker,
+      incident_activation: 1, incident_generation: 1, action_kind: "retryIncident", binding_json: unreadable, state: "submitting",
+    });
+    insert("work.sqlite", "work_completions", {
+      action_id: marker, actor_id: marker, hosting_process_instance_id: marker, task_process_instance_id: marker, element_id: marker,
+      activation: 1, claim_generation: 1, binding_json: unreadable, state: "submitting",
+    });
+  }, async (dataDirectory) => {
+    const runtime = await createPlatformServer(
+      readPlatformServerConfig({ ...environment, PLATFORM_DATA_DIRECTORY: dataDirectory }),
+      { reportInternalFailure: createStderrInternalFailureReporter((line) => lines.push(line)) },
+    );
+    await runtime.close();
+  });
+  assert.deepEqual(lines.map((line) => (JSON.parse(line) as { route: string }).route), [
+    "confirmedInstanceBootstrap", "incidentActionRecovery", "definitionRegistrationRecovery", "directStartRecovery",
+    "definitionScheduleRecovery", "messageStartPublicationRecovery", "workCompletionRecovery",
+  ]);
+  for (const line of lines) assert.equal(line.includes(marker), false, line);
 });
 
 for (const [file, store] of [
