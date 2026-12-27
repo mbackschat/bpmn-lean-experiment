@@ -701,7 +701,7 @@ export class TemporalStandIn {
     for (let attempt = 1; ; attempt += 1) {
       const answered = await acting.run({ temporal: this, run: null, actor: label, scope: null }, async (): Promise<Settled | null> => {
         await new Promise<void>((begin) => { this.move(label, `${label} begins`, () => { begin(); }); });
-        const environment = new MockActivityEnvironment({ taskQueue: "q", attempt }, { client: this.client(), logger: silent });
+        const environment = new MockActivityEnvironment({ taskQueue: "q", attempt, workflowExecution: { workflowId: run.info.workflowId, runId: run.info.runId } }, { client: this.client(), logger: silent });
         const settled = await environment.run(activity as (...given: unknown[]) => Promise<unknown>, ...copy(args)).then(
           (value: unknown) => ({ value: copy(value) }), (error: unknown) => ({ error }));
         return new Promise((arrive) => {

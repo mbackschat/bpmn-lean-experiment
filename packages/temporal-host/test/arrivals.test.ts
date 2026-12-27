@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { EffectRequest } from "../src/host-machine.ts";
+import type { HandlerRequest } from "../src/activities.ts";
 import type { CommandResult, HostConfig, HostSnapshot, ProcessResult } from "../src/host-contract.ts";
 import type { EffectResult, JsonValue } from "../src/port.ts";
 import { wireProgram } from "./fixtures/boundary-sequence.ts";
@@ -40,14 +40,14 @@ interface Begun {
  * Workflow and its Activities read lags the server's; once `rolls` is set, every task says to continue as new. With
  * `registering`, `W` belongs to a population whose ingress answers a registration as it does.
  */
-async function chain(program: JsonValue, handle: (request: EffectRequest, nth: number) => EffectResult | Promise<EffectResult>, pick: Scheduler["pick"] = inOrder.pick,
+async function chain(program: JsonValue, handle: (request: HandlerRequest, nth: number) => EffectResult | Promise<EffectResult>, pick: Scheduler["pick"] = inOrder.pick,
   registering: (() => Promise<null>) | null = null) {
   const held = { behind: 0, rolls: false };
   const begun: Begun[] = [];
   const temporal: TemporalStandIn = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort) },
-    activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, effects: async (request) => {
-      begun.push({ element: request.occurrence.elementId, key: request.key, at: temporal.now });
+    activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, effects: async (request, { idempotencyKey }) => {
+      begun.push({ element: request.occurrence.elementId, key: idempotencyKey, at: temporal.now });
       return handle(request, begun.filter(({ element }) => element === request.occurrence.elementId).length);
     } }), ...(registering === null ? {} : { registerPopulation: registering }) },
     scheduler: { ...inOrder, pick, suggests: () => held.rolls },
@@ -103,7 +103,7 @@ async function chain(program: JsonValue, handle: (request: EffectRequest, nth: n
   };
 }
 
-const failsFirst = (element: string) => ({ occurrence }: EffectRequest, nth: number): EffectResult =>
+const failsFirst = (element: string) => ({ occurrence }: HandlerRequest, nth: number): EffectResult =>
   occurrence.elementId === element && nth === 1 ? technicalFailure : success;
 
 test("a Run that must continue as new does not wait for a retry's due time, which the next Run keeps", async () => {
@@ -207,7 +207,7 @@ test("a result the kernel rejects while its wait is open halts the instance with
   const run = await chain(await model(service("S"), user("V"), flows(["Start", "S"], ["S", "V"], ["V", "End"])), () => tooLong);
   const result = run.result();
   assert.ok(result?.kind === "halted", `the instance stands at ${run.waits().join()}`);
-  assert.deepEqual([result.halt.commandId, result.halt.outcome, result.halt.code], [`host:${run.begun[0]!.key}`, "rejected", "value-outside-domain"]);
+  assert.deepEqual([result.halt.commandId, result.halt.outcome, result.halt.code], [`host:effect:${JSON.stringify(["W", "S", 1, 0, null])}`, "rejected", "value-outside-domain"]);
 });
 
 /** `S`, under a deadline of a minute that leads to `Late`. */

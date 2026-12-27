@@ -1,14 +1,16 @@
 /**
- * A host refusal raised inside an effect Activity, and the halt the Workflow derives from it. The Activity half runs as
- * plain functions; the Workflow half receives the failure in the form Temporal delivers it, an `ActivityFailure` whose
+ * What an effect Activity gives its handler, a host refusal raised inside it, and the halt the Workflow derives from it.
+ * The Activity half runs in the SDK's Activity environment; the Workflow half receives the failure in the form Temporal delivers it, an `ActivityFailure` whose
  * cause is the Activity's own `ApplicationFailure`. The hosted witness of the whole path is the effect-result test in
  * `host-capacity.temporal-test.ts`.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { MockActivityEnvironment } from "@temporalio/testing";
 import { ActivityFailure, ApplicationFailure } from "@temporalio/workflow";
 
+import type { EffectHandler } from "../src/activities.ts";
 import type { EffectResult, JsonValue } from "../src/port.ts";
 import * as fx from "./fixtures/capacity-journey.ts";
 
@@ -25,12 +27,34 @@ const request = {
   arguments: [],
   failures: 0,
 };
-const answering = (outcome: JsonValue) =>
-  createHostActivities({ effects: async () => outcome as EffectResult, scriptTimeoutMs: 1_000 });
+/** The effect Activity over `effects`, called by the chain `workflowId` of `namespace`. */
+const calledBy = (effects: EffectHandler, namespace = "default", workflowId = "W") => {
+  const { executeEffect } = createHostActivities({ effects, scriptTimeoutMs: 1_000 });
+  return { executeEffect: (given: typeof request): Promise<EffectResult> =>
+    new MockActivityEnvironment({ namespace, workflowExecution: { workflowId, runId: "r" } }).run(executeEffect, given) };
+};
+const answering = (outcome: JsonValue) => calledBy(async () => outcome as EffectResult);
 
 /** The failure as the Workflow receives it: the server names the wrapper "Activity task failed". */
 const delivered = (cause: Error): ActivityFailure =>
   new ActivityFailure("Activity task failed", "executeEffect", "1", "NON_RETRYABLE_FAILURE", "worker", cause);
+
+test("a handler's idempotency key is one chain's in one Namespace, the same for every attempt, and the request offers it no narrower one", async () => {
+  const keyOf = async (namespace: string, workflowId: string, key = "effect-key"): Promise<string> => {
+    const seen: string[] = [];
+    await calledBy(async (given, { idempotencyKey }) => {
+      assert.ok(!("key" in given));
+      seen.push(idempotencyKey);
+      return fx.effectOutcomeAtBound(0) as EffectResult;
+    }, namespace, workflowId).executeEffect({ ...request, key });
+    return seen[0] ?? assert.fail("the handler was asked");
+  };
+  const key = await keyOf("default", "W");
+  assert.equal(await keyOf("default", "W"), key);
+  // Two populations give one instance identity each its own Workflow, and the effect key names only the instance.
+  const others = [await keyOf("default", "W2"), await keyOf("other", "W"), await keyOf("default", "W", "effect-key-2")];
+  assert.equal(new Set([key, ...others]).size, 4);
+});
 
 test("an effect result of exactly the bound returns, and one byte more fails the Activity for good with the bound's code", async () => {
   assert.deepEqual(await answering(fx.effectOutcomeAtBound(0)).executeEffect(request), fx.effectOutcomeAtBound(0));

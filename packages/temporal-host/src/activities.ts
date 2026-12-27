@@ -5,7 +5,9 @@
  *
  * The population Activities (`population-activities.ts`) reach other Workflows through the Worker's own client.
  */
-import { ApplicationFailure } from "@temporalio/activity";
+import { createHash } from "node:crypto";
+
+import { ApplicationFailure, activityInfo } from "@temporalio/activity";
 
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
@@ -17,12 +19,19 @@ import { createPopulationActivities } from "./population-activities.js";
 import { UnsupportedScriptFormat, evaluateScript } from "./script-handler.js";
 
 export interface EffectContext {
-  /** Stable across transport retries and Workflow Runs for one effect attempt; a handler with external writes honours it. */
+  /**
+   * Stable across transport retries and Workflow Runs for one effect attempt, and no other attempt's in the Namespace,
+   * whichever population it belongs to; a handler with external writes honours it. Only an instance started again under a
+   * used identity, which takes its predecessor to have left retention, repeats that one's keys.
+   */
   readonly idempotencyKey: string;
 }
 
+/** What a handler is asked: the request without its chain-local `key`, which `EffectContext.idempotencyKey` replaces. */
+export type HandlerRequest = Omit<EffectRequest, "key">;
+
 /** Answers one run of an effect; its answer names each output once. */
-export type EffectHandler = (request: EffectRequest, context: EffectContext) => Promise<EffectResult>;
+export type EffectHandler = (request: HandlerRequest, context: EffectContext) => Promise<EffectResult>;
 
 export interface HostActivityOptions {
   readonly effects: EffectHandler;
@@ -57,10 +66,17 @@ function accepted(answer: EffectResult): EffectResult {
   return read.result;
 }
 
+/** The handler's idempotency key. `key` names the instance, whose identity is unique only within its population. */
+function idempotencyKey(key: string): string {
+  const { namespace, workflowExecution } = activityInfo();
+  if (workflowExecution === undefined) throw new TypeError("an effect is called by its instance's Workflow");
+  return `effect-sha256:${createHash("sha256").update(canonicalJson([namespace, workflowExecution.workflowId, key])).digest("hex")}`;
+}
+
 export function createHostActivities(options: HostActivityOptions): HostActivities {
   return {
     ...createPopulationActivities(),
-    executeEffect: async (request) => accepted(await options.effects(request, { idempotencyKey: request.key })),
+    executeEffect: async ({ key, ...request }) => accepted(await options.effects(request, { idempotencyKey: idempotencyKey(key) })),
     evaluateScript: async (request) => {
       try {
         return accepted(evaluateScript(request, { timeoutMs: options.scriptTimeoutMs }));
