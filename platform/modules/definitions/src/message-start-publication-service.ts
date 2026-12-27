@@ -41,6 +41,7 @@ import {
   messageStartPublicationHostRequest,
 } from "./message-start-publication-host-request.js";
 import {
+  isOnlyUndecidedSince,
   messageStartDefinitionFault,
   messageStartPrivateIdentity,
   messageStartRowFault,
@@ -140,6 +141,12 @@ export class MessageStartPublicationService {
     fresh: FreshReading | null = null,
   ): Promise<MessageStartPublication> {
     if (record.state === MessageStartPublicationState.IntegrityFailure) throw this.#integrityError();
+    // A row that contradicts itself says nothing about the request it once answered, so that is no conflict.
+    const corrupt = messageStartRowFault(record, this.#dependencies.identities);
+    if (corrupt?.proven === true) {
+      await this.#invalidate(record, corrupt.evidence);
+      return await this.#answer(await this.#requireCurrent(record.publicationId), request, fresh);
+    }
     this.#requireSamePublicRequest(record, request);
     return projectMessageStartPublication(await this.#settle(record, fresh));
   }
@@ -281,18 +288,31 @@ export class MessageStartPublicationService {
       return await this.#observe(starting);
     }
     switch (result.status) {
-      case "started":
-        return await this.#accept(starting);
+      case "started": {
+        const accepted = await this.#endDispatched(starting, MessageStartPublicationState.Accepted);
+        return accepted === null ? null : await this.#publishAccepted(accepted);
+      }
       case "rejected":
       case "integrityFailure":
-        // The one dispatch itself was refused, so unlike a refused preparation this ends a row past its reservation, also
-        // one that a reader who found no start yet moved on meanwhile: only this process sent one, and it knows its fate.
-        await this.#invalidate(starting, result.evidence);
-        return await this.#invalidate(
-          { ...starting, state: MessageStartPublicationState.Indeterminate }, result.evidence);
+        if (await this.#endDispatched(starting, MessageStartPublicationState.IntegrityFailure) === null) return null;
+        throw new MessageStartPublicationIntegrityError(result.evidence);
       default:
         return assertNever(result);
     }
+  }
+
+  /**
+   * Ends the row by the answer to its one dispatch, this request's, also when a reader who found no start yet moved it on
+   * meanwhile: only this process sent one, and it knows its fate. `null` when the row is no longer the one it sent.
+   */
+  async #endDispatched(
+    starting: MessageStartPublicationRecord,
+    next: typeof MessageStartPublicationState.Accepted | typeof MessageStartPublicationState.IntegrityFailure,
+  ): Promise<MessageStartPublicationRecord | null> {
+    const ended = await this.#move(starting, next);
+    if (ended !== null) return ended;
+    const current = await this.#requireCurrent(starting.publicationId);
+    return isOnlyUndecidedSince(starting, current) ? await this.#move(current, next) : null;
   }
 
   /** Judges a start that may have been sent, by what the host retains of the stored intent alone. */

@@ -5,7 +5,7 @@ import type {
   MessageStartPublicationPrivateIdentity,
   MessageStartPublicationRecord,
 } from "./message-start-publication-contracts.js";
-import { MessageStartPublicationIntegrityError } from "./message-start-publication-contracts.js";
+import { MessageStartPublicationIntegrityError, MessageStartPublicationState } from "./message-start-publication-contracts.js";
 import { equalMessageStart } from "./message-start-publication-values.js";
 
 /**
@@ -55,6 +55,15 @@ export function messageStartRowFault(
   return record.identity.workflowId === derived.workflowId
     ? null
     : { proven: false, evidence: "stored publication is addressed in another engine population" };
+}
+
+/** Whether `current` is the row sent as `starting`, moved on by nobody but a reader who found no start yet. */
+export function isOnlyUndecidedSince(
+  starting: MessageStartPublicationRecord,
+  current: MessageStartPublicationRecord,
+): boolean {
+  return current.state === MessageStartPublicationState.Indeterminate &&
+    JSON.stringify({ ...current, state: starting.state }) === JSON.stringify(starting);
 }
 
 /** Compares an open row with the immutable version it names, as the catalog answered it. */

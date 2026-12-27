@@ -176,14 +176,10 @@ export class PostgresqlMessageStartRecoveryStep {
         }
         switch (result.status) {
           case "started":
-            return apply(
-              starting,
-              MessageStartPublicationState.Accepted,
-              this.#confirmation(starting),
-            );
+            return endDispatched(starting, MessageStartPublicationState.Accepted, this.#confirmation(starting));
           case "rejected":
           case "integrityFailure":
-            return endRefusedDispatch(starting);
+            return endDispatched(starting, MessageStartPublicationState.IntegrityFailure, null);
           default:
             return assertNever(result);
         }
@@ -247,16 +243,20 @@ function refuse(record: MessageStartPublicationRecord, fault: MessageStartRowFau
 }
 
 /**
- * Ends the row whose one dispatch, this step's, was refused, also when a reader who found no start yet left it
+ * Ends the row by the answer to its one dispatch, this step's, also when a reader who found no start yet left it
  * `indeterminate` meanwhile.
  */
-function endRefusedDispatch(starting: MessageStartPublicationRecord): PostgresqlDefinitionsRecoveryStepResult {
-  const { IntegrityFailure, Indeterminate } = MessageStartPublicationState;
+function endDispatched(
+  starting: MessageStartPublicationRecord,
+  next: typeof MessageStartPublicationState.Accepted | typeof MessageStartPublicationState.IntegrityFailure,
+  confirmation: Parameters<typeof applyMessageStartRecovery>[3],
+): PostgresqlDefinitionsRecoveryStepResult {
+  const undecided = { ...starting, state: MessageStartPublicationState.Indeterminate };
   return {
     kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
     apply: async (session) => {
-      if (await applyMessageStartRecovery(session, starting, IntegrityFailure, null)) return;
-      await applyMessageStartRecovery(session, { ...starting, state: Indeterminate }, IntegrityFailure, null);
+      if (await applyMessageStartRecovery(session, starting, next, confirmation)) return;
+      await applyMessageStartRecovery(session, undecided, next, confirmation);
     },
   };
 }

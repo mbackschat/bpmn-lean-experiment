@@ -250,6 +250,18 @@ test("the shared store reports each open row whose identity cannot be read and l
   assert.equal(reported.length, 2);
 });
 
+test("a start that another process rewrote meanwhile is not accepted on the dispatch's answer", async () => {
+  const stored = new ByteKeyedPostgresql();
+  const { publications } = overPostgresql(stored.runtime);
+  await publications.reserve(publication("a"));
+  const service = publicationService(publications, [], async () => {
+    const row = stored.rows("message_start_publications")[0]!;
+    row.state = "indeterminate";
+    row.intent_sha256 = "9".repeat(64);
+  });
+  assert.equal((await service.get("a"))?.status, "indeterminate");
+});
+
 function readerDependencies(started: string[], sent: () => Promise<void> = async () => undefined) {
   return {
     artifacts: { put: async () => ({ status: "stored" as const }), get: async () => new Uint8Array(messageDefinition.source.byteLength) },
