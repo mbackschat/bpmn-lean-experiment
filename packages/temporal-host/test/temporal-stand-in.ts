@@ -21,7 +21,16 @@
  *   is one move here, and what arrives while it runs is what arrives after it.
  * - A Query is put to the current Run, a closed one included, in this order (same file): one sent with the condition NOT_OPEN
  *   is rejected with the status of a Run that is closed (lines 91-102), without a Worker; then a closed Run that completed no
- *   Workflow Task answers none, as FAILED_PRECONDITION (lines 115-119, `ErrWorkflowClosedBeforeWorkflowTaskStarted`).
+ *   Workflow Task answers none, as FAILED_PRECONDITION (lines 115-119, `ErrWorkflowClosedBeforeWorkflowTaskStarted`); then
+ *   a Run whose Workflow Task failed until its third attempt answers none, with the same code, one that closed since too
+ *   (lines 134-145). The server repeats a task that fails, so one that failed here is at that attempt whenever it is asked.
+ * - Such a Run takes no Update either while it runs (`updateworkflow/api.go` 132-145, FAILED_PRECONDITION).
+ * - A Worker that cannot run a chain (`breaks`) fails its Workflow Tasks, which then do nothing, and a Query its replay fails
+ *   for (`sdk-core/crates/sdk-core/src/worker/workflow/mod.rs`, `handle_activation_failed`) is INVALID_ARGUMENT to the client
+ *   (`service/matching/matching_engine.go` 1126-1127, `serviceerror.QueryFailed`), as one its handler throws for or lacks.
+ * - An Update is accepted when the Workflow Task that ran its validator completes. One a Run closed before that is not found,
+ *   then and later; one it had accepted and not finished keeps the server's own failure (`update/abort_reason.go`). The outcome
+ *   of an Update is read by its ID, of the Run that is named, without a Worker (`service/history/api/pollupdate/api.go`).
  * - A Run's Event History is read without a Worker, a closed one's too. Its first Event holds the Run's argument, for the next
  *   Run of a chain the one it was handed, and each Workflow Task that completed leaves an Event of its own.
  * - A Run asked to cancel is told in a Workflow Task, where everything it waits for fails as cancelled; it closes as cancelled
@@ -41,7 +50,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { registerHooks } from "node:module";
 
 import {
-  ActivityFailure, ApplicationFailure, CancelledFailure, ServiceError, TemporalFailure, WorkflowExecutionAlreadyStartedError,
+  ActivityFailure, ApplicationFailure, CancelledFailure, QueryNotRegisteredError, ServiceError, TemporalFailure, WorkflowExecutionAlreadyStartedError,
   TerminatedFailure, WorkflowFailedError, WorkflowNotFoundError, WorkflowUpdateFailedError, defaultPayloadConverter, type Client,
 } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
@@ -68,8 +77,8 @@ export const serverUpdates = 2_000;
 const suggested = { updates: 1_800, events: 4_096, bytes: 4_194_304 } as const;
 /** About what an event takes beside the payload it carries. */
 const eventBytes = 200;
-/** gRPC's NOT_FOUND, RESOURCE_EXHAUSTED, FAILED_PRECONDITION and UNAVAILABLE. */
-const grpc = { notFound: 5, resourceExhausted: 8, failedPrecondition: 9, unavailable: 14 } as const;
+/** gRPC's INVALID_ARGUMENT, NOT_FOUND, RESOURCE_EXHAUSTED, FAILED_PRECONDITION and UNAVAILABLE. */
+const grpc = { invalidArgument: 3, notFound: 5, resourceExhausted: 8, failedPrecondition: 9, unavailable: 14 } as const;
 /** `temporal.api.enums.v1.WorkflowExecutionStatus`, by the SDK's names. */
 const statusCodes: Readonly<Record<Run["status"], number>> = { RUNNING: 1, COMPLETED: 2, FAILED: 3, CANCELLED: 4, TERMINATED: 5, CONTINUED_AS_NEW: 6 };
 /** How often a client makes one call at most, and how long it waits at first for each reason to repeat it. */
@@ -123,6 +132,8 @@ interface Update {
   readonly args: readonly unknown[];
   readonly outcome: Promise<unknown>;
   readonly answer: (outcome: Settled) => void;
+  /** Whether a Workflow Task that ran its validator completed. */
+  accepted: boolean;
 }
 
 /** What a Run is told about itself; a test may set the last three. */
@@ -219,7 +230,11 @@ const serviceError = (message: string, code: number): ServiceError =>
   new ServiceError(message, { cause: Object.assign(new Error(message), { code, details: message, metadata: {} }) });
 
 /** Whether the client repeats no request that brought `error` (`@temporalio/client` `grpc-retry.js`, `retryableCodes`). */
-const isPrecondition = (error: ServiceError): boolean => (error.cause as { readonly code?: number } | undefined)?.code === grpc.failedPrecondition;
+const isFinal = (error: ServiceError): boolean => {
+  const code = codeOf(error);
+  return code === grpc.failedPrecondition || code === grpc.invalidArgument;
+};
+const codeOf = (error: ServiceError): number | undefined => (error.cause as { readonly code?: number } | undefined)?.code;
 
 // Code under a stand-in reads its clock and waits by it: a Run at its activation's time, a client or an Activity at the server's.
 const real = { now: Date.now, setTimeout: globalThis.setTimeout, random: Math.random };
@@ -263,6 +278,8 @@ export class TemporalStandIn {
   private timers: { readonly at: number; readonly move: Move; readonly make: () => void }[] = [];
   private readonly counted = new Map<string, number>();
   private readonly names = new Map<string, string>();
+  /** What the Worker fails every activation of a chain with that it cannot run, by Workflow ID. */
+  private readonly broken = new Map<string, Error>();
   private readonly options: StandInOptions;
   private readonly scheduler: Scheduler;
   private ordinal = 0;
@@ -341,14 +358,22 @@ export class TemporalStandIn {
     const handle = (workflowId: string, runId?: string) => ({
       workflowId,
       query: async (definition: Named, ...args: unknown[]) => {
-        const answer = await this.queried({ workflowId, runId, name: nameOf(definition), args, rejectsClosed: false });
+        const answer = await this.queried({ workflowId, runId, name: nameOf(definition), args, rejectsClosed: false }).catch((error: unknown): never => {
+          // The SDK's client drops the cause (`_queryWorkflowHandler`).
+          throw error instanceof ServiceError && codeOf(error) === grpc.invalidArgument ? new QueryNotRegisteredError(error.message, grpc.invalidArgument) : error;
+        });
         if ("rejected" in answer) throw new Error("a Query without a condition was rejected");
         return answer.answered;
       },
       executeUpdate: (definition: Named, { args = [], updateId = this.fresh("update") }: { readonly args?: readonly unknown[]; readonly updateId?: string }) =>
         this.exchange(`${nameOf(definition)} ${this.name(workflowId)}`, () => {
-          return { outcome: this.admit(this.known(workflowId), nameOf(definition), args, updateId) };
+          return { outcome: this.admit(this.known(workflowId, runId), nameOf(definition), args, updateId) };
         }),
+      getUpdateHandle: (updateId: string) => ({ result: () => this.exchange(`outcome of an Update of ${this.name(workflowId)}`, () => {
+        const update = this.known(workflowId, runId).updates.get(updateId);
+        if (update === undefined) throw new WorkflowNotFoundError(`update "${updateId}" not found`, workflowId, runId);
+        return { outcome: update.outcome };
+      }) }),
       describe: () => this.exchange(`describe ${this.name(workflowId)}`, () => {
         const run = this.known(workflowId, runId);
         return { outcome: { workflowId, type: run.type, taskQueue: "q", status: { name: run.status, code: statusCodes[run.status] }, memo: run.memo, runId: run.info.runId,
@@ -411,6 +436,9 @@ export class TemporalStandIn {
         if (rejectsClosed) return { outcome: { rejected: statusCodes[run.status] } };
         if (!run.tasked) throw serviceError("Workflow execution closed before WorkflowTaskStarted event", grpc.failedPrecondition);
       } else if (run.jobs.length > 0 || !run.begun) await this.activate(run);
+      if (run.taskFailure !== null) throw serviceError("Unable to query workflow due to Workflow Task in failed state.", grpc.failedPrecondition);
+      const broken = this.broken.get(workflowId);
+      if (broken !== undefined) throw serviceError(broken.message, grpc.invalidArgument);
       const handler = run.handlers.get(name);
       if (handler === undefined) throw new Error(`${run.type} has no ${name} handler`);
       return { outcome: { answered: copy(acting.run({ temporal: this, run, actor: workflowId, scope: null }, () => handler.run(...copy(args)))) } };
@@ -439,6 +467,16 @@ export class TemporalStandIn {
     run.closed = { error: new WorkflowFailedError("Workflow execution terminated", new TerminatedFailure("terminated"), "NON_RETRYABLE_FAILURE") };
     this.history.push(`  terminated: ${this.name(workflowId)}`);
     this.endUpdates(run);
+  }
+
+  /** From now on the Worker cannot run the chain `workflowId`, as one whose new code does not replay its history. */
+  breaks(workflowId: string): void {
+    this.broken.set(workflowId, new Error("the Worker cannot run the chain"));
+  }
+
+  /** From now on the Worker runs the chain again. */
+  mends(workflowId: string): void {
+    this.broken.delete(workflowId);
   }
 
   /** Asks the current Run of `workflowId` to cancel, as an operator does. */
@@ -495,7 +533,7 @@ export class TemporalStandIn {
         });
       });
       const settled = await applied.settled;
-      if ("error" in settled && settled.error instanceof ServiceError && !isPrecondition(settled.error) && attempt < clientAttempts) {
+      if ("error" in settled && settled.error instanceof ServiceError && !isFinal(settled.error) && attempt < clientAttempts) {
         await this.backoff(actor, clientWaits.refused, attempt);
         continue;
       }
@@ -586,6 +624,9 @@ export class TemporalStandIn {
 
   /** An Update as it reaches the server: attached to the one of its ID, refused without a place, else given to the Run. */
   private async admit(run: Run, name: string, args: readonly unknown[], id: string): Promise<unknown> {
+    if (run.status === "RUNNING" && run.taskFailure !== null) {
+      throw serviceError("Unable to perform workflow execution update due to Workflow Task in failed state.", grpc.failedPrecondition);
+    }
     const held = run.updates.get(id);
     if (held !== undefined) return held.outcome;
     if (run.status !== "RUNNING") throw new WorkflowNotFoundError("workflow execution already completed", run.info.workflowId, undefined);
@@ -601,7 +642,7 @@ export class TemporalStandIn {
     let open = true;
     const { promise: outcome, resolve, reject } = Promise.withResolvers<unknown>();
     outcome.catch(() => undefined);
-    const update: Update = { name, id, args: copy(args), outcome, answer: (settled) => {
+    const update: Update = { name, id, args: copy(args), outcome, accepted: false, answer: (settled) => {
       if (!open) return;
       open = false;
       run.unfinished.splice(run.unfinished.indexOf(name), 1);
@@ -637,6 +678,7 @@ export class TemporalStandIn {
     }
     run.checks = true;
     run.running += 1;
+    run.finished.push(() => { update.accepted = true; });
     record(run, 2, sizeOf(update.args));
     void within(async () => handler.run(...copy(update.args))).then((value) => (): void => {
       record(run, 0, sizeOf(value));
@@ -650,6 +692,12 @@ export class TemporalStandIn {
 
   /** One Workflow Task: every job that waits, then whatever they make possible, then what the Run sends. */
   private async activate(run: Run): Promise<void> {
+    const broken = this.broken.get(run.info.workflowId);
+    if (broken !== undefined) {
+      run.taskFailure = broken;
+      this.complete(run);
+      return;
+    }
     const jobs = run.jobs.splice(0);
     run.now = this.read();
     run.waits = 0;
@@ -728,9 +776,14 @@ export class TemporalStandIn {
     this.open(run.info.workflowId, run.type, run.end.continued.args, run.memo, null, run.info.firstExecutionRunId);
   }
 
-  /** The server ends the accepted Updates of a Run that closes before their handlers returned. */
+  /** The server forgets the Updates a Run that closes had not accepted and ends those whose handlers had not returned. */
   private endUpdates(run: Run): void {
-    for (const update of run.updates.values()) {
+    for (const update of [...run.updates.values()]) {
+      if (!update.accepted) {
+        run.updates.delete(update.id);
+        update.answer({ error: new WorkflowNotFoundError("workflow update was aborted by closing workflow", run.info.workflowId, undefined) });
+        continue;
+      }
       update.answer({ error: new WorkflowUpdateFailedError("Workflow Update failed", ApplicationFailure.create({
         message: "Workflow Update failed because the Workflow completed before the Update completed.",
         type: "AcceptedUpdateCompletedWorkflow", nonRetryable: true })) });

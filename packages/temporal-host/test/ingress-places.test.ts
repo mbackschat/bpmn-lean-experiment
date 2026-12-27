@@ -263,7 +263,7 @@ test("while a fan-out is under way its queue holds four places, so registrations
   assert.deepEqual((await updatePlaces()).filter(({ receiver, waits }) => receiver === "Ingress" && !waits).map(({ name }) => name).sort(),
     ["emit", "register", "registerDeployment"]);
   const offered = await settled(Array.from({ length: commands }, (_, index) =>
-    update("emit", { workflowId: instances[index]!, commandId: `c${String(index)}`, count: 1, digest: "" })));
+    update("emit", { workflowId: instances[index]!, revision: 1, commandId: `c${String(index)}`, count: 1, digest: "" })));
   assert.deepEqual(offered, Array.from({ length: commands }, () => ({ kind: "accepted" })));
   const deployed = await settled(Array.from({ length: commands }, (_, index) =>
     call((client) => client.registerDeployment({ deploymentRequestId: `d${String(index)}`, digest: "d", program }))));
