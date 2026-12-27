@@ -256,7 +256,7 @@ async function startPlatform(directory: string) {
     const actions = new SqliteIncidentActionRepository(join(directory, "operate.sqlite"));
     const audit = new SqliteIncidentAuditRepository(join(directory, "audit.sqlite"));
     const outbox = new IncidentActionAuditOutboxService(actions, audit);
-    const aggregation = new IncidentAggregationService({ repository: processes, gateway });
+    const aggregation = new IncidentAggregationService({ repository: processes, gateway, reportUnread: (failure) => assert.fail(failure) });
     const mutations = new IncidentMutationService({
       aggregation, repository: actions, gateway, outbox,
       auditEvents: new IncidentAuditEventFactory({

@@ -95,7 +95,7 @@ test("a stored PostgreSQL value never reaches the log line of the snapshot it ma
     item_count: 1,
     open_item_count: 1,
     closed_content_count: 0,
-    actual_succeeded_count: 1,
+    actual_settled_count: 1,
     actual_observed_after_at: null,
     item_state: "succeeded",
     item_population_ordinal: 1,
@@ -103,6 +103,8 @@ test("a stored PostgreSQL value never reaches the log line of the snapshot it ma
     item_observed_at: new Date(999),
     item_process_instance_id: columns.process_instance_id,
     unsupported_incidents_json: "[]",
+    unread_cause: null,
+    unread_since_at: null,
     incident_json: `{"${marker}":?}`,
   };
   const reader = new PostgresqlIncidentSnapshotReader({

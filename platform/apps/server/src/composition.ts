@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { FileArtifactStore } from "@bpmn-lean/platform-artifact-store";
+import { incidentsPath, workTasksPath } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   BpmnAutoLayoutPresentationAdapter,
@@ -226,6 +227,7 @@ async function createLocalPlatformServer(
     const incidents = new IncidentAggregationService({
       repository: processInstanceRepository,
       gateway: engineRuntime.processOperations,
+      reportUnread: (error) => reportInternalFailure({ route: "incidentList", method: "GET", path: incidentsPath(), error }),
     });
     const incidentActions = new SqliteIncidentActionRepository(
       processInstanceDatabaseFile,
@@ -462,6 +464,7 @@ async function createLocalPlatformServer(
         readHumanTaskCatalog: ({ processId, version }) =>
           repository.getHumanTaskCatalog({ processId, version }),
       },
+      reportUnread: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
     });
     const workDetails = new WorkTaskDetailService({
       work: workService,

@@ -8,6 +8,7 @@ import {
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import { decodePublicUnreadInstances } from "./unread-instances.js";
 import { decodePublicUnsupportedEntries, decodeUnsupportedTask } from "./unsupported-entries.js";
 import type {
   PublicWorkTask,
@@ -56,11 +57,16 @@ export function decodePublicWorkTask(
   };
 }
 
-/** Decodes the complete stable-order Work snapshot. */
+/** Decodes the stable-order Work snapshot. */
 export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
   requireObject(value, "Work task snapshot");
   const hasUnsupported = Object.hasOwn(value, "unsupportedTasks");
-  requireExactKeys(value, "Work task snapshot", hasUnsupported ? ["tasks", "unsupportedTasks"] : ["tasks"]);
+  const hasUnread = Object.hasOwn(value, "unread");
+  requireExactKeys(value, "Work task snapshot", [
+    "tasks",
+    ...(hasUnread ? ["unread"] : []),
+    ...(hasUnsupported ? ["unsupportedTasks"] : []),
+  ]);
   const tasksValue = readOwn(value, "tasks");
   if (!Array.isArray(tasksValue)) {
     throw new TypeError("Work task snapshot.tasks must be an array");
@@ -86,6 +92,9 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
           "Work task snapshot.unsupportedTasks",
           decodeUnsupportedTask,
         ) }
+      : {}),
+    ...(hasUnread
+      ? { unread: decodePublicUnreadInstances(readOwn(value, "unread"), "Work task snapshot.unread") }
       : {}),
   };
 }

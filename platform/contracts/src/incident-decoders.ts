@@ -35,6 +35,7 @@ import type {
   PublicRetryIncidentInteraction,
 } from "./incidents.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import { decodePublicUnreadInstances } from "./unread-instances.js";
 import { decodePublicUnsupportedEntries, decodeUnsupportedIncident } from "./unsupported-entries.js";
 
 /** Decodes one complete public incident identity. */
@@ -213,13 +214,18 @@ export function decodePublicIncident(
   return { hostingInstance, incident, availableInteractions: [retry, cancel] };
 }
 
-/** Decodes one complete snapshot and verifies its canonical strict order. */
+/** Decodes one snapshot and verifies its canonical strict order. */
 export function decodePublicIncidentSnapshot(
   value: unknown,
 ): PublicIncidentSnapshot {
   requireObject(value, "public incident snapshot");
   const hasUnsupported = Object.hasOwn(value, "unsupportedIncidents");
-  requireExactKeys(value, "public incident snapshot", hasUnsupported ? ["incidents", "unsupportedIncidents"] : ["incidents"]);
+  const hasUnread = Object.hasOwn(value, "unread");
+  requireExactKeys(value, "public incident snapshot", [
+    "incidents",
+    ...(hasUnread ? ["unread"] : []),
+    ...(hasUnsupported ? ["unsupportedIncidents"] : []),
+  ]);
   const incidentsValue = readOwn(value, "incidents");
   if (!Array.isArray(incidentsValue)) {
     throw new TypeError("public incident snapshot.incidents must be an array");
@@ -247,6 +253,9 @@ export function decodePublicIncidentSnapshot(
           "public incident snapshot.unsupportedIncidents",
           decodeUnsupportedIncident,
         ) }
+      : {}),
+    ...(hasUnread
+      ? { unread: decodePublicUnreadInstances(readOwn(value, "unread"), "public incident snapshot.unread") }
       : {}),
   };
 }

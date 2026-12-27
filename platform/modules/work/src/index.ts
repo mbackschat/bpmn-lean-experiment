@@ -17,6 +17,7 @@ export type {
 export {
   PostgresqlWorkSnapshotGeneration,
   PostgresqlWorkSnapshotStoredValueError,
+  unansweredTasksGraceMs,
 } from "./postgresql-work-snapshot-generation.js";
 export {
   PostgresqlWorkSnapshotReader,
@@ -29,7 +30,6 @@ export {
   PostgresqlWorkSnapshotFailureCode,
   PostgresqlWorkSnapshotFailureEvidence,
   PostgresqlWorkSnapshotRecoveryStep,
-  PostgresqlWorkSnapshotRetryReason,
   PostgresqlWorkSnapshotStepKind,
 } from "./postgresql-work-snapshot-recovery-step.js";
 export type {

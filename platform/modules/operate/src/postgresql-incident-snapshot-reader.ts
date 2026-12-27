@@ -2,14 +2,18 @@ import {
   comparePublicIncidents,
   decodePublicIncident,
   decodePublicIncidentSnapshot,
+  decodeUnreadCause,
   decodeUnsupportedEntries,
   decodeUnsupportedIncident,
+  publicUnreadInstances,
   publicUnsupportedEntries,
+  UnreadCause,
 } from "@bpmn-lean/platform-contracts";
 import type {
   ProjectionRead,
   PublicIncident,
   PublicIncidentSnapshot,
+  PublicUnreadInstance,
   PublicUnsupportedIncident,
   UnsupportedIncident,
 } from "@bpmn-lean/platform-contracts";
@@ -37,7 +41,8 @@ export type PostgresqlIncidentSnapshotReaderOptions = Readonly<{
 }>;
 
 /**
- * Reads and proves one complete incident generation from exactly one SQL statement.
+ * Reads and proves one complete incident generation from exactly one SQL statement. A generation is complete when every
+ * item is settled; one that settled as unread is delivered as missing and never as an instance without incidents.
  *
  * What is open, and so what is delivered and what the ceilings count, is decided by the registrations as this statement
  * sees them, not as the generation found them: an instance that ended since is neither delivered nor counted. The reverse
@@ -114,8 +119,8 @@ const incidentSnapshotReadSql = `
           WHERE counted.generation = generation.generation
             AND emptied.expected_observation = 'closed') AS closed_content_count,
       (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
-        WHERE counted.generation = generation.generation AND counted.state = 'succeeded')
-        AS actual_succeeded_count,
+        WHERE counted.generation = generation.generation AND counted.state IN ('succeeded', 'unread'))
+        AS actual_settled_count,
       (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_incidents AS counted
         JOIN open_items ON open_items.process_instance_id = counted.process_instance_id
         WHERE counted.generation = generation.generation) AS incident_count,
@@ -137,7 +142,7 @@ const incidentSnapshotReadSql = `
           WHERE counted.generation = generation.generation) = control.population_head
         AND (SELECT count(*)
           FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
-          WHERE counted.generation = generation.generation AND counted.state = 'succeeded')
+          WHERE counted.generation = generation.generation AND counted.state IN ('succeeded', 'unread'))
           = control.population_head
         AND (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_incidents AS counted
           JOIN open_items ON open_items.process_instance_id = counted.process_instance_id
@@ -173,6 +178,8 @@ const incidentSnapshotReadSql = `
     item.state AS item_state,
     item.observed_at AS item_observed_at,
     item.unsupported_incidents_json,
+    item.unread_cause,
+    item.unread_since_at,
     process.ordinal,
     process.process_instance_id,
     process.process_id,
@@ -222,7 +229,7 @@ function decodeRead(
       safeCount(first.materialized_through) !== populationHead ||
       safeCount(first.succeeded_count) !== populationHead ||
       safeCount(first.item_count) !== populationHead ||
-      safeCount(first.actual_succeeded_count) !== populationHead ||
+      safeCount(first.actual_settled_count) !== populationHead ||
       incidentCount > options.maxIncidents) {
     throw new TypeError("snapshot generation is incomplete");
   }
@@ -258,8 +265,9 @@ function decodeRead(
   const incidentKeys = new Set<string>();
   const incidents: PublicIncident[] = [];
   const unsupported: PublicUnsupportedIncident[] = [];
+  const unread: PublicUnreadInstance[] = [];
   for (const row of rows) {
-    if (positive(row.completed_generation) !== generation || row.item_state !== "succeeded") {
+    if (positive(row.completed_generation) !== generation || (row.item_state !== "succeeded" && row.item_state !== "unread")) {
       throw new TypeError("snapshot row generation drifted");
     }
     const ordinal = positive(row.item_population_ordinal);
@@ -273,6 +281,12 @@ function decodeRead(
     }
     if (row.item_observed_at !== null && epochMs(row.item_observed_at) > nowEpochMs) {
       throw new TypeError("snapshot item timestamp is in the future");
+    }
+    if (row.item_state === "unread") {
+      if (row.incident_json !== null || registrations.has(ordinal)) throw new TypeError("unread snapshot item holds an incident");
+      registrations.set(ordinal, JSON.stringify(current));
+      unread.push(decodeUnread(row, current.instance, nowEpochMs));
+      continue;
     }
     if (row.item_observed_at === null) {
       throw new TypeError("nonterminal snapshot item lacks a Product 1 observation");
@@ -313,14 +327,30 @@ function decodeRead(
   if (incidents.length + unsupported.length > options.maxIncidents) throw new IncidentSnapshotUnavailableError();
   incidents.sort(comparePublicIncidents);
   const unsupportedIncidents = publicUnsupportedEntries(unsupported);
+  const missing = publicUnreadInstances(unread);
   const value = decodePublicIncidentSnapshot({
     incidents,
     ...(unsupportedIncidents === null ? {} : { unsupportedIncidents }),
+    ...(missing === null ? {} : { unread: missing }),
   });
   return {
     value: structuredClone(value),
     freshness: { observedAfterEpochMs, maxAgeMs: options.maxAgeMs },
   };
+}
+
+function decodeUnread(
+  row: SnapshotReadRow,
+  hostingInstance: PublicUnreadInstance["hostingInstance"],
+  nowEpochMs: number,
+): PublicUnreadInstance {
+  const cause = decodeUnreadCause(row.unread_cause, "stored unread cause");
+  const sinceEpochMs = epochMs(row.unread_since_at);
+  if (sinceEpochMs > nowEpochMs || row.unsupported_incidents_json !== "[]" ||
+      (row.item_observed_at !== null && cause !== UnreadCause.Unreadable)) {
+    throw new TypeError("unread snapshot item contradicts itself");
+  }
+  return { hostingInstance, cause, sinceEpochMs };
 }
 
 function decodeStoredUnsupportedIncidents(encoded: unknown): readonly UnsupportedIncident[] {
@@ -399,7 +429,7 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   item_count: unknown;
   open_item_count: unknown;
   closed_content_count: unknown;
-  actual_succeeded_count: unknown;
+  actual_settled_count: unknown;
   incident_count: unknown;
   actual_observed_after_at: unknown;
   item_population_ordinal: unknown;
@@ -407,6 +437,8 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   item_state: unknown;
   item_observed_at: unknown;
   unsupported_incidents_json: unknown;
+  unread_cause: unknown;
+  unread_since_at: unknown;
   expected_ordinal: unknown;
   expected_process_id: unknown;
   expected_definition_version: unknown;

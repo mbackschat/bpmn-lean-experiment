@@ -34,6 +34,12 @@ task.hostingInstance.definition.source.sha256 = "0".repeat(64);
 task.task.metadata?.assignment.candidates.push({ kind: "group", id: "next" });
 // @ts-expect-error snapshots are immutable
 snapshot.tasks.push(task);
+// @ts-expect-error the note is present only in an incomplete list
+snapshot.unread.causes;
+// @ts-expect-error the instances are named only for the operations group
+snapshot.unread?.instances.length;
+// @ts-expect-error the note is immutable
+snapshot.unread?.causes.push({ cause: "unknown", processInstances: 1, sinceEpochMs: 1 });
 // @ts-expect-error claim requests are immutable
 claimRequest.expectedGeneration = 2;
 // @ts-expect-error release requests are immutable

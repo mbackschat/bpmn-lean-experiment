@@ -1,7 +1,7 @@
 import { createRef, useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
-import type { PublicIncident, PublicUnsupportedIncident } from "@bpmn-lean/platform-contracts";
+import type { PublicIncident, PublicUnreadInstances, PublicUnsupportedIncident } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import {
@@ -15,6 +15,7 @@ import { IncidentCollection, incidentKey } from "./incident-collection.tsx";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import styles from "./incidents-panel.module.css";
+import { UnreadInstances } from "./unread-instances.tsx";
 import { UnsupportedIncidents } from "./unsupported-entries.tsx";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 
@@ -33,6 +34,7 @@ export function IncidentsPanel({
 }: IncidentsPanelProps) {
   const [incidents, setIncidents] = useState<readonly PublicIncident[]>([]);
   const [unsupported, setUnsupported] = useState<readonly PublicUnsupportedIncident[]>([]);
+  const [unread, setUnread] = useState<PublicUnreadInstances | null>(null);
   const [detailSelection, setDetailSelection] = useState<IncidentDetailSelection>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -62,6 +64,7 @@ export function IncidentsPanel({
       if (!requests.current.isCurrent(generation)) return;
       setIncidents(snapshot.incidents);
       setUnsupported(snapshot.unsupportedIncidents ?? []);
+      setUnread(snapshot.unread ?? null);
       if (focusHeading && active.current) queueFocus(heading.current);
     } catch (cause: unknown) {
       if (requests.current.isCurrent(generation)) setError(collectionErrorMessage(cause));
@@ -123,9 +126,14 @@ export function IncidentsPanel({
         if (!current) return;
         setIncidents(snapshot.incidents);
         setUnsupported(snapshot.unsupportedIncidents ?? []);
+        setUnread(snapshot.unread ?? null);
         setLoading(false);
         const incident = snapshot.incidents.find((candidate) => incidentKey(candidate) === routeIncident);
-        if (incident === undefined) throw new Error("No matching current public incident was found.");
+        if (incident === undefined) {
+          throw new Error(snapshot.unread === undefined
+            ? "No matching current public incident was found."
+            : "It may belong to a Process instance that could not be read.");
+        }
         await openIncident(incident);
       } catch (cause: unknown) {
         if (current) setLookupError(collectionErrorMessage(cause));
@@ -217,7 +225,7 @@ export function IncidentsPanel({
     <section className={styles.panel} data-ui="incident-collection" aria-labelledby="current-incidents-heading">
       <div className={styles.heading}>
         <div>
-          <p className={styles.eyebrow}>Complete engine snapshot</p>
+          <p className={styles.eyebrow}>Engine snapshot</p>
           <h2 id="current-incidents-heading" ref={heading} tabIndex={-1}>Current incidents</h2>
           <p>Inspect failed Service Task effects before selecting an operation.</p>
         </div>
@@ -225,7 +233,8 @@ export function IncidentsPanel({
       {announcement === null ? null : <p role="status" className={styles.success}>{announcement}</p>}
       {loading ? <p role="status" className={styles.status}>Loading current incidents…</p> : null}
       {error === null ? null : <p role="alert" className={styles.error}>{error}</p>}
-      {!loading && error === null && incidents.length === 0 && unsupported.length === 0
+      {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents" />}
+      {!loading && error === null && incidents.length === 0 && unsupported.length === 0 && unread === null
         ? <p className={styles.empty}>No current incidents.</p>
         : null}
       {incidents.length === 0 ? null : (

@@ -1,4 +1,5 @@
-import type { ProjectionRead, PublicUnsupportedTask } from "@bpmn-lean/platform-contracts";
+import { decodeUnreadCause, UnreadCause } from "@bpmn-lean/platform-contracts";
+import type { ProjectionRead, PublicUnreadInstance, PublicUnsupportedTask } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
   PostgresqlRuntime,
@@ -32,7 +33,8 @@ export type PostgresqlWorkSnapshotReaderOptions = Readonly<{
 }>;
 
 /**
- * Reads and proves one complete Work generation from one PostgreSQL statement snapshot.
+ * Reads and proves one complete Work generation from one PostgreSQL statement snapshot. A generation is complete when
+ * every item is settled; one that settled as unread is delivered as missing and never as an instance without tasks.
  *
  * What is open, and so what is delivered and what both ceilings count, is decided by the registrations as this statement
  * sees them, not as the generation found them: an instance that ended since is neither delivered nor counted. The reverse
@@ -112,7 +114,7 @@ const workSnapshotReadSql = `
             AND emptied.expected_observation = 'closed') AS closed_content_count,
       (SELECT count(*) FROM bpmn_platform.work_snapshot_generation_items AS counted
         WHERE counted.generation = generation.generation
-          AND counted.state = 'succeeded') AS actual_succeeded_count,
+          AND counted.state IN ('succeeded', 'unread')) AS actual_settled_count,
       (SELECT count(*) FROM bpmn_platform.work_snapshot_tasks AS counted
         JOIN open_items ON open_items.process_instance_id = counted.process_instance_id
         WHERE counted.generation = generation.generation) AS task_count,
@@ -133,7 +135,7 @@ const workSnapshotReadSql = `
           WHERE counted.generation = generation.generation) = control.population_head
         AND (SELECT count(*) FROM bpmn_platform.work_snapshot_generation_items AS counted
           WHERE counted.generation = generation.generation
-            AND counted.state = 'succeeded') = control.population_head
+            AND counted.state IN ('succeeded', 'unread')) = control.population_head
         AND (SELECT count(*) FROM bpmn_platform.work_snapshot_tasks AS counted
           JOIN open_items ON open_items.process_instance_id = counted.process_instance_id
           WHERE counted.generation = generation.generation) <= $3
@@ -165,6 +167,8 @@ const workSnapshotReadSql = `
     item.state AS item_state,
     item.observed_at AS item_observed_at,
     item.unsupported_tasks_json,
+    item.unread_cause,
+    item.unread_since_at,
     process.process_instance_id,
     process.public_instance_json,
     process.work_locator,
@@ -218,7 +222,7 @@ function decodeRead(
       safeCount(first.materialized_through, "materialized through") !== populationHead ||
       safeCount(first.succeeded_count, "succeeded count") !== populationHead ||
       safeCount(first.item_count, "item count") !== populationHead ||
-      safeCount(first.actual_succeeded_count, "actual succeeded count") !== populationHead) {
+      safeCount(first.actual_settled_count, "actual settled count") !== populationHead) {
     throw new TypeError("snapshot generation is incomplete");
   }
   const taskCount = safeCount(first.task_count, "task count");
@@ -241,7 +245,7 @@ function decodeRead(
       throw new TypeError("snapshot without open items contains retained rows");
     }
     return {
-      value: { tasks: [], unsupportedTasks: [] },
+      value: { tasks: [], unsupportedTasks: [], unread: [] },
       freshness: { observedAfterEpochMs, maxAgeMs },
     };
   }
@@ -250,9 +254,10 @@ function decodeRead(
   const taskKeys = new Set<string>();
   const tasks: SystemWorkTask[] = [];
   const unsupportedTasks: PublicUnsupportedTask[] = [];
+  const unread: PublicUnreadInstance[] = [];
   for (const row of rows) {
     if (positive(row.completed_generation, "completed generation") !== completedGeneration ||
-        row.item_state !== "succeeded") {
+        (row.item_state !== "succeeded" && row.item_state !== "unread")) {
       throw new TypeError("snapshot row generation drifted");
     }
     const ordinal = positive(row.item_population_ordinal, "item population ordinal");
@@ -267,12 +272,19 @@ function decodeRead(
     if (currentOrdinal !== ordinal ||
         !sameJson(expected.instance, current.instance) ||
         expected.locator !== current.locator ||
-        expected.observation !== current.observation) {
+        // An answer given to the next generation changes what is known of an instance that is unread in this one.
+        (row.item_state === "unread" ? expected.observation === "closed" : expected.observation !== current.observation)) {
       throw new TypeError("snapshot registration identity drifted");
     }
     if (row.item_observed_at !== null &&
         epochMs(row.item_observed_at, "snapshot item observation") > nowEpochMs) {
       throw new TypeError("snapshot item timestamp is in the future");
+    }
+    if (row.item_state === "unread") {
+      if (row.task_json !== null || registrations.has(ordinal)) throw new TypeError("unread snapshot item holds a task");
+      registrations.set(ordinal, JSON.stringify(current));
+      unread.push(decodeUnread(row, current.instance, nowEpochMs));
+      continue;
     }
     if (row.item_observed_at === null) {
       throw new TypeError("nonterminal snapshot item lacks a Product 1 observation");
@@ -325,9 +337,23 @@ function decodeRead(
   }
   if (tasks.length + unsupportedTasks.length > maxTasks) throw new WorkSnapshotUnavailableError();
   return {
-    value: structuredClone({ tasks, unsupportedTasks }),
+    value: structuredClone({ tasks, unsupportedTasks, unread }),
     freshness: { observedAfterEpochMs, maxAgeMs },
   };
+}
+
+function decodeUnread(
+  row: SnapshotReadRow,
+  hostingInstance: PublicUnreadInstance["hostingInstance"],
+  nowEpochMs: number,
+): PublicUnreadInstance {
+  const cause = decodeUnreadCause(row.unread_cause, "stored unread cause");
+  const sinceEpochMs = epochMs(row.unread_since_at, "unread since");
+  if (sinceEpochMs > nowEpochMs || row.unsupported_tasks_json !== "[]" ||
+      (row.item_observed_at !== null && cause !== UnreadCause.Unreadable)) {
+    throw new TypeError("unread snapshot item contradicts itself");
+  }
+  return { hostingInstance, cause, sinceEpochMs };
 }
 
 function safeCount(value: unknown, label: string): number {
@@ -369,7 +395,7 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   item_count: unknown;
   open_item_count: unknown;
   closed_content_count: unknown;
-  actual_succeeded_count: unknown;
+  actual_settled_count: unknown;
   task_count: unknown;
   actual_observed_after_at: unknown;
   valid: unknown;
@@ -381,6 +407,8 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   item_state: unknown;
   item_observed_at: unknown;
   unsupported_tasks_json: unknown;
+  unread_cause: unknown;
+  unread_since_at: unknown;
   process_instance_id: unknown;
   public_instance_json: unknown;
   work_locator: unknown;

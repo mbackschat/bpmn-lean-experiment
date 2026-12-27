@@ -1,3 +1,4 @@
+import type { UnreadCause } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
   PostgresqlRuntime,
@@ -16,6 +17,9 @@ import {
 } from "./work-repository-values.js";
 
 const maximumCandidateLimit = 1_000;
+
+/** How long an instance may leave its question unanswered before the list goes on without it, so that a short absence marks nothing. */
+export const unansweredTasksGraceMs = 10_000;
 
 /** Owns bounded Work snapshot generation creation, materialization, and pointer swaps. */
 export class PostgresqlWorkSnapshotGeneration {
@@ -43,23 +47,49 @@ export class PostgresqlWorkSnapshotGeneration {
           generation = await createGeneration(session, control);
         }
       }
-      if (generation === null) return noRecoveryCandidates;
-      await materializeNextBatch(session, generation, limit);
-      await completeWorkSnapshotGenerationIfReady(session, generation);
+      if (generation === null && control.completedGeneration === null) return noRecoveryCandidates;
+      if (generation !== null) {
+        await coverPopulation(session, generation, control.populationHead);
+        await materializeNextBatch(session, generation, limit);
+        await settleUnanswered(session, generation);
+        await completeWorkSnapshotGenerationIfReady(session, generation);
+      }
       return await this.#pager.page(session, {
         family: "work.snapshot",
         text: `
           SELECT item.process_instance_id AS candidate_key
           FROM bpmn_platform.work_snapshot_control AS control
           JOIN bpmn_platform.work_snapshot_generation_items AS item
-            ON item.generation = control.building_generation
+            ON item.generation = COALESCE(control.building_generation, control.completed_generation)
           WHERE control.singleton = true
-            AND item.state = 'pending'
+            AND item.state <> 'succeeded'
+            AND item.observed_at IS NULL
         `,
         key: columnKey("candidate_key"),
       }, limit);
     });
   }
+}
+
+/**
+ * Notes that the engine gave no reading of an instance, from the first time on. The item stays a candidate, and silence
+ * replaces nothing the engine told of the instance before.
+ */
+export async function recordUnansweredWorkSnapshotItem(
+  session: PostgresqlSession,
+  generation: number,
+  populationOrdinal: number,
+  cause: typeof UnreadCause.Unanswered | typeof UnreadCause.Unknown,
+): Promise<void> {
+  await session.query({
+    text: `
+      UPDATE bpmn_platform.work_snapshot_generation_items
+      SET unread_cause = CASE WHEN $3::text = 'unanswered' THEN COALESCE(unread_cause, $3::text) ELSE $3::text END,
+          unread_since_at = COALESCE(unread_since_at, clock_timestamp())
+      WHERE generation = $1 AND population_ordinal = $2 AND state <> 'succeeded' AND observed_at IS NULL
+    `,
+    values: [generation, populationOrdinal, cause],
+  });
 }
 
 /** Completes and swaps one fully materialized generation in the caller transaction. */
@@ -227,6 +257,66 @@ async function createGeneration(
   return control.nextGeneration;
 }
 
+/**
+ * Lets a generation for which the engine has answered nothing take in the instances started since. One whose instances are
+ * all silent could otherwise never complete, because no later instance could give the answer it waits for. The first answer
+ * fixes the target, so that starts which come as fast as they are read cannot keep a generation open.
+ */
+async function coverPopulation(session: PostgresqlSession, generation: number, populationHead: number): Promise<void> {
+  await session.query({
+    text: `
+      UPDATE bpmn_platform.work_snapshot_generations
+      SET target_population_head = $2
+      WHERE generation = $1 AND state = 'building' AND target_population_head < $2
+        AND NOT EXISTS (
+          SELECT 1 FROM bpmn_platform.work_snapshot_generation_items AS answered
+          WHERE answered.generation = $1 AND answered.observed_at IS NOT NULL
+        )
+    `,
+    values: [generation, populationHead],
+  });
+}
+
+/**
+ * Settles as unread what the engine has left unanswered for the grace, once nothing else is open and the engine answered
+ * for some instance of this generation. An engine that answers for nobody settles nothing: the generation stays open, and
+ * the last complete one is served until it is too old. A mark taken over from the generation before is no answer.
+ */
+async function settleUnanswered(session: PostgresqlSession, generation: number): Promise<void> {
+  const settled = await session.query({
+    text: `
+      UPDATE bpmn_platform.work_snapshot_generation_items
+      SET state = 'unread'
+      WHERE generation = $1 AND state = 'pending'
+        AND EXISTS (
+          SELECT 1 FROM bpmn_platform.work_snapshot_generations AS header
+          WHERE header.generation = $1 AND header.materialized_through = header.target_population_head
+        )
+        AND EXISTS (
+          SELECT 1 FROM bpmn_platform.work_snapshot_generation_items AS answered
+          WHERE answered.generation = $1 AND answered.observed_at IS NOT NULL
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM bpmn_platform.work_snapshot_generation_items AS waiting
+          WHERE waiting.generation = $1 AND waiting.state = 'pending' AND (waiting.unread_since_at IS NULL
+            OR clock_timestamp() - waiting.unread_since_at <= ($2::bigint * interval '1 millisecond'))
+        )
+    `,
+    values: [generation, unansweredTasksGraceMs],
+  });
+  if (settled.rowCount === 0) return;
+  const counted = await session.query({
+    text: `
+      UPDATE bpmn_platform.work_snapshot_generations
+      SET succeeded_count = succeeded_count + $2
+      WHERE generation = $1 AND state = 'building'
+    `,
+    values: [generation, settled.rowCount],
+  });
+  if (counted.rowCount !== 1) throw new PostgresqlWorkSnapshotStoredValueError();
+}
+
+/** Every item begins as pending, with the mark its instance has in the last complete generation. */
 async function materializeNextBatch(
   session: PostgresqlSession,
   generation: number,
@@ -261,7 +351,8 @@ async function materializeNextBatch(
       INSERT INTO bpmn_platform.work_snapshot_generation_items (
         generation, population_ordinal, process_instance_id,
         expected_public_instance_json, expected_work_locator,
-        expected_observation, state, observed_at
+        expected_observation, state, observed_at,
+        unread_cause, unread_since_at
       )
       SELECT
         $1,
@@ -271,8 +362,14 @@ async function materializeNextBatch(
         process.work_locator,
         process.observation,
         CASE WHEN process.observation = 'closed' THEN 'succeeded' ELSE 'pending' END,
-        NULL
+        NULL,
+        CASE WHEN process.observation <> 'closed' THEN earlier.unread_cause END,
+        CASE WHEN process.observation <> 'closed' THEN earlier.unread_since_at END
       FROM bpmn_platform.work_processes AS process
+      LEFT JOIN bpmn_platform.work_snapshot_generation_items AS earlier
+        ON earlier.population_ordinal = process.population_ordinal AND earlier.generation = (
+          SELECT completed_generation FROM bpmn_platform.work_snapshot_control WHERE singleton = true
+        )
       WHERE process.population_ordinal > $2
         AND process.population_ordinal <= $3
       ORDER BY process.population_ordinal ASC

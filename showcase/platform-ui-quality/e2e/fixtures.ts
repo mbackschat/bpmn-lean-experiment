@@ -9,6 +9,7 @@ export enum FixtureWorkState {
   Loading = "loading",
   EmptyAfterDetail = "emptyAfterDetail",
   Unsupported = "unsupported",
+  Incomplete = "incomplete",
 }
 
 export enum FixtureTaskDetailState {
@@ -111,6 +112,9 @@ export async function installPublicApiFixtures(
         const [{ hostingInstance, task }] = candidates;
         const { processInstanceId, elementId } = task.id;
         return json(route, { tasks: [], unsupportedTasks: [{ hostingInstance, entry: { processInstanceId, elementId, reason: "severalGroups" } }] });
+      }
+      if (work === FixtureWorkState.Incomplete) {
+        return json(route, { tasks: candidates, unread: { causes: [{ cause: "unanswered", processInstances: 1, sinceEpochMs: 1_798_372_800_000 }] } });
       }
       return json(route, { tasks: candidates });
     }

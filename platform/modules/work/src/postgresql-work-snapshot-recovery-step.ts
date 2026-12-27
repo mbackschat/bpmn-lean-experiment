@@ -1,15 +1,18 @@
-import { decodeUnsupportedEntries, decodeUnsupportedTask } from "@bpmn-lean/platform-contracts";
+import { decodeUnsupportedEntries, decodeUnsupportedTask, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { UnsupportedTask } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRuntime,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
+import { answerWithinAttempt } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryHandlerContext } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { HumanTaskCatalogReader } from "./human-task-catalog-reader.js";
 import { readBoundHumanTaskDefinition } from "./human-task-catalog-reader.js";
 import {
   PostgresqlWorkSnapshotStoredValueError,
+  recordUnansweredWorkSnapshotItem,
 } from "./postgresql-work-snapshot-generation.js";
 import {
   applyPreparedWorkSnapshot,
@@ -25,35 +28,23 @@ import { projectEngineOpenWorkTask } from "./work-task-projection.js";
 
 export const PostgresqlWorkSnapshotStepKind = {
   Complete: "complete",
-  Retry: "retry",
+  /** The engine gives no reading of the instance for now, and may never: it is asked again, less and less often. */
+  Undecided: "undecided",
   Fail: "fail",
-} as const;
-
-export const PostgresqlWorkSnapshotRetryReason = {
-  GatewayUnavailable: "gatewayUnavailable",
-  ProducerUnknown: "producerUnknown",
 } as const;
 
 export const PostgresqlWorkSnapshotFailureCode = {
   StoredCorruption: "storedCorruption",
-  ProducerDivergence: "producerDivergence",
 } as const;
 
 export const PostgresqlWorkSnapshotFailureEvidence = {
   GenerationItem: "generationItem",
-  ProducerResult: "producerResult",
 } as const;
 
 export type PostgresqlWorkSnapshotStepResult =
   | Readonly<{
-      kind: typeof PostgresqlWorkSnapshotStepKind.Complete;
+      kind: typeof PostgresqlWorkSnapshotStepKind.Complete | typeof PostgresqlWorkSnapshotStepKind.Undecided;
       apply: (session: PostgresqlSession) => Promise<void>;
-    }>
-  | Readonly<{
-      kind: typeof PostgresqlWorkSnapshotStepKind.Retry;
-      reason: typeof PostgresqlWorkSnapshotRetryReason[
-        keyof typeof PostgresqlWorkSnapshotRetryReason
-      ];
     }>
   | Readonly<{
       kind: typeof PostgresqlWorkSnapshotStepKind.Fail;
@@ -85,7 +76,12 @@ export type PostgresqlWorkSnapshotRecoveryStepOptions = Readonly<{
 
 const noWork: PreparedWorkSnapshotWork = { tasks: [], unsupportedTasks: [] };
 
-/** Prepares one exact Process observation and leaves all durable change behind the lease fence. */
+/**
+ * Prepares one exact Process observation and leaves all durable change behind the lease fence.
+ *
+ * An unreadable answer is an answer: it settles the item, and the next generation asks again. Without an answer the item
+ * is undecided, so it is asked less and less often. Either way the list does not wait for the instance for good.
+ */
 export class PostgresqlWorkSnapshotRecoveryStep {
   readonly #options: PostgresqlWorkSnapshotRecoveryStepOptions;
 
@@ -96,7 +92,11 @@ export class PostgresqlWorkSnapshotRecoveryStep {
     this.#options = options;
   }
 
-  async prepare(candidateKey: Uint8Array): Promise<PostgresqlWorkSnapshotStepResult> {
+  /** `attempt` bounds the question, so that a silent instance leaves time to write down its silence. */
+  async prepare(
+    candidateKey: Uint8Array,
+    attempt: Pick<RecoveryHandlerContext, "deadlineEpochMs">,
+  ): Promise<PostgresqlWorkSnapshotStepResult> {
     const processInstanceId = decodeWorkSnapshotCandidateKey(candidateKey);
     let prepared;
     try {
@@ -118,29 +118,21 @@ export class PostgresqlWorkSnapshotRecoveryStep {
       );
     }
 
+    const { locator } = prepared.currentRegistration;
     let observation;
     try {
-      observation = await this.#options.gateway.observeOpenWork({
-        locator: prepared.currentRegistration.locator,
-        hostingProcessInstanceId: processInstanceId,
-      });
+      observation = await answerWithinAttempt(
+        async () => await this.#options.gateway.observeOpenWork({ locator, hostingProcessInstanceId: processInstanceId }),
+        attempt,
+      );
     } catch {
-      return {
-        kind: PostgresqlWorkSnapshotStepKind.Retry,
-        reason: PostgresqlWorkSnapshotRetryReason.GatewayUnavailable,
-      };
+      return unanswered(prepared, UnreadCause.Unanswered);
     }
     switch (observation.status) {
       case "unknown":
-        return {
-          kind: PostgresqlWorkSnapshotStepKind.Retry,
-          reason: PostgresqlWorkSnapshotRetryReason.ProducerUnknown,
-        };
+        return unanswered(prepared, UnreadCause.Unknown);
       case "unavailable":
-        return {
-          kind: PostgresqlWorkSnapshotStepKind.Retry,
-          reason: PostgresqlWorkSnapshotRetryReason.GatewayUnavailable,
-        };
+        return unanswered(prepared, UnreadCause.Unanswered);
       case "closed":
         return complete(
           prepared,
@@ -152,8 +144,12 @@ export class PostgresqlWorkSnapshotRecoveryStep {
         return await this.#prepareOpen(prepared, observation.openUserTasks, observation.unsupportedTasks);
       case "unreadable":
       default:
-        return failProducer();
+        return this.#unreadable(prepared);
     }
+  }
+
+  #unreadable(prepared: PreparedWorkSnapshotItem): PostgresqlWorkSnapshotStepResult {
+    return complete(prepared, WorkSnapshotObservationKind.Unreadable, noWork, this.#options.maxTasks);
   }
 
   async #prepareOpen(
@@ -162,7 +158,7 @@ export class PostgresqlWorkSnapshotRecoveryStep {
     unsupportedValue: readonly unknown[],
   ): Promise<PostgresqlWorkSnapshotStepResult> {
     if (!Array.isArray(tasksValue) || tasksValue.length > this.#options.maxTasks) {
-      return failProducer();
+      return this.#unreadable(prepared);
     }
     const tasks: PreparedWorkSnapshotTask[] = [];
     const seen = new Set<string>();
@@ -175,7 +171,7 @@ export class PostgresqlWorkSnapshotRecoveryStep {
           prepared.currentRegistration.instance,
         );
         const identity = JSON.stringify(task.id);
-        if (seen.has(identity)) return failProducer();
+        if (seen.has(identity)) return this.#unreadable(prepared);
         seen.add(identity);
         tasks.push({
           task,
@@ -187,9 +183,9 @@ export class PostgresqlWorkSnapshotRecoveryStep {
         });
       }
     } catch {
-      return failProducer();
+      return this.#unreadable(prepared);
     }
-    if (tasks.length + unsupportedTasks.length > this.#options.maxTasks) return failProducer();
+    if (tasks.length + unsupportedTasks.length > this.#options.maxTasks) return this.#unreadable(prepared);
     return complete(
       prepared,
       WorkSnapshotObservationKind.Open,
@@ -257,10 +253,14 @@ function failStored(): PostgresqlWorkSnapshotStepResult {
   };
 }
 
-function failProducer(): PostgresqlWorkSnapshotStepResult {
+function unanswered(
+  { generation, populationOrdinal }: PreparedWorkSnapshotItem,
+  cause: typeof UnreadCause.Unanswered | typeof UnreadCause.Unknown,
+): PostgresqlWorkSnapshotStepResult {
   return {
-    kind: PostgresqlWorkSnapshotStepKind.Fail,
-    code: PostgresqlWorkSnapshotFailureCode.ProducerDivergence,
-    evidence: PostgresqlWorkSnapshotFailureEvidence.ProducerResult,
+    kind: PostgresqlWorkSnapshotStepKind.Undecided,
+    apply: async (session) => {
+      await recordUnansweredWorkSnapshotItem(session, generation, populationOrdinal, cause);
+    },
   };
 }

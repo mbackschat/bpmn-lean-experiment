@@ -32,10 +32,10 @@ export class PostgresqlWorkSnapshotService {
   async findTaskCandidate(
     taskId: PublicWorkTaskId,
   ): Promise<SystemWorkTask | null> {
-    const matches = (await this.#options.reader.read()).value.tasks.filter(({ task }) =>
-      sameTaskId(task.id, taskId)
-    );
-    if (matches.length > 1) throw new WorkSnapshotUnavailableError();
+    const { tasks, unread } = (await this.#options.reader.read()).value;
+    const matches = tasks.filter(({ task }) => sameTaskId(task.id, taskId));
+    // The task may belong to an instance that is missing from the list, so its absence is not known.
+    if (matches.length > 1 || (matches.length === 0 && unread.length !== 0)) throw new WorkSnapshotUnavailableError();
     return matches.length === 0 ? null : structuredClone(matches[0]!);
   }
 }

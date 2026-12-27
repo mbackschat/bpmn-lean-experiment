@@ -6,9 +6,11 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   HumanTaskCatalogBindingIdentityV1,
+  PublicUnreadInstance,
   PublicUnsupportedTask,
   PublicWorkTask,
   PublicWorkTaskId,
+  UnsupportedTask,
   WorkTaskSnapshot,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -56,6 +58,8 @@ export type SystemWorkTask = Readonly<{
 export type SystemWorkSnapshot = Readonly<{
   tasks: readonly SystemWorkTask[];
   unsupportedTasks: readonly PublicUnsupportedTask[];
+  /** The open instances whose tasks are missing here, because they could not be read. */
+  unread: readonly PublicUnreadInstance[];
 }>;
 
 export type ActorVisibleSystemWorkTask = SystemWorkTask & Readonly<{
@@ -119,92 +123,70 @@ type WorkServiceOptions = Readonly<{
   operationsAuthorization: Pick<OperationsAuthorizationPolicy, "decide">;
   limits: Readonly<{ maxProcesses: number; maxTasks: number }>;
   catalogs: HumanTaskCatalogReader;
+  /** Told once when an instance begins to be missing from the list by a failure, because the list itself goes on. */
+  reportUnread(failure: DiagnosedFailure): void;
 }>;
+
+type WorkObservation =
+  | Readonly<{ status: "open"; tasks: readonly SystemWorkTask["task"][]; unsupportedTasks: readonly UnsupportedTask[] }>
+  | Exclude<Awaited<ReturnType<WorkObservationGatewayPort["observeOpenWork"]>>, { status: "open" }>;
 
 /** Freshly aggregates engine-owned task facts before applying actor policy. */
 export class WorkService {
   readonly #options: WorkServiceOptions;
-  readonly #open: OpenRegistrations<WorkProcessRegistration>;
+  readonly #open: OpenRegistrations<WorkProcessRegistration, WorkObservation>;
 
   constructor(options: WorkServiceOptions) {
     requirePositive(options.limits.maxProcesses, "maxProcesses");
     requirePositive(options.limits.maxTasks, "maxTasks");
     this.#options = options;
-    this.#open = new OpenRegistrations({
+    this.#open = new OpenRegistrations<WorkProcessRegistration, WorkObservation>({
       limit: options.limits.maxProcesses,
+      key: ({ instance }) => instance.processInstanceId,
       list: async (count, after) => await options.repository.listNonclosed(count, after),
       observe: async (registration) => await this.#observe(registration),
-      recordClosed: async ({ instance }) => await options.repository.recordObservation(instance.processInstanceId, "closed"),
+      record: async ({ instance }, observation) => await options.repository.recordObservation(instance.processInstanceId, observation),
+      reportFailure: (registration, cause) => options.reportUnread(unreadableTasks(registration, cause)),
     });
   }
 
-  async #observe(registration: WorkProcessRegistration) {
-    return await this.#options.gateway.observeOpenWork({
-      locator: registration.locator,
-      hostingProcessInstanceId: registration.instance.processInstanceId,
-    });
+  async #observe({ locator, instance }: WorkProcessRegistration): Promise<WorkObservation> {
+    const observed = await this.#options.gateway.observeOpenWork({ locator, hostingProcessInstanceId: instance.processInstanceId });
+    if (observed.status !== "open") return observed;
+    try {
+      return {
+        status: "open",
+        tasks: observed.openUserTasks.map((task) => projectEngineOpenWorkTask(task, instance)),
+        unsupportedTasks: decodeUnsupportedEntries(observed.unsupportedTasks, "unsupportedTasks", decodeUnsupportedTask),
+      };
+    } catch (cause) {
+      return { status: "unreadable", cause };
+    }
   }
 
   async observeSystemTasks(): Promise<SystemWorkSnapshot> {
     const read = await this.#open.read();
     if (!read.complete) {
-      throw read.unread === undefined ? new WorkSnapshotUnavailableError() : unreadableTasks(read.unread.registration, read.unread.cause);
+      throw read.failure === undefined ? new WorkSnapshotUnavailableError() : unreadableTasks(read.failure.registration, read.failure.cause);
     }
+    const unsupportedTasks = read.readings.flatMap(({ registration: { instance }, observed }) =>
+      observed.unsupportedTasks.map((entry) => ({ hostingInstance: structuredClone(instance), entry })));
+    const openTasks = read.readings.flatMap(({ registration, observed }) => observed.tasks.map((task) => ({ registration, task })));
+    if (openTasks.length + unsupportedTasks.length > this.#options.limits.maxTasks) throw new WorkSnapshotUnavailableError();
     const tasks: SystemWorkTask[] = [];
-    const unsupportedTasks: PublicUnsupportedTask[] = [];
-    for (const registration of read.registrations) {
-      const observation = await this.#observe(registration).catch((error: unknown) => {
-        throw unreadableTasks(registration, error);
+    for (const { registration, task } of openTasks) {
+      tasks.push({
+        registration: structuredClone(registration),
+        task,
+        claim: await this.#options.repository.getClaim({
+          hostingProcessInstanceId: registration.instance.processInstanceId,
+          taskId: task.id,
+        }),
+        structuredTask: await readBoundHumanTaskDefinition(this.#options.catalogs, registration.instance, task.id.elementId),
       });
-      switch (observation.status) {
-        case "closed":
-          await this.#options.repository.recordObservation(
-            registration.instance.processInstanceId,
-            "closed",
-          );
-          break;
-        case "unknown":
-        case "unavailable":
-          await this.#options.repository.recordObservation(
-            registration.instance.processInstanceId,
-            "indeterminate",
-          );
-          throw new WorkSnapshotUnavailableError();
-        case "unreadable":
-          throw unreadableTasks(registration, observation.cause);
-        case "open":
-          await this.#options.repository.recordObservation(
-            registration.instance.processInstanceId,
-            "active",
-          );
-          for (const entry of decodeUnsupportedTasks(observation.unsupportedTasks, registration)) {
-            unsupportedTasks.push({ hostingInstance: structuredClone(registration.instance), entry });
-          }
-          for (const task of observation.openUserTasks) {
-            if (tasks.length + unsupportedTasks.length >= this.#options.limits.maxTasks) {
-              throw new WorkSnapshotUnavailableError();
-            }
-            const exactTask = projectOpenTask(task, registration);
-            const reference = {
-              hostingProcessInstanceId: registration.instance.processInstanceId,
-              taskId: exactTask.id,
-            };
-            tasks.push({
-              registration: structuredClone(registration),
-              task: exactTask,
-              claim: await this.#options.repository.getClaim(reference),
-              structuredTask: await readBoundHumanTaskDefinition(
-                this.#options.catalogs,
-                registration.instance,
-                exactTask.id.elementId,
-              ),
-            });
-          }
-          break;
-      }
     }
-    if (tasks.length + unsupportedTasks.length > this.#options.limits.maxTasks) throw new WorkSnapshotUnavailableError();
-    return { tasks, unsupportedTasks };
+    const unread = read.unread.map(({ registration, ...mark }) => ({ hostingInstance: structuredClone(registration.instance), ...mark }));
+    return { tasks, unsupportedTasks, unread };
   }
 
   async listTasks(): Promise<WorkTaskSnapshot> {
@@ -214,10 +196,10 @@ export class WorkService {
   async findVisibleTask(
     taskId: PublicWorkTaskId,
   ): Promise<ActorVisibleSystemWorkTask | null> {
-    const matches = (await this.observeSystemTasks()).tasks.filter((item) =>
-      sameTaskId(item.task.id, taskId)
-    );
-    if (matches.length > 1) throw new WorkSnapshotUnavailableError();
+    const { tasks, unread } = await this.observeSystemTasks();
+    const matches = tasks.filter((item) => sameTaskId(item.task.id, taskId));
+    // The task may belong to an instance that is missing from the list, so its absence is not known.
+    if (matches.length > 1 || (matches.length === 0 && unread.length !== 0)) throw new WorkSnapshotUnavailableError();
     return matches.length === 0
       ? null
       : projectVisibleSystemWorkTask(
@@ -239,23 +221,7 @@ export class WorkService {
   }
 }
 
-function projectOpenTask(task: unknown, registration: WorkProcessRegistration): SystemWorkTask["task"] {
-  try {
-    return projectEngineOpenWorkTask(task, registration.instance);
-  } catch (error: unknown) {
-    throw unreadableTasks(registration, error);
-  }
-}
-
-function decodeUnsupportedTasks(value: unknown, registration: WorkProcessRegistration) {
-  try {
-    return decodeUnsupportedEntries(value, "unsupportedTasks", decodeUnsupportedTask);
-  } catch (error: unknown) {
-    throw unreadableTasks(registration, error);
-  }
-}
-
-/** Names the instance, because one instance fails the read of every other one's tasks. */
+/** Names the instance, because the list goes on without it. */
 export function unreadableTasks(registration: Pick<WorkProcessRegistration, "instance">, cause: unknown): DiagnosedFailure {
   const { processInstanceId } = registration.instance;
   return new DiagnosedFailure(FailureDiagnosis.OpenTasksUnreadable, { processInstanceId, cause });

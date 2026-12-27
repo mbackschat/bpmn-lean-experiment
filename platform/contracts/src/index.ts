@@ -59,6 +59,7 @@ export * from "./process-instance-search.js";
 export * from "./process-instances.js";
 export * from "./projection-freshness.js";
 export * from "./strict-json.js";
+export * from "./unread-instances.js";
 export * from "./unsupported-entries.js";
 export { isWorkCandidateGroup, isWorkMetadataIdentity } from "./work-task-snapshot-decoders.js";
 export * from "./work-task-decoders.js";

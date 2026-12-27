@@ -6,6 +6,7 @@ import type {
   PublicApiErrorResponse,
 } from "./definitions.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+import type { PublicUnreadInstances } from "./unread-instances.js";
 import type { PublicUnsupportedTask } from "./unsupported-entries.js";
 import type {
   PublicTaskForm,
@@ -82,11 +83,13 @@ export type PublicWorkTask = DeepReadonly<{
 
 /**
  * `unsupportedTasks` is present exactly when the reader belongs to the operations group and an open task cannot be
- * presented; `tasks` never holds such a task, and nobody else is told of one.
+ * presented; `tasks` never holds such a task, and nobody else is told of one. `unread` is present exactly when an open
+ * instance could not be read, so its tasks are missing here; only the operations group is told which instances.
  */
 export type WorkTaskSnapshot = DeepReadonly<{
   tasks: PublicWorkTask[];
   unsupportedTasks?: [PublicUnsupportedTask, ...PublicUnsupportedTask[]];
+  unread?: PublicUnreadInstances;
 }>;
 
 export type PublicFormValue =

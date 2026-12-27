@@ -9,6 +9,7 @@ import {
   IncidentAggregationService,
   IncidentMutationDeliveryMode,
   IncidentMutationService,
+  IncidentSnapshotUnavailableError,
   SqliteIncidentActionRepository,
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
@@ -106,6 +107,22 @@ test("durably rejects changed nested content under one action ID and forbids ano
     } finally {
       reopened.close();
     }
+  });
+});
+
+test("an action on an incident that is absent from an incomplete snapshot is not known to conflict", async () => {
+  await withStore(async ({ processRepository, actionRepository }) => {
+    await processRepository.recordConfirmed(publication("instance"));
+    const gateway = {
+      ...gatewayFor([], async () => assert.fail("nothing is submitted")),
+      observeIncidents: async () => ({ status: "unreadable", cause: new TypeError("damaged") }),
+    };
+    await assert.rejects(
+      service(processRepository, actionRepository, gateway)
+        .submitAuthorized({ actorId: "operator-a" }, "early-action", incidentPublication("instance", true).interactions[0]),
+      IncidentSnapshotUnavailableError,
+    );
+    assert.equal(await actionRepository.get("early-action"), null);
   });
 });
 
@@ -387,7 +404,7 @@ test("maps only exact committed semantic results to committed and every uncertai
 function service(
   processRepository: SqliteProcessInstanceRepository,
   actionRepository: SqliteIncidentActionRepository,
-  gateway: ReturnType<typeof gatewayFor>,
+  gateway: Omit<ReturnType<typeof gatewayFor>, "observeIncidents"> & Readonly<{ observeIncidents: () => Promise<unknown> }>,
   sink = { record: async (_item: IncidentAuditOutboxItem) => 1 },
   deliveryMode: IncidentMutationDeliveryMode = IncidentMutationDeliveryMode.Immediate,
 ) {
@@ -399,7 +416,7 @@ function service(
     outcomeUnknown: "2026-08-14T00:00:00.005Z",
   } as const;
   return new IncidentMutationService({
-    aggregation: new IncidentAggregationService({ repository: processRepository, gateway }),
+    aggregation: new IncidentAggregationService({ repository: processRepository, gateway, reportUnread: () => undefined }),
     repository: actionRepository,
     gateway,
     outbox: new IncidentActionAuditOutboxService(actionRepository, sink),

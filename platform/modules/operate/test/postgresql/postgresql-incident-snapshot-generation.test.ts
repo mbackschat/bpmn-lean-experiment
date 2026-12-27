@@ -41,6 +41,7 @@ import {
 } from "./postgresql-operate-test-support.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
+const attempt = { get deadlineEpochMs() { return Date.now() + 10_000; } };
 
 if (baseUrl === undefined) {
   test("PostgreSQL incident snapshot requires the explicit real-database witness", {
@@ -138,7 +139,7 @@ if (baseUrl === undefined) {
       status: "observed",
       unsupportedIncidents: [notice("closing")],
       incidents: [operationsIncident("closing", "Service\u0000Task")],
-    })).prepare(key);
+    })).prepare(key, attempt);
     assert.equal(prepared.kind, PostgresqlOperateRecoveryStepKind.Complete);
     assert.equal(await scalar(runtime, `
       SELECT count(*)::text AS value FROM bpmn_platform.operate_incident_snapshot_incidents
@@ -153,25 +154,33 @@ if (baseUrl === undefined) {
     `), "0");
   });
 
-  test("unknown and unavailable observations retry while malformed producer data fails closed", async () => {
+  test("an instance that is not answered for stays undecided, and an unreadable answer settles its item without counting as read", async () => {
     for (const [result, kind] of [
-      [{ status: "unknown" }, PostgresqlOperateRecoveryStepKind.Retry],
-      [{ status: "unavailable" }, PostgresqlOperateRecoveryStepKind.Retry],
-      [{ status: "unreadable", cause: new TypeError("damaged") }, PostgresqlOperateRecoveryStepKind.Fail],
+      [{ status: "unknown" }, PostgresqlOperateRecoveryStepKind.Undecided],
+      [{ status: "unavailable" }, PostgresqlOperateRecoveryStepKind.Undecided],
+      [{ status: "unreadable", cause: new TypeError("damaged") }, PostgresqlOperateRecoveryStepKind.Complete],
       [{ status: "observed", incidents: [{}], unsupportedIncidents: [] },
-        PostgresqlOperateRecoveryStepKind.Fail],
-      [{ status: "observed", incidents: [], unsupportedIncidents: [{ ...notice("retry"), reason: "weather" }] }, PostgresqlOperateRecoveryStepKind.Fail],
+        PostgresqlOperateRecoveryStepKind.Complete],
+      [{ status: "observed", incidents: [], unsupportedIncidents: [{ ...notice("retry"), reason: "weather" }] }, PostgresqlOperateRecoveryStepKind.Complete],
     ] as const) {
       await resetOperateDatabase(runtime);
       await new PostgresqlProcessInstanceRepository(runtime)
         .recordConfirmed(processPublication("retry"));
       const [key] = await list(candidates(runtime), 10);
       assert.ok(key);
-      assert.equal((await recovery(runtime, async () => result).prepare(key)).kind, kind);
+      const prepared = await recovery(runtime, async () => result).prepare(key, attempt);
+      assert.equal(prepared.kind, kind);
+      if (!("apply" in prepared) || prepared.apply === undefined) return assert.fail("the step wrote nothing down");
+      await runtime.transaction(prepared.apply);
+      const answered = kind === PostgresqlOperateRecoveryStepKind.Complete;
+      assert.equal(await scalar(runtime, `
+        SELECT state || ' ' || unread_cause || ' ' || (observed_at IS NOT NULL) AS value
+        FROM bpmn_platform.operate_incident_snapshot_generation_items
+      `), answered ? "unread unreadable true" : `pending ${result.status === "unknown" ? "unknown" : "unanswered"} false`);
       assert.equal(await scalar(runtime, `
         SELECT succeeded_count::text AS value
         FROM bpmn_platform.operate_incident_snapshot_generations
-      `), "0");
+      `), answered ? "1" : "0");
     }
   });
 
@@ -241,8 +250,12 @@ if (baseUrl === undefined) {
       else await assert.rejects(read, IncidentSnapshotUnavailableError);
       const [key] = await list(candidates(runtime), 10, 1);
       assert.ok(key);
-      assert.equal((await recovery(runtime, async () => observed, 1).prepare(key)).kind,
-        fits ? PostgresqlOperateRecoveryStepKind.Complete : PostgresqlOperateRecoveryStepKind.Fail);
+      const prepared = await recovery(runtime, async () => observed, 1).prepare(key, attempt);
+      if (prepared.kind !== PostgresqlOperateRecoveryStepKind.Complete) return assert.fail("the engine answered");
+      await runtime.transaction(prepared.apply);
+      assert.equal(await scalar(runtime, `
+        SELECT state AS value FROM bpmn_platform.operate_incident_snapshot_generation_items ORDER BY generation DESC LIMIT 1
+      `), fits ? "succeeded" : "unread");
     }
   });
 
@@ -251,7 +264,7 @@ if (baseUrl === undefined) {
     await new PostgresqlProcessInstanceRepository(runtime).recordConfirmed(processPublication("damaged"));
     const [key] = await list(candidates(runtime), 10);
     assert.ok(key);
-    const prepared = await recovery(runtime, observe).prepare(key);
+    const prepared = await recovery(runtime, observe).prepare(key, attempt);
     if (prepared.kind !== PostgresqlOperateRecoveryStepKind.Complete) assert.fail("the item did not complete");
     await runtime.transaction(prepared.apply);
   }
@@ -305,7 +318,7 @@ if (baseUrl === undefined) {
         operationsIncident("ceiling", "A"),
         operationsIncident("ceiling", "B"),
       ],
-    }), 3).prepare(key);
+    }), 3).prepare(key, attempt);
     assert.equal(prepared.kind, PostgresqlOperateRecoveryStepKind.Complete);
     if (prepared.kind !== PostgresqlOperateRecoveryStepKind.Complete) assert.fail("unreachable");
     await runtime.transaction(prepared.apply);
@@ -371,7 +384,7 @@ async function completeCandidates(
       status: "observed",
       unsupportedIncidents: [],
       incidents: [operationsIncident(processInstanceId, `Task-${suffix}`)],
-    })).prepare(key);
+    })).prepare(key, attempt);
     assert.equal(prepared.kind, PostgresqlOperateRecoveryStepKind.Complete);
     if (prepared.kind !== PostgresqlOperateRecoveryStepKind.Complete) assert.fail("unreachable");
     await runtime.transaction(prepared.apply);

@@ -38,6 +38,9 @@ const expectedMigrationNames = [
   "0021_stopped-process-publication__ef0e88cd692a184b3d134325d9286e65a159a2cee9a482baf2bbfc6f56115bcf",
   "0022_snapshot-failures-read-again__9ce49120c036989a89196b4bd4a38609ae8723baf60fac4942723d8e1140e267",
   "0023_incident-outcome-and-ended-instances__4bfc58ada6098b04884c8b2d012f8d65d792629ab7dbae53a02a23eaa86de851",
+  "0024_incident-snapshot-unread-items__26608ba86838966a8e7bd6b0138bdc8df83de6810abefa93c206737a8a16ffa1",
+  "0025_work-snapshot-unread-items__9c7827b91bb935a27e208a3bdc95fc43c4c34516f52640ec7476017e8c794def",
+  "0026_snapshot-failures-told-as-unread__a8eb6f015e92e62149a071cf4d83b0764bc3b2a128496d4c7bb14f58d57da97d",
 ] as const;
 const requiredRelations = [
   "bpmn_platform.exact_artifacts",
@@ -136,7 +139,7 @@ test(
             WHERE singleton = true
           `,
         });
-        assert.deepEqual(schemaEpoch.rows, [{ epoch: 23 }]);
+        assert.deepEqual(schemaEpoch.rows, [{ epoch: 26 }]);
 
         const scheduleLocatorColumns = await database.query<
           Readonly<Record<string, unknown>> & Readonly<{ column_name: string }>

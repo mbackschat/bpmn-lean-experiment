@@ -19,7 +19,7 @@ export type IncidentCollectionProps = Readonly<{
   rowRef: (incident: PublicIncident) => Ref<HTMLButtonElement>;
 }>;
 
-/** Complete current incident snapshot with navigation-only row affordances. */
+/** The current incidents that could be read, with navigation-only row affordances. */
 export function IncidentCollection({
   incidents,
   onSelect,

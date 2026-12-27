@@ -260,6 +260,17 @@ test("reports the caught error, route, method and pathname without the query for
   }
 });
 
+test("an incident absent from a list that lacks instances is unavailable, one that is present is served", async () => {
+  const unread = { causes: [{ cause: "unanswered", processInstances: 1, sinceEpochMs: 1 }] } as const;
+  const routes = createRoutes({ calls: counters(), unread });
+  assert.deepEqual(await (await routes.handle(request("/api/v1/incidents")))?.json(), { incidents: [incident], unread });
+  const path = "/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1";
+  assert.equal((await routes.handle(request(path)))?.status, 200);
+  const absent = await routes.handle(request(path.replace("ServiceTask_Fail", "OtherTask")));
+  assert.equal(absent?.status, 503);
+  await assertError(absent, "incidentSnapshotUnavailable", "The current incident snapshot is unavailable.");
+});
+
 test("maps incomplete fresh snapshots to 503 while complete absence conflicts without reservation", async () => {
   for (const incomplete of [true, false]) {
     const calls = counters();
@@ -445,13 +456,14 @@ function createRoutes(options: Readonly<{
   reportInternalFailure?: InternalFailureReporter;
   freshness?: Readonly<{ observedAfterEpochMs: number; maxAgeMs: number }>;
   mutationResult?: IncidentMutationResult;
+  unread?: PublicIncidentSnapshot["unread"];
   submit?: (
     actor: Readonly<{ actorId: string }>,
     actionId: string,
     interaction: IncidentActionRequest,
   ) => Promise<IncidentMutationResult>;
 }>): IncidentHttpRoutes {
-  const snapshot: PublicIncidentSnapshot = { incidents: [incident] };
+  const snapshot: PublicIncidentSnapshot = { incidents: [incident], ...options.unread === undefined ? {} : { unread: options.unread } };
   return new IncidentHttpRoutes({
     actors: {
       resolveActor: () => {

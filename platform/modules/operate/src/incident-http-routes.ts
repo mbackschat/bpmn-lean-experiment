@@ -187,9 +187,10 @@ export class IncidentHttpRoutes {
     const incident = snapshot.incidents.find((candidate) =>
       incidentIdsEqual(candidate.incident.id, incidentId)
     );
-    return incident === undefined
-      ? notFound()
-      : projectionResponse(decodePublicIncident(incident), read);
+    if (incident !== undefined) return projectionResponse(decodePublicIncident(incident), read);
+    // The incident may belong to an instance that is missing from the snapshot, so that it does not exist is not known.
+    if (snapshot.unread !== undefined) throw new IncidentSnapshotUnavailableError();
+    return notFound();
   }
 
   async #action(

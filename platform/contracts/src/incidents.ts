@@ -9,6 +9,7 @@ import type {
   IncidentListApiErrorResponse,
 } from "./incident-errors.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+import type { PublicUnreadInstances } from "./unread-instances.js";
 import type { PublicUnsupportedIncident } from "./unsupported-entries.js";
 
 /** Exact semantic identity of one engine-published effect occurrence. */
@@ -59,10 +60,14 @@ export type PublicIncident = DeepReadonly<{
     | [PublicRetryIncidentInteraction, PublicCancelIncidentProcessInteraction];
 }>;
 
-/** `unsupportedIncidents` is present exactly when an open incident cannot be presented; `incidents` never holds it. */
+/**
+ * `unsupportedIncidents` is present exactly when an open incident cannot be presented; `incidents` never holds it.
+ * `unread` is present exactly when an open instance could not be read, so its incidents are missing here.
+ */
 export type PublicIncidentSnapshot = DeepReadonly<{
   incidents: PublicIncident[];
   unsupportedIncidents?: [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]];
+  unread?: PublicUnreadInstances;
 }>;
 
 /**

@@ -4,6 +4,7 @@ import {
   decodeUnsupportedEntries,
   decodeUnsupportedTask,
   parseStrictJson,
+  publicUnreadInstances,
   publicUnsupportedEntries,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -36,8 +37,8 @@ export type WorkTaskPolicies = Readonly<{
 }>;
 
 /**
- * What the current actor may see of one complete system image. A notice names a task the actor's groups may not hold, so
- * only the operations group gets it.
+ * What the current actor may see of one system image. A notice names a task the actor's groups may not hold, so only the
+ * operations group gets it. That instances are missing concerns everybody who relies on the list; which ones, only that group.
  */
 export function projectWorkTaskSnapshot(
   system: SystemWorkSnapshot,
@@ -48,10 +49,14 @@ export function projectWorkTaskSnapshot(
     .filter((task) => task !== undefined);
   sortPublicWorkTasks(tasks);
   const operations = operationsAuthorization.decide(actors.resolveActor(), OperationsAuthorizationSurface.UnsupportedTasks);
-  const unsupportedTasks = operations === OperationsAuthorizationDecision.Permitted
-    ? publicUnsupportedEntries(system.unsupportedTasks)
-    : null;
-  return { tasks, ...(unsupportedTasks === null ? {} : { unsupportedTasks }) };
+  const permitted = operations === OperationsAuthorizationDecision.Permitted;
+  const unsupportedTasks = permitted ? publicUnsupportedEntries(system.unsupportedTasks) : null;
+  const unread = publicUnreadInstances(system.unread);
+  return {
+    tasks,
+    ...(unsupportedTasks === null ? {} : { unsupportedTasks }),
+    ...(unread === null ? {} : { unread: permitted ? unread : { causes: unread.causes } }),
+  };
 }
 
 /** Applies actor policy only after one complete system task image has been obtained. */

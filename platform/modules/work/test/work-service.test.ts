@@ -56,11 +56,11 @@ test("keeps the readable tasks beside one it cannot present and tells only opera
   await assert.rejects(limited.listTasks(), WorkSnapshotUnavailableError);
   const unknownReason = createService({
     "host-a": { status: "open", openUserTasks: [], unsupportedTasks: [{ ...notice, reason: "weather" }] },
-  }, { registrations: [registration("host-a")] });
-  await assert.rejects(unknownReason.listTasks(), DiagnosedFailure);
+  }, { registrations: [registration("host-a")], reported: [] });
+  assert.deepEqual((await unknownReason.observeSystemTasks()).unread.map(({ cause }) => cause), ["unreadable"]);
 });
 
-test("fails the complete snapshot when any current host is unavailable", async () => {
+test("tells a host that does not answer beside the tasks of the others, and knows no absent task to be absent", async () => {
   const observations: Record<string, WorkObservation> = {
     "host-a": {
       status: "open",
@@ -78,31 +78,38 @@ test("fails the complete snapshot when any current host is unavailable", async (
   };
   const service = createService(observations);
 
-  await assert.rejects(service.listTasks(), WorkSnapshotUnavailableError);
+  const { tasks, unread } = await service.listTasks();
+  assert.deepEqual(tasks.map(({ task }) => task.id.elementId), ["Review"]);
+  assert.deepEqual(unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), [["unanswered", 1]]);
+  assert.equal("instances" in unread!, false);
+  assert.equal((await service.findVisibleTask(tasks[0]!.task.id))?.task.name, "Review");
+  const absent = { ...tasks[0]!.task.id, activation: 2 };
+  await assert.rejects(service.findVisibleTask(absent), WorkSnapshotUnavailableError);
+  observations["host-b"] = { status: "open", openUserTasks: [] };
+  assert.equal(await service.findVisibleTask(absent), null);
 });
 
-test("names the instance whose tasks could not be read and keeps the cause", async () => {
+test("reports the instance whose tasks could not be read once and keeps the cause", async () => {
   const unnamed = openTask("Review", "reviewers", 1);
+  const reported: DiagnosedFailure[] = [];
   const service = createService({
     "host-a": { status: "open", openUserTasks: [] },
     "host-b": { status: "open", openUserTasks: [{ ...unnamed, id: { ...unnamed.id, elementId: "" } }] },
-  });
+  }, { reported });
 
-  await assert.rejects(service.listTasks(), (error: unknown) => {
-    assert.ok(error instanceof DiagnosedFailure);
-    assert.deepEqual([error.diagnosis, error.processInstanceId], [FailureDiagnosis.OpenTasksUnreadable, "host-b"]);
-    assert.ok(error.cause instanceof TypeError);
-    return true;
-  });
+  for (let read = 0; read < 2; read += 1) assert.equal((await service.listTasks()).unread?.causes[0].cause, "unreadable");
+  assert.deepEqual(reported.map(({ diagnosis, processInstanceId }) => [diagnosis, processInstanceId]), [[FailureDiagnosis.OpenTasksUnreadable, "host-b"]]);
+  assert.ok(reported[0]?.cause instanceof TypeError);
 });
 
 test("tells damage in what the engine published apart from an engine that does not answer", async () => {
-  const damaged = createService({ "host-a": { status: "open", openUserTasks: [] }, "host-b": { status: "unreadable", cause: new TypeError("damaged") } });
-  await assert.rejects(damaged.listTasks(), (error: unknown) => {
-    assert.ok(error instanceof DiagnosedFailure && error.cause instanceof TypeError);
-    assert.deepEqual([error.diagnosis, error.processInstanceId, error.cause.message], [FailureDiagnosis.OpenTasksUnreadable, "host-b", "damaged"]);
-    return true;
-  });
+  const reported: DiagnosedFailure[] = [];
+  const damaged = createService({ "host-a": { status: "unavailable" }, "host-b": { status: "unreadable", cause: new TypeError("damaged") } }, { reported });
+  const system = await damaged.observeSystemTasks();
+  assert.deepEqual(system.unread.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]), [["host-b", "unreadable"], ["host-a", "unanswered"]]);
+  assert.deepEqual(reported.map(({ processInstanceId, cause }) => [processInstanceId, (cause as Error).message]), [["host-b", "damaged"]]);
+  assert.ok(!JSON.stringify(system.unread).includes("damaged"));
+  await assert.rejects(createService({ "host-a": { status: "unavailable" }, "host-b": { status: "unavailable" } }).listTasks(), WorkSnapshotUnavailableError);
 });
 
 test("projects actor-visible tasks only after exact system aggregation", async () => {
@@ -329,6 +336,8 @@ type ServiceOptions = Readonly<{
   ) => Promise<void>;
   limits?: Readonly<{ maxProcesses: number; maxTasks: number }>;
   actorGroups?: string[];
+  /** Where the reported failures go; without it a report fails the test. */
+  reported?: DiagnosedFailure[];
   readHumanTaskCatalog?: () => Promise<ReturnType<typeof humanTaskCatalog> | null>;
   repository?: SqliteWorkRepository;
   observe?: (hostingProcessInstanceId: string) => Promise<WorkObservation>;
@@ -372,6 +381,7 @@ function createService(
       readHumanTaskCatalog: options.readHumanTaskCatalog ?? (async () => null),
     },
     limits: options.limits ?? { maxProcesses: 10, maxTasks: 20 },
+    reportUnread: (failure) => { (options.reported ?? assert.fail(failure)).push(failure); },
   });
 }
 

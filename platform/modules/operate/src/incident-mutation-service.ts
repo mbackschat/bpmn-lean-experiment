@@ -15,7 +15,7 @@ import type {
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { answerWithinAttempt } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryHandlerContext } from "@bpmn-lean/platform-recovery-runtime";
-import { OperateIncidentIntegrityError } from "./incident-contracts.js";
+import { IncidentSnapshotUnavailableError, OperateIncidentIntegrityError } from "./incident-contracts.js";
 import type { IncidentAggregationService } from "./incident-aggregation-service.js";
 import type { IncidentActionAuditOutboxService } from "./incident-audit-outbox-service.js";
 import {
@@ -110,7 +110,11 @@ export class IncidentMutationService {
         .filter((candidate) => sameJson(candidate, interaction))
         .map(() => current)
     );
-    if (matches.length === 0) return { kind: "conflict" };
+    if (matches.length === 0) {
+      // The incident may belong to an instance that is missing from the snapshot, so that it is gone is not known.
+      if (snapshot.unread !== undefined) throw new IncidentSnapshotUnavailableError();
+      return { kind: "conflict" };
+    }
     if (matches.length !== 1) {
       throw new OperateIncidentIntegrityError("published incident interaction is not unique");
     }

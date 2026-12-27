@@ -171,8 +171,8 @@ test("every outcome of a family's step reaches the loop as the same outcome with
     ["Operate", mapOperateRecoveryStep(complete), "complete"],
     ["Operate", mapOperateRecoveryStep({ kind: "retry", reason: "gatewayUnavailable" }), "retry"],
     ["Work snapshot", mapWorkSnapshotRecoveryStep(complete), "complete"],
-    ["Work snapshot", mapWorkSnapshotRecoveryStep({ kind: "retry", reason: "producerUnknown" }), "retry"],
-    ["Work snapshot", mapWorkSnapshotRecoveryStep({ kind: "fail", code: "producerDivergence", evidence: "producerResult" }), "fail"],
+    ["Work snapshot", mapWorkSnapshotRecoveryStep(undecided), "undecided"],
+    ["Work snapshot", mapWorkSnapshotRecoveryStep({ kind: "fail", code: "storedCorruption", evidence: "generationItem" }), "fail"],
   ] as const) {
     assert.equal(outcome.kind, expected, family);
     if ("apply" in outcome) await outcome.apply?.(session);

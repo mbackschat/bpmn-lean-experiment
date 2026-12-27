@@ -2,6 +2,7 @@ import {
   comparePublicIncidents,
   DiagnosedFailure,
   FailureDiagnosis,
+  publicUnreadInstances,
   publicUnsupportedEntries,
 } from "@bpmn-lean/platform-contracts";
 import type { PublicUnsupportedIncident } from "@bpmn-lean/platform-contracts";
@@ -9,6 +10,7 @@ import { OpenRegistrations } from "@bpmn-lean/platform-recovery-runtime";
 
 import type {
   CurrentIncident,
+  IncidentObservationResult,
   IncidentOperationsGateway,
   IncidentSnapshot,
   OperateProcessRegistration,
@@ -28,27 +30,31 @@ export type IncidentAggregationServiceOptions = Readonly<{
   gateway: Pick<IncidentOperationsGateway, "observeIncidents">;
   maxRegistrations?: number;
   maxIncidents?: number;
+  /** Told once when an instance begins to be missing from the list by a failure, because the list itself goes on. */
+  reportUnread(failure: DiagnosedFailure): void;
 }>;
 
 function unreadableIncidents({ instance: { processInstanceId } }: OperateProcessRegistration, cause: unknown): DiagnosedFailure {
   return new DiagnosedFailure(FailureDiagnosis.IncidentsUnreadable, { processInstanceId, cause });
 }
 
-/** Freshly projects one complete current snapshot over every nonclosed registration. */
+/** Freshly projects one current snapshot over every nonclosed registration, and tells which of them it could not read. */
 export class IncidentAggregationService {
-  readonly #repository: ProcessInstanceRepository;
+  readonly #repository: Pick<ProcessInstanceRepository, "getRegistration">;
   readonly #gateway: Pick<IncidentOperationsGateway, "observeIncidents">;
-  readonly #open: OpenRegistrations<OperateProcessRegistration>;
+  readonly #open: OpenRegistrations<OperateProcessRegistration, IncidentObservationResult>;
   readonly #maxIncidents: number;
 
   constructor(options: IncidentAggregationServiceOptions) {
     this.#repository = options.repository;
     this.#gateway = options.gateway;
-    this.#open = new OpenRegistrations({
+    this.#open = new OpenRegistrations<OperateProcessRegistration, IncidentObservationResult>({
       limit: requirePositiveSafeInteger(options.maxRegistrations ?? defaultMaxRegistrations, "maxRegistrations"),
+      key: ({ instance }) => instance.processInstanceId,
       list: async (count, after) => await options.repository.listNonclosed(count, after),
       observe: async (registration) => await this.#observe(registration),
-      recordClosed: async ({ instance }) => await options.repository.recordObservation(instance.processInstanceId, "closed"),
+      record: async ({ instance }, observation) => await options.repository.recordObservation(instance.processInstanceId, observation),
+      reportFailure: (registration, cause) => options.reportUnread(unreadableIncidents(registration, cause)),
     });
     this.#maxIncidents = requirePositiveSafeInteger(
       options.maxIncidents ?? defaultMaxIncidents,
@@ -56,74 +62,41 @@ export class IncidentAggregationService {
     );
   }
 
-  async #observe({ locator, instance: { processInstanceId } }: OperateProcessRegistration) {
-    return snapshotObservationResult(
-      await this.#gateway.observeIncidents({ locator, hostingProcessInstanceId: processInstanceId }),
-      processInstanceId,
-    );
+  async #observe({ locator, instance: { processInstanceId } }: OperateProcessRegistration): Promise<IncidentObservationResult> {
+    const observed = await this.#gateway.observeIncidents({ locator, hostingProcessInstanceId: processInstanceId });
+    try {
+      return snapshotObservationResult(observed, processInstanceId);
+    } catch (cause) {
+      return { status: "unreadable", cause };
+    }
   }
 
   async currentSnapshot(): Promise<IncidentSnapshot> {
     const read = await this.#open.read();
     if (!read.complete) {
-      throw new IncidentSnapshotUnavailableError(read.unread && unreadableIncidents(read.unread.registration, read.unread.cause));
+      throw new IncidentSnapshotUnavailableError(read.failure && unreadableIncidents(read.failure.registration, read.failure.cause));
     }
     const incidents: CurrentIncident[] = [];
     const unsupported: PublicUnsupportedIncident[] = [];
-    let incomplete = false;
-    let firstCause: unknown;
-    for (const registration of read.registrations) {
-      try {
-        const result = await this.#observe(registration);
-        switch (result.status) {
-          case "observed":
-            await this.#repository.recordObservation(
-              registration.instance.processInstanceId,
-              "active",
-            );
-            for (const published of result.incidents) {
-              incidents.push({
-                hostingInstance: structuredClone(registration.instance),
-                incident: structuredClone(published.incident),
-                availableInteractions: structuredClone(published.interactions),
-              });
-            }
-            for (const entry of result.unsupportedIncidents) {
-              unsupported.push({ hostingInstance: structuredClone(registration.instance), entry });
-            }
-            break;
-          case "closed":
-            await this.#repository.recordObservation(
-              registration.instance.processInstanceId,
-              "closed",
-            );
-            break;
-          case "unknown":
-          case "unavailable":
-            await this.#repository.recordObservation(
-              registration.instance.processInstanceId,
-              "indeterminate",
-            );
-            incomplete = true;
-            break;
-          case "unreadable":
-            throw result.cause;
-        }
-      } catch (error: unknown) {
-        await this.#repository.recordObservation(
-          registration.instance.processInstanceId,
-          "indeterminate",
-        );
-        incomplete = true;
-        firstCause ??= unreadableIncidents(registration, error);
+    for (const { registration: { instance }, observed } of read.readings) {
+      for (const { incident, interactions } of observed.incidents) {
+        incidents.push({
+          hostingInstance: structuredClone(instance),
+          incident: structuredClone(incident),
+          availableInteractions: structuredClone(interactions),
+        });
       }
+      for (const entry of observed.unsupportedIncidents) unsupported.push({ hostingInstance: structuredClone(instance), entry });
     }
-    if (incidents.length + unsupported.length > this.#maxIncidents || incomplete) {
-      throw new IncidentSnapshotUnavailableError(firstCause);
-    }
+    if (incidents.length + unsupported.length > this.#maxIncidents) throw new IncidentSnapshotUnavailableError();
     incidents.sort(comparePublicIncidents);
     const unsupportedIncidents = publicUnsupportedEntries(unsupported);
-    return { incidents, ...(unsupportedIncidents === null ? {} : { unsupportedIncidents }) };
+    const unread = publicUnreadInstances(read.unread.map(({ registration, ...mark }) => ({ hostingInstance: structuredClone(registration.instance), ...mark })));
+    return {
+      incidents,
+      ...(unsupportedIncidents === null ? {} : { unsupportedIncidents }),
+      ...(unread === null ? {} : { unread }),
+    };
   }
 
   async registration(
