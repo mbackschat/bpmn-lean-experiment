@@ -166,8 +166,8 @@ if (baseUrl === undefined) {
     });
 
     const undecided = await recovery.prepare(directKey(processInstanceId));
-    assert.equal(undecided.kind, PostgresqlDefinitionsRecoveryStepKind.Undecided);
-    await apply(runtime, undecided);
+    if (undecided.kind !== PostgresqlDefinitionsRecoveryStepKind.Undecided) return assert.fail(`the start was ${undecided.kind}`);
+    await runtime.transaction(async (session) => await undecided.apply(session));
     assert.equal((await repository.get(processInstanceId))?.state, "reserved");
     decided = true;
     await apply(runtime, await continueIntermediate(runtime, await recovery.prepare(directKey(processInstanceId))));
