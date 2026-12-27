@@ -85,6 +85,9 @@ const workSnapshotReadSql = `
         WHERE counted.generation = generation.generation) AS item_count,
       (SELECT count(*) FROM bpmn_platform.work_snapshot_generation_items AS counted
         WHERE counted.generation = generation.generation
+          AND counted.expected_observation <> 'closed') AS open_item_count,
+      (SELECT count(*) FROM bpmn_platform.work_snapshot_generation_items AS counted
+        WHERE counted.generation = generation.generation
           AND counted.state = 'succeeded') AS actual_succeeded_count,
       (SELECT count(*) FROM bpmn_platform.work_snapshot_tasks AS counted
         WHERE counted.generation = generation.generation) AS task_count,
@@ -100,7 +103,10 @@ const workSnapshotReadSql = `
         AND generation.target_population_head = control.population_head
         AND generation.materialized_through = control.population_head
         AND generation.succeeded_count = control.population_head
-        AND control.population_head <= $2
+        AND (SELECT count(*)
+          FROM bpmn_platform.work_snapshot_generation_items AS counted
+          WHERE counted.generation = generation.generation
+            AND counted.expected_observation <> 'closed') <= $2
         AND (SELECT count(*) FROM bpmn_platform.work_snapshot_generation_items AS counted
           WHERE counted.generation = generation.generation) = control.population_head
         AND (SELECT count(*) FROM bpmn_platform.work_snapshot_generation_items AS counted
@@ -152,6 +158,7 @@ const workSnapshotReadSql = `
   FROM context
   LEFT JOIN bpmn_platform.work_snapshot_generation_items AS item
     ON context.valid AND item.generation = context.completed_generation
+      AND item.expected_observation <> 'closed'
   LEFT JOIN bpmn_platform.work_processes AS process
     ON process.process_instance_id = item.process_instance_id
   LEFT JOIN bpmn_platform.work_snapshot_tasks AS task
@@ -199,9 +206,11 @@ function decodeRead(
     throw new TypeError("snapshot freshness expired");
   }
 
-  if (populationHead === 0) {
+  // A closed item holds no task, so it needs no row: the read costs what is open, not what ever ran.
+  const openItems = safeCount(first.open_item_count, "open item count");
+  if (openItems === 0) {
     if (rows.length !== 1 || first.item_population_ordinal !== null || taskCount !== 0) {
-      throw new TypeError("zero-population snapshot contains retained rows");
+      throw new TypeError("snapshot without open items contains retained rows");
     }
     return {
       value: { tasks: [], unsupportedTasks: [] },
@@ -285,7 +294,7 @@ function decodeRead(
       tasks.push({ registration: current, task, claim, structuredTask });
     }
   }
-  if (registrations.size !== populationHead || taskKeys.size !== taskCount) {
+  if (registrations.size !== openItems || taskKeys.size !== taskCount) {
     throw new TypeError("snapshot row coverage is incomplete");
   }
   if (tasks.length + unsupportedTasks.length > maxTasks) throw new WorkSnapshotUnavailableError();
@@ -332,6 +341,7 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   completed_at: unknown;
   observed_after_at: unknown;
   item_count: unknown;
+  open_item_count: unknown;
   actual_succeeded_count: unknown;
   task_count: unknown;
   actual_observed_after_at: unknown;

@@ -87,6 +87,9 @@ const incidentSnapshotReadSql = `
       (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
         WHERE counted.generation = generation.generation) AS item_count,
       (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
+        WHERE counted.generation = generation.generation
+          AND counted.expected_observation <> 'closed') AS open_item_count,
+      (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
         WHERE counted.generation = generation.generation AND counted.state = 'succeeded')
         AS actual_succeeded_count,
       (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_incidents AS counted
@@ -103,7 +106,10 @@ const incidentSnapshotReadSql = `
         AND generation.target_population_head = control.population_head
         AND generation.materialized_through = control.population_head
         AND generation.succeeded_count = control.population_head
-        AND control.population_head <= $2
+        AND (SELECT count(*)
+          FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
+          WHERE counted.generation = generation.generation
+            AND counted.expected_observation <> 'closed') <= $2
         AND (SELECT count(*)
           FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
           WHERE counted.generation = generation.generation) = control.population_head
@@ -162,6 +168,7 @@ const incidentSnapshotReadSql = `
   FROM context
   LEFT JOIN bpmn_platform.operate_incident_snapshot_generation_items AS item
     ON context.valid AND item.generation = context.completed_generation
+      AND item.expected_observation <> 'closed'
   LEFT JOIN bpmn_platform.operate_process_instances AS process
     ON process.process_instance_id = item.process_instance_id
   LEFT JOIN bpmn_platform.operate_incident_snapshot_incidents AS image
@@ -202,9 +209,11 @@ function decodeRead(
       nowEpochMs - observedAfterEpochMs > options.maxAgeMs) {
     throw new TypeError("snapshot freshness expired");
   }
-  if (populationHead === 0) {
+  // A closed item holds no incident, so it needs no row: the read costs what is open, not what ever ran.
+  const openItems = safeCount(first.open_item_count);
+  if (openItems === 0) {
     if (rows.length !== 1 || first.item_population_ordinal !== null || incidentCount !== 0) {
-      throw new TypeError("zero snapshot contains retained rows");
+      throw new TypeError("snapshot without open items contains retained rows");
     }
     return {
       value: { incidents: [] },
@@ -270,7 +279,7 @@ function decodeRead(
     processIncidentCounts.set(ordinal, nextCount);
     if (current.observation !== "closed") incidents.push(incident);
   }
-  if (registrations.size !== populationHead || incidentKeys.size !== incidentCount) {
+  if (registrations.size !== openItems || incidentKeys.size !== incidentCount) {
     throw new TypeError("snapshot coverage is incomplete");
   }
   if (incidents.length + unsupported.length > options.maxIncidents) throw new IncidentSnapshotUnavailableError();
@@ -360,6 +369,7 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   materialized_through: unknown;
   succeeded_count: unknown;
   item_count: unknown;
+  open_item_count: unknown;
   actual_succeeded_count: unknown;
   incident_count: unknown;
   actual_observed_after_at: unknown;

@@ -174,6 +174,21 @@ if (baseUrl === undefined) {
     }
   });
 
+  test("closed registrations do not count toward the Process ceiling, which still bounds the open ones", async () => {
+    await resetOperateDatabase(runtime);
+    const repository = new PostgresqlProcessInstanceRepository(runtime);
+    for (const id of ["open-1", "closed-1", "closed-2", "open-2"]) {
+      await repository.recordConfirmed(processPublication(id));
+      if (id.startsWith("closed")) await repository.recordObservation(id, "closed");
+    }
+    const keys = await list(candidates(runtime), 10);
+    assert.deepEqual(keys.map(decodeOperateRecoveryCandidateKey), ["open-1", "open-2"]);
+    await completeCandidates(runtime, keys, "open");
+    const read = await reader(runtime, { processes: 2 }).read();
+    assert.deepEqual(read.value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), ["open-1", "open-2"]);
+    await assert.rejects(reader(runtime, { processes: 1 }).read(), IncidentSnapshotUnavailableError);
+  });
+
   test("a complete H becomes unavailable after H+1 or nonclosed registration drift", async () => {
     await resetOperateDatabase(runtime);
     const repository = new PostgresqlProcessInstanceRepository(runtime);
@@ -318,12 +333,12 @@ function operationsIncident(processInstanceId: string, elementId: string) {
 
 function reader(
   runtime: PostgresqlRuntime,
-  ceilings: Readonly<{ perProcess?: number; total?: number }> = {},
+  ceilings: Readonly<{ processes?: number; perProcess?: number; total?: number }> = {},
 ) {
   return new PostgresqlIncidentSnapshotReader({
     runtime,
     maxAgeMs: 60_000,
-    maxProcesses: 100,
+    maxProcesses: ceilings.processes ?? 100,
     maxIncidentsPerProcess: ceilings.perProcess ?? 10,
     maxIncidents: ceilings.total ?? 100,
   });

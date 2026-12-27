@@ -231,6 +231,14 @@ test("enforces both configured aggregation ceilings", async () => {
   }
 });
 
+test("counts only the hosts that are not closed toward the Process ceiling", async () => {
+  const service = createService({ "host-c": { status: "open", openUserTasks: [openTask("Review", "reviewers", 1)] } }, {
+    registrations: [registration("host-a", "closed"), registration("host-b", "closed"), registration("host-c")],
+    limits: { maxProcesses: 1, maxTasks: 10 },
+  });
+  assert.equal((await service.listTasks()).tasks.length, 1);
+});
+
 test("narrows an engine-observed task to the fields the Work contract owns", async () => {
   const service = createService({
     "host-a": {

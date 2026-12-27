@@ -130,14 +130,14 @@ export class WorkService {
   }
 
   async observeSystemTasks(): Promise<SystemWorkSnapshot> {
-    const registrations = await this.#options.repository.listProcessRegistrations();
+    const registrations = (await this.#options.repository.listProcessRegistrations())
+      .filter(({ observation }) => observation !== "closed");
     if (registrations.length > this.#options.limits.maxProcesses) {
       throw new WorkSnapshotUnavailableError();
     }
     const tasks: SystemWorkTask[] = [];
     const unsupportedTasks: PublicUnsupportedTask[] = [];
     for (const registration of registrations) {
-      if (registration.observation === "closed") continue;
       const observation = await this.#options.gateway.observeOpenWork({
         locator: registration.locator,
         hostingProcessInstanceId: registration.instance.processInstanceId,

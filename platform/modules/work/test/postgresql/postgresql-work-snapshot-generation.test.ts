@@ -176,6 +176,25 @@ if (baseUrl === undefined) {
     assert.equal(counted.closes(), 0);
   });
 
+  test("closed registrations do not count toward the Process ceiling, which still bounds the open ones", async () => {
+    await resetDatabase(runtime);
+    const repository = new PostgresqlWorkRepository(runtime);
+    for (const id of ["open-1", "closed-1", "closed-2", "open-2"]) {
+      await repository.recordConfirmedProcessInstance(publication(id));
+      if (id.startsWith("closed")) await repository.recordObservation(id, "closed");
+    }
+    const source = new PostgresqlWorkRecoveryCandidateSource(runtime);
+    const candidates = await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 10, 5_000);
+    assert.deepEqual(candidates.map(decodeWorkSnapshotCandidateKey), ["open-1", "open-2"]);
+    await completeOpenCandidates(runtime, candidates, "Review");
+    const read = await new PostgresqlWorkSnapshotReader({ ...readerOptions(runtime), maxProcesses: 2 }).read();
+    assert.deepEqual(read.value.tasks.map(({ registration }) => registration.instance.processInstanceId), ["open-1", "open-2"]);
+    await assert.rejects(
+      new PostgresqlWorkSnapshotReader({ ...readerOptions(runtime), maxProcesses: 1 }).read(),
+      WorkSnapshotUnavailableError,
+    );
+  });
+
   test("a registration committed after generation H prevents stale one-query success", async () => {
     await resetDatabase(runtime);
     const repository = new PostgresqlWorkRepository(runtime);
