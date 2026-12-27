@@ -7,6 +7,7 @@ import {
   compileDefinitionForDeployment,
   createEngineHostRuntime,
   describeBpmnDefinitionVersionStart,
+  engineDeploymentScope,
   prepareBpmnDefinitionVersionStart,
   registerEngineDeployment,
   serializeEngineProcessLocator,
@@ -16,6 +17,7 @@ import {
   type EngineDefinitionStartRequest,
   type EngineDefinitionStartResult,
   type EngineDefinitionNotice,
+  type EngineDeploymentScope,
   type EngineDiagnostic,
   type EngineHost,
   type EngineHostRuntime,
@@ -35,6 +37,7 @@ import { BpmnDefinitionMessageStartGateway } from "./definition-message-start-ga
 import { BpmnDefinitionScheduleGateway } from "./definition-schedule-gateway.js";
 import {
   engineBindings,
+  engineDefinitionIdentity,
   gatewayContext,
   platformIdentity,
   platformSource,
@@ -59,6 +62,8 @@ export const DefinitionStartDescriptionStatus = EngineStartDescriptionStatus;
 
 export type DefinitionSourceOverlaySelection = EngineSourceOverlaySelection;
 export type DefinitionStartIntent = EngineIntent;
+/** The deployment the engine registered a stored version under: read before a start is dispatched, passed on unread. */
+export type DefinitionDeploymentScope = EngineDeploymentScope;
 export type DefinitionDiagnostic = EngineDiagnostic;
 export type DefinitionNotice = EngineDefinitionNotice;
 export type { DefinitionIdentity, EngineHostRuntime, ProfileRelations };
@@ -121,7 +126,12 @@ export type DefinitionVersionStartRequest = Readonly<{
 
 export type PreparedDefinitionVersionStartRequest = DefinitionVersionStartRequest & Readonly<{
   expectedIntent: DefinitionStartIntent;
+  deployment: DefinitionDeploymentScope;
 }>;
+
+/** What names a stored version's registration: its engine definition identity. */
+export type DefinitionVersionDeploymentRequest = Pick<DefinitionVersionStartRequest,
+  "expectedProcessId" | "expectedSha256" | "semanticProfile" | "sourceOverlay" | "version">;
 
 export type DefinitionVersionStartDescriptionRequest = Readonly<{
   processInstanceId: string;
@@ -159,6 +169,9 @@ export interface DefinitionCompiler {
 
 export interface DefinitionVersionStarter {
   prepareDefinitionVersion(request: DefinitionVersionStartRequest): Promise<DefinitionStartPreparationResult>;
+  /** The registered deployment a start prepared earlier runs under, `null` when the engine holds none. */
+  definitionVersionDeployment(request: DefinitionVersionDeploymentRequest): Promise<DefinitionDeploymentScope | null>;
+  /** Sends the start; the first request it makes of the engine is the start itself. */
   startPreparedDefinitionVersion(request: PreparedDefinitionVersionStartRequest): Promise<DefinitionStartResult>;
   describeDefinitionVersionStart(request: DefinitionVersionStartDescriptionRequest): Promise<DefinitionStartDescriptionResult>;
   startDefinitionVersion(request: DefinitionVersionStartRequest): Promise<DefinitionStartResult>;
@@ -229,10 +242,20 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
     };
   }
 
+  async definitionVersionDeployment(request: DefinitionVersionDeploymentRequest): Promise<DefinitionDeploymentScope | null> {
+    const scope = await engineDeploymentScope(this.#context.host, engineDefinitionIdentity({
+      ref: { definitionKey: request.expectedProcessId, version: request.version, sha256: request.expectedSha256 },
+      profile: request.semanticProfile,
+      sourceOverlay: request.sourceOverlay ?? null,
+    }));
+    return "code" in scope ? null : scope;
+  }
+
   async startPreparedDefinitionVersion(request: PreparedDefinitionVersionStartRequest): Promise<DefinitionStartResult> {
     return platformStart(await startPreparedBpmnDefinitionVersion({
       ...this.#engineRequest(request),
       expectedIntent: request.expectedIntent,
+      deployment: request.deployment,
     }));
   }
 

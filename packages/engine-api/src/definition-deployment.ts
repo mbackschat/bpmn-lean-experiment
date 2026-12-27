@@ -169,14 +169,15 @@ export async function engineDeployment(host: EngineHost, definition: EngineDefin
   return answer === null || "refused" in answer ? null : answer;
 }
 
-/** Whether the population holds the registration of `definition`, which every start of it and publication to it needs. */
-export async function engineDefinitionRegistered(host: EngineHost, definition: EngineDefinitionIdentity): Promise<boolean> {
-  return await engineDeployment(host, definition) !== null;
-}
+/**
+ * The registered deployment a start runs under. A registration is never withdrawn, so one read before a start is stored
+ * or dispatched serves that start whenever it is sent.
+ */
+export type EngineDeploymentScope = PopulationScope;
 
-/** The population scope every start of `definition` runs under, or `definition-not-deployed`. */
+/** The deployment every start of `definition` runs under, or `definition-not-deployed`. */
 export async function engineDeploymentScope(host: EngineHost, definition: EngineDefinitionIdentity):
-  Promise<PopulationScope | EngineFailure> {
+  Promise<EngineDeploymentScope | EngineFailure> {
   const deployment = await engineDeployment(host, definition);
   return deployment === null
     ? { code: engineDefinitionNotDeployedCode, evidence: "No population registration holds the definition version." }

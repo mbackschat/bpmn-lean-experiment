@@ -11,6 +11,7 @@ import type {
   ConfirmedProcessInstanceRecord,
   ConfirmedProcessInstanceState as ConfirmedProcessInstanceStateValue,
 } from "@bpmn-lean/platform-definitions";
+import { readyStart } from "./support/direct-start-host.ts";
 
 const publication = {
   instance: {
@@ -175,10 +176,10 @@ test("never redispatches a direct start after ambiguous transmission", async () 
     startCommandBytes: Uint8Array.from(emptyStartCommandBytes),
   };
   const host = {
-    start: async () => {
+    ready: readyStart(async () => {
       starts += 1;
       throw new Error("response lost");
-    },
+    }),
     describe: async () => ({
       status: matching ? "matching" as const : "missing" as const,
     }),
@@ -212,10 +213,10 @@ test("keeps divergent direct evidence as a stable integrity tombstone", async ()
   };
   let starts = 0;
   const host = {
-    start: async () => {
+    ready: readyStart(async () => {
       starts += 1;
       throw new Error("response lost");
-    },
+    }),
     describe: async () => ({ status: "divergent" as const }),
   };
 
@@ -253,10 +254,10 @@ test("startup reconciliation describes direct uncertain state without dispatch",
   });
 
   await service.reconcileDirect({
-    start: async () => {
+    ready: readyStart(async () => {
       starts += 1;
       return { status: "started" };
-    },
+    }),
     describe: async () => {
       describes += 1;
       return { status: "matching" };
@@ -280,7 +281,7 @@ test("definitive direct-start success converges after recovery marks the dispatc
   const service = directPublicationService(repository);
 
   const result = await service.startDirect(directReservation(), {
-    start: async () => ({ status: "started" }),
+    ready: readyStart(async () => ({ status: "started" })),
     describe: async () => ({ status: "missing" }),
   });
 
@@ -299,7 +300,7 @@ test("definitive direct-start rejection converges after recovery marks the dispa
 
   await assert.rejects(
     service.startDirect(directReservation(), {
-      start: async () => ({ status: "rejected", evidence: "not admitted" }),
+      ready: readyStart(async () => ({ status: "rejected", evidence: "not admitted" })),
       describe: async () => ({ status: "missing" }),
     }),
     /integrity/u,
@@ -389,10 +390,10 @@ function countingHost() {
   const calls = { starts: 0, describes: 0 };
   return {
     calls,
-    start: async () => {
+    ready: readyStart(async () => {
       calls.starts += 1;
       return { status: "started" as const };
-    },
+    }),
     describe: async () => {
       calls.describes += 1;
       return { status: "missing" as const };

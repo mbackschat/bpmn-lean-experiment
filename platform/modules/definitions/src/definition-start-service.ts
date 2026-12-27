@@ -2,6 +2,7 @@ import {
   DefinitionStartStatus as EngineDefinitionStartStatus,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
+  DefinitionDeploymentScope,
   DefinitionStartIntent,
   DefinitionStartPreparationResult,
   DefinitionStartResult as EngineDefinitionStartResult,
@@ -38,6 +39,7 @@ import {
   ConfirmedProcessInstanceState,
 } from "./confirmed-process-instance-contracts.js";
 import type {
+  DirectProcessInstanceDispatchResult,
   DirectProcessInstanceHost,
 } from "./confirmed-process-instance-contracts.js";
 import type {
@@ -143,6 +145,7 @@ export class DefinitionStartService {
               prepared.intent,
               definition,
               selectedReference,
+              prepared.deployment,
             ), (error) => {
               dispatchFailure = error;
             }),
@@ -198,7 +201,7 @@ export class DefinitionStartService {
    */
   directStartRecoveryHost(): DirectProcessInstanceHost {
     return {
-      start: async (reservation) => {
+      ready: async (reservation) => {
         let initialVariables;
         try {
           initialVariables = decodeCanonicalDefinitionVersionStartCommand(
@@ -222,7 +225,7 @@ export class DefinitionStartService {
           retained = await readRetainedDefinitionArtifacts(this.#artifacts, definition);
         } catch (error: unknown) {
           if (!(error instanceof DefinitionArtifactIntegrityError)) throw error;
-          // BPD-RETAIN-01: a known artifact fault precedes SDK entry and cannot become uncertain delivery.
+          // BPD-RETAIN-01: a known artifact fault precedes the dispatch and cannot become uncertain delivery.
           return { status: "integrityFailure", evidence: error.message };
         }
         const { bytes, sourceOverlay } = retained;
@@ -237,12 +240,17 @@ export class DefinitionStartService {
           processInstanceId: reservation.instance.processInstanceId,
           initialVariables,
         } satisfies DefinitionVersionStartRequest;
-        return this.#directHost(
+        const deployment = await this.#starter.definitionVersionDeployment(request);
+        if (deployment === null) {
+          return { status: "rejected", evidence: "the engine holds no registration of the reserved start's version" };
+        }
+        return await this.#directHost(
           request,
           { ...reservation.intent },
           definition,
           reference,
-        ).start(reservation);
+          deployment,
+        ).ready(reservation);
       },
       describe: async (reservation) => {
         const result = await this.#starter.describeDefinitionVersionStart({
@@ -259,41 +267,44 @@ export class DefinitionStartService {
     expectedIntent: DefinitionStartIntent,
     definition: DefinitionMetadata,
     reference: DefinitionReference,
+    deployment: DefinitionDeploymentScope,
   ): DirectProcessInstanceHost {
+    const start = async (): Promise<DirectProcessInstanceDispatchResult> => {
+      const result = await this.#starter.startPreparedDefinitionVersion({
+        ...request,
+        bytes: Uint8Array.from(request.bytes),
+        ...(request.sourceOverlay === undefined || request.sourceOverlay === null ? {} : { sourceOverlay: { ...request.sourceOverlay, bytes: Uint8Array.from(request.sourceOverlay.bytes) } }),
+        expectedIntent: { ...expectedIntent },
+        deployment: { ...deployment },
+      });
+      try {
+        requireExactDefinitionBinding(
+          result,
+          request.processInstanceId,
+          definition,
+          reference,
+        );
+      } catch (error: unknown) {
+        if (error instanceof DefinitionStartIntegrityError) {
+          return {
+            status: "integrityFailure",
+            evidence: "prepared direct start returned divergent identity",
+          };
+        }
+        throw error;
+      }
+      switch (result.status) {
+        case EngineDefinitionStartStatus.Started:
+          return { status: "started" };
+        case EngineDefinitionStartStatus.Rejected:
+        case EngineDefinitionStartStatus.IntegrityFailure:
+          return { status: result.status, evidence: result.failure.evidence };
+        default:
+          return assertNever(result);
+      }
+    };
     return {
-      start: async () => {
-        const result = await this.#starter.startPreparedDefinitionVersion({
-          ...request,
-          bytes: Uint8Array.from(request.bytes),
-          ...(request.sourceOverlay === undefined || request.sourceOverlay === null ? {} : { sourceOverlay: { ...request.sourceOverlay, bytes: Uint8Array.from(request.sourceOverlay.bytes) } }),
-          expectedIntent: { ...expectedIntent },
-        });
-        try {
-          requireExactDefinitionBinding(
-            result,
-            request.processInstanceId,
-            definition,
-            reference,
-          );
-        } catch (error: unknown) {
-          if (error instanceof DefinitionStartIntegrityError) {
-            return {
-              status: "integrityFailure",
-              evidence: "prepared direct start returned divergent identity",
-            };
-          }
-          throw error;
-        }
-        switch (result.status) {
-          case EngineDefinitionStartStatus.Started:
-            return { status: "started" };
-          case EngineDefinitionStartStatus.Rejected:
-          case EngineDefinitionStartStatus.IntegrityFailure:
-            return { status: result.status, evidence: result.failure.evidence };
-          default:
-            return assertNever(result);
-        }
-      },
+      ready: async () => ({ status: "ready", start }),
       describe: async () => {
         const descriptionRequest = {
           processInstanceId: request.processInstanceId,
@@ -388,13 +399,20 @@ function withDispatchFailure(
   observe: (error: unknown) => void,
 ): DirectProcessInstanceHost {
   return {
-    start: async (reservation) => {
-      try {
-        return await host.start(reservation);
-      } catch (error: unknown) {
-        observe(error);
-        throw error;
-      }
+    ready: async (reservation) => {
+      const readiness = await host.ready(reservation);
+      if (readiness.status !== "ready") return readiness;
+      return {
+        status: "ready",
+        start: async () => {
+          try {
+            return await readiness.start();
+          } catch (error: unknown) {
+            observe(error);
+            throw error;
+          }
+        },
+      };
     },
     describe: (reservation) => host.describe(reservation),
   };

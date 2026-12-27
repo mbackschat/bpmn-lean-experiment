@@ -1,6 +1,7 @@
 import { DefinitionArtifactIntegrityError } from "./contracts.js";
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
+import type { DefinitionDeploymentScope } from "@bpmn-lean/platform-engine-gateway";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type { ExactArtifactStore } from "./contracts.js";
@@ -43,7 +44,7 @@ import {
 export type PostgresqlMessageStartRecoveryStepOptions = Readonly<{
   runtime: PostgresqlRuntime;
   artifacts: ExactArtifactStore;
-  host: Pick<MessageStartPublicationHost, "start" | "describe">;
+  host: Pick<MessageStartPublicationHost, "deployment" | "start" | "describe">;
   locators: Pick<ProcessWorkLocatorFactory, "canonicalLocator">;
 }>;
 
@@ -112,6 +113,14 @@ export class PostgresqlMessageStartRecoveryStep {
       record.identity,
       retained.sourceOverlay,
     );
+    let deployment: DefinitionDeploymentScope | null;
+    try {
+      deployment = await this.#options.host.deployment(request);
+    } catch {
+      return retryHostUnavailable();
+    }
+    if (deployment === null) return apply(record, MessageStartPublicationState.IntegrityFailure);
+    const scope = deployment;
     const starting = {
       ...structuredClone(record),
       state: MessageStartPublicationState.Starting,
@@ -136,6 +145,7 @@ export class PostgresqlMessageStartRecoveryStep {
             ...request,
             bytes: Uint8Array.from(request.bytes),
             expectedIntent: { ...record.intent },
+            deployment: scope,
           });
         } catch {
           return retryHostUnavailable();

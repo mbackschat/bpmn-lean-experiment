@@ -41,7 +41,11 @@ test("a prepared start yields a serialized locator, starts once, and recovery fi
   if (prepared.status !== DefinitionStartStatus.Admitted) return;
   assert.equal(typeof prepared.locator, "string");
   assert.equal(prepared.definition.processId, "Process_SequentialUserTask");
-  const started = await gateway.startPreparedDefinitionVersion({ ...await request(), expectedIntent: prepared.intent });
+  assert.deepEqual(await gateway.definitionVersionDeployment(await request()), prepared.deployment);
+  assert.equal(await gateway.definitionVersionDeployment({ ...await request(), version: 2 }), null);
+  const started = await gateway.startPreparedDefinitionVersion({
+    ...await request(), expectedIntent: prepared.intent, deployment: prepared.deployment,
+  });
   assert.equal(started.status, DefinitionStartStatus.Started);
   const retried = await gateway.startDefinitionVersion(await request());
   assert.equal(retried.status, DefinitionStartStatus.Started);

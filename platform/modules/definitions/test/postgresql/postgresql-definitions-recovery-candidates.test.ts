@@ -27,6 +27,7 @@ import {
 } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
+import { readyStart } from "../support/direct-start-host.ts";
 
 test("PostgreSQL recovery candidate discovery has a bounded typed source", async () => {
   const queries: string[] = [];
@@ -183,10 +184,10 @@ if (baseUrl === undefined) {
       operate: { recordConfirmedProcessInstance: async () => undefined },
       work: { recordConfirmedProcessInstance: async () => undefined },
     }).reconcileDirectProcessInstance("direct-A", {
-      start: async () => {
+      ready: readyStart(async () => {
         staleHostCalls += 1;
         return { status: "started" };
-      },
+      }),
       describe: async () => {
         staleHostCalls += 1;
         return { status: "matching" };

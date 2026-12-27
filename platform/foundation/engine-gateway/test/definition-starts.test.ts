@@ -67,20 +67,23 @@ test("a Message start is prepared, started at most once, and described as matchi
   const prepared = await gateway.prepare(request);
   assert.equal(prepared.status, DefinitionMessageStartStatus.Admitted);
   if (prepared.status !== DefinitionMessageStartStatus.Admitted) return;
-  const dispatch = { ...request, expectedIntent: prepared.intent };
+  const deployment = await gateway.deployment(request);
+  if (deployment === null) throw new Error("not registered");
+  const dispatch = { ...request, expectedIntent: prepared.intent, deployment };
   assert.deepEqual(await gateway.start(dispatch), { status: DefinitionMessageStartStatus.Started });
   assert.deepEqual(await gateway.start(dispatch), { status: DefinitionMessageStartStatus.Started });
   assert.deepEqual(await gateway.describe({ workflowId: request.workflowId, expectedIntent: prepared.intent }),
     { status: DefinitionMessageStartDescriptionStatus.Matching });
 });
 
-test("a stored version counts as registered only at the host whose population holds it", async () => {
+test("a stored version has a deployment only at the host whose population holds it", async () => {
   const host = testHost();
   const request = await messageStart(host);
-  assert.equal(await new BpmnDefinitionMessageStartGateway(testContext(host)).registered(request), true);
-  assert.equal(await new BpmnDefinitionMessageStartGateway(testContext(testHost())).registered(request), false);
+  assert.deepEqual(await new BpmnDefinitionMessageStartGateway(testContext(host)).deployment(request),
+    { population: host.population.population, deploymentId: 1 });
+  assert.equal(await new BpmnDefinitionMessageStartGateway(testContext(testHost())).deployment(request), null);
   const later = { ...request, definition: { ...request.definition, version: 2 } };
-  assert.equal(await new BpmnDefinitionMessageStartGateway(testContext(host)).registered(later), false);
+  assert.equal(await new BpmnDefinitionMessageStartGateway(testContext(host)).deployment(later), null);
 });
 
 test("a stored definition whose capabilities differ from its bytes is an integrity failure", async () => {

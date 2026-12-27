@@ -70,6 +70,7 @@ export type {
   DirectProcessInstanceDispatchResult,
   DirectProcessInstanceHost,
   DirectProcessInstanceIntent,
+  DirectProcessInstanceReadiness,
   DirectProcessInstanceReservation,
   ProcessWorkLocatorFactory,
 } from "./confirmed-process-instance-contracts.js";

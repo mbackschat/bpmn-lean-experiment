@@ -1,4 +1,4 @@
-import type { DefinitionSourceOverlaySelection } from "@bpmn-lean/platform-engine-gateway";
+import type { DefinitionDeploymentScope, DefinitionSourceOverlaySelection } from "@bpmn-lean/platform-engine-gateway";
 import type {
   MessageStartPublication,
   PutMessageStartPublicationRequest,
@@ -129,13 +129,17 @@ export interface MessageStartPublicationHost {
   readonly prepare: (
     request: MessageStartPublicationHostRequest,
   ) => Promise<MessageStartPublicationPreparationResult>;
-  /** Whether the engine holds the registration of the request's definition version, which every start of it needs. */
-  readonly registered: (
+  /**
+   * The deployment the engine registered the request's definition version under, `null` when it holds none. A stored
+   * publication is dispatched once only, so this reading, which may fail, precedes the dispatch.
+   */
+  readonly deployment: (
     request: MessageStartPublicationHostRequest,
-  ) => Promise<boolean>;
+  ) => Promise<DefinitionDeploymentScope | null>;
   readonly start: (
     request: MessageStartPublicationHostRequest & Readonly<{
       expectedIntent: MessageStartPublicationIntent;
+      deployment: DefinitionDeploymentScope;
     }>,
   ) => Promise<MessageStartPublicationHostStartResult>;
   readonly describe: (request: Readonly<{

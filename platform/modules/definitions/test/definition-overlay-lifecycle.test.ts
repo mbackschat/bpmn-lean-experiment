@@ -11,6 +11,7 @@ import type { ExactArtifactStore } from "@bpmn-lean/platform-definitions";
 import type { DefinitionCompiler, DefinitionVersionRegistrar, DefinitionCompilationRequest, DefinitionVersionStarter, DefinitionVersionStartRequest } from "@bpmn-lean/platform-engine-gateway";
 import { registeringEngine } from "./support/engine-registration.ts";
 import { unexpectedInternalFailure } from "@bpmn-lean/platform-contracts/testing";
+import { testDeployment } from "./support/direct-start-host.ts";
 
 const bytes = new TextEncoder().encode("<exact-bpmn/>");
 const overlayBytes = new TextEncoder().encode('{"exact":"overlay"}');
@@ -42,7 +43,8 @@ async function fixture() {
     source: { ...source }, definition: { processId: "Process", semanticProfile: "profile", sourceOverlay: request.sourceOverlay === undefined || request.sourceOverlay === null ? null : { id: request.sourceOverlay.id, sha256: request.sourceOverlay.sha256 } }, processInstanceId: request.processInstanceId,
   });
   const starter: DefinitionVersionStarter = {
-    prepareDefinitionVersion: async (request) => ({ ...engineIdentity(request), status: DefinitionStartStatus.Admitted, locator: "opaque", intent: { protocol: "bpmn-direct-start-v1", intentSha256: "e".repeat(64) } }),
+    prepareDefinitionVersion: async (request) => ({ ...engineIdentity(request), status: DefinitionStartStatus.Admitted, locator: "opaque", intent: { protocol: "bpmn-direct-start-v1", intentSha256: "e".repeat(64) }, deployment: testDeployment }),
+    definitionVersionDeployment: async () => testDeployment,
     startPreparedDefinitionVersion: async (request) => { calls.push(structuredClone(request)); return { ...engineIdentity(request), status: DefinitionStartStatus.Started }; },
     startDefinitionVersion: async () => { throw new Error("unprepared start"); },
     describeDefinitionVersionStart: async () => ({ status: DefinitionStartDescriptionStatus.Matching }),
