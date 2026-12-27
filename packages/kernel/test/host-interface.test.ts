@@ -190,7 +190,7 @@ test("a compensation handler's inert marks ask for no timers and keep their job 
     replace(base(), "T", activity("T", userWork(), { compensationHandlers: ["H"] })),
     inside.length === 0 ? activity("H", "manual", { incoming: [], outgoing: [], forCompensation: true, ...env })
       : scope("H", "embedded", {}, { incoming: [], outgoing: [], forCompensation: true, ...env }), ...inside), { branchSchedule: "declarationDepthFirst" }));
-  const jobs = (program: Program): unknown => definitionCapabilities(program).jobDefinitions;
+  const jobs = (program: Program): unknown => (definitionCapabilities(program) as Json)["jobDefinitions"];
   for (const [marks, kinds] of [[{}, []], [{ asyncBefore: true }, ["asyncBefore"]], [{ asyncAfter: true }, ["asyncAfter"]]] as const) {
     const program = compensated(marks);
     assert.deepEqual(hostRequirements(program), serves({ userTasks: true }, null), JSON.stringify(marks));
