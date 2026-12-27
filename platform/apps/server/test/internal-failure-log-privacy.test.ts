@@ -181,6 +181,22 @@ test("nothing a thrown value says of itself reaches the line, however it is thro
   }
 });
 
+test("only a file counts as the place an error was thrown at", async () => {
+  const stackOf = async (location: string): Promise<unknown> => {
+    const error = new Error(`header\n    at ${location}:1:2`);
+    void error.stack;
+    error.message = "header";
+    const [line] = await linesOf((reporter) => reporter({ ...report, error }));
+    return (JSON.parse(line!) as { error: { stack: readonly string[] } }).error.stack[0];
+  };
+  const here = new URL(import.meta.url).href;
+  assert.equal(await stackOf(here), `${here}:1:2`);
+  for (const other of [new URL(".", here).href, new URL(".", here).href.slice(0, -1), `${here}/`, `${here}/x`, new URL("%00", here).href]) {
+    assert.notEqual(await stackOf(other), `${other}:1:2`, other);
+    assert.match(String(await stackOf(other)), /internal-failure-log-privacy\.test\.ts:\d+:\d+$/u, other);
+  }
+});
+
 /** Asserts one line that names each error class of the chain, tells where each was thrown and holds no stored value. */
 function assertPrivate(lines: readonly string[], classes: readonly string[]): void {
   assert.equal(lines.length, 1);
