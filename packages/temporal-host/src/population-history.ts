@@ -22,7 +22,8 @@ const MiB = 1_048_576;
  * past which the server terminates the Workflow Execution (temporalio/documentation at
  * 16c1899a0380eaf3457a0b163b2b2b2232c39a5d, `docs/references/dynamic-configuration.mdx` lines 212 and 214); the rest
  * holds what the room check does not count: each event's own attributes and the snapshot a stopped cascade reads for its
- * first receiver (`budgetedScan`), one page and before it those whose Workflows all answered nothing.
+ * first receiver (`firstReceiver`), with every page before it empty and a Signal as wide as a chain carries about 8 MB
+ * and 294 events (measured 2026-12-27).
  */
 export const historyBudget = {
   bytes: 40 * MiB,
@@ -118,9 +119,22 @@ export async function budgetedScan(population: string, action: ScanAction, run: 
   if (scanned !== null) return scanned.answer;
   if (run.mayRoll()) return null;
   if (action.kind !== "scanSnapshot") return { kind: "historyBudget", least: null };
-  const least = await snapshotPages(readers, action, 1, () => true);
-  if (least === null || least.answer.kind !== "signalScan") throw new TypeError("a snapshot answers a Signal scan");
-  return { kind: "historyBudget", least: least.answer };
+  return { kind: "historyBudget", least: await firstReceiver(readers, action) };
+}
+
+/**
+ * The first chain or start of a snapshot, read past the budget. The pages before it may hold nothing and are as many as
+ * the population's Workflows need, so those of the chains, which read neither the Signal's variables nor the deployments,
+ * record neither.
+ */
+async function firstReceiver(readers: ScanReaders, action: SnapshotRequest["action"]) {
+  const first = async (asks: SnapshotRequest["action"], begin: SnapshotCursor | null) => {
+    const read = await snapshotPages({ ...readers, snapshot: (asked, from, want) => readers.snapshot(asked, from ?? begin, want) }, asks, 1, () => true);
+    if (read === null || read.answer.kind !== "signalScan") throw new TypeError("a snapshot answers a Signal scan");
+    return read.answer;
+  };
+  const chains = await first({ ...action, deployments: [], variables: [] }, null);
+  return scanReceivers(chains) > 0 ? chains : first(action, { kind: "starts", index: 0 });
 }
 
 /** A snapshot's pages until they hold `want` receivers, each asking for those the pages before it left. */

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { CancelledFailure } from "@temporalio/activity";
-import type { Client } from "@temporalio/client";
+import { WorkflowNotFoundError, type Client } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 import { defaultBounds } from "@bpmn-lean/kernel";
@@ -42,10 +42,12 @@ const receiver = (index: number) => ({ processInstanceId: identity(index), eleme
 /**
  * A client over registry shards holding every chain, each chain answering one Signal receiver, and `deployments`
  * deployment Workflows that start nothing on the Signal, but those `starting` names, which start one instance each.
- * The chains `silent` names reach no receiver, and `asked` lists the chains and deployments a scan's question reached.
+ * The chains `silent` names reach no receiver, Temporal holds the deployments `lost` names no more, and `asked` lists the
+ * chains and deployments a scan's question reached.
  */
 function populationClient(chains: number, deployments: number, starting: ReadonlySet<number> = new Set(),
-  { silent = () => false, asked = [] }: { readonly silent?: (index: number) => boolean; readonly asked?: string[] } = {}): Client {
+  { silent = () => false, lost = () => false, asked = [] }: { readonly silent?: (index: number) => boolean;
+    readonly lost?: (deploymentId: number) => boolean; readonly asked?: string[] } = {}): Client {
   const shards = Array.from({ length: registry.registryCapacity.shards }, () => registry.emptyShard);
   for (let index = 0; index < chains; index += 1) {
     const workflowId = chainId(index);
@@ -75,6 +77,10 @@ function populationClient(chains: number, deployments: number, starting: Readonl
       return { instanceId: identity(index), receivers: scan.packReceivers(silent(index) ? [] : [receiver(index)]), refusesVariables: false };
     }
     const deploymentId = byDeployment.get(workflowId) ?? 0;
+    if (byDeployment.has(workflowId) && lost(deploymentId)) {
+      if (name !== "summary") asked.push(workflowId);
+      throw new WorkflowNotFoundError("workflow not found", workflowId, undefined);
+    }
     if (byDeployment.has(workflowId) && name === "startReceivers") {
       asked.push(workflowId);
       return { receivers: starting.has(deploymentId) ? [{ deploymentId, startEvent: "S" }] : [], refusesVariables: false };
@@ -144,6 +150,58 @@ for (const kind of ["scanSignal", "scanSnapshot"] as const) {
   });
 }
 
+// A lost deployment adds no entry, so only the count ends a page of them.
+for (const kind of ["scanSignal", "scanSnapshot", "scanMessageStarts", "scanConditionalStarts"] as const) {
+  test(`${kind}: a page ends once it asked its count of deployments, though every one is lost, and the pages count each once`, async () => {
+    const { deployments } = populationCapacity;
+    const asked: string[] = [];
+    const client = populationClient(0, deployments, new Set(), { lost: () => true, asked });
+    const action = { kind, lookup: { kind: "signal", address: signal }, deployments: Array.from({ length: deployments }, (_, index) => index + 1),
+      address: signal, variables: [], emitter: null, message: {}, reach: 0 };
+    const activities = createPopulationActivities();
+    const counts: number[] = [];
+    const joined = await scan.scanPages<never>(async (from) => {
+      const before = asked.length;
+      const environment = new MockActivityEnvironment(undefined, { client });
+      const page = await (kind === "scanSnapshot" ? environment.run(activities.scanSnapshot, { population, action, from, want: 1 } as never)
+        : environment.run(activities.scanPopulation, { population, action, from } as never));
+      counts.push(asked.length - before);
+      return page as never;
+    }, null, () => true);
+    assert.deepEqual([Math.max(...counts), counts.length], [scan.scanPageWorkflows, deployments / scan.scanPageWorkflows], counts.join(" "));
+    assert.equal(new Set(asked).size, deployments, "every deployment is asked");
+    assert.deepEqual((joined?.answer as { readonly lost?: unknown }).lost, { count: deployments, first: 1 });
+  });
+}
+
+// The stop of a cascade reads past the budget (`budgetedScan`), so what it records must fit what Temporal's limit leaves
+// beyond it, however many pages of silent Workflows come before the first receiver and however wide the thrown Signal is.
+test("a stopped cascade's read for its first receiver records less than the room beyond the history budget", async () => {
+  const { registrations: chains, deployments } = populationCapacity;
+  // The Signal's variables at the widest argument a chain carries, which holds what it threw.
+  const action = { kind: "scanSnapshot", lookup: { kind: "signal", address: signal }, deployments: Array.from({ length: deployments }, (_, index) => index + 1),
+    address: signal, variables: ["v".repeat(chainCapacity.continuationBytes)], emitter: null, reach: 0 } as const;
+  const client = populationClient(chains, deployments, new Set([deployments]), { silent: () => true, lost: (deploymentId) => deploymentId < deployments });
+  const activities = createPopulationActivities();
+  const recorded = { bytes: 0, pages: 0 };
+  const answer = await history.budgetedScan(population, action, { room: () => false, mayRoll: () => false }, {
+    page: () => assert.fail("a snapshot reads no scan page"),
+    snapshot: async (asks, from, want) => {
+      const request = { population, action: asks, from, want };
+      const page = await new MockActivityEnvironment(undefined, { client }).run(activities.scanSnapshot, request);
+      recorded.bytes += canonicalBytes(request) + canonicalBytes(page);
+      recorded.pages += 1;
+      return page;
+    },
+  });
+  assert.ok(answer?.kind === "historyBudget");
+  assert.deepEqual(answer?.kind === "historyBudget" ? answer.least?.starts.map((start) => start.deploymentId) : null, [deployments]);
+  const events = recorded.pages * history.historyBudget.pageEvents;
+  const told = `${String(recorded.bytes)} B and ${String(events)} events in ${String(recorded.pages)} pages`;
+  // Temporal ends a Run past 50 MiB or 51,200 events; a tenth of the room stays for the events' own attributes.
+  assert.ok(recorded.bytes <= 0.9 * (50 * 1_048_576 - history.historyBudget.bytes) && events <= 0.9 * (51_200 - history.historyBudget.events), told);
+});
+
 // The next attempt asks the same Workflows from the page's beginning, so what a cut-off one still asks only delays it.
 for (const [name, chains, deployments] of [["chains", 200, 0], ["deployments", 0, 200]] as const) {
   for (const kind of ["scanSignal", "scanSnapshot"] as const) {
@@ -154,7 +212,7 @@ for (const [name, chains, deployments] of [["chains", 200, 0], ["deployments", 0
       const environment = new MockActivityEnvironment(undefined, { client: queryClient((workflowId, query, args) => {
         queries += 1;
         if (asked.length > 0) environment.cancel();
-        return served.workflow.getHandle(workflowId).query({ type: "query", name: query }, ...args as []);
+        return served.workflow.getHandle(workflowId).query({ name: query } as never, ...args as []);
       }) });
       // One Workflow is asked at a time, so that the cut falls between two questions.
       const { pageEntries } = registry.registryCapacity;
