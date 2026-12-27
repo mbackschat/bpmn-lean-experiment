@@ -118,11 +118,13 @@ function recordedAnswerOf(client: Client, workflowId: string, updateId: string):
   const handle = client.workflow.getHandle<ProcessWorkflow>(workflowId);
   return committedBy(client, workflowId, async () => await readPages((from) => handle.query(recordedAnswerQuery, updateId, from)) as CommandResult | null,
     async ({ args, taken }) => {
+      const earlier = args.kind === RunKind.Continue ? answeredInput(args.carry.inputs, updateId) : null;
+      if (earlier !== null) return earlier;
       const last = await taken(updateId);
       switch (last.kind) {
         case "answered": return last.answer as CommandResult;
         case "unanswered": return undefined;
-        case "never": return args.kind === RunKind.Continue ? answeredInput(args.carry.inputs, updateId) : null;
+        case "never": return null;
       }
     });
 }

@@ -70,6 +70,8 @@ function rowsOf(batches: ExecutionPublicationPage["batches"], changed: Row = {})
 
 const [first] = firstPage().batches;
 const [second] = secondPage().batches;
+/** The batch in a form of no writer, though its text is canonical and its columns and records agree with it. */
+const foreign = (batch: ExecutionPublicationPage["batches"][number]) => ({ ...batch, extra: true });
 
 /** The rows for a cursor that starts no batch: those of the last batch that starts before it, then those of the batches after it. */
 const around = (batch: ExecutionPublicationPage["batches"][number], changed: Row = {}, after: ExecutionPublicationPage["batches"] = [], head: Row = {}): readonly Row[] =>
@@ -124,6 +126,8 @@ test("blames no caller on the word of a batch that contradicts itself or the hea
     assert.deepEqual(await answer(around(first!, drift), `${path}?afterRevision=3`), [200, 0], `${name}: the head is a valid cursor`);
   }
   assert.deepEqual(await answer(around(first!, {}, [second!]).slice(1), `${path}?afterRevision=1`), [503, 1], "its first record is lost");
+  assert.deepEqual(await answer(around(first!), `${path}?afterRevision=1`), [503, 1], "the batch after it is lost");
+  assert.deepEqual(await answer(around(first!, {}, [foreign(second!)]), `${path}?afterRevision=1`), [503, 1], "the batch after it has another form");
   const past = { ...first!, throughRevision: 4, transitions: [...first!.transitions, { ...second!.transitions[0], revision: 3 }, { ...second!.transitions[0], revision: 4 }] as const };
   assert.deepEqual(await answer(around(past), `${path}?afterRevision=1`), [503, 1], "a whole batch past the head");
 });
@@ -221,6 +225,10 @@ test("reports damaged batches and records of a projection that is not current, a
     const target = `${path}?afterRevision=0`;
     assert.deepEqual(await answer(whole, `${path}/export`), [503, 0], name);
     assert.deepEqual(await answer(whole, target), [503, 0], name);
+    for (const changed of [[foreign(first!), second!], [first!, foreign(second!)]]) {
+      assert.deepEqual(await answer(rowsOf(changed, notCurrent), `${path}/export`), [503, 1], `${name}: a batch of another form`);
+      assert.deepEqual(await answer(rowsOf(changed, notCurrent), target), [503, 1], `${name}: a batch of another form`);
+    }
     assert.deepEqual(await answer(whole.slice(1), `${path}/export`), [503, 1], `${name}: the first record is lost`);
     assert.deepEqual(await answer(whole.slice(1), target), [503, 1], `${name}: the first record is lost`);
     assert.deepEqual(await answer(rowsOf([first!], notCurrent), `${path}/export`), [503, 1], `${name}: the last batch is lost`);
@@ -229,6 +237,7 @@ test("reports damaged batches and records of a projection that is not current, a
     const inside = around(first!, notCurrent, [second!], notCurrent);
     assert.deepEqual(await answer(inside, `${path}?afterRevision=1`), [503, 0], `${name}: a cursor inside a batch`);
     assert.deepEqual(await answer(inside.slice(1), `${path}?afterRevision=1`), [503, 1], `${name}: a lost record around the cursor`);
+    assert.deepEqual(await answer(around(first!, notCurrent, [], notCurrent), `${path}?afterRevision=1`), [503, 1], `${name}: a lost batch after the cursor's`);
     assert.deepEqual(await answer(rowsOf([], notCurrent), `${path}?afterRevision=4`), [503, 0], `${name}: a cursor past the head`);
   }
 });

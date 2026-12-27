@@ -11,6 +11,7 @@ import type {
   ConfirmedProcessInstanceOperateSubscriber,
   ConfirmedProcessInstancePublication,
 } from "@bpmn-lean/platform-definitions";
+import { judgedIn } from "./support/judged-row.ts";
 
 const publication = confirmedPublication("instance-1", "direct-locator");
 const emptyStartCommandBytes = new TextEncoder().encode('{"initialVariables":[]}');
@@ -18,8 +19,11 @@ const emptyStartCommandBytes = new TextEncoder().encode('{"initialVariables":[]}
 test("bootstraps every acknowledged confirmed publication without changing delivery markers", async () => {
   const repository = new InMemoryConfirmedProcessInstanceRepository();
   await repository.confirm(publication);
-  await repository.acknowledge(publication.instance.processInstanceId, "operate");
-  await repository.acknowledge(publication.instance.processInstanceId, "work");
+  await repository.acknowledge(
+    await judgedIn("confirmed", repository.get(publication.instance.processInstanceId)),
+    "operate",
+  );
+  await repository.acknowledge(await judgedIn("confirmed", repository.get(publication.instance.processInstanceId)), "work");
   const retained = await repository.get(publication.instance.processInstanceId);
   const attempts: ConfirmedProcessInstancePublication[] = [];
   const bootstrap = new ConfirmedProcessInstanceOperateBootstrap({
@@ -49,25 +53,21 @@ test("enumerates only confirmed rows for retrospective Operate delivery", async 
   await reserve(repository, "reserved");
   await reserve(repository, "starting");
   await repository.compareAndSetState(
-    "starting",
-    ConfirmedProcessInstanceState.Reserved,
+    await judgedIn(ConfirmedProcessInstanceState.Reserved, repository.get("starting")),
     ConfirmedProcessInstanceState.Starting,
   );
   await reserve(repository, "indeterminate");
   await repository.compareAndSetState(
-    "indeterminate",
-    ConfirmedProcessInstanceState.Reserved,
+    await judgedIn(ConfirmedProcessInstanceState.Reserved, repository.get("indeterminate")),
     ConfirmedProcessInstanceState.Starting,
   );
   await repository.compareAndSetState(
-    "indeterminate",
-    ConfirmedProcessInstanceState.Starting,
+    await judgedIn(ConfirmedProcessInstanceState.Starting, repository.get("indeterminate")),
     ConfirmedProcessInstanceState.Indeterminate,
   );
   await reserve(repository, "integrity-failure");
   await repository.compareAndSetState(
-    "integrity-failure",
-    ConfirmedProcessInstanceState.Reserved,
+    await judgedIn(ConfirmedProcessInstanceState.Reserved, repository.get("integrity-failure")),
     ConfirmedProcessInstanceState.IntegrityFailure,
   );
 

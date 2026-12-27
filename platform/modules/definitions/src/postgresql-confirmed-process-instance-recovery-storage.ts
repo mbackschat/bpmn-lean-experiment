@@ -11,8 +11,7 @@ import {
   encodeDirectIntent,
   encodePublicInstance,
   requireOwnInstance,
-  sameStartCommandBytes,
-  sameIntent,
+  sameConfirmedRecord,
   samePublication,
   snapshotConfirmedPublication,
 } from "./confirmed-process-instance-values.js";
@@ -56,7 +55,7 @@ export async function applyConfirmedRecoveryState(
     expected.instance.processInstanceId,
     true,
   );
-  if (!sameConfirmedRecord(current, expected)) return false;
+  if (current === null || !sameConfirmedRecord(current, expected)) return false;
   const result = await session.query({
     text: `
       UPDATE bpmn_platform.confirmed_process_instances
@@ -109,19 +108,6 @@ export async function confirmProcessInstanceForRecovery(
   ) {
     throw new TypeError("recovery confirmation conflicts with retained identity");
   }
-}
-
-export function sameConfirmedRecord(
-  left: ConfirmedProcessInstanceRecord | null,
-  right: ConfirmedProcessInstanceRecord,
-): boolean {
-  return left !== null &&
-    left.state === right.state &&
-    left.operatePending === right.operatePending &&
-    left.workPending === right.workPending &&
-    samePublication(left, right) &&
-    sameIntent(left.intent, right.intent) &&
-    sameStartCommandBytes(left.startCommandBytes, right.startCommandBytes);
 }
 
 export function directReservation(

@@ -3,6 +3,7 @@ import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./def
 import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 
 import { requireDefinitionDatabaseSchemaEpoch } from "./database-schema-epoch.js";
 import {
@@ -24,6 +25,7 @@ import type {
   NewMessageStartPublicationRecord,
 } from "./message-start-publication-contracts.js";
 import { requireOwnPublication } from "./message-start-publication-values.js";
+import { immediately } from "./sqlite-immediate-transaction.js";
 
 const defaultBusyTimeoutMs = 5_000;
 
@@ -91,18 +93,17 @@ implements MessageStartPublicationRepository {
   }
 
   async compareAndSet(
-    publicationId: string,
-    expected: MessageStartPublicationState,
+    judged: MessageStartPublicationRecord,
     next: MessageStartPublicationState,
   ): Promise<MessageStartPublicationRecord | null> {
-    requireLegalTransition(expected, next);
-    const row = this.#database.prepare(`
-      UPDATE message_start_publications
-      SET state = ?
-      WHERE publication_id = ? AND state = ?
-      RETURNING *
-    `).get(next, publicationId, expected);
-    return row === undefined ? null : requireOwnPublication(publicationId, decodeRecord(row));
+    requireLegalTransition(judged.state, next);
+    return immediately(this.#database, () => {
+      if (!isDeepStrictEqual(this.#get(judged.publicationId), judged)) return null;
+      const row = this.#database.prepare(`
+        UPDATE message_start_publications SET state = ? WHERE publication_id = ? RETURNING *
+      `).get(next, judged.publicationId);
+      return row === undefined ? null : requireOwnPublication(judged.publicationId, decodeRecord(row));
+    });
   }
 
   close(): void {

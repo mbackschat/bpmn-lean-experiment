@@ -137,6 +137,23 @@ export function sameStartCommandBytes(
     left.every((value, index) => value === right[index]);
 }
 
+/** Whether both rows hold the same start, however far each of them came. */
+export function sameStart(left: ConfirmedProcessInstanceRecord, right: ConfirmedProcessInstanceRecord): boolean {
+  return samePublication(left, right) &&
+    sameIntent(left.intent, right.intent) &&
+    sameStartCommandBytes(left.startCommandBytes, right.startCommandBytes);
+}
+
+export function sameConfirmedRecord(
+  left: ConfirmedProcessInstanceRecord,
+  right: ConfirmedProcessInstanceRecord,
+): boolean {
+  return left.state === right.state &&
+    left.operatePending === right.operatePending &&
+    left.workPending === right.workPending &&
+    sameStart(left, right);
+}
+
 export function requireState(value: string): ConfirmedProcessInstanceState {
   if (Object.values(ConfirmedProcessInstanceState).includes(
     value as ConfirmedProcessInstanceState,

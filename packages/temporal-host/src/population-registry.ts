@@ -117,15 +117,15 @@ export function shardRoom(frame: RegistryShardFrame): number {
 }
 
 /**
- * The shard's registrations once one registration was applied or refused: their count at `version`, which the ingress
- * keeps as the shard's latest (`withRegistered`), so a retried Update or an answer out of order never miscounts.
- */
-/**
  * What became of one registration: it is the chain's `current` one, it was `refused` with a code and changed nothing, or
  * a later one of its chain `superseded` it. An earlier registration is never told a later one's verdict.
  */
 export type RegistrationVerdict = { readonly kind: "current" } | { readonly kind: "refused"; readonly code: string } | { readonly kind: "superseded" };
 
+/**
+ * The shard's registrations once one registration was applied or refused: their count at `version`, which the ingress
+ * keeps as the shard's latest (`withRegistered`), so a retried Update or an answer out of order never miscounts.
+ */
 export interface ShardRegistered {
   readonly count: number;
   readonly keys: number;

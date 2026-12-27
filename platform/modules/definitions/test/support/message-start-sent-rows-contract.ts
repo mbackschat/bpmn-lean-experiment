@@ -31,6 +31,7 @@ import type {
   MessageStartPublicationRepository,
   NewMessageStartPublicationRecord,
 } from "@bpmn-lean/platform-definitions";
+import { judgedIn } from "./judged-row.ts";
 
 export type MessageStartRowReader = Readonly<{
   definitions: Pick<DefinitionRepository, "get">;
@@ -403,7 +404,7 @@ function fixtureOver(store: MessageStartRowStore): Fixture {
   const state = async () => (await publications.get(publicationId))?.state;
   const move = async (...states: MessageStartPublicationState[]) => {
     for (const [index, next] of states.slice(1).entries()) {
-      assert.notEqual(await publications.compareAndSet(publicationId, states[index]!, next), null);
+      assert.notEqual(await publications.compareAndSet(await judgedIn(states[index]!, publications.get(publicationId)), next), null);
     }
   };
   return {

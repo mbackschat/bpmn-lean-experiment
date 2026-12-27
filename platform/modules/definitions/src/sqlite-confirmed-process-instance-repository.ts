@@ -24,8 +24,10 @@ import {
   requireDirectEvidencePair,
   requireOwnInstance,
   requireState,
+  sameConfirmedRecord,
   sameIntent,
   samePublication,
+  sameStart,
   sameStartCommandBytes,
   snapshotConfirmedPublication,
   snapshotDirectIntent,
@@ -35,6 +37,7 @@ import {
   confirmedProcessInstancesTableSql,
   requireDefinitionDatabaseSchemaEpoch,
 } from "./database-schema-epoch.js";
+import { immediately } from "./sqlite-immediate-transaction.js";
 
 const defaultBusyTimeoutMs = 5_000;
 /** Exact durable owner for confirmation, direct-start recovery, and subscriber markers. */
@@ -115,33 +118,38 @@ export class SqliteConfirmedProcessInstanceRepository
   }
 
   async compareAndSetState(
-    processInstanceId: string,
-    expected: ConfirmedProcessInstanceState,
+    judged: ConfirmedProcessInstanceRecord,
     next: ConfirmedProcessInstanceState,
   ): Promise<ConfirmedProcessInstanceRecord | null> {
-    requireAllowedTransition(expected, next);
-    const row = this.#database.prepare(`
-      UPDATE confirmed_process_instances
-      SET state = ?,
-        operate_pending = CASE WHEN ? = 'confirmed' THEN 1 ELSE 0 END,
-        work_pending = CASE WHEN ? = 'confirmed' THEN 1 ELSE 0 END
-      WHERE process_instance_id = ? AND state = ?
-      RETURNING *
-    `).get(next, next, next, processInstanceId, expected);
-    return row === undefined ? null : requireOwnInstance(processInstanceId, decodeRow(row));
+    requireAllowedTransition(judged.state, next);
+    const { processInstanceId } = judged.instance;
+    return immediately(this.#database, () => {
+      const current = this.#get(processInstanceId);
+      if (current === null || !sameConfirmedRecord(current, judged)) return null;
+      const pending = next === ConfirmedProcessInstanceState.Confirmed ? 1 : 0;
+      const row = this.#database.prepare(`
+        UPDATE confirmed_process_instances
+        SET state = ?, operate_pending = ?, work_pending = ?
+        WHERE process_instance_id = ?
+        RETURNING *
+      `).get(next, pending, pending, processInstanceId);
+      return row === undefined ? null : requireOwnInstance(processInstanceId, decodeRow(row));
+    });
   }
 
   async acknowledge(
-    processInstanceId: string,
+    delivered: ConfirmedProcessInstanceRecord,
     subscriber: ConfirmedProcessInstanceSubscriber,
   ): Promise<ConfirmedProcessInstanceRecord | null> {
     const column = subscriber === "operate" ? "operate_pending" : "work_pending";
-    this.#database.prepare(`
-      UPDATE confirmed_process_instances
-      SET ${column} = 0
-      WHERE process_instance_id = ? AND state = 'confirmed'
-    `).run(processInstanceId);
-    return await this.get(processInstanceId);
+    const { processInstanceId } = delivered.instance;
+    return immediately(this.#database, () => {
+      const current = this.#get(processInstanceId);
+      if (current?.state !== ConfirmedProcessInstanceState.Confirmed || !sameStart(current, delivered)) return null;
+      this.#database.prepare(`UPDATE confirmed_process_instances SET ${column} = 0 WHERE process_instance_id = ?`)
+        .run(processInstanceId);
+      return this.#get(processInstanceId);
+    });
   }
 
   close(): void {

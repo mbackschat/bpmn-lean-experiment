@@ -118,7 +118,10 @@ export interface PopulationHost {
    * registration. A lost one is left out: its Workflow was deleted, its retention ended, or it closed where nobody can read it.
    */
   deployments(): Promise<readonly RegisteredDeployment[]>;
-  /** The deployment that registered as `deploymentId`, with its program; `null` when it is lost. */
+  /**
+   * The deployment that registered as `deploymentId`, with its program; `null` when it is lost. The ordinal must come from a
+   * registration's answer: the Workflow alone does not tell a deployment from one refused after its Workflow started.
+   */
   registered(deploymentId: number): Promise<RegisteredDeployment | null>;
   /**
    * Submits a command in the population scenario contract's form, `kind` its step kind; its answer once it settled, or

@@ -391,7 +391,7 @@ test("a registration is refused for good by its content or its record alone, and
 });
 
 // The stored bytes were read when they were deployed, so a lower byte limit or a slow parse now says nothing about them.
-test("a stored version this engine's limits keep it from reading is undecided, and one it does not accept fails its integrity", async () => {
+test("a stored version this engine's limits keep it from reading is undecided, and one whose bytes changed fails its integrity", async () => {
   const host = testHost();
   const bytes = await scenarioBytes(intake.path);
   const registration = {

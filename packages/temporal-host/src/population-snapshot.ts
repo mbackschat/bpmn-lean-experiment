@@ -91,8 +91,8 @@ async function nextChains(read: SnapshotReaders, heads: readonly Head[], count: 
 
 /**
  * The page of the snapshot from `from` on, in the kernel's order, holding the chains and then the starts of `deployments`
- * (ascending, as `linearizeReceivers` orders them) until it holds `want` receivers, or its page is full; `next` is
- * `null` once it holds them or nothing is left.
+ * (ascending, as `linearizeReceivers` orders them) until it holds `want` receivers, or its page is full or asked its
+ * count of Workflows; `next` is `null` once it holds them or nothing is left.
  */
 export async function snapshotPage(read: SnapshotReaders, deployments: readonly number[], from: SnapshotCursor | null,
   want: number): Promise<SnapshotPage> {
@@ -109,7 +109,8 @@ export async function snapshotPage(read: SnapshotReaders, deployments: readonly 
     }));
     let position: SnapshotCursor | null = from;
     for (;;) {
-      const batch = await nextChains(read, heads, snapshotLookahead);
+      if (fill.spent) return page(position);
+      const batch = fill.ask(await nextChains(read, heads, snapshotLookahead));
       if (batch.length === 0) break;
       const answers = await Promise.all(batch.map(([, [workflowId]]) => read.chain(workflowId)));
       for (const [index, answer] of answers.entries()) {
@@ -126,7 +127,9 @@ export async function snapshotPage(read: SnapshotReaders, deployments: readonly 
   }
   const ordered = [...deployments].sort((left, right) => left - right);
   for (let index = from?.kind === "starts" ? from.index : 0; index < ordered.length; index += 1) {
-    const answered = await read.deployment(ordered[index]!);
+    if (fill.spent) return page({ kind: "starts", index });
+    const [deploymentId] = fill.ask([ordered[index]!]);
+    const answered = await read.deployment(deploymentId!);
     if (answered === null) {
       lost = withLost(lost, ordered[index]!);
       continue;

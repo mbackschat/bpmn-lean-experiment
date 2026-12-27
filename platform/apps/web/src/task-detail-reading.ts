@@ -7,8 +7,8 @@ import type { WorkApiClient } from "./work-tasks-api.ts";
 /** One reading of a task's details, as the query cache keeps it. */
 export type TaskDetailReading = Readonly<{
   detail: PublicTaskDetail;
-  /** Whether a completion ended without success after this reading had started, so that its form may not be submitted. */
-  outdated: boolean;
+  /** How many completions of the task were known to have ended without success when this reading started. */
+  refusalsBefore: number;
 }>;
 
 type TaskDetailQueryKey = readonly ["work", "task", string, number | null];
@@ -33,20 +33,30 @@ export function taskDetailQuery(api: Pick<WorkApiClient, "getTask">, task: Publi
     queryKey,
     queryFn: task === null
       ? skipToken
-      : async () => ({ detail: await api.getTask(task.task.id), outdated: false }),
+      : async ({ client }) => {
+        const refusalsBefore = refusalsOf(client, task);
+        return { detail: await api.getTask(task.task.id), refusalsBefore };
+      },
   };
 }
 
+/** The completions of each task that ended without success, by its row, for as long as the cache that keeps its readings. */
+const refusals = new WeakMap<QueryClient, Map<string, number>>();
+
+function refusalsOf(client: QueryClient, task: PublicWorkTask): number {
+  return refusals.get(client)?.get(workTaskRowId(task)) ?? 0;
+}
+
 /**
- * Marks the kept reading as outdated until the task has been read again.
+ * Outdates every reading of the task that has started, under whichever claim, so that its form may not be submitted until
+ * the task has been read again.
  *
- * The mark is part of the cached reading, so it lasts as long as what it is about, whichever task or page is shown: a
- * failed reading leaves both, and only a successful one replaces both. A reading under way may have been answered
- * before the refusal. The library drops a cancelled reading's late answer, so whatever succeeds from here on started later.
+ * A reading is judged by when it started and not marked in the cache: one under way may have been answered before the
+ * refusal, and the library can no longer drop an answer that has settled its request.
  */
-export function outdateTaskDetail(client: QueryClient, queryKey: TaskDetailQueryKey): void {
-  void client.cancelQueries({ queryKey, exact: true });
-  client.setQueryData<TaskDetailReading>(queryKey, (reading) => reading && { ...reading, outdated: true });
+export function outdateTaskDetail(client: QueryClient, task: PublicWorkTask): void {
+  const counts = refusals.get(client) ?? new Map<string, number>();
+  refusals.set(client, counts.set(workTaskRowId(task), refusalsOf(client, task) + 1));
 }
 
 export const TaskDetailCurrentness = {
@@ -57,7 +67,7 @@ export const TaskDetailCurrentness = {
 
 export type TaskDetailCurrentness = typeof TaskDetailCurrentness[keyof typeof TaskDetailCurrentness];
 
-export function taskDetailCurrentness(shown: TaskDetailReading, isReading: boolean): TaskDetailCurrentness {
-  if (!shown.outdated) return TaskDetailCurrentness.Current;
+export function taskDetailCurrentness(client: QueryClient, task: PublicWorkTask, shown: TaskDetailReading, isReading: boolean): TaskDetailCurrentness {
+  if (shown.refusalsBefore === refusalsOf(client, task)) return TaskDetailCurrentness.Current;
   return isReading ? TaskDetailCurrentness.Checking : TaskDetailCurrentness.Unconfirmed;
 }

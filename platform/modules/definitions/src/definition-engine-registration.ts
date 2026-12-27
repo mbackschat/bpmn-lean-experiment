@@ -6,17 +6,26 @@ import { DefinitionRegistrationNotTakenError, DefinitionRegistrationUndecidedErr
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type { DefinitionEngineRegistration, DefinitionMetadata } from "./contracts.js";
 
+/** What becomes of a version the engine makes no registrable program of, while no record tells that it was registered. */
+export enum UnproducibleVersion {
+  /** It ends as refused, so that the later versions of its process can register: for a deploy, the operator's own act. */
+  Refuse,
+  /** It stays pending, since an engine before an update may have sent it, and that sending may still arrive. */
+  LeavePending,
+}
+
 /**
  * Registers one stored version with the engine from its retained exact artifacts and answers the registration to
  * record. The engine answers a repeated registration as the first, so every caller may register a version again
  * until an answer is recorded. A recorded one is never asked for again, so only an answer that every later registration
  * would get is one: a registration the engine had no room for throws `DefinitionRegistrationNotTakenError`, and one it
- * refused for this deployment's settings or for the moment `DefinitionRegistrationUndecidedError`.
+ * refused for this deployment's settings or for the moment, or a version left pending, `DefinitionRegistrationUndecidedError`.
  */
 export async function registerRetainedDefinitionVersion(
   registrar: DefinitionVersionRegistrar,
   definition: DefinitionMetadata,
   retained: RetainedDefinitionArtifacts,
+  unproducible: UnproducibleVersion,
 ): Promise<DefinitionEngineRegistration> {
   const result = await registrar.registerDefinitionVersion({
     bytes: retained.bytes,
@@ -33,6 +42,9 @@ export async function registerRetainedDefinitionVersion(
     case DefinitionRegistrationStatus.Refused:
     case DefinitionRegistrationStatus.IntegrityFailure:
       return { state: "refused", code: result.failure.code };
+    case DefinitionRegistrationStatus.Unproducible:
+      if (unproducible === UnproducibleVersion.Refuse) return { state: "refused", code: result.failure.code };
+      throw new DefinitionRegistrationUndecidedError(definition, result.failure.code, FailureDiagnosis.EngineRegistrationUndecided);
     case DefinitionRegistrationStatus.Undecided:
       throw new DefinitionRegistrationUndecidedError(definition, result.failure.code,
         result.failure.code === definitionRegistrationSettingsCode ? FailureDiagnosis.EngineSettings : FailureDiagnosis.EngineRegistrationUndecided);

@@ -100,7 +100,7 @@ export function registerScheduleCancellationContract(
 
   for (const [who, late] of [
     ["request", (fixture) => fixture.service().delete(fixture.reference)],
-    ["recovery", async (fixture) => { await fixture.recover(); }],
+    ["recovery", async (fixture) => { await fixture.recover(1); }],
   ] as ReadonlyArray<readonly [string, (fixture: Awaited<ReturnType<typeof scheduleFixture>>) => Promise<unknown>]>) {
     for (const answered of [true, false]) {
       scenario(`the paused create a ${who} sent before the cleanup is removed after it, its reply ${answered ? "received" : "lost"}`, async (fixture) => {
@@ -115,6 +115,28 @@ export function registerScheduleCancellationContract(
         assert.equal((await fixture.schedules.get(fixture.reference))?.cleanupComplete, true);
         held.release();
         await stale;
+        assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "absent"]);
+      });
+
+      scenario(`the paused create a ${who} sent is removed while another's cleanup is not yet recorded, its reply ${answered ? "received" : "lost"}`, async (fixture) => {
+        await fixture.reserveInterrupted();
+        await fixture.schedules.requestCancellation(fixture.reference);
+        fixture.at(longAfter);
+        const [held, deleted] = [gate(), gate()];
+        fixture.beforeNextCreate(held.pass, answered);
+        const stale = late(fixture).catch((error: unknown) => assert.match(String(error), /reply was lost/u));
+        await held.reached;
+        const cleaning = fixture.service({ delete: async (request) => {
+          const gone = await fixture.gateway.delete(request);
+          await deleted.pass();
+          return gone;
+        } }).delete(fixture.reference);
+        await deleted.reached;
+        held.release();
+        await stale;
+        deleted.release();
+        await cleaning;
+        assert.equal((await fixture.schedules.get(fixture.reference))?.cleanupComplete, true);
         assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "absent"]);
       });
     }
@@ -280,7 +302,7 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
     /** Whether recovery tries again after `failure`: a local platform does at its next start, the worker unless it failed for good. */
     retries: (failure: unknown) => failure instanceof Error ||
       (failure as PostgresqlDefinitionsRecoveryStepResult).kind === PostgresqlDefinitionsRecoveryStepKind.Retry,
-    recover: () => store.recover(service(), gateway),
+    recover: (steps?: number) => store.recover(service(), gateway, steps),
     /** Leaves the row reserved at the host, the platform having stopped before or after its create call. */
     reserveInterrupted: async (when: "before" | "after" = "before") => {
       const stopped = service({ createOrCompare: async (request) => {

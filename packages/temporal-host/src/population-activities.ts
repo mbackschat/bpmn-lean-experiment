@@ -192,10 +192,18 @@ function shardStart(client: Client, population: string, key: string, taskQueue: 
 }
 
 /**
+ * Ends a scan whose attempt was cancelled. The attempt has settled by then (`settlingOnCancellation`), but its loop would
+ * ask all the rest beside the next attempt, which begins the page again and needs the same Worker's answers.
+ */
+function unlessCancelled(): void {
+  Context.current().cancellationSignal.throwIfAborted();
+}
+
+/**
  * The answers `read` gives for the chains `lookup` finds from `at` on, shard by shard and in a shard by Workflow ID, while
- * `fill` takes them, and the cursor past the last chain before the one the page has no room for, `null` when every chain
- * joined. A chain answering `null` reaches nothing and stays out of the page, as the driver reads only the chains a scan
- * reaches; a shard that never started holds no chain.
+ * `fill` takes them and may ask on, and the cursor past the last chain before the one the page has no room for or does not
+ * ask, `null` when every chain was read. A chain answering `null` reaches nothing and stays out of the page, as the driver
+ * reads only the chains a scan reaches; a shard that never started holds no chain.
  */
 async function chainPage<E>(client: Client, population: string, lookup: RegistryLookup, at: ScanCursor, fill: PageFill,
   read: (workflowId: string) => Promise<E | null>): Promise<readonly [readonly E[], ScanCursor | null]> {
@@ -205,17 +213,20 @@ async function chainPage<E>(client: Client, population: string, lookup: Registry
     const handle = shardHandle(client, population, shard);
     let after = shard === at.shard ? at.after : null;
     for (let more = true; more;) {
+      if (fill.spent) return [entries, { shard, after, deployment: 0 }];
+      unlessCancelled();
       const page = await unlessGone(() => handle.query(registryLookupQuery, keyed, after));
       if (page === null) break;
-      const answers = await Promise.all(page.chains.map(read));
+      const asked = fill.ask(page.chains);
+      const answers = await Promise.all(asked.map(read));
       for (const [index, answer] of answers.entries()) {
         if (answer !== null) {
           if (!fill.take(answer)) return [entries, { shard, after, deployment: 0 }];
           entries.push(answer);
         }
-        after = page.chains[index]!;
+        after = asked[index]!;
       }
-      more = page.more;
+      more = page.more || asked.length < page.chains.length;
     }
   }
   return [entries, null];
@@ -226,16 +237,21 @@ async function deploymentPage<E>(deployments: readonly number[], from: number, f
   read: (deploymentId: number) => Promise<E | null>): Promise<readonly [readonly E[], AskedDeployments, ScanCursor | null]> {
   const entries: E[] = [];
   let lost: AskedDeployments = {};
-  for (let start = from; start < deployments.length; start += registryCapacity.pageEntries) {
-    const answers = await Promise.all(deployments.slice(start, start + registryCapacity.pageEntries).map(read));
+  const at = (deployment: number): ScanCursor => ({ shard: registryCapacity.shards, after: null, deployment });
+  for (let start = from; start < deployments.length;) {
+    if (fill.spent) return [entries, lost, at(start)];
+    unlessCancelled();
+    const asked = fill.ask(deployments.slice(start, start + registryCapacity.pageEntries));
+    const answers = await Promise.all(asked.map(read));
     for (const [index, answer] of answers.entries()) {
       if (answer === null) {
-        lost = withLost(lost, deployments[start + index]!);
+        lost = withLost(lost, asked[index]!);
         continue;
       }
-      if (!fill.take(answer)) return [entries, lost, { shard: registryCapacity.shards, after: null, deployment: start + index }];
+      if (!fill.take(answer)) return [entries, lost, at(start + index)];
       entries.push(answer);
     }
+    start += asked.length;
   }
   return [entries, lost, null];
 }
@@ -264,11 +280,19 @@ function snapshot(client: Client, request: SnapshotRequest): Promise<SnapshotPag
   const keyed = keyedLookup(action.lookup);
   return snapshotPage({
     shards: registryCapacity.shards,
-    // A shard that never started holds no chain.
-    lookup: async (shard, after, limit) =>
-      await unlessGone(() => shardHandle(client, population, shard).query(registryIdentityLookupQuery, keyed, after, limit)) ?? { chains: [], more: false },
-    chain: (workflowId) => chainSignals(client, action, workflowId),
-    deployment: (deploymentId) => deploymentSignals(client, population, action, deploymentId),
+    lookup: async (shard, after, limit) => {
+      unlessCancelled();
+      // A shard that never started holds no chain.
+      return await unlessGone(() => shardHandle(client, population, shard).query(registryIdentityLookupQuery, keyed, after, limit)) ?? { chains: [], more: false };
+    },
+    chain: async (workflowId) => {
+      unlessCancelled();
+      return chainSignals(client, action, workflowId);
+    },
+    deployment: async (deploymentId) => {
+      unlessCancelled();
+      return deploymentSignals(client, population, action, deploymentId);
+    },
   }, action.deployments, request.from, request.want);
 }
 
@@ -330,13 +354,20 @@ function failingForGood(error: unknown): never {
 
 // What each read of a closed chain finds in the server's records of its last Run, `undefined` when only a replay could tell.
 
+/** Keeps the failure of a Query in the Activity's log although the read of the chain `workflowId` was answered without it. */
+const queryReplaced = (workflowId: string) => (error: unknown): void => {
+  Context.current().log.warn("a closed chain answered no Query; the server's records of its last Run answer in its place", { workflowId, error });
+};
+
 /** What the delivery `deliveryId` did, `null` when no Run took it. */
 async function deliveryRecorded({ args, taken }: ClosedRun, deliveryId: string): Promise<ReachOutcome | null | undefined> {
+  const earlier = args.kind === RunKind.Continue ? answerIn(args.carry, deliveryId) as ReachOutcome | null : null;
+  if (earlier !== null) return earlier;
   const last = await taken(deliveryUpdateId(deliveryId));
   switch (last.kind) {
     case "answered": return (last.answer as Told<ReachOutcome>).outcome;
     case "unanswered": return undefined;
-    case "never": return args.kind === RunKind.Continue ? answerIn(args.carry, deliveryId) as ReachOutcome | null : null;
+    case "never": return null;
   }
 }
 
@@ -366,7 +397,7 @@ async function intentsRecorded({ args, tasked, taken }: ClosedRun, revision: num
 function closedStart(client: Client, workflowId: string): Promise<ReachOutcome | null> {
   const handle = client.workflow.getHandle(workflowId);
   return committedBy(client, workflowId,
-    async () => await readPages((from) => handle.query(populationStartOutcomeQuery, from)) as ReachOutcome | null, startRecorded);
+    async () => await readPages((from) => handle.query(populationStartOutcomeQuery, from)) as ReachOutcome | null, startRecorded, queryReplaced(workflowId));
 }
 
 /**
@@ -460,7 +491,7 @@ export function createPopulationActivities(): PopulationActivities {
       // Run's. A read that fails leaves that open, so it is repeated and never read as `gone`.
       const recorded = await unlessGone(() => committedBy(client, request.workflowId,
         async () => await readPages((from) => handle.query(recordedAnswerQuery, request.deliveryId, from)) as ReachOutcome | null,
-        (run) => deliveryRecorded(run, request.deliveryId)));
+        (run) => deliveryRecorded(run, request.deliveryId), queryReplaced(request.workflowId)));
       return ofClosed(recorded ?? { kind: "gone" });
     },
     startPopulation: async (request) => {
@@ -497,7 +528,7 @@ export function createPopulationActivities(): PopulationActivities {
       const handle = client.workflow.getHandle(request.workflowId);
       return unlessGone(() => committedBy(client, request.workflowId,
         async () => await readPages((from) => handle.query(pendingIntentsQuery, request.revision, from)) as HeldIntents | null,
-        (run) => intentsRecorded(run, request.revision)));
+        (run) => intentsRecorded(run, request.revision), queryReplaced(request.workflowId)));
     },
     settlePopulationEmit: async (request) => {
       const { client } = Context.current();

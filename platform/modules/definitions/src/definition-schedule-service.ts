@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
 import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -20,6 +22,7 @@ import {
 import {
   cloneDefinitionReference,
   cloneScheduleReference,
+  isTerminalSchedule,
   projectDefinitionSchedule,
   requireCanonicalDueAt,
   requireDefinitionReference,
@@ -359,8 +362,7 @@ export class DefinitionScheduleService {
     switch (record.state) {
       case DefinitionScheduleState.Creating: {
         const dispatched = await this.#dependencies.schedules.compareAndSet(
-          record.reference,
-          DefinitionScheduleState.Creating,
+          record,
           { state: DefinitionScheduleState.CreatingHost },
         );
         if (dispatched !== null) {
@@ -420,10 +422,10 @@ export class DefinitionScheduleService {
   }
 
   /**
-   * Applies a host answer to the row it was asked for. A row that moved on meanwhile is reconciled anew: its lifecycle only
-   * goes forward, and what the host answered for the earlier state, such as an unexpected pause, says nothing against it.
-   * One that was even cleaned up meanwhile has nobody left to remove a Schedule this call created, answered or not, and
-   * Temporal keeps a paused one for good, so it is deleted here.
+   * Applies a host answer to the row it was asked for. A row that is another by now is reconciled anew: its lifecycle only
+   * goes forward, and what the host answered for the earlier one, such as an unexpected pause, says nothing against it.
+   * One that has its outcome was perhaps cleaned up before this call created a Schedule, answered or not, whether that is
+   * recorded yet or not; nobody else would remove it, and Temporal keeps a paused one for good, so it is deleted here.
    */
   async #judge(
     record: DefinitionScheduleRecord,
@@ -433,9 +435,9 @@ export class DefinitionScheduleService {
   ): Promise<DefinitionScheduleRecord> {
     const [answer] = await Promise.allSettled([call]);
     const current = await this.#requireCurrent(record.reference);
-    if (current.cleanupComplete) await this.#dependencies.host.delete(input);
+    if (isTerminalSchedule(current.state)) await this.#dependencies.host.delete(input);
     if (answer.status === "rejected") throw answer.reason;
-    return current.state === record.state
+    return isDeepStrictEqual(current, record)
       ? await this.#applyHostResult(current, answer.value, input, paused)
       : await this.#reconcileLifecycle(current, input.bytes);
   }
@@ -467,8 +469,7 @@ export class DefinitionScheduleService {
         }
         if (record.state === DefinitionScheduleState.CreatingHost) {
           const scheduled = await this.#dependencies.schedules.compareAndSet(
-            record.reference,
-            DefinitionScheduleState.CreatingHost,
+            record,
             { state: DefinitionScheduleState.Scheduled },
           );
           return scheduled ?? await this.#reconcileCurrent(record.reference);
@@ -488,8 +489,7 @@ export class DefinitionScheduleService {
         // The action won any cancellation; the row keeps its state until the engine answers the firing.
         if (record.state === DefinitionScheduleState.CreatingHost) {
           const scheduled = await this.#dependencies.schedules.compareAndSet(
-            record.reference,
-            DefinitionScheduleState.CreatingHost,
+            record,
             { state: DefinitionScheduleState.Scheduled },
           );
           return scheduled ?? await this.#reconcileCurrent(record.reference);
@@ -557,8 +557,7 @@ export class DefinitionScheduleService {
       );
     }
     const terminal = await this.#dependencies.schedules.compareAndSet(
-      record.reference,
-      record.state,
+      record,
       { state, processLocator: outcome.processLocator ?? null, refusalCode: outcome.refusalCode ?? null },
     );
     if (terminal === null) {
@@ -571,23 +570,15 @@ export class DefinitionScheduleService {
     record: DefinitionScheduleRecord,
     knownBytes?: Uint8Array,
   ): Promise<DefinitionScheduleRecord> {
-    if (record.cleanupComplete) {
-      return record;
-    }
-    if (
-      record.state !== DefinitionScheduleState.Started &&
-      record.state !== DefinitionScheduleState.Refused &&
-      record.state !== DefinitionScheduleState.Missed &&
-      record.state !== DefinitionScheduleState.Cancelled
-    ) {
+    if (record.cleanupComplete || !isTerminalSchedule(record.state)) {
       return record;
     }
     const input = await this.#hostInput(record, knownBytes);
     if (!await this.#dependencies.host.delete(input)) return record;
-    return (await this.#dependencies.schedules.markCleanupComplete(
-      record.reference,
-      record.state,
-    )) ?? await this.#requireCurrent(record.reference);
+    return (await this.#dependencies.schedules.compareAndSet(
+      record,
+      { state: record.state, cleanupComplete: true },
+    )) ?? await this.#reconcileCurrent(record.reference);
   }
 
   async #hostInput(

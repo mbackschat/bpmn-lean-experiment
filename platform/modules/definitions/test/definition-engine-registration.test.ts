@@ -33,7 +33,7 @@ const encoder = new TextEncoder();
 const unreported = { reportFailure: (error: unknown): never => { throw error; } };
 
 /** What the scripted engine does with the next registration of `processId/version`. */
-type Answer = "register" | "refuse" | "undecide" | "busy" | "unavailable";
+type Answer = "register" | "refuse" | "unproducible" | "undecide" | "busy" | "unavailable";
 
 /** A compiler that admits every source as the process its text names before `:`, and a scripted engine registrar. */
 class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
@@ -72,6 +72,8 @@ class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
         return { status: DefinitionRegistrationStatus.Registered };
       case "refuse":
         return { status: DefinitionRegistrationStatus.Refused, failure: { code: "deployment.messageStartName", evidence: "refused" } };
+      case "unproducible":
+        return { status: DefinitionRegistrationStatus.Unproducible, failure: { code: "definitionCompilationRejected", evidence: "start.condition" } };
       case "undecide":
         return { status: DefinitionRegistrationStatus.Undecided, failure: { code: "host.population.configurationConflict", evidence: "refused" } };
       case "busy":
@@ -181,6 +183,32 @@ test("a version whose registration a setting refuses stays pending, is told to t
     engine.requests.length = 0;
     await service.reconcileAll(unreported);
     assert.deepEqual(engine.requests, ["P/1", "P/2"]);
+  });
+});
+
+// Another engine may have registered it, its answer still on its way; a verdict would stand against that registration for good.
+test("recovery leaves a version pending that the engine compiles no more, and the next deploy of its process ends it as refused", async () => {
+  await withService(async (service, engine) => {
+    engine.answer("P/1", "unavailable", "unproducible", "unproducible");
+    await assert.rejects(deploy(service, "P", "1"), /engine unavailable/u);
+    const reported: unknown[] = [];
+    await service.reconcileAll({ reportFailure: (error) => reported.push(error) });
+    assert.deepEqual(reported.map(undecided(FailureDiagnosis.EngineRegistrationUndecided)), [true]);
+    assert.deepEqual(await listedVersions(service, "P"), [1]);
+    await deploy(service, "P", "2");
+    assert.deepEqual(await listedVersions(service, "P"), [2]);
+    engine.requests.length = 0;
+    await service.reconcileAll(unreported);
+    assert.deepEqual(engine.requests, []);
+  });
+});
+
+test("a deployed version of which the engine makes no program it can register is recorded as refused at once", async () => {
+  await withService(async (service, engine) => {
+    engine.answer("P/1", "unproducible");
+    await assert.rejects(deploy(service, "P", "1"), (error: unknown) =>
+      error instanceof DefinitionEngineRegistrationError && error.code === "definitionCompilationRejected");
+    assert.deepEqual(await listedVersions(service, "P"), []);
   });
 });
 

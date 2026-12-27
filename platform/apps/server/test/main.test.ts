@@ -77,6 +77,21 @@ test("closes once when listen fails", async () => {
   assert.equal(lifecycle.listenerCount("SIGTERM"), 0);
 });
 
+// The runner fails a test that leaves a rejection nobody awaits.
+test("reports both failures when a signal comes during a listen that fails and the close fails too", async () => {
+  const lifecycle = new EventEmitter();
+  const listen = Promise.withResolvers<string>();
+  const running = runPlatformServer(environment, {
+    createServer: async () => ({ listen: async () => await listen.promise, close: async () => { throw new Error("close failed"); } }) as never,
+    lifecycle: lifecycle as never,
+  });
+  while (lifecycle.listenerCount("SIGTERM") === 0) await new Promise((resolve) => { setImmediate(resolve); });
+  lifecycle.emit("SIGTERM");
+  listen.reject(new Error("listen failed"));
+  await assert.rejects(running, (error: unknown) => /listen failed/u.test(String((error as { errors?: unknown[] }).errors ?? error)));
+  await new Promise((resolve) => { setImmediate(resolve); });
+});
+
 test("closes when publishing the origin fails", async () => {
   const lifecycle = new EventEmitter();
   let closeCalls = 0;

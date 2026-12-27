@@ -52,16 +52,17 @@ export interface ClosedRun {
  * What `ask` reads of the chain `workflowId` by a Query. When that fails and the chain closed for good, what `recorded`
  * finds in the server's records of its last Run, unless that is `undefined`: then only a replay could tell, and the
  * Query's failure is thrown. The failure itself says nothing of the chain, whatever it is, since a Worker's own defect or
- * a lost connection fails a Query as well.
+ * a lost connection fails a Query as well; `replaced` is told the one that an answer from the records would hide.
  */
 export async function committedBy<T>(client: Client, workflowId: string, ask: () => Promise<T>,
-  recorded: (run: ClosedRun) => Promise<T | undefined>): Promise<T> {
+  recorded: (run: ClosedRun) => Promise<T | undefined>, replaced?: (error: unknown) => void): Promise<T> {
   try {
     return await ask();
   } catch (error) {
     const run = await lastRunClosed(client, workflowId);
     const found = run === null ? undefined : await recorded(run);
     if (found === undefined) throw error;
+    replaced?.(error);
     return found;
   }
 }
@@ -85,14 +86,22 @@ async function lastRunClosed(client: Client, workflowId: string): Promise<Closed
 
 /**
  * What the closed Run `runId` did with the Update `updateId`. The server finds an Update a closed Run accepted, and no other
- * (Server 1.31.2, `service/history/api/pollupdate/api.go`, `update/registry.go` 205-220 and 455-481).
+ * (Server 1.31.2, `service/history/api/pollupdate/api.go`, `update/registry.go` 205-220 and 455-481). It answers alike
+ * for a Run it removed since that Run was read, so only a Run that still stands afterwards shows that it took nothing.
  */
 async function takenBy(client: Client, workflowId: string, runId: string, updateId: string): Promise<Taken> {
+  const run = client.workflow.getHandle(workflowId, runId);
   try {
-    return { kind: "answered", answer: await client.workflow.getHandle(workflowId, runId).getUpdateHandle(updateId).result() };
+    return { kind: "answered", answer: await run.getUpdateHandle(updateId).result() };
   } catch (error) {
-    if (error instanceof WorkflowNotFoundError) return { kind: "never" };
     if (error instanceof WorkflowUpdateFailedError) return { kind: "unanswered" };
+    if (!(error instanceof WorkflowNotFoundError)) throw error;
+  }
+  try {
+    await run.describe();
+  } catch (error) {
+    if (error instanceof WorkflowNotFoundError) throw new Error(`Temporal removed the Run ${runId} of ${workflowId} while it was read`, { cause: error });
     throw error;
   }
+  return { kind: "never" };
 }

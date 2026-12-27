@@ -337,6 +337,29 @@ test("a deployment that closed after its Query failed is asked once more, since 
   assert.deepEqual(await asked("TERMINATED", neverAnswers[1], { held: true }), { answer: { held: true } });
 });
 
+test("the Run that was described as closed is the one asked once more, whatever Run the Workflow has by then", async () => {
+  const runs: (string | undefined)[] = [];
+  /** Asked by the Workflow's ID alone, the server puts the Query to a Run that fails its Workflow Task; the closed one answers. */
+  const handleOf = (_workflowId: string, runId?: string) => ({
+    query: async () => {
+      runs.push(runId);
+      if (runId === undefined) throw neverAnswers[1];
+      return { held: true };
+    },
+    describe: async () => ({ runId: "closed", status: { name: "TERMINATED", code: status.TERMINATED } }),
+  });
+  assert.deepEqual(await askDeployment({ workflow: { getHandle: handleOf } } as unknown as Client, "P", 1, async (deployment) => deployment.query("summary")),
+    { answer: { held: true } });
+  assert.deepEqual(runs, [undefined, "closed"]);
+});
+
+test("another failed precondition is thrown to be asked again, also when the closed Run is asked once more", async () => {
+  for (const error of [failed(9, "Namespace: default is active in cluster: other"), failed(9, "Workflow state is not ready to handle the request.")]) {
+    await assert.rejects(asked("TERMINATED", error), error);
+    await assert.rejects(asked("TERMINATED", neverAnswers[1], error), error);
+  }
+});
+
 test("a request that waits for a lost deployment becomes free once its Activity can tell", async () => {
   let old = true;
   /** The scan as it was before it could tell a lost deployment: it only failed, and was asked again. */
