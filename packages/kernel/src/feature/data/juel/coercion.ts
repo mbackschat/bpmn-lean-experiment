@@ -259,10 +259,14 @@ function decimalText(source: string): Eval<Decimal> {
   return ok([sign === "-" ? -coefficient : coefficient, scale]);
 }
 
-/** `Double.valueOf` acceptance after `String.trim`; the Double itself is never built. */
+/**
+ * `Double.valueOf` acceptance after `String.trim`; the Double itself is never built. The pattern splits a run of digits
+ * at one place only: with the point optional between two runs, 100,000 digits before another letter took 17 s to refuse
+ * (Node 26.14, 2026-12-27).
+ */
 function doubleText(source: string): boolean {
   const trimmed = javaTrim(source);
-  return /^[+-]?(?:NaN|Infinity|(?:(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|0[xX](?:[0-9a-fA-F]+\.?|[0-9a-fA-F]*\.[0-9a-fA-F]+)[pP][+-]?[0-9]+)[fFdD]?)$/u
+  return /^[+-]?(?:NaN|Infinity|(?:(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|0[xX](?:[0-9a-fA-F]+\.?|[0-9a-fA-F]*\.[0-9a-fA-F]+)[pP][+-]?[0-9]+)[fFdD]?)$/u
     .test(trimmed);
 }
 
