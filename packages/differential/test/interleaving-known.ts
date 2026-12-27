@@ -24,8 +24,8 @@ const judged = (verdict: Verdict, workload: () => Promise<Runnable>, plan: Parti
   (await replay({ workload: await workload(), plan: { ...nothing, ...plan } })).verdict === verdict;
 const signal: Json = { kind: "broadcast", commandId: "send", address: { name: "M" }, variables: [] };
 
-/** The lost answers that show entry A: a caller's input to an instance, sent again. */
-export const sparesA = ({ actor, label }: Move): boolean => actor.startsWith("client of ") && label.includes(" Process ");
+/** The lost answers that show entry A: a caller's input to an instance, sent again, the instance named by its Workflow ID until it started. */
+export const sparesA = ({ actor, label }: Move): boolean => actor.startsWith("client of ") && / (?:Process |bpmn-process-)/u.test(label);
 
 const hour = 3_600_000;
 const startOf = (instanceId: string): JsonValue => ({ kind: "start", commandId: "start", instanceId, variables: [] });
