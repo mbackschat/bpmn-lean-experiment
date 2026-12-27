@@ -37,12 +37,12 @@ const receiver = (() => {
   return JSON.stringify(first);
 })();
 
-const enqueue = (state: State, commandId: string, kind: "broadcast" | "publish", command: JsonValue) =>
+const enqueue = (state: State, commandId: string, kind: "broadcast" | "evaluateConditions" | "publish", command: JsonValue) =>
   population.enqueueCommand(frame, state, commandId, kind, command, digest, []);
 
-/** The ingress about to scan for the broadcast, beside a queue filled with what it admits. */
-function scanning(identityBytes: number, broadcast: { readonly commandId: string } & JsonValue = recall): State {
-  const first = enqueue({ ...population.emptyIngress, identityBytes, identifierBytes: 20 }, broadcast.commandId, "broadcast", broadcast);
+/** The ingress about to scan for `command`, beside a queue filled with what it admits. */
+function scanning(identityBytes: number, command: { readonly commandId: string } & JsonValue = recall, kind: "broadcast" | "evaluateConditions" = "broadcast"): State {
+  const first = enqueue({ ...population.emptyIngress, deployments: 1, currentIds: [1], identityBytes, identifierBytes: 20 }, command.commandId, kind, command);
   assert.ok("state" in first);
   let [state] = advancedPastRecords(population, port, frame, first.state, 1);
   for (let bytes = 60_000, index = 0; bytes >= 1;) {
@@ -95,28 +95,51 @@ type Fence = ReturnType<typeof fenceOf>;
 const accept = async (fence: Fence, count: number) => {
   for (let index = 0; index < count; index += 1) await fence.accept(noLoad, () => undefined);
 };
-/** `state` once the next receiver committed and threw nothing. */
-function reached(fence: Fence, state: State): State {
+const updates = updateBudget.perRun - updateBudget.margin;
+/** The most Updates of a receiver the fence takes beside `state`, below 0 where the Run lacks as many already. */
+function room(fence: Fence, state: State): number {
+  let [taken, refused]: [number, number] = [-updateBudget.perRun, updateBudget.perRun];
+  while (refused - taken > 1) {
+    const middle = Math.floor((taken + refused) / 2);
+    if (fence.lacks(state, middle, noLoad, "receiver") === null) taken = middle;
+    else refused = middle;
+  }
+  return taken;
+}
+/** The receivers the fence keeps the Run's Updates for, those until the ingress can carry `state` again. */
+const needed = (fence: Fence, state: State): number => (updates - fence.acceptedUpdates - room(fence, state)) / updateBudget.receiver;
+/** Whether they are `receivers`, asked twice instead of searched. */
+const needs = (fence: Fence, state: State, receivers: number): boolean => {
+  const left = updates - fence.acceptedUpdates - receivers * updateBudget.receiver;
+  return fence.lacks(state, left, noLoad, "receiver") === null && fence.lacks(state, left + 1, noLoad, "receiver") !== null;
+};
+
+type Outcome = Extract<import("../src/population.ts").Answer, { kind: "reached" }>["outcome"];
+const committed: Outcome = { kind: "committed", instanceId: "", intents: [] };
+/** `state` once the next receiver answered `outcome` and threw nothing, or `null` without one. */
+function reachedAs(fence: Fence, state: State, outcome: Outcome): State | null {
   const [next, action] = population.advance(port, frame, state, 1);
-  assert.ok(action?.kind === "deliver" || action?.kind === "start");
-  const after = population.answer(port, frame, next, { kind: "reached", outcome: { kind: "committed", instanceId: "", intents: [] } },
-    populationCapacity.receivers);
-  fence.reachedNext(next, after, true);
+  if (action?.kind !== "deliver" && action?.kind !== "start") return null;
+  const after = population.answer(port, frame, next, { kind: "reached", outcome }, populationCapacity.receivers);
+  fence.reachedNext(next, after, outcome.kind === "committed");
   return after;
 }
+const reached = (fence: Fence, state: State): State => reachedAs(fence, state, committed) ?? assert.fail("no receiver is left");
 
 for (const [identityLength, workflowIdLength] of [[36, 85], [36, 1_000], [100, 400]] as const) {
   test(`identities of ${String(identityLength)} and Workflow IDs of ${String(workflowIdLength)}: the need falls by one with each receiver reached, and at none the ingress can carry the fan-out`, () => {
     let state = scanned(identityLength, workflowIdLength);
     const fence = fenceOf(state);
-    const needed = fence.needed(state);
-    assert.ok(needed > 500, String(needed));
-    for (let index = 0; index < needed; index += 1) {
+    const most = needed(fence, state);
+    assert.ok(most > 500, String(most));
+    for (let index = 0; index < most; index += 1) {
+      assert.equal(fence.fits(state), false);
       state = reached(fence, state);
-      assert.equal(fence.needed(state), needed - index - 1);
+      assert.ok(needs(fence, state, most - index - 1), `after ${String(index + 1)} of ${String(most)}`);
     }
+    assert.ok(fence.fits(state));
     assert.notEqual(carry.fittedIngress(port, frame, state), null);
-    assert.ok(fenceOf(state).needed(state) <= 1, "a walk begun here tells the same");
+    assert.ok(needed(fenceOf(state), state) <= 1, "a walk begun here tells the same");
   });
 }
 
@@ -127,12 +150,12 @@ for (const [name, begin] of [
   ["starts a thrower of 36 bytes cascades to", () => cascading(36, snapshotOf(900))],
   ["starts a thrower of 700 bytes cascades to", () => cascading(700, snapshotOf(900))],
 ] as const) {
-  test(`${name}: the walk tells what the fan-out weighs once each receiver was reached, and at no need the ingress can carry it`, () => {
+  test(`${name}: the walk tells what the fan-out weighs once each receiver was reached, and where it fits the ingress can carry it`, () => {
     let state = begin();
     const fence = fenceOf(state);
     const walk = carry.fanOutWalk(port, frame, state.current!);
-    const needed = fence.needed(state);
-    assert.ok(needed > 100 && walk.freed.length >= needed, String([needed, walk.freed.length]));
+    const most = needed(fence, state);
+    assert.ok(most > 100 && walk.freed.length >= most, String([most, walk.freed.length]));
     let carried = 0;
     // The last receiver also frees the emission they share, which the walk leaves out.
     for (const [index, freed] of walk.freed.slice(0, -1).entries()) {
@@ -141,7 +164,7 @@ for (const [name, begin] of [
         const weighs = heldBytes(state) - (walk.bytes - freed);
         assert.ok(weighs >= -9 && weighs <= countedDigits, `${String(weighs)} bytes more than told after ${String(index + 1)}`);
       }
-      if (fence.needed(state) > 0) continue;
+      if (!fence.fits(state)) continue;
       if (carried % 50 === 0) assert.notEqual(carry.fittedIngress(port, frame, state), null);
       carried += 1;
     }
@@ -151,21 +174,21 @@ for (const [name, begin] of [
 test("a cascade that outgrows what the ingress can carry needs the receivers until it shrank again, those behind it included", () => {
   let state = cascading(700, snapshotOf(100), Array.from({ length: 100 }, (_, index) => waiting(String(index).padStart(36, "I"), String(index).padEnd(1_200, "w"))));
   const fence = fenceOf(state);
-  const needs = [fence.needed(state)];
-  while (needs.length <= 200) {
+  const told = [needed(fence, state)];
+  while (told.length <= 200) {
     state = reached(fence, state);
-    needs.push(fence.needed(state));
+    told.push(needed(fence, state));
   }
-  const outgrown = needs.findIndex((need) => need > 0);
-  assert.ok(outgrown > 0 && outgrown < 100, needs.join());
-  const most = needs[outgrown]!;
+  const outgrown = told.findIndex((need) => need > 0);
+  assert.ok(outgrown > 0 && outgrown < 100, told.join());
+  const most = told[outgrown]!;
   assert.ok(outgrown + most > 100, "it shrinks only behind the starts");
-  assert.deepEqual(needs.slice(outgrown), Array.from({ length: needs.length - outgrown }, (_, index) => Math.max(0, most - index)));
+  assert.deepEqual(told.slice(outgrown), Array.from({ length: told.length - outgrown }, (_, index) => Math.max(0, most - index)));
 });
 
 test("a cascade stopped for its Run's history at a start needs no receiver more", () => {
   const state = cascading(36, { kind: "historyBudget", least: snapshotOf(1) });
-  assert.ok(fenceOf(state).needed(state) <= 1);
+  assert.ok(needed(fenceOf(state), state) <= 1);
   assert.notEqual(carry.carriedState(port, state).current, null);
   const [, action] = population.advance(port, frame, state, 1);
   assert.ok(action?.kind === "writeRecord");
@@ -173,11 +196,12 @@ test("a cascade stopped for its Run's history at a start needs no receiver more"
   assert.deepEqual(entries.map((entry) => entry.code), [undefined, historyBudgetCode]);
 });
 
+const variablesOf = (bytes: number) => Array.from({ length: Math.ceil(bytes / 900) }, (_, index) =>
+  ({ name: `v${String(index).padStart(3, "0")}`, value: { kind: "string", value: "x".repeat(860) } }));
+
 /** The broadcast of `bytes` of variables that starts an instance of each of `count` deployments, its identifier long, once scanned. */
 function starting(count: number, bytes: number): State {
-  const variables = Array.from({ length: Math.ceil(bytes / 900) }, (_, index) =>
-    ({ name: `v${String(index).padStart(3, "0")}`, value: { kind: "string", value: "x".repeat(860) } }));
-  return population.answer(port, frame, scanning(1_024, { ...recall, commandId: "c".repeat(980), variables }), snapshotOf(count), populationCapacity.receivers);
+  return population.answer(port, frame, scanning(1_024, { ...recall, commandId: "c".repeat(980), variables: variablesOf(bytes) }), snapshotOf(count), populationCapacity.receivers);
 }
 
 for (const taken of [0, 1_780, 1_840]) {
@@ -195,7 +219,7 @@ for (const taken of [0, 1_780, 1_840]) {
         [fence, runs] = [fenceOf(state), runs + 1];
       }
       assert.equal(fence.lacksNext({ start: 0 }), null, `stopped after ${String(index)}`);
-      longest = Math.max(longest, fence.needed(state));
+      longest = Math.max(longest, needed(fence, state));
       await accept(fence, updateBudget.receiver);
       state = reached(fence, state);
       if (!fence.fits(state)) assert.equal(fence.lacks(state, 0, noLoad, "receiver"), null, `lacking after ${String(index + 1)}`);
@@ -223,46 +247,95 @@ test("a broadcast is refused only when a fresh Run could not hold the longest st
 test("receivers that fail free less than told, and the need is that of a walk begun after them", () => {
   let state = scanned(36, 85);
   const fence = fenceOf(state);
-  const told = fence.needed(state);
+  const told = needed(fence, state);
   for (let index = 0; index < 40; index += 1) {
-    const next = population.answer(port, frame, state,
-      { kind: "reached", outcome: { kind: "failed", failure: port.capacityFailure("host.capacity.publicationBatch") } }, populationCapacity.receivers);
-    fence.reachedNext(state, next, false);
-    state = next;
+    state = reachedAs(fence, state, { kind: "failed", failure: port.capacityFailure("host.capacity.publicationBatch") }) ?? assert.fail();
   }
-  const needed = fence.needed(state);
-  assert.ok(needed > told - 40, String([told, needed]));
-  assert.ok(Math.abs(needed - fenceOf(state).needed(state)) <= 1);
+  const most = needed(fence, state);
+  assert.ok(most > told - 40, String([told, most]));
+  assert.ok(Math.abs(most - needed(fenceOf(state), state)) <= 1);
+});
+
+/** The evaluation under a long identifier that asks `count` starts, once scanned. */
+const evaluating = (count: number): State => population.answer(port, frame,
+  scanning(1_024, { kind: "evaluateConditions", commandId: "c".repeat(980), variables: variablesOf(20_000) }, "evaluateConditions"),
+  { kind: "conditionalStarts", starts: startsOf(count).map(({ deploymentId, summary }) => ({ deploymentId, summary, startEvents: ["Start"] })) },
+  populationCapacity.receivers);
+
+// A walk takes every receiver for one that commits, so it ends where that many entries fill the answer.
+for (const [name, begin, short, first] of [
+  ["an evaluation whose first 200 starts pass", () => evaluating(400), 200, { kind: "passed" }],
+  ["a cascade whose first 150 starts fail", () => cascading(700, snapshotOf(500)), 150, { kind: "identityInUse" }],
+] as const) {
+  test(`${name} goes on past the end of its walk, and the fence tells after every receiver whether the ingress can carry it`, () => {
+    let state = begin();
+    const fence = fenceOf(state);
+    const told = carry.fanOutWalk(port, frame, state.current!).freed.length;
+    const registered = carry.widestCounts(state, updateBudget.perRun);
+    const outcomes = new Set<boolean>();
+    let count = 0;
+    for (; ; count += 1) {
+      const next = reachedAs(fence, state, count < short ? first : committed);
+      if (next === null) break;
+      state = next;
+      const fits = fence.fits(state);
+      outcomes.add(fits);
+      // The fence counts each shard at its widest and spares a few bytes for digits.
+      const wide = { ...state, registered };
+      const carried = carry.fittedIngress(port, fits ? frame : { ...frame, continuationBytes: frame.continuationBytes - 3 * countedDigits }, fits ? state : wide);
+      assert.equal(carried !== null, fits, `after ${String(count + 1)}`);
+    }
+    assert.ok(count > told, String([count, told]));
+    assert.deepEqual([...outcomes].sort(), [false, true]);
+  });
+}
+
+test("the next Run begins while the room of a deployment under way is still left", async () => {
+  const held = 9_000;
+  const admission = { ...frame, continuationBytes: frame.continuationBytes - held };
+  let state = starting(160, 36_000);
+  const fence = fenceOf(state);
+  await accept(fence, 1_780);
+  const rolls = { plain: -1, held: -1 };
+  for (let index = 0; index < 160 && rolls.plain < 0; index += 1) {
+    if (rolls.held < 0 && fence.rollsBefore(state, admission)) {
+      rolls.held = index;
+      assert.notEqual(carry.fittedIngress(port, admission, state), null, "it can still carry the state once the deployment landed");
+    }
+    if (fence.rollsBefore(state)) rolls.plain = index;
+    state = reached(fence, state);
+  }
+  assert.ok(rolls.held > 0 && rolls.held < rolls.plain, JSON.stringify(rolls));
 });
 
 test("the Run holds a fan-out exactly while its Updates last for the receivers still needed, and others leave one more for each", async () => {
   const state = scanned(36, 85);
   const fence = fenceOf(state);
-  const needed = fence.needed(state);
-  const free = updateBudget.perRun - updateBudget.margin;
-  await accept(fence, free - 3 * needed);
+  const most = needed(fence, state);
+  await accept(fence, updates - 3 * most);
   assert.equal(fence.lacks(state, 0, noLoad, "other"), null);
   assert.equal(fence.lacks(state, 1, noLoad, "other"), fanOutCapacityCode);
-  await accept(fence, needed);
+  await accept(fence, most);
   assert.equal(fence.lacks(state, 0, noLoad, "receiver"), null);
   assert.equal(fence.lacks(state, 1, noLoad, "receiver"), fanOutCapacityCode);
   const next = reached(fence, state);
   await accept(fence, updateBudget.receiver);
   assert.equal(fence.lacks(next, 0, noLoad, "receiver"), null, "a receiver reached keeps the invariant");
-  assert.equal(updateBudget.resumed + 945 * updateBudget.receiver, free);
+  assert.equal(updateBudget.resumed + 945 * updateBudget.receiver, updates);
 });
 
 test("a state that needs more receivers than the Run has Updates for is told, whatever lengthened it", async () => {
   const state = scanned(36, 85);
   const fence = fenceOf(state);
-  await accept(fence, updateBudget.perRun - updateBudget.margin - 3 * fence.needed(state));
+  const most = needed(fence, state);
+  await accept(fence, updates - 3 * most);
   const longer: readonly State[] = [
     { ...state, queue: [...state.queue, { kind: "emit", ticket: null, reference: { workflowId: "w".repeat(300), revision: 1, commandId: "c".repeat(300), count: 1, digest: "" } }] },
     { ...state, currentIds: Array.from({ length: 200 }, (_, index) => index) },
   ];
   for (const candidate of longer) assert.equal(fence.lacks(candidate, 0, noLoad, "other"), fanOutCapacityCode);
   const registered = population.withRegistered(state, 255, { count: 1_024, keys: 60_000, version: 9 });
-  assert.equal(fence.needed(registered), fence.needed(state), "a shard's count is held at its widest");
+  assert.ok(needs(fence, registered, most), "a shard's count is held at its widest");
 });
 
 /** What the write of the widest answer takes, which stands in the Activity's request and in its result. */
@@ -281,7 +354,7 @@ test("the next receiver is reached exactly while the Run's history holds it and 
 
 test("the Run's history is kept for the receivers still needed, the addresses they may register, the answer's record in its request and its result, and what its handlers may write", async () => {
   const state = scanned(36, 85);
-  const receivers = fenceOf(state).needed(state);
+  const receivers = needed(fenceOf(state), state);
   const kept = record.bytes + receiverLoad.addresses + receivers * (receiverLoad.each.bytes + canonicalBytes(state.current!.item));
   const program = { bytes: historyBudget.bytes - kept, events: 0 };
   assert.equal(fenceOf(state, program).lacks(state, 0, noLoad, "receiver"), null);

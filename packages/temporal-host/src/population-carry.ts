@@ -210,7 +210,7 @@ export interface FanOutWalk {
   readonly freed: readonly number[];
 }
 
-/** The walk of `current`, which holds all it reads: a walk is kept while its item stays the same, whatever else the ingress takes. */
+/** The walk of `current`, which holds all it reads: a walk stands while its item does, whatever else the ingress takes. */
 export function fanOutWalk<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, current: InFlight<M>): FanOutWalk {
   const bytes = canonicalBytes(carriedItem(port, current));
   const freed: number[] = [];
