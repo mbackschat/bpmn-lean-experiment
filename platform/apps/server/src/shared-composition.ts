@@ -95,12 +95,14 @@ import type {
 import {
   createPlatformHttpServerFromValidatedOrigin,
 } from "./http-adapter.js";
+import type { PlatformHttpRoute } from "./http-adapter.js";
 import { PlatformConfigurationError } from "./configuration-error.js";
 import {
   createStderrInternalFailureReporter,
 } from "./internal-failure-stderr-reporter.js";
 import {
   NodePlatformServerRuntime,
+  closeAfterFailure,
   closeResources,
 } from "./runtime.js";
 import type {
@@ -148,6 +150,9 @@ export async function createSharedPlatformServer(
   if (config.postgresqlRuntimeUrl === null || config.projectionMaxAgeMs === null) {
     throw new PlatformConfigurationError("shared platform server requires PostgreSQL and freshness configuration");
   }
+  const staticAssets = config.webAssetDirectory === null
+    ? []
+    : [await createStaticAssetsRoute(config.webAssetDirectory)];
   const createDatabase = overrides.createPostgresqlRuntime ?? createDatabaseRuntime;
   const database = createDatabase(config);
   let engine: BpmnEngineGatewayRuntime | null = null;
@@ -159,19 +164,20 @@ export async function createSharedPlatformServer(
     });
     return composeSharedPlatformServer(
       config,
+      staticAssets,
       database,
       engine,
       config.projectionMaxAgeMs,
       overrides.reportInternalFailure ?? createStderrInternalFailureReporter(),
     );
   } catch (error: unknown) {
-    await closeResources(engine === null ? [database] : [database, engine]);
-    throw error;
+    return await closeAfterFailure(error, () => closeResources(engine === null ? [database] : [database, engine]));
   }
 }
 
 function composeSharedPlatformServer(
   config: ValidatedPlatformServerConfig,
+  staticAssets: readonly PlatformHttpRoute[],
   database: PostgresqlRuntime,
   engine: BpmnEngineGatewayRuntime,
   projectionMaxAgeMs: number,
@@ -322,6 +328,7 @@ function composeSharedPlatformServer(
 
   const routes = createSharedRoutes({
     config,
+    staticAssets,
     projectionMaxAgeMs,
     database,
     actors,
@@ -357,6 +364,7 @@ function composeSharedPlatformServer(
 
 type SharedRouteDependencies = Readonly<Record<string, unknown>> & Readonly<{
   config: ValidatedPlatformServerConfig;
+  staticAssets: readonly PlatformHttpRoute[];
   projectionMaxAgeMs: number;
   database: PostgresqlRuntime;
   actors: FakeActorResolver;
@@ -385,6 +393,7 @@ type SharedRouteDependencies = Readonly<Record<string, unknown>> & Readonly<{
 function createSharedRoutes(dependencies: SharedRouteDependencies) {
   const {
     config,
+    staticAssets,
     projectionMaxAgeMs,
     database,
     actors,
@@ -515,9 +524,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     (request: Request) => correlatedMessageRoutes.handle(request),
     (request: Request) => scheduleRoutes.handle(request),
     (request: Request) => definitionRoutes.handle(request),
-    ...(config.webAssetDirectory === null
-      ? []
-      : [createStaticAssetsRoute(config.webAssetDirectory)]),
+    ...staticAssets,
   ];
 }
 

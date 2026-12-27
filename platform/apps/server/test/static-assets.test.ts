@@ -20,7 +20,7 @@ import { unexpectedInternalFailure } from "@bpmn-lean/platform-contracts/testing
 test("serves SPA assets with bounded MIME and cache policy", async () => {
   const root = await createAssetTree();
   try {
-    const route = createStaticAssetsRoute(root);
+    const route = await createStaticAssetsRoute(root);
 
     const index = await route(new Request("http://platform.test/instances/one"));
     assert.equal(index?.status, 200);
@@ -71,7 +71,7 @@ test("never escapes its root through raw, encoded, or symlink traversal", async 
   await writeFile(secret, "outside-secret");
   await symlink(secret, join(root, "leak.txt"));
   try {
-    const route = createStaticAssetsRoute(root);
+    const route = await createStaticAssetsRoute(root);
     for (const path of [
       `/../${basename(secret)}`,
       `/..%2f${basename(secret)}`,
@@ -91,7 +91,7 @@ test("leaves API misses to the ordered API JSON 404", async () => {
   const root = await createAssetTree();
   const server = createPlatformHttpServer({
     publicOrigin: "http://127.0.0.1:8388",
-    routes: [createStaticAssetsRoute(root)],
+    routes: [await createStaticAssetsRoute(root)],
     reportInternalFailure: unexpectedInternalFailure,
   });
   const port = await listen(server);
@@ -104,11 +104,11 @@ test("leaves API misses to the ordered API JSON 404", async () => {
       });
     }
     assert.equal(
-      await createStaticAssetsRoute(root)(new Request("http://platform.test/api")),
+      await (await createStaticAssetsRoute(root))(new Request("http://platform.test/api")),
       null,
     );
     assert.equal(
-      await createStaticAssetsRoute(root)(new Request("http://platform.test/", {
+      await (await createStaticAssetsRoute(root))(new Request("http://platform.test/", {
         method: "POST",
       })),
       null,

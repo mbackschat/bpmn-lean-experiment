@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { WorkApiErrorCodes } from "@bpmn-lean/platform-contracts";
 import type { PublicTaskDetail, WorkApiErrorCode } from "@bpmn-lean/platform-contracts";
 
@@ -9,6 +10,7 @@ import {
   resolveCompletionError,
   resolveCompletionResult,
   submitRetainedCompletionOperation,
+  taskDetailCurrentness,
 } from "../src/work-completion-operation.ts";
 import type {
   RetainedCompletionOperation,
@@ -26,6 +28,35 @@ const detail = {
     compatibility: "compatible",
   }] },
 } as unknown as PublicTaskDetail;
+
+test("only a later reading of the task makes an outdated one current, though it says the same", async () => {
+  const client = new QueryClient();
+  const queryKey = ["work", "task", "task-1", 1];
+  const readings = [Promise.resolve(detail), Promise.reject<PublicTaskDetail>(new Error("503")), Promise.resolve(structuredClone(detail))];
+  readings.forEach((reading) => { reading.catch(() => undefined); });
+  const observer = new QueryObserver(client, { queryKey, queryFn: () => readings.shift()!, retry: false });
+  const stop = observer.subscribe(() => undefined);
+  try {
+    await observer.refetch({ cancelRefetch: false });
+    const shown = () => ({ taskId: "task-1", readAt: observer.getCurrentResult().dataUpdatedAt });
+    const currentness = (outdated: Parameters<typeof taskDetailCurrentness>[1]) =>
+      taskDetailCurrentness(shown(), outdated, observer.getCurrentResult().isFetching);
+    assert.equal(currentness(null), "current");
+    const outdated = shown();
+    while (Date.now() <= outdated.readAt) await new Promise((resolve) => { setTimeout(resolve, 1); });
+
+    const failing = client.invalidateQueries({ queryKey });
+    assert.equal(currentness(outdated), "checking");
+    await failing;
+    assert.equal(currentness(outdated), "unconfirmed");
+    await observer.refetch();
+    assert.equal(currentness(outdated), "current");
+    assert.equal(taskDetailCurrentness({ ...outdated, taskId: "task-2" }, outdated, false), "current");
+  } finally {
+    stop();
+    client.clear();
+  }
+});
 
 const answers = {
   invalidRequest: { status: 400, firstSubmission: "notAccepted" },

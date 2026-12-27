@@ -54,7 +54,7 @@ test("keeps detail full width with exact overview, diagram highlight, audit, and
   assert.match(detail, /label: "Audit"/u);
   assert.match(
     detail,
-    /elementId: current\.incident\.effect\.id\.elementId,\s*markerKind: BpmnDiagramMarkerKind\.Incident/u,
+    /elementId: incident\.incident\.effect\.id\.elementId,\s*markerKind: BpmnDiagramMarkerKind\.Incident/u,
   );
   assert.match(detail, /cancelLabel="Keep Process running"/u);
   assert.match(detail, /title="Cancel root Process\?"/u);

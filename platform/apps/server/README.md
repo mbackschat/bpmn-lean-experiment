@@ -22,7 +22,7 @@ Every HTTP boundary answers an unexpected failure with its fixed `internalFailur
 
 A server that cannot start or close exits with 1 and says why once on stderr: a wrong setting as a plain sentence that names it, anything else as a JSON line (`event` is `serverFailure`, `message` says whether starting or closing failed, and the same `error`).
 
-Set `PLATFORM_WEB_ASSET_DIRECTORY` to serve one built web application from the same origin after all API routes. Static serving is limited to regular files contained within that directory, excludes `/api` and `/api/**`, and uses the web entry point only as the fallback for extensionless browser routes. The setting is absent by default, so the ordinary local API loop remains unchanged. The process closes the HTTP server and all composed resources once when it receives `SIGINT` or `SIGTERM`.
+Set `PLATFORM_WEB_ASSET_DIRECTORY` to serve one built web application from the same origin after all API routes. The directory must exist and be readable when the server starts; otherwise the server ends with that wrong setting before it opens anything. Static serving is limited to regular files contained within that directory, excludes `/api` and `/api/**`, and uses the web entry point only as the fallback for extensionless browser routes. The setting is absent by default, so the ordinary local API loop remains unchanged. The process closes the HTTP server and all composed resources once when it receives `SIGINT` or `SIGTERM`.
 
 ## Learn more
 

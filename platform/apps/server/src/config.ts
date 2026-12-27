@@ -1,5 +1,6 @@
 import {
   decodeEngineDeployment,
+  EngineDeploymentError,
   readEngineDeploymentEnvironment,
   type EngineDeployment,
 } from "@bpmn-lean/platform-engine-gateway";
@@ -191,12 +192,12 @@ export function snapshotPlatformServerConfig(
   return { ...normalized, publicOrigin, engineDeployment, fakeActorGroups };
 }
 
-/** The gateway refuses a deployment with a `TypeError` that names the member at fault or its profile, never the member's value. */
+/** Only the gateway's own refusal is a setting's sentence: any other error's text may quote what it could not read. */
 function readDeployment(read: () => EngineDeployment): EngineDeployment {
   try {
     return read();
   } catch (error: unknown) {
-    if (!(error instanceof TypeError)) throw error;
+    if (!(error instanceof EngineDeploymentError)) throw error;
     throw new PlatformConfigurationError(error.message, { cause: error });
   }
 }
@@ -379,8 +380,8 @@ function requireAbsent(environment: NodeJS.ProcessEnv, name: string): void {
 }
 
 function requireNonempty(value: string, name: string): void {
-  if (typeof value !== "string" || value.length === 0) {
-    throw new PlatformConfigurationError(`${name} must be a nonempty string`);
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new PlatformConfigurationError(`${name} must not be blank`);
   }
 }
 

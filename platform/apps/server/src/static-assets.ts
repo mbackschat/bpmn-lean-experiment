@@ -1,4 +1,6 @@
 import {
+  access,
+  constants,
   readFile,
   realpath,
   stat,
@@ -12,6 +14,7 @@ import {
   sep,
 } from "node:path";
 
+import { PlatformConfigurationError } from "./configuration-error.js";
 import type { PlatformHttpRoute } from "./http-adapter.js";
 
 const immutableAssetPattern = /-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/u;
@@ -33,13 +36,9 @@ const contentTypes = new Map<string, string>([
   [".woff2", "font/woff2"],
 ]);
 
-/** Creates a terminal GET/HEAD route for one immutable web build directory. */
-export function createStaticAssetsRoute(rootDirectory: string): PlatformHttpRoute {
-  if (rootDirectory.length === 0) {
-    throw new TypeError("static asset root must be a nonempty path");
-  }
-  const configuredRoot = resolve(rootDirectory);
-  const realRoot = realpath(configuredRoot);
+/** Creates a terminal GET/HEAD route for one immutable web build directory, which must exist now. */
+export async function createStaticAssetsRoute(rootDirectory: string): Promise<PlatformHttpRoute> {
+  const realRoot = await resolveRoot(rootDirectory);
 
   return async (request) => {
     if (request.method !== "GET" && request.method !== "HEAD") return null;
@@ -54,6 +53,19 @@ export function createStaticAssetsRoute(rootDirectory: string): PlatformHttpRout
     const index = await readContainedFile(realRoot, "index.html");
     return index === null ? null : fileResponse(request.method, "index.html", index);
   };
+}
+
+const wrongRootCodes: ReadonlySet<unknown> = new Set(["ENOENT", "ENOTDIR", "EACCES", "ELOOP", "ENAMETOOLONG"]);
+
+async function resolveRoot(rootDirectory: string): Promise<string> {
+  try {
+    const root = await realpath(resolve(rootDirectory));
+    await access(root, constants.R_OK | constants.X_OK);
+    if ((await stat(root)).isDirectory()) return root;
+  } catch (error: unknown) {
+    if (!(error instanceof Error && "code" in error && wrongRootCodes.has(error.code))) throw error;
+  }
+  throw new PlatformConfigurationError("PLATFORM_WEB_ASSET_DIRECTORY must name a directory that the server can read");
 }
 
 function decodePathname(url: string): string | null {
@@ -85,11 +97,10 @@ function isSpaPath(pathname: string): boolean {
 }
 
 async function readContainedFile(
-  realRoot: Promise<string>,
+  root: string,
   relativePath: string,
 ): Promise<Buffer | null> {
   try {
-    const root = await realRoot;
     const candidate = resolve(root, relativePath);
     if (!isContained(root, candidate)) return null;
     const resolvedFile = await realpath(candidate);

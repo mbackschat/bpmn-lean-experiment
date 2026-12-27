@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+
+import type { PublicIncident } from "@bpmn-lean/platform-contracts";
+import { createElement } from "react";
+import type { ComponentType } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { build } from "vite";
+
+import type { IncidentDetailPageProps } from "../src/incident-detail-workspace.tsx";
+
+const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
+const { IncidentDetailPage } = await loadPage();
+
+const incident = {
+  incident: {
+    id: { generation: 1, effectId: { processInstanceId: "process-1", elementId: "Charge", activation: 1 } },
+    effect: { id: { processInstanceId: "process-1", elementId: "Charge", activation: 1 }, descriptor: { protocol: "activity", operation: "charge" } },
+  },
+  hostingInstance: { processInstanceId: "process-1", definition: { processId: "Order", version: 1 } },
+  availableInteractions: [
+    { kind: "retryIncident", incidentId: { generation: 1, effectId: { processInstanceId: "process-1", elementId: "Charge", activation: 1 } } },
+    { kind: "cancelIncidentProcess", processInstanceId: "process-1", incidentId: { generation: 1, effectId: { processInstanceId: "process-1", elementId: "Charge", activation: 1 } } },
+  ],
+} as unknown as PublicIncident;
+
+type Notice = NonNullable<IncidentDetailPageProps["actionNotice"]>;
+const notices: readonly Notice[] = ([
+  "committed", "indeterminate", "rejectedCurrent", "rejectedNoLongerCurrent", "pending", "refused", "transportFailure", "verificationUnavailable",
+] as const).map((view) => ({
+  message: `The action is ${view}.`,
+  view,
+  checking: false,
+  retryable: view === "indeterminate" || view === "transportFailure",
+}));
+const tabs = ["overview", "diagram", "audit"] as const;
+
+test("how an action stands is told on every tab", () => {
+  for (const tab of tabs) {
+    for (const notice of notices) {
+      assert.equal(render({ tab, actionNotice: notice }).split(notice.message).length, 2, `${tab}, ${notice.view}`);
+    }
+  }
+});
+
+test("an uncertain action closes the way back and can be submitted again on every tab", () => {
+  for (const tab of tabs) {
+    for (const notice of notices.filter(({ retryable }) => retryable)) {
+      const html = render({ tab, actionNotice: notice, retainedKind: "retryIncident" });
+      assert.match(html, /<button[^>]* disabled=""[^>]*>Back to incidents</u);
+      assert.match(html, /<button(?![^>]* disabled=)[^>]*>Submit Retry again</u);
+      assert.doesNotMatch(html, />(?:Retry|Cancel Process)<\/button>/u);
+    }
+  }
+});
+
+test("the old interactions are withheld while the incident is being read again", () => {
+  const ended: Notice = { message: "Retry was refused.", view: "refused", retryable: false, checking: true };
+  const checking = render({ actionNotice: ended });
+  assert.match(checking, /<dt>Current interactions<\/dt><dd>Being checked<\/dd>/u);
+  assert.doesNotMatch(checking, />(?:Retry|Cancel Process)</u);
+
+  const current = render({ actionNotice: { ...ended, checking: false } });
+  assert.doesNotMatch(current, /Being checked/u);
+  assert.match(current, />Retry<\/button>[\s\S]*>Cancel Process<\/button>/u);
+});
+
+function render(props: Partial<IncidentDetailPageProps>): string {
+  const nothing = () => undefined;
+  return renderToStaticMarkup(createElement(IncidentDetailPage, {
+    actionNotice: null,
+    api: {} as IncidentDetailPageProps["api"],
+    busy: false,
+    definitionApi: {} as IncidentDetailPageProps["definitionApi"],
+    incident,
+    onBack: nothing,
+    onCancel: nothing,
+    onResubmit: nothing,
+    onRetry: nothing,
+    onTabChange: nothing,
+    retainedKind: null,
+    tab: "overview",
+    ...props,
+  }));
+}
+
+async function loadPage(): Promise<Readonly<{ IncidentDetailPage: ComponentType<IncidentDetailPageProps> }>> {
+  const built = await build({
+    configFile: false,
+    logLevel: "silent",
+    build: {
+      minify: false,
+      ssr: fileURLToPath(new URL("../src/incident-detail-workspace.tsx", import.meta.url)),
+      target: "esnext",
+      write: false,
+      rollupOptions: {
+        external: (id) => dependencies.includes(id as typeof dependencies[number]) || id.includes("definition-diagram"),
+      },
+    },
+  });
+  if (Array.isArray(built) || !("output" in built)) throw new Error("Unexpected incident page build result.");
+  const chunk = built.output.find((entry) => entry.type === "chunk");
+  if (chunk === undefined) throw new Error("The incident page test bundle is missing.");
+  let runnable = chunk.code.replace(
+    /import \{ DefinitionDiagram \} from ['"][^'"]+['"];/u,
+    "const DefinitionDiagram = () => null;",
+  );
+  for (const dependency of dependencies) {
+    for (const quote of ["'", '"']) {
+      runnable = runnable.replaceAll(`${quote}${dependency}${quote}`, JSON.stringify(import.meta.resolve(dependency)));
+    }
+  }
+  return await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`);
+}

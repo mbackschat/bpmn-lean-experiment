@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { SqliteConfirmedProcessInstanceRepository, SqliteDefinitionRepository } from "@bpmn-lean/platform-definitions";
-import { reportPlatformServerFailure, runPlatformServer } from "@bpmn-lean/platform-server";
+import { createPlatformServer, reportPlatformServerFailure, runPlatformServer } from "@bpmn-lean/platform-server";
 import type { PlatformServerLifecycle } from "@bpmn-lean/platform-server";
 
 const marker = "PRIVATE204";
@@ -39,6 +39,67 @@ for (const [name, wrong, sentence] of [
     assert.equal(await toldBy(runPlatformServer({ ...environment, ...wrong })), `${sentence}\n`);
   });
 }
+
+test("no setting's sentence quotes its value or takes a second line, whatever the value holds", async () => {
+  const value = `${marker}\nsecond`;
+  const wrong: Readonly<Record<string, string>>[] = [
+    ...[
+      "PLATFORM_STORAGE_MODE", "PLATFORM_POSTGRESQL_RUNTIME_URL", "PLATFORM_PROJECTION_MAX_AGE_MS", "PLATFORM_PORT", "PLATFORM_PUBLIC_ORIGIN",
+      "PLATFORM_MAX_SOURCE_BYTES", "PLATFORM_PARSER_DEADLINE_MS", "PLATFORM_TEMPORAL_CONNECT_TIMEOUT_MS", "PLATFORM_FAKE_ACTOR_GROUPS_JSON",
+      "PLATFORM_MAX_WORK_PROCESSES", "PLATFORM_MAX_WORK_TASKS", "PLATFORM_ENGINE_DEPLOYMENT_JSON", "PLATFORM_WEB_ASSET_DIRECTORY",
+    ].map((name) => ({ [name]: value })),
+    { PLATFORM_FAKE_ACTOR_GROUPS_JSON: JSON.stringify([value, value]) },
+    { PLATFORM_OPERATIONS_GROUP_ID: `${value}\ud800` },
+    { PLATFORM_ENGINE_DEPLOYMENT_JSON: JSON.stringify({ ...engineDeployment, profiles: { [value]: false } }) },
+    { PLATFORM_ENGINE_DEPLOYMENT_JSON: JSON.stringify({ ...engineDeployment, [value]: value }) },
+  ];
+  for (const settings of wrong) {
+    const line = await toldBy(runPlatformServer({ ...environment, ...settings }));
+    assert.match(line, /^(?:PLATFORM_[A-Z_]+|publicOrigin|engine deployment|profile 1 of engine deployment\.profiles) [^\n]+\n$/u, JSON.stringify(settings));
+    assert.equal(line.includes(marker), false, line);
+  }
+});
+
+test("a foreign error behind the deployment reader is not told as a setting", async () => {
+  const deployment = { ...engineDeployment, get profiles(): never { throw new TypeError(marker); } };
+  const { error } = toldFailure(await toldBy(runPlatformServer(environment, {
+    createServer: (config) => createPlatformServer({ ...config, engineDeployment: deployment }),
+  })));
+  assert.equal(error.name, "TypeError");
+});
+
+for (const [name, settings, sentence] of [
+  ["blank PostgreSQL address", { PLATFORM_STORAGE_MODE: "shared", PLATFORM_POSTGRESQL_RUNTIME_URL: " \t", PLATFORM_PROJECTION_MAX_AGE_MS: "5000" }, "PLATFORM_POSTGRESQL_RUNTIME_URL must not be blank"],
+  ["blank engine address", { PLATFORM_TEMPORAL_ADDRESS: " " }, "PLATFORM_TEMPORAL_ADDRESS must not be blank"],
+  ["empty web root", { PLATFORM_WEB_ASSET_DIRECTORY: "" }, "PLATFORM_WEB_ASSET_DIRECTORY must not be blank"],
+] as const) {
+  test(`a ${name} is a wrong setting`, async () => {
+    assert.equal(await toldBy(runPlatformServer({ ...environment, ...settings })), `${sentence}\n`);
+  });
+}
+
+test("a web root that is missing or no directory ends the start once, before anything is opened", () => {
+  const parent = mkdtempSync(join(tmpdir(), "bpmn-server-failure-"));
+  try {
+    const file = join(parent, "file");
+    writeFileSync(file, "");
+    for (const webRoot of [join(parent, marker), file, join(file, "below")]) {
+      for (const storage of [
+        {},
+        { PLATFORM_STORAGE_MODE: "shared", PLATFORM_POSTGRESQL_RUNTIME_URL: "postgresql://127.0.0.1:1/none", PLATFORM_PROJECTION_MAX_AGE_MS: "5000" },
+      ]) {
+        const dataDirectory = join(parent, "data");
+        assert.deepEqual(
+          serverProcess({ ...environment, ...storage, PLATFORM_DATA_DIRECTORY: dataDirectory, PLATFORM_WEB_ASSET_DIRECTORY: webRoot }),
+          { status: 1, stdout: "", stderr: "PLATFORM_WEB_ASSET_DIRECTORY must name a directory that the server can read\n" },
+        );
+        assert.equal(existsSync(dataDirectory), false);
+      }
+    }
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
 
 test("a stored value that fails the start stays out of the log, and the process exits with 1", () => {
   const dataDirectory = mkdtempSync(join(tmpdir(), "bpmn-server-failure-"));

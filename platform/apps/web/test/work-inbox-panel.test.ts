@@ -23,10 +23,16 @@ import type {
   WorkCompletionView,
   WorkInboxPanelProps,
 } from "../src/work-inbox-panel.tsx";
-import type { WorkTaskFormProps } from "../src/work-task-detail-workspace.tsx";
+import { TaskDetailCurrentness } from "../src/work-completion-operation.ts";
+import type { WorkTaskDetailWorkspaceProps, WorkTaskFormProps } from "../src/work-task-detail-workspace.tsx";
+import type { WorkTaskPageProps } from "../src/work-task-page.tsx";
 
 const stylesSource = await readFile(
   new URL("../src/work-inbox.module.css", import.meta.url),
+  "utf8",
+);
+const workTaskPageSource = await readFile(
+  new URL("../src/work-task-page.tsx", import.meta.url),
   "utf8",
 );
 const workInboxSource = await readFile(
@@ -70,17 +76,13 @@ const inboxModule = await loadBuiltModule("work-inbox-panel.tsx") as Readonly<{
   workTaskRowId: (task: PublicWorkTask) => string;
 }>;
 const detailModule = await loadBuiltModule("work-task-detail-workspace.tsx") as Readonly<{
-  WorkTaskDetailWorkspace: ComponentType<Readonly<{
-    completionView: WorkCompletionView;
-    detail: PublicTaskDetail;
-    onBack: () => void;
-    onComplete: WorkTaskFormProps["onComplete"];
-    onRetry: () => void;
-    task: PublicWorkTask;
-  }>>;
+  WorkTaskDetailWorkspace: ComponentType<WorkTaskDetailWorkspaceProps>;
   WorkTaskForm: ComponentType<WorkTaskFormProps>;
   initialFormValue: (field: PublicFormField) => PublicFormValue;
   selectedBooleanFormValue: (value: FormDataEntryValue | null) => boolean;
+}>;
+const { WorkTaskPage } = await loadBuiltModule("work-task-page.tsx") as Readonly<{
+  WorkTaskPage: ComponentType<WorkTaskPageProps>;
 }>;
 const {
   WorkInboxPanel,
@@ -213,13 +215,12 @@ test("renders a selected task as a full content workspace without the inbox tabl
   const html = renderToStaticMarkup(createElement(WorkTaskDetailWorkspace, {
     completionView: { kind: WorkCompletionViewKind.Idle },
     detail,
-    onBack: () => undefined,
+    currentness: TaskDetailCurrentness.Current,
     onComplete: () => undefined,
-    onRetry: () => undefined,
+    onReadAgain: () => undefined,
     task: detail.workTask,
   }));
 
-  assert.match(html, /Back to tasks</u);
   assert.match(html, /Review request/u);
   assert.match(html, /aria-label="Task detail views"[^>]*role="tablist"/u);
   assert.match(html, /aria-selected="true"[^>]*role="tab"[^>]*>Form</u);
@@ -236,9 +237,9 @@ test("keeps completion unavailable until the current actor owns the claim", () =
   const html = renderToStaticMarkup(createElement(WorkTaskDetailWorkspace, {
     completionView: { kind: WorkCompletionViewKind.Idle },
     detail,
-    onBack: () => undefined,
+    currentness: TaskDetailCurrentness.Current,
     onComplete: () => undefined,
-    onRetry: () => undefined,
+    onReadAgain: () => undefined,
     task,
   }));
 
@@ -255,10 +256,8 @@ test("keeps completion unavailable until the current actor owns the claim", () =
 });
 
 test("keeps the selected task inside the named Tasks workspace region", () => {
-  assert.match(
-    workInboxSource,
-    /<section className=\{styles\.panel\} aria-label="Tasks">/u,
-  );
+  assert.match(workTaskPageSource, /<section className=\{styles\.panel\} aria-label="Tasks">/u);
+  assert.equal(workInboxSource.match(/<WorkTaskPage /gu)?.length, 2);
 });
 
 test("renders Boolean as an explicit true-false choice and string as text without coercion", () => {
@@ -287,13 +286,15 @@ test("renders Boolean as an explicit true-false choice and string as text withou
     detail: booleanDetail,
     completionView: { kind: WorkCompletionViewKind.Idle },
     onComplete: async () => undefined,
-    onRetry: () => undefined,
+    currentness: TaskDetailCurrentness.Current,
+    onReadAgain: () => undefined,
   }));
   const stringHtml = renderToStaticMarkup(createElement(WorkTaskForm, {
     detail: stringDetail,
     completionView: { kind: WorkCompletionViewKind.Idle },
     onComplete: async () => undefined,
-    onRetry: () => undefined,
+    currentness: TaskDetailCurrentness.Current,
+    onReadAgain: () => undefined,
   }));
 
   assert.equal(booleanHtml.match(/type="radio"/gu)?.length, 2);
@@ -328,7 +329,8 @@ test("requires a Boolean choice without defaulting absent or null to false", () 
       detail,
       completionView: { kind: WorkCompletionViewKind.Idle },
       onComplete: async () => undefined,
-      onRetry: () => undefined,
+      currentness: TaskDetailCurrentness.Current,
+      onReadAgain: () => undefined,
     }));
     assert.equal(html.match(/type="radio"/gu)?.length, 2);
     assert.doesNotMatch(html, /checked/u);
@@ -359,7 +361,8 @@ test("renders incompatible cross-type form values as non-editable alerts", () =>
       },
       completionView: { kind: WorkCompletionViewKind.Indeterminate },
       onComplete: async () => undefined,
-      onRetry: () => undefined,
+      currentness: TaskDetailCurrentness.Current,
+      onReadAgain: () => undefined,
     }));
     assert.match(
       html,
@@ -473,15 +476,10 @@ test("keeps indeterminate detail controlled and retries the exact retained opera
   await submitRetainedCompletionOperation(api, resolution.operation!);
   assert.deepEqual(calls, [calls[0], calls[0]]);
 
-  const html = renderToStaticMarkup(createElement(WorkTaskForm, {
-    detail,
-    completionView: resolution.view,
-    onComplete: async () => undefined,
-    onRetry: () => undefined,
-  }));
+  const html = renderPage(resolution.view, detail);
   assert.match(html, /Completion is indeterminate/u);
   assert.match(html, />Retry completion</u);
-  assert.match(html, /Review request|approved/u);
+  assert.match(html, /approved/u);
 });
 
 test("clears a committed operation and closes detail while rendering rejection honestly", () => {
@@ -511,12 +509,7 @@ test("clears a committed operation and closes detail while rendering rejection h
     const rejected = resolveCompletionResult(operation, rejectedResult);
     assert.equal(rejected.operation, null);
     assert.equal(rejected.closeDetail, false);
-    const html = renderToStaticMarkup(createElement(WorkTaskForm, {
-      detail,
-      completionView: rejected.view,
-      onComplete: async () => undefined,
-      onRetry: () => undefined,
-    }));
+    const html = renderPage(rejected.view, detail);
     assert.match(html, /Completion was rejected/u);
     assert.doesNotMatch(html, /Completion committed/u);
   }
@@ -533,16 +526,100 @@ test("tells the user plainly that a busy instance took nothing and lets the task
   });
   assert.equal(retained, null);
   assert.equal(closeDetail, false);
-  const html = renderToStaticMarkup(createElement(WorkTaskForm, {
-    detail,
-    completionView: view,
-    onComplete: async () => undefined,
-    onRetry: () => undefined,
-  }));
+  const html = renderPage(view, detail);
   assert.match(html, /The Process instance is busy and did not take the completion\. Nothing was changed; you can complete the task again\./u);
   assert.match(html, />Complete task</u);
   assert.doesNotMatch(html, /rejected/u);
 });
+
+const claimed = claimedBooleanDetail();
+const refreshedDetails: Readonly<Record<string, PublicTaskDetail | null>> = {
+  "as it was": claimed,
+  unclaimed: { ...claimed, workTask: task },
+  "claimed by another": { ...claimed, workTask: { ...task, claim: { actorId: "another-user", generation: 2 } } },
+  "without its form": { ...claimed, form: null },
+  "with an incompatible field": { ...claimed, form: { fields: [{
+    key: "approved", type: "boolean", currentValue: { kind: "string", value: "yes" }, compatibility: "incompatible",
+  }] } },
+  gone: null,
+};
+const completionViews: Readonly<Record<WorkCompletionView["kind"], WorkCompletionView>> = {
+  idle: { kind: "idle" },
+  submitting: { kind: "submitting" },
+  transportFailed: { kind: "transportFailed" },
+  indeterminate: { kind: "indeterminate" },
+  notAccepted: { kind: "notAccepted", message: "Not accepted.", submitAgain: true },
+  validationFailed: { kind: "validationFailed", issues: [] },
+  rejected: { kind: "rejected", result: {
+    state: "rejected", actionId: "action-1", taskId: task.task.id, engineResult: { kind: "processClosed" },
+  } },
+};
+
+test("a closed way back always comes with what resolves the completion, whatever the task's details say", () => {
+  assert.deepEqual(Object.keys(completionViews).sort(), Object.values(WorkCompletionViewKind).sort());
+  for (const [kind, view] of Object.entries(completionViews)) {
+    for (const [name, detail] of Object.entries(refreshedDetails)) {
+      const html = renderPage(view, detail);
+      const back = /<button[^>]*>← Back to tasks<\/button>/u.exec(html)?.[0];
+      assert.ok(back !== undefined, `${kind}, ${name}`);
+      const retry = /<button[^>]*>Retry completion<\/button>/u.exec(html)?.[0];
+      const resolves = (retry !== undefined && !/ disabled=/u.test(retry)) || html.includes("The completion is being submitted.");
+      assert.equal(/ disabled=/u.test(back), resolves, `${kind}, ${name}`);
+    }
+  }
+  for (const kind of ["transportFailed", "indeterminate"] as const) {
+    assert.match(renderPage(completionViews[kind], null), />Retry completion</u);
+  }
+  assert.match(renderPage(completionViews.notAccepted, refreshedDetails.unclaimed!), /Not accepted\./u);
+});
+
+test("a form that an ended completion outdated cannot be submitted before the task is read again", () => {
+  for (const view of [completionViews.idle, completionViews.notAccepted, completionViews.rejected]) {
+    const checking = renderPage(view, claimed, TaskDetailCurrentness.Checking);
+    assert.match(checking, /The task is being read again/u);
+    assert.doesNotMatch(checking, />Complete task</u);
+    assert.equal(checking.match(/<input[^>]*type="radio"[^>]*disabled=""/gu)?.length, 2);
+    const unconfirmed = renderPage(view, claimed, TaskDetailCurrentness.Unconfirmed);
+    assert.match(unconfirmed, />Read the task again</u);
+    assert.doesNotMatch(unconfirmed, />Complete task</u);
+    assert.match(renderPage(view, claimed), />Complete task</u);
+  }
+});
+
+test("a task that a link names but the inbox does not hold offers the same way back", () => {
+  const client = new QueryClient();
+  client.setQueryData(["work", "tasks"], { tasks: [] });
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, {
+    client,
+    children: createElement(WorkInboxPanel, {
+      api: inertApi(),
+      navigation: { search: { task: workTaskRowId(task) }, navigate: () => undefined, retainSelection: () => undefined },
+    }),
+  }));
+  assert.match(html, /This task is unavailable/u);
+  assert.match(html, /← Back to tasks/u);
+});
+
+/** One task's page as the inbox composes it; `null` is a task whose details cannot be read. */
+function renderPage(
+  completionView: WorkCompletionView,
+  detail: PublicTaskDetail | null,
+  currentness: TaskDetailCurrentness = TaskDetailCurrentness.Current,
+): string {
+  return renderToStaticMarkup(createElement(WorkTaskPage, {
+    completionView,
+    onBack: () => undefined,
+    onRetry: () => undefined,
+    children: detail === null ? null : createElement(WorkTaskDetailWorkspace, {
+      completionView,
+      currentness,
+      detail,
+      onComplete: () => undefined,
+      onReadAgain: () => undefined,
+      task: detail.workTask,
+    }),
+  }));
+}
 
 function inertApi() {
   return {

@@ -91,6 +91,19 @@ async function closeRuntime(
   }
 }
 
+/** Ends a failed start: closes what it opened and rejects with its error, beside the closing's own where that fails too. */
+export async function closeAfterFailure(
+  error: unknown,
+  close: () => Promise<void>,
+): Promise<never> {
+  try {
+    await close();
+  } catch (closeError: unknown) {
+    throw new AggregateError([error, closeError], "Platform server and cleanup both failed");
+  }
+  throw error;
+}
+
 export async function closeResources(
   resources: ReadonlyArray<CloseableResource>,
 ): Promise<void> {
