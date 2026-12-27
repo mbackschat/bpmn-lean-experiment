@@ -54,6 +54,7 @@ import {
   RecoveryHandlerOutcomeKind,
 } from "@bpmn-lean/platform-recovery-runtime";
 import type {
+  RecoveryHandlerContext,
   RecoveryLeaseStore,
 } from "@bpmn-lean/platform-recovery-runtime";
 import {
@@ -472,7 +473,7 @@ function operateBinding(
   family: RecoveryWorkerFamily,
   sourceFamily: OperatePostgresqlRecoveryFamily,
   source: PostgresqlOperateRecoveryCandidateSource,
-  prepare: (itemKey: Uint8Array) => ReturnType<PostgresqlExecutionRecoveryStep["prepare"]>,
+  prepare: (itemKey: Uint8Array, attempt: RecoveryHandlerContext) => ReturnType<PostgresqlExecutionRecoveryStep["prepare"]>,
   config: RecoveryWorkerConfig,
 ): RecoveryFamilyBinding {
   return {
@@ -484,7 +485,7 @@ function operateBinding(
         ? config.projectionRefreshAfterMs
         : undefined,
     ),
-    handle: async (lease) => mapOperateRecoveryStep(await prepare(lease.itemKey)),
+    handle: async (lease, context) => mapOperateRecoveryStep(await prepare(lease.itemKey, context)),
   };
 }
 

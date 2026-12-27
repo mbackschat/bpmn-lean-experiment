@@ -1,8 +1,11 @@
+import { UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { PublicIncident } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRuntime,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { answerWithinAttempt } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryHandlerContext } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { IncidentOperationsGateway } from "./incident-contracts.js";
 import { snapshotObservationResult } from "./incident-values.js";
@@ -14,12 +17,14 @@ import {
   PostgresqlOperateRecoveryFailureEvidence,
   PostgresqlOperateRecoveryRetryReason,
   PostgresqlOperateRecoveryStepKind,
+  undecided,
 } from "./postgresql-operate-recovery-step.js";
 import type {
   PostgresqlOperateRecoveryStepResult,
 } from "./postgresql-operate-recovery-step.js";
 import {
   PostgresqlIncidentSnapshotStoredValueError,
+  recordUnansweredIncidentSnapshotItem,
 } from "./postgresql-incident-snapshot-generation.js";
 import {
   applyPreparedIncidentSnapshot,
@@ -39,7 +44,12 @@ export type PostgresqlIncidentSnapshotRecoveryStepOptions = Readonly<{
 
 const noIncidents: PreparedIncidents = { incidents: [], unsupportedIncidents: [] };
 
-/** Observes one Process outside PostgreSQL and leaves every durable write behind the fence. */
+/**
+ * Observes one Process outside PostgreSQL and leaves every durable write behind the fence.
+ *
+ * An unreadable answer is an answer: it settles the item, and the next generation asks again. Without an answer the item
+ * is undecided, so it is asked less and less often. Either way the list does not wait for the instance for good.
+ */
 export class PostgresqlIncidentSnapshotRecoveryStep {
   readonly #options: PostgresqlIncidentSnapshotRecoveryStepOptions;
 
@@ -48,7 +58,11 @@ export class PostgresqlIncidentSnapshotRecoveryStep {
     this.#options = options;
   }
 
-  async prepare(candidateKey: Uint8Array): Promise<PostgresqlOperateRecoveryStepResult> {
+  /** `attempt` bounds the question, so that a silent instance leaves time to write down its silence. */
+  async prepare(
+    candidateKey: Uint8Array,
+    attempt: Pick<RecoveryHandlerContext, "deadlineEpochMs">,
+  ): Promise<PostgresqlOperateRecoveryStepResult> {
     const processInstanceId = decodeOperateRecoveryCandidateKey(candidateKey);
     let prepared: PreparedIncidentSnapshotItem | null;
     try {
@@ -72,31 +86,31 @@ export class PostgresqlIncidentSnapshotRecoveryStep {
       );
     }
 
+    const { locator } = prepared.currentRegistration;
+    const unreadable = () =>
+      complete(prepared, IncidentSnapshotObservationKind.Unreadable, noIncidents, this.#options.maxIncidentsPerProcess, true);
     let result: unknown;
     try {
-      result = await this.#options.gateway.observeIncidents({
-        locator: prepared.currentRegistration.locator,
-        hostingProcessInstanceId: processInstanceId,
-      });
+      result = await answerWithinAttempt(
+        async () => await this.#options.gateway.observeIncidents({ locator, hostingProcessInstanceId: processInstanceId }),
+        attempt,
+      );
     } catch {
-      return retryUnavailable();
+      return unanswered(prepared, UnreadCause.Unanswered);
     }
     let observation;
     try {
       observation = snapshotObservationResult(result, processInstanceId);
     } catch {
-      return failProducer();
+      return unreadable();
     }
     switch (observation.status) {
       case "unknown":
-        return {
-          kind: PostgresqlOperateRecoveryStepKind.Retry,
-          reason: PostgresqlOperateRecoveryRetryReason.ProducerNotReady,
-        };
+        return unanswered(prepared, UnreadCause.Unknown);
       case "unavailable":
-        return retryUnavailable();
+        return unanswered(prepared, UnreadCause.Unanswered);
       case "unreadable":
-        return failProducer();
+        return unreadable();
       case "closed":
         return complete(
           prepared,
@@ -108,7 +122,7 @@ export class PostgresqlIncidentSnapshotRecoveryStep {
       case "observed": {
         const { unsupportedIncidents } = observation;
         if (observation.incidents.length + unsupportedIncidents.length > this.#options.maxIncidentsPerProcess) {
-          return failProducer();
+          return unreadable();
         }
         const incidents: PublicIncident[] = observation.incidents.map((published) => ({
           hostingInstance: structuredClone(prepared.currentRegistration.instance),
@@ -173,12 +187,13 @@ function failStored(): PostgresqlOperateRecoveryStepResult {
   };
 }
 
-function failProducer(): PostgresqlOperateRecoveryStepResult {
-  return {
-    kind: PostgresqlOperateRecoveryStepKind.Fail,
-    code: PostgresqlOperateRecoveryFailureCode.DecoderDivergence,
-    evidence: PostgresqlOperateRecoveryFailureEvidence.ProducerResult,
-  };
+function unanswered(
+  { generation, populationOrdinal }: PreparedIncidentSnapshotItem,
+  cause: typeof UnreadCause.Unanswered | typeof UnreadCause.Unknown,
+): PostgresqlOperateRecoveryStepResult {
+  return undecided(async (session) => {
+    await recordUnansweredIncidentSnapshotItem(session, generation, populationOrdinal, cause);
+  });
 }
 
 function requireCeiling(value: number): void {

@@ -183,6 +183,7 @@ export {
 export {
   PostgresqlIncidentSnapshotGeneration,
   PostgresqlIncidentSnapshotStoredValueError,
+  unansweredGraceMs,
 } from "./postgresql-incident-snapshot-generation.js";
 export {
   PostgresqlIncidentSnapshotReader,

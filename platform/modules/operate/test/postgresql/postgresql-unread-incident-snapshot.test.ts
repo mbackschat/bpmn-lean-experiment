@@ -1,0 +1,212 @@
+/** The life of an item whose instance cannot be read, on PostgreSQL and under several workers. */
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { after, before, test } from "node:test";
+
+import {
+  OperatePostgresqlRecoveryFamily,
+  PostgresqlIncidentSnapshotReader,
+  PostgresqlIncidentSnapshotRecoveryStep,
+  PostgresqlOperateRecoveryCandidateSource,
+  PostgresqlOperateRecoveryStepKind,
+  PostgresqlProcessInstanceRepository,
+  unansweredGraceMs,
+} from "@bpmn-lean/platform-operate";
+import type { PostgresqlOperateRecoveryStepResult } from "@bpmn-lean/platform-operate";
+import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { PostgresqlRecoveryLeaseStore, RecoveryHandlerOutcomeKind, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryHandlerOutcome } from "@bpmn-lean/platform-recovery-runtime";
+
+import { processPublication } from "../support/process-instance-repository-contract.ts";
+import { damaged, readNothing, registerUnreadIncidentSnapshotContract, silent } from "../support/unread-incident-snapshot-contract.ts";
+import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
+
+const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
+const family = OperatePostgresqlRecoveryFamily.IncidentSnapshot;
+
+if (baseUrl === undefined) {
+  test("the life of an unread incident item requires the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
+} else {
+  const runtime = createOperateTestRuntime(baseUrl, "operate-unread-incidents", 20);
+
+  before(async () => { await migrateOperateDatabase(baseUrl); });
+  after(async () => { await runtime.close(); });
+
+  registerUnreadIncidentSnapshotContract("PostgreSQL", async () => {
+    await reset();
+    return { runtime, pass: async (milliseconds) => await letTimePass(runtime, milliseconds) };
+  });
+
+  async function reset(): Promise<void> {
+    await resetOperateDatabase(runtime);
+    await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases WHERE family = $1", values: [family] });
+  }
+
+  /** One worker of its own: its place in the pages, its leases and its step, as a separate process has them. */
+  function worker(answer: (id: string) => unknown, refreshAfterMs: number, itemDeadlineMs = 10_000) {
+    const candidates = new PostgresqlOperateRecoveryCandidateSource(runtime);
+    const step = new PostgresqlIncidentSnapshotRecoveryStep({
+      runtime,
+      maxIncidentsPerProcess: 10,
+      gateway: { observeIncidents: async ({ hostingProcessInstanceId }) => await answer(hostingProcessInstanceId) },
+    });
+    return new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
+      family, workerId: new TextEncoder().encode(randomUUID()), batchSize: 3, leaseDurationMs: 30_000, itemDeadlineMs, retryDelayMs: 0,
+      concurrency: 2, pollingDelayMs: 1, createLeaseToken: randomUUID,
+      listCandidateKeys: async () => await candidates.listCandidateKeys(family, 100, refreshAfterMs),
+      handle: async ({ itemKey }, context) => outcome(await step.prepare(itemKey, context)),
+    });
+  }
+
+  const failedLeases = async () => (await runtime.query({
+    text: "SELECT failure_code FROM bpmn_platform.recovery_leases WHERE family = $1 AND state = 'failed'", values: [family],
+  })).rows;
+
+  test("answers change the complete list and new generations take its marks over while replicas read it", async () => {
+    await reset();
+    const repository = new PostgresqlProcessInstanceRepository(runtime);
+    const readable = Array.from({ length: 6 }, (_, index) => `good-${String(index)}`);
+    const recovering = Array.from({ length: 4 }, (_, index) => `silent-${String(index)}`);
+    const everyone = [...readable, ...recovering, "damaged"].toSorted();
+    for (const id of everyone) await repository.recordConfirmed(processPublication(id));
+    const recovered = new Set<string>();
+    const answer = (id: string) => id === "damaged" ? damaged : recovering.includes(id) && !recovered.has(id) ? silent : readNothing;
+    const replica = () => new PostgresqlIncidentSnapshotReader({
+      runtime, maxAgeMs: 60_000, maxProcesses: 100, maxIncidentsPerProcess: 10, maxIncidents: 100,
+    });
+    const read = async (reader = replica()) => (await reader.read()).value.unread?.instances ?? [];
+
+    // The first list, with every silent instance marked after the grace.
+    const first = worker(answer, 60_000);
+    await first.runOnce();
+    for (let turn = 0; turn < 20; turn += 1) await first.runOnce();
+    await letTimePass(runtime, unansweredGraceMs + 1);
+    await first.runOnce();
+    const marks = new Map((await read()).map(({ hostingInstance, sinceEpochMs }) => [hostingInstance.processInstanceId, sinceEpochMs]));
+    assert.deepEqual([...marks.keys()], ["damaged", ...recovering]);
+
+    // A refresh age of 1 ms makes the workers replace the list without a pause, while its silent instances come back one by one.
+    const stop = new AbortController();
+    const errors: unknown[] = [];
+    const guard = async (work: () => Promise<void>) => {
+      try { await work(); } catch (error: unknown) { errors.push(error); stop.abort(); }
+    };
+    const generationsBefore = await generations(runtime);
+    const workers = Array.from({ length: 3 }, async () => await guard(async () => {
+      await worker(answer, 1).runUntilAborted(stop.signal, (run) => {
+        assert.deepEqual([run.permanentlyFailed, run.errors, run.leaseLost], [0, 0, 0]);
+      });
+    }));
+    let reads = 0;
+    const readers = Array.from({ length: 4 }, async () => await guard(async () => {
+      const reader = replica();
+      while (!stop.signal.aborted) {
+        for (const { hostingInstance: { processInstanceId: id }, cause, sinceEpochMs } of await read(reader)) {
+          assert.equal(sinceEpochMs, marks.get(id), `${id} (${cause}) keeps the time of its first failed reading`);
+        }
+        reads += 1;
+      }
+    }));
+    for (const id of recovering) {
+      const until = Date.now() + 10_000;
+      recovered.add(id);
+      while (!stop.signal.aborted && (await read()).some(({ hostingInstance }) => hostingInstance.processInstanceId === id)) {
+        assert.ok(Date.now() < until, `${id} answers and is still told as unread`);
+      }
+    }
+    stop.abort();
+    await Promise.all([...workers, ...readers]);
+    assert.deepEqual(errors, []);
+    assert.ok(reads > 20, `only ${String(reads)} reads ran beside the workers`);
+    assert.ok(await generations(runtime) > generationsBefore + 2, "the list was not replaced while it was read");
+    assert.deepEqual((await read()).map(({ hostingInstance }) => hostingInstance.processInstanceId), ["damaged"]);
+    assert.deepEqual(await failedLeases(), []);
+  });
+
+  test("an answer, the settling of the list and a new generation wait for each other instead of deadlocking", async () => {
+    await reset();
+    const repository = new PostgresqlProcessInstanceRepository(runtime);
+    for (const id of ["good", "silent"]) await repository.recordConfirmed(processPublication(id));
+    let answer: unknown = silent;
+    const step = new PostgresqlIncidentSnapshotRecoveryStep({
+      runtime, maxIncidentsPerProcess: 10,
+      gateway: { observeIncidents: async ({ hostingProcessInstanceId: id }) => id === "good" ? readNothing : answer },
+    });
+    const sources = Array.from({ length: 4 }, () => new PostgresqlOperateRecoveryCandidateSource(runtime));
+    const list = async (source = sources[0]!, refreshAfterMs = 60_000) => await source.listCandidateKeys(family, 10, refreshAfterMs);
+    const attempt = { deadlineEpochMs: Date.now() + 60_000 };
+    for (let round = 0; round < 10; round += 1) {
+      answer = silent;
+      await list(undefined, 1);
+      for (const key of await list(undefined, 1)) {
+        const result = await step.prepare(key, attempt);
+        if ("apply" in result && result.apply !== undefined) await runtime.transaction(result.apply);
+      }
+      await letTimePass(runtime, unansweredGraceMs + 1);
+      answer = readNothing;
+      const late = await step.prepare(Buffer.from("silent"), attempt);
+      assert.equal(late.kind, PostgresqlOperateRecoveryStepKind.Complete);
+      if (late.kind !== PostgresqlOperateRecoveryStepKind.Complete) return;
+      await Promise.all([runtime.transaction(late.apply), ...sources.map(async (source) => await list(source, 1))]);
+      const counts = await runtime.query({
+        text: `
+          SELECT generation.generation::text AS generation
+          FROM bpmn_platform.operate_incident_snapshot_generations AS generation
+          WHERE generation.succeeded_count <> (
+            SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_generation_items AS item
+            WHERE item.generation = generation.generation AND item.state <> 'pending'
+          )
+        `,
+      });
+      assert.deepEqual(counts.rows, [], "a generation counts exactly its settled items");
+    }
+  });
+
+  test("an instance that stays silent beyond the attempt is marked by the worker's own loop", async () => {
+    await reset();
+    const repository = new PostgresqlProcessInstanceRepository(runtime);
+    for (const id of ["good", "silent"]) await repository.recordConfirmed(processPublication(id));
+    const loop = worker((id) => id === "good" ? readNothing : new Promise(() => undefined), 60_000, 1_000);
+    await loop.runOnce();
+    await loop.runOnce();
+    await letTimePass(runtime, unansweredGraceMs + 1);
+    await loop.runOnce();
+    const { value } = await new PostgresqlIncidentSnapshotReader({
+      runtime, maxAgeMs: 60_000, maxProcesses: 10, maxIncidentsPerProcess: 10, maxIncidents: 10,
+    }).read();
+    assert.deepEqual(value.unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), [["unanswered", 1]]);
+  });
+}
+
+function outcome(result: PostgresqlOperateRecoveryStepResult): RecoveryHandlerOutcome {
+  switch (result.kind) {
+    case PostgresqlOperateRecoveryStepKind.Complete:
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+    case PostgresqlOperateRecoveryStepKind.Undecided:
+      return { kind: RecoveryHandlerOutcomeKind.Undecided, ...(result.apply === undefined ? {} : { apply: result.apply }) };
+    case PostgresqlOperateRecoveryStepKind.Retry:
+      return { kind: RecoveryHandlerOutcomeKind.Retry };
+    case PostgresqlOperateRecoveryStepKind.Fail:
+      return { kind: RecoveryHandlerOutcomeKind.Fail, failureCode: result.code, failureEvidence: new TextEncoder().encode(result.evidence) };
+  }
+}
+
+async function generations(runtime: PostgresqlRuntime): Promise<number> {
+  const { rows } = await runtime.query({ text: "SELECT next_generation::text AS next FROM bpmn_platform.operate_incident_snapshot_control" });
+  return Number(rows[0]?.next);
+}
+
+/** Moves every stored time back, which is what the statements see when time passes. */
+async function letTimePass(runtime: PostgresqlRuntime, milliseconds: number): Promise<void> {
+  await runtime.transaction(async (session) => {
+    for (const [table, columns] of [
+      ["operate_incident_snapshot_generations", ["completed_at", "observed_after_at"]],
+      ["operate_incident_snapshot_generation_items", ["observed_at", "unread_since_at"]],
+    ] as const) {
+      await session.query({
+        text: `UPDATE bpmn_platform.${table} SET ${columns.map((column) => `${column} = ${column} - ($1::bigint * interval '1 millisecond')`).join(", ")}`,
+        values: [milliseconds],
+      });
+    }
+  });
+}

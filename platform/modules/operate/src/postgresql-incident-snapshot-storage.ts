@@ -1,4 +1,4 @@
-import { decodePublicIncident } from "@bpmn-lean/platform-contracts";
+import { decodePublicIncident, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { PublicIncident, UnsupportedIncident } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -34,12 +34,16 @@ export const IncidentSnapshotObservationKind = {
   Observed: "observed",
   Closed: "closed",
   RetainedClosed: "retainedClosed",
+  Unreadable: "unreadable",
 } as const;
 
 export type IncidentSnapshotObservationKind =
   typeof IncidentSnapshotObservationKind[keyof typeof IncidentSnapshotObservationKind];
 
-/** Reads one pending incident-generation item and current registration without a lock. */
+/**
+ * Reads the item of an instance the present generation still asks, and its current registration, without a lock. The
+ * present generation is the one being built, or else the complete one. `null` when another worker settled the item.
+ */
 export async function readPreparedIncidentSnapshotItem(
   session: PostgresqlSession,
   processInstanceId: string,
@@ -58,6 +62,7 @@ export async function readPreparedIncidentSnapshotItem(
         item.expected_process_locator,
         item.expected_observation,
         item.state AS item_state,
+        item.observed_at AS item_observed_at,
         process.ordinal,
         process.process_instance_id,
         process.process_id,
@@ -69,7 +74,7 @@ export async function readPreparedIncidentSnapshotItem(
         process.population_ordinal AS current_population_ordinal
       FROM bpmn_platform.operate_incident_snapshot_control AS control
       JOIN bpmn_platform.operate_incident_snapshot_generation_items AS item
-        ON item.generation = control.building_generation
+        ON item.generation = COALESCE(control.building_generation, control.completed_generation)
       JOIN bpmn_platform.operate_process_instances AS process
         ON process.process_instance_id = item.process_instance_id
       WHERE control.singleton = true AND item.process_instance_id = $1
@@ -78,7 +83,8 @@ export async function readPreparedIncidentSnapshotItem(
   });
   const row = result.rows[0];
   if (row === undefined) return null;
-  if (result.rows.length !== 1 || row.item_state !== "pending") {
+  if (result.rows.length === 1 && isAnswered(row)) return null;
+  if (result.rows.length !== 1 || (row.item_state !== "pending" && row.item_state !== "unread")) {
     throw new PostgresqlIncidentSnapshotStoredValueError();
   }
   try {
@@ -116,13 +122,13 @@ export async function applyPreparedIncidentSnapshot(
   requireCeiling(maximumIncidents);
   const control = await session.query<PostgresqlRow>({
     text: `
-      SELECT building_generation
+      SELECT COALESCE(building_generation, completed_generation) AS present_generation
       FROM bpmn_platform.operate_incident_snapshot_control
       WHERE singleton = true
       FOR UPDATE
     `,
   });
-  if (nullablePositive(control.rows[0]?.building_generation) !== prepared.generation) return;
+  if (nullablePositive(control.rows[0]?.present_generation) !== prepared.generation) return;
 
   const generation = await session.query<PostgresqlRow>({
     text: `
@@ -134,8 +140,7 @@ export async function applyPreparedIncidentSnapshot(
     values: [prepared.generation],
   });
   const generationRow = generation.rows[0];
-  if (generationRow === undefined || generationRow.state !== "building") return;
-  validateGenerationCounts(generationRow, prepared.populationOrdinal);
+  if (generationRow === undefined || (generationRow.state !== "building" && generationRow.state !== "completed")) return;
 
   const item = await session.query<PostgresqlRow>({
     text: `
@@ -144,7 +149,8 @@ export async function applyPreparedIncidentSnapshot(
         process_instance_id AS item_process_instance_id,
         expected_ordinal, expected_process_id, expected_definition_version,
         expected_source_sha256, expected_public_identity_json,
-        expected_process_locator, expected_observation, state AS item_state
+        expected_process_locator, expected_observation, state AS item_state,
+        observed_at AS item_observed_at
       FROM bpmn_platform.operate_incident_snapshot_generation_items
       WHERE generation = $1 AND population_ordinal = $2
       FOR UPDATE
@@ -152,8 +158,14 @@ export async function applyPreparedIncidentSnapshot(
     values: [prepared.generation, prepared.populationOrdinal],
   });
   const itemRow = item.rows[0];
-  if (itemRow === undefined || itemRow.item_state === "succeeded") return;
-  if (itemRow.item_state !== "pending" ||
+  if (itemRow === undefined || isAnswered(itemRow)) return;
+  // The answer of an instance the list went on without replaces its mark, in the complete generation too.
+  const counted = itemRow.item_state === "unread";
+  if (!counted) {
+    if (generationRow.state !== "building") throw new PostgresqlIncidentSnapshotStoredValueError();
+    validateGenerationCounts(generationRow, prepared.populationOrdinal);
+  }
+  if ((!counted && itemRow.item_state !== "pending") ||
       !sameJson(decodeExpectedRegistration(itemRow), prepared.expectedRegistration)) {
     throw new PostgresqlIncidentSnapshotStoredValueError();
   }
@@ -223,9 +235,11 @@ export async function applyPreparedIncidentSnapshot(
     });
   }
 
-  const nextObservation = observationKind === IncidentSnapshotObservationKind.Observed
-    ? "active"
-    : "closed";
+  // An unreadable answer tells nothing of the registration, which keeps what is known of it.
+  const unreadable = observationKind === IncidentSnapshotObservationKind.Unreadable;
+  const nextObservation = unreadable
+    ? current.observation
+    : observationKind === IncidentSnapshotObservationKind.Observed ? "active" : "closed";
   const changedRegistration = await session.query({
     text: `
       UPDATE bpmn_platform.operate_process_instances
@@ -237,14 +251,16 @@ export async function applyPreparedIncidentSnapshot(
   if (changedRegistration.rowCount !== 1) {
     throw new PostgresqlIncidentSnapshotStoredValueError();
   }
-  const succeeded = await session.query({
+  const settled = await session.query({
     text: `
       UPDATE bpmn_platform.operate_incident_snapshot_generation_items
-      SET state = 'succeeded',
+      SET state = $6,
           observed_at = CASE WHEN $3 THEN clock_timestamp() ELSE NULL END,
           expected_observation = $4,
-          unsupported_incidents_json = $5
-      WHERE generation = $1 AND population_ordinal = $2 AND state = 'pending'
+          unsupported_incidents_json = $5,
+          unread_cause = $7,
+          unread_since_at = CASE WHEN $7::text IS NULL THEN NULL ELSE COALESCE(unread_since_at, clock_timestamp()) END
+      WHERE generation = $1 AND population_ordinal = $2 AND state IN ('pending', 'unread')
     `,
     values: [
       prepared.generation,
@@ -252,10 +268,13 @@ export async function applyPreparedIncidentSnapshot(
       productObservationContributed,
       nextObservation,
       JSON.stringify(unsupportedIncidents),
+      unreadable ? "unread" : "succeeded",
+      unreadable ? UnreadCause.Unreadable : null,
     ],
   });
-  if (succeeded.rowCount !== 1) throw new PostgresqlIncidentSnapshotStoredValueError();
-  const counted = await session.query({
+  if (settled.rowCount !== 1) throw new PostgresqlIncidentSnapshotStoredValueError();
+  if (counted) return;
+  const changedCount = await session.query({
     text: `
       UPDATE bpmn_platform.operate_incident_snapshot_generations
       SET succeeded_count = succeeded_count + 1
@@ -263,8 +282,13 @@ export async function applyPreparedIncidentSnapshot(
     `,
     values: [prepared.generation],
   });
-  if (counted.rowCount !== 1) throw new PostgresqlIncidentSnapshotStoredValueError();
+  if (changedCount.rowCount !== 1) throw new PostgresqlIncidentSnapshotStoredValueError();
   await completeIncidentSnapshotGenerationIfReady(session, prepared.generation);
+}
+
+/** Whether the item needs no further question in its generation: it was read, or the engine's answer was unreadable. */
+function isAnswered(row: PostgresqlRow): boolean {
+  return row.item_state === "succeeded" || (row.item_state === "unread" && row.item_observed_at !== null);
 }
 
 function normalizeIncidents(
