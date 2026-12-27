@@ -50,10 +50,6 @@ structure WorkHooks where
   standCalled : Ctx → ElementId → ScopeOccurrenceId → State → Outcome :=
     fun _ _ _ _ => .error (.semanticFailure .invariant "work-stand-called") -- a registry without the hook
 
-/-- The neutral descriptor of a Script Task's effect
-([script semantics](../../docs/kernel/semantics/SCRIPT-SEMANTICS-SPEC.md), item 3). -/
-def scriptProtocol : String := "urn:bpmn-lean:effect-protocol:script-v1"
-
 /-- A Script Task's arguments: every variable visible from `scope`, one entry per name, its nearest owner's, in name
 order ([script semantics](../../docs/kernel/semantics/SCRIPT-SEMANTICS-SPEC.md), item 3). The kernel cannot know
 which names a script reads, so it commits them all when the effect opens. -/

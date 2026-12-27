@@ -47,6 +47,7 @@ import {
   workScopeInLoop,
   workResults,
   programCaller,
+  scriptProtocol,
 } from "../il/types.js";
 import { userPropertyWrites, userTimeouts, workReader, workService, type ExternalErrorDefinition } from "../il/types/work.js";
 import {
@@ -132,12 +133,6 @@ import { rekindItem } from "../state/summarized.js";
 import * as Call from "./work/call.js";
 import * as Submission from "./work/user-task.js";
 import { updatedTask, userTaskDetail } from "./work/user-task.js";
-
-/**
- * The neutral descriptor of a Script Task's effect
- * ([script semantics](../../../../docs/kernel/semantics/SCRIPT-SEMANTICS-SPEC.md), item 3).
- */
-export const scriptProtocol = "urn:bpmn-lean:effect-protocol:script-v1";
 
 /**
  * A Script Task's arguments: every variable visible from `scope`, one entry per name, its nearest owner's, in name
