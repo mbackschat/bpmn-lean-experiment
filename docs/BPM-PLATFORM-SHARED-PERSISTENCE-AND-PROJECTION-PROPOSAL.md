@@ -125,7 +125,7 @@ No database transaction remains open while compiling BPMN, querying or commandin
 
 ### Claiming work
 
-Each lifecycle or projection family owns its pending rows and state machine. Shared mechanics may claim a bounded ordered batch using `FOR UPDATE SKIP LOCKED`, stamp a database-clock lease expiry and opaque lease token, and commit before external work begins. PostgreSQL documents `SKIP LOCKED` as suitable for queue-like consumers rather than general reads; this proposal uses it only on those pending rows.
+Each lifecycle or projection family owns its pending rows and state machine. Shared mechanics may claim a bounded ordered batch using `FOR UPDATE SKIP LOCKED`, stamp a database-clock lease expiry and opaque lease token, and commit before external work begins. PostgreSQL documents `SKIP LOCKED` as suitable for queue-like consumers rather than general reads; this proposal uses it only on those pending rows. A batch takes the rows that have been eligible longest, and a projection family's candidate page continues where the previous page ended and wraps at the end, so an open instance, which stays a candidate however often it is projected, or a permanently failed one never keeps the instances behind it from their turn.
 
 A worker applies an outcome only when the row still carries its lease token and expected state. Lease expiry makes work reclaimable after process loss. Duplicate work remains safe through existing content identities, unique constraints, exact stored-result comparisons, and idempotent producer operations. A lease, attempt count, worker identity, cursor, or poll schedule is private infrastructure state and never enters a Product 1 command or public BPMN fact.
 

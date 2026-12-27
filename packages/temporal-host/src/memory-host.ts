@@ -14,7 +14,7 @@
  * needs them uses the hosted witnesses.
  */
 import { canonicalJson } from "./canonical-json.js";
-import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
+import { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
 import { judgeCommitted, type ChainFrame, type Judged } from "./chain-candidate.js";
 import {
   Scheduling,
@@ -29,6 +29,7 @@ import {
 } from "./host-contract.js";
 import { applyInput, assertNever, clockStimulus, hostOwnsLogicalTime } from "./host-machine.js";
 import { kernelPort } from "./kernel-port.js";
+import { unlessNotTaken } from "./not-taken.js";
 import { populationCommandDigest, processInstanceWorkflowId } from "./population-address.js";
 import type {
   CommandAnswer,
@@ -53,7 +54,7 @@ export { MemoryPopulation, heldChains, type PopulationChain, type PopulationChai
 export { populationPort } from "./population-port.js";
 import { Route, type HostView, type JsonValue, type KernelPort, type PopulationPort } from "./port.js";
 import { initialCursor, openLog, readPage, type PublicationLog, type PublicationPage } from "./publication.js";
-import type { PopulationHost, ProcessDescription, ProcessHost, StartRequest } from "./process-port.js";
+import { populationStartMemo, type PopulationHost, type ProcessDescription, type ProcessHost, type StartRequest } from "./process-port.js";
 
 /** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
 const running = "running";
@@ -183,7 +184,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         const answer = held.driver.deploy(request.deploymentRequestId, request.digest,
           refusal === null ? program : { refused: refusal }, this.now());
         if ("deploymentId" in answer) held.programs.set(answer.deploymentId, request.program);
-        return answer;
+        return unlessNotTaken(Refuser.Ingress, answer);
       },
       deployment: async (deploymentRequestId): Promise<DeploymentAnswer | null> => {
         return this.#populations.get(name)?.driver.requested(deploymentRequestId) ?? null;
@@ -203,7 +204,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
           return { refused: `malformed-command: ${error instanceof Error ? error.message : String(error)}` };
         }
         const answered = held.driver.command(command.commandId, kind, command, populationCommandDigest(kind, command), this.now());
-        return "refused" in answered ? { refused: answered.refused } : answered.answer as unknown as CommandAnswer;
+        return unlessNotTaken(Refuser.Ingress,
+          "refused" in answered ? { refused: answered.refused } : answered.answer as unknown as CommandAnswer);
       },
       result: async (commandId): Promise<PopulationResult> => {
         const held = ingress();
@@ -309,7 +311,10 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       set: (workflowId, entry: PopulationChain<P, S>, commandId) => {
         const chain = this.#chains.get(workflowId) ?? {
           program: entry.program, programBytes: canonicalBytes(this.#population(name, config).programs.get(entry.deploymentId) ?? null),
-          config, population: { population: name, deploymentId: entry.deploymentId }, memo: null,
+          config, population: { population: name, deploymentId: entry.deploymentId },
+          memo: populationStartMemo({
+            population: name, deploymentId: entry.deploymentId, processInstanceId: this.populationPort.instanceIdOf(entry.state),
+          }),
           instance: null, log: openLog(initialCursor), halt: null,
         };
         const judged = this.#judge(workflowId, chain, commandId, entry.state, this.port.hostView(chain.program, entry.state));

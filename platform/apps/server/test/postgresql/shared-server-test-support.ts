@@ -210,6 +210,7 @@ export function createCrossReplicaEngineRuntime(
         source("message-prepare", request);
         return { status: "admitted", intent: messageIntent };
       },
+      registered: async () => true,
       start: async (request: SourceBoundRequest & Readonly<{
         expectedIntent: typeof messageIntent;
       }>) => {

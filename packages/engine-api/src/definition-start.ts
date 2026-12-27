@@ -1,6 +1,6 @@
 /**
- * Exact-definition direct start: preparation recompiles the stored bytes and binds the start into an intent without
- * touching the host; the prepared start dispatches at most once; recovery compares the intent the host retained.
+ * Exact-definition direct start: preparation recompiles the stored bytes and binds the start into an intent
+ * once the population holds the version's registration; the prepared start dispatches at most once; recovery compares the intent the host retained.
  */
 import {
   requireWireString,
@@ -17,6 +17,7 @@ import {
   type JsonValue,
 } from "./common.js";
 import { atVersion, compileProgram, type CompiledDefinition } from "./definition.js";
+import { engineDeploymentScope } from "./definition-deployment.js";
 import { engineProcessWorkflowId, type EngineHost } from "./host.js";
 import { engineProcessLocatorForCanonicalProcess, type EngineProcessLocator } from "./process-locator.js";
 import {
@@ -89,16 +90,23 @@ export type EngineDefinitionStartDescriptionRequest = Readonly<{
   expectedIntent: EngineIntent;
 }>;
 
-/** Recompiles and binds one direct start without a host call; the host only says what it serves. */
+/**
+ * Recompiles and binds one direct start, and starts nothing. A version no registration holds is refused here rather than
+ * at its dispatch, because a caller stores the prepared start and may dispatch it once only: refused then, it could
+ * never succeed after the version registers. A registration is never withdrawn, so a prepared start keeps its own.
+ */
 export async function prepareBpmnDefinitionVersionStart(
   request: EngineDefinitionStartPreparationRequest & Readonly<{ host: EngineHost }>,
 ): Promise<EngineDefinitionStartPreparationResult> {
   const prepared = await prepare(snapshot(request), request.host);
   if ("failure" in prepared) return prepared;
+  const { source, definition } = prepared.compiled.compilation;
+  const scope = await engineDeploymentScope(request.host, definition);
+  if ("code" in scope) return { status: EngineDefinitionStartStatus.Rejected, source, definition, failure: scope };
   return {
     status: EngineDefinitionStartStatus.Admitted,
-    source: prepared.compiled.compilation.source,
-    definition: prepared.compiled.compilation.definition,
+    source,
+    definition,
     processInstanceId: prepared.processInstanceId,
     locator: engineProcessLocatorForCanonicalProcess(request.host.population.population, prepared.processInstanceId),
     intent: prepared.intent,

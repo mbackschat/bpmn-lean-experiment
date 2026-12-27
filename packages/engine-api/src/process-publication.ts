@@ -11,7 +11,7 @@ import { requireWireString, type EngineDefinitionIdentity } from "./common.js";
 import type { EngineHost } from "./host.js";
 import type { EngineStateObservation } from "./process-observation.js";
 import { engineProcessLocatorWorkflowId, parseEngineProcessLocator, type EngineProcessLocator } from "./process-locator.js";
-import { retainedIdentityMatches } from "./start-dispatch.js";
+import { retainedStartRuns } from "./start-dispatch.js";
 
 export type EngineExecutionBatch = Batch<ExecutionTransition>;
 export type EngineOccurrenceBatch = Batch<OccurrenceTransition>;
@@ -94,7 +94,7 @@ async function observe<B>(
   try {
     const described = await request.host.processes.describe(workflowId);
     if (described === null) return { status: EnginePublicationStatus.Unknown };
-    if (retainedIdentityMatches(described.memo, request.definition, processInstanceId) !== true) {
+    if (!await retainedStartRuns(request.host, described.memo, request.definition, processInstanceId)) {
       return {
         status: EnginePublicationStatus.IntegrityFailure,
         evidence: "The chain behind the locator does not run the expected definition and instance.",

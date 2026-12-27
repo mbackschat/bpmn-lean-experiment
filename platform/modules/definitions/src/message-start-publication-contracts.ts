@@ -129,6 +129,10 @@ export interface MessageStartPublicationHost {
   readonly prepare: (
     request: MessageStartPublicationHostRequest,
   ) => Promise<MessageStartPublicationPreparationResult>;
+  /** Whether the engine holds the registration of the request's definition version, which every start of it needs. */
+  readonly registered: (
+    request: MessageStartPublicationHostRequest,
+  ) => Promise<boolean>;
   readonly start: (
     request: MessageStartPublicationHostRequest & Readonly<{
       expectedIntent: MessageStartPublicationIntent;
@@ -183,6 +187,17 @@ export class MessageStartPublicationValidationError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "MessageStartPublicationValidationError";
+  }
+}
+
+/**
+ * The engine does not hold the version's registration, so nothing was reserved: the same publication succeeds once the
+ * version is registered, and never for a version the engine refused.
+ */
+export class MessageStartPublicationUnregisteredError extends Error {
+  constructor() {
+    super("The engine does not hold the definition version's registration.");
+    this.name = "MessageStartPublicationUnregisteredError";
   }
 }
 

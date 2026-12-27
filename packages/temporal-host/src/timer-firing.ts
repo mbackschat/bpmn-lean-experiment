@@ -9,7 +9,7 @@ import { proxyActivities, workflowInfo } from "@temporalio/workflow";
 
 import type { CommandAnswer, PopulationActivities, TimerFiringArgs } from "./population-contract.js";
 
-/** Transport retries only; a refusal before acceptance other than a full queue fails the firing (`fireTimerStart`). */
+/** Retried while the ingress is not reached or could not take the command; a refusal it repeats fails the firing (`fireTimerStart`). */
 const activities = proxyActivities<Pick<PopulationActivities, "fireTimerStart">>({
   startToCloseTimeout: "1m",
   retry: { initialInterval: "1s", backoffCoefficient: 2, maximumInterval: "1m" },

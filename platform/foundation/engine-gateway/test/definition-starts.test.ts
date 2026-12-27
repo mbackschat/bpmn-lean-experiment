@@ -74,6 +74,15 @@ test("a Message start is prepared, started at most once, and described as matchi
     { status: DefinitionMessageStartDescriptionStatus.Matching });
 });
 
+test("a stored version counts as registered only at the host whose population holds it", async () => {
+  const host = testHost();
+  const request = await messageStart(host);
+  assert.equal(await new BpmnDefinitionMessageStartGateway(testContext(host)).registered(request), true);
+  assert.equal(await new BpmnDefinitionMessageStartGateway(testContext(testHost())).registered(request), false);
+  const later = { ...request, definition: { ...request.definition, version: 2 } };
+  assert.equal(await new BpmnDefinitionMessageStartGateway(testContext(host)).registered(later), false);
+});
+
 test("a stored definition whose capabilities differ from its bytes is an integrity failure", async () => {
   const host = testHost();
   const request = await messageStart(host);

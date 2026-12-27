@@ -3,6 +3,7 @@ import {
   EngineDefinitionMessageStartStatus,
   EngineStartDescriptionStatus,
   describeBpmnDefinitionMessageStart,
+  engineDefinitionRegistered,
   prepareBpmnDefinitionMessageStart,
   startBpmnDefinitionMessageStart,
   type EngineDefinitionMessageStartPreparationRequest,
@@ -13,7 +14,7 @@ import {
 } from "@bpmn-lean/engine-api";
 
 import type { DefinitionMessageStartCapability } from "./definition-capabilities.js";
-import { storedProfile, type GatewayContext } from "./gateway-context.js";
+import { engineDefinitionIdentity, storedProfile, type GatewayContext } from "./gateway-context.js";
 import { recompileStoredDefinition, type StoredDefinitionVersion } from "./stored-definition.js";
 
 export type DefinitionMessageStartIntent = EngineIntent;
@@ -59,6 +60,8 @@ export type DefinitionMessageStartDescriptionResult = Readonly<{ status: EngineS
 
 export interface DefinitionMessageStartHost {
   prepare(request: DefinitionMessageStartRequest): Promise<DefinitionMessageStartPreparationResult>;
+  /** Whether the engine holds the registration of the stored version, which every start of it needs. */
+  registered(request: Pick<DefinitionMessageStartRequest, "definition" | "sourceOverlay">): Promise<boolean>;
   start(request: DefinitionMessageStartDispatchRequest): Promise<DefinitionMessageStartResult>;
   describe(request: DefinitionMessageStartDescribeRequest): Promise<DefinitionMessageStartDescriptionResult>;
 }
@@ -73,6 +76,15 @@ export class BpmnDefinitionMessageStartGateway implements DefinitionMessageStart
   async prepare(request: DefinitionMessageStartRequest): Promise<DefinitionMessageStartPreparationResult> {
     const bound = await this.#bound(request);
     return "evidence" in bound ? bound : mapPreparation(await prepareBpmnDefinitionMessageStart(bound));
+  }
+
+  async registered(request: Pick<DefinitionMessageStartRequest, "definition" | "sourceOverlay">): Promise<boolean> {
+    const { processId, version, source, semanticProfile } = request.definition;
+    return engineDefinitionRegistered(this.#context.host, engineDefinitionIdentity({
+      ref: { definitionKey: processId, version, sha256: source.sha256 },
+      profile: semanticProfile,
+      sourceOverlay: request.sourceOverlay ?? null,
+    }));
   }
 
   async start(request: DefinitionMessageStartDispatchRequest): Promise<DefinitionMessageStartResult> {
