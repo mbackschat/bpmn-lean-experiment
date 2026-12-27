@@ -4,6 +4,7 @@ import { test } from "node:test";
 import type {
   IncidentActionBinding,
   IncidentActionRepository,
+  IncidentActionResult,
   IncidentAuditEvent,
   ProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
@@ -71,6 +72,13 @@ export function incidentAudit(
     actionKind: binding.interaction.kind,
     outcome,
   };
+}
+
+function outcome(binding: IncidentActionBinding, state: IncidentActionResult["state"]): IncidentActionResult {
+  const { actionId, interaction } = binding;
+  return state === "rejected"
+    ? { state, actionId, interaction, engineResult: { kind: "processClosed", status: "failed" } }
+    : { state, actionId, interaction };
 }
 
 export function registerIncidentActionRepositoryContract(
@@ -229,6 +237,61 @@ export function registerIncidentActionRepositoryContract(
         (await fixture.incidents.listUndeliveredAuditEvents()).map(({ event }) => [event.actionId, event.incidentId.generation, event.outcome]),
         ["reserved", "indeterminate", "outcomeUnknown"].map((outcome) => [binding.actionId, 2, outcome]),
       );
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
+  // Two servers may send one action: the second's answer was lost while the first still waited for its own.
+  test(`${label} takes a success another sender's lost answer overtook, and no refusal`, async () => {
+    const fixture = await create();
+    try {
+      await fixture.processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+      for (const late of ["committed", "rejected", "outcomeUnknown"] as const) {
+        const binding = incidentBinding(`overtaken-${late}`);
+        const uncertain = outcome(binding, "indeterminate");
+        await fixture.incidents.reserve(binding, incidentAudit(binding, "reserved"));
+        await fixture.incidents.beginSubmission(binding.actionId, binding);
+        await fixture.incidents.recordOutcome(binding, uncertain, incidentAudit(binding, "indeterminate"));
+        const recorded = late === "committed";
+        const action = { binding, state: recorded ? late : "indeterminate", result: recorded ? outcome(binding, late) : uncertain };
+        assert.deepEqual(
+          await fixture.incidents.recordOutcome(binding, outcome(binding, late), incidentAudit(binding, late)),
+          { kind: recorded ? "recorded" : "retained", action },
+        );
+        assert.deepEqual(await fixture.incidents.get(binding.actionId), action);
+        assert.deepEqual(
+          (await fixture.incidents.listUndeliveredAuditEvents()).filter(({ event }) => event.actionId === binding.actionId).map(({ event }) => event.outcome),
+          ["reserved", "indeterminate", ...recorded ? [late] : []],
+        );
+      }
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
+  test(`${label} keeps a known end when another sender learns less, and refuses a contradiction`, async () => {
+    const fixture = await create();
+    try {
+      await fixture.processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+      for (const [known, contradiction] of [["committed", "rejected"], ["rejected", "committed"]] as const) {
+        const binding = incidentBinding(`known-${known}`);
+        await fixture.incidents.reserve(binding, incidentAudit(binding, "reserved"));
+        await fixture.incidents.beginSubmission(binding.actionId, binding);
+        await fixture.incidents.recordOutcome(binding, outcome(binding, known), incidentAudit(binding, known));
+        const action = { binding, state: known, result: outcome(binding, known) };
+        for (const less of ["indeterminate", "outcomeUnknown"] as const) {
+          assert.deepEqual(
+            await fixture.incidents.recordOutcome(binding, outcome(binding, less), incidentAudit(binding, less)),
+            { kind: "retained", action },
+          );
+        }
+        assert.deepEqual(
+          await fixture.incidents.recordOutcome(binding, outcome(binding, contradiction), incidentAudit(binding, contradiction)),
+          { kind: "conflict" },
+        );
+        assert.deepEqual(await fixture.incidents.get(binding.actionId), action);
+      }
     } finally {
       await fixture.dispose();
     }

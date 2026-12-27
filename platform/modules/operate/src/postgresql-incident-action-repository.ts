@@ -28,7 +28,7 @@ import {
 } from "./incident-contracts.js";
 import {
   decodeStoredAction,
-  isEndedIncidentAction,
+  outcomeEffect,
   requireNonemptyString,
   sameJson,
   snapshotActionBinding,
@@ -235,24 +235,23 @@ export class PostgresqlIncidentActionRepository
       if (current === null || !sameJson(current.binding, binding)) {
         return { kind: "conflict" };
       }
-      if (isEndedIncidentAction(current.state)) {
-        return sameJson(current.result, result)
-          ? { kind: "retained", action: current }
-          : { kind: "conflict" };
+      switch (outcomeEffect(current, result)) {
+        case "contradict":
+          return { kind: "conflict" };
+        case "retain":
+          if (current.state === "indeterminate" && result.state === "indeterminate") await recordOutbox(session, audit);
+          return { kind: "retained", action: current };
+        case "record":
+          break;
       }
-      if (current.state === "indeterminate" && result.state === "indeterminate") {
-        await recordOutbox(session, audit);
-        return { kind: "retained", action: current };
-      }
-      if (current.state !== "submitting") return { kind: "conflict" };
       const updated = await session.query({
         text: `
           UPDATE bpmn_platform.operate_incident_actions
           SET state = $1, result_json = $2
-          WHERE action_id = $3 AND state = 'submitting'
+          WHERE action_id = $3 AND state = $4
           RETURNING ${actionColumns}
         `,
-        values: [result.state, JSON.stringify(result), actionId],
+        values: [result.state, JSON.stringify(result), actionId, current.state],
       });
       const row = updated.rows[0];
       if (row === undefined) return { kind: "conflict" };

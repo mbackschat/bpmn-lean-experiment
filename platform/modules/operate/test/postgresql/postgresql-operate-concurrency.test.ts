@@ -151,6 +151,31 @@ if (baseUrl === undefined) {
     }
   });
 
+  // The worker asked while the action was `submitting`; by the time its answer is applied another sender's was lost.
+  test("a recovery's success ends an action another sender left undecided, its refusal does not", async () => {
+    await new PostgresqlProcessInstanceRepository(runtime).recordConfirmed(
+      processPublication("incident-instance", "Incident_Process"),
+    );
+    const incidents = new PostgresqlIncidentActionRepository(runtime);
+    for (const [late, ends] of [["committed", "committed"], ["outcomeUnknown", "indeterminate"]] as const) {
+      const binding = incidentBinding(`recovery-${late}`);
+      const result = <State extends "committed" | "indeterminate" | "outcomeUnknown">(state: State) =>
+        ({ state, actionId: binding.actionId, interaction: binding.interaction });
+      await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+      const asked = await incidents.beginSubmission(binding.actionId, binding);
+      if (asked.kind !== "acquired") assert.fail(asked.kind);
+      await incidents.recordOutcome(binding, result("indeterminate"), incidentAudit(binding, "indeterminate"));
+      await runtime.transaction(async (session) => {
+        await incidents.applyRecoveryOutcome(session, asked.action, result(late), incidentAudit(binding, late));
+      });
+      assert.deepEqual(await incidents.get(binding.actionId), { binding, state: ends, result: result(ends) });
+      assert.deepEqual(
+        (await incidents.listUndeliveredAuditEvents()).filter(({ event }) => event.actionId === binding.actionId).map(({ event }) => event.outcome),
+        ["reserved", "indeterminate", ...ends === "committed" ? [ends] : []],
+      );
+    }
+  });
+
   test("competing exact and changed execution suffixes retain one complete winner", async () => {
     const processes = new PostgresqlProcessInstanceRepository(runtime);
     const ordinal = await processes.recordConfirmed({

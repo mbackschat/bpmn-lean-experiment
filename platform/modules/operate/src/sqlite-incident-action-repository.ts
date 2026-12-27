@@ -21,7 +21,7 @@ import {
 } from "./incident-contracts.js";
 import {
   decodeStoredAction,
-  isEndedIncidentAction,
+  outcomeEffect,
   requireNonemptyString,
   requirePositiveSafeInteger,
   sameJson,
@@ -180,16 +180,15 @@ export class SqliteIncidentActionRepository implements IncidentActionRepository 
       if (row === undefined) return { kind: "conflict" };
       const current = decodeActionRow(row);
       if (!sameJson(current.binding, binding)) return { kind: "conflict" };
-      if (isEndedIncidentAction(current.state)) {
-        return sameJson(current.result, result)
-          ? { kind: "retained", action: current }
-          : { kind: "conflict" };
+      switch (outcomeEffect(current, result)) {
+        case "contradict":
+          return { kind: "conflict" };
+        case "retain":
+          if (current.state === "indeterminate" && result.state === "indeterminate") this.#recordOutbox(audit);
+          return { kind: "retained", action: current };
+        case "record":
+          break;
       }
-      if (current.state === "indeterminate" && result.state === "indeterminate") {
-        this.#recordOutbox(audit);
-        return { kind: "retained", action: current };
-      }
-      if (current.state !== "submitting") return { kind: "conflict" };
       this.#database.prepare(`
         UPDATE incident_actions SET state = ?, result_json = ? WHERE action_id = ?
       `).run(result.state, JSON.stringify(result), binding.actionId);

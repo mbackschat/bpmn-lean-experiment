@@ -9,6 +9,7 @@ import type {
 import { OperateIncidentIntegrityError } from "./incident-contracts.js";
 import {
   decodeStoredAction,
+  outcomeEffect,
   sameJson,
   snapshotActionResult,
   snapshotAuditEvent,
@@ -106,20 +107,18 @@ export async function applyPostgresqlIncidentRecoveryOutcome(
   );
   if (current === null) return;
   requireSameRecoveryBinding(current, expected);
-  if (
-    current.state !== expected.state ||
-    !sameJson(current.result, expected.result)
-  ) return;
+  if (outcomeEffect(current, result) !== "record") return;
   const updated = await session.query({
     text: `
       UPDATE bpmn_platform.operate_incident_actions
       SET state = $1, result_json = $2
-      WHERE action_id = $3 AND state = 'submitting'
+      WHERE action_id = $3 AND state = $4
     `,
     values: [
       result.state,
       JSON.stringify(result),
       encodePostgresqlByteText(expected.binding.actionId),
+      current.state,
     ],
   });
   requireOneRecoveryMutation(updated.rowCount, "outcome");

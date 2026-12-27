@@ -228,17 +228,25 @@ export function decodeStoredAction(
   return { binding, state: exactState, result };
 }
 
-/** Whether the action takes no further outcome. */
-export function isEndedIncidentAction(state: StoredIncidentAction["state"]): boolean {
-  switch (state) {
+/**
+ * What an answer does to the action it is for. Two servers may send one action, so an answer can meet the end another
+ * sender recorded, or its uncertainty. A success tells what happened whoever recorded the uncertainty first; a refusal
+ * then does not, as the other submission may have committed; and an answer that knows less never undoes one that knows.
+ */
+export function outcomeEffect(action: StoredIncidentAction, result: IncidentActionResult): "record" | "retain" | "contradict" {
+  switch (action.state) {
+    case "submitting":
+      return "record";
+    case "indeterminate":
+      return result.state === "committed" ? "record" : "retain";
     case "committed":
     case "rejected":
     case "outcomeUnknown":
-      return true;
+      return result.state === "indeterminate" || result.state === "outcomeUnknown" || sameJson(action.result, result)
+        ? "retain"
+        : "contradict";
     case "reserved":
-    case "submitting":
-    case "indeterminate":
-      return false;
+      return "contradict";
   }
 }
 
