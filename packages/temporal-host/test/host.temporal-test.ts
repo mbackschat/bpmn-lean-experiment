@@ -14,9 +14,9 @@ import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 
 import { assembleProgram, kernelProfileOptions, readKernelProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
-import { admit, decodeProgram, runScenario as runKernelScenario, timerInstanceId } from "@bpmn-lean/kernel";
+import { admit, decodeProgram, runScenario as runKernelScenario, startedInstanceId, timerInstanceId } from "@bpmn-lean/kernel";
 import { Context } from "@temporalio/activity";
-import { ApplicationFailure, ServiceError, WorkflowUpdateFailedError, isGrpcServiceError } from "@temporalio/client";
+import { ApplicationFailure, ServiceError, WorkflowUpdateFailedError, isGrpcServiceError, type WorkflowHandle } from "@temporalio/client";
 import { MockActivityEnvironment, type TestWorkflowEnvironment } from "@temporalio/testing";
 import { Worker } from "@temporalio/worker";
 
@@ -37,7 +37,7 @@ import { ScheduleCreation, timerFiringWorkflowType, type CommandAnswer, type Sto
 import { chainHistories, createCachedLocalEnvironment, replayClosedRuns, runScenario } from "@bpmn-lean/temporal-host/testing";
 import { EffectResultKind, createHostActivities, createHostWorker, loadWorkflowBundle, replayHistory, type HandlerRequest } from "@bpmn-lean/temporal-host/worker";
 
-import { boundarySequence } from "./fixtures/boundary-sequence.ts";
+import { boundarySequence, startedBy } from "./fixtures/boundary-sequence.ts";
 import { completeTask, instanceId, scenarioProgram } from "./fixtures/capacity-journey.ts";
 import * as closing from "./fixtures/closed-receiver.ts";
 import { retryBeside } from "./fixtures/service-tasks.ts";
@@ -401,27 +401,87 @@ test("closed scan: a publication finds no receiver in a registered instance that
   });
 });
 
-// A Reset to the first Workflow Task gives the instance a new current Run that completed none, and nobody polls its Task
-// Queue, so the Run closes in the state a termination right after a Continue-As-New leaves.
+/** Whether the current Run of `chain` completed a Workflow Task, by the Event that says so. */
+const firstTaskOf = async (chain: WorkflowHandle) => (await chain.fetchHistory()).events?.find((event) => event.workflowTaskCompletedEventAttributes);
+
+/**
+ * Closes a chain whose Task Queue nobody polls in a Run that completed no Workflow Task: a Reset to the first one of its
+ * current Run gives it a new Run with the same argument, which is terminated, as one is right after a Continue-As-New.
+ */
+async function closeUntasked(chain: WorkflowHandle): Promise<void> {
+  const first = await firstTaskOf(chain);
+  assert.ok(first?.eventId, "its first Workflow Task completed");
+  await environment.client.workflowService.resetWorkflowExecution({
+    namespace: environment.client.options.namespace, workflowExecution: { workflowId: chain.workflowId }, requestId: randomUUID(),
+    reason: "a Run without a Workflow Task", workflowTaskFinishEventId: first.eventId,
+  });
+  await chain.terminate("before a Worker takes its first task");
+  await assert.rejects(new ProcessClient(environment.client, "nobody").hostView(chain.workflowId),
+    (error: unknown) => error instanceof ServiceError && isGrpcServiceError(error.cause) && error.cause.code === failedPrecondition);
+}
+
 test("closed scan: a publication is answered beside a registered instance whose Run closed before its first Workflow Task", async () => {
   const [home, away] = [`${taskQueue}-closed-scan-home`, `${taskQueue}-closed-scan-away`];
   const worker = await workerOf(home);
   await worker.runUntil(async () => {
     const { start, publish } = await receivers(home);
     const dead = await (await workerOf(away)).runUntil(() => start("dead", away));
-    const first = (await dead.fetchHistory()).events?.find((event) => event.workflowTaskCompletedEventAttributes);
-    assert.ok(first?.eventId, "its first Workflow Task completed");
-    await environment.client.workflowService.resetWorkflowExecution({
-      namespace: environment.client.options.namespace, workflowExecution: { workflowId: dead.workflowId }, requestId: randomUUID(),
-      reason: "a Run without a Workflow Task", workflowTaskFinishEventId: first.eventId,
-    });
-    await dead.terminate("before a Worker takes its first task");
-    await assert.rejects(new ProcessClient(environment.client, away).hostView(dead.workflowId),
-      (error: unknown) => error instanceof ServiceError && isGrpcServiceError(error.cause) && error.cause.code === failedPrecondition);
+    await closeUntasked(dead);
     assert.deepEqual(await publish("alone"), ["noMatch", undefined]);
     await start("live");
     assert.deepEqual(await publish("beside"), ["committed", "live"]);
   });
+});
+
+// The Activity reads the argument of the closed Run over the Worker's own connection, which only a server shows.
+test("closed scan: a start finds its identity in use by a caller's instance whose Run closed before its first Workflow Task, and the population serves on", async () => {
+  const [home, away] = [`${taskQueue}-closed-start-home`, `${taskQueue}-closed-start-away`];
+  const worker = await workerOf(home);
+  await worker.runUntil(async () => {
+    const name = `witness-${randomUUID()}`;
+    const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+    const population = new PopulationClient(environment.client, home, name, config);
+    const program = await startedBy("message", "N");
+    const deployed = await population.registerDeployment({ deploymentRequestId: "started", digest: "started", program });
+    assert.equal("deploymentId" in deployed && deployed.deploymentId, 1);
+    const publish = async (commandId: string) => {
+      const answer = await population.command("publish", { commandId, address: { name: "N" }, criteria: [], variables: [], mode: "any" });
+      if ("refused" in answer) throw new Error(answer.refused);
+      return (answer.resolution as { readonly entries: readonly { readonly kind: string; readonly code?: string }[] }).entries
+        .map(({ kind, code }) => [kind, code]);
+    };
+    const derived = startedInstanceId("first", 1, "Start");
+    const id = processInstanceWorkflowId(name, derived);
+    await (await workerOf(away)).runUntil(async () => {
+      assert.equal((await new ProcessClient(environment.client, away).start({ workflowId: id, program: closing.receiver, config,
+        start: { kind: "start", commandId: "start", instanceId: derived, variables: [] } })).outcome, "committed");
+    });
+    await closeUntasked(environment.client.workflow.getHandle(id));
+    assert.deepEqual(await publish("first"), [["failed", "host.population.instanceIdentityInUse"]]);
+    assert.deepEqual(await publish("later"), [["started", undefined]]);
+  });
+});
+
+test("closed scan: an input sent again is told the first answer once its chain rolled over and closed before a Workflow Task", async () => {
+  const away = `${taskQueue}-closed-input`;
+  const processes = new ProcessClient(environment.client, away);
+  const id = workflowId("closed-input");
+  const chain = environment.client.workflow.getHandle(id);
+  const program = await boundarySequence("message", true, ["T1", []], ["T2", []]);
+  const input = completeTask("complete-1", "T1", 1);
+  const name = inputUpdateId("command", input);
+  const first = await (await workerOf(away)).runUntil(async () => {
+    assert.equal((await processes.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: 5 },
+      start: { kind: "start", commandId: "start", instanceId, variables: [] } })).outcome, "committed");
+    const answer = await processes.command(id, input, name);
+    await until("a Run that did not take the input and completed a Workflow Task", async () =>
+      await acceptedByLastRun(id, name) === 0 && await firstTaskOf(chain) !== undefined, (reached) => reached);
+    return answer;
+  });
+  assert.equal(first.outcome, "committed");
+  await closeUntasked(chain);
+  assert.deepEqual(await processes.command(id, input, name), first);
+  assert.equal((await processes.command(id, completeTask("complete-2", "T2", 1), "other")).code, "workflow-closed");
 });
 
 /** How often the current Run of `id` accepted the Update `updateId`. */

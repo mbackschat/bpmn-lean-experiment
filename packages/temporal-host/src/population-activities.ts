@@ -17,6 +17,7 @@ import {
 } from "@temporalio/client";
 import type { QueryDefinition } from "@temporalio/workflow";
 
+import { closedForGood, committedBy } from "./closed-chain.js";
 import { RunKind, rejectionType, workflowType, type ProcessResult, type RunProcessArgs } from "./host-contract.js";
 import {
   commandRecordWorkflowId,
@@ -55,6 +56,7 @@ import { expandStrings } from "./wire-codec.js";
 import { PageFill, type PackedChainSignals, type ScanCursor, type ScanPage } from "./population-scan.js";
 import { snapshotPage, type SnapshotPage } from "./population-snapshot.js";
 import { readPages } from "./capacity.js";
+import { answerIn } from "./chain-candidate.js";
 import type { JsonValue, ReachOutcome } from "./port.js";
 import { populationStartMemo } from "./process-port.js";
 import {
@@ -101,25 +103,6 @@ async function unlessGone<T>(read: () => Promise<T>): Promise<T | null> {
     throw error;
   }
 }
-
-/** `temporal.api.enums.v1.WorkflowExecutionStatus`, whose names the SDK's client does not export. */
-type ChainStatus = QueryRejectedError["status"];
-
-/**
- * Whether a chain of each status never runs again; one this SDK does not know has no entry and is no such evidence. A
- * successor's Run or a resumed one still takes what its predecessor was sent.
- */
-const closedForGood: Readonly<Record<ChainStatus, boolean>> = {
-  0: false, // UNSPECIFIED
-  1: false, // RUNNING
-  2: true, // COMPLETED
-  3: true, // FAILED
-  4: true, // CANCELED
-  5: true, // TERMINATED
-  6: false, // CONTINUED_AS_NEW
-  7: true, // TIMED_OUT
-  8: false, // PAUSED
-};
 
 /**
  * Whether `error` is what a Run leaves an Update it accepted and had not finished when it closed, which every repeat of the
@@ -328,6 +311,19 @@ function failingForGood(error: unknown): never {
   throw error;
 }
 
+/**
+ * What the population start of a chain did whose last Run was handed `args` and took nothing, `null` for a chain no
+ * population start made. A population start that was handed over and never ran reached nobody, and nobody can start its
+ * identity again.
+ */
+function startOutcomeHanded(args: RunProcessArgs): ReachOutcome | null {
+  switch (args.kind) {
+    case RunKind.Start: return null;
+    case RunKind.PopulationStart: return { kind: "skipped" };
+    case RunKind.Continue: return args.carry.startOutcome;
+  }
+}
+
 /** The population a firing submits to, over the Activity's own client and Task Queue. */
 function firingPopulation(request: TimerFiringRequest): PopulationClient {
   const { client, info } = Context.current();
@@ -391,9 +387,10 @@ export function createPopulationActivities(): PopulationActivities {
       // Temporal answers a repeated Update of a closed chain only from the Run that took it (Server 1.31.2,
       // `service/history/api/updateworkflow/api.go` 118-125; Verify 52050907871); a chain that continued as new since
       // holds the outcome in the ledger it carried, and one that closed between its commit and its answer in its last
-      // Run's. A Query that fails leaves that open, so it is repeated and never read as `gone`.
-      const recorded = await unlessGone(async () =>
-        await readPages((from) => handle.query(recordedAnswerQuery, request.deliveryId, from)) as ReachOutcome | null);
+      // Run's. A read that fails leaves that open, so it is repeated and never read as `gone`.
+      const recorded = await unlessGone(() => committedBy(client, request.workflowId,
+        async () => await readPages((from) => handle.query(recordedAnswerQuery, request.deliveryId, from)) as ReachOutcome | null,
+        (args) => args.kind === RunKind.Continue ? answerIn(args.carry, request.deliveryId) as ReachOutcome | null : null));
       return recorded ?? { kind: "gone" };
     },
     startPopulation: async (request) => {
@@ -421,15 +418,17 @@ export function createPopulationActivities(): PopulationActivities {
         // chain no population start made holds the identity as a running one does.
         if (!(error instanceof WorkflowExecutionAlreadyStartedError)) throw error;
         const handle = client.workflow.getHandle(workflowId);
-        const recorded = await readPages((from) => handle.query(populationStartOutcomeQuery, from)) as ReachOutcome | null;
+        const recorded = await committedBy(client, workflowId,
+          async () => await readPages((from) => handle.query(populationStartOutcomeQuery, from)) as ReachOutcome | null, startOutcomeHanded);
         return recorded ?? { kind: "identityInUse" };
       }
     },
     readPopulationIntents: async (request) => {
       const { client } = Context.current();
       const handle = client.workflow.getHandle(request.workflowId);
-      return unlessGone(async () =>
-        await readPages((from) => handle.query(pendingIntentsQuery, request.revision, from)) as HeldIntents | null);
+      return unlessGone(() => committedBy(client, request.workflowId,
+        async () => await readPages((from) => handle.query(pendingIntentsQuery, request.revision, from)) as HeldIntents | null,
+        (args) => args.kind === RunKind.Continue ? args.carry.emits.find(({ revision }) => revision === request.revision)?.held ?? null : null));
     },
     settlePopulationEmit: async (request) => {
       const { client } = Context.current();

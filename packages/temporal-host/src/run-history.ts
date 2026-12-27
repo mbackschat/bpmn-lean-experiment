@@ -1,4 +1,4 @@
-/** One Run's Event History, read from the service page by page and only as far as its reader goes on. */
+/** One Run's Event History, read from the service page by page and only as far as its reader goes on, and the argument in its first Event. */
 import type { Client } from "@temporalio/client";
 
 type HistoryPage = Awaited<ReturnType<Client["workflowService"]["getWorkflowExecutionHistory"]>>;
@@ -23,4 +23,18 @@ export async function* runHistoryEvents(client: Client, workflowId: string, runI
     yield* page.history?.events ?? [];
     nextPageToken = page.nextPageToken ?? null;
   } while (nextPageToken != null && nextPageToken.length > 0);
+}
+
+/**
+ * The argument the Workflow `workflowId` began with, by its first Event, decoded as the SDK's client encoded it: the
+ * codecs in opposite order, then the converter, each told the Workflow the payload belongs to. The SDK exports no
+ * function for it. A payload the converter offloaded to external storage does not decode, which throws.
+ */
+export async function workflowInput<T>(client: Client, workflowId: string, started: RunHistoryEvent | undefined): Promise<T | undefined> {
+  const { namespace, loadedDataConverter: { payloadCodecs, payloadConverter } } = client.options;
+  const context = { type: "workflow", namespace, workflowId } as const;
+  let payloads = [...started?.workflowExecutionStartedEventAttributes?.input?.payloads ?? []];
+  for (const codec of payloadCodecs.toReversed()) payloads = await codec.decode(payloads, context);
+  const [payload] = payloads;
+  return payload === undefined ? undefined : payloadConverter.fromPayload<T>(payload, context);
 }

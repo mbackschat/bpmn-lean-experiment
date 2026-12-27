@@ -18,6 +18,8 @@ import {
 } from "@temporalio/client";
 
 import { Refuser, readPages } from "./capacity.js";
+import { committedBy } from "./closed-chain.js";
+import { answeredInput } from "./input-ledger.js";
 import { NotTakenError, endsByItself } from "./not-taken.js";
 import type { PublicationPage } from "./publication.js";
 import type { JsonValue } from "./port.js";
@@ -112,9 +114,10 @@ export async function submitUpdate(
 }
 
 /** The first answer of the committed input `updateId`, `null` when its chain does not remember it. */
-async function recordedAnswerOf(client: Client, workflowId: string, updateId: string): Promise<CommandResult | null> {
+function recordedAnswerOf(client: Client, workflowId: string, updateId: string): Promise<CommandResult | null> {
   const handle = client.workflow.getHandle<ProcessWorkflow>(workflowId);
-  return await readPages((from) => handle.query(recordedAnswerQuery, updateId, from)) as CommandResult | null;
+  return committedBy(client, workflowId, async () => await readPages((from) => handle.query(recordedAnswerQuery, updateId, from)) as CommandResult | null,
+    (args) => args.kind === RunKind.Continue ? answeredInput(args.carry.inputs, updateId) : null);
 }
 
 /**

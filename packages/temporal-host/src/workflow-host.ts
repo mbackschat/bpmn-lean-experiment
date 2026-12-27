@@ -109,7 +109,7 @@ import {
   updateFence,
   type RunUsage,
 } from "./capacity.js";
-import { InputOrigin, committedOutcome, derivedRefusal, heldOf, judgeCommitted, noCarry, startBound, successorCarry, withDelivery, type ChainFrame, type HeldCarry, type Judged, type PopulationOrigin } from "./chain-candidate.js";
+import { InputOrigin, answerIn, committedOutcome, derivedRefusal, heldOf, judgeCommitted, noCarry, startBound, successorCarry, withDelivery, type ChainFrame, type HeldCarry, type Judged, type PopulationOrigin } from "./chain-candidate.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
 import { allAnswered, dueOffers, handedBack, noOffers, offered } from "./emit-offers.js";
 import type {
@@ -272,7 +272,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   let inputs: readonly RecordedInput[] = carried?.inputs ?? [];
   const delivered = (deliveryId: string): ReachOutcome | undefined => held.deliveries.find(([known]) => known === deliveryId)?.[1];
   // Before anything ends the Run: the client asks every closed chain this, one whose program was refused included.
-  setHandler(recordedAnswerQuery, (id, from) => textPage(delivered(id) ?? answeredInput(inputs, id), from));
+  setHandler(recordedAnswerQuery, (id, from) => textPage(answerIn({ deliveries: held.deliveries, inputs }, id), from));
   const received = admittedProgram(port, args.program);
   if ("refused" in received) {
     // A continued Run holds a running instance whose program an earlier Run took, so the Worker is what is wrong: a codec

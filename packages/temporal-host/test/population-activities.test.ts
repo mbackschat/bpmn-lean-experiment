@@ -7,7 +7,8 @@ import { test } from "node:test";
 
 import { CancelledFailure } from "@temporalio/activity";
 import {
-  ApplicationFailure, QueryRejectedError, WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError, WorkflowUpdateFailedError, type Client,
+  ApplicationFailure, QueryRejectedError, ServiceError, WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError, WorkflowUpdateFailedError,
+  defaultPayloadConverter, type Client,
 } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
@@ -211,6 +212,49 @@ test("a delivery whose handler fails in a receiver that runs on is no verdict", 
 test("a delivery whose closed receiver cannot be read is no verdict", async () => {
   const unread = new Error("no Worker answers the Query");
   await assert.rejects(deliveredAfter(unfinished, { get: () => { throw unread; } } as unknown as ReadonlyMap<string, unknown>, "TERMINATED"), unread);
+});
+
+// The server refuses a Query as FAILED_PRECONDITION for a Run that closed before it completed a Workflow Task, and for one
+// whose Workflow Task keeps failing (Server 1.31.2, `service/history/api/queryworkflow/api.go` 115-145). The first did
+// nothing; the second may have committed, so what it was handed is no answer for it.
+test("a chain whose Query the server refuses is read from its last Run's argument only when that Run closed and did nothing", async () => {
+  const committed = { kind: "committed", instanceId: "Relay_1", intents: [] };
+  const held = { instanceId: "Relay_1", intents: [{ address: "signal-two" }] };
+  const handed = { kind: "continue", carry: { deliveries: [["delivery", committed]], startOutcome: committed, inputs: [], emits: [{ revision: 1, held }] } };
+  const refused = new ServiceError("Failed to query Workflow",
+    { cause: Object.assign(new Error("not ready"), { code: 9, details: "not ready", metadata: {} }) });
+  const started = { workflowExecutionStartedEventAttributes: { input: { payloads: [defaultPayloadConverter.toPayload(handed)] } } };
+  const completed = { workflowTaskCompletedEventAttributes: {} };
+  const read: string[] = [];
+  const refusing = (status: Status, pages: readonly (readonly object[])[]) => ({
+    withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
+    options: { namespace: "default", loadedDataConverter: { payloadConverter: defaultPayloadConverter, payloadCodecs: [] } },
+    workflow: {
+      getHandle: () => ({
+        query: async ({ name }: { readonly name: string }) => name === "program" ? {} : Promise.reject(refused),
+        executeUpdate: () => Promise.reject(new WorkflowNotFoundError("closed", "chain", undefined)),
+        describe: async () => ({ runId: "last", status: { name: status, code: statusCodes[status] } }),
+      }),
+      executeUpdateWithStart: () => Promise.reject(new WorkflowExecutionAlreadyStartedError("started", "chain", "")),
+    },
+    workflowService: {
+      getWorkflowExecutionHistory: async ({ execution, nextPageToken }: { readonly execution: { readonly runId: string }; readonly nextPageToken: Uint8Array | null }) => {
+        read.push(execution.runId);
+        const page = nextPageToken?.[0] ?? 0;
+        return { history: { events: pages[page] }, nextPageToken: page + 1 < pages.length ? Uint8Array.of(page + 1) : null };
+      },
+    },
+  }) as unknown as Client;
+  const answers = [["deliverPopulation", committed], ["startPopulation", committed], ["readPopulationIntents", held]] as const;
+  for (const [name, answer] of answers) {
+    const run = (client: Client) => new MockActivityEnvironment(undefined, { client })
+      .run(createPopulationActivities()[name] as (request: unknown) => Promise<unknown>, requests[name]);
+    for (const status of ["FAILED", "CANCELLED", "TERMINATED", "TIMED_OUT"] as const) assert.deepEqual(await run(refusing(status, [[started], [{}]])), answer);
+    await assert.rejects(run(refusing("TERMINATED", [[started], [completed]])), refused, "a Run that completed a Workflow Task");
+    for (const status of ["RUNNING", "CONTINUED_AS_NEW", "PAUSED", "UNKNOWN"] as const) await assert.rejects(run(refusing(status, [[started]])), refused, status);
+    await assert.rejects(run(refusing("TERMINATED", [[{ workflowExecutionStartedEventAttributes: {} }]])), TypeError, "a Run without an argument");
+  }
+  assert.deepEqual(new Set(read), new Set(["last"]), "the Run that was described");
 });
 
 const lookup = { kind: "signal", address: {} };
