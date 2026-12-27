@@ -2,10 +2,11 @@
  * Engine deployment of a definition version: the version's admitted program registers with the deployment's population,
  * which numbers it and versions its keys as the kernel deploys (`Kernel.Population.deploy`). Every engine start of the
  * version runs under the deployment the registration answered, and a publication reaches only registered deployments'
- * instances. The registration is keyed by the version's definition identity and its program's digest, so a repeated
- * registration answers as the first, once that one is recorded, and another program under the same identity is refused.
+ * instances. The registration is keyed by the version's whole definition identity, so a repeated registration answers as
+ * the first, once that one is recorded, also to an engine that compiles the version to another program since: the version
+ * keeps the program it registered, and a fresh start is refused (`engineProgramChangedCode`).
  */
-import { ReadRefusalCode, assembleProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
+import { assembleProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
 import { admit, decodeProgram } from "@bpmn-lean/kernel";
 import {
   CapacityBound,
@@ -14,6 +15,7 @@ import {
   canonicalJson,
   capacityCode,
   chainCapacity,
+  deploymentRequestConflictCode,
   registrationRefusedForGood,
   type DeploymentAnswer,
   type PopulationHost,
@@ -37,7 +39,9 @@ import {
   atVersion,
   compileProgram,
   readDefinition,
+  readingLimitCodes,
   rejected,
+  storedCompilationFailure,
   type CompiledDefinition,
   type EngineDefinitionCompilationRequest,
   type EngineDefinitionCompilationResult,
@@ -124,10 +128,11 @@ export async function registerEngineDeployment(request: EngineDeploymentRequest)
     const code = capacityCode(CapacityBound.Program);
     return { status: EngineDeploymentStatus.Refused, failure: { code, evidence: `The program exceeds the host's byte bound (${code}).` } };
   }
+  const deploymentRequestId = engineDeploymentRequestId(compiled.compilation.definition);
   let answer;
   try {
     answer = await host.population.registerDeployment({
-      deploymentRequestId: engineDeploymentRequestId(compiled.compilation.definition),
+      deploymentRequestId,
       digest: programSha256(compiled),
       program: compiled.program,
     });
@@ -136,10 +141,13 @@ export async function registerEngineDeployment(request: EngineDeploymentRequest)
     throw error;
   }
   // A registration names no settings of the population's, so the recorded answer stands though this sending named others.
-  const registered = "refused" in answer ? answer.earlier ?? null : answer;
+  // Nor does the refusal of another digest than the recorded one judge the version, which the identifier names completely.
+  const conflicting = "refused" in answer && answer.refused === deploymentRequestConflictCode;
+  const registered = !("refused" in answer) ? answer
+    : conflicting ? (await host.population.deployment(deploymentRequestId))?.answer ?? null : answer.earlier ?? null;
   if (registered === null || "refused" in registered) {
     const code = registered?.refused ?? (answer as { readonly refused: string }).refused;
-    return registered !== null || registrationRefusedForGood(code)
+    return registered !== null || !conflicting && registrationRefusedForGood(code)
       ? { status: EngineDeploymentStatus.Refused, failure: { code, evidence: `The population refused the deployment (${code}).` } }
       : { status: EngineDeploymentStatus.Undecided, failure: { code,
           evidence: `The population refused this sending of the registration (${code}), which decides nothing about the version.` } };
@@ -264,25 +272,7 @@ export async function engineDeploymentScope(host: EngineHost, definition: Engine
   return "code" in deployment ? deployment : deploymentScope(host, deployment);
 }
 
-/**
- * The deployment a fresh start of the stored version runs under, compiled and compared with the registered program
- * before its caller stores the start. A direct start's preparation answers the same.
- */
-export async function engineStartDeployment(request: EngineDeploymentRequest): Promise<EngineDeploymentScope | EngineFailure> {
-  const { host } = request;
-  const compiled = await compileStored(request);
-  if ("status" in compiled) return compiled.failure;
-  const deployment = await registeredDeployment(host, compiled);
-  return "code" in deployment ? deployment : deploymentScope(host, deployment);
-}
-
 type Failed = Extract<EngineDeploymentResult, { readonly failure: EngineFailure }>;
-
-/**
- * The reader's refusals that this engine's limits cause: its byte limit, and its deadline, which a slow moment passes and
- * whose code the parser's other failures share. The version was read under the limits it was deployed with.
- */
-const readingLimitCodes: ReadonlySet<string> = new Set([ReadRefusalCode.SourceTooLarge, ReadRefusalCode.ParserFailure]);
 
 async function compileStored(request: EngineDeploymentRequest): Promise<CompiledDefinition | Failed> {
   if (!(request.bytes instanceof Uint8Array)) throw new TypeError("bytes must be a Uint8Array");
@@ -296,9 +286,8 @@ async function compileStored(request: EngineDeploymentRequest): Promise<Compiled
     limits: { maxBytes: request.limits.maxBytes, parserDeadlineMs: request.limits.parserDeadlineMs },
   });
   if (!("program" in read)) {
-    const { code, evidence } = read.diagnostics[0];
-    return readingLimitCodes.has(code) ? { status: EngineDeploymentStatus.Undecided, failure: { code, evidence } }
-      : integrityFailure(EngineDeploymentIntegrityCode.CompilationRejected, evidence);
+    const failure = storedCompilationFailure(read, EngineDeploymentIntegrityCode.CompilationRejected);
+    return { status: readingLimitCodes.has(failure.code) ? EngineDeploymentStatus.Undecided : EngineDeploymentStatus.IntegrityFailure, failure };
   }
   const compiled = atVersion(read, version);
   const { source, definition } = compiled.compilation;

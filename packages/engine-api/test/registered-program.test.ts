@@ -24,7 +24,6 @@ import {
   engineDefinitionMessageStartWorkflowId,
   engineDeploymentRequestId,
   engineDeploymentScope,
-  engineStartDeployment,
   inspectBpmnDefinitionSchedule,
   listEngineTimerStartOccurrences,
   pauseBpmnDefinitionSchedule,
@@ -104,9 +103,37 @@ test("a start stored before the change keeps its own refusal, and a registration
     ...changed, expectedIntent: prepared.intent, deployment: prepared.deployment });
   assert.equal(restarted.status === EngineDefinitionStartStatus.IntegrityFailure && restarted.failure.code,
     EngineDefinitionStartIntegrityCode.ConstructorDrift);
-  const repeated = await registerEngineDeployment(changed);
-  assert.equal(repeated.status === EngineDeploymentStatus.Refused && repeated.failure.code, "host.population.deploymentRequestConflict");
   assert.equal(await started(host), null);
+});
+
+// The record's identifier is the version's whole identity, so what it holds is the version, under the program of an older engine.
+test("a changed engine learns that the version is registered, by the record alone, and its starts say what changed", async () => {
+  const host = testHost();
+  const request = await stored(host, "user-task-preserved-notation/process.bpmn");
+  const first = await registerEngineDeployment(request);
+  assert.equal(first.status, EngineDeploymentStatus.Registered);
+  const changed = { ...request, profile: changedProfile };
+  assert.deepEqual(await registerEngineDeployment(changed), first);
+  const start = await prepareBpmnDefinitionVersionStart(changed);
+  assert.equal(start.status === EngineDefinitionStartStatus.Rejected && start.failure.code, programChanged);
+  const reading = (deployment: EngineHost["population"]["deployment"]) =>
+    registerEngineDeployment({ ...changed, host: { ...host, population: { ...host.population, deployment } } });
+  const conflict = "host.population.deploymentRequestConflict";
+  const refused = await reading(async (deploymentRequestId) =>
+    ({ deploymentRequestId, digest: "older", answer: { refused: "deployment.messageStartName" } }));
+  assert.equal(refused.status === EngineDeploymentStatus.Refused && refused.failure.code, "deployment.messageStartName");
+  const unread = await reading(async () => null);
+  assert.equal(unread.status === EngineDeploymentStatus.Undecided && unread.failure.code, conflict);
+  await assert.rejects(reading(() => Promise.reject(new Error("the registry could not be read"))), /could not be read/u);
+});
+
+test("another version, source or overlay is another registration, so a conflict never answers for it", async () => {
+  const request = await stored(testHost(), "user-task-preserved-notation/process.bpmn");
+  const { definition } = await admitted(await deployed(request));
+  const identifiers = [definition, { ...definition, profile: "other" }, { ...definition, sourceOverlay: { id: "overlay", sha256: "0" } },
+    ...[{ definitionKey: "other" }, { version: 2 }, { sha256: "0" }].map((part) => ({ ...definition, ref: { ...definition.ref, ...part } }))]
+    .map(engineDeploymentRequestId);
+  assert.equal(new Set(identifiers).size, identifiers.length);
 });
 
 /** A prepared direct start of `request`, or the test ends. */
@@ -144,7 +171,6 @@ test("a start runs the request it was called with, whatever becomes of the calle
     Object.assign(input, { version: 2, host: other, deployment: null, expectedByteLength: 0, expectedStarts: [], fromEpochMs: -1, limit: 0 });
     return await answer;
   };
-  assert.deepEqual(await changing(engineStartDeployment, first), await engineStartDeployment(first));
   assert.deepEqual(await changing(registerEngineDeployment, first), await registerEngineDeployment(first));
   const prepared = await changing(prepareBpmnDefinitionVersionStart, first);
   assert.deepEqual(prepared, await admitted(first));

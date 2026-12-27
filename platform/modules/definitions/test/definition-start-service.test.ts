@@ -9,6 +9,7 @@ import type {
   ArtifactPutResult,
 } from "@bpmn-lean/platform-artifact-store";
 import {
+  DefinitionStartReadinessStatus,
   DefinitionStartStatus as EngineDefinitionStartStatus,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
@@ -502,32 +503,34 @@ function createFixture(
           };
       }
     },
-    definitionVersionDeployment: async () => testDeployment,
-    startPreparedDefinitionVersion: async (request) => {
-      markStartEntered();
-      await options.startGate;
-      if (options.startThrows !== undefined) throw options.startThrows;
-      return {
-        status: EngineDefinitionStartStatus.Started,
-        source: {
-          kind: "bpmnSource",
-          id: options.startedDrift?.sourceId ?? request.sourceId,
-          sha256: options.startedDrift?.sourceSha256 ?? request.expectedSha256,
-          byteLength:
-            options.startedDrift?.sourceByteLength ?? request.bytes.byteLength,
-          declaredEncoding: null,
-          decodedAs: "UTF-8",
-        },
-        definition: {
-        sourceOverlay: null,
-          processId: options.startedDrift?.processId ?? request.expectedProcessId,
-          semanticProfile:
-            options.startedDrift?.semanticProfile ?? request.semanticProfile,
-        },
-        processInstanceId:
-          options.startedDrift?.processInstanceId ?? request.processInstanceId,
-      };
-    },
+    readyDefinitionVersionStart: async (request) => ({
+      status: DefinitionStartReadinessStatus.Ready,
+      send: async () => {
+        markStartEntered();
+        await options.startGate;
+        if (options.startThrows !== undefined) throw options.startThrows;
+        return {
+          status: EngineDefinitionStartStatus.Started,
+          source: {
+            kind: "bpmnSource",
+            id: options.startedDrift?.sourceId ?? request.sourceId,
+            sha256: options.startedDrift?.sourceSha256 ?? request.expectedSha256,
+            byteLength:
+              options.startedDrift?.sourceByteLength ?? request.bytes.byteLength,
+            declaredEncoding: null,
+            decodedAs: "UTF-8",
+          },
+          definition: {
+          sourceOverlay: null,
+            processId: options.startedDrift?.processId ?? request.expectedProcessId,
+            semanticProfile:
+              options.startedDrift?.semanticProfile ?? request.semanticProfile,
+          },
+          processInstanceId:
+            options.startedDrift?.processInstanceId ?? request.processInstanceId,
+        };
+      },
+    }),
     describeDefinitionVersionStart: async () => ({
       status: (options.startThrows === undefined ? "matching" : "missing") as DefinitionStartDescriptionResult["status"],
     }),

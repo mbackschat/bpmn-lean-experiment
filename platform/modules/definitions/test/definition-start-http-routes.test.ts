@@ -9,6 +9,7 @@ import {
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   DefinitionCompilationStatus,
+  DefinitionStartReadinessStatus,
   DefinitionStartStatus as EngineDefinitionStartStatus,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
@@ -391,22 +392,24 @@ function createFixture(
           throw new Error("unreachable throw behavior");
       }
     },
-    definitionVersionDeployment: async () => testDeployment,
-    startPreparedDefinitionVersion: async (request) => {
-      if (behavior === StartBehavior.Throw) {
-        throw new Error("private start detail");
-      }
-      return {
-        status: EngineDefinitionStartStatus.Started,
-        source: { ...storedDefinition.source },
-        definition: {
-        sourceOverlay: null,
-          processId: storedDefinition.processId,
-          semanticProfile: storedDefinition.semanticProfile,
-        },
-        processInstanceId: request.processInstanceId,
-      };
-    },
+    readyDefinitionVersionStart: async (request) => ({
+      status: DefinitionStartReadinessStatus.Ready,
+      send: async () => {
+        if (behavior === StartBehavior.Throw) {
+          throw new Error("private start detail");
+        }
+        return {
+          status: EngineDefinitionStartStatus.Started,
+          source: { ...storedDefinition.source },
+          definition: {
+          sourceOverlay: null,
+            processId: storedDefinition.processId,
+            semanticProfile: storedDefinition.semanticProfile,
+          },
+          processInstanceId: request.processInstanceId,
+        };
+      },
+    }),
     describeDefinitionVersionStart: async () => ({
       status: "unavailable" as DefinitionStartDescriptionResult["status"],
     }),

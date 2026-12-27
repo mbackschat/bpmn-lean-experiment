@@ -65,18 +65,20 @@ export {
 } from "./process-locator.js";
 /** The refusal of a sending whose settings are not those its population runs with (`EngineHostRuntimeOptions.effectStartToCloseMs`). */
 export { configurationConflictCode as engineConfigurationConflictCode } from "@bpmn-lean/temporal-host/host";
-export { EngineStartDescriptionStatus } from "./start-dispatch.js";
+export { EngineStartDescriptionStatus, EngineStartReadinessStatus, type EngineStartReadiness } from "./start-dispatch.js";
 export {
   EngineDefinitionStartIntegrityCode,
   EngineDefinitionStartStatus,
   describeBpmnDefinitionVersionStart,
   engineDirectStartProtocol,
   prepareBpmnDefinitionVersionStart,
+  readyBpmnDefinitionVersionStart,
   startBpmnDefinitionVersion,
   startPreparedBpmnDefinitionVersion,
   type EngineDefinitionStartDescriptionRequest,
   type EngineDefinitionStartPreparationRequest,
   type EngineDefinitionStartPreparationResult,
+  type EngineDefinitionStartReadinessRequest,
   type EngineDefinitionStartRefusal,
   type EngineDefinitionStartRequest,
   type EngineDefinitionStartResult,
@@ -91,10 +93,12 @@ export {
   engineDefinitionMessageStartWorkflowId,
   engineMessageStartProtocol,
   prepareBpmnDefinitionMessageStart,
+  readyBpmnDefinitionMessageStart,
   startBpmnDefinitionMessageStart,
   type EngineDefinitionMessageStartDescriptionRequest,
   type EngineDefinitionMessageStartPreparationRequest,
   type EngineDefinitionMessageStartPreparationResult,
+  type EngineDefinitionMessageStartReadinessRequest,
   type EngineDefinitionMessageStartRequest,
   type EngineDefinitionMessageStartResult,
   type EngineMessageStartSelection,
@@ -107,7 +111,6 @@ export {
   engineDefinitionNotDeployedCode,
   engineDeploymentScope,
   engineProgramChangedCode,
-  engineStartDeployment,
   registerEngineDeployment,
   type EngineDeploymentRequest,
   type EngineDeploymentResult,

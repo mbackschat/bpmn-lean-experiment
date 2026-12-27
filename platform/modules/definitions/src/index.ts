@@ -248,6 +248,7 @@ export type {
   MessageStartPublicationHost,
   MessageStartPublicationHostRequest,
   MessageStartPublicationHostStartResult,
+  MessageStartPublicationReadiness,
   MessageStartPublicationPreparationResult,
   MessageStartPublicationServiceDependencies,
 } from "./message-start-publication-contracts.js";

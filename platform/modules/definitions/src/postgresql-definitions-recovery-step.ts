@@ -96,6 +96,11 @@ export function undecidedStart(
   return { kind: PostgresqlDefinitionsRecoveryStepKind.Undecided, apply };
 }
 
+/** What the engine deployment serves, reads or holds keeps a stored start from being sent, so the row stays as it is and waits. */
+export function unreadyStart(): PostgresqlDefinitionsRecoveryStepResult {
+  return { kind: PostgresqlDefinitionsRecoveryStepKind.Undecided, apply: async () => undefined };
+}
+
 export function retryHostUnavailable(): PostgresqlDefinitionsRecoveryStepResult {
   return {
     kind: PostgresqlDefinitionsRecoveryStepKind.Retry,

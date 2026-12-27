@@ -1,6 +1,7 @@
 /**
  * Exact-definition direct start: preparation recompiles the stored bytes and binds the start into an intent
- * once the population holds the version's registration; the prepared start dispatches at most once; recovery compares the intent the host retained.
+ * once the population holds the version's registration; a stored start is made ready, which sends nothing, and then sent
+ * at most once; recovery compares the intent the host retained.
  */
 import {
   requireWireString,
@@ -16,18 +17,23 @@ import {
   type EngineSourceOverlaySelection,
   type JsonValue,
 } from "./common.js";
-import { atVersion, compileProgram, type CompiledDefinition } from "./definition.js";
-import { deploymentScope, registeredDeployment, type EngineDeploymentScope } from "./definition-deployment.js";
+import { atVersion, compileProgram, storedCompilationFailure, type CompiledDefinition } from "./definition.js";
+import { deploymentScope, engineDeploymentScope, registeredDeployment, type EngineDeploymentScope } from "./definition-deployment.js";
 import { engineProcessWorkflowId, type EngineHost } from "./host.js";
 import { engineProcessLocatorForCanonicalProcess, type EngineProcessLocator } from "./process-locator.js";
 import {
   EngineStartDescriptionStatus,
+  EngineStartReadinessStatus,
   StartDispatchKind,
   describeStart,
-  dispatchStart,
   prepareStart,
   sameIntent,
+  sendableStart,
+  unreadyStart,
+  type EngineStartReadiness,
   type PreparedStart,
+  type StartDispatch,
+  type StartRefusal,
 } from "./start-dispatch.js";
 
 /** The intent protocol of a direct start. */
@@ -66,6 +72,11 @@ export type EnginePreparedDefinitionStartRequest = EngineDefinitionStartRequest 
   expectedIntent: EngineIntent;
   /** The registered deployment of the definition version, as its preparation or `engineDeploymentScope` answered it. */
   deployment: EngineDeploymentScope;
+}>;
+
+/** A stored start to make ready; without a `deployment` its version's is read from the population. */
+export type EngineDefinitionStartReadinessRequest = Omit<EnginePreparedDefinitionStartRequest, "deployment"> & Readonly<{
+  deployment: EngineDeploymentScope | null;
 }>;
 
 type Outcome<S extends EngineDefinitionStartStatus> = Readonly<{
@@ -120,16 +131,31 @@ export async function prepareBpmnDefinitionVersionStart(
   };
 }
 
-/** Repeats preparation, refuses a start whose intent drifted, and starts at most once. */
+/** Makes the prepared start ready and sends it, at most once. */
 export async function startPreparedBpmnDefinitionVersion(
   request: EnginePreparedDefinitionStartRequest,
 ): Promise<EngineDefinitionStartResult> {
+  const start = await sendable(request);
+  return "failure" in start ? start : await start.send();
+}
+
+/** Repeats preparation for a stored start and answers whether it can be sent now (`EngineStartReadiness`). */
+export async function readyBpmnDefinitionVersionStart(
+  request: EngineDefinitionStartReadinessRequest,
+): Promise<EngineStartReadiness<EngineDefinitionStartResult>> {
+  const start = await sendable(request);
+  return "failure" in start ? unreadyStart(start.status, start.failure) : { status: EngineStartReadinessStatus.Ready, send: start.send };
+}
+
+async function sendable(request: EngineDefinitionStartReadinessRequest):
+  Promise<EngineDefinitionStartRefusal | Readonly<{ send: () => Promise<EngineDefinitionStartResult> }>> {
   const expected = { protocol: request.expectedIntent.protocol, intentSha256: request.expectedIntent.intentSha256 };
-  const { host } = request;
-  const { deployment } = request;
+  const { host, deployment: given } = request;
   const prepared = await prepare(snapshot(request), host);
   if ("failure" in prepared) return prepared;
   const { source, definition } = prepared.compiled.compilation;
+  const deployment = given ?? await engineDeploymentScope(host, definition);
+  if ("code" in deployment) return { status: EngineDefinitionStartStatus.Rejected, source, definition, failure: deployment };
   if (!sameIntent(prepared.intent, expected)) {
     return {
       status: EngineDefinitionStartStatus.IntegrityFailure,
@@ -141,14 +167,24 @@ export async function startPreparedBpmnDefinitionVersion(
       },
     };
   }
-  const dispatched = await dispatchStart(host, prepared, deployment);
-  switch (dispatched.kind) {
-    case StartDispatchKind.Started:
-      return { status: EngineDefinitionStartStatus.Started, source, definition, processInstanceId: prepared.processInstanceId };
+  const start = sendableStart(host, prepared, deployment);
+  return "failure" in start ? refusedDispatch(prepared, start) : { send: async () => dispatchResult(prepared, await start.send()) };
+}
+
+function dispatchResult(prepared: PreparedStart, dispatched: StartDispatch): EngineDefinitionStartResult {
+  const { source, definition } = prepared.compiled.compilation;
+  return dispatched.kind === StartDispatchKind.Started
+    ? { status: EngineDefinitionStartStatus.Started, source, definition, processInstanceId: prepared.processInstanceId }
+    : refusedDispatch(prepared, dispatched);
+}
+
+function refusedDispatch(prepared: PreparedStart, refusal: StartRefusal): EngineDefinitionStartRefusal {
+  const { source, definition } = prepared.compiled.compilation;
+  switch (refusal.kind) {
     case StartDispatchKind.Rejected:
-      return { status: EngineDefinitionStartStatus.Rejected, source, definition, failure: dispatched.failure };
+      return { status: EngineDefinitionStartStatus.Rejected, source, definition, failure: refusal.failure };
     case StartDispatchKind.IntegrityFailure:
-      return { status: EngineDefinitionStartStatus.IntegrityFailure, source, definition, failure: dispatched.failure };
+      return { status: EngineDefinitionStartStatus.IntegrityFailure, source, definition, failure: refusal.failure };
   }
 }
 
@@ -205,8 +241,10 @@ async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedSt
   const read = await compileProgram(snapshot);
   const definition = expectedIdentity(snapshot);
   if (!("program" in read)) {
-    return integrityFailure(read.source, definition, EngineDefinitionStartIntegrityCode.CompilationRejected,
-      read.diagnostics[0].evidence);
+    return {
+      status: EngineDefinitionStartStatus.IntegrityFailure, source: read.source, definition,
+      failure: storedCompilationFailure(read, EngineDefinitionStartIntegrityCode.CompilationRejected),
+    };
   }
   const compiled = atVersion(read, snapshot.version);
   if (!identityMatches(compiled, snapshot)) {

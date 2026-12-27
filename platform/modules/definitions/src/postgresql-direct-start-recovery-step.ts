@@ -18,6 +18,7 @@ import {
   retryHostUnavailable,
   retryStartPending,
   undecidedStart,
+  unreadyStart,
   completeWithoutDatabaseChange,
 } from "./postgresql-definitions-recovery-step.js";
 import type {
@@ -97,6 +98,7 @@ export class PostgresqlDirectStartRecoveryStep {
     } catch {
       return retryHostUnavailable();
     }
+    if (readiness.status === "undecided") return unreadyStart();
     if (readiness.status !== "ready") return transition(record, ConfirmedProcessInstanceState.IntegrityFailure);
     const { start } = readiness;
     const starting = {

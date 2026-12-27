@@ -3,7 +3,7 @@
  * accepts or refuses it with a stable code, and the accepted definition publishes what a host needs before any instance
  * runs (`Kernel.Host.hostRequirements`, `definitionCapabilities`). The program itself stays inside Product 1.
  */
-import { declaredSourceEncoding, kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
+import { ReadRefusalCode, declaredSourceEncoding, kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 import {
   admitAll,
   type AdmissionRefusal,
@@ -22,6 +22,7 @@ import {
   snapshotOverlay,
   snapshotProfile,
   type EngineDefinitionIdentity,
+  type EngineFailure,
   type EngineLimits,
   type EngineProfile,
   type EngineSourceIdentity,
@@ -102,6 +103,18 @@ export type ReadDefinition = Readonly<{
   decoded: Program;
   notices: readonly EngineDefinitionNotice[];
 }>;
+
+/**
+ * The reader's refusals that this engine's limits cause: its byte limit, and its deadline, which a slow moment passes and
+ * whose code the parser's other failures share. A stored version was read under the limits it was deployed with, so they
+ * say nothing about it.
+ */
+export const readingLimitCodes: ReadonlySet<string> = new Set([ReadRefusalCode.SourceTooLarge, ReadRefusalCode.ParserFailure]);
+
+/** Why a stored version did not compile: the reader's own code when a limit kept it from reading, else `otherwise`. */
+export function storedCompilationFailure({ diagnostics: [{ code, evidence }] }: EngineRejectedDefinitionCompilation, otherwise: string): EngineFailure {
+  return { code: readingLimitCodes.has(code) ? code : otherwise, evidence };
+}
 
 /** Reads, decodes and admits one source; every refusal is one diagnostic with its stable code. */
 export async function compileProgram(

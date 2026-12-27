@@ -262,7 +262,7 @@ test("startup reconciliation describes direct uncertain state without dispatch",
       describes += 1;
       return { status: "matching" };
     },
-  });
+  }, { reportFailure: (error) => assert.fail(String(error)) });
 
   assert.equal(starts, 0);
   assert.equal(describes, 1);

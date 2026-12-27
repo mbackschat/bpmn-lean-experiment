@@ -1,7 +1,6 @@
 import { DefinitionArtifactIntegrityError } from "./contracts.js";
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
-import type { DefinitionDeploymentScope, DefinitionStartDeploymentRefusal } from "@bpmn-lean/platform-engine-gateway";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type { DefinitionRepository, ExactArtifactStore } from "./contracts.js";
@@ -16,6 +15,7 @@ import {
 import type {
   MessageStartPublicationHost,
   MessageStartPublicationIdentityPolicy,
+  MessageStartPublicationReadiness,
   MessageStartPublicationRecord,
   MessageStartPublicationState as MessageStartState,
 } from "./message-start-publication-contracts.js";
@@ -40,6 +40,7 @@ import {
   retryHostUnavailable,
   retryStartPending,
   undecidedStart,
+  unreadyStart,
 } from "./postgresql-definitions-recovery-step.js";
 import type {
   PostgresqlDefinitionsRecoveryStepResult,
@@ -54,7 +55,7 @@ export type PostgresqlMessageStartRecoveryStepOptions = Readonly<{
   artifacts: ExactArtifactStore;
   definitions: Pick<DefinitionRepository, "get">;
   identities: MessageStartPublicationIdentityPolicy;
-  host: Pick<MessageStartPublicationHost, "deployment" | "start" | "describe">;
+  host: Pick<MessageStartPublicationHost, "ready" | "describe">;
   locators: Pick<ProcessWorkLocatorFactory, "canonicalLocator">;
 }>;
 
@@ -132,19 +133,15 @@ export class PostgresqlMessageStartRecoveryStep {
       record.identity,
       retained.sourceOverlay,
     );
-    let deployment: DefinitionDeploymentScope | DefinitionStartDeploymentRefusal;
+    let readiness: MessageStartPublicationReadiness;
     try {
-      deployment = await this.#options.host.deployment(request);
+      readiness = await this.#options.host.ready({ ...request, expectedIntent: { ...record.intent } });
     } catch {
       return retryHostUnavailable();
     }
-    if ("refused" in deployment) {
-      // The registration may still arrive, and nothing was sent.
-      return deployment.refused === "unregistered"
-        ? retryEvidenceMissing()
-        : apply(record, MessageStartPublicationState.IntegrityFailure);
-    }
-    const scope = deployment;
+    if (readiness.status === "undecided") return unreadyStart();
+    if (readiness.status !== "ready") return apply(record, MessageStartPublicationState.IntegrityFailure);
+    const { send } = readiness;
     const starting = {
       ...structuredClone(record),
       state: MessageStartPublicationState.Starting,
@@ -165,12 +162,7 @@ export class PostgresqlMessageStartRecoveryStep {
       continue: async () => {
         let result;
         try {
-          result = await this.#options.host.start({
-            ...request,
-            bytes: Uint8Array.from(request.bytes),
-            expectedIntent: { ...record.intent },
-            deployment: scope,
-          });
+          result = await send();
         } catch {
           return retryHostUnavailable();
         }

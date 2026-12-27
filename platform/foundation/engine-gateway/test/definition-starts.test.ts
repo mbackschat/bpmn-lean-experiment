@@ -14,6 +14,7 @@ import {
   DefinitionMessageStartDescriptionStatus,
   DefinitionMessageStartStatus,
   DefinitionScheduleHostPhase,
+  DefinitionStartReadinessStatus,
   definitionScheduleHostId,
   messageStartPublicationCommandId,
   messageStartPublicationProcessInstanceId,
@@ -68,27 +69,29 @@ test("a Message start is prepared, started at most once, and described as matchi
   const prepared = await gateway.prepare(request);
   assert.equal(prepared.status, DefinitionMessageStartStatus.Admitted);
   if (prepared.status !== DefinitionMessageStartStatus.Admitted) return;
-  const deployment = await gateway.deployment(request);
-  if ("refused" in deployment) throw new Error(deployment.evidence);
-  const dispatch = { ...request, expectedIntent: prepared.intent, deployment };
-  assert.deepEqual(await gateway.start(dispatch), { status: DefinitionMessageStartStatus.Started });
-  assert.deepEqual(await gateway.start(dispatch), { status: DefinitionMessageStartStatus.Started });
+  const ready = await gateway.ready({ ...request, expectedIntent: prepared.intent });
+  if (ready.status !== DefinitionStartReadinessStatus.Ready) throw new Error(ready.failure.evidence);
+  assert.deepEqual(await gateway.describe({ workflowId: request.workflowId, expectedIntent: prepared.intent }),
+    { status: DefinitionMessageStartDescriptionStatus.Missing }, "a start that is ready is not sent");
+  assert.deepEqual(await ready.send(), { status: DefinitionMessageStartStatus.Started });
+  assert.deepEqual(await ready.send(), { status: DefinitionMessageStartStatus.Started });
   assert.deepEqual(await gateway.describe({ workflowId: request.workflowId, expectedIntent: prepared.intent }),
     { status: DefinitionMessageStartDescriptionStatus.Matching });
 });
 
-test("a stored version has a deployment only at the host whose population holds the program it compiles to", async () => {
+test("a stored start is ready only at the host whose population holds the program it was prepared for", async () => {
   const host = testHost();
   const request = await messageStart(host);
-  const answer = async (context: GatewayContext, asked = request) => {
-    const deployment = await new BpmnDefinitionMessageStartGateway(context).deployment(asked);
-    return "refused" in deployment ? deployment.refused : deployment.deploymentId;
-  };
-  assert.equal(await answer(testContext(host)), 1);
-  assert.equal(await answer(testContext(testHost())), "unregistered");
-  assert.equal(await answer(testContext(host), { ...request, definition: { ...request.definition, version: 2 } }), "unregistered");
-  assert.equal(await answer(testContext(host, changedRelations)), "programChanged");
-  assert.equal(await answer(testContext(host), { ...request, bytes: new Uint8Array() }), "integrityFailure");
+  const prepared = await new BpmnDefinitionMessageStartGateway(testContext(host)).prepare(request);
+  if (prepared.status !== DefinitionMessageStartStatus.Admitted) throw new Error(prepared.evidence);
+  const answer = async (context: GatewayContext, asked = request) =>
+    (await new BpmnDefinitionMessageStartGateway(context).ready({ ...asked, expectedIntent: prepared.intent })).status;
+  const { Ready, Undecided, IntegrityFailure } = DefinitionStartReadinessStatus;
+  assert.equal(await answer(testContext(host)), Ready);
+  assert.equal(await answer(testContext(testHost())), Undecided);
+  assert.equal(await answer(testContext(host), { ...request, definition: { ...request.definition, version: 2 } }), Undecided);
+  assert.equal(await answer(testContext(host, changedRelations)), IntegrityFailure);
+  assert.equal(await answer(testContext(host), { ...request, bytes: new Uint8Array() }), IntegrityFailure);
 });
 
 test("a stored definition whose capabilities differ from its bytes is an integrity failure", async () => {

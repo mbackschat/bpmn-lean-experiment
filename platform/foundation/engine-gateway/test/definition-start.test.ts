@@ -6,6 +6,8 @@ import {
   BpmnEngineGateway,
   BpmnProcessWorkGateway,
   DefinitionStartDescriptionStatus,
+  DefinitionStartReadinessStatus,
+  definitionUnregisteredCode,
   processWorkTask,
   DefinitionStartStatus,
   ProcessWorkDetailStatus,
@@ -42,16 +44,28 @@ test("a prepared start yields a serialized locator, starts once, and recovery fi
   if (prepared.status !== DefinitionStartStatus.Admitted) return;
   assert.equal(typeof prepared.locator, "string");
   assert.equal(prepared.definition.processId, "Process_SequentialUserTask");
-  assert.deepEqual(await gateway.definitionVersionDeployment(await request()), prepared.deployment);
-  assert.equal(await gateway.definitionVersionDeployment({ ...await request(), version: 2 }), null);
-  const started = await gateway.startPreparedDefinitionVersion({
-    ...await request(), expectedIntent: prepared.intent, deployment: prepared.deployment,
-  });
+  const ready = await gateway.readyDefinitionVersionStart({ ...await request(), expectedIntent: prepared.intent, deployment: null });
+  assert.equal(ready.status, DefinitionStartReadinessStatus.Ready);
+  if (ready.status !== DefinitionStartReadinessStatus.Ready) return;
+  assert.deepEqual(await gateway.describeDefinitionVersionStart({ processInstanceId, expectedIntent: prepared.intent }),
+    { status: DefinitionStartDescriptionStatus.Missing }, "a start that is ready is not sent");
+  const started = await ready.send();
   assert.equal(started.status, DefinitionStartStatus.Started);
   const retried = await gateway.startDefinitionVersion(await request());
   assert.equal(retried.status, DefinitionStartStatus.Started);
   assert.deepEqual(await gateway.describeDefinitionVersionStart({ processInstanceId, expectedIntent: prepared.intent }),
     { status: DefinitionStartDescriptionStatus.Matching });
+});
+
+test("a stored start is undecided at an engine that does not hold its version", async () => {
+  const host = testHost();
+  await register(new BpmnEngineGateway({ ...limits, host, profileRelations }), await request());
+  const prepared = await new BpmnEngineGateway({ ...limits, host, profileRelations }).prepareDefinitionVersion(await request());
+  if (prepared.status !== DefinitionStartStatus.Admitted) throw new Error(prepared.failure.evidence);
+  const unready = await new BpmnEngineGateway({ ...limits, host: testHost(), profileRelations })
+    .readyDefinitionVersionStart({ ...await request(), expectedIntent: prepared.intent, deployment: null });
+  assert.equal(unready.status, DefinitionStartReadinessStatus.Undecided);
+  if (unready.status === DefinitionStartReadinessStatus.Undecided) assert.equal(unready.failure.code, definitionUnregisteredCode);
 });
 
 test("a version the engine now compiles to another program is refused with its code before a start is stored", async () => {

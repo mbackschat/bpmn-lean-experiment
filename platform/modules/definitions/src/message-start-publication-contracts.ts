@@ -1,4 +1,4 @@
-import type { DefinitionDeploymentScope, DefinitionSourceOverlaySelection, DefinitionStartDeploymentRefusal } from "@bpmn-lean/platform-engine-gateway";
+import type { DefinitionSourceOverlaySelection } from "@bpmn-lean/platform-engine-gateway";
 import type {
   MessageStartPublication,
   PutMessageStartPublicationRequest,
@@ -119,6 +119,17 @@ export type MessageStartPublicationHostStartResult =
       evidence: string;
     }>;
 
+/**
+ * `send` does nothing but send the start. `undecided` names what the deployment, and not the publication, keeps back, so a
+ * stored row stays `reserved`; the other refusals are ones the engine would meet again.
+ */
+export type MessageStartPublicationReadiness =
+  | Readonly<{ status: "ready"; send: () => Promise<MessageStartPublicationHostStartResult> }>
+  | Readonly<{
+      status: "undecided" | "rejected" | "integrityFailure";
+      failure: Readonly<{ code: string; evidence: string }>;
+    }>;
+
 /** `matching` only once the retained start committed; before its verdict it is `pending`, and ended uncommitted `notCommitted`. */
 export type MessageStartPublicationDescriptionResult = Readonly<{
   status: "matching" | "pending" | "notCommitted" | "missing" | "divergent" | "unavailable";
@@ -134,18 +145,12 @@ export interface MessageStartPublicationHost {
     request: MessageStartPublicationHostRequest,
   ) => Promise<MessageStartPublicationPreparationResult>;
   /**
-   * The deployment the engine registered the request's definition version under, or why it starts nothing: no
-   * registration, or one of another program than the version compiles to now. A stored publication is dispatched once only, so this reading, which may fail, precedes the dispatch.
+   * Compiles the start `expectedIntent` was prepared for, finds the registration it runs under and sends nothing. A
+   * stored publication is dispatched once only, so whatever can fail without having sent it fails here.
    */
-  readonly deployment: (
-    request: MessageStartPublicationHostRequest,
-  ) => Promise<DefinitionDeploymentScope | DefinitionStartDeploymentRefusal>;
-  readonly start: (
-    request: MessageStartPublicationHostRequest & Readonly<{
-      expectedIntent: MessageStartPublicationIntent;
-      deployment: DefinitionDeploymentScope;
-    }>,
-  ) => Promise<MessageStartPublicationHostStartResult>;
+  readonly ready: (
+    request: MessageStartPublicationHostRequest & Readonly<{ expectedIntent: MessageStartPublicationIntent }>,
+  ) => Promise<MessageStartPublicationReadiness>;
   readonly describe: (request: Readonly<{
     workflowId: string;
     expectedIntent: MessageStartPublicationIntent;

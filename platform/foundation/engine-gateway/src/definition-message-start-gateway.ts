@@ -2,18 +2,16 @@
 import {
   EngineDefinitionMessageStartStatus,
   EngineStartDescriptionStatus,
+  EngineStartReadinessStatus,
   describeBpmnDefinitionMessageStart,
-  engineDefinitionNotDeployedCode,
-  engineProgramChangedCode,
-  engineStartDeployment,
   prepareBpmnDefinitionMessageStart,
-  startBpmnDefinitionMessageStart,
+  readyBpmnDefinitionMessageStart,
   type EngineDefinitionMessageStartPreparationRequest,
   type EngineDefinitionMessageStartPreparationResult,
   type EngineDefinitionMessageStartResult,
-  type EngineDeploymentScope,
   type EngineIntent,
   type EngineSourceOverlaySelection,
+  type EngineStartReadiness,
 } from "@bpmn-lean/engine-api";
 
 import type { DefinitionMessageStartCapability } from "./definition-capabilities.js";
@@ -32,9 +30,8 @@ export type DefinitionMessageStartRequest = Readonly<{
   workflowId: string;
 }>;
 
-export type DefinitionMessageStartDispatchRequest = DefinitionMessageStartRequest & Readonly<{
+export type DefinitionMessageStartReadinessRequest = DefinitionMessageStartRequest & Readonly<{
   expectedIntent: DefinitionMessageStartIntent;
-  deployment: EngineDeploymentScope;
 }>;
 
 export type DefinitionMessageStartDescribeRequest = Readonly<{
@@ -60,21 +57,12 @@ export type DefinitionMessageStartResult =
 
 export const DefinitionMessageStartDescriptionStatus = EngineStartDescriptionStatus;
 
-/** Why the engine gives a stored version no deployment to start under; `integrityFailure` when its bytes no longer compile to it. */
-export type DefinitionStartDeploymentRefusal = Readonly<{
-  refused: "unregistered" | "programChanged" | "integrityFailure";
-  evidence: string;
-}>;
-
 export type DefinitionMessageStartDescriptionResult = Readonly<{ status: EngineStartDescriptionStatus }>;
-
-export type DefinitionStartDeploymentRequest = Pick<DefinitionMessageStartRequest, "bytes" | "definition" | "sourceOverlay">;
 
 export interface DefinitionMessageStartHost {
   prepare(request: DefinitionMessageStartRequest): Promise<DefinitionMessageStartPreparationResult>;
-  /** The deployment every start of the stored version runs under, refused when the registered program is not what it compiles to. */
-  deployment(request: DefinitionStartDeploymentRequest): Promise<EngineDeploymentScope | DefinitionStartDeploymentRefusal>;
-  start(request: DefinitionMessageStartDispatchRequest): Promise<DefinitionMessageStartResult>;
+  /** Compiles and checks a start prepared earlier and sends nothing; its `send` does nothing but send. */
+  ready(request: DefinitionMessageStartReadinessRequest): Promise<EngineStartReadiness<DefinitionMessageStartResult>>;
   describe(request: DefinitionMessageStartDescribeRequest): Promise<DefinitionMessageStartDescriptionResult>;
 }
 
@@ -86,34 +74,20 @@ export class BpmnDefinitionMessageStartGateway implements DefinitionMessageStart
   }
 
   async prepare(request: DefinitionMessageStartRequest): Promise<DefinitionMessageStartPreparationResult> {
-    const bound = await this.#bound(request);
-    return "evidence" in bound ? bound : mapPreparation(await prepareBpmnDefinitionMessageStart(bound));
-  }
-
-  async deployment(
-    request: DefinitionStartDeploymentRequest,
-  ): Promise<EngineDeploymentScope | DefinitionStartDeploymentRefusal> {
-    const { processId, version, source, semanticProfile } = request.definition;
-    const scope = await engineStartDeployment({
-      host: this.#context.host,
-      bytes: request.bytes,
-      sourceOverlay: request.sourceOverlay ?? null,
-      sourceId: source.id,
-      expectedSha256: source.sha256,
-      profile: storedProfile(this.#context, semanticProfile),
-      expectedProcessId: processId,
-      version,
-      limits: this.#context.limits,
-    });
-    return "code" in scope ? { refused: refusalKind(scope.code), evidence: scope.evidence } : scope;
-  }
-
-  async start(request: DefinitionMessageStartDispatchRequest): Promise<DefinitionMessageStartResult> {
-    const bound = await this.#bound(request);
-    if ("evidence" in bound) return bound;
-    return mapStart(await startBpmnDefinitionMessageStart({
-      ...bound, expectedIntent: request.expectedIntent, deployment: request.deployment,
+    const resolved = await recompileStoredDefinition(this.#context, request.bytes, request.sourceOverlay ?? null, request.definition);
+    if (resolved.kind === "integrityFailure") {
+      return { status: DefinitionMessageStartStatus.IntegrityFailure, evidence: resolved.evidence };
+    }
+    return mapPreparation(await prepareBpmnDefinitionMessageStart({
+      ...this.#engineRequest(request), expectedStarts: resolved.compilation.capabilities.starts,
     }));
+  }
+
+  async ready(request: DefinitionMessageStartReadinessRequest): Promise<EngineStartReadiness<DefinitionMessageStartResult>> {
+    const readiness = await readyBpmnDefinitionMessageStart({ ...this.#engineRequest(request), expectedIntent: request.expectedIntent });
+    return readiness.status === EngineStartReadinessStatus.Ready
+      ? { status: readiness.status, send: async () => mapStart(await readiness.send()) }
+      : readiness;
   }
 
   async describe(request: DefinitionMessageStartDescribeRequest): Promise<DefinitionMessageStartDescriptionResult> {
@@ -126,46 +100,24 @@ export class BpmnDefinitionMessageStartGateway implements DefinitionMessageStart
     };
   }
 
-  async #bound(
-    request: DefinitionMessageStartRequest,
-  ): Promise<EngineDefinitionMessageStartPreparationRequest | Readonly<{
-    status: DefinitionMessageStartStatus.IntegrityFailure;
-    evidence: string;
-  }>> {
-    const overlay = request.sourceOverlay ?? null;
-    const resolved = await recompileStoredDefinition(this.#context, request.bytes, overlay, request.definition);
-    if (resolved.kind === "integrityFailure") {
-      return { status: DefinitionMessageStartStatus.IntegrityFailure, evidence: resolved.evidence };
-    }
-    const definition = request.definition;
+  #engineRequest(request: DefinitionMessageStartRequest): Omit<EngineDefinitionMessageStartPreparationRequest, "expectedStarts"> {
+    const { definition } = request;
     return {
       host: this.#context.host,
       bytes: request.bytes,
-      sourceOverlay: overlay,
+      sourceOverlay: request.sourceOverlay ?? null,
       sourceId: definition.source.id,
       expectedSha256: definition.source.sha256,
       expectedByteLength: definition.source.byteLength,
       profile: storedProfile(this.#context, definition.semanticProfile),
       expectedProcessId: definition.processId,
       version: definition.version,
-      expectedStarts: resolved.compilation.capabilities.starts,
       messageStart: { startEventId: request.messageStart.startEventId, channel: { ...request.messageStart.channel } },
       processInstanceId: request.processInstanceId,
       commandId: request.commandId,
       workflowId: request.workflowId,
       limits: this.#context.limits,
     };
-  }
-}
-
-function refusalKind(code: string): DefinitionStartDeploymentRefusal["refused"] {
-  switch (code) {
-    case engineDefinitionNotDeployedCode:
-      return "unregistered";
-    case engineProgramChangedCode:
-      return "programChanged";
-    default:
-      return "integrityFailure";
   }
 }
 

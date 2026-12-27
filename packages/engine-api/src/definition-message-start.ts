@@ -1,8 +1,8 @@
 /**
  * Exact-definition Message Start: the caller selects one published Message start capability and owns the instance,
  * command and Workflow identities (Product 2 derives them from its publication identity, so a repeated publication
- * reuses them); preparation binds the start into an intent, dispatch starts at most once, and recovery compares the
- * retained intent.
+ * reuses them); preparation binds the start into an intent; a stored start is made ready, which sends nothing, and then
+ * sent at most once; recovery compares the retained intent.
  */
 import {
   requireWireString,
@@ -17,17 +17,21 @@ import {
   type JsonValue,
 } from "./common.js";
 import type { EngineMessageChannel, EngineStartCapability } from "./definition-capabilities.js";
-import type { EngineDeploymentScope } from "./definition-deployment.js";
-import { atVersion, compileProgram, type CompiledDefinition } from "./definition.js";
+import { engineDeploymentScope, type EngineDeploymentScope } from "./definition-deployment.js";
+import { atVersion, compileProgram, storedCompilationFailure, type CompiledDefinition } from "./definition.js";
 import { engineProcessWorkflowId, type EngineHost } from "./host.js";
 import {
+  EngineStartReadinessStatus,
   StartDispatchKind,
   describeStart,
-  dispatchStart,
   prepareStart,
   sameIntent,
+  sendableStart,
+  unreadyStart,
   EngineStartDescriptionStatus,
+  type EngineStartReadiness,
   type PreparedStart,
+  type StartRefusal,
 } from "./start-dispatch.js";
 
 export const engineMessageStartProtocol = "bpmn-kernel-message-start";
@@ -70,9 +74,16 @@ export type EngineDefinitionMessageStartPreparationRequest = Readonly<{
 
 export type EngineDefinitionMessageStartRequest = EngineDefinitionMessageStartPreparationRequest & Readonly<{
   expectedIntent: EngineIntent;
-  /** The registered deployment of the definition version, as `engineStartDeployment` answered it. */
+  /** The registered deployment of the definition version, as `engineDeploymentScope` answered it. */
   deployment: EngineDeploymentScope;
 }>;
+
+/**
+ * A stored Message start to make ready. It names no `expectedStarts`: the intent binds the program, and with it the starts
+ * the version published when the start was prepared.
+ */
+export type EngineDefinitionMessageStartReadinessRequest =
+  Omit<EngineDefinitionMessageStartPreparationRequest, "expectedStarts"> & Readonly<{ expectedIntent: EngineIntent }>;
 
 type Refusal = Readonly<{
   status: EngineDefinitionMessageStartStatus.Rejected | EngineDefinitionMessageStartStatus.IntegrityFailure;
@@ -105,26 +116,50 @@ export async function prepareBpmnDefinitionMessageStart(
   return "failure" in prepared ? prepared : { status: EngineDefinitionMessageStartStatus.Admitted, intent: prepared.intent };
 }
 
+/** Makes the prepared start ready and sends it, at most once. */
 export async function startBpmnDefinitionMessageStart(
   request: EngineDefinitionMessageStartRequest,
 ): Promise<EngineDefinitionMessageStartResult> {
+  const start = await sendable(request, request.deployment);
+  return "failure" in start ? start : await start.send();
+}
+
+/** Repeats preparation for a stored start and answers whether it can be sent now (`EngineStartReadiness`). */
+export async function readyBpmnDefinitionMessageStart(
+  request: EngineDefinitionMessageStartReadinessRequest,
+): Promise<EngineStartReadiness<EngineDefinitionMessageStartResult>> {
+  const start = await sendable(request, null);
+  return "failure" in start ? unreadyStart(start.status, start.failure) : { status: EngineStartReadinessStatus.Ready, send: start.send };
+}
+
+async function sendable(request: EngineDefinitionMessageStartReadinessRequest, given: EngineDeploymentScope | null):
+  Promise<Refusal | Readonly<{ send: () => Promise<EngineDefinitionMessageStartResult> }>> {
   const expected = { protocol: request.expectedIntent.protocol, intentSha256: request.expectedIntent.intentSha256 };
   const { host } = request;
-  const { deployment } = request;
   const prepared = await prepare(snapshot(request), host);
   if ("failure" in prepared) return prepared;
+  const deployment = given ?? await engineDeploymentScope(host, prepared.compiled.compilation.definition);
+  if ("code" in deployment) return { status: EngineDefinitionMessageStartStatus.Rejected, failure: deployment };
   if (!sameIntent(prepared.intent, expected)) {
     return integrityFailure(EngineDefinitionMessageStartFailureCode.ConstructorDrift,
       "The recomputed Message start differs from the prepared intent.");
   }
-  const dispatched = await dispatchStart(host, prepared, deployment);
-  switch (dispatched.kind) {
-    case StartDispatchKind.Started:
-      return { status: EngineDefinitionMessageStartStatus.Started };
+  const start = sendableStart(host, prepared, deployment);
+  if ("failure" in start) return refusedDispatch(start);
+  return {
+    send: async () => {
+      const dispatched = await start.send();
+      return dispatched.kind === StartDispatchKind.Started ? { status: EngineDefinitionMessageStartStatus.Started } : refusedDispatch(dispatched);
+    },
+  };
+}
+
+function refusedDispatch(refusal: StartRefusal): Refusal {
+  switch (refusal.kind) {
     case StartDispatchKind.Rejected:
-      return { status: EngineDefinitionMessageStartStatus.Rejected, failure: dispatched.failure };
+      return { status: EngineDefinitionMessageStartStatus.Rejected, failure: refusal.failure };
     case StartDispatchKind.IntegrityFailure:
-      return { status: EngineDefinitionMessageStartStatus.IntegrityFailure, failure: dispatched.failure };
+      return { status: EngineDefinitionMessageStartStatus.IntegrityFailure, failure: refusal.failure };
   }
 }
 
@@ -142,11 +177,13 @@ export async function describeBpmnDefinitionMessageStart(
   });
 }
 
-type Snapshot = Omit<EngineDefinitionMessageStartPreparationRequest, "host" | "sourceOverlay"> & Readonly<{
+type Snapshot = Omit<EngineDefinitionMessageStartPreparationRequest, "host" | "sourceOverlay" | "expectedStarts"> & Readonly<{
   sourceOverlay: EngineSourceOverlaySelection | null;
+  expectedStarts: readonly EngineStartCapability[] | null;
 }>;
 
-function snapshot(request: EngineDefinitionMessageStartPreparationRequest): Snapshot {
+function snapshot(request: Omit<EngineDefinitionMessageStartPreparationRequest, "expectedStarts"> &
+  Partial<Pick<EngineDefinitionMessageStartPreparationRequest, "expectedStarts">>): Snapshot {
   if (!(request.bytes instanceof Uint8Array)) throw new TypeError("bytes must be a Uint8Array");
   return {
     bytes: Uint8Array.from(request.bytes),
@@ -157,7 +194,7 @@ function snapshot(request: EngineDefinitionMessageStartPreparationRequest): Snap
     profile: snapshotProfile(request.profile),
     expectedProcessId: requireWireString(request.expectedProcessId, "expectedProcessId"),
     version: request.version,
-    expectedStarts: structuredClone(request.expectedStarts),
+    expectedStarts: structuredClone(request.expectedStarts ?? null),
     messageStart: structuredClone(request.messageStart),
     processInstanceId: requireWireString(request.processInstanceId, "processInstanceId"),
     commandId: requireWireString(request.commandId, "commandId"),
@@ -169,7 +206,10 @@ function snapshot(request: EngineDefinitionMessageStartPreparationRequest): Snap
 async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedStart | Refusal> {
   const read = await compileProgram(snapshot);
   if (!("program" in read)) {
-    return integrityFailure(EngineDefinitionMessageStartFailureCode.CompilationRejected, read.diagnostics[0].evidence);
+    return {
+      status: EngineDefinitionMessageStartStatus.IntegrityFailure,
+      failure: storedCompilationFailure(read, EngineDefinitionMessageStartFailureCode.CompilationRejected),
+    };
   }
   const compiled = atVersion(read, snapshot.version);
   if (!identityMatches(compiled, snapshot)) {
@@ -177,7 +217,7 @@ async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedSt
       "Compiled source and definition identity did not match the stored definition version.");
   }
   const starts = compiled.compilation.capabilities.starts;
-  if (!sameJson(starts, snapshot.expectedStarts)) {
+  if (snapshot.expectedStarts !== null && !sameJson(starts, snapshot.expectedStarts)) {
     return integrityFailure(EngineDefinitionMessageStartFailureCode.CapabilityDrift,
       "Compiled start capabilities did not match the stored definition version.");
   }

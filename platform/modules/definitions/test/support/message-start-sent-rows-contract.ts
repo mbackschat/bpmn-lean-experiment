@@ -26,12 +26,11 @@ import type {
   ExactArtifactStore,
   MessageStartPublicationDescriptionResult,
   MessageStartPublicationHost,
+  MessageStartPublicationHostStartResult,
   MessageStartPublicationIdentityPolicy,
   MessageStartPublicationRepository,
   NewMessageStartPublicationRecord,
 } from "@bpmn-lean/platform-definitions";
-
-import { testDeployment } from "./direct-start-host.ts";
 
 export type MessageStartRowReader = Readonly<{
   definitions: Pick<DefinitionRepository, "get">;
@@ -87,7 +86,9 @@ class ScriptedHost implements MessageStartPublicationHost {
   readonly calls: string[] = [];
   digest = "1";
   description: MessageStartPublicationDescriptionResult["status"] = "matching";
-  answers: { -readonly [Call in keyof MessageStartPublicationHost]?: MessageStartPublicationHost[Call] } = {};
+  answers: { -readonly [Call in keyof MessageStartPublicationHost]?: MessageStartPublicationHost[Call] } & {
+    start?: () => Promise<MessageStartPublicationHostStartResult>;
+  } = {};
 
   prepare: MessageStartPublicationHost["prepare"] = async (request) => {
     this.calls.push("prepare");
@@ -95,20 +96,31 @@ class ScriptedHost implements MessageStartPublicationHost {
       { status: "admitted", intent: { protocol: "message-start-v1", intentSha256: this.digest.repeat(64) } };
   };
 
-  deployment: MessageStartPublicationHost["deployment"] = async (request) => {
-    this.calls.push("deployment");
-    return await this.answers.deployment?.(request) ?? testDeployment;
-  };
-
-  start: MessageStartPublicationHost["start"] = async (request) => {
-    this.calls.push("start");
-    return await this.answers.start?.(request) ?? { status: "started" };
+  ready: MessageStartPublicationHost["ready"] = async (request) => {
+    this.calls.push("ready");
+    const answer = await this.answers.ready?.(request);
+    if (answer !== undefined) return answer;
+    if (request.expectedIntent.intentSha256 !== this.digest.repeat(64)) return refusedStart("integrityFailure", "drift");
+    return {
+      status: "ready",
+      send: async () => {
+        this.calls.push("start");
+        return await this.answers.start?.() ?? { status: "started" };
+      },
+    };
   };
 
   describe: MessageStartPublicationHost["describe"] = async (request) => {
     this.calls.push("describe");
     return await this.answers.describe?.(request) ?? { status: this.description };
   };
+}
+
+function refusedStart(
+  status: "undecided" | "rejected" | "integrityFailure",
+  code: string,
+): Awaited<ReturnType<MessageStartPublicationHost["ready"]>> {
+  return { status, failure: { code, evidence: "the engine made no start ready" } };
 }
 
 type Fixture = Readonly<{
@@ -144,7 +156,7 @@ export function registerMessageStartSentRowsContract(name: string, open: () => P
     ["the engine compiles the version differently", ({ reader, host }) => { host.digest = "2"; return reader(); }],
     ["the engine refuses the version", ({ reader, host }) => {
       host.answers.prepare = async () => ({ status: "rejected", evidence: "the compiler changed" });
-      host.answers.deployment = async () => ({ refused: "programChanged", evidence: "the compiler changed" });
+      host.answers.ready = async () => refusedStart("rejected", "the compiler changed");
       return reader();
     }],
   ];
@@ -211,17 +223,11 @@ export function registerMessageStartSentRowsContract(name: string, open: () => P
   });
 
   const refusals: ReadonlyArray<readonly [string, (host: ScriptedHost, first: () => Promise<void>) => void]> = [
-    ["a refused preparation", (host, first) => {
-      host.answers.prepare = async () => { await first(); return { status: "rejected", evidence: "refused" }; };
+    ["a refused start", (host, first) => {
+      host.answers.ready = async () => { await first(); return refusedStart("rejected", "refused"); };
     }],
     ["another prepared start", (host, first) => {
-      host.answers.prepare = async () => {
-        await first();
-        return { status: "admitted", intent: { protocol: "message-start-v1", intentSha256: "2".repeat(64) } };
-      };
-    }],
-    ["a refused deployment", (host, first) => {
-      host.answers.deployment = async () => { await first(); return { refused: "programChanged", evidence: "refused" }; };
+      host.answers.ready = async () => { await first(); return refusedStart("integrityFailure", "drift"); };
     }],
   ];
   for (const [refusal, answer] of refusals) {
@@ -247,14 +253,13 @@ export function registerMessageStartSentRowsContract(name: string, open: () => P
   scenario("a fresh publication that loses its reservation to an accepted one answers with that receipt", async (fixture) => {
     const { publications } = fixture.store;
     let raced = false;
-    fixture.host.answers.deployment = async () => {
-      if (!raced) {
-        raced = true;
-        fixture.host.digest = "2";
-        await fixture.put();
-        fixture.host.digest = "1";
-      }
-      return testDeployment;
+    fixture.host.answers.prepare = async () => {
+      if (raced) return { status: "admitted", intent: { protocol: "message-start-v1", intentSha256: "2".repeat(64) } };
+      raced = true;
+      fixture.host.digest = "2";
+      await fixture.put();
+      fixture.host.digest = "1";
+      return { status: "admitted", intent: { protocol: "message-start-v1", intentSha256: "1".repeat(64) } };
     };
     const lost = await fixture.put() as Awaited<ReturnType<MessageStartPublicationService["put"]>>;
     assert.equal(lost.created, false);
@@ -307,13 +312,16 @@ export function registerMessageStartSentRowsContract(name: string, open: () => P
     });
   }
 
-  scenario("a reserved row whose version the engine does not hold waits for its registration", async (fixture) => {
+  scenario("a reserved row the engine leaves undecided is answered as pending and waits until the engine decides", async (fixture) => {
     await fixture.leaveIn(Reserved);
-    fixture.host.answers.deployment = async () => ({ refused: "unregistered", evidence: "not registered" });
-    await assert.rejects(fixture.get());
+    fixture.host.answers.ready = async () => refusedStart("undecided", "definition-not-deployed");
+    assert.equal((await fixture.get())?.status, "pending");
+    const { publication } = await fixture.put() as Awaited<ReturnType<MessageStartPublicationService["put"]>>;
+    assert.equal(publication.status, "pending");
     await fixture.recover().catch(() => undefined);
     assert.equal(await fixture.state(), Reserved);
-    delete fixture.host.answers.deployment;
+    assert.ok(!fixture.host.calls.includes("start"));
+    delete fixture.host.answers.ready;
     await fixture.recover();
     assert.equal(await fixture.state(), Accepted);
     assert.equal(fixture.host.calls.filter((call) => call === "start").length, 1);

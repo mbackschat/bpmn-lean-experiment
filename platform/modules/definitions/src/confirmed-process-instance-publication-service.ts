@@ -1,4 +1,7 @@
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
+import { recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
+import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   ConfirmedProcessInstanceIntegrityError,
@@ -50,6 +53,15 @@ export class ConfirmedProcessInstancePublicationService {
     reservation: DirectProcessInstanceReservation,
     host: DirectProcessInstanceHost,
   ): Promise<ConfirmedProcessInstanceRecord> {
+    const started = await this.#startDirect(reservation, host);
+    return "unready" in started ? started.record : started;
+  }
+
+  /** The row after the start, or as it stays `reserved`, with why the host could not make the start ready. */
+  async #startDirect(
+    reservation: DirectProcessInstanceReservation,
+    host: DirectProcessInstanceHost,
+  ): Promise<ConfirmedProcessInstanceRecord | Readonly<{ record: ConfirmedProcessInstanceRecord; unready: unknown }>> {
     const snapshot = snapshotDirectReservation(reservation);
     let record = (await this.#repository.reserveDirect(snapshot)).record;
     let dispatch: Extract<DirectProcessInstanceReadiness, { status: "ready" }> | null = null;
@@ -57,8 +69,11 @@ export class ConfirmedProcessInstancePublicationService {
       let readiness: DirectProcessInstanceReadiness;
       try {
         readiness = await host.ready(snapshot);
-      } catch {
-        return record;
+      } catch (unready: unknown) {
+        return { record, unready };
+      }
+      if (readiness.status === "undecided") {
+        return { record, unready: new DiagnosedFailure(FailureDiagnosis.EngineStartUndecided) };
       }
       const next = await this.#repository.compareAndSetState(
         record.instance.processInstanceId,
@@ -150,17 +165,23 @@ export class ConfirmedProcessInstancePublicationService {
       ConfirmedProcessInstanceState.Confirmed;
   }
 
-  /** Dispatches a durable reserved row once; already-dispatched rows are describe-only. */
-  async reconcileDirect(host: DirectProcessInstanceHost): Promise<void> {
-    for (const initial of await this.#repository.listForReconciliation()) {
-      await this.reconcileDirectProcessInstance(
-        initial.instance.processInstanceId,
-        host,
-      );
-    }
+  /**
+   * Recovers every open direct start of a local platform once, at its start, within a bounded wait: a reserved row is
+   * dispatched once and an already dispatched one only described. A row that cannot be recovered is reported and stays as
+   * it is stored, and the platform starts.
+   */
+  async reconcileDirect(host: DirectProcessInstanceHost, options: StartRecoveryOptions): Promise<void> {
+    await recoverAtStart(
+      await this.#repository.listForReconciliation(),
+      (initial) => this.reconcileDirectProcessInstance(initial.instance.processInstanceId, host),
+      options,
+    );
   }
 
-  /** Re-reads one durable direct start before dispatch or describe-only recovery. */
+  /**
+   * Re-reads one durable direct start before dispatch or describe-only recovery. A reserved one that cannot be sent now
+   * stays `reserved` and throws why.
+   */
   async reconcileDirectProcessInstance(
     processInstanceId: string,
     host: DirectProcessInstanceHost,
@@ -190,7 +211,8 @@ export class ConfirmedProcessInstancePublicationService {
       startCommandBytes: Uint8Array.from(initial.startCommandBytes),
     };
     if (initial.state === ConfirmedProcessInstanceState.Reserved) {
-      await this.startDirect(reservation, host);
+      const started = await this.#startDirect(reservation, host);
+      if ("unready" in started) throw started.unready;
       return;
     }
     const reconciled = await this.#describeOnly(initial, reservation, host);

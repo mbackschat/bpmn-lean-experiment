@@ -178,7 +178,7 @@ export async function run(workload: Workload, scheduler: Scheduler, atOnce: () =
 
   /**
    * A start sent once and, when its Workflow ID is taken already, answered by what the chain there retains of it, as the
-   * engine API answers one sent again (`dispatchStart`); one that is not confirmed yet is sent again.
+   * engine API answers one sent again (`sendableStart`); one that is not confirmed yet is sent again.
    */
   const started = async (request: Parameters<typeof processes.start>[0]): Promise<Awaited<ReturnType<typeof processes.start>>> => {
     const answer = await processes.start({ ...request, memo: { start: request.start } });

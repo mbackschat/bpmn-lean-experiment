@@ -4,15 +4,15 @@ import {
   EngineDefinitionStartStatus,
   EngineDeploymentStatus,
   EngineStartDescriptionStatus,
+  EngineStartReadinessStatus,
   compileDefinitionForDeployment,
   createEngineHostRuntime,
   describeBpmnDefinitionVersionStart,
-  engineDeploymentScope,
   prepareBpmnDefinitionVersionStart,
+  readyBpmnDefinitionVersionStart,
   registerEngineDeployment,
   serializeEngineProcessLocator,
   startBpmnDefinitionVersion,
-  startPreparedBpmnDefinitionVersion,
   type EngineDefinitionStartPreparationResult,
   type EngineDefinitionStartRequest,
   type EngineDefinitionStartResult,
@@ -24,6 +24,7 @@ import {
   type EngineIntent,
   type EngineServedRequirements,
   type EngineSourceOverlaySelection,
+  type EngineStartReadiness,
 } from "@bpmn-lean/engine-api";
 import type {
   ExactPublicSourceIdentity,
@@ -37,7 +38,6 @@ import { BpmnDefinitionMessageStartGateway } from "./definition-message-start-ga
 import { BpmnDefinitionScheduleGateway } from "./definition-schedule-gateway.js";
 import {
   engineBindings,
-  engineDefinitionIdentity,
   gatewayContext,
   platformIdentity,
   platformSource,
@@ -62,7 +62,7 @@ export const DefinitionStartDescriptionStatus = EngineStartDescriptionStatus;
 
 export type DefinitionSourceOverlaySelection = EngineSourceOverlaySelection;
 export type DefinitionStartIntent = EngineIntent;
-/** The deployment the engine registered a stored version under: read before a start is dispatched, passed on unread. */
+/** The deployment the engine registered a stored version under, as a start's preparation answers it; passed on unread. */
 export type DefinitionDeploymentScope = EngineDeploymentScope;
 export type DefinitionDiagnostic = EngineDiagnostic;
 export type DefinitionNotice = EngineDefinitionNotice;
@@ -101,6 +101,11 @@ export type DefinitionStartPreparationResult =
       Readonly<{ locator: string }>)
   | PlatformStart<Exclude<EngineDefinitionStartPreparationResult, { status: EngineDefinitionStartStatus.Admitted }>>;
 
+export const DefinitionStartReadinessStatus = EngineStartReadinessStatus;
+
+/** Whether a stored start can be sent now, or why not, before anything of it is sent (`EngineStartReadiness`). */
+export type DefinitionStartReadiness<Answer = DefinitionStartResult> = EngineStartReadiness<Answer>;
+
 export type DefinitionStartDescriptionResult = Readonly<{ status: EngineStartDescriptionStatus }>;
 
 export type DefinitionCompilationRequest = Readonly<{
@@ -124,14 +129,11 @@ export type DefinitionVersionStartRequest = Readonly<{
   sourceOverlay?: DefinitionSourceOverlaySelection | null;
 }>;
 
+/** A start prepared earlier, with the `deployment` its preparation read, or `null` to read it again. */
 export type PreparedDefinitionVersionStartRequest = DefinitionVersionStartRequest & Readonly<{
   expectedIntent: DefinitionStartIntent;
-  deployment: DefinitionDeploymentScope;
+  deployment: DefinitionDeploymentScope | null;
 }>;
-
-/** What names a stored version's registration: its engine definition identity. */
-export type DefinitionVersionDeploymentRequest = Pick<DefinitionVersionStartRequest,
-  "expectedProcessId" | "expectedSha256" | "semanticProfile" | "sourceOverlay" | "version">;
 
 export type DefinitionVersionStartDescriptionRequest = Readonly<{
   processInstanceId: string;
@@ -145,6 +147,10 @@ export const DefinitionRegistrationStatus = EngineDeploymentStatus;
 
 /** The code of an undecided registration whose settings (`effectStartToCloseMs`) are not those the population runs with. */
 export { engineConfigurationConflictCode as definitionRegistrationSettingsCode } from "@bpmn-lean/engine-api";
+/** The codes of the starts that end with a registration's arrival, and with another deployment of the document. */
+export {
+  engineDefinitionNotDeployedCode as definitionUnregisteredCode, engineProgramChangedCode as definitionProgramChangedCode,
+} from "@bpmn-lean/engine-api";
 
 /**
  * `registered`, or the engine's refusal for good (the population's code, or an integrity failure of the stored version).
@@ -173,13 +179,8 @@ export interface DefinitionCompiler {
 
 export interface DefinitionVersionStarter {
   prepareDefinitionVersion(request: DefinitionVersionStartRequest): Promise<DefinitionStartPreparationResult>;
-  /**
-   * The registered deployment a start prepared earlier runs under, `null` when the engine holds none. It names the
-   * registered program, which `startPreparedDefinitionVersion` compares with the one it would send.
-   */
-  definitionVersionDeployment(request: DefinitionVersionDeploymentRequest): Promise<DefinitionDeploymentScope | null>;
-  /** Sends the start; the first request it makes of the engine is the start itself. */
-  startPreparedDefinitionVersion(request: PreparedDefinitionVersionStartRequest): Promise<DefinitionStartResult>;
+  /** Compiles and checks a start prepared earlier and sends nothing; its `send` does nothing but send. */
+  readyDefinitionVersionStart(request: PreparedDefinitionVersionStartRequest): Promise<DefinitionStartReadiness>;
   describeDefinitionVersionStart(request: DefinitionVersionStartDescriptionRequest): Promise<DefinitionStartDescriptionResult>;
   startDefinitionVersion(request: DefinitionVersionStartRequest): Promise<DefinitionStartResult>;
 }
@@ -249,21 +250,15 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
     };
   }
 
-  async definitionVersionDeployment(request: DefinitionVersionDeploymentRequest): Promise<DefinitionDeploymentScope | null> {
-    const scope = await engineDeploymentScope(this.#context.host, engineDefinitionIdentity({
-      ref: { definitionKey: request.expectedProcessId, version: request.version, sha256: request.expectedSha256 },
-      profile: request.semanticProfile,
-      sourceOverlay: request.sourceOverlay ?? null,
-    }));
-    return "code" in scope ? null : scope;
-  }
-
-  async startPreparedDefinitionVersion(request: PreparedDefinitionVersionStartRequest): Promise<DefinitionStartResult> {
-    return platformStart(await startPreparedBpmnDefinitionVersion({
+  async readyDefinitionVersionStart(request: PreparedDefinitionVersionStartRequest): Promise<DefinitionStartReadiness> {
+    const readiness = await readyBpmnDefinitionVersionStart({
       ...this.#engineRequest(request),
       expectedIntent: request.expectedIntent,
       deployment: request.deployment,
-    }));
+    });
+    return readiness.status === EngineStartReadinessStatus.Ready
+      ? { status: readiness.status, send: async () => platformStart(await readiness.send()) }
+      : readiness;
   }
 
   async describeDefinitionVersionStart(
@@ -397,13 +392,11 @@ export {
   DefinitionMessageStartStatus,
   type DefinitionMessageStartDescribeRequest,
   type DefinitionMessageStartDescriptionResult,
-  type DefinitionMessageStartDispatchRequest,
   type DefinitionMessageStartHost,
   type DefinitionMessageStartIntent,
   type DefinitionMessageStartPreparationResult,
+  type DefinitionMessageStartReadinessRequest,
   type DefinitionMessageStartRequest,
-  type DefinitionStartDeploymentRefusal,
-  type DefinitionStartDeploymentRequest,
   type DefinitionMessageStartResult,
 } from "./definition-message-start-gateway.js";
 export {

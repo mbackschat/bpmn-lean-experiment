@@ -1,0 +1,271 @@
+/**
+ * A start that is stored and not yet sent, at a platform whose deployment cannot send it: the settings of a server, the
+ * limits it reads with and the population it asks are none of the version's and none of the request's, so they keep the
+ * start and never end it. The engine runs in process, and every start goes through the real gateway.
+ */
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+
+import { ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import {
+  BpmnDefinitionMessageStartGateway,
+  BpmnEngineGateway,
+  DefinitionCompilationStatus,
+  gatewayContext,
+  messageStartPublicationCommandId,
+  messageStartPublicationProcessInstanceId,
+  messageStartPublicationWorkflowId,
+} from "@bpmn-lean/platform-engine-gateway";
+import type { EngineHostRuntime, ProfileRelations } from "@bpmn-lean/platform-engine-gateway";
+import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
+import {
+  ConfirmedProcessInstancePublicationService,
+  DefinitionStartService,
+  InMemoryConfirmedProcessInstanceRepository,
+  MessageStartPublicationService,
+  PostgresqlDefinitionsRecoveryStepKind,
+  PostgresqlDirectStartRecoveryStep,
+  PostgresqlMessageStartRecoveryStep,
+  SqliteMessageStartPublicationRepository,
+} from "@bpmn-lean/platform-definitions";
+import type { DefinitionMetadata, DefinitionRepository } from "@bpmn-lean/platform-definitions";
+
+import { recoveryRuntime, rowRuntime, workerPass } from "./support/local-recovery-runtime.ts";
+
+type Host = EngineHostRuntime["host"];
+/** How one server is deployed: what it serves, what it reads and which engine it asks. */
+type Settings = Readonly<{ host: Host; maxSourceBytes: number; relations: ProfileRelations }>;
+
+const profile = "reserved-starts";
+const parserDeadlineMs = 5_000;
+const allServed = { timers: true, messages: true, effects: true, userTasks: true, calls: true } as const;
+
+const engine = (): Host => createMemoryEngineHostRuntime({ taskQueue: "reserved-starts", now: () => 1_000 }).host;
+
+/** One stored row of either family, `needsUserTasks` or not, whose server died before it sent the start. */
+type Family = Readonly<{
+  model: string;
+  platform: (definitions: ReadonlyMap<string, Stored>) => Platform;
+}>;
+type Stored = Readonly<{ definition: DefinitionMetadata; bytes: Uint8Array }>;
+type Platform = Readonly<{
+  /** Stores a start of the version `processId` as a server with good settings does, which dies before it sends it. */
+  reserve: (processId: string, settings: Settings) => Promise<string>;
+  /** The start of a local server, which recovers every row and reports what it could not. */
+  serverStart: (settings: Settings) => Promise<unknown[]>;
+  /** One pass of the shared worker over one row, ending in the kind of step it answers. */
+  workerPass: (id: string, settings: Settings, ends: PostgresqlDefinitionsRecoveryStepKind) => Promise<void>;
+  state: (id: string) => Promise<string | undefined>;
+}>;
+
+const artifacts = (stored: ReadonlyMap<string, Stored>) => ({
+  put: async () => ({ status: ArtifactPutStatus.Stored }),
+  get: async (sha256: string) => [...stored.values()].find(({ definition }) => definition.source.sha256 === sha256)?.bytes ?? null,
+});
+
+const catalog = (stored: ReadonlyMap<string, Stored>): DefinitionRepository => ({
+  allocateNext: async () => { throw new Error("deployment is outside this fixture"); },
+  listLatest: async () => [],
+  listVersions: async () => [],
+  get: async ({ processId }) => structuredClone(stored.get(processId)?.definition ?? null),
+});
+
+const confirmed = (repository = new InMemoryConfirmedProcessInstanceRepository()) => new ConfirmedProcessInstancePublicationService({
+  repository,
+  operate: { recordConfirmedProcessInstance: async () => undefined },
+  work: { recordConfirmedProcessInstance: async () => undefined },
+});
+
+const gatewayOf = ({ host, maxSourceBytes, relations }: Settings) =>
+  new BpmnEngineGateway({ host, maxSourceBytes, parserDeadlineMs, profileRelations: relations });
+
+const crash = "the server died before it sent the start";
+
+const direct = {
+  model: "user-task-preserved-notation",
+  platform: (stored): Platform => {
+    class Rows extends InMemoryConfirmedProcessInstanceRepository {
+      dies = false;
+      override async reserveDirect(...reservation: Parameters<InMemoryConfirmedProcessInstanceRepository["reserveDirect"]>) {
+        const reserved = await super.reserveDirect(...reservation);
+        if (this.dies) throw new Error(crash);
+        return reserved;
+      }
+    }
+    const rows = new Rows();
+    const service = (settings: Settings, id = "unused") =>
+      new DefinitionStartService(gatewayOf(settings), artifacts(stored), catalog(stored), () => id, confirmed(rows));
+    return {
+      reserve: async (processId, settings) => {
+        const id = `start of ${processId}`;
+        rows.dies = true;
+        await assert.rejects(service(settings, id).start({ processId, version: 1 }, { initialVariables: [] }), new RegExp(crash, "u"));
+        rows.dies = false;
+        return id;
+      },
+      serverStart: async (settings) => {
+        const reported: unknown[] = [];
+        await service(settings).reconcileAll({ reportFailure: (error) => { reported.push(error); } });
+        return reported;
+      },
+      workerPass: async (id, settings, ends) => {
+        const runtime = recoveryRuntime(rows);
+        await workerPass(new PostgresqlDirectStartRecoveryStep({ runtime, host: service(settings).directStartRecoveryHost() }), runtime, id, ends);
+      },
+      state: async (id) => (await rows.get(id))?.state,
+    };
+  },
+} satisfies Family;
+
+const message = {
+  model: "message-start-event",
+  platform: (stored: ReadonlyMap<string, Stored>) => {
+    class Rows extends SqliteMessageStartPublicationRepository {
+      dies = false;
+      override async reserve(...reservation: Parameters<SqliteMessageStartPublicationRepository["reserve"]>) {
+        const reserved = await super.reserve(...reservation);
+        if (this.dies) throw new Error(crash);
+        return reserved;
+      }
+    }
+    const rows = new Rows(":memory:");
+    const reader = ({ host, maxSourceBytes, relations }: Settings) => ({
+      artifacts: artifacts(stored),
+      definitions: catalog(stored),
+      host: new BpmnDefinitionMessageStartGateway(gatewayContext({ maxSourceBytes, parserDeadlineMs }, host, relations)),
+      identities: {
+        processInstanceId: messageStartPublicationProcessInstanceId,
+        commandId: messageStartPublicationCommandId,
+        workflowId: (id: string) => messageStartPublicationWorkflowId("reserved-starts", id),
+      },
+      locators: { canonicalLocator: (id: string) => `locator:${id}` },
+    });
+    const service = (settings: Settings) =>
+      new MessageStartPublicationService({ ...reader(settings), publications: rows, confirmedInstances: confirmed() });
+    return {
+      reserve: async (processId: string, settings: Settings) => {
+        const id = `publication-to-${processId}`;
+        const messageStart = stored.get(processId)?.definition.startCapabilities.messageStarts[0];
+        assert.ok(messageStart !== undefined);
+        rows.dies = true;
+        await assert.rejects(service(settings).put(id, { definition: { processId, version: 1 }, messageStart }), new RegExp(crash, "u"));
+        rows.dies = false;
+        return id;
+      },
+      serverStart: async (settings: Settings) => {
+        const reported: unknown[] = [];
+        await service(settings).reconcileAll({ reportFailure: (error) => { reported.push(error); } });
+        return reported;
+      },
+      workerPass: async (id: string, settings: Settings, ends: PostgresqlDefinitionsRecoveryStepKind) => {
+        const runtime = rowRuntime(rows, id);
+        await workerPass(new PostgresqlMessageStartRecoveryStep({ ...reader(settings), runtime }), runtime, id, ends);
+      },
+      state: async (id: string) => (await rows.get(id))?.state,
+      /** What a caller reads of the publication, and is answered to the same request made again. */
+      asked: async (id: string, settings: Settings) => {
+        const { definition, messageStart } = await rows.get(id) ?? assert.fail("no such row");
+        const request = { definition: { processId: definition.processId, version: definition.version }, messageStart };
+        return [(await service(settings).get(id))?.status, (await service(settings).put(id, request)).publication.status];
+      },
+    };
+  },
+} satisfies Family;
+
+/** The settings the rows were stored under, and two deployed versions, the first of which needs User Tasks. */
+async function deployed(model: string) {
+  const good: Settings = { host: engine(), maxSourceBytes: 1_048_576, relations: (id) => id === profile ? [] : null };
+  const source = await readFile(new URL(`../../../../scenarios/${model}/process.bpmn`, import.meta.url), "utf8");
+  const stored = new Map<string, Stored>();
+  const deploy = async (text: string): Promise<string> => {
+    const bytes = new TextEncoder().encode(text);
+    const gateway = gatewayOf(good);
+    const compiled = await gateway.compileDefinition({ bytes, sourceId: "source", expectedSha256: undefined, semanticProfile: profile });
+    if (compiled.status !== DefinitionCompilationStatus.Accepted) throw new Error(JSON.stringify(compiled.diagnostics));
+    const { processId } = compiled.definition;
+    stored.set(processId, { bytes, definition: {
+      processId, version: 1, source: compiled.source, semanticProfile: profile, startCapabilities: compiled.startCapabilities, sourceOverlay: null,
+    } });
+    const registered = await gateway.registerDefinitionVersion({ bytes, sourceId: "source", expectedSha256: compiled.source.sha256,
+      semanticProfile: profile, expectedProcessId: processId, version: 1 });
+    assert.equal(registered.status, "registered");
+    return processId;
+  };
+  const processId = /<(?:\w+:)?process [^>]*\bid="([^"]+)"/u.exec(source)?.[1] ?? assert.fail("the model names no Process");
+  const needing = await deploy(source);
+  const free = await deploy(source.replaceAll(processId, `${processId}_Free`).replaceAll("userTask", "task"));
+  return { good, stored, needing, free };
+}
+
+const { Complete, Undecided } = PostgresqlDefinitionsRecoveryStepKind;
+const sent: ReadonlyArray<string | undefined> = ["confirmed", "accepted"];
+
+/** What of a deployment, and of nothing else, keeps a stored start from being sent. */
+const causes: ReadonlyArray<readonly [string, (good: Settings) => Settings]> = [
+  ["serves none of what the version needs", (good) =>
+    ({ ...good, host: { ...good.host, served: { timers: false, messages: false, effects: false, userTasks: false, calls: false } } })],
+  ["reads only smaller sources", (good) => ({ ...good, maxSourceBytes: 10 })],
+  ["asks an engine that holds no registration", (good) => ({ ...good, host: engine() })],
+];
+
+for (const [family, { model, platform }] of [["a direct start", direct], ["a Message start", message]] as const) {
+  for (const [cause, changed] of causes) {
+    test(`${family} reserved at a local server that ${cause} stays reserved, is told once per server start, and starts under good settings`, async () => {
+      const { good, stored, needing } = await deployed(model);
+      const { reserve, serverStart, state } = platform(stored);
+      const id = await reserve(needing, good);
+      for (const start of ["first", "second"]) {
+        const reported = await serverStart(changed(good));
+        assert.equal(await state(id), "reserved");
+        assert.deepEqual(reported.map((error) => error instanceof DiagnosedFailure && error.diagnosis), [FailureDiagnosis.EngineStartUndecided], start);
+      }
+      assert.deepEqual(await serverStart(good), []);
+      assert.ok(sent.includes(await state(id)));
+    });
+
+    test(`${family} reserved at a shared platform whose worker ${cause} stays reserved, waits longer each time, and starts under good settings`, async () => {
+      const { good, stored, needing } = await deployed(model);
+      const { reserve, workerPass, state } = platform(stored);
+      const id = await reserve(needing, good);
+      await workerPass(id, changed(good), Undecided);
+      assert.equal(await state(id), "reserved");
+      await workerPass(id, good, Complete);
+      assert.ok(sent.includes(await state(id)));
+    });
+  }
+
+  test(`${family} that stays reserved holds up no other one`, async () => {
+    const { good, stored, needing, free } = await deployed(model);
+    const { reserve, serverStart, state } = platform(stored);
+    const [kept, other] = [await reserve(needing, good), await reserve(free, good)];
+    const noUserTasks = { ...good, host: { ...good.host, served: { ...allServed, userTasks: false } } };
+
+    assert.equal((await serverStart(noUserTasks)).length, 1);
+    assert.equal(await state(kept), "reserved");
+    assert.ok(sent.includes(await state(other)));
+    assert.deepEqual(await serverStart(good), []);
+    assert.ok(sent.includes(await state(kept)));
+  });
+
+  for (const recovery of ["local", "shared"] as const) {
+    test(`${family} of a version that now compiles to another program ends for good in ${recovery} recovery`, async () => {
+      const { good, stored, needing } = await deployed(model);
+      const { reserve, serverStart, workerPass, state } = platform(stored);
+      const id = await reserve(needing, good);
+      const changed: Settings = { ...good, relations: () => ["CIB-OP-0016"] };
+      if (recovery === "local") assert.equal((await serverStart(changed)).length, 1);
+      else await workerPass(id, changed, Complete);
+      assert.equal(await state(id), "integrityFailure");
+    });
+  }
+}
+
+test("a request for a publication that stays reserved is told that it is pending, as often as it asks", async () => {
+  const { good, stored, needing } = await deployed(message.model);
+  const { reserve, asked } = message.platform(stored);
+  const id = await reserve(needing, good);
+  for (const [, changed] of causes) assert.deepEqual(await asked(id, changed(good)), ["pending", "pending"]);
+  assert.deepEqual(await asked(id, good), ["accepted", "accepted"]);
+});

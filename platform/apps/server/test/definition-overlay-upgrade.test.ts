@@ -1,4 +1,4 @@
-import { DefinitionStartDescriptionStatus, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
+import { DefinitionStartDescriptionStatus, DefinitionStartReadinessStatus, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -61,13 +61,15 @@ test("populated previous SQLite schemas upgrade to strict current Definitions, s
       const starter: DefinitionVersionStarter = {
         prepareDefinitionVersion: async () => { throw new Error("recovery cannot reprepare"); },
         startDefinitionVersion: async () => { throw new Error("recovery cannot unconditionally start"); },
-        definitionVersionDeployment: async () => ({ population: "test-population", deploymentId: 1, deploymentRequestId: "test-registration", programSha256: "0".repeat(64) }),
-        startPreparedDefinitionVersion: async (request) => { dispatched.push(request.processInstanceId); return { status: DefinitionStartStatus.Started, processInstanceId: request.processInstanceId, source, definition: { processId: metadata.processId, semanticProfile: metadata.semanticProfile, sourceOverlay: null } }; },
+        readyDefinitionVersionStart: async (request) => ({
+          status: DefinitionStartReadinessStatus.Ready,
+          send: async () => { dispatched.push(request.processInstanceId); return { status: DefinitionStartStatus.Started, processInstanceId: request.processInstanceId, source, definition: { processId: metadata.processId, semanticProfile: metadata.semanticProfile, sourceOverlay: null } }; },
+        }),
         describeDefinitionVersionStart: async (request) => { described.push(request.processInstanceId); return { status: DefinitionStartDescriptionStatus.Matching }; },
       };
       const publication = new ConfirmedProcessInstancePublicationService({ repository: confirmed, operate: { recordConfirmedProcessInstance: async () => {} }, work: { recordConfirmedProcessInstance: async () => {} } });
       const service = new DefinitionStartService(starter, { get: async () => Uint8Array.from(bytes), put: async () => ({ status: "stored" }) }, definitions, () => { throw new Error("recovery cannot allocate identity"); }, publication);
-      await service.reconcileAll();
+      await service.reconcileAll({ reportFailure: (error) => assert.fail(String(error)) });
       assert.deepEqual(dispatched, ["reserved-🚀\u0000"]);
       assert.deepEqual(described, ["uncertain-🚀\u0000"]);
       assert.equal((await confirmed.get("reserved-🚀\u0000"))?.state, "confirmed");
