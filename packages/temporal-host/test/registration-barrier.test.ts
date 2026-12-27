@@ -2,9 +2,9 @@
  * The registration barrier (`workflow-host.ts`, `answeredOnce`): a caller's input is answered only once the registry
  * acknowledged exactly the addresses then due, no registration is outstanding and the ingress answered every hand-off. While one is, the registry holds the
  * value before it or its own, whatever the chain's state has become, so a population command sent after the answer could
- * miss a wait the caller saw open. The compiled Workflow runs on the real kernel over a stand-in for the SDK
- * (`workflow-stand-in.ts`), its registrations go to a real registry shard, and each test decides when a registration is
- * applied and when its answer arrives.
+ * miss a wait the caller saw open. The compiled Workflow runs on the real kernel over the stand-in for Temporal
+ * (`temporal-stand-in.ts`), its registrations go to a real registry shard, and each test decides when a registration is
+ * applied and when its answer arrives. What a test sends between two calls of `settle` is one activation.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -12,9 +12,9 @@ import { test } from "node:test";
 import { ActivityFailure, ApplicationFailure } from "@temporalio/workflow";
 
 import type { JsonValue } from "../src/port.ts";
-import type { RunProcessArgs } from "../src/protocol.ts";
+import type { ProcessResult, RunProcessArgs } from "../src/protocol.ts";
 import { boundarySequence, boundarySequenceThrowing, type Tasks } from "./fixtures/boundary-sequence.ts";
-import { Continued, holdRun, type OpenActivity } from "./workflow-stand-in.ts";
+import { TemporalStandIn } from "./temporal-stand-in.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { createRunProcess } = await load("workflow-host") as typeof import("../src/workflow-host.ts");
@@ -49,7 +49,48 @@ const startOf = (program: JsonValue): RunProcessArgs => ({
   kind: "start", program, config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null },
   population: { population: "P", deploymentId: 1 }, start: { kind: "start", commandId: "start", instanceId: "I", at: 1, variables: [] },
 } as RunProcessArgs);
-const hold = (args: RunProcessArgs) => holdRun(workflowId, () => createRunProcess(kernelPort, populationPort)(args));
+
+/** An Activity the chain scheduled and the test has not answered yet. */
+interface OpenActivity {
+  readonly name: string;
+  readonly request: unknown;
+  readonly answer: (result: unknown) => void;
+  readonly fail: (error: Error) => void;
+}
+
+/** The chain started with `args`, whose Activities the test answers. */
+function hold(args: RunProcessArgs) {
+  const activities: OpenActivity[] = [];
+  const asked = (name: string) => (request: never): Promise<unknown> => new Promise((resolve, reject) => {
+    const closing = <T>(settle: (value: T) => void) => (value: T): void => {
+      activities.splice(activities.indexOf(open), 1);
+      settle(value);
+    };
+    const open: OpenActivity = { name, request, answer: closing(resolve), fail: closing(reject) };
+    activities.push(open);
+  });
+  const temporal = new TemporalStandIn({
+    workflows: { runProcess: createRunProcess(kernelPort, populationPort) },
+    activities: { registerPopulation: asked("registerPopulation"), emitPopulation: asked("emitPopulation") },
+  });
+  const run = temporal.begin("runProcess", { workflowId, args: [args] }, null);
+  const chain = temporal.client().workflow.getHandle(workflowId);
+  return {
+    run, activities,
+    settle: async (): Promise<void> => { await temporal.settle(); },
+    /** How the first Run closed, `null` while it runs or once it continued as new. */
+    ended: () => run.closed === null ? null : "error" in run.closed ? run.closed.error : run.closed.value as ProcessResult,
+    /** The argument the next Run started with, `null` before there is one. */
+    continued: () => temporal.run(workflowId) === run ? null : temporal.run(workflowId)!.args as RunProcessArgs,
+    /** Sends an Update; `answered` holds its answer, or the error it ended with. */
+    update: (name: string, ...given: unknown[]): { answered: unknown } => {
+      const sent: { answered: unknown } = { answered: null };
+      const settled = (value: unknown): void => { sent.answered = value; };
+      void temporal.as(name, () => chain.executeUpdate(name, { args: given as [unknown] })).then(settled, settled);
+      return sent;
+    },
+  };
+}
 const completing = (elementId: string): JsonValue => ({ kind: "command", commandId: `complete-${elementId}`, at: 1,
   occurrence: { processInstanceId: "I", elementId, activation: 1 }, action: { kind: "completeUserTask", values: [] } });
 const outcome = (sent: { readonly answered: unknown }): string | null => (sent.answered as { readonly outcome: string } | null)?.outcome ?? null;
@@ -136,39 +177,38 @@ test("a registration that fails for good fails the Run, and no caller is told th
   await run.settle();
   // The SDK fails the Run on an Activity's failure, where a plain error would only fail its Workflow Task, to be retried.
   const refused = ApplicationFailure.nonRetryable("the service refused the request as invalid");
-  const failure = new ActivityFailure("Activity task failed", "registerPopulation", "1", "NON_RETRYABLE_FAILURE", "worker", refused);
-  only(run).fail(failure);
+  only(run).fail(refused);
   await run.settle();
-  assert.deepEqual([run.ended(), ...sent.map(outcome)], [failure, null, null]);
+  const failure = run.ended();
+  assert.ok(failure instanceof ActivityFailure);
+  assert.deepEqual([failure.cause, ...sent.map(outcome)], [refused, null, null]);
 });
 
 test("a Run continues as new only with a registration the registry acknowledged, which its successor takes as held", async () => {
   const { run, held } = await registered(await sequence(["H1", ["M"]], ["U", []], ["H2", ["M"]], ["H3", ["N"]]));
-  run.info.continueAsNewSuggested = true;
+  run.run.info.continueAsNewSuggested = true;
   const leaving = run.update("command", completing("H1"));
   await run.settle();
   const removal = only(run);
   held.apply(removal);
   const returning = run.update("command", completing("U"));
   await run.settle();
-  assert.deepEqual([run.ended(), outcome(leaving), outcome(returning)], [null, null, null], "the drain waits for the registration under way");
+  assert.deepEqual([run.continued(), outcome(leaving), outcome(returning)], [null, null, null], "the drain waits for the registration under way");
   removal.answer(null);
   await run.settle();
-  assert.equal(run.ended(), null, "and for the one due after it");
+  assert.equal(run.continued(), null, "and for the one due after it");
   only(run).answer(held.apply(only(run)));
   await run.settle();
   assert.deepEqual([held.finds("M"), outcome(leaving), outcome(returning)], [["M"], "committed", "committed"]);
-  const continued = run.ended();
-  assert.ok(continued instanceof Continued && continued.next.kind === "continue");
-  assert.deepEqual(continued.next.carry.registeredAddresses, [{ message: { channel: { kind: "directMessage", messageId: "M" }, name: "M" } }]);
-  const next = hold(JSON.parse(JSON.stringify(continued.next)) as RunProcessArgs);
-  await next.settle();
-  assert.equal(next.activities.length, 0, "the successor registers nothing again");
-  const onward = next.update("command", completing("H2"));
-  await next.settle();
+  const next = run.continued();
+  assert.ok(next?.kind === "continue");
+  assert.deepEqual(next.carry.registeredAddresses, [{ message: { channel: { kind: "directMessage", messageId: "M" }, name: "M" } }]);
+  assert.equal(run.activities.length, 0, "the successor registers nothing again");
+  const onward = run.update("command", completing("H2"));
+  await run.settle();
   assert.equal(outcome(onward), null);
-  only(next).answer(held.apply(only(next)));
-  await next.settle();
+  only(run).answer(held.apply(only(run)));
+  await run.settle();
   assert.deepEqual([held.finds("M", "N"), outcome(onward)], [["N"], "committed"]);
 });
 
