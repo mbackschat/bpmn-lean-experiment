@@ -119,6 +119,7 @@ import {
 } from "./population-carry.js";
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
+import { readOrRefusal } from "./host-machine.js";
 import {
   askByShard, emptyKeyShard, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
   registrationReads, withRecords, writesByShard, type KeyWrites, type RegistryAsk, type RegistryRecords,
@@ -364,13 +365,9 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       const conflict = configurationConflict(args.config, request.config);
       if (conflict !== null) throw rejection(conflict);
       if (canonicalBytes(request.program) > chainCapacity.programBytes) throw rejection(capacityCode(CapacityBound.Program));
-      let program: P;
-      try {
-        program = kernel.decodeProgram(request.program);
-      } catch (error) {
-        throw rejection(`malformed-program: ${error instanceof Error ? error.message : String(error)}`);
-      }
-      if (!port.publishedWithinBound(program)) {
+      const received = readOrRefusal("malformed-program", () => kernel.decodeProgram(request.program));
+      if ("refused" in received) throw rejection(received.refused);
+      if (!port.publishedWithinBound(received.read)) {
         throw rejection(capacityCode(CapacityBound.ElementIdentifier));
       }
       if (!takes(state, loads.registerDeployment(request))) throw rejection(nextRunCode);
@@ -450,11 +447,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     validator: (request) => {
       const conflict = configurationConflict(args.config, request.config);
       if (conflict !== null) throw rejection(conflict);
-      try {
-        port.decodeCommand(request.kind, request.command);
-      } catch (error) {
-        throw rejection(`malformed-command: ${error instanceof Error ? error.message : String(error)}`);
-      }
+      const received = readOrRefusal("malformed-command", () => port.decodeCommand(request.kind, request.command));
+      if ("refused" in received) throw rejection(received.refused);
       const judged = accept(request);
       if (rolling || !("refused" in judged) && !takes(judged.state, loads.command(request))) throw rejection(nextRunCode);
       if ("refused" in judged) throw rejection(judged.refused);

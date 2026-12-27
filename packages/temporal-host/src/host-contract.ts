@@ -93,7 +93,7 @@ export type ProcessResult =
   | { readonly kind: ResultKind.Ended; readonly status: string; readonly revision: number }
   | { readonly kind: ResultKind.NotStarted; readonly outcome: string; readonly code: string }
   | { readonly kind: ResultKind.Halted; readonly halt: Halt; readonly revision: number }
-  /** The program is not admitted: the admission registry's code. */
+  /** A starting Run's program is refused: the admission registry's code, or `malformed-program: …` when the codec cannot read it. */
   | { readonly kind: ResultKind.Refused; readonly code: string };
 
 /** A host view without its journal, which the publication pages carry. */

@@ -57,6 +57,8 @@ export interface PopulationChain<P, S> {
  * It answers the host's capacity refusal of the candidate, which leaves the chain as it was, or `null` once stored.
  */
 export interface PopulationChains<P, S> {
+  /** Whether a start used the Workflow ID, one that committed nothing or belongs to no population included. */
+  taken(workflowId: string): boolean;
   get(workflowId: string): PopulationChain<P, S> | undefined;
   set(workflowId: string, chain: PopulationChain<P, S>, commandId: string): string | null;
 }
@@ -67,6 +69,7 @@ export interface PopulationChains<P, S> {
  */
 export function heldChains<P, S>(chains: Map<string, PopulationChain<P, S>>): PopulationChains<P, S> {
   return {
+    taken: (workflowId) => chains.has(workflowId),
     get: (workflowId) => chains.get(workflowId),
     set: (workflowId, chain) => {
       chains.set(workflowId, chain);
@@ -392,7 +395,7 @@ export class MemoryPopulation<P, S, M> {
         const workflowId = this.startedWorkflowId(action.instanceId);
         const recorded = this.starts.get(workflowId);
         if (recorded !== undefined) return { kind: "reached", outcome: recorded };
-        if (this.chains.get(workflowId) !== undefined) return { kind: "reached", outcome: { kind: "identityInUse" } };
+        if (this.chains.taken(workflowId)) return { kind: "reached", outcome: { kind: "identityInUse" } };
         const started = port.populationStart(program, action.request, atMs);
         const outcome = this.reached(workflowId, `population:${workflowId}`, action.deploymentId, program, started);
         this.starts.set(workflowId, outcome);

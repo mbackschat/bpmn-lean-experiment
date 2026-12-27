@@ -77,14 +77,17 @@ import {
   assertNever,
   awaits,
   clockStimulus,
+  decodeRouted,
   historyBudget,
   hostInstant,
   hostOwnsLogicalTime,
   nextArrival,
   planHost,
+  readOrRefusal,
   timerDelayMs,
   type Arrival,
   type EffectRequest,
+  type ReadOrRefused,
   type ScriptRequest,
 } from "./host-machine.js";
 import { canonicalJson } from "./canonical-json.js";
@@ -232,6 +235,27 @@ export function createRunProcess<P, S, I, M>(
   return (args) => hostProcess(port, population, args);
 }
 
+/** The program a Run is given, or the code that refuses it: the codec cannot read it, or admission refuses it. */
+function admittedProgram<P, S, I>(port: KernelPort<P, S, I>, program: JsonValue): ReadOrRefused<P> {
+  const received = readOrRefusal("malformed-program", () => port.decodeProgram(program));
+  const refused = "read" in received ? port.admit(received.read) : null;
+  return refused === null ? received : { refused };
+}
+
+/**
+ * Ends a starting Run whose program is refused, before the Run has any state. Whoever started it still gets an answer: a direct
+ * start's `settle` that nothing committed, a population start its failure. A population start that finds the identity
+ * taken by a direct one learns that too, from the closed Run as well, or its ingress would ask without end.
+ */
+async function programRefused(args: Exclude<RunProcessArgs, { readonly kind: RunKind.Continue }>, code: string, failure: JsonValue): Promise<ProcessResult> {
+  const outcome: ReachOutcome | null = args.kind === RunKind.PopulationStart ? { kind: "failed", failure } : null;
+  setHandler(populationStartOutcomeQuery, (from) => textPage(outcome, from));
+  setHandler(populationStartedUpdate, () => outcome ?? { kind: "identityInUse" } as const);
+  if (args.kind === RunKind.Start) setHandler(settleUpdate, () => { throw rejection(startNotCommitted); });
+  await condition(allHandlersFinished);
+  return { kind: ResultKind.Refused, code };
+}
+
 async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort: PopulationPort<P, S, M>, args: RunProcessArgs): Promise<ProcessResult> {
   const config: HostConfig = args.config;
   const carried: PopulationCarry | null = args.kind === RunKind.Continue ? args.carry : null;
@@ -241,9 +265,15 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const delivered = (deliveryId: string): ReachOutcome | undefined => deliveries.find(([held]) => held === deliveryId)?.[1];
   // Before anything ends the Run: the client asks every closed chain this, one whose program was refused included.
   setHandler(recordedAnswerQuery, (id, from) => textPage(delivered(id) ?? answeredInput(inputs, id), from));
-  const program = port.decodeProgram(args.program);
-  const refusal = port.admit(program);
-  if (refusal !== null) return { kind: ResultKind.Refused, code: refusal };
+  const received = admittedProgram(port, args.program);
+  if ("refused" in received) {
+    // A continued Run holds a running instance whose program an earlier Run took, so the Worker is what is wrong: a codec
+    // or an admission that became stricter. A failing Workflow Task keeps the instance for a Worker that takes the program
+    // again, where a refusal would end it and tell nobody.
+    if (args.kind === RunKind.Continue) throw new TypeError(received.refused);
+    return programRefused(args, received.refused, populationPort.capacityFailure(received.refused));
+  }
+  const program = received.read;
   const budget = eventBudget(historyBudget(port.requirements(program)), config.historyEventBudget);
   const frame: ChainFrame<P, S, I> = {
     port, program, programBytes: canonicalBytes(args.program), config, population: args.population,
@@ -455,11 +485,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (refused !== null) return startFailed("rejected", capacityCode(refused));
     const start = timed(args.start);
     if (start === null) return startFailed("rejected", hostOwnsLogicalTime);
-    const decoded = port.decodeStimulus(start);
-    if (port.route(decoded.input) !== Route.Start) {
-      throw ApplicationFailure.create({ message: "the start argument is not a start stimulus", nonRetryable: true });
-    }
-    const started = commit(decoded.commandId, decoded.input);
+    const decoded = decodeRouted(port, Route.Start, start);
+    if ("refused" in decoded) return startFailed("rejected", decoded.refused);
+    const started = commit(decoded.read.commandId, decoded.read.input);
     if (!started.committed) return startFailed(started.capacity ? "rejected" : started.outcome, started.code);
   } else {
     const state = port.decodeState(program, args.state);
@@ -473,14 +501,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (canonicalBytes(stimulus) > chainCapacity.stimulusBytes) throw rejection(capacityCode(CapacityBound.Stimulus));
     const clocked = timed(stimulus);
     if (clocked === null) throw rejection(hostOwnsLogicalTime);
-    let decoded: DecodedStimulus<I>;
-    try {
-      decoded = port.decodeStimulus(clocked);
-    } catch (error) {
-      throw rejection(`malformed-stimulus: ${error instanceof Error ? error.message : String(error)}`);
-    }
-    if (port.route(decoded.input) !== route) throw rejection("wrong-update");
-    return decoded;
+    const decoded = decodeRouted(port, route, clocked);
+    if ("refused" in decoded) throw rejection(decoded.refused);
+    return decoded.read;
   };
 
   const updates = [
