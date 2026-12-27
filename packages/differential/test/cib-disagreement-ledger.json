@@ -1024,6 +1024,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/conditional-start-population/issuer-evaluation.population-cibseven-evidence.json",
+    "firstDifference": "result.steps[2].outcome",
+    "owners": [
+      "CIB-OP-0020"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/conditional-start-population/one-start-fails-others-start.population-cibseven-evidence.json",
     "firstDifference": "result.steps[0].outcome",
     "owners": [
@@ -1330,6 +1337,20 @@
     "firstDifference": "trace[2].openWaits.length",
     "owners": [
       "CIB-EXT-0038"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/error-catch-reported-names/sequential-loop-code.cibseven-evidence.json",
+    "firstDifference": "trace[4].variables.length",
+    "owners": [
+      "CIB-LIM-0207"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/error-catch-reported-names/sequential-loop-input-parameter.cibseven-evidence.json",
+    "firstDifference": "trace[4].variables.length",
+    "owners": [
+      "CIB-LIM-0207"
     ]
   },
   {
@@ -2621,6 +2642,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/message-start-population/issuer-publication.population-cibseven-evidence.json",
+    "firstDifference": "result.steps[2].outcome",
+    "owners": [
+      "CIB-OP-0020"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/message-start-population/object-valued-criterion-with-start.population-cibseven-evidence.json",
     "firstDifference": "result.steps[0].outcome",
     "owners": [
@@ -3500,6 +3528,13 @@
     "firstDifference": "result.steps[0].resolution.entries.length",
     "owners": [
       "CIB-EXT-0027"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/signal-broadcast-population/issuer-broadcast.population-cibseven-evidence.json",
+    "firstDifference": "result.steps[2].outcome",
+    "owners": [
+      "CIB-OP-0020"
     ]
   },
   {
