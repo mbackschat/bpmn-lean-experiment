@@ -42,6 +42,7 @@ export type EffectHandler = (request: HandlerRequest, context: EffectContext) =>
 
 export interface HostActivityOptions {
   readonly effects: EffectHandler;
+  /** The bound on one Script's evaluation, lowered where its Activity's time is no longer (`scriptLimit`). */
   readonly scriptTimeoutMs: number;
 }
 
@@ -99,6 +100,20 @@ async function abandoned(): Promise<never> {
   }
 }
 
+/** What an attempt keeps of its time to begin the Script and to report its result, at most half of it. */
+const scriptReportMs = 5_000;
+
+/**
+ * The limit of one Script's evaluation. It ends before its attempt's time does: a result that comes later is dropped, and
+ * every attempt would evaluate the Script again to the same end. Nothing else ends it, since the evaluation holds the
+ * Worker's thread, on which a cancellation would be heard. Scripts that wait for that thread behind others spend their
+ * own attempts' time, which this does not see.
+ */
+function scriptLimit(scriptTimeoutMs: number): number {
+  const { startToCloseTimeoutMs } = activityInfo();
+  return Math.min(scriptTimeoutMs, Math.ceil(Math.max(startToCloseTimeoutMs - scriptReportMs, startToCloseTimeoutMs / 2)));
+}
+
 export function createHostActivities(options: HostActivityOptions): HostActivities {
   return {
     ...createPopulationActivities(),
@@ -106,7 +121,7 @@ export function createHostActivities(options: HostActivityOptions): HostActiviti
       accepted(await Promise.race([options.effects(request, { idempotencyKey: idempotencyKey(key) }), abandoned()])),
     evaluateScript: async (request) => {
       try {
-        return accepted(evaluateScript(request, { timeoutMs: options.scriptTimeoutMs }));
+        return accepted(evaluateScript(request, { timeoutMs: scriptLimit(options.scriptTimeoutMs) }));
       } catch (error) {
         // A retry cannot help a language the host does not run; the Workflow halts on it.
         if (error instanceof UnsupportedScriptFormat) throw ApplicationFailure.nonRetryable(error.message, error.name);
