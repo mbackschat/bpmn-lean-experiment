@@ -3,7 +3,14 @@ import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 
 import { WorkSchemaResetRequiredError } from "./work-contracts.js";
 
+const priorSchemaEpoch = 3;
 const schemaEpoch = 4;
+
+/** What this release can open of an earlier Work store, and how it refuses another. */
+export const workSqliteStore = Object.freeze({
+  readableEpochs: Object.freeze([priorSchemaEpoch, schemaEpoch]),
+  resetRequired: () => new WorkSchemaResetRequiredError(),
+});
 
 const schemaObjects = new Map<string, string>([
   ["work_processes", `
@@ -82,8 +89,8 @@ export function initializeWorkSchema(database: DatabaseSync): void {
       for (const sql of schemaObjects.values()) database.exec(sql);
       database.exec(`PRAGMA user_version = ${schemaEpoch}`);
     } else {
-      requireExactSchema(version === 3 ? schemaEpoch : version, objects, database);
-      if (version === 3) {
+      requireExactSchema(version === priorSchemaEpoch ? schemaEpoch : version, objects, database);
+      if (version === priorSchemaEpoch) {
         const rows = database.prepare("SELECT process_instance_id, json_type(public_instance_json, '$.definition.sourceOverlay') AS overlay_type, json_set(public_instance_json, '$.definition.sourceOverlay', json('null')) AS migrated FROM work_processes").all();
         for (const row of rows) {
           if (row.overlay_type !== null || typeof row.migrated !== "string" || typeof row.process_instance_id !== "string") throw new WorkSchemaResetRequiredError();

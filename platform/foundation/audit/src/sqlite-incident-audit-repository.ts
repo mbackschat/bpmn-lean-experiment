@@ -33,6 +33,12 @@ import type {
 } from "./bounded-audit-snapshot.js";
 
 const schemaEpoch = 4;
+
+/** What this release can open of an earlier incident audit store, and how it refuses another. */
+export const incidentAuditSqliteStore = Object.freeze({
+  readableEpochs: Object.freeze([schemaEpoch]),
+  resetRequired: () => new IncidentAuditSchemaResetRequiredError(),
+});
 const defaultBusyTimeoutMs = 5_000;
 const expectedSchemaObjects = [
   ["index", "incident_audit_host_ordinal", "incident_audit_events"],

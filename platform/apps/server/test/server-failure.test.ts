@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { SqliteAuditRepository, SqliteIncidentAuditRepository } from "@bpmn-lean/platform-audit";
 import {
   SqliteConfirmedProcessInstanceRepository,
   SqliteDefinitionRepository,
@@ -203,6 +204,43 @@ test("a stored value of a row the start passes over stays out of the log that te
   ]);
   for (const line of lines) assert.equal(line.includes(marker), false, line);
 });
+
+for (const [file, epoch] of [
+  ["definitions.sqlite", 5],
+  ["process-instances.sqlite", 5],
+  ["work.sqlite", 2],
+  ["audit.sqlite", 999],
+  ["incident-audit.sqlite", 3],
+] as const) {
+  test(`a start refused for the epoch of ${file} leaves an earlier release's whole directory as it was`, async () => {
+    await withLocalData(() => undefined, async (dataDirectory) => {
+      new SqliteAuditRepository(join(dataDirectory, "audit.sqlite")).close();
+      // The first release that wrote these stores had no incident audit yet, so only its own case has the file.
+      if (file === "incident-audit.sqlite") new SqliteIncidentAuditRepository(join(dataDirectory, file)).close();
+      const execute = (name: string, sql: string): void => {
+        const database = new DatabaseSync(join(dataDirectory, name));
+        database.exec(sql);
+        database.close();
+      };
+      // The two stores a start brings to the present epoch in place.
+      execute("definitions.sqlite", [
+        ...["definition_versions", "definition_schedules", "message_start_publications"]
+          .flatMap((table) => ["source_overlay_id", "source_overlay_sha256"].map((column) => `ALTER TABLE ${table} DROP COLUMN ${column}`)),
+        "PRAGMA user_version = 4",
+      ].join(";"));
+      execute("work.sqlite", "PRAGMA user_version = 3");
+      execute(file, `PRAGMA user_version = ${epoch}`);
+      const stored = () => readdirSync(dataDirectory).toSorted().map((name) => [name, readFileSync(join(dataDirectory, name)).toString("base64")]);
+      const before = stored();
+      await assert.rejects(
+        createPlatformServer(readPlatformServerConfig({ ...environment, PLATFORM_DATA_DIRECTORY: dataDirectory })),
+        { name: /SchemaResetRequiredError$/u },
+      );
+      const changed = stored().filter(([name, bytes]) => before.find(([earlier]) => earlier === name)?.[1] !== bytes).map(([name]) => name);
+      assert.deepEqual(changed, []);
+    });
+  });
+}
 
 for (const [file, store] of [
   ["definitions.sqlite", "definitions"],

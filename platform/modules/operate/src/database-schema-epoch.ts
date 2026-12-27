@@ -9,3 +9,9 @@ export class OperateSchemaResetRequiredError extends DiagnosedFailure {
     this.name = "OperateSchemaResetRequiredError";
   }
 }
+
+/** What this release can open of an earlier Operate store, and how it refuses another. */
+export const operateSqliteStore = Object.freeze({
+  readableEpochs: Object.freeze([currentProcessInstanceDatabaseSchemaEpoch]),
+  resetRequired: () => new OperateSchemaResetRequiredError(),
+});
