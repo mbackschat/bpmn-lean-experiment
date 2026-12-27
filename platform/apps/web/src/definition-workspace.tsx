@@ -246,11 +246,11 @@ function DeploymentNotices({ notices }: Readonly<{ notices: ReadonlyArray<Deploy
 function noticeSentence({ code, element, detail }: DeploymentNotice) {
   switch (code) {
     case "reader.dataArrowIgnored":
-      return <>Task <code>{element}</code>: the data arrow drawn from <code>{detail}</code> is ignored, by CIB Seven and by this engine: the task neither waits for this data nor receives it. If the task is in a loop, keep the arrow, because removing it can change when the loop ends.</>;
+      return <>Task <code>{element}</code>: the data arrow drawn from <code>{detail}</code> is ignored, by CIB Seven and by this engine: the arrow itself passes nothing to the task and does not make it wait. If the task is in a loop, keep the arrow, because removing it can change when the loop ends.</>;
     case "reader.inputArrowIgnored":
-      return <>Step <code>{element}</code>: the data arrow drawn from <code>{detail}</code> is ignored, by CIB Seven and by this engine: the step neither waits for this data nor receives it.</>;
+      return <>Step <code>{element}</code>: the data arrow drawn from <code>{detail}</code> is ignored, by CIB Seven and by this engine: the arrow itself passes nothing to the step and does not make it wait.</>;
     case "reader.outputArrowIgnored":
-      return <>Step <code>{element}</code>: the data arrow drawn to <code>{detail}</code> is ignored, by CIB Seven and by this engine: nothing is written to this data. The step's values reach the process as the variables its completion sets, under those variables' names.</>;
+      return <>Step <code>{element}</code>: the data arrow drawn to <code>{detail}</code> is ignored, by CIB Seven and by this engine: the arrow writes nothing to this data.</>;
     default:
       return <>Element <code>{element}</code>: the engine reported a notice this page cannot explain, <code>{code}</code> about <code>{detail}</code>.</>;
   }
