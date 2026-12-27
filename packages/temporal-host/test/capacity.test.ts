@@ -20,9 +20,9 @@ const { CapacityBound, chainCapacity } = capacity;
 
 const KiB = 1_024;
 
-test("the table holds the approved values with the two raises of 2026-11-13 and the element identifier row of 2026-12-09", () => {
+test("the table holds the approved values with the two raises of 2026-11-13, the element identifier row of 2026-12-09 and the callers' history of 2026-12-27", () => {
   assert.deepEqual(chainCapacity, {
-    historyEvents: 8_000, historyBytes: 8 * KiB * KiB, retainedPublicationBytes: 2 * KiB * KiB, updatesPerRun: 1_500,
+    historyEvents: 8_000, historyBytes: 8 * KiB * KiB, callerHistoryEvents: 16_000, callerHistoryBytes: 16 * KiB * KiB, retainedPublicationBytes: 2 * KiB * KiB, updatesPerRun: 1_500,
     updatesInFlight: 8, pendingActivities: 32, pendingTimers: 64, programBytes: 192 * KiB, elementIdentifierBytes: 255, startBytes: 64 * KiB,
     stimulusBytes: 64 * KiB, stateBytes: 256 * KiB, publicationBatchBytes: 64 * KiB, queryBytes: 192 * KiB,
     effectRequestBytes: 64 * KiB, effectResultBytes: 64 * KiB, effectFailureBytes: 16 * KiB, continuationBytes: 448 * KiB,
@@ -87,6 +87,17 @@ test("a caller's Update is fenced at the Run's accepted count and at the in-flig
   assert.equal(capacity.updateFence(chainCapacity.updatesPerRun - 1, chainCapacity.updatesInFlight - 1), null);
   assert.equal(capacity.updateFence(chainCapacity.updatesPerRun, 0), CapacityBound.Updates);
   assert.equal(capacity.updateFence(0, chainCapacity.updatesInFlight), CapacityBound.UpdatesInFlight);
+});
+
+test("a caller's input is fenced by the Run's history once the Run took something, and such a Run is due to continue as new", () => {
+  const { callerHistoryBytes: bytes, callerHistoryEvents: events } = chainCapacity;
+  const below = { ...quiet, historyBytes: bytes - 1, historyEvents: events - 1 };
+  assert.equal(capacity.historyFence(1, below), null);
+  for (const spent of [{ ...quiet, historyBytes: bytes }, { ...quiet, historyEvents: events }]) {
+    assert.equal(capacity.historyFence(1, spent), CapacityBound.History);
+    assert.equal(capacity.historyFence(0, spent), null, "a Run's first input is taken");
+    assert.equal(capacity.chainRolloverDue(1, spent, Number.MAX_SAFE_INTEGER), true, "whatever its event budget");
+  }
 });
 
 test("a text is cut to the bytes it takes in JSON, never inside a character", () => {

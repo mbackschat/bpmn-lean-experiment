@@ -17,6 +17,15 @@ export const chainCapacity = {
   /** Event History length at which a Run continues as new, unless the program's own budget is lower. */
   historyEvents: 8_000,
   historyBytes: 8 * MiB,
+  /**
+   * The Event History at which a Run takes no new input of a caller, below the 50 MiB and 51,200 Events at which Temporal
+   * ends it (`limit.historySize.error`, `limit.historyCount.error`). Twice the triggers above, which leaves more between
+   * them than one activation writes (ten Updates and 32 results of 64 KiB make under 3 MiB): a refused Update wakes no
+   * condition (SDK 1.27.0 `tryUnblockConditions`), so an input after the one that takes the Run past a trigger must
+   * still be taken for the main loop to see it.
+   */
+  callerHistoryEvents: 16_000,
+  callerHistoryBytes: 16 * MiB,
   /** Canonical bytes of the publication batches one Run retains. */
   retainedPublicationBytes: 2 * MiB,
   updatesPerRun: 1_500,
@@ -63,6 +72,7 @@ export enum CapacityBound {
   EffectResult = "effectResult",
   EffectFailure = "effectFailure",
   Continuation = "continuation",
+  History = "history",
   Updates = "updates",
   UpdatesInFlight = "updatesInFlight",
 }
@@ -81,10 +91,11 @@ export enum Refuser {
 
 /**
  * Whose refusal under a bound time alone ends, `null` where only another request, or none, would be taken: a chain's
- * Update fence opens as its Updates answer and its Run continues as new. The continuation bound differs by refuser. A
- * chain refuses a step whose own result is too large, which every repeat meets again; an ingress refuses for the room
- * its queue, ledger or rollover takes at that moment, since what it always holds leaves room for the largest request
- * (`population-capacity.test.ts`). `endsByItself` (`not-taken.ts`) reads this table with the population's own codes.
+ * fences open as its Updates answer and its Run continues as new, which waits for the Activities in flight. The
+ * continuation bound differs by refuser. A chain refuses a step whose own result is too large, which every repeat meets
+ * again; an ingress refuses for the room its queue, ledger or rollover takes at that moment, since what it always holds
+ * leaves room for the largest request (`population-capacity.test.ts`). `endsByItself` (`not-taken.ts`) reads this table
+ * with the population's own codes.
  */
 export const passingRefuser: Readonly<Record<CapacityBound, Refuser | null>> = {
   [CapacityBound.Program]: null,
@@ -99,6 +110,7 @@ export const passingRefuser: Readonly<Record<CapacityBound, Refuser | null>> = {
   [CapacityBound.EffectResult]: null,
   [CapacityBound.EffectFailure]: null,
   [CapacityBound.Continuation]: Refuser.Ingress,
+  [CapacityBound.History]: Refuser.Chain,
   [CapacityBound.Updates]: Refuser.Chain,
   [CapacityBound.UpdatesInFlight]: Refuser.Chain,
 };
@@ -165,16 +177,23 @@ export interface RunUsage {
   readonly retainedPublicationBytes: number;
 }
 
+/** Whether the Run's Event History leaves no more room for a caller's input. */
+function historySpent(usage: Pick<RunUsage, "historyEvents" | "historyBytes">): boolean {
+  return usage.historyEvents >= chainCapacity.callerHistoryEvents || usage.historyBytes >= chainCapacity.callerHistoryBytes;
+}
+
 /**
  * Whether the Run should continue as new: the SDK suggests it, or Event History reaches `eventBudget` (the program's
- * budget, never above `historyEvents` unless a test overrides it) or `historyBytes`, or the Run accepted `updatesPerRun`
- * Updates, or a further batch of up to `publicationBatchBytes` could take the retained publication past its bound.
+ * budget, never above `historyEvents` unless a test overrides it) or `historyBytes`, or the mark at which callers are
+ * turned away, or the Run accepted `updatesPerRun` Updates, or a further batch of up to `publicationBatchBytes` could
+ * take the retained publication past its bound.
  * Detection follows an activation, so a Run may overshoot a trigger by the work it drains before it rolls over.
  */
 export function rolloverDue(usage: RunUsage, eventBudget: number): boolean {
   return usage.continueAsNewSuggested ||
     usage.historyEvents >= eventBudget ||
     usage.historyBytes >= chainCapacity.historyBytes ||
+    historySpent(usage) ||
     usage.updates >= chainCapacity.updatesPerRun ||
     usage.retainedPublicationBytes + chainCapacity.publicationBatchBytes > chainCapacity.retainedPublicationBytes;
 }
@@ -203,6 +222,16 @@ export function updateFence(accepted: number, inFlight: number): CapacityBound |
   if (accepted >= chainCapacity.updatesPerRun) return CapacityBound.Updates;
   if (inFlight >= chainCapacity.updatesInFlight) return CapacityBound.UpdatesInFlight;
   return null;
+}
+
+/**
+ * The refusal of a caller's new input before Temporal accepts it, once the Run's Event History is spent. `usage` is what the
+ * last activation began with, so the Updates of one activation may pass the mark together. A Run that took nothing yet
+ * refuses nothing, or a chain whose Runs begin past the mark would take no input ever again; and whatever refuses here
+ * continues as new (`chainRolloverDue`), since neither what a Run took nor its history shrinks.
+ */
+export function historyFence(taken: number, usage: Pick<RunUsage, "historyEvents" | "historyBytes">): CapacityBound | null {
+  return taken > 0 && historySpent(usage) ? CapacityBound.History : null;
 }
 
 /**

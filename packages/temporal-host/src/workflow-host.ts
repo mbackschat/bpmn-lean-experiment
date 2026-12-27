@@ -23,8 +23,9 @@
  * handler has finished, and carries `{program, state, publication cursor}` and what it owes. Durable timers do not cross
  * Runs; the next Run re-arms them from the carried state at their remaining logical delay. The wait of a failed effect
  * for its next run's due time is such a timer, not an Activity in flight, so it holds no draining Run. An Activity whose
- * transport fails is in flight for as long as Temporal retries it. A chain has as many Runs as it needs; each continues as
- * new only once it took something (`chainRolloverDue`), and everything it must carry was judged beforehand.
+ * transport fails is in flight for as long as Temporal retries it; meanwhile the Run fills, and past a mark it turns
+ * callers' new inputs away (`historyFence`). A chain has as many Runs as it needs; each continues as new only once it
+ * took something (`chainRolloverDue`), and everything it must carry was judged beforehand.
  *
  * Every committed candidate is first judged against the chain's capacity bounds (`chain-candidate.ts`), so an overflow
  * commits, publishes and starts nothing: a caller's Update is refused in its validator, a population delivery or start
@@ -103,8 +104,10 @@ import {
   eventBudget,
   failureProjection,
   chainRolloverDue,
+  historyFence,
   textPage,
   updateFence,
+  type RunUsage,
 } from "./capacity.js";
 import { judgeCommitted, successorCarry, type ChainFrame, type Judged } from "./chain-candidate.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
@@ -374,10 +377,17 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       inFlight -= 1;
     }
   });
-  const fence = (): void => {
-    const refused = updateFence(accepted, inFlight);
-    if (refused !== null) throw rejection(capacityCode(refused));
+  const refuseBeyond = (bound: CapacityBound | null): void => {
+    if (bound !== null) throw rejection(capacityCode(bound));
   };
+  const fence = (): void => { refuseBeyond(updateFence(accepted, inFlight)); };
+  const usage = (): RunUsage => ({
+    historyEvents: workflowInfo().historyLength,
+    historyBytes: workflowInfo().historySize,
+    continueAsNewSuggested: workflowInfo().continueAsNewSuggested,
+    updates: accepted,
+    retainedPublicationBytes: log.retainedBytes,
+  });
   setHandler(emitSettledUpdate, counted((revision: number) => {
     emits = emits.filter((emit) => emit.revision !== revision);
   }));
@@ -542,10 +552,13 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     }), {
       validator: (stimulus) => {
         const known = answeredBefore() !== null;
-        // Before the fence, which says that the instance would take the input later.
+        // Before the fences, which say that the instance would take the input later.
         if (!known && over()) throw rejection(workflowClosed);
         fence();
+        // A repeat gets its answer from any Run that has a place for it. Temporal records each remembered input at most
+        // once in a Run, so repeats are bounded by the ledger, not by the history mark.
         if (known) return;
+        refuseBeyond(historyFence(taken, usage()));
         const { commandId, input } = admitted(route, stimulus);
         const verdict = judge(commandId, input);
         if (!verdict.committed && (verdict.rejected || verdict.capacity)) throw rejection(verdict.code);
@@ -665,13 +678,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return applied.committed ? null : { commandId, outcome: applied.outcome, code: applied.code };
   };
 
-  const rolloverDue = (): boolean => chainRolloverDue(taken, {
-    historyEvents: workflowInfo().historyLength,
-    historyBytes: workflowInfo().historySize,
-    continueAsNewSuggested: workflowInfo().continueAsNewSuggested,
-    updates: accepted,
-    retainedPublicationBytes: log.retainedBytes,
-  }, budget);
+  const rolloverDue = (): boolean => chainRolloverDue(taken, usage(), budget);
   const successor = (current: { readonly state: S }): RunProcessArgs => {
     // Only the main loop registers, and it calls this between registrations, so none crosses into the next Run.
     if (registry.kind === "outstanding") throw new TypeError("a Run cannot continue as new while a registration is outstanding");

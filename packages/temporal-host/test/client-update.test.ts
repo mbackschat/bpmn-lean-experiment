@@ -69,5 +69,5 @@ test("a chain that could not take the Update at that moment is a not-taken error
       } else assert.deepEqual(answer, { outcome: "rejected", code, revision: null });
     }
   }
-  assert.deepEqual(thrown, ["host.capacity.updates", "host.capacity.updatesInFlight"]);
+  assert.deepEqual(thrown, ["host.capacity.history", "host.capacity.updates", "host.capacity.updatesInFlight"]);
 });
