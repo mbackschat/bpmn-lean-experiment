@@ -268,6 +268,31 @@ export function registerMessageStartSentRowsContract(name: string, open: () => P
     assert.equal(await fixture.state(), IntegrityFailure);
   });
 
+  for (const [step, judge] of [["a request", "get"], ["recovery", "recover"]] as const) {
+    for (const status of ["rejected", "integrityFailure"] as const) {
+      scenario(`the ${status} answer to the one dispatch of ${step} ends a row a reader left indeterminate meanwhile`, async (fixture) => {
+        await fixture.leaveIn(Reserved);
+        fixture.host.description = "missing";
+        fixture.host.answers.start = async () => {
+          assert.equal((await fixture.get())?.status, "indeterminate");
+          return { status, evidence: "refused" };
+        };
+        await fixture[judge]().catch((error: unknown) => assert.ok(error instanceof MessageStartPublicationIntegrityError));
+        assert.equal(await fixture.state(), IntegrityFailure);
+      });
+    }
+
+    scenario(`a refused dispatch of ${step} does not end a row another process saw accepted`, async (fixture) => {
+      await fixture.leaveIn(Reserved);
+      fixture.host.answers.start = async () => {
+        await fixture.move(Starting, Indeterminate, Accepted);
+        return { status: "rejected", evidence: "refused" };
+      };
+      await fixture[judge]();
+      assert.equal(await fixture.state(), Accepted);
+    });
+  }
+
   scenario("a reserved row whose version the engine does not hold waits for its registration", async (fixture) => {
     await fixture.leaveIn(Reserved);
     fixture.host.answers.deployment = async () => ({ refused: "unregistered", evidence: "not registered" });

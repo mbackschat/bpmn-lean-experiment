@@ -183,7 +183,7 @@ export class PostgresqlMessageStartRecoveryStep {
             );
           case "rejected":
           case "integrityFailure":
-            return apply(starting, MessageStartPublicationState.IntegrityFailure);
+            return endRefusedDispatch(starting);
           default:
             return assertNever(result);
         }
@@ -244,6 +244,21 @@ export class PostgresqlMessageStartRecoveryStep {
 
 function refuse(record: MessageStartPublicationRecord, fault: MessageStartRowFault): PostgresqlDefinitionsRecoveryStepResult {
   return fault.proven ? apply(record, MessageStartPublicationState.IntegrityFailure) : retryEvidenceMissing();
+}
+
+/**
+ * Ends the row whose one dispatch, this step's, was refused, also when a reader who found no start yet left it
+ * `indeterminate` meanwhile.
+ */
+function endRefusedDispatch(starting: MessageStartPublicationRecord): PostgresqlDefinitionsRecoveryStepResult {
+  const { IntegrityFailure, Indeterminate } = MessageStartPublicationState;
+  return {
+    kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
+    apply: async (session) => {
+      if (await applyMessageStartRecovery(session, starting, IntegrityFailure, null)) return;
+      await applyMessageStartRecovery(session, { ...starting, state: Indeterminate }, IntegrityFailure, null);
+    },
+  };
 }
 
 function apply(
