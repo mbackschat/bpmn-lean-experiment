@@ -484,10 +484,27 @@ function entryInput<T>(ctx: Ctx, state: State, scope: ScopeOccurrenceId, express
 type EntryRead = readonly [strings: boolean, items: readonly Value[], count: number];
 
 /**
- * What an entry reads: whether the collection is a String List, its members and the number of instances; a cardinality
- * loop has no collection and its instances get no item (`MultiInstanceActivityBehavior:85`).
+ * The most instances one loop runs (CIB-LIM-0208): every slot is allocated as the body begins, before the closure's
+ * budget or a host's state limit measures anything. It lies above what the Temporal host's 262,144 state bytes can carry
+ * waiting (14,563 slots of 18 bytes) and above what the shortest admitted body, a Sub-Process of a start and an End,
+ * completes within one closure (19,999 instances, measured 2026-12-27).
+ */
+const instanceCapacity = 20_000;
+
+/**
+ * What an entry reads: whether the collection is a String List, its members and the number of instances, at most
+ * `instanceCapacity`; a cardinality loop has no collection and its instances get no item
+ * (`MultiInstanceActivityBehavior:85`). The kernel's limit says nothing about the input, so it stands outside
+ * `entryInput`, which would hold the occurrence or roll back.
  */
 function entryRead(ctx: Ctx, loop: MultiInstance, state: State, scope: ScopeOccurrenceId): Result<EntryRead | null> {
+  const read = countRead(ctx, loop, state, scope);
+  // dynamic-only(capacity CIB-LIM-0208): the count is the run's data.
+  return read.ok && read.value !== null && read.value[2] > instanceCapacity ? failed(FailureTag.Unsupported, "multiInstance.countCapacity") : read;
+}
+
+/** What `loop`'s count or collection reads, whatever its size. */
+function countRead(ctx: Ctx, loop: MultiInstance, state: State, scope: ScopeOccurrenceId): Result<EntryRead | null> {
   const count = loop.count;
   switch (count.tag) {
     case InstanceCountTag.Collection: {

@@ -30,7 +30,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 52 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 63 | 5 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 146 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 147 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation within its clauses; a default flow on a looping Activity, outside them, is the candidate CIB-DEV-0017. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2947,6 +2947,18 @@ The kernel keeps every instance's values in a scope of the instance in both mode
 **Evidence:** The pinned sources above; the retained witnesses [sequential-loop-code, parallel-loop-code and sequential-loop-input-parameter](../scenarios/open-rows/error-catch-reported-names/README.md) (CIB Seven `2.2.0`, Verify run 52109293607, 2026-12-27), whose answers were predicted from the source before the run: both sequential ones publish `failMessage`, which no instance holds, and no `failCode`, and the parallel one publishes both and agrees with the kernel. The disagreement ledger lists the two sequential ones.
 
 **Boundary:** An interrupting Error boundary of a sequential Multi-Instance Activity with a catch variable whose name the body's execution holds a local under. Witnessed for a Service Task with a delegate whose failing instance reported the name or declares it as an input parameter. Read in the source and not observed: that an external Service Task loses nothing its child alone holds, that an earlier iteration's value counts, and that a variable of the same name around the loop keeps its older value.
+
+### CIB-LIM-0208 — a Multi-Instance loop of more than 20,000 instances is `unsupported`
+
+**Status:** Profile limitation under every profile; a kernel capacity, not a deviation
+
+BPMN 2.0.2 §13.3.7 names no limit on the number of instances, and CIB Seven `2.2.0` checks none beyond Java's `int`: a parallel body creates one execution per instance up to the count (`ParallelMultiInstanceActivityBehavior.java:40-62`), and a sequential body keeps the count in `nrOfInstances` and runs one instance after another on its own execution (`SequentialMultiInstanceActivityBehavior.java:38-62`). The kernel allocates every instance's slot as the body begins, in both modes, so a count is refused before that allocation: above `Feature.MultiInstance.instanceCapacity`, 20,000, the operation that reaches the loop is `unsupported "multiInstance.countCapacity"` (dynamic-only) and commits nothing, whatever `ProfileOptions.multiInstanceInputFailure` says of a failing input. Without the limit a count near 2,147,483,647 would exhaust the Worker's memory in a Workflow Task that Temporal repeats.
+
+The limit lies above what a host can keep: the Temporal host's 262,144 state bytes carry at most 14,563 waiting instances, and a loop whose instances all complete within one command meets `closure-bound` (CIB-LIM-0016) at 20,000 instances of the shortest admitted body. What it takes away is a larger loop that ends early within the command that begins it, by its completion condition or by an interruption: CIB runs one, and the kernel committed one, 100,000 sequential instances among them, before this limit.
+
+**Evidence:** `packages/kernel/test/multi-instance-count-capacity.test.ts`, paired with the Lean kernel: 20,000 and 20,001 instances under both count rules and both input failure rules, a parallel body and a collection past the limit, and the unchanged state after a refusal. The pinned sources above for CIB. No CIB scenario: a loop past the limit is no size the evidence lane runs.
+
+**Boundary:** The number of instances one loop counts, from a cardinality or a collection. The value domain keeps a collection at 32 items (CIB-LIM-0014). A count within the limit can still be refused by `closure-bound` or by a host's capacity.
 
 ## Extension register
 

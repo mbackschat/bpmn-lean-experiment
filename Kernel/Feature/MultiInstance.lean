@@ -249,11 +249,24 @@ def entryInput {α : Type} (ctx : Ctx) (state : State) (scope : ScopeOccurrenceI
     | .ok read => .ok (some read)
     | .error failure => .error (if rollback then failure.rollBack else failure)
 
-/-- What an entry reads: whether the collection is a String List, its members and the number of instances; a
-cardinality loop has no collection and its instances get no item (`MultiInstanceActivityBehavior:85`). -/
+/-- The most instances one loop runs (CIB-LIM-0208): every slot is allocated as the body begins, before the closure's
+budget or a host's state limit measures anything. It lies above what the Temporal host's 262,144 state bytes can carry
+waiting (14,563 slots of 18 bytes) and above what the shortest admitted body, a Sub-Process of a start and an End,
+completes within one closure (19,999 instances, measured 2026-12-27). -/
+def instanceCapacity : Nat := 20000
+
+/-- `read`, unless it counts more than `instanceCapacity` instances. The kernel's limit says nothing about the input, so
+it stands outside `entryInput`, which would hold the occurrence or roll back. -/
+def withinCapacity (read : Option (Bool × Array Value × Nat)) : Except Failure (Option (Bool × Array Value × Nat)) :=
+  -- dynamic-only(capacity CIB-LIM-0208): the count is the run's data.
+  if read.any (·.2.2 > instanceCapacity) then .error (.unsupported "multiInstance.countCapacity") else .ok read
+
+/-- What an entry reads: whether the collection is a String List, its members and the number of instances, at most
+`instanceCapacity`; a cardinality loop has no collection and its instances get no item
+(`MultiInstanceActivityBehavior:85`). -/
 def entryRead (ctx : Ctx) (loop : MultiInstance) (state : State) (scope : ScopeOccurrenceId) :
     Except Failure (Option (Bool × Array Value × Nat)) :=
-  match loop.count with
+  withinCapacity =<< match loop.count with
   | .collection items =>
     let code := if ctx.program.options.multiInstanceInputFailure == .rollback then "multiInstance.notACollection"
       else "multi-instance-collection"

@@ -321,7 +321,9 @@ A completion-condition failure, a non-Boolean result included, follows the stimu
 
 ### Instance bounds
 
-The kernel imposes no bound on the number of instances (root decision, 2026-11-10). That is the recorded decision under "Superseded first-profile restrictions" in the [Multi-Instance semantics](MULTI-INSTANCE-SEMANTICS-SPEC.md), and CIB imposes none either. A collection count is at most 32 anyway, the value domain's member limit per container ([data semantics](DATA-SEMANTICS-SPEC.md#values)). A cardinality count under `javaInt` is at most 2,147,483,647; above that it is `multiInstance.countRange`. Exhausting a host's capacity is an infrastructure failure, never a semantic outcome.
+A loop runs at most 20,000 instances (`Feature.MultiInstance.instanceCapacity`, root decision, 2026-12-27). A larger count is `unsupported` `multiInstance.countCapacity`, under every profile, count rule, mode and input failure rule, decided from the count before any instance is allocated ([CIB-LIM-0208](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0208--a-multi-instance-loop-of-more-than-20000-instances-is-unsupported)). The limit lies above what a host carries waiting and above what completes within one closure, so it takes away only a larger loop that ends early within the command that begins it. It replaces the root decision of 2026-11-10, which imposed no bound because exhausting a host's capacity is an infrastructure failure and never a semantic outcome. That reason does not hold here: one input's count makes the same Worker fail at every repetition of its Workflow Task, so no repair of the infrastructure ends it, and the kernel can tell from the count alone.
+
+A collection count is at most 32 anyway, the value domain's member limit per container ([data semantics](DATA-SEMANTICS-SPEC.md#values)). A cardinality count under `javaInt` beyond Java's `int` keeps its own code, `multiInstance.countRange`.
 
 ### Codes this level adds
 
@@ -339,6 +341,7 @@ The kernel imposes no bound on the number of instances (root decision, 2026-11-1
 | `multiInstance.ownInputReadsInstance` | admission | under `loopReferences`, a looping Activity's own input mapping reading a counter or the item (CIB-LIM-0019) |
 | `multiInstance.counterTarget` | admission | under `cibLocals`, a counter-named target written inside an instance (CIB-LIM-0020) |
 | `profile.multiInstanceCounters.none`, `profile.multiInstanceInputFailure.hold`, `profile.multiInstanceCounters.cibLocals` | admission | the option combinations above |
+| `multiInstance.countCapacity` | dynamic `unsupported` | a count above 20,000 instances (CIB-LIM-0208) |
 | `multiInstance.countRange`, `multiInstance.fractionalCount`, `multiInstance.resultShadowsInstance`, `multiInstance.sequentialResultLeftover` | dynamic `unsupported` | the count rules and the result locals above |
 | `multiInstance.notANumber`, `multiInstance.negativeCount`, `multiInstance.notACollection`, `multiInstance.completionNotBoolean` | failure | the rules above |
 
