@@ -91,7 +91,7 @@ import org.cibseven.bpm.model.bpmn.instance.cibseven.CamundaInputParameter;
 /**
  * The one projection from CIB engine state to the canonical `openWaits`, for the running root instance and every
  * called instance below it: User Tasks, Message, Signal and conditional event subscriptions, addressless Receive
- * Tasks, timer jobs, asynchronous Service Task jobs and their failed-job incidents.
+ * Tasks, timer jobs, asynchronous Service Task jobs and their failed-job incidents, and external tasks.
  *
  * <p>Each wait keeps the engine handle a command needs to act on it, so command execution resolves a stimulus's
  * occurrence against the same projection the trace publishes. Detail fields CIB does not expose are written from the
@@ -170,6 +170,8 @@ final class CibSevenOpenWaitProjector {
 
   record JobHandle(String jobId, String engineInstanceId, String elementId) implements Handle {}
 
+  record ExternalTaskHandle(String externalTaskId) implements Handle {}
+
   record ProjectedWait(OpenWait openWait, Handle handle) {}
 
   record Projection(
@@ -194,6 +196,7 @@ final class CibSevenOpenWaitProjector {
       projectSubscriptions(instance, occurrences, projection);
       projectAddressless(instance, occurrences, projection);
       projectJobs(instance, occurrences, projection);
+      projectExternalTasks(instance, occurrences, projection);
     }
     projection.waits().sort(WAIT_ORDER);
     projection.subscriptions().sort(SUBSCRIPTION_ORDER);
@@ -392,6 +395,24 @@ final class CibSevenOpenWaitProjector {
                 new MessageDetail(new UnspecifiedMessageChannel(), false, List.of()),
                 new AddresslessHandle(executionId)));
       }
+    }
+  }
+
+  /**
+   * An external task waits without a job, and the kernel stands it as an effect under its topic's descriptor
+   * (CIB-EXT-0061). It begins with its activity instance, and its arguments are not projected, as no effect's are.
+   * The runner reports no worker failure, so the occurrence has no incident to count.
+   */
+  private void projectExternalTasks(Instance instance, CibSevenOccurrences occurrences, Projection projection) {
+    var tasks = engine.getExternalTaskService().createExternalTaskQuery().processInstanceId(instance.engineId()).list();
+    for (var task : tasks) {
+      var activation = occurrences.activation(instance, task.getActivityId(), task.getExecutionId());
+      var effect =
+          new Effect(CibSevenScriptedEffect.EXTERNAL_TASK_PROTOCOL, task.getTopicName(), List.of(), 0, null);
+      projection.waits().add(
+          wait(
+              instance, task.getActivityId(), activation, new EffectDetail(effect),
+              new ExternalTaskHandle(task.getId())));
     }
   }
 

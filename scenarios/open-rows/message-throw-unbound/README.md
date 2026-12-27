@@ -8,4 +8,4 @@ The model is a Collaboration of the executable Process `Process_StatusNotices` a
 |---|---|
 | [unbound-throws-pass-through](unbound-throws-pass-through.scenario.json) | Completing `Prepare` so the Process reaches all three unbound forms. |
 
-The schedule carries no expected route, effect or Process state; the retained CIB evidence is the answer. The external-task form (`camunda:type="external"`) of a Message throw is not authored: no stimulus realizes an external task.
+The schedule carries no expected route, effect or Process state; the retained CIB evidence is the answer. The external-task form (`camunda:type="external"`) of a Message throw is not authored.

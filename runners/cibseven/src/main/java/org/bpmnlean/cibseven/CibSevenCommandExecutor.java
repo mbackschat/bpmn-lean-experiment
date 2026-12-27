@@ -8,11 +8,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import org.bpmnlean.cibseven.CibSevenOpenWaitProjector.AddresslessHandle;
+import org.bpmnlean.cibseven.CibSevenOpenWaitProjector.ExternalTaskHandle;
 import org.bpmnlean.cibseven.CibSevenOpenWaitProjector.JobHandle;
 import org.bpmnlean.cibseven.CibSevenOpenWaitProjector.ProjectedWait;
 import org.bpmnlean.cibseven.CibSevenOpenWaitProjector.SubscriptionHandle;
 import org.bpmnlean.cibseven.CibSevenOpenWaitProjector.TaskHandle;
 import org.bpmnlean.cibseven.ScenarioDiagnosticsProtocol.EffectExecutionSnapshot;
+import org.bpmnlean.cibseven.ScenarioProtocol.BusinessFailure;
 import org.bpmnlean.cibseven.ScenarioProtocol.CancelIncidentProcess;
 import org.bpmnlean.cibseven.ScenarioProtocol.Command;
 import org.bpmnlean.cibseven.ScenarioProtocol.CommandOutcome;
@@ -20,6 +22,7 @@ import org.bpmnlean.cibseven.ScenarioProtocol.CompleteUserTask;
 import org.bpmnlean.cibseven.ScenarioProtocol.Deliver;
 import org.bpmnlean.cibseven.ScenarioProtocol.EffectDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.EffectResult;
+import org.bpmnlean.cibseven.ScenarioProtocol.EffectSuccess;
 import org.bpmnlean.cibseven.ScenarioProtocol.IncidentDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.JobDetail;
 import org.bpmnlean.cibseven.ScenarioProtocol.MessageDelivery;
@@ -36,6 +39,7 @@ import org.bpmnlean.cibseven.ScenarioProtocol.UnspecifiedMessageChannel;
 import org.bpmnlean.cibseven.ScenarioProtocol.UserTaskDetail;
 import org.cibseven.bpm.engine.MismatchingMessageCorrelationException;
 import org.cibseven.bpm.engine.ProcessEngine;
+import org.cibseven.bpm.engine.ProcessEngineException;
 import org.cibseven.bpm.engine.impl.ProcessEngineImpl;
 import org.cibseven.bpm.engine.impl.bpmn.parser.DefaultFailedJobParseListener;
 import org.cibseven.bpm.engine.impl.bpmn.parser.FailedJobRetryConfiguration;
@@ -53,6 +57,9 @@ final class CibSevenCommandExecutor {
 
   private static final String DELETE_REASON = "bpmn-lean-incident-root-cancellation";
   private static final int MAX_RELEASES = 1000;
+  private static final String WORKER_ID = "bpmn-lean-runner";
+  /** Any positive lock: the report follows at once, and CIB checks a report's worker, not the lock's expiry. */
+  private static final long LOCK_DURATION_MS = 60_000L;
 
   private final ProcessEngine engine;
   private final CibSevenJobRuns jobs;
@@ -184,6 +191,8 @@ final class CibSevenCommandExecutor {
       case AddresslessHandle addressless -> addressless.executionId();
       case JobHandle job -> engine.getManagementService().createJobQuery().jobId(job.jobId()).singleResult()
           .getExecutionId();
+      case ExternalTaskHandle external -> engine.getExternalTaskService().createExternalTaskQuery()
+          .externalTaskId(external.externalTaskId()).singleResult().getExecutionId();
     };
   }
 
@@ -430,14 +439,26 @@ final class CibSevenCommandExecutor {
   }
 
   /**
-   * Executes an open effect's job once with the stimulus's outcome, one kernel input per execution: a technical failure
-   * lowers the job's retries and opens the failed-job incident at zero, and needs the scenario's `options.incidents`.
+   * Gives an open effect the stimulus's outcome, by the kind of the work that stands it: an external task takes its
+   * worker's report ({@link #externalTaskResult}); a job is executed once, one kernel input per execution, where a
+   * technical failure lowers its retries and opens the failed-job incident at zero, and needs the scenario's
+   * `options.incidents`.
    */
   Execution effectResult(String engineRootId, String stableRootId, EffectResult result) {
-    var wait = open(engineRootId, stableRootId, result.occurrence());
-    if (wait == null
-        || !(wait.openWait().detail() instanceof EffectDetail)
-        || !(wait.handle() instanceof JobHandle job)) {
+    var waits = projector.openWaits(engineRootId, stableRootId).stream()
+        .filter(candidate -> candidate.openWait().id().equals(result.occurrence()))
+        .toList();
+    if (waits.isEmpty() || !(waits.getFirst().openWait().detail() instanceof EffectDetail)) {
+      return Execution.of(REJECTED);
+    }
+    var wait = waits.getFirst();
+    if (wait.handle() instanceof ExternalTaskHandle external) {
+      if (waits.size() != 1) {
+        throw new IllegalStateException(waits.size() + " open waits at " + result.occurrence());
+      }
+      return externalTaskResult(external, result);
+    }
+    if (!(wait.handle() instanceof JobHandle job)) {
       return Execution.of(REJECTED);
     }
     var management = engine.getManagementService();
@@ -472,6 +493,40 @@ final class CibSevenCommandExecutor {
             effects.mutations(),
             initialRetries,
             retriesAfterFirstFailure));
+  }
+
+  /**
+   * Locks the one external task and reports as its worker: a success completes it, the outputs as the variables CIB
+   * writes outward from the task, and a business failure reports a BPMN Error with them. A technical failure is
+   * refused: CIB's `handleFailure` takes the worker's absolute retry count, which the scenario form does not state.
+   */
+  private Execution externalTaskResult(ExternalTaskHandle external, EffectResult result) {
+    var tasks = engine.getExternalTaskService();
+    switch (result.outcome()) {
+      case EffectSuccess success -> {
+        lock(external);
+        tasks.complete(external.externalTaskId(), WORKER_ID, ScenarioVariableBindings.toEngineMap(success.outputs()));
+      }
+      case BusinessFailure failure -> {
+        lock(external);
+        tasks.handleBpmnError(
+            external.externalTaskId(), WORKER_ID, failure.code(), failure.message(),
+            ScenarioVariableBindings.toEngineMap(failure.outputs()));
+      }
+      case TechnicalFailure ignored ->
+          throw new IllegalStateException(
+              "An external task's technical failure needs the worker's retry count, which the scenario does not state");
+    }
+    return Execution.of(COMMITTED);
+  }
+
+  /** A refused lock is the harness's failure, never a rolled-back command. */
+  private void lock(ExternalTaskHandle external) {
+    try {
+      engine.getExternalTaskService().lock(external.externalTaskId(), WORKER_ID, LOCK_DURATION_MS);
+    } catch (ProcessEngineException refused) {
+      throw new IllegalStateException("CIB refused to lock external task " + external.externalTaskId(), refused);
+    }
   }
 
   private Long executeToCompletion(JobHandle job, int initialRetries, boolean first) {
