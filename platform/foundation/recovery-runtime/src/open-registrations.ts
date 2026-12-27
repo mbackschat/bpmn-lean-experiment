@@ -3,9 +3,15 @@ export type OpenRegistrationsOptions<Registration> = Readonly<{
   limit: number;
   /** At most `count` registrations that are not closed, in one fixed order, from the one behind `after` on. */
   list(count: number, after?: Registration): Promise<readonly Registration[]>;
-  observe(registration: Registration): Promise<Readonly<{ status: string }>>;
+  /** `cause` is given with the status `unreadable`. */
+  observe(registration: Registration): Promise<Readonly<{ status: string; cause?: unknown }>>;
   recordClosed(registration: Registration): Promise<void>;
 }>;
+
+/** The registrations to cover; or, while there are more than the ceiling allows, the first answer of this read nobody could read. */
+export type OpenRegistrationsRead<Registration> =
+  | Readonly<{ complete: true; registrations: readonly Registration[] }>
+  | Readonly<{ complete: false; unread?: Readonly<{ registration: Registration; cause: unknown }> }>;
 
 /**
  * The registrations a local list has to cover: every one that is not closed.
@@ -25,27 +31,34 @@ export class OpenRegistrations<Registration> {
     this.#options = options;
   }
 
-  /** The registrations to cover, or `null` while there are more than the ceiling allows. */
-  async read(): Promise<readonly Registration[] | null> {
+  async read(): Promise<OpenRegistrationsRead<Registration>> {
     const { limit, list, observe, recordClosed } = this.#options;
     const within = async () => {
       const open = await list(limit + 1);
-      return open.length <= limit ? open : null;
+      return open.length <= limit ? { complete: true, registrations: open } as const : null;
     };
     const open = await within();
     if (open !== null) return open;
     const behind = await list(limit, this.#last);
     const turn = behind.length === limit ? behind : [...behind, ...await list(limit - behind.length)];
+    let unread: Readonly<{ registration: Registration; cause: unknown }> | undefined;
+    const above = () => ({ complete: false, ...unread === undefined ? {} : { unread } }) as const;
     for (const registration of turn) {
       this.#last = registration;
-      // The complete list reports what fails to be read; here a failure only decides nothing about an end.
-      const { status } = await observe(registration).catch(() => ({ status: "unavailable" }));
-      if (status === "unavailable") return null;
-      if (status !== "closed") continue;
+      let observed;
+      try {
+        observed = await observe(registration);
+      } catch (cause) {
+        unread ??= { registration, cause };
+        return above();
+      }
+      if (observed.status === "unavailable") return above();
+      if (observed.status === "unreadable") unread ??= { registration, cause: observed.cause };
+      if (observed.status !== "closed") continue;
       await recordClosed(registration);
       const remaining = await within();
       if (remaining !== null) return remaining;
     }
-    return null;
+    return above();
   }
 }

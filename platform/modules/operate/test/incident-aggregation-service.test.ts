@@ -176,6 +176,18 @@ test("registrations over the ceiling recover by themselves once enough instances
   });
 });
 
+test("an incident list above its ceiling keeps the cause of a state nobody can read", async () => {
+  await withRepository(async (repository) => {
+    for (const id of ["a", "b"]) await repository.recordConfirmed(publication(id));
+    const cause = new TypeError("damaged state");
+    const service = new IncidentAggregationService({
+      repository, gateway: { observeIncidents: async () => ({ status: "unreadable", cause }) }, maxRegistrations: 1,
+    });
+    await assert.rejects(service.currentSnapshot(), (error: unknown) => error instanceof IncidentSnapshotUnavailableError &&
+      error.cause instanceof DiagnosedFailure && error.cause.processInstanceId === "a" && error.cause.cause === cause);
+  });
+});
+
 test("accepts any positive engine generation and orders by it after the effect occurrence", async () => {
   await withRepository(async (repository) => {
     await repository.recordConfirmed(publication("instance"));

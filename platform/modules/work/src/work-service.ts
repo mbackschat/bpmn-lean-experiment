@@ -146,11 +146,13 @@ export class WorkService {
   }
 
   async observeSystemTasks(): Promise<SystemWorkSnapshot> {
-    const registrations = await this.#open.read();
-    if (registrations === null) throw new WorkSnapshotUnavailableError();
+    const read = await this.#open.read();
+    if (!read.complete) {
+      throw read.unread === undefined ? new WorkSnapshotUnavailableError() : unreadableTasks(read.unread.registration, read.unread.cause);
+    }
     const tasks: SystemWorkTask[] = [];
     const unsupportedTasks: PublicUnsupportedTask[] = [];
-    for (const registration of registrations) {
+    for (const registration of read.registrations) {
       const observation = await this.#observe(registration).catch((error: unknown) => {
         throw unreadableTasks(registration, error);
       });

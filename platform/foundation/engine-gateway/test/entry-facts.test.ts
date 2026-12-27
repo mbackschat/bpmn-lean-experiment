@@ -203,6 +203,20 @@ test("damaged variables are damage for the task's detail, which alone shows them
   }
 });
 
+test("a damaged state that says it ended, or whose instance halted, is damage and closes nothing", async () => {
+  for (const [state, halted, status] of [
+    [{ status: "completed", openWaits: [] }, false, "closed"], [{ status: "completed", openWaits: {} }, false, "unreadable"],
+    [{ openWaits: [] }, true, "closed"], [{ openWaits: {} }, true, "unreadable"],
+  ] as const) {
+    const { work, operations, request, host } = await gatewaysOver(state);
+    if (halted) {
+      const view = host.processes.hostView.bind(host.processes);
+      Object.defineProperty(host.processes, "hostView", { value: async (id: string) => ({ ...await view(id), halt: { code: "halted" } }) });
+    }
+    assert.deepEqual([(await work.observeOpenWork(request)).status, (await operations.observeIncidents(request)).status], [status, status]);
+  }
+});
+
 test("a state without a readable status is damage and closes nothing, and an engine that fails is only unavailable", async () => {
   for (const status of [undefined, "weather"]) {
     const { work, operations, request } = await gatewaysOver({ status });

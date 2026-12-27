@@ -273,6 +273,15 @@ test("one hundred and one open registrations over the default ceiling recover by
   });
 });
 
+test("a work list above its ceiling keeps the cause of a state nobody can read", async () => {
+  const cause = new TypeError("damaged state");
+  const service = createService({ "host-a": { status: "unreadable", cause }, "host-b": { status: "unreadable", cause } }, {
+    limits: { maxProcesses: 1, maxTasks: 10 },
+  });
+  await assert.rejects(service.listTasks(), (error: unknown) =>
+    error instanceof DiagnosedFailure && error.processInstanceId === "host-b" && error.cause instanceof TypeError);
+});
+
 test("counts only the hosts that are not closed toward the Process ceiling", async () => {
   const service = createService({ "host-c": { status: "open", openUserTasks: [openTask("Review", "reviewers", 1)] } }, {
     registrations: [registration("host-a", "closed"), registration("host-b", "closed"), registration("host-c")],

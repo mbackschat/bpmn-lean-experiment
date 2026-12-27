@@ -15,7 +15,7 @@ import {
 
 import { member, occurrenceRoleOf, requireWireString, type EngineBinding, type EngineOccurrenceId, type JsonValue } from "./common.js";
 import { engineProcessWorkflowId, type EngineHost } from "./host.js";
-import { EngineObservationIntegrityError, engineObservation, instanceStatuses, type EngineObservedWaits } from "./open-waits.js";
+import { EngineObservationIntegrityError, engineObservation, type EngineObservedWaits } from "./open-waits.js";
 import { engineProcessLocatorWorkflowId, type EngineProcessLocator } from "./process-locator.js";
 import { retainedInstanceId } from "./start-dispatch.js";
 
@@ -72,10 +72,12 @@ export async function observeProcess(host: EngineHost, locator: EngineProcessLoc
     if (description.chain !== ChainState.Running) return { kind: ObservedKind.Closed };
     const state = await host.processes.observation(workflowId);
     if (state === null) return { kind: ObservedKind.Unknown };
-    if (instanceStatuses.some((status) => status !== running && status === member(state, "status"))) return { kind: ObservedKind.Closed };
+    // Read whole before anything is concluded from it: a damaged state proves no end.
+    const waits = engineObservation(state);
+    if (waits.status !== running) return { kind: ObservedKind.Closed };
     // Asked second: a halt is never taken back, so an instance without one now had none when its state was read.
     if ((await host.processes.hostView(workflowId)).halt !== null) return { kind: ObservedKind.Closed };
-    return { kind: ObservedKind.Running, workflowId, description, state, waits: engineObservation(state) };
+    return { kind: ObservedKind.Running, workflowId, description, state, waits };
   } catch (error) {
     return error instanceof EngineObservationIntegrityError
       ? { kind: ObservedKind.Unreadable, cause: error } : { kind: ObservedKind.Unavailable };

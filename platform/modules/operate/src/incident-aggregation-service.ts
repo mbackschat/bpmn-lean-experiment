@@ -30,6 +30,10 @@ export type IncidentAggregationServiceOptions = Readonly<{
   maxIncidents?: number;
 }>;
 
+function unreadableIncidents({ instance: { processInstanceId } }: OperateProcessRegistration, cause: unknown): DiagnosedFailure {
+  return new DiagnosedFailure(FailureDiagnosis.IncidentsUnreadable, { processInstanceId, cause });
+}
+
 /** Freshly projects one complete current snapshot over every nonclosed registration. */
 export class IncidentAggregationService {
   readonly #repository: ProcessInstanceRepository;
@@ -60,13 +64,15 @@ export class IncidentAggregationService {
   }
 
   async currentSnapshot(): Promise<IncidentSnapshot> {
-    const registrations = await this.#open.read();
-    if (registrations === null) throw new IncidentSnapshotUnavailableError();
+    const read = await this.#open.read();
+    if (!read.complete) {
+      throw new IncidentSnapshotUnavailableError(read.unread && unreadableIncidents(read.unread.registration, read.unread.cause));
+    }
     const incidents: CurrentIncident[] = [];
     const unsupported: PublicUnsupportedIncident[] = [];
     let incomplete = false;
     let firstCause: unknown;
-    for (const registration of registrations) {
+    for (const registration of read.registrations) {
       try {
         const result = await this.#observe(registration);
         switch (result.status) {
@@ -109,10 +115,7 @@ export class IncidentAggregationService {
           "indeterminate",
         );
         incomplete = true;
-        firstCause ??= new DiagnosedFailure(FailureDiagnosis.IncidentsUnreadable, {
-          processInstanceId: registration.instance.processInstanceId,
-          cause: error,
-        });
+        firstCause ??= unreadableIncidents(registration, error);
       }
     }
     if (incidents.length + unsupported.length > this.#maxIncidents || incomplete) {
