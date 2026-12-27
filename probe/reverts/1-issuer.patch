@@ -1,54 +1,9 @@
-diff --git a/packages/temporal-host/src/population-port.ts b/packages/temporal-host/src/population-port.ts
-index d001bee2d..c9e7f68e1 100644
---- a/packages/temporal-host/src/population-port.ts
-+++ b/packages/temporal-host/src/population-port.ts
-@@ -84,7 +84,6 @@ import {
-   type FanOutEntry,
-   type FanOutMachine,
-   type Failure,
--  type Issuer,
-   type MessageChannel,
-   type OccurrenceRef,
-   type Outcome,
-@@ -150,26 +149,18 @@ function stopEntryBytes(instanceIdBytes: number, identifierBytes: number): numbe
-   return Math.max(...receivers.map((target) => canonicalBytes(fanOutEntryJson({ tag: FanOutEntryTag.Failed, target, failure }))));
- }
- 
--/**
-- * A delivery the ingress hands a chain: a Signal's broadcast reach, which carries its emission's issuer, or a
-- * publication's Message delivery, which carries the publication and so its issuer.
-- */
-+/** A delivery the ingress hands a chain: a Signal's broadcast reach, or a publication's Message delivery. */
- type Delivery =
--  | Readonly<{ signal: Readonly<{ address: SignalAddress; variables: readonly Binding[]; issuer: Issuer | null; target: OccurrenceRef }> }>
-+  | Readonly<{ signal: Readonly<{ address: SignalAddress; variables: readonly Binding[]; target: OccurrenceRef }> }>
-   | Readonly<{ message: Readonly<{ target: OccurrenceRef; channel: MessageChannel; publication: Publication }> }>;
- 
--/**
-- * A start the ingress asks a new chain to make; a Timer start's trigger takes the chain's logical time. `issuer` is the
-- * publication's, the emission's or the evaluation's, and `null` for a Timer start, which CIB's job executor fires
-- * without a user (`Kernel.Population.Timers.timerStart`).
-- */
-+/** A start the ingress asks a new chain to make; a Timer start's trigger takes the chain's logical time. */
- type StartRequest = Readonly<{
-   startEvent: string;
-   instanceId: string;
-   variables: readonly Binding[];
-   businessKey: string | null;
-   trigger: StartTrigger | null;
--  issuer: Issuer | null;
- }>;
- 
- /** A fan-out machine on the wire: its stacks as arrays, top first. */
-@@ -354,10 +345,13 @@ function evaluationOf(command: Wire): NonNullable<CommandPayloads["evaluation"]>
-   return evaluation;
- }
- 
--/** The emission of an API broadcast: its issuer, and no business key, origin or emitter (`Kernel.Population.Signals.broadcast`). */
-+/**
-+ * The emission of an API broadcast: no business key, origin or emitter (`Kernel.Population.Signals.broadcast`), and no
-+ * issuer: the host makes every call unauthenticated, since its port carries no actor (PD1, H3).
-+ */
+diff --git i/packages/temporal-host/src/population-port.ts w/packages/temporal-host/src/population-port.ts
+index 3e3e87be7..ec679b7db 100644
+--- i/packages/temporal-host/src/population-port.ts
++++ w/packages/temporal-host/src/population-port.ts
+@@ -387,7 +387,7 @@ function evaluationOf(command: Wire): NonNullable<CommandPayloads["evaluation"]>
+ /** The emission of an API broadcast: its issuer, and no business key, origin or emitter (`Kernel.Population.Signals.broadcast`). */
  function broadcastEmission(command: Wire): Emission {
    const sent = broadcastOf(command);
 -  return { address: sent.address, variables: sent.variables, businessKey: null, origin: null, emitter: null, issuer: sent.issuer };
@@ -56,54 +11,18 @@ index d001bee2d..c9e7f68e1 100644
  }
  
  function rootStart(program: Program, publicStart: string) {
-@@ -523,15 +517,13 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
-   },
-   signalDelivery: (emission, target) => {
-     const sent = decode<Emission>(emission);
--    return toWire({
--      signal: { address: sent.address, variables: sent.variables, issuer: sent.issuer, target: decode<OccurrenceRef>(target) },
--    } satisfies Delivery);
-+    return toWire({ signal: { address: sent.address, variables: sent.variables, target: decode<OccurrenceRef>(target) } } satisfies Delivery);
-   },
-   signalStart: (emission, instanceId, startEvent) => {
-     const sent = decode<Emission>(emission);
-     return startRequest({
-       startEvent, instanceId, variables: [], businessKey: sent.businessKey,
--      trigger: { tag: StartTriggerTag.Signal, address: sent.address, variables: sent.variables }, issuer: sent.issuer,
-+      trigger: { tag: StartTriggerTag.Signal, address: sent.address, variables: sent.variables },
-     });
-   },
-   messageStart: (command, instanceId, startEvent, channel) => {
-@@ -539,16 +531,13 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
-     return startRequest({
-       startEvent, instanceId, variables: publication.variables, businessKey: publication.businessKey,
-       trigger: { tag: StartTriggerTag.Message, channel: decode<MessageChannel>(channel), payload: publication.payload },
--      issuer: publication.issuer,
-     });
-   },
--  timerStartRequest: (instanceId, startEvent) =>
--    startRequest({ startEvent, instanceId, variables: [], businessKey: null, trigger: null, issuer: null }),
-+  timerStartRequest: (instanceId, startEvent) => startRequest({ startEvent, instanceId, variables: [], businessKey: null, trigger: null }),
-   conditionStart: (command, instanceId, startEvent) => {
-     const evaluation = evaluationOf(command);
-     return startRequest({
-       startEvent, instanceId, variables: evaluation.variables, businessKey: evaluation.businessKey, trigger: { tag: StartTriggerTag.Condition },
--      issuer: evaluation.issuer,
-     });
-   },
-   publication: (command) => toWire(publicationOf(command)),
-@@ -564,8 +553,8 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
+@@ -596,8 +596,8 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
    populationReach: (program, state, delivery, atMs) => {
      const sent = decode<Delivery>(delivery);
      if ("signal" in sent) {
 -      const { address, variables, issuer, target } = sent.signal;
 -      const reached = runReachOccurrence(program, state, address, variables, issuer, target, atMs);
-+      // Unauthenticated, since the port carries no actor (PD1, H3), as every host-made delivery and start below.
-+      const reached = runReachOccurrence(program, state, sent.signal.address, sent.signal.variables, null, sent.signal.target, atMs);
++      const { address, variables, target } = sent.signal;
++      const reached = runReachOccurrence(program, state, address, variables, null, target, atMs);
        return reached.skipped ? { kind: "skipped" } : populationStep(reached.outcome);
      }
      const { target, channel, publication } = sent.message;
-@@ -574,7 +563,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
+@@ -606,7 +606,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
        payload: {
          occurrence: target, trigger: { tag: DeliveryTriggerTag.Message, channel }, correlation: publication.criteria,
          payload: publication.payload as Value | null, variables: publication.variables, localVariables: publication.localVariables,
@@ -112,7 +31,7 @@ index d001bee2d..c9e7f68e1 100644
        },
      }, null));
    },
-@@ -583,7 +572,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
+@@ -615,7 +615,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
      const input: StartInput = {
        instanceId: asked.instanceId, startEvent: rootStart(program, asked.startEvent), variables: asked.variables,
        trigger: asked.trigger ?? { tag: StartTriggerTag.Timer, logicalTimeMs: atMs }, businessKey: asked.businessKey, atMs,
