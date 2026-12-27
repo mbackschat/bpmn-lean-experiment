@@ -44,7 +44,6 @@ export {
   type AdmissionReport,
 } from "./admission-registry.js";
 export { VisitTag, conditionalCatches, type Closure, type Taken, type Visit } from "./admission/flow/closure.js";
-export { scriptProtocol } from "./feature/work.js";
 export { hooks } from "./registry.js";
 export { integerBound, publishedNameCharacters } from "./hooks.js";
 export { defaultBounds, type Bounds } from "./il/types/options.js";
@@ -53,7 +52,7 @@ export { definitionCapabilities, hostRequirements, hostView, nameWithinBound, re
 export {
   ElementTag, EventRoleTag, GatewayKindTag, MappingDialect, MultiInstanceMode, Placement, ScopeKindTag, ThrowTag,
   TimerScheduleTag, TriggerTag, UnlistedThrow, UnlistedTrigger, WorkTag, allVariables, assertNever, compareStrings, copiedMappings, elementActivity, elementEnvelope, elementHeader, elementScope, programBoundary,
-  programElement, programFramesElement, programProcessOf, programTarget, utf8ByteSize,
+  programElement, programFramesElement, programProcessOf, programTarget, scriptProtocol, utf8ByteSize,
 } from "./il/types.js";
 export type {
   Element, Envelope, EventPayload, GatewayKind, Header, Mapping, MultiInstance, Program, ScopeKind, Subscription, Throw,
