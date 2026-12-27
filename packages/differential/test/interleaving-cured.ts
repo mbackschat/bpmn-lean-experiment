@@ -27,7 +27,7 @@ export const cured: readonly { readonly what: string; readonly failing: () => Pr
     what: "a delivery repeated after its receiver continued as new and closed is answered with what it did",
     failing: async () => ({
       workload: ownWorkload("closed since", await moving("message", true), [start("moving", "One"), publish("send"), complete("moving", "One", "OnH1M")], 1, 3, { registry }),
-      plan: { ranks: [["client of complete OnH1M of One", 0.3]], held: ["deliverPopulation of Ingress waited"],
+      plan: { ...nothing, ranks: [["client of complete OnH1M of One", 0.3]], held: ["deliverPopulation of Ingress waited"],
         lost: ["answer of populationDeliver Process One", "answer of deliverPopulation of Ingress"], suggested: ["task Process One #3"] },
     }),
   },

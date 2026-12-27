@@ -34,6 +34,16 @@ for (const { what, failing } of cured) {
   });
 }
 
+test("a call whose answer does not arrive is made again as it was, and one whose caller died anew", async () => {
+  const { failing } = known.find(({ id }) => id === "A")!.shows;
+  const { workload, plan } = await failing!();
+  assert.deepEqual(plan.lost, ["answer of command Process One"]);
+  const again = await replay({ workload, plan: { ...plan, lost: [], repeated: plan.lost } });
+  assert.equal(again.verdict, Verdict.Serial, again.why);
+  assert.ok(again.history.includes(`  repeated: ${plan.lost[0]!}`));
+  assert.ok(again.history.includes("command Process One #2"));
+});
+
 test("some order of the steps explains what came of every interleaving", async (context) => {
   const corpus = await corpusWorkloads();
   const counts = new Map<Verdict, number>(Object.values(Verdict).map((verdict) => [verdict, 0]));

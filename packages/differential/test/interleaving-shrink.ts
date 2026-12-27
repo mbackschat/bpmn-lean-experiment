@@ -53,7 +53,7 @@ export async function shrink(failing: Failing, verdict: Verdict): Promise<Failin
   for (let before: Failing | null = null; before !== least;) {
     before = least;
     // The decisions first, in halves: most of them decide nothing, and the fewer are left the more steps can go.
-    for (const part of ["suggested", "lost", "held", "ranks"] as const) {
+    for (const part of ["suggested", "lost", "repeated", "held", "ranks"] as const) {
       for (let count = least.plan[part].length; count >= 1; count = Math.floor(count / 2)) {
         for (let index = least.plan[part].length - count; index > -count; index -= count) {
           const start = Math.max(0, index);

@@ -9,7 +9,11 @@
  *
  * - A Run holds at most ten unfinished Updates, admitted ones included, and the next is refused as RESOURCE_EXHAUSTED
  *   (`service/history/workflow/update/registry.go`, `checkInFlightLimit`; `history.maxInFlightUpdates`). A finished
- *   Update frees its place when its Workflow Task completes. A client repeats a refused call ten times.
+ *   Update frees its place when its Workflow Task completes.
+ * - A client makes a call up to ten times: one refused as RESOURCE_EXHAUSTED, and one whose answer did not arrive
+ *   (UNAVAILABLE), which it sends again as it was, the Update ID the client gave it included (`@temporalio/client`
+ *   `grpc-retry.js`, `savedSendMessage`; an Activity's connection `sdk-core/crates/client/src/retry.rs`). A start sent
+ *   again so is answered with the Run it began, by its request ID (`service/history/api/startworkflow/api.go`).
  * - A repeated Update is known by its ID only to the Run that took it, a closed one included while it is the last; the next
  *   Run takes it anew (`service/history/api/updateworkflow/api.go`, `multioperation/api.go`). A rejected one is forgotten.
  * - Everything that reached the server before a Workflow Task is in that task, and a Query is answered after it
@@ -56,8 +60,9 @@ const suggested = { updates: 1_800, events: 4_096, bytes: 4_194_304 } as const;
 const eventBytes = 200;
 /** gRPC's RESOURCE_EXHAUSTED, FAILED_PRECONDITION and UNAVAILABLE. */
 const grpc = { resourceExhausted: 8, failedPrecondition: 9, unavailable: 14 } as const;
-/** How often a client's call repeats a request the server had no room for (`@temporalio/client` `grpc-retry.js`). */
+/** How often a client makes one call at most, and how long it waits at first for each reason to repeat it. */
 const clientAttempts = 10;
+const clientWaits = { refused: 1_000, unanswered: 100 } as const;
 
 /** One thing that can happen next: `actor` is who waits for it, `timer` whether virtual time must pass for it. */
 export interface Move {
@@ -70,8 +75,13 @@ export interface Move {
 export interface Scheduler {
   /** The index of the move to make; `open` is in the order the moves came up, a timer last. */
   readonly pick: (open: readonly Move[]) => number;
-  /** Whether the answer that arrives by `move` is lost on its way. */
+  /**
+   * Whether nobody is left to take the answer that arrives by `move`: the caller's process died or its client gave up, so
+   * whoever wants the answer calls anew, an Update without an ID of the host's under another one.
+   */
   readonly loses: (move: Move) => boolean;
+  /** Whether that answer does not arrive but its client is there still and makes the same call again; without it, never. */
+  readonly repeats?: (move: Move) => boolean;
   /** Whether the Workflow Task `task` tells its Run that Continue-As-New is suggested, as it stays told. */
   readonly suggests: (task: Move) => boolean;
 }
@@ -123,6 +133,8 @@ export interface Run {
   readonly type: string;
   readonly args: unknown;
   readonly memo: unknown;
+  /** The identifier of the client's request that began it, `null` for the next Run of a chain. */
+  readonly requestId: string | null;
   /** Its place among the Runs of its Workflow ID, from 1. */
   readonly ordinal: number;
   status: "RUNNING" | "COMPLETED" | "FAILED" | "CONTINUED_AS_NEW";
@@ -311,7 +323,7 @@ export class TemporalStandIn {
         if (handler === undefined) throw new Error(`${run.type} has no ${nameOf(definition)} handler`);
         return { outcome: copy(acting.run({ temporal: this, run, actor: workflowId, scope: null }, () => handler.run(...copy(args)))) };
       }),
-      executeUpdate: (definition: Named, { args = [], updateId }: { readonly args?: readonly unknown[]; readonly updateId?: string }) =>
+      executeUpdate: (definition: Named, { args = [], updateId = this.fresh("update") }: { readonly args?: readonly unknown[]; readonly updateId?: string }) =>
         this.exchange(`${nameOf(definition)} ${this.name(workflowId)}`, () => {
           return { outcome: this.admit(this.known(workflowId), nameOf(definition), args, updateId) };
         }),
@@ -332,34 +344,35 @@ export class TemporalStandIn {
     });
     const workflow = {
       getHandle: handle,
-      start: (type: string, options: Readonly<Record<string, unknown>>) => this.exchange(`start ${this.begun(type, options)}`, () => {
-        this.begin(type, options, null);
+      start: (type: string, options: Readonly<Record<string, unknown>>, requestId = this.fresh("request")) => this.exchange(`start ${this.begun(type, options)}`, () => {
+        this.begin(type, options, null, requestId);
         return { outcome: undefined };
       }),
-      executeUpdateWithStart: (definition: Definition, { args = [], updateId, startWorkflowOperation }: Readonly<{
+      executeUpdateWithStart: (definition: Definition, { args = [], updateId = this.fresh("update"), startWorkflowOperation }: Readonly<{
         args?: readonly unknown[]; updateId?: string;
         startWorkflowOperation: Readonly<{ workflowTypeOrFunc: string; options: Readonly<Record<string, unknown>> }>;
       }>) => {
         const { workflowTypeOrFunc: type, options } = startWorkflowOperation;
+        const requestId = this.fresh("request");
         return this.exchange(`${definition.name} ${this.begun(type, options)}`, () =>
-          ({ outcome: this.admit(this.begin(type, options, updateId ?? null), definition.name, args, updateId) }));
+          ({ outcome: this.admit(this.begin(type, options, updateId, requestId), definition.name, args, updateId) }));
       },
     };
     return { workflow, withAbortSignal: (_signal: AbortSignal, call: () => Promise<unknown>) => call(), options: { namespace: "default" } } as unknown as Client;
   }
 
   /** Starts a Run as a client's request does, without the move a client's request is. */
-  begin(type: string, options: Readonly<Record<string, unknown>>, updateId: string | null): Run {
+  begin(type: string, options: Readonly<Record<string, unknown>>, updateId: string | null, requestId = this.fresh("request")): Run {
     const workflowId = options["workflowId"] as string;
     const held = this.run(workflowId);
     if (held !== undefined) {
-      if (updateId !== null && held.updates.has(updateId)) return held;
+      if (held.requestId === requestId || (updateId !== null && held.updates.has(updateId))) return held;
       if (held.status === "RUNNING" && options["workflowIdConflictPolicy"] === "USE_EXISTING") return held;
       if (held.status === "RUNNING" || options["workflowIdReusePolicy"] === "REJECT_DUPLICATE") {
         throw new WorkflowExecutionAlreadyStartedError("Workflow execution already started", workflowId, type);
       }
     }
-    return this.open(workflowId, type, (options["args"] as readonly unknown[])[0], copy(options["memo"]));
+    return this.open(workflowId, type, (options["args"] as readonly unknown[])[0], copy(options["memo"]), requestId);
   }
 
   /** `workflowId`'s name in labels. */
@@ -407,21 +420,34 @@ export class TemporalStandIn {
       });
       const settled = await applied.settled;
       if ("error" in settled && settled.error instanceof ServiceError && !isPrecondition(settled.error) && attempt < clientAttempts) {
-        await new Promise<void>((again) => { this.after(Math.min(5_000, 1_000 * 1.7 ** attempt), actor, `${actor} waited`, again); });
+        await this.backoff(actor, clientWaits.refused, attempt);
         continue;
       }
       if ("value" in settled) this.options.heard?.(label, settled.value);
       const answered = `answer of ${label}`;
-      await new Promise<void>((resolve, reject) => {
+      const arrives = await new Promise<boolean>((resolve, reject) => {
         this.move(actor, answered, (move) => {
-          if (!this.scheduler.loses(move)) return resolve();
+          if (!this.scheduler.loses(move)) {
+            const repeats = attempt < clientAttempts && this.scheduler.repeats?.(move) === true;
+            if (repeats) this.history.push(`  repeated: ${move.label}`);
+            return resolve(!repeats);
+          }
           this.history.push(`  lost: ${move.label}`);
           reject(serviceError(`the ${answered} was lost`, grpc.unavailable));
         });
       });
+      if (!arrives) {
+        await this.backoff(actor, clientWaits.unanswered, attempt);
+        continue;
+      }
       if ("error" in settled) throw settled.error;
       return settled.value as T;
     }
+  }
+
+  /** What a client waits before it makes a call again after `attempt` of them. */
+  private backoff(actor: string, initialMs: number, attempt: number): Promise<void> {
+    return new Promise((again) => { this.after(Math.min(5_000, initialMs * 1.7 ** attempt), actor, `${actor} waited`, again); });
   }
 
   private known(workflowId: string): Run {
@@ -439,13 +465,19 @@ export class TemporalStandIn {
     return this.name(workflowId);
   }
 
-  private open(workflowId: string, type: string, args: unknown, memo: unknown): Run {
+  /** An identifier no request had before, which its client keeps when it makes the call again. */
+  private fresh(what: string): string {
+    this.ordinal += 1;
+    return `${what}-${String(this.ordinal)}`;
+  }
+
+  private open(workflowId: string, type: string, args: unknown, memo: unknown, requestId: string | null): Run {
     const runs = this.executions.get(workflowId) ?? [];
     this.executions.set(workflowId, runs);
     this.ordinal += 1;
     const run: Run = {
       info: { workflowId, runId: `run-${String(this.ordinal)}`, historyLength: 3, historySize: 1_000, continueAsNewSuggested: false },
-      type, args: copy(args), memo, ordinal: runs.length + 1, status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
+      type, args: copy(args), memo, requestId, ordinal: runs.length + 1, status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
       conditions: new Set(), updates: new Map(), jobs: [], buffered: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
       begun: false, checks: false, now: this.read(),
     };
@@ -475,9 +507,7 @@ export class TemporalStandIn {
   }
 
   /** An Update as it reaches the server: attached to the one of its ID, refused without a place, else given to the Run. */
-  private async admit(run: Run, name: string, args: readonly unknown[], updateId?: string): Promise<unknown> {
-    this.ordinal += 1;
-    const id = updateId ?? `update-${String(this.ordinal)}`;
+  private async admit(run: Run, name: string, args: readonly unknown[], id: string): Promise<unknown> {
     const held = run.updates.get(id);
     if (held !== undefined) return held.outcome;
     if (run.status !== "RUNNING") throw new WorkflowNotFoundError("workflow execution already completed", run.info.workflowId, undefined);
@@ -619,7 +649,7 @@ export class TemporalStandIn {
     }
     run.status = "CONTINUED_AS_NEW";
     this.history.push(`  continued as new: ${name}`);
-    this.open(run.info.workflowId, run.type, run.end.continued.args, run.memo);
+    this.open(run.info.workflowId, run.type, run.end.continued.args, run.memo, null);
   }
 
   /** A command the Workflow Task under way sends when it completes, unless it was withdrawn by then. */

@@ -153,8 +153,8 @@ function eventsOf(history: readonly string[]): readonly string[] {
     if (answered !== null) under.set(answered[1]!, (under.get(answered[1]!) ?? 0) - 1);
     const told = /^  ([a-z ]+?)(?: for (\w+) at|:) (.*)$/u.exec(line);
     if (told === null || told[1]!.startsWith("suggested")) return [];
-    const what = `${told[1]!}: ${told[2] === undefined ? "" : `${told[2]} at `}${told[1] === "lost" ? kindOf(told[3]!) : told[3]!.split(" ")[0]!}`;
-    return [what, ...[...under].flatMap(([activity, count]) => count > 0 && !what.startsWith("lost") ? [`${what} during ${activity}`] : [])];
+    const what = `${told[1]!}: ${told[2] === undefined ? "" : `${told[2]} at `}${told[1] === "lost" || told[1] === "repeated" ? kindOf(told[3]!) : told[3]!.split(" ")[0]!}`;
+    return [what, ...[...under].flatMap(([activity, count]) => count > 0 && !/^(?:lost|repeated)/u.test(what) ? [`${what} during ${activity}`] : [])];
   });
 }
 
@@ -320,12 +320,14 @@ export interface Plan {
   readonly ranks: readonly (readonly [actor: string, rank: number])[];
   /** The moves whose actor falls behind every other just before it makes them. */
   readonly held: readonly string[];
-  /** The answers lost on their way. */
+  /** The answers nobody was left to take, whose caller calls anew. */
   readonly lost: readonly string[];
+  /** The answers that did not arrive, whose client made the same call again. */
+  readonly repeated: readonly string[];
   /** The Workflow Tasks that tell their Run to continue as new. */
   readonly suggested: readonly string[];
 }
-export const nothing: Plan = { ranks: [], held: [], lost: [], suggested: [] };
+export const nothing: Plan = { ranks: [], held: [], lost: [], repeated: [], suggested: [] };
 
 /**
  * Makes the move of the highest rank. An actor whose own timer fired falls behind all others, since one that polls would
@@ -361,6 +363,7 @@ export function following(plan: Plan): Scheduler {
   return {
     pick: byRank((actor) => ranks.get(actor) ?? 1, (actor) => !ranks.has(actor), ({ label }) => held.delete(label)),
     loses: ({ label }) => plan.lost.includes(label),
+    repeats: ({ label }) => plan.repeated.includes(label),
     suggests: ({ label }) => plan.suggested.includes(label),
   };
 }
@@ -390,7 +393,7 @@ const mostOfAKind = 6;
  * Probabilistic concurrency testing (Burckhardt et al., ASPLOS 2010): every actor a random rank, and up to about three
  * times, once steps are sent at once (`atOnce`), the leading actor falls behind all others. An order that shows a defect
  * usually needs only that one actor be slow at one or two places, which a uniform choice at every move almost never gives.
- * In half of the runs each, answers are lost and Runs told to continue as new. The more moves of a kind there were, the
+ * In half of the runs each, callers die, answers do not arrive and Runs are told to continue as new. The more moves of a kind there were, the
  * less likely the next one is chosen for any of the three, so what happens once in a run is chosen as often as what
  * happens at every turn; and a few kinds have it for a habit, since some orders need it of several moves of one kind.
  * `plan` is what was decided so far.
@@ -398,10 +401,10 @@ const mostOfAKind = 6;
 export function exploring(random: () => number, spares: (move: Move) => boolean):
   { readonly scheduler: Scheduler; readonly atOnce: () => void; readonly plan: () => Plan } {
   const ranks = new Map<string, number>();
-  const plan = { held: [] as string[], lost: [] as string[], suggested: [] as string[] };
+  const plan = { held: [] as string[], lost: [] as string[], repeated: [] as string[], suggested: [] as string[] };
   const falling = Math.floor(random() * 4) / kindsOfARun;
   const rate = (): number => random() < 0.5 ? 0 : 0.05 + random() * 0.3;
-  const [losing, suggesting] = [rate(), rate()];
+  const [losing, repeating, suggesting] = [rate(), rate(), rate()];
   let together = false;
   const seen = new Map<string, { count: number; chosen: number; readonly habit: boolean }>();
   /** Whether a decision of probability `chance` for the first move of its kind falls on `move`; before `atOnce` seldom. */
@@ -437,6 +440,8 @@ export function exploring(random: () => number, spares: (move: Move) => boolean)
     scheduler: {
       pick: byRank(rankOf, () => false, falls),
       loses: (move) => decided(plan.lost, move, chosen("loses", move, losing) && !spares(move)),
+      // A Run knows the ID of a repeated input only while it is the last, so the next one judges the input anew, as if sent anew.
+      repeats: (move) => decided(plan.repeated, move, chosen("repeats", move, repeating) && !spares(move)),
       suggests: (move) => decided(plan.suggested, move, chosen("suggests", move, suggesting)),
     },
     atOnce: () => { together = true; },
