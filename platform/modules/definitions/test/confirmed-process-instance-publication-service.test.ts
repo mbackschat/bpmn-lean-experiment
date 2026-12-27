@@ -12,6 +12,7 @@ import type {
   ConfirmedProcessInstanceState as ConfirmedProcessInstanceStateValue,
 } from "@bpmn-lean/platform-definitions";
 import { readyStart } from "./support/direct-start-host.ts";
+import { judgedIn } from "./support/judged-row.ts";
 
 const publication = {
   instance: {
@@ -145,8 +146,7 @@ test("in-memory direct records snapshot, compare, and CAS exact command bytes", 
   );
 
   const starting = await repository.compareAndSetState(
-    publication.instance.processInstanceId,
-    ConfirmedProcessInstanceState.Reserved,
+    await judgedIn(ConfirmedProcessInstanceState.Reserved, repository.get(publication.instance.processInstanceId)),
     ConfirmedProcessInstanceState.Starting,
   );
   starting!.startCommandBytes!.fill(0);
@@ -241,8 +241,7 @@ test("startup reconciliation describes direct uncertain state without dispatch",
   };
   await repository.reserveDirect(direct);
   await repository.compareAndSetState(
-    publication.instance.processInstanceId,
-    ConfirmedProcessInstanceState.Reserved,
+    await judgedIn(ConfirmedProcessInstanceState.Reserved, repository.get(publication.instance.processInstanceId)),
     ConfirmedProcessInstanceState.Starting,
   );
   let starts = 0;
@@ -323,8 +322,7 @@ test("a request that loses the dispatch right never describes or demotes the own
   assert.deepEqual(host.calls, { starts: 0, describes: 0 });
   assert.notEqual(
     await repository.compareAndSetState(
-      publication.instance.processInstanceId,
-      ConfirmedProcessInstanceState.Starting,
+      await judgedIn(ConfirmedProcessInstanceState.Starting, repository.get(publication.instance.processInstanceId)),
       ConfirmedProcessInstanceState.Confirmed,
     ),
     null,
@@ -363,26 +361,20 @@ class DispatchRightLostRepository extends InMemoryConfirmedProcessInstanceReposi
   }
 
   override async compareAndSetState(
-    processInstanceId: string,
-    expected: ConfirmedProcessInstanceStateValue,
+    judged: ConfirmedProcessInstanceRecord,
     next: ConfirmedProcessInstanceStateValue,
   ): Promise<ConfirmedProcessInstanceRecord | null> {
     if (
       !this.#interposed &&
-      expected === ConfirmedProcessInstanceState.Reserved &&
+      judged.state === ConfirmedProcessInstanceState.Reserved &&
       next === ConfirmedProcessInstanceState.Starting
     ) {
       this.#interposed = true;
-      await super.compareAndSetState(processInstanceId, expected, next);
-      if (this.#ownerOutcome !== null) {
-        await super.compareAndSetState(
-          processInstanceId,
-          ConfirmedProcessInstanceState.Starting,
-          this.#ownerOutcome,
-        );
-      }
+      const owned = await super.compareAndSetState(judged, next);
+      assert(owned !== null);
+      if (this.#ownerOutcome !== null) await super.compareAndSetState(owned, this.#ownerOutcome);
     }
-    return await super.compareAndSetState(processInstanceId, expected, next);
+    return await super.compareAndSetState(judged, next);
   }
 }
 
@@ -411,24 +403,19 @@ class ConcurrentIndeterminateRepository extends InMemoryConfirmedProcessInstance
   }
 
   override async compareAndSetState(
-    processInstanceId: string,
-    expected: ConfirmedProcessInstanceStateValue,
+    judged: ConfirmedProcessInstanceRecord,
     next: ConfirmedProcessInstanceStateValue,
   ): Promise<ConfirmedProcessInstanceRecord | null> {
     if (
       !this.#interposed &&
-      expected === ConfirmedProcessInstanceState.Starting &&
+      judged.state === ConfirmedProcessInstanceState.Starting &&
       next === this.#target
     ) {
       this.#interposed = true;
-      await super.compareAndSetState(
-        processInstanceId,
-        ConfirmedProcessInstanceState.Starting,
-        ConfirmedProcessInstanceState.Indeterminate,
-      );
+      await super.compareAndSetState(judged, ConfirmedProcessInstanceState.Indeterminate);
       return null;
     }
-    return await super.compareAndSetState(processInstanceId, expected, next);
+    return await super.compareAndSetState(judged, next);
   }
 }
 

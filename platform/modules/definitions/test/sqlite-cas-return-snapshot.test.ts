@@ -13,6 +13,7 @@ import {
   SqliteDefinitionScheduleRepository,
   SqliteMessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
+import { judgedIn } from "./support/judged-row.ts";
 
 test("schedule CAS returns the row written even when a trigger immediately advances it", async () => {
   await withDatabaseFile("schedule-cas", async (databaseFile) => {
@@ -32,8 +33,7 @@ test("schedule CAS returns the row written even when a trigger immediately advan
       `);
 
       const changed = await repository.compareAndSet(
-        { processId: "Process_Timer", version: 1, scheduleId: "race" },
-        DefinitionScheduleState.Creating,
+        await judgedIn(DefinitionScheduleState.Creating, repository.get({ processId: "Process_Timer", version: 1, scheduleId: "race" })),
         { state: DefinitionScheduleState.CreatingHost },
       );
 
@@ -68,8 +68,7 @@ test("Message Start CAS returns the row written before a later state becomes vis
       `);
 
       const changed = await repository.compareAndSet(
-        "publication-race",
-        MessageStartPublicationState.Reserved,
+        await judgedIn(MessageStartPublicationState.Reserved, repository.get("publication-race")),
         MessageStartPublicationState.Starting,
       );
 
@@ -107,8 +106,7 @@ test("confirmed-instance CAS returns its own transition instead of a later state
       `);
 
       const changed = await repository.compareAndSetState(
-        "instance-race",
-        ConfirmedProcessInstanceState.Reserved,
+        await judgedIn(ConfirmedProcessInstanceState.Reserved, repository.get("instance-race")),
         ConfirmedProcessInstanceState.Starting,
       );
 

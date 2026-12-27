@@ -12,6 +12,8 @@ import type {
   PostgresqlDirectStartRecoveryStep,
 } from "@bpmn-lean/platform-definitions";
 
+import { judgedIn } from "./judged-row.ts";
+
 /** The PostgreSQL runtime of the worker's step, answering its queries about one publication from the local store. */
 export function rowRuntime(publications: MessageStartPublicationRepository, publicationId: string): PostgresqlRuntime {
   const bytes = (value: string) => Buffer.from(value, "utf8");
@@ -29,7 +31,7 @@ export function rowRuntime(publications: MessageStartPublicationRepository, publ
       if (/FROM bpmn_platform\.confirmed_process_instances/u.test(text)) return confirmed === null ? rows() : rows(confirmed);
       if (/^\s*UPDATE bpmn_platform\.message_start_publications/u.test(text)) {
         const [next, , expected] = values as readonly [MessageStartPublicationState, unknown, MessageStartPublicationState];
-        return await publications.compareAndSet(publicationId, expected, next) === null ? rows() : { rowCount: 1, rows: [] };
+        return await publications.compareAndSet(await judgedIn(expected, publications.get(publicationId)), next) === null ? rows() : { rowCount: 1, rows: [] };
       }
       if (!/^\s*SELECT \* FROM bpmn_platform\.message_start_publications/u.test(text)) throw new Error(`unexpected query ${text}`);
       const record = await publications.get(publicationId);
@@ -75,8 +77,7 @@ export function recoveryRuntime(repository: ConfirmedProcessInstanceRepository):
       }
       if (/^\s*UPDATE bpmn_platform\.confirmed_process_instances/u.test(text)) {
         const updated = await repository.compareAndSetState(
-          decoder.decode(values[1] as Uint8Array),
-          values[2] as ConfirmedProcessInstanceRecord["state"],
+          await judgedIn(values[2] as ConfirmedProcessInstanceRecord["state"], repository.get(decoder.decode(values[1] as Uint8Array))),
           values[0] as ConfirmedProcessInstanceRecord["state"],
         );
         return { rowCount: updated === null ? 0 : 1, rows: [] };

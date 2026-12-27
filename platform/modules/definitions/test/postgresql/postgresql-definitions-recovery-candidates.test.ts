@@ -28,6 +28,7 @@ import {
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 import { readyStart } from "../support/direct-start-host.ts";
+import { judgedIn } from "../support/judged-row.ts";
 
 test("PostgreSQL recovery candidate discovery has a bounded typed source", async () => {
   const queries: string[] = [];
@@ -169,13 +170,11 @@ if (baseUrl === undefined) {
     );
 
     await confirmed.compareAndSetState(
-      "direct-A",
-      ConfirmedProcessInstanceState.Reserved,
+      await judgedIn(ConfirmedProcessInstanceState.Reserved, confirmed.get("direct-A")),
       ConfirmedProcessInstanceState.Starting,
     );
     await confirmed.compareAndSetState(
-      "direct-A",
-      ConfirmedProcessInstanceState.Starting,
+      await judgedIn(ConfirmedProcessInstanceState.Starting, confirmed.get("direct-A")),
       ConfirmedProcessInstanceState.Confirmed,
     );
     let staleHostCalls = 0;
@@ -230,7 +229,7 @@ if (baseUrl === undefined) {
       await schedules.reserve(record);
       let current: "creating" | "creatingHost" | "scheduled" = "creating";
       for (const state of states) {
-        await schedules.compareAndSet(record.reference, current, { state });
+        await schedules.compareAndSet(await judgedIn(current, schedules.get(record.reference)), { state });
         current = state;
       }
       return record.reference;
@@ -239,7 +238,7 @@ if (baseUrl === undefined) {
     await reserve("waiting", hour, "creatingHost", "scheduled");
     const cancel = async (reference: Awaited<ReturnType<typeof reserve>>) => {
       await schedules.requestCancellation(reference);
-      await schedules.compareAndSet(reference, "cancelling", { state: "cancelled" });
+      await schedules.compareAndSet(await judgedIn("cancelling", schedules.get(reference)), { state: "cancelled" });
       return reference;
     };
     await cancel(await reserve("cancelled-before-due", -60_000, "creatingHost", "scheduled"));
@@ -374,21 +373,15 @@ async function storeStartedSchedule(
   record: NewDefinitionScheduleRecord,
 ): Promise<void> {
   await repository.reserve(record);
+  await repository.compareAndSet(await judgedIn("creating", repository.get(record.reference)), { state: "creatingHost" });
   await repository.compareAndSet(
-    record.reference,
-    "creating",
-    { state: "creatingHost" },
+    await judgedIn("creatingHost", repository.get(record.reference)),
+    { state: "started", processLocator: `bpmn-process-work-v1:execution%3A${record.reference.scheduleId}` },
   );
   await repository.compareAndSet(
-    record.reference,
-    "creatingHost",
-    {
-      state: "started",
-      processLocator:
-        `bpmn-process-work-v1:execution%3A${record.reference.scheduleId}`,
-    },
+    await judgedIn("started", repository.get(record.reference)),
+    { state: "started", cleanupComplete: true },
   );
-  await repository.markCleanupComplete(record.reference, "started");
 }
 
 function messageRecord(
@@ -416,13 +409,11 @@ async function storeAcceptedMessage(
   publicationId: string,
 ): Promise<void> {
   await repository.compareAndSet(
-    publicationId,
-    MessageStartPublicationState.Reserved,
+    await judgedIn(MessageStartPublicationState.Reserved, repository.get(publicationId)),
     MessageStartPublicationState.Starting,
   );
   await repository.compareAndSet(
-    publicationId,
-    MessageStartPublicationState.Starting,
+    await judgedIn(MessageStartPublicationState.Starting, repository.get(publicationId)),
     MessageStartPublicationState.Accepted,
   );
 }

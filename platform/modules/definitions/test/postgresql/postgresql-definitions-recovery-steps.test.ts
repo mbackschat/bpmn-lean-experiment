@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -60,6 +61,8 @@ import { recoverThroughWorker, registerMessageStartSentRowsContract } from "../s
 import { registerScheduleCancellationContract } from "../support/definition-schedule-cancellation-contract.ts";
 import { recoverScheduleThroughWorker, registerScheduleEngineChangeContract } from "../support/definition-schedule-engine-change-contract.ts";
 import { readyStart } from "../support/direct-start-host.ts";
+import { judgedIn } from "../support/judged-row.ts";
+import { judgedRowMetadata, registerJudgedRowContract } from "../support/judged-row-contract.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -258,10 +261,10 @@ if (baseUrl === undefined) {
     assert.equal((await schedules.get(record.reference))?.state, "creatingHost");
     await apply(runtime, observed);
     assert.equal((await schedules.get(record.reference))?.state, "scheduled");
-    await schedules.compareAndSet(record.reference, "scheduled", {
-      state: "started",
-      processLocator: "bpmn-process-work-v1:execution%00%F0%9F%98%80",
-    });
+    await schedules.compareAndSet(
+      await judgedIn("scheduled", schedules.get(record.reference)),
+      { state: "started", processLocator: "bpmn-process-work-v1:execution%00%F0%9F%98%80" },
+    );
 
     const lostCleanup = await recovery.prepare(scheduleKey(record));
     assert.equal(deleteCalls, 1);
@@ -285,7 +288,7 @@ if (baseUrl === undefined) {
     const confirmed = new PostgresqlConfirmedProcessInstanceRepository(runtime);
     const record = scheduleRecord(definition, "refused", "refused-instance");
     await schedules.reserve(record);
-    await schedules.compareAndSet(record.reference, "creating", { state: "creatingHost" });
+    await schedules.compareAndSet(await judgedIn("creating", schedules.get(record.reference)), { state: "creatingHost" });
     let inspected: DefinitionScheduleHostResult = { phase: DefinitionScheduleHostPhase.Firing, paused: false };
     let deleteCalls = 0;
     const recovery = new PostgresqlDefinitionScheduleRecoveryStep({
@@ -340,6 +343,34 @@ if (baseUrl === undefined) {
   };
   registerScheduleEngineChangeContract("the shared platform", openSchedules);
   registerScheduleCancellationContract("the shared platform", openSchedules);
+  registerJudgedRowContract("the shared platform", true, async () => {
+    await resetDatabase(runtime);
+    const bytes = new TextEncoder().encode("judged rows");
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    await artifacts.put({ sha256, bytes });
+    const definition = await new PostgresqlDefinitionRepository(runtime).allocateNext(judgedRowMetadata({
+      kind: "bpmnSource", id: "source", sha256, byteLength: bytes.byteLength, declaredEncoding: null, decodedAs: "UTF-8",
+    }));
+    return {
+      definition,
+      publications: new PostgresqlMessageStartPublicationRepository(runtime),
+      schedules: new PostgresqlDefinitionScheduleRepository(runtime),
+      instances: new PostgresqlConfirmedProcessInstanceRepository(runtime),
+      read: async ({ table, key, id }) => {
+        const { rows: [row] } = await runtime.query({
+          text: `SELECT * FROM bpmn_platform.${table} WHERE ${key} = $1`, values: [Buffer.from(id)],
+        });
+        assert(row !== undefined);
+        return row;
+      },
+      rewrite: async ({ table, key, id }, column, value) => {
+        await runtime.query({
+          text: `UPDATE bpmn_platform.${table} SET ${column} = $1 WHERE ${key} = $2`, values: [value, Buffer.from(id)],
+        });
+      },
+      close: async () => undefined,
+    };
+  });
 
   async function retainedSchedule(operation: "createOrCompare" | "inspect") {
     await resetDatabase(runtime);
@@ -347,8 +378,8 @@ if (baseUrl === undefined) {
     const schedules = new PostgresqlDefinitionScheduleRepository(runtime);
     const record = scheduleRecord(definition, "classification", "classification-instance");
     await schedules.reserve(record);
-    await schedules.compareAndSet(record.reference, "creating", { state: "creatingHost" });
-    if (operation === "inspect") await schedules.compareAndSet(record.reference, "creatingHost", { state: "scheduled" });
+    await schedules.compareAndSet(await judgedIn("creating", schedules.get(record.reference)), { state: "creatingHost" });
+    if (operation === "inspect") await schedules.compareAndSet(await judgedIn("creatingHost", schedules.get(record.reference)), { state: "scheduled" });
     const before = await schedules.get(record.reference);
     const calls: string[] = [];
     const host: PostgresqlDefinitionScheduleRecoveryStepOptions["host"] = {

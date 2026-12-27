@@ -7,8 +7,11 @@ import { test } from "node:test";
 
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import {
+  ConfirmedProcessInstanceIntegrityError,
+  ConfirmedProcessInstancePublicationService,
   ConfirmedProcessInstanceState,
   decodeDefinitionsRecoveryCandidateKey,
+  DefinitionScheduleService,
   DefinitionScheduleState,
   DefinitionsRecoveryFamily,
   encodeDefinitionsRecoveryCandidateKey,
@@ -32,6 +35,7 @@ import type {
 } from "@bpmn-lean/platform-definitions";
 
 import { ByteKeyedPostgresql } from "./support/byte-keyed-postgresql.ts";
+import { judgedIn } from "./support/judged-row.ts";
 
 const mark = "\uFEFF";
 /** Each beside `x`, which is what is left of the first when a decoder takes U+FEFF for a byte order mark. */
@@ -109,9 +113,12 @@ for (const [store, open] of stores) {
         assert.equal((await schedules.reserve(schedule(each))).record.reference.scheduleId, each);
         assert.equal((await instances.reserveDirect(instance(each))).record.instance.processInstanceId, each);
       }
-      assert.equal((await publications.compareAndSet(id, "reserved", "starting"))?.publicationId, id);
-      assert.equal((await schedules.compareAndSet(scheduleReference(id), "creating", { state: "creatingHost" }))?.reference.scheduleId, id);
-      assert.equal((await instances.compareAndSetState(id, "reserved", "starting"))?.instance.processInstanceId, id);
+      assert.equal((await publications.compareAndSet(await judgedIn("reserved", publications.get(id)), "starting"))?.publicationId, id);
+      assert.equal((await schedules.compareAndSet(
+        await judgedIn("creating", schedules.get(scheduleReference(id))),
+        { state: "creatingHost" },
+      ))?.reference.scheduleId, id);
+      assert.equal((await instances.compareAndSetState(await judgedIn("reserved", instances.get(id)), "starting"))?.instance.processInstanceId, id);
 
       assert.deepEqual(await publications.get(id), { ...publication(id), state: MessageStartPublicationState.Starting });
       assert.equal((await schedules.get(scheduleReference(id)))?.state, DefinitionScheduleState.CreatingHost);
@@ -164,7 +171,12 @@ test("a store that answers with another identity's row has nothing written, foll
     await schedules.reserve(schedule(id));
     await instances.reserveDirect(instance(id));
   }
-  await schedules.compareAndSet(scheduleReference("asked"), "creating", { state: "creatingHost" });
+  await schedules.compareAndSet(await judgedIn("creating", schedules.get(scheduleReference("asked"))), { state: "creatingHost" });
+  const judged = {
+    publication: await judgedIn("reserved", publications.get("asked")),
+    schedule: await judgedIn("creatingHost", schedules.get(scheduleReference("asked"))),
+    instance: await judgedIn("reserved", instances.get("asked")),
+  };
   const table = (row: PostgresqlRow) => "publication_id" in row
     ? "message_start_publications"
     : "schedule_id" in row ? "definition_schedules" : "confirmed_process_instances";
@@ -177,10 +189,12 @@ test("a store that answers with another identity's row has nothing written, foll
     () => schedules.get(scheduleReference("asked")),
     () => schedules.reserve(schedule("asked")),
     () => schedules.requestCancellation(scheduleReference("asked")),
-    () => schedules.compareAndSet(scheduleReference("asked"), "creating", { state: "creatingHost" }),
-    () => schedules.markCleanupComplete(scheduleReference("asked"), "creating"),
+    () => schedules.compareAndSet(judged.schedule, { state: "scheduled" }),
     () => instances.get("asked"),
     () => instances.reserveDirect(instance("asked")),
+    () => publications.compareAndSet(judged.publication, "starting"),
+    () => instances.compareAndSetState(judged.instance, "starting"),
+    () => instances.acknowledge(judged.instance, "work"),
   ];
   for (const read of reads) await assert.rejects(read(), /another \w+'s row|failed integrity validation/u, String(read));
 
@@ -197,9 +211,6 @@ test("a store that answers with another identity's row has nothing written, foll
   }));
   assert.equal(step.kind, PostgresqlDefinitionsRecoveryStepKind.Fail);
   assert.deepEqual([started, stored.writes], [[], []]);
-
-  await assert.rejects(publications.compareAndSet("asked", "reserved", "starting"));
-  await assert.rejects(instances.compareAndSetState("asked", "reserved", "starting"));
 });
 
 test("a start of the local platform reports each open row whose identity cannot be read and recovers its sibling", async () => {
@@ -249,16 +260,71 @@ test("the shared store reports each open row whose identity cannot be read and l
   assert.equal(reported.length, 2);
 });
 
-test("a start that another process rewrote meanwhile is not accepted on the dispatch's answer", async () => {
-  const stored = new ByteKeyedPostgresql();
-  const { publications } = overPostgresql(stored.runtime);
-  await publications.reserve(publication("a"));
-  const service = publicationService(publications, [], async () => {
-    const row = stored.rows("message_start_publications")[0]!;
-    row.state = "indeterminate";
-    row.intent_sha256 = "9".repeat(64);
+for (const state of ["starting", "indeterminate"]) {
+  test(`a Message start rewritten meanwhile and left ${state} is not accepted on the dispatch's answer`, async () => {
+    const stored = new ByteKeyedPostgresql();
+    const { publications } = overPostgresql(stored.runtime);
+    await publications.reserve(publication("a"));
+    const service = publicationService(publications, [], async () => {
+      Object.assign(stored.rows("message_start_publications")[0]!, { state, intent_sha256: "9".repeat(64) });
+    });
+    assert.equal((await service.get("a"))?.status, "indeterminate");
   });
-  assert.equal((await service.get("a"))?.status, "indeterminate");
+
+  test(`a direct start rewritten meanwhile and left ${state} is not confirmed on the dispatch's answer`, async () => {
+    const stored = new ByteKeyedPostgresql();
+    const { instances } = overPostgresql(stored.runtime);
+    const row = () => stored.rows("confirmed_process_instances")[0]!;
+    const service = new ConfirmedProcessInstancePublicationService({
+      repository: instances,
+      operate: { recordConfirmedProcessInstance: async () => assert.fail("nothing is confirmed") },
+      work: { recordConfirmedProcessInstance: async () => assert.fail("nothing is confirmed") },
+    });
+    await assert.rejects(service.startDirect(instance("a"), {
+      ready: async () => ({ status: "ready", start: async () => {
+        Object.assign(row(), { state, direct_intent_json: JSON.stringify({ protocol: "direct-start-v1", intentSha256: "9".repeat(64) }) });
+        return { status: "started" };
+      } }),
+      describe: async () => ({ status: "missing" }),
+    }), ConfirmedProcessInstanceIntegrityError);
+    assert.equal(row().state, state);
+  });
+}
+
+test("a delivery is acknowledged for the instance that was delivered, and not for one written over it meanwhile", async () => {
+  const stored = new ByteKeyedPostgresql();
+  const { instances } = overPostgresql(stored.runtime);
+  const row = () => stored.rows("confirmed_process_instances")[0]!;
+  const service = new ConfirmedProcessInstancePublicationService({
+    repository: instances,
+    operate: { recordConfirmedProcessInstance: async () => { row().work_locator = Buffer.from("locator:other"); } },
+    work: { recordConfirmedProcessInstance: async () => undefined },
+  });
+  await assert.rejects(service.publishConfirmed({ instance: instance("a").instance, locator: "locator:a" }), ConfirmedProcessInstanceIntegrityError);
+  assert.deepEqual([row().operate_pending, row().work_pending], [true, true]);
+});
+
+test("a Schedule rewritten while the host answered for it is asked about anew", async () => {
+  const stored = new ByteKeyedPostgresql();
+  const { schedules } = overPostgresql(stored.runtime);
+  await schedules.reserve(schedule("a"));
+  const asked: string[] = [];
+  const service = new DefinitionScheduleService({
+    ...readerDependencies([]), schedules,
+    host: {
+      createOrCompare: async ({ hostScheduleId }: Readonly<{ hostScheduleId: string }>) => {
+        asked.push(hostScheduleId);
+        stored.rows("definition_schedules")[0]!.host_schedule_id = Buffer.from("host:other");
+        return { phase: "pending", paused: false };
+      },
+    } as never,
+    identities: { hostScheduleId: (reference) => `host:${reference.scheduleId}` },
+    now: () => 0,
+    confirmedInstances: {} as never,
+    locators: { canonicalLocator: (id) => `locator:${id}` },
+  });
+  assert.equal((await service.get(scheduleReference("a")))?.status, "scheduled");
+  assert.deepEqual(asked, ["host:a", "host:other"]);
 });
 
 function readerDependencies(started: string[], sent: () => Promise<void> = async () => undefined) {

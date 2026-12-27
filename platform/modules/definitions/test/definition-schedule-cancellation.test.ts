@@ -4,6 +4,7 @@ import type { DefinitionMetadata, DefinitionScheduleReference, DefinitionSchedul
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { registerScheduleCancellationContract } from "./support/definition-schedule-cancellation-contract.ts";
+import { judgedIn } from "./support/judged-row.ts";
 import { recoverScheduleThroughWorker } from "./support/definition-schedule-engine-change-contract.ts";
 import type { EngineChangeScheduleStore } from "./support/definition-schedule-engine-change-contract.ts";
 
@@ -49,7 +50,7 @@ function rowRuntime(schedules: EngineChangeScheduleStore["schedules"], reference
       if (/^\s*UPDATE bpmn_platform\.definition_schedules/u.test(text)) {
         const [state, cleanupComplete, cancellationOrigin, locator, refusalCode] =
           values as readonly [DefinitionScheduleState, boolean, "creatingHost" | "scheduled" | null, Buffer | null, string | null];
-        const updated = await schedules.compareAndSet(reference, values[8] as DefinitionScheduleState,
+        const updated = await schedules.compareAndSet(await judgedIn(values[8] as DefinitionScheduleState, schedules.get(reference)),
           { state, cleanupComplete, cancellationOrigin, processLocator: locator?.toString("utf8") ?? null, refusalCode });
         return updated === null ? rows() : { rowCount: 1, rows: [] };
       }

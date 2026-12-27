@@ -17,6 +17,7 @@ import type {
   DirectProcessInstanceReadiness,
   DirectProcessInstanceReservation,
 } from "./confirmed-process-instance-contracts.js";
+import { sameStart } from "./confirmed-process-instance-values.js";
 
 export type ConfirmedProcessInstancePublicationDependencies = Readonly<{
   repository: ConfirmedProcessInstanceRepository;
@@ -76,14 +77,13 @@ export class ConfirmedProcessInstancePublicationService {
         return { record, unready: new DiagnosedFailure(FailureDiagnosis.EngineStartUndecided) };
       }
       const next = await this.#repository.compareAndSetState(
-        record.instance.processInstanceId,
-        ConfirmedProcessInstanceState.Reserved,
+        record,
         readiness.status === "ready"
           ? ConfirmedProcessInstanceState.Starting
           : ConfirmedProcessInstanceState.IntegrityFailure,
       );
       if (next === null) {
-        record = await this.#requireRecord(record.instance.processInstanceId);
+        record = await this.#requireStart(record);
       } else if (readiness.status === "ready") {
         record = next;
         dispatch = readiness;
@@ -127,7 +127,7 @@ export class ConfirmedProcessInstancePublicationService {
     switch (record.state) {
       case ConfirmedProcessInstanceState.Confirmed:
         await this.#deliver(record);
-        return await this.#requireRecord(record.instance.processInstanceId);
+        return await this.#requireStart(record);
       case ConfirmedProcessInstanceState.IntegrityFailure:
         throw new ConfirmedProcessInstanceIntegrityError(
           record.instance.processInstanceId,
@@ -240,10 +240,9 @@ export class ConfirmedProcessInstancePublicationService {
       case "unavailable":
         if (record.state === ConfirmedProcessInstanceState.Starting) {
           return (await this.#repository.compareAndSetState(
-            record.instance.processInstanceId,
-            ConfirmedProcessInstanceState.Starting,
+            record,
             ConfirmedProcessInstanceState.Indeterminate,
-          )) ?? await this.#requireRecord(record.instance.processInstanceId);
+          )) ?? await this.#requireStart(record);
         }
         return record;
       case "notCommitted":
@@ -300,13 +299,10 @@ export class ConfirmedProcessInstancePublicationService {
         case ConfirmedProcessInstanceState.Starting:
         case ConfirmedProcessInstanceState.Indeterminate: {
           const updated = await this.#repository.compareAndSetState(
-            current.instance.processInstanceId,
-            current.state,
+            current,
             target,
           );
-          current = updated ?? await this.#requireRecord(
-            current.instance.processInstanceId,
-          );
+          current = updated ?? await this.#requireStart(current);
           break;
         }
         case ConfirmedProcessInstanceState.Reserved:
@@ -338,31 +334,32 @@ export class ConfirmedProcessInstancePublicationService {
         locator: record.locator,
       });
       record = (await this.#repository.acknowledge(
-        record.instance.processInstanceId,
+        record,
         "operate",
-      )) ?? await this.#requireRecord(record.instance.processInstanceId);
+      )) ?? await this.#requireStart(record);
     }
     if (record.workPending) {
       await this.#work.recordConfirmedProcessInstance({
         instance: structuredClone(record.instance),
         locator: record.locator,
       });
-      await this.#repository.acknowledge(
-        record.instance.processInstanceId,
-        "work",
-      );
+      if (await this.#repository.acknowledge(record, "work") === null) {
+        await this.#requireStart(record);
+      }
     }
     return structuredClone(record.instance);
   }
 
-  async #requireRecord(
-    processInstanceId: string,
+  /** The row as it is stored now, which must still hold the start `judged` holds: no finding about that one says anything of another. */
+  async #requireStart(
+    judged: ConfirmedProcessInstanceRecord,
   ): Promise<ConfirmedProcessInstanceRecord> {
+    const { processInstanceId } = judged.instance;
     const record = await this.#repository.get(processInstanceId);
-    if (record === null) {
+    if (record === null || !sameStart(record, judged)) {
       throw new ConfirmedProcessInstanceIntegrityError(
         processInstanceId,
-        "the durable record is missing",
+        record === null ? "the durable record is missing" : "the durable record holds another start than the one judged",
       );
     }
     return record;

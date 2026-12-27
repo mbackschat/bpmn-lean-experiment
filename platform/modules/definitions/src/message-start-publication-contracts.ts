@@ -69,9 +69,9 @@ export interface MessageStartPublicationRepository {
    * itself cannot be read goes to `reportUnreadable`.
    */
   listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>>;
+  /** Moves the row only while it is exactly `judged`, whose every field its caller may have relied on; `null` when it is another. */
   compareAndSet(
-    publicationId: string,
-    expected: MessageStartPublicationState,
+    judged: MessageStartPublicationRecord,
     next: MessageStartPublicationState,
   ): Promise<MessageStartPublicationRecord | null>;
 }

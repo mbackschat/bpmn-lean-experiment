@@ -25,10 +25,8 @@ import {
 import type {
   PostgresqlDefinitionsRecoveryStepResult,
 } from "./postgresql-definitions-recovery-step.js";
-import {
-  readConfirmedRecoveryRecord,
-  sameConfirmedRecord,
-} from "./postgresql-confirmed-process-instance-recovery-storage.js";
+import { sameConfirmedRecord } from "./confirmed-process-instance-values.js";
+import { readConfirmedRecoveryRecord } from "./postgresql-confirmed-process-instance-recovery-storage.js";
 import { encodePostgresqlText } from "./postgresql-definition-values.js";
 
 export type PostgresqlConfirmedRegistrationSubscriber = Readonly<{
@@ -101,7 +99,7 @@ export class PostgresqlConfirmedRegistrationRecoveryStep {
       expected.instance.processInstanceId,
       true,
     );
-    if (!sameConfirmedRecord(current, expected)) return;
+    if (current === null || !sameConfirmedRecord(current, expected)) return;
     const publication = {
       instance: structuredClone(expected.instance),
       locator: expected.locator,

@@ -13,8 +13,10 @@ import type {
 import {
   requireAllowedTransition,
   requireDirectEvidencePair,
+  sameConfirmedRecord,
   sameIntent,
   samePublication,
+  sameStart,
   sameStartCommandBytes,
   snapshotConfirmedPublication,
   snapshotDirectIntent,
@@ -85,13 +87,13 @@ export class InMemoryConfirmedProcessInstanceRepository
   }
 
   async compareAndSetState(
-    processInstanceId: string,
-    expected: ConfirmedProcessInstanceState,
+    judged: ConfirmedProcessInstanceRecord,
     next: ConfirmedProcessInstanceState,
   ): Promise<ConfirmedProcessInstanceRecord | null> {
-    requireAllowedTransition(expected, next);
+    requireAllowedTransition(judged.state, next);
+    const { processInstanceId } = judged.instance;
     const existing = this.#records.get(processInstanceId);
-    if (existing === undefined || existing.state !== expected) {
+    if (existing === undefined || !sameConfirmedRecord(existing, judged)) {
       return null;
     }
     const updated = {
@@ -106,13 +108,15 @@ export class InMemoryConfirmedProcessInstanceRepository
   }
 
   async acknowledge(
-    processInstanceId: string,
+    delivered: ConfirmedProcessInstanceRecord,
     subscriber: ConfirmedProcessInstanceSubscriber,
   ): Promise<ConfirmedProcessInstanceRecord | null> {
+    const { processInstanceId } = delivered.instance;
     const existing = this.#records.get(processInstanceId);
     if (
       existing === undefined ||
-      existing.state !== ConfirmedProcessInstanceState.Confirmed
+      existing.state !== ConfirmedProcessInstanceState.Confirmed ||
+      !sameStart(existing, delivered)
     ) {
       return null;
     }

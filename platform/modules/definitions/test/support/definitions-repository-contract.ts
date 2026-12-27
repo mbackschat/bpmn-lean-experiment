@@ -29,6 +29,7 @@ import type {
   MessageStartPublicationRepository,
   NewDefinitionMetadata,
 } from "@bpmn-lean/platform-definitions";
+import { judgedIn } from "./judged-row.ts";
 
 export type DefinitionsRepositoryContractFixture = Readonly<{
   definitions: DefinitionRepository & DefinitionEngineRegistrationRepository & HumanTaskCatalogRepository;
@@ -219,20 +220,17 @@ export function registerDefinitionsRepositoryContract(
       );
       const winners = await Promise.all([
         confirmed.compareAndSetState(
-          publication.instance.processInstanceId,
-          ConfirmedProcessInstanceState.Reserved,
+          await judgedIn(ConfirmedProcessInstanceState.Reserved, confirmed.get(publication.instance.processInstanceId)),
           ConfirmedProcessInstanceState.Starting,
         ),
         confirmed.compareAndSetState(
-          publication.instance.processInstanceId,
-          ConfirmedProcessInstanceState.Reserved,
+          await judgedIn(ConfirmedProcessInstanceState.Reserved, confirmed.get(publication.instance.processInstanceId)),
           ConfirmedProcessInstanceState.Starting,
         ),
       ]);
       assert.equal(winners.filter((value) => value !== null).length, 1);
       const confirmedRecord = await confirmed.compareAndSetState(
-        publication.instance.processInstanceId,
-        ConfirmedProcessInstanceState.Starting,
+        await judgedIn(ConfirmedProcessInstanceState.Starting, confirmed.get(publication.instance.processInstanceId)),
         ConfirmedProcessInstanceState.Confirmed,
       );
       assert.equal(confirmedRecord?.operatePending, true);
@@ -245,7 +243,7 @@ export function registerDefinitionsRepositoryContract(
         exactStartCommand,
       );
       const afterOperate = await confirmed.acknowledge(
-        publication.instance.processInstanceId,
+        await judgedIn("confirmed", confirmed.get(publication.instance.processInstanceId)),
         "operate",
       );
       assert.equal(afterOperate?.operatePending, false);
@@ -291,7 +289,7 @@ export function registerDefinitionsRepositoryContract(
         ["A", "confirmed-instance", "\ue000", "😀"],
       );
       const fullyAcknowledged = await confirmed.acknowledge(
-        publication.instance.processInstanceId,
+        await judgedIn("confirmed", confirmed.get(publication.instance.processInstanceId)),
         "work",
       );
       assert.equal(fullyAcknowledged?.operatePending, false);
@@ -323,8 +321,7 @@ export function registerDefinitionsRepositoryContract(
       }
       await assert.rejects(
         messages.compareAndSet(
-          first.publicationId,
-          MessageStartPublicationState.Reserved,
+          await judgedIn(MessageStartPublicationState.Reserved, messages.get(first.publicationId)),
           MessageStartPublicationState.Accepted,
         ),
         /illegal Message Start publication transition/u,
@@ -335,27 +332,23 @@ export function registerDefinitionsRepositoryContract(
       );
       const winners = await Promise.all([
         messages.compareAndSet(
-          first.publicationId,
-          MessageStartPublicationState.Reserved,
+          await judgedIn(MessageStartPublicationState.Reserved, messages.get(first.publicationId)),
           MessageStartPublicationState.Starting,
         ),
         messages.compareAndSet(
-          first.publicationId,
-          MessageStartPublicationState.Reserved,
+          await judgedIn(MessageStartPublicationState.Reserved, messages.get(first.publicationId)),
           MessageStartPublicationState.Starting,
         ),
       ]);
       assert.equal(winners.filter((value) => value !== null).length, 1);
       const accepted = await messages.compareAndSet(
-        first.publicationId,
-        MessageStartPublicationState.Starting,
+        await judgedIn(MessageStartPublicationState.Starting, messages.get(first.publicationId)),
         MessageStartPublicationState.Accepted,
       );
       assert.equal(accepted?.state, MessageStartPublicationState.Accepted);
       await assert.rejects(
         messages.compareAndSet(
-          first.publicationId,
-          MessageStartPublicationState.Accepted,
+          await judgedIn(MessageStartPublicationState.Accepted, messages.get(first.publicationId)),
           MessageStartPublicationState.Starting,
         ),
         /illegal Message Start publication transition/u,
@@ -467,8 +460,14 @@ export function registerRetainedOverlayRecoveryContract(
   }
   test(`${label}: indeterminate nonnull-overlay recovery describes only when retained artifacts are unavailable`, async () => {
     await reserved(async ({ fixture, instance, calls, descriptions, host }) => {
-      await fixture.confirmed.compareAndSetState(instance.processInstanceId, "reserved", "starting");
-      await fixture.confirmed.compareAndSetState(instance.processInstanceId, "starting", "indeterminate");
+      await fixture.confirmed.compareAndSetState(
+        await judgedIn("reserved", fixture.confirmed.get(instance.processInstanceId)),
+        "starting",
+      );
+      await fixture.confirmed.compareAndSetState(
+        await judgedIn("starting", fixture.confirmed.get(instance.processInstanceId)),
+        "indeterminate",
+      );
       await fixture.removeArtifact(overlayIdentity.sha256);
       fixture.artifacts.get = async () => { assert.fail("already-dispatched recovery must not read artifacts"); };
       await fixture.recover(host, instance.processInstanceId);

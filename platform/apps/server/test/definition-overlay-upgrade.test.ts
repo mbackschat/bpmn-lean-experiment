@@ -28,10 +28,12 @@ test("populated previous SQLite schemas upgrade to strict current Definitions, s
     definitions.close();
     let confirmed = new SqliteConfirmedProcessInstanceRepository(definitionsFile);
     for (const processInstanceId of ["reserved-🚀\u0000", "uncertain-🚀\u0000"]) {
-      await confirmed.reserveDirect({ instance: { processInstanceId, definition }, locator: "opaque-" + processInstanceId, intent, startCommandBytes: command });
+      const { record } = await confirmed.reserveDirect({ instance: { processInstanceId, definition }, locator: "opaque-" + processInstanceId, intent, startCommandBytes: command });
+      if (!processInstanceId.startsWith("uncertain")) continue;
+      const starting = await confirmed.compareAndSetState(record, "starting");
+      assert(starting !== null);
+      await confirmed.compareAndSetState(starting, "indeterminate");
     }
-    await confirmed.compareAndSetState("uncertain-🚀\u0000", "reserved", "starting");
-    await confirmed.compareAndSetState("uncertain-🚀\u0000", "starting", "indeterminate");
     confirmed.close();
     const publicInstance = { processInstanceId: "retained-🚀\u0000", definition };
     let work = new SqliteWorkRepository(workFile);

@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import type {
   PostgresqlRuntime,
   PostgresqlSession,
@@ -156,37 +158,36 @@ export class PostgresqlDefinitionScheduleRepository
   }
 
   async compareAndSet(
-    reference: DefinitionScheduleReference,
-    expected: DefinitionScheduleState,
+    judged: DefinitionScheduleRecord,
     transition: DefinitionScheduleTransition,
   ): Promise<DefinitionScheduleRecord | null> {
-    const current = await this.get(reference);
-    if (current === null || current.state !== expected) return null;
-    const next = applyTransition(current, transition);
-    requireLegalTransition(current, next);
-    const result = await this.#runtime.query({
-      text: `
-        UPDATE bpmn_platform.definition_schedules
-        SET state = $1, cleanup_complete = $2, cancellation_origin = $3,
-          process_locator = $4, refusal_code = $5
-        WHERE process_id = $6 AND version = $7 AND schedule_id = $8
-          AND state = $9
-        RETURNING *
-      `,
-      values: [
-        next.state,
-        next.cleanupComplete,
-        next.cancellationOrigin,
-        encodeNullablePostgresqlText(next.processLocator),
-        next.refusalCode,
-        encodePostgresqlText(reference.processId),
-        reference.version,
-        encodePostgresqlText(reference.scheduleId),
-        expected,
-      ],
+    const { reference } = judged;
+    const next = applyTransition(judged, transition);
+    requireLegalTransition(judged, next);
+    return await this.#runtime.transaction(async (session) => {
+      if (!isDeepStrictEqual(await getRecord(session, reference, true), judged)) return null;
+      const result = await session.query({
+        text: `
+          UPDATE bpmn_platform.definition_schedules
+          SET state = $1, cleanup_complete = $2, cancellation_origin = $3,
+            process_locator = $4, refusal_code = $5
+          WHERE process_id = $6 AND version = $7 AND schedule_id = $8
+          RETURNING *
+        `,
+        values: [
+          next.state,
+          next.cleanupComplete,
+          next.cancellationOrigin,
+          encodeNullablePostgresqlText(next.processLocator),
+          next.refusalCode,
+          encodePostgresqlText(reference.processId),
+          reference.version,
+          encodePostgresqlText(reference.scheduleId),
+        ],
+      });
+      const row = result.rows[0];
+      return row === undefined ? null : requireOwnSchedule(reference, decodeRecord(row));
     });
-    const row = result.rows[0];
-    return row === undefined ? null : requireOwnSchedule(reference, decodeRecord(row));
   }
 
   async requestCancellation(
@@ -224,19 +225,6 @@ export class PostgresqlDefinitionScheduleRepository
         );
       }
       return requireOwnSchedule(reference, decodeRecord(row));
-    });
-  }
-
-  async markCleanupComplete(
-    reference: DefinitionScheduleReference,
-    expected: DefinitionScheduleState,
-  ): Promise<DefinitionScheduleRecord | null> {
-    const current = await this.get(reference);
-    if (current === null || current.state !== expected) return null;
-    if (current.cleanupComplete) return current;
-    return await this.compareAndSet(reference, expected, {
-      state: expected,
-      cleanupComplete: true,
     });
   }
 }

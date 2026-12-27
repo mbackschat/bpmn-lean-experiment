@@ -3,6 +3,7 @@ import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./def
 import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 
 import type {
   DefinitionMetadata,
@@ -19,6 +20,7 @@ import {
 } from "./definition-schedule-contracts.js";
 import { requireCanonicalDueAt, requireOwnSchedule } from "./definition-schedule-values.js";
 import { requireDefinitionDatabaseSchemaEpoch } from "./database-schema-epoch.js";
+import { immediately } from "./sqlite-immediate-transaction.js";
 import type {
   DefinitionScheduleCancellationOrigin,
   DefinitionScheduleRecord,
@@ -119,34 +121,32 @@ implements DefinitionScheduleRepository {
   }
 
   async compareAndSet(
-    reference: DefinitionScheduleReference,
-    expected: DefinitionScheduleRecord["state"],
+    judged: DefinitionScheduleRecord,
     transition: DefinitionScheduleTransition,
   ): Promise<DefinitionScheduleRecord | null> {
-    const current = this.#get(reference);
-    if (current === null || current.state !== expected) {
-      return null;
-    }
-    const next = applyTransition(current, transition);
-    requireLegalTransition(current, next);
-    const row = this.#database.prepare(`
-      UPDATE definition_schedules
-      SET state = ?, cleanup_complete = ?, cancellation_origin = ?,
-        process_locator = ?, refusal_code = ?
-      WHERE process_id = ? AND version = ? AND schedule_id = ? AND state = ?
-      RETURNING *
-    `).get(
-      next.state,
-      next.cleanupComplete ? 1 : 0,
-      next.cancellationOrigin,
-      next.processLocator,
-      next.refusalCode,
-      reference.processId,
-      reference.version,
-      reference.scheduleId,
-      expected,
-    );
-    return row === undefined ? null : requireOwnSchedule(reference, decodeRecord(row));
+    const { reference } = judged;
+    const next = applyTransition(judged, transition);
+    requireLegalTransition(judged, next);
+    return immediately(this.#database, () => {
+      if (!isDeepStrictEqual(this.#get(reference), judged)) return null;
+      const row = this.#database.prepare(`
+        UPDATE definition_schedules
+        SET state = ?, cleanup_complete = ?, cancellation_origin = ?,
+          process_locator = ?, refusal_code = ?
+        WHERE process_id = ? AND version = ? AND schedule_id = ?
+        RETURNING *
+      `).get(
+        next.state,
+        next.cleanupComplete ? 1 : 0,
+        next.cancellationOrigin,
+        next.processLocator,
+        next.refusalCode,
+        reference.processId,
+        reference.version,
+        reference.scheduleId,
+      );
+      return row === undefined ? null : requireOwnSchedule(reference, decodeRecord(row));
+    });
   }
 
   async requestCancellation(
@@ -210,23 +210,6 @@ implements DefinitionScheduleRepository {
       }
       throw error;
     }
-  }
-
-  async markCleanupComplete(
-    reference: DefinitionScheduleReference,
-    expected: DefinitionScheduleRecord["state"],
-  ): Promise<DefinitionScheduleRecord | null> {
-    const current = this.#get(reference);
-    if (current === null || current.state !== expected) {
-      return null;
-    }
-    if (current.cleanupComplete) {
-      return current;
-    }
-    return await this.compareAndSet(reference, expected, {
-      state: expected,
-      cleanupComplete: true,
-    });
   }
 
   close(): void {

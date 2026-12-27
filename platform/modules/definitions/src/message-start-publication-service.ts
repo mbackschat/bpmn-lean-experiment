@@ -361,13 +361,12 @@ export class MessageStartPublicationService {
     return record;
   }
 
-  /** The observed row in its next state, `null` when it no longer was in the observed one. */
+  /** The observed row in its next state, `null` when the stored one is no longer the observed one. */
   async #move(
     record: MessageStartPublicationRecord,
     next: MessageStartPublicationState,
   ): Promise<MessageStartPublicationRecord | null> {
-    const moved = await this.#dependencies.publications.compareAndSet(record.publicationId, record.state, next);
-    return moved === null ? null : { ...record, state: next };
+    return await this.#dependencies.publications.compareAndSet(record, next);
   }
 
   async #refuse(record: MessageStartPublicationRecord, fault: MessageStartRowFault): Promise<null> {

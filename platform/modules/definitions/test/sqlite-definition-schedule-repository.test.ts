@@ -15,6 +15,7 @@ import type {
   DefinitionScheduleReference,
   NewDefinitionScheduleRecord,
 } from "@bpmn-lean/platform-definitions";
+import { judgedIn } from "./support/judged-row.ts";
 
 test("round-trips immutable snapshots and orders schedule IDs by Unicode scalar", async () => {
   await withRepository(async (repository) => {
@@ -75,8 +76,7 @@ test("reopen preserves private identities, lifecycle state, and stale CAS refusa
     const first = new SqliteDefinitionScheduleRepository(databaseFile);
     await first.reserve(record("durable", 7));
     await first.compareAndSet(
-      reference("durable"),
-      DefinitionScheduleState.Creating,
+      await judgedIn(DefinitionScheduleState.Creating, first.get(reference("durable"))),
       { state: DefinitionScheduleState.CreatingHost },
     );
     first.close();
@@ -91,8 +91,7 @@ test("reopen preserves private identities, lifecycle state, and stale CAS refusa
       });
       assert.equal(
         await reopened.compareAndSet(
-          reference("durable"),
-          DefinitionScheduleState.Creating,
+          await judgedIn(DefinitionScheduleState.Creating, reopened.get(reference("durable"))),
           { state: DefinitionScheduleState.Cancelled },
         ),
         null,
@@ -114,21 +113,18 @@ test("compare-and-set admits only the closed lifecycle and cleanup progression",
     await repository.reserve(record("lifecycle", 1));
     assert.equal(
       await repository.compareAndSet(
-        reference("lifecycle"),
-        DefinitionScheduleState.Scheduled,
-        { state: DefinitionScheduleState.Started },
+        await judgedIn(DefinitionScheduleState.Scheduled, repository.get(reference("lifecycle"))),
+        { state: DefinitionScheduleState.Missed },
       ),
       null,
     );
     const creatingHost = await repository.compareAndSet(
-      reference("lifecycle"),
-      DefinitionScheduleState.Creating,
+      await judgedIn(DefinitionScheduleState.Creating, repository.get(reference("lifecycle"))),
       { state: DefinitionScheduleState.CreatingHost },
     );
     assert.equal(creatingHost?.state, DefinitionScheduleState.CreatingHost);
     const scheduled = await repository.compareAndSet(
-      reference("lifecycle"),
-      DefinitionScheduleState.CreatingHost,
+      await judgedIn(DefinitionScheduleState.CreatingHost, repository.get(reference("lifecycle"))),
       { state: DefinitionScheduleState.Scheduled },
     );
     assert.equal(scheduled?.state, DefinitionScheduleState.Scheduled);
@@ -139,26 +135,21 @@ test("compare-and-set admits only the closed lifecycle and cleanup progression",
       DefinitionScheduleState.Scheduled,
     );
     const started = await repository.compareAndSet(
-      reference("lifecycle"),
-      DefinitionScheduleState.Cancelling,
-      {
-        state: DefinitionScheduleState.Started,
-        processLocator: "bpmn-process-work-v1:opaque-workflow",
-      },
+      await judgedIn(DefinitionScheduleState.Cancelling, repository.get(reference("lifecycle"))),
+      { state: DefinitionScheduleState.Started, processLocator: "bpmn-process-work-v1:opaque-workflow" },
     );
     assert.equal(started?.state, DefinitionScheduleState.Started);
     assert.equal(started?.cleanupComplete, false);
     assert.equal(
-      (await repository.markCleanupComplete(
-        reference("lifecycle"),
-        DefinitionScheduleState.Started,
+      (await repository.compareAndSet(
+        await judgedIn(DefinitionScheduleState.Started, repository.get(reference("lifecycle"))),
+        { state: DefinitionScheduleState.Started, cleanupComplete: true },
       ))?.cleanupComplete,
       true,
     );
     await assert.rejects(
       repository.compareAndSet(
-        reference("lifecycle"),
-        DefinitionScheduleState.Started,
+        await judgedIn(DefinitionScheduleState.Started, repository.get(reference("lifecycle"))),
         { state: DefinitionScheduleState.Cancelled },
       ),
       /illegal schedule transition/u,

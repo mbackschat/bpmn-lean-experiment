@@ -59,13 +59,17 @@ export interface ConfirmedProcessInstanceRepository {
   get(processInstanceId: string): Promise<ConfirmedProcessInstanceRecord | null>;
   listForReconciliation(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>>;
   listConfirmed(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>>;
+  /** Moves the row only while it is exactly `judged`, whose every field its caller may have relied on; `null` when it is another. */
   compareAndSetState(
-    processInstanceId: string,
-    expected: ConfirmedProcessInstanceState,
+    judged: ConfirmedProcessInstanceRecord,
     next: ConfirmedProcessInstanceState,
   ): Promise<ConfirmedProcessInstanceRecord | null>;
+  /**
+   * Ends the delivery of `delivered` to one subscriber; `null` when the row holds another start by now. Its pending markers
+   * may differ, since the other subscriber's delivery ends by itself.
+   */
   acknowledge(
-    processInstanceId: string,
+    delivered: ConfirmedProcessInstanceRecord,
     subscriber: ConfirmedProcessInstanceSubscriber,
   ): Promise<ConfirmedProcessInstanceRecord | null>;
 }
