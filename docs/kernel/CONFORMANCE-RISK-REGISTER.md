@@ -41,7 +41,7 @@ Every `gap`, `excluded` and refused `mapped` row of the [shape ledger](../shape-
 | d5 | 581 | 387 | 15 | 179 | 0 |
 | all | 3,205 | 1,341 | 392 | 994 | 478 |
 
-Of the 478 `gap`, 994 `excluded` and 171 refused `mapped` rows, 478 resolve to Verdicts rows, 497 to Out rows, 0 to permanent classes, 464 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 404 admission codes, 167 resolve to Verdicts rows, 70 to Out rows and 167 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
+Of the 478 `gap`, 994 `excluded` and 173 refused `mapped` rows, 478 resolve to Verdicts rows, 497 to Out rows, 2 to permanent classes, 464 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 404 admission codes, 167 resolve to Verdicts rows, 70 to Out rows and 167 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
 
 | Disposition | gap | excluded | refused | codes | other |
 |---|---:|---:|---:|---:|---:|
@@ -51,7 +51,7 @@ Of the 478 `gap`, 994 `excluded` and 171 refused `mapped` rows, 478 resolve to V
 | Out R-O4 | 0 | 15 | 82 | 55 | 0 |
 | Out R-O5 | 0 | 0 | 0 | 3 | 0 |
 | Out R-O6 | 0 | 105 | 0 | 0 | 0 |
-| Permanent R-P1 | 0 | 0 | 0 | 109 | 0 |
+| Permanent R-P1 | 0 | 0 | 2 | 109 | 0 |
 | Permanent R-P2 | 0 | 0 | 0 | 1 | 0 |
 | Permanent R-P3 | 0 | 0 | 0 | 42 | 0 |
 | Permanent R-P4 | 0 | 0 | 0 | 7 | 0 |
