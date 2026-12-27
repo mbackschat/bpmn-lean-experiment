@@ -8,10 +8,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
+import { decodeProgram, rootScope, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
 
 import {
-  activity, append, base, boundary, end, errorTrigger, escalationTrigger, eventSubProcess, flow, juel, literalValue, mapping, refusalOf, scope,
+  activity, append, base, boundary, end, errorTrigger, escalationTrigger, eventSubProcess, externalWork, flow, juel, literalValue, mapping, refusalOf, scope,
   serviceWork, start, task, userWork, variable, withEventSubProcessStart, withFlows, withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -117,6 +117,89 @@ test("a task host's output reads its catch variable", () => {
 test("a catch variable a task host holds as a local updates that local, which ends with the task", () => {
   const local = [mapping("code", literalValue({ kind: "string", value: "inner" }))];
   assert.deepEqual(rootAfterTaskCatch(serviceHost(local, [mapping("seen", variable("code"))])), { seen: fail });
+});
+
+// The task's frame holds the values its handler reported as locals (CIB-EXT-0015), so CIB's `setVariable` of a caught
+// code or message meets the reported value of its name there, replaces it and leaves with the task: the outputs read the
+// caught value, and the process keeps what it held (`BpmnExceptionHandler.java:146-154`,
+// `AbstractVariableScope.java:327-346`; CIB-EXT-0028). `Lost` is the definition of an external task that holds on `lost`.
+const reportOptions = {
+  ...cib, outputContext: "activityScope", localValues: "activityLocals", evaluator: "juel", technicalFailure: "incident",
+};
+const lost = { errorRef: "Lost", code: "FAIL", expression: { variable: { name: "lost" } }, codeVariable: null, messageVariable: null };
+const string = (name: string, value: string): Json => ({ name, value: { kind: "string", value } });
+const isLost: Json = { name: "lost", value: { kind: "boolean", value: true } };
+
+type Reported = Readonly<{ work?: Json; inputs?: Json[]; outputs?: Json[]; held?: Json[]; outcome: Json }>;
+
+/** Start the task `T`, whose own boundary sets `code` and `text`, with the variables `held`, answer its effect with
+ * `outcome`, and return the root scope's variables by name, or the failure. */
+function rootAfterReport({ work = serviceWork(), inputs = [], outputs = [], held = [], outcome }: Reported): unknown {
+  const host = activity("T", work, {
+    inputs, outputs, boundaries: [boundary("B", errorTrigger({ code: "FAIL", codeVariable: "code", messageVariable: "text" }))],
+  });
+  const json = withFlows(append(task(host)(base()), activity("W", userWork())), flow("fb", "B", "W"), flow("fw", "W", "E"));
+  const decoded = decodeProgram(wired(withOptions(json, reportOptions)));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  const started = step(decoded.value, null, stimulus({ kind: "start", instanceId: "I", variables: held }));
+  assert.ok(started.ok, JSON.stringify(started));
+  const caught = step(decoded.value, started.value, stimulus({
+    kind: "effectResult", occurrence: { processInstanceId: "I", elementId: "T", activation: 1 }, outcome,
+  }));
+  if (!caught.ok) return caught.failure;
+  assert.deepEqual(valuesOf(caught.value.openItems).map((item) => item.element), ["W"]);
+  return Object.fromEntries(new Map(variablesOf(caught.value.variables)).get(rootScope) ?? []);
+}
+
+const failed = (...outputs: Json[]): Json => ({ kind: "businessFailure", code: "FAIL", message: "boom", outputs });
+const seen = mapping("seen", variable("code"));
+
+test("a caught code replaces the value the handler reported under its name, which the task's output reads and the process never gets", () => {
+  assert.deepEqual(rootAfterReport({ outputs: [seen], outcome: failed(string("code", "reported")) }), { seen: fail, text: boom });
+});
+
+test("a caught message replaces the value the handler reported under its name", () => {
+  assert.deepEqual(rootAfterReport({ outputs: [mapping("seen", variable("text"))], outcome: failed(string("text", "reported")) }),
+    { code: fail, seen: boom });
+});
+
+test("a process variable of the name keeps its value while the caught code replaces the reported one", () => {
+  assert.deepEqual(rootAfterReport({ outputs: [seen], held: [string("code", "outer")], outcome: failed(string("code", "reported")) }),
+    { code: { tag: "string", value: "outer" }, seen: fail, text: boom });
+});
+
+test("an output's write of the name reaches the process while a later output reads the caught code the task holds", () => {
+  const outputs = [mapping("code", literalValue({ kind: "string", value: "mapped" })), seen];
+  assert.deepEqual(rootAfterReport({ outputs, outcome: failed(string("code", "reported")) }), { code: mapped, seen: fail, text: boom });
+});
+
+test("an input parameter and a reported value of the name are one local, which the caught code replaces", () => {
+  const inputs = [mapping("code", literalValue({ kind: "string", value: "inner" }))];
+  assert.deepEqual(rootAfterReport({ inputs, outputs: [seen], outcome: failed(string("code", "reported")) }), { seen: fail, text: boom });
+});
+
+test("a caught code replaces a worker's local of its name when the worker's completion meets an error definition that holds", () => {
+  const outcome = { kind: "success", outputs: [isLost], locals: [string("code", "reported")] };
+  assert.deepEqual(rootAfterReport({ work: externalWork([lost]), outputs: [seen], outcome }),
+    { lost: { tag: "bool", value: true }, seen: fail, text: { tag: "null" } });
+});
+
+test("a caught code replaces a worker's local of its name when the worker's failure report meets an error definition that holds", () => {
+  const outcome = { kind: "technicalFailure", message: "down", worker: { retries: 2, variables: [isLost], locals: [string("code", "reported")] } };
+  assert.deepEqual(rootAfterReport({ work: externalWork([lost]), outputs: [seen], outcome }),
+    { lost: { tag: "bool", value: true }, seen: fail, text: { tag: "string", value: "down" } });
+});
+
+test("a worker's variable of the name stays at the process when the worker also reports a local of it", () => {
+  const outcome = { kind: "success", outputs: [string("code", "variable"), isLost], locals: [string("code", "reported")] };
+  assert.deepEqual(rootAfterReport({ work: externalWork([lost]), outputs: [seen], outcome }),
+    { code: { tag: "string", value: "variable" }, lost: { tag: "bool", value: true }, seen: fail, text: { tag: "null" } });
+});
+
+test("a worker's variable of the name is replaced at the process, where no local of the task hides it", () => {
+  const outcome = { kind: "success", outputs: [string("code", "variable"), isLost], locals: [] };
+  assert.deepEqual(rootAfterReport({ work: externalWork([lost]), outputs: [seen], outcome }),
+    { code: fail, lost: { tag: "bool", value: true }, seen: fail, text: { tag: "null" } });
 });
 
 // An interrupting Error catcher's catch variable meets the Conditional subscriptions only at the catcher's begin, after

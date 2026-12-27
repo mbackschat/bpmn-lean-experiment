@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_WorkerBoundary"
+  targetNamespace="urn:bpmn-lean:scenarios:error-catch-reported-names:worker-boundary">
+  <bpmn:error id="Error_ChargeFailed" name="Charge failed" errorCode="CHARGE_FAILED" />
+  <bpmn:process id="Process_WorkerBoundary" name="A worker's BPMN Error caught by the task's own boundary" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Ordered" />
+    <bpmn:serviceTask
+      id="ServiceTask_Charge"
+      name="Charge the order"
+      camunda:type="external"
+      camunda:topic="charge">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="taskSawCode">${failCode}</camunda:outputParameter>
+          <camunda:outputParameter name="taskSawMessage">${failMessage}</camunda:outputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:boundaryEvent id="Boundary_ChargeFailed" attachedToRef="ServiceTask_Charge" cancelActivity="true">
+      <bpmn:errorEventDefinition
+        id="ErrorEventDefinition_ChargeFailed"
+        errorRef="Error_ChargeFailed"
+        camunda:errorCodeVariable="failCode"
+        camunda:errorMessageVariable="failMessage" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="UserTask_Recover" name="Recover the order" />
+    <bpmn:endEvent id="EndEvent_Charged" />
+    <bpmn:endEvent id="EndEvent_Recovered" />
+    <bpmn:sequenceFlow id="Flow_Ordered_Charge" sourceRef="StartEvent_Ordered" targetRef="ServiceTask_Charge" />
+    <bpmn:sequenceFlow id="Flow_Charge_Charged" sourceRef="ServiceTask_Charge" targetRef="EndEvent_Charged" />
+    <bpmn:sequenceFlow id="Flow_ChargeFailed_Recover" sourceRef="Boundary_ChargeFailed" targetRef="UserTask_Recover" />
+    <bpmn:sequenceFlow id="Flow_Recover_Recovered" sourceRef="UserTask_Recover" targetRef="EndEvent_Recovered" />
+  </bpmn:process>
+</bpmn:definitions>

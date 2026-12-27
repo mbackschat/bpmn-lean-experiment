@@ -460,11 +460,13 @@ frame, its own boundary's catch variables, or none when the search went on outwa
 written. Under `ErrorPathOutputs.mapped` CIB sets those on the task's execution before `deleteCascade` destroys it and
 runs its output parameters (`BpmnExceptionHandler.java:146-154`, `PvmAtomicOperationCancelActivity.java:60`,
 `PvmExecutionImpl.java:613-626`, `ExecutionEntity.java:521-525`). An installed value of a name the frame holds, an input
-local or a result value the delegate set with `setVariableLocal`, is that local and ends with the Activity; any other
-is written outward from the frame first, so an output of its name is written after it. The outputs read the result
-`origin.patch` as a completion's do (`Ctx.completionOutputs`). Both writes apply at once through `write` (`Data.writeOutputs`),
-so that the interrupted host's outputs the search evaluates next read them; the Activity's removal is Propagation's to
-queue (`hostLeaves`). -/
+local or a value reported as a local, whoever reported it, is that local and ends with the Activity; any other is
+written outward from the frame first, so an output of its name is written after it. The outputs read the result
+`origin.patch` as a completion's do (`Ctx.completionOutputs`), an installed value in place of the reported one of its
+name: CIB's `setVariable` replaces the local it meets (`AbstractVariableScope.java:327-346`), so the two are one value,
+which only the outputs read before it is lost with the task, a peculiarity of CIB (CIB-EXT-0028). Both writes apply at
+once through `write` (`Data.writeOutputs`), so that the interrupted host's outputs the search evaluates next read them;
+the Activity's removal is Propagation's to queue (`hostLeaves`). -/
 def mappedErrorOutputs (write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome)
     (ctx : Ctx) (origin : Origin) (installed : List (String × Value)) (state : State) : Outcome := do
   let some host := origin.host | .error (.semanticFailure .invariant "error-exit-without-host")
@@ -473,10 +475,12 @@ def mappedErrorOutputs (write : Ctx → ScopeOccurrenceId → List (String × Va
   let frame := state.localScope? host
   let held := (origin.patch ++ (frame.map state.ownVariables).getD []).map (·.1)
   let outward := installed.filter fun (name, _) => !held.contains name
+  let reported := origin.patch.map fun (name, value) => (name, (installed.lookup name).getD value)
+  let unreported := installed.filter fun (name, _) => !(origin.patch.map (·.1)).contains name
   let mappings := (envelope.map (·.outputs)).getD []
   let frameReads := ctx.activityScope state host origin.scope
   let written ← match ctx.program.options.errorPathOutputs with
-    | .mapped => ctx.completionOutputs state.logicalTimeMs ctx.program.options.localValues mappings frameReads installed origin.patch
+    | .mapped => ctx.completionOutputs state.logicalTimeMs ctx.program.options.localValues mappings frameReads unreported reported
     | .none => .ok []
   let writer : Writer := { rule := .outward, source := state.occurrenceSource host }
   let state ← if outward.isEmpty then .ok state else write ctx (frame.getD origin.scope) outward writer state
