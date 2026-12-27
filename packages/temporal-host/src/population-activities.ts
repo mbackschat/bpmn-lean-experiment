@@ -5,15 +5,17 @@
  */
 import { ApplicationFailure, CancelledFailure, Context } from "@temporalio/activity";
 import {
+  QueryRejectedError,
   WithStartWorkflowOperation,
+  WorkflowClient,
   WorkflowExecutionAlreadyStartedError,
   WorkflowNotFoundError,
   WorkflowUpdateFailedError,
   isGrpcServiceError,
   type Client,
-  type WorkflowExecutionStatusName,
   type WorkflowHandle,
 } from "@temporalio/client";
+import type { QueryDefinition } from "@temporalio/workflow";
 
 import { RunKind, rejectionType, workflowType, type ProcessResult, type RunProcessArgs } from "./host-contract.js";
 import {
@@ -100,8 +102,24 @@ async function unlessGone<T>(read: () => Promise<T>): Promise<T | null> {
   }
 }
 
-/** The statuses of a chain that never runs again; any other, one this SDK does not know included, is no such evidence. */
-const closedStatuses: ReadonlySet<WorkflowExecutionStatusName> = new Set(["COMPLETED", "FAILED", "CANCELLED", "TERMINATED", "TIMED_OUT"]);
+/** `temporal.api.enums.v1.WorkflowExecutionStatus`, whose names the SDK's client does not export. */
+type ChainStatus = QueryRejectedError["status"];
+
+/**
+ * Whether a chain of each status never runs again; one this SDK does not know has no entry and is no such evidence. A
+ * successor's Run or a resumed one still takes what its predecessor was sent.
+ */
+const closedForGood: Readonly<Record<ChainStatus, boolean>> = {
+  0: false, // UNSPECIFIED
+  1: false, // RUNNING
+  2: true, // COMPLETED
+  3: true, // FAILED
+  4: true, // CANCELED
+  5: true, // TERMINATED
+  6: false, // CONTINUED_AS_NEW
+  7: true, // TIMED_OUT
+  8: false, // PAUSED
+};
 
 /**
  * Whether `error` is what a Run leaves an Update it accepted and had not finished when it closed, which every repeat of the
@@ -113,7 +131,38 @@ const closedStatuses: ReadonlySet<WorkflowExecutionStatusName> = new Set(["COMPL
 async function closedUnfinished(handle: WorkflowHandle, error: unknown): Promise<boolean> {
   if (!(error instanceof WorkflowUpdateFailedError)) return false;
   if (error.cause instanceof ApplicationFailure) return error.cause.type === "AcceptedUpdateCompletedWorkflow";
-  return error.cause instanceof CancelledFailure && closedStatuses.has((await handle.describe()).status.name);
+  return error.cause instanceof CancelledFailure && closedForGood[(await handle.describe()).status.code];
+}
+
+/**
+ * Beside each Worker's client the one that asks open chains only, over the same connection and with the same options. The
+ * SDK takes the condition for a whole client, and every other read of a chain wants a closed one's history too.
+ */
+const openChainClients = new WeakMap<WorkflowClient, WorkflowClient>();
+
+function openChains({ workflow }: Client): WorkflowClient {
+  const held = openChainClients.get(workflow);
+  if (held !== undefined) return held;
+  const made = new WorkflowClient({ ...workflow.options, connection: workflow.connection, queryRejectCondition: "NOT_OPEN" });
+  openChainClients.set(workflow, made);
+  return made;
+}
+
+/**
+ * A scan's question to the chain `workflowId`, `null` when it is gone or closed: a closed Run takes no delivery, whatever
+ * the state it stopped at says of its waits, and the registry holds one that closed from outside for ever. The server
+ * judges that before anything else, so it needs no Worker and answers for a Run that closed before its first Workflow
+ * Task too, whose Queries fail for good (Server 1.31.2, `service/history/api/queryworkflow/api.go` 91-119). A Run that
+ * continued as new between the server's look for the current one and its judgement is asked again by the Activity's retry.
+ */
+async function askOpenChain<Answer, Args extends unknown[]>(client: Client, workflowId: string, query: QueryDefinition<Answer, Args>,
+  ...args: Args): Promise<Answer | null> {
+  try {
+    return await unlessGone(() => openChains(client).getHandle(workflowId).query(query, ...args));
+  } catch (error) {
+    if (error instanceof QueryRejectedError && closedForGood[error.status]) return null;
+    throw error;
+  }
 }
 
 /**
@@ -191,10 +240,10 @@ async function deploymentPage<E>(deployments: readonly number[], from: number, f
 
 type SignalScanAction = Extract<ScanAction, { readonly kind: "scanSignal" }> | SnapshotRequest["action"];
 
-/** A chain's answer to a Signal scan, `null` when it is gone or reaches no receiver. */
+/** A chain's answer to a Signal scan, `null` when it is gone or closed, or reaches no receiver. */
 async function chainSignals(client: Client, action: SignalScanAction, workflowId: string): Promise<PackedChainSignals | null> {
   const question = { address: action.address, emitter: action.emitter };
-  const answered = await unlessGone(() => client.workflow.getHandle(workflowId).query(populationSignalQuery, question));
+  const answered = await askOpenChain(client, workflowId, populationSignalQuery, question);
   return answered === null || answered.instanceId === null || answered.receivers.count === 0 ? null : { workflowId, ...answered };
 }
 
@@ -224,7 +273,6 @@ function snapshot(client: Client, request: SnapshotRequest): Promise<SnapshotPag
 async function scan(client: Client, population: string, action: ScanAction, from: ScanCursor | null): Promise<ScanPage> {
   const at = from ?? { shard: 0, after: null, deployment: 0 };
   const fill = new PageFill();
-  const chain = (workflowId: string) => client.workflow.getHandle(workflowId);
   const deployment = (deploymentId: number) => client.workflow.getHandle(deploymentWorkflowId(population, deploymentId));
   switch (action.kind) {
     case "scanSignal": {
@@ -236,7 +284,7 @@ async function scan(client: Client, population: string, action: ScanAction, from
     }
     case "scanMessage": {
       const [chains, next] = await chainPage(client, population, action.lookup, at, fill, async (workflowId) => {
-        const scanned = await unlessGone(() => chain(workflowId).query(populationMessageQuery, action.publication));
+        const scanned = await askOpenChain(client, workflowId, populationMessageQuery, action.publication);
         return scanned === null || (scanned.kind === "receivers" && scanned.receivers.count === 0) ? null : { workflowId, scan: scanned };
       });
       return { answer: { kind: "messageScan", chains }, next };

@@ -10,7 +10,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Client } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 import { defaultBounds, type FanOutMachine, type Program, type State } from "@bpmn-lean/kernel";
 
@@ -20,6 +19,7 @@ import type { ScanAnswer, ScanCursor, ScanPage } from "../src/population-scan.ts
 import type { SnapshotCursor, SnapshotPage } from "../src/population-snapshot.ts";
 import type { JsonValue, Wire } from "../src/port.ts";
 import { boundarySequence, signalThrower } from "./fixtures/boundary-sequence.ts";
+import { queryClient } from "./fixtures/query-service.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { createPopulationActivities } = await load("population-activities") as typeof import("../src/population-activities.ts");
@@ -40,17 +40,12 @@ type Hook = (when: "before" | "after", query: string, id: string) => void;
 
 /** The scan Activities over `answer`, each Query between two calls of `hook`. */
 function activities(answer: (id: string, query: string, args: readonly never[]) => unknown, hook: () => Hook): ScanReaders {
-  const workflow = {
-    getHandle: (id: string) => ({
-      query: async ({ name }: { readonly name: string }, ...args: never[]) => {
-        hook()("before", name, id);
-        const answered = answer(id, name, args);
-        hook()("after", name, id);
-        return answered;
-      },
-    }),
-  };
-  const client = { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow } as unknown as Client;
+  const client = queryClient(async (id, name, args) => {
+    hook()("before", name, id);
+    const answered = answer(id, name, args as readonly never[]);
+    hook()("after", name, id);
+    return answered;
+  });
   const { scanPopulation, scanSnapshot } = createPopulationActivities();
   return {
     page: (action, from) => new MockActivityEnvironment(undefined, { client }).run(scanPopulation, { population: "P", action, from }) as Promise<ScanPage>,

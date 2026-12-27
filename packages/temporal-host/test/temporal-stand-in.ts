@@ -19,6 +19,9 @@
  * - Everything that reached the server before a Workflow Task is in that task, and a Query is answered after it
  *   (`service/history/api/queryworkflow/api.go`: "The events are treated as coming before the query in time"). So a task
  *   is one move here, and what arrives while it runs is what arrives after it.
+ * - A Query is put to the current Run, a closed one included, in this order (same file): one sent with the condition NOT_OPEN
+ *   is rejected with the status of a Run that is closed (lines 91-102), without a Worker; then a closed Run that completed no
+ *   Workflow Task answers none, as FAILED_PRECONDITION (lines 115-119, `ErrWorkflowClosedBeforeWorkflowTaskStarted`).
  * - In an activation Updates come before other jobs (`sdk-core/src/worker/workflow/mod.rs`, `variant_ordinal`). Each job
  *   runs up to its first `await`; conditions are evaluated after each job and what they wake runs after the last one
  *   (`@temporalio/workflow` `worker-interface.js`, `activate`, `tryUnblockConditions`), so a waiter may wake to a condition
@@ -38,6 +41,8 @@ import {
 } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 import { DefaultLogger } from "@temporalio/worker";
+
+import { overQueryService, type QueryAnswer, type ServedQuery } from "./fixtures/query-service.ts";
 
 export * from "@temporalio/workflow";
 
@@ -60,6 +65,8 @@ const suggested = { updates: 1_800, events: 4_096, bytes: 4_194_304 } as const;
 const eventBytes = 200;
 /** gRPC's NOT_FOUND, RESOURCE_EXHAUSTED, FAILED_PRECONDITION and UNAVAILABLE. */
 const grpc = { notFound: 5, resourceExhausted: 8, failedPrecondition: 9, unavailable: 14 } as const;
+/** `temporal.api.enums.v1.WorkflowExecutionStatus`. */
+const statusCodes: Readonly<Record<Exclude<Run["status"], "RUNNING">, number>> = { COMPLETED: 2, FAILED: 3, TERMINATED: 5, CONTINUED_AS_NEW: 6 };
 /** How often a client makes one call at most, and how long it waits at first for each reason to repeat it. */
 const clientAttempts = 10;
 const clientWaits = { refused: 1_000, unanswered: 100 } as const;
@@ -158,6 +165,8 @@ export interface Run {
   /** How often the Workflow Task under way made it wait. */
   waits: number;
   begun: boolean;
+  /** Whether it completed a Workflow Task. */
+  tasked: boolean;
   checks: boolean;
   now: number;
 }
@@ -319,13 +328,11 @@ export class TemporalStandIn {
   client(): Client {
     const handle = (workflowId: string, runId?: string) => ({
       workflowId,
-      query: (definition: Named, ...args: unknown[]) => this.exchange(`${nameOf(definition)}? ${this.name(workflowId)}`, async () => {
-        const run = this.known(workflowId, runId);
-        if (run.status === "RUNNING" && (run.jobs.length > 0 || !run.begun)) await this.activate(run);
-        const handler = run.handlers.get(nameOf(definition));
-        if (handler === undefined) throw new Error(`${run.type} has no ${nameOf(definition)} handler`);
-        return { outcome: copy(acting.run({ temporal: this, run, actor: workflowId, scope: null }, () => handler.run(...copy(args)))) };
-      }),
+      query: async (definition: Named, ...args: unknown[]) => {
+        const answer = await this.queried({ workflowId, runId, name: nameOf(definition), args, rejectsClosed: false });
+        if ("rejected" in answer) throw new Error("a Query without a condition was rejected");
+        return answer.answered;
+      },
       executeUpdate: (definition: Named, { args = [], updateId = this.fresh("update") }: { readonly args?: readonly unknown[]; readonly updateId?: string }) =>
         this.exchange(`${nameOf(definition)} ${this.name(workflowId)}`, () => {
           return { outcome: this.admit(this.known(workflowId), nameOf(definition), args, updateId) };
@@ -346,7 +353,7 @@ export class TemporalStandIn {
         }
       },
     });
-    const workflow = {
+    const workflow = overQueryService({
       getHandle: handle,
       start: (type: string, options: Readonly<Record<string, unknown>>, requestId = this.fresh("request")) => this.exchange(`start ${this.begun(type, options)}`, () => {
         this.begin(type, options, null, requestId);
@@ -366,7 +373,7 @@ export class TemporalStandIn {
           return { outcome: this.admit(run, definition.name, args, updateId) };
         });
       },
-    };
+    }, (query) => this.queried(query));
     // The service itself throws the call's own error, which the SDK's handles turn into theirs.
     const workflowService = {
       getWorkflowExecutionHistory: ({ execution: { workflowId } }: { readonly execution: { readonly workflowId: string } }) =>
@@ -381,6 +388,20 @@ export class TemporalStandIn {
       workflow, workflowService, withAbortSignal: (_signal: AbortSignal, call: () => Promise<unknown>) => call(),
       options: { namespace: "default", loadedDataConverter: { payloadConverter: defaultPayloadConverter, payloadCodecs: [] } },
     } as unknown as Client;
+  }
+
+  /** The server's answer to a Query, by the rules above. */
+  private queried({ workflowId, runId, name, args, rejectsClosed }: ServedQuery): Promise<QueryAnswer> {
+    return this.exchange(`${name}? ${this.name(workflowId)}`, async (): Promise<{ readonly outcome: QueryAnswer }> => {
+      const run = this.known(workflowId, runId);
+      if (run.status !== "RUNNING") {
+        if (rejectsClosed) return { outcome: { rejected: statusCodes[run.status] } };
+        if (!run.tasked) throw serviceError("Workflow execution closed before WorkflowTaskStarted event", grpc.failedPrecondition);
+      } else if (run.jobs.length > 0 || !run.begun) await this.activate(run);
+      const handler = run.handlers.get(name);
+      if (handler === undefined) throw new Error(`${run.type} has no ${name} handler`);
+      return { outcome: { answered: copy(acting.run({ temporal: this, run, actor: workflowId, scope: null }, () => handler.run(...copy(args)))) } };
+    });
   }
 
   /** Starts a Run as a client's request does, without the move a client's request is. */
@@ -513,7 +534,7 @@ export class TemporalStandIn {
       info: { workflowId, runId, firstExecutionRunId: first ?? runId, historyLength: 3, historySize: 1_000, continueAsNewSuggested: false },
       type, args: copy(args), memo, requestId, ordinal: runs.length + 1, status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
       conditions: new Set(), updates: new Map(), jobs: [], buffered: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
-      begun: false, checks: false, now: this.read(),
+      begun: false, tasked: false, checks: false, now: this.read(),
     };
     runs.push(run);
     this.schedule(run);
@@ -661,6 +682,7 @@ export class TemporalStandIn {
       this.history.push(`  failing Workflow Task of ${this.name(run.info.workflowId)}: ${failure instanceof Error ? failure.stack ?? failure.message : String(failure)}`);
       return;
     }
+    run.tasked = true;
     for (const update of run.buffered.splice(0)) {
       run.updates.delete(update.id);
       update.answer({ error: new WorkflowUpdateFailedError("Workflow Update failed",

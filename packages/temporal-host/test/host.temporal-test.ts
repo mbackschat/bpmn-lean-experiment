@@ -16,7 +16,7 @@ import { after, before, test } from "node:test";
 import { assembleProgram, kernelProfileOptions, readKernelProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
 import { admit, decodeProgram, runScenario as runKernelScenario, timerInstanceId } from "@bpmn-lean/kernel";
 import { Context } from "@temporalio/activity";
-import { ApplicationFailure, WorkflowUpdateFailedError } from "@temporalio/client";
+import { ApplicationFailure, ServiceError, WorkflowUpdateFailedError, isGrpcServiceError } from "@temporalio/client";
 import { MockActivityEnvironment, type TestWorkflowEnvironment } from "@temporalio/testing";
 import { Worker } from "@temporalio/worker";
 
@@ -52,6 +52,8 @@ const { populationDeliverUpdate } = await import(new URL("../dist/protocol.js", 
 const projectRoot = new URL("../../../", import.meta.url);
 const taskQueue = "bpmn-lean-temporal-host-test";
 const deadlineMs = 20_000;
+/** gRPC's FAILED_PRECONDITION. */
+const failedPrecondition = 9;
 
 /** JSON serialization erases what a wire value cannot carry, as every Temporal payload does. */
 const wire = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value)) as JsonValue;
@@ -354,6 +356,72 @@ test("closed receiver: a population whose receiver is terminated before it answe
     holding.shutdown();
     await polling;
   }
+});
+
+/** A Worker of `queue` running the host's Workflows and Activities. */
+const workerOf = async (queue: string): Promise<Worker> => Worker.create({
+  connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(),
+  activities: createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 }),
+});
+
+/** A population whose ingress and whose instances but those of another `queue` run on `home`, with the Process `closing.receiver`. */
+async function receivers(home: string) {
+  const name = `witness-${randomUUID()}`;
+  const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+  const population = new PopulationClient(environment.client, home, name, config);
+  const deployed = await population.registerDeployment({ deploymentRequestId: "receiver", digest: "receiver", program: closing.receiver });
+  assert.equal("deploymentId" in deployed && deployed.deploymentId, 1);
+  return {
+    /** Starts `instanceId`, which waits for the Message `N` and is registered once this returns. */
+    start: async (instanceId: string, queue = home) => {
+      const id = workflowId(`closed-scan-${instanceId}`);
+      assert.equal((await new ProcessClient(environment.client, queue).start({ workflowId: id, program: closing.receiver, config,
+        population: { population: name, deploymentId: 1 }, start: { kind: "start", commandId: "start", instanceId, variables: [] } })).outcome, "committed");
+      return environment.client.workflow.getHandle(id);
+    },
+    publish: async (commandId: string) => {
+      const answer = await population.command("publish", { commandId, address: { name: "N" }, criteria: [], variables: [], mode: "executionsOnly" });
+      if ("refused" in answer) throw new Error(answer.refused);
+      const { kind, target } = answer.resolution as { readonly kind: string; readonly target?: { readonly processInstanceId: string } };
+      return [kind, target?.processInstanceId];
+    },
+  };
+}
+
+test("closed scan: a publication finds no receiver in a registered instance that was terminated, and reaches a live one beside it", async () => {
+  const queue = `${taskQueue}-closed-scan`;
+  const worker = await workerOf(queue);
+  await worker.runUntil(async () => {
+    const { start, publish } = await receivers(queue);
+    const dead = await start("dead");
+    await dead.terminate("an operator ends it");
+    assert.deepEqual(await publish("alone"), ["noMatch", undefined]);
+    await start("live");
+    assert.deepEqual(await publish("beside"), ["committed", "live"]);
+  });
+});
+
+// A Reset to the first Workflow Task gives the instance a new current Run that completed none, and nobody polls its Task
+// Queue, so the Run closes in the state a termination right after a Continue-As-New leaves.
+test("closed scan: a publication is answered beside a registered instance whose Run closed before its first Workflow Task", async () => {
+  const [home, away] = [`${taskQueue}-closed-scan-home`, `${taskQueue}-closed-scan-away`];
+  const worker = await workerOf(home);
+  await worker.runUntil(async () => {
+    const { start, publish } = await receivers(home);
+    const dead = await (await workerOf(away)).runUntil(() => start("dead", away));
+    const first = (await dead.fetchHistory()).events?.find((event) => event.workflowTaskCompletedEventAttributes);
+    assert.ok(first?.eventId, "its first Workflow Task completed");
+    await environment.client.workflowService.resetWorkflowExecution({
+      namespace: environment.client.options.namespace, workflowExecution: { workflowId: dead.workflowId }, requestId: randomUUID(),
+      reason: "a Run without a Workflow Task", workflowTaskFinishEventId: first.eventId,
+    });
+    await dead.terminate("before a Worker takes its first task");
+    await assert.rejects(new ProcessClient(environment.client, away).hostView(dead.workflowId),
+      (error: unknown) => error instanceof ServiceError && isGrpcServiceError(error.cause) && error.cause.code === failedPrecondition);
+    assert.deepEqual(await publish("alone"), ["noMatch", undefined]);
+    await start("live");
+    assert.deepEqual(await publish("beside"), ["committed", "live"]);
+  });
 });
 
 /** How often the current Run of `id` accepted the Update `updateId`. */
