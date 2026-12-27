@@ -20,16 +20,17 @@ import { UnsupportedScriptFormat, evaluateScript } from "./script-handler.js";
 
 export interface EffectContext {
   /**
-   * Stable across transport retries and Workflow Runs for one effect attempt, and no other attempt's in the whole Temporal
-   * service, whichever population it belongs to; a handler with external writes honours it.
+   * Stable across transport retries and Workflow Runs for one effect attempt, and no other attempt's in the Namespace,
+   * whichever population it belongs to; a handler with external writes honours it. Only an instance started again under a
+   * used identity, which takes its predecessor to have left retention, repeats that one's keys.
    */
   readonly idempotencyKey: string;
 }
 
-/** Answers one run of an effect; its answer names each output once. */
 /** What a handler is asked: the request without its chain-local `key`, which `EffectContext.idempotencyKey` replaces. */
 export type HandlerRequest = Omit<EffectRequest, "key">;
 
+/** Answers one run of an effect; its answer names each output once. */
 export type EffectHandler = (request: HandlerRequest, context: EffectContext) => Promise<EffectResult>;
 
 export interface HostActivityOptions {
