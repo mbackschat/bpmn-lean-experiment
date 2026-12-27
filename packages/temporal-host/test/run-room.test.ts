@@ -153,6 +153,20 @@ for (const [mark, used] of [["bytes", { bytes: cut.bytes, events: 100 }], ["even
   });
 }
 
+test("a Run whose history jumps past the cut stands there while it only refuses, and continues as new for the next Update it accepts", async () => {
+  // No input the tests know makes this jump; that none can is not shown (`capacity.ts`, `callerHistoryBytes`).
+  const chain = await open(await alone());
+  assert.equal(outcome(await chain.send(refused(1))), "unsupported");
+  fill(chain.run(), cut);
+  for (const index of [2, 3, 4]) assert.ok(isTurnedAway(await chain.send(refused(index))));
+  await chain.temporal.settle();
+  assert.deepEqual([chain.run().ordinal, chain.run().status], [1, "RUNNING"], "no refused call wakes the Run, and no time does");
+  void chain.temporal.as("a client", () => chain.temporal.client().workflow.getHandle("W").executeUpdate("settle", { args: [] }));
+  await chain.quiet();
+  assert.equal(chain.run().ordinal, 2);
+  assert.equal(outcome(await chain.send(refused(2))), "unsupported", "sent again, it is taken");
+});
+
 test("a Run takes its first input whatever its history holds, and continues as new once for it", async () => {
   for (const used of [cut, { bytes: cut.bytes - 1, events: cut.events - 1 }]) {
     const chain = await open(await alone());

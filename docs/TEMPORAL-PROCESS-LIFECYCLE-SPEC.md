@@ -121,7 +121,7 @@ The owner-approved table of 2026-08-17 ([archived proposal](https://github.com/m
 |---|---:|---|---|
 | Event History Events | the SDK suggestion, or 8,000 Events, or the program's own lower budget | rollover trigger, after the activation that reaches it | — |
 | Event History bytes | the SDK suggestion, or 8 MiB | rollover trigger | — |
-| Event History at which a caller's new input is turned away (added 2026-12-27) | 16 MiB or 16,000 Events, twice the triggers above | refused in the validator until the next Run, thrown as `NotTakenError`; an input the chain remembers still gets its answer, a Run takes its first input whatever its history holds, and the Run is due to continue as new | `host.capacity.history` |
+| Event History at which a caller's new input is turned away (added 2026-12-27) | 16 MiB or 16,000 Events, twice the triggers above | refused in the validator until the next Run, thrown as `NotTakenError`; an input the chain remembers still gets its answer, a Run takes its first input whatever its history holds, and the Run continues as new once something it accepts wakes it (below) | `host.capacity.history` |
 | Retained publication batches of one Run | 2 MiB canonical bytes | rollover trigger once one more batch could cross it | — |
 | Accepted Updates per Run | 1,500 | rollover trigger; a caller's Update beyond it is refused until the next Run, which `ProcessClient` throws as `NotTakenError`, never a verdict | `host.capacity.updates` |
 | Caller Updates in flight | 8 | refused in the validator, thrown as `NotTakenError` likewise | `host.capacity.updatesInFlight` |
@@ -156,10 +156,12 @@ The population ingress Workflow carries its current deployments' ordinals, the c
 
 Three kernel witnesses are refused on the host, each declared with its code in [`host-capacity-restrictions.ts`](../packages/differential/test/host-capacity-restrictions.ts), which both host targets check: PC-CF-06's accepted `automatic-loop-long-burst` publishes 2,604,132 bytes in one batch, so its start is `host.capacity.publicationBatch`, beyond Temporal's own payload limit as well; the closure-bound witness `automatic-loop-tail-at-closure-bound` is `host.capacity.publicationBatch` and `automatic-loop-waiting-branch-at-work-bound` is `host.capacity.state`. The kernel-runner witnesses are unchanged.
 
+The refusal at that mark is enforced; the next Run is only expected. A Run past the mark is due to continue as new, but a refused Update wakes no condition of its Workflow (Temporal SDK 1.27.0), so refused calls alone never move it. It continues as new once something it accepts or an arrival wakes its main loop: an Update that is no caller's new input, such as a repeat of an input it remembers, a `settle` or a population delivery, a Timer that fires, or an Activity's result. Usually the loop meets the 8 MiB trigger long before, on an input still taken. Nothing proves that it always does: what a Run writes between two looks of its loop also holds the requests of its Activities, the envelopes and answers of its Updates, registrations and offers, failure details, Timers and Task events, and no bound covers their sum. So a Run could stand past the mark, refusing every new input, until one of those comes.
+
 Turning callers away bounds only what callers send. These still enter such a Run, and nothing yet keeps room for them below the 50 MiB, 51,200 Events and 2,000 Updates at which Temporal ends the Run or refuses its next Update:
 
 - population deliveries, settlements and wakes, Timers that fire, registrations and offers, for as long as an Activity holds the Run, a registration or an offer that is never answered included;
-- repeats of inputs the chain remembers, each recorded once in a Run, at most 1,024 of up to 64 KiB.
+- repeats of inputs the chain remembers, each recorded once in a Run, at most 1,024 of up to 64 KiB, which alone could pass 50 MiB.
 
 An Activity that never ends therefore holds its instance until its handler answers. The host neither releases it after a time nor asks for heartbeats, since a success that arrives as the Run gives the Activity up would be lost.
 

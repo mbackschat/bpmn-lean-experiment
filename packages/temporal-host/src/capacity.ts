@@ -19,10 +19,10 @@ export const chainCapacity = {
   historyBytes: 8 * MiB,
   /**
    * The Event History at which a Run takes no new input of a caller, below the 50 MiB and 51,200 Events at which Temporal
-   * ends it (`limit.historySize.error`, `limit.historyCount.error`). Twice the triggers above, which leaves more between
-   * them than one activation writes (ten Updates and 32 results of 64 KiB make under 3 MiB): a refused Update wakes no
-   * condition (SDK 1.27.0 `tryUnblockConditions`), so an input after the one that takes the Run past a trigger must
-   * still be taken for the main loop to see it.
+   * ends it (`limit.historySize.error`, `limit.historyCount.error`). Twice the triggers above, so that the main loop
+   * usually meets a trigger first, on an input still taken: a refused Update wakes no condition (SDK 1.27.0,
+   * `worker-interface.ts`). No bound of what a Run writes between two looks of the loop shows that it always does, so
+   * this is no reserve and no promise of a next Run (`historyFence`).
    */
   callerHistoryEvents: 16_000,
   callerHistoryBytes: 16 * MiB,
@@ -227,8 +227,9 @@ export function updateFence(accepted: number, inFlight: number): CapacityBound |
 /**
  * The refusal of a caller's new input before Temporal accepts it, once the Run's Event History is spent. `usage` is what the
  * last activation began with, so the Updates of one activation may pass the mark together. A Run that took nothing yet
- * refuses nothing, or a chain whose Runs begin past the mark would take no input ever again; and whatever refuses here
- * continues as new (`chainRolloverDue`), since neither what a Run took nor its history shrinks.
+ * refuses nothing, or a chain whose Runs begin past the mark would take no input ever again. Only the refusal is enforced.
+ * The Run is due to continue as new wherever this refuses (`chainRolloverDue`), but a refusal does not wake its main loop,
+ * so a Run that jumped past the mark stands there until something it accepts, or an arrival, does.
  */
 export function historyFence(taken: number, usage: Pick<RunUsage, "historyEvents" | "historyBytes">): CapacityBound | null {
   return taken > 0 && historySpent(usage) ? CapacityBound.History : null;
