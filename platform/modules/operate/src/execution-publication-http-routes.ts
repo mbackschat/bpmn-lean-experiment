@@ -28,6 +28,7 @@ import type {
   OperationsAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 
+import { ExecutionPublicationCursorError } from "./execution-publication-contracts.js";
 import type { ExecutionPublicationRepository } from "./execution-publication-contracts.js";
 import {
   ExecutionPublicationReconciliationKind,
@@ -156,7 +157,7 @@ export class ExecutionPublicationHttpRoutes {
             : await this.#export(publications, route.processInstanceId);
       }
     } catch (error: unknown) {
-      return error instanceof RangeError && route.kind === RouteKind.Page
+      return error instanceof ExecutionPublicationCursorError
         ? invalidRequest()
         : this.#internalFailure(request, error);
     }

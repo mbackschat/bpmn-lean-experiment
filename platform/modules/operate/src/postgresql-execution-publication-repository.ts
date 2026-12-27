@@ -17,6 +17,7 @@ import type {
 } from "@bpmn-lean/platform-postgresql-runtime";
 
 import {
+  ExecutionPublicationCursorError,
   ExecutionPublicationIntegrityError,
   ExecutionPublicationProjectionStatus,
 } from "./execution-publication-contracts.js";
@@ -288,6 +289,6 @@ function requireCursor(
     (afterRevision !== image.headRevision &&
       !image.batches.some(({ fromRevision }) => fromRevision === afterRevision))
   ) {
-    throw new RangeError("afterRevision must name a retained batch boundary");
+    throw new ExecutionPublicationCursorError();
   }
 }

@@ -53,8 +53,8 @@ export class PostgresqlIncidentSnapshotReader {
     });
     try {
       return decodeRead(result.rows, this.#options);
-    } catch {
-      throw new IncidentSnapshotUnavailableError();
+    } catch (error: unknown) {
+      throw error instanceof IncidentSnapshotUnavailableError ? error : new IncidentSnapshotUnavailableError(error);
     }
   }
 }
@@ -173,7 +173,8 @@ function decodeRead(
   options: PostgresqlIncidentSnapshotReaderOptions,
 ): ProjectionRead<PublicIncidentSnapshot> {
   const first = rows[0];
-  if (first === undefined || first.valid !== true) throw new TypeError("snapshot unavailable");
+  // The statement itself found no complete, fresh generation. That is an ordinary state, not a failure to report.
+  if (first === undefined || first.valid !== true) throw new IncidentSnapshotUnavailableError();
   const nowEpochMs = safeCount(first.now_epoch_ms);
   const populationHead = safeCount(first.population_head);
   const generation = positive(first.completed_generation);

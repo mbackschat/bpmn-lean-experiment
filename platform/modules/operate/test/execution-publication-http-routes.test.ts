@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  ExecutionPublicationCursorError,
   ExecutionPublicationHttpRoutes,
   ExecutionPublicationReconciliationKind,
 } from "@bpmn-lean/platform-operate";
@@ -156,17 +157,18 @@ test("reports the caught error, route, method and pathname without the query for
   }
 });
 
-test("answers a page range refusal as an invalid request without reporting an internal failure", async () => {
-  const routes = createRoutes({
-    calls: counters(),
-    reconciliationFailure: new RangeError("afterRevision beyond head"),
-  });
+test("answers only a cursor no batch starts at as an invalid request, not any other range failure", async () => {
+  const path = "/api/v1/process-instances/Instance_1/execution?afterRevision=9";
+  const cursor = createRoutes({ calls: counters(), pageFailure: new ExecutionPublicationCursorError() });
+  assert.equal((await cursor.handle(request(path)))?.status, 400);
 
-  const response = await routes.handle(request(
-    "/api/v1/process-instances/Instance_1/execution?afterRevision=9",
-  ));
-
-  assert.equal(response?.status, 400);
+  const failure = new RangeError("stored revision must be a nonnegative safe integer");
+  for (const options of [{ pageFailure: failure }, { reconciliationFailure: failure }]) {
+    const recorded = recordingInternalFailures();
+    const routes = createRoutes({ calls: counters(), reportInternalFailure: recorded.reporter, ...options });
+    assert.equal((await routes.handle(request(path)))?.status, 500);
+    assert.deepEqual(recorded.reports.map(({ error }) => error), [failure]);
+  }
 });
 
 test("authorizes before reconciliation or any projected repository read", async () => {
@@ -266,6 +268,7 @@ function createRoutes(options: Readonly<{
     typeof ExecutionPublicationReconciliationKind.Available
   >;
   reconciliationFailure?: Error;
+  pageFailure?: Error;
   actorFailure?: Error;
   reportInternalFailure?: InternalFailureReporter;
 }>) {
@@ -299,6 +302,7 @@ function createRoutes(options: Readonly<{
     publications: {
       page: async () => {
         options.calls.pages += 1;
+        if (options.pageFailure !== undefined) throw options.pageFailure;
         return firstPage();
       },
       export: async () => {

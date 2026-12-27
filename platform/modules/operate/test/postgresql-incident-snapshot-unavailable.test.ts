@@ -1,0 +1,24 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  IncidentSnapshotUnavailableError,
+  PostgresqlIncidentSnapshotReader,
+} from "@bpmn-lean/platform-operate";
+
+test("tells a snapshot the database does not offer from one that cannot be read", async () => {
+  const read = async (rows: readonly unknown[]) =>
+    await new PostgresqlIncidentSnapshotReader({
+      runtime: { query: async () => ({ rows }) } as never,
+      maxAgeMs: 1_000,
+      maxProcesses: 10,
+      maxIncidentsPerProcess: 10, maxIncidents: 10,
+    }).read();
+  for (const [rows, caused] of [[[], false], [[{ valid: false }], false], [[{ valid: true }], true]] as const) {
+    await assert.rejects(read(rows), (error: unknown) => {
+      assert.ok(error instanceof IncidentSnapshotUnavailableError);
+      assert.equal(error.cause !== undefined, caused);
+      return true;
+    });
+  }
+});

@@ -23,6 +23,7 @@ import type {
 } from "@bpmn-lean/platform-postgresql-runtime";
 
 import {
+  ExecutionPublicationCursorError,
   ExecutionPublicationProjectionStatus,
 } from "./execution-publication-contracts.js";
 import {
@@ -49,7 +50,7 @@ export type PostgresqlExecutionProjectionReaderOptions = Readonly<{
  *
  * `page` and `export` return `NotFound` only when the exact registered instance is absent.
  * Retained corruption, stale or future watermarks, incomplete suffixes, or E1/occurrence drift fail
- * closed as `Unavailable`. An invalid caller cursor remains a `RangeError`, and PostgreSQL query
+ * closed as `Unavailable`. An invalid caller cursor remains an `ExecutionPublicationCursorError`, and PostgreSQL query
  * failures propagate as infrastructure failures. Successful values are detached. Terminal aligned
  * projections use the statement clock because no later producer observation is required.
  */
@@ -99,7 +100,7 @@ export class PostgresqlExecutionProjectionReader {
     try {
       return decodeRead(result.rows, request, exported, this.#maxAgeMs);
     } catch (error: unknown) {
-      if (error instanceof RangeError && error.message === invalidCursorMessage) throw error;
+      if (error instanceof ExecutionPublicationCursorError) throw error;
       return unavailableProjectionRead();
     }
   }
@@ -239,7 +240,7 @@ function decodeRead(
     (request.afterRevision !== headRevision &&
       !rows.some((row) => nonnegative(row.from_revision, "batch cursor") === request.afterRevision))
   ) {
-    throw new RangeError(invalidCursorMessage);
+    throw new ExecutionPublicationCursorError();
   }
   const batches = decodeBatches(rows);
   const throughRevision = batches.at(-1)?.throughRevision ?? request.afterRevision;
@@ -357,8 +358,6 @@ function decodeBatches(rows: readonly ExecutionReadRow[]): CommittedTransitionBa
   }
   return batches;
 }
-
-const invalidCursorMessage = "afterRevision must name a retained batch boundary";
 
 function decodeExactJson<T>(value: unknown): T {
   const encoded = exactText(value, "canonical JSON");

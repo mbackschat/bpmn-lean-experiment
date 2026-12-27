@@ -307,6 +307,32 @@ test("maps incomplete list and detail aggregates to only the canonical 503 error
   }
 });
 
+test("reports the cause of an incomplete snapshot to the list, the detail and a new action", async () => {
+  const unavailable = new IncidentSnapshotUnavailableError(new TypeError("no effect"));
+  const recorded = recordingInternalFailures();
+  const routes = createRoutes({
+    calls: counters(),
+    aggregateFailure: unavailable,
+    submit: async () => { throw unavailable; },
+    reportInternalFailure: recorded.reporter,
+  });
+  const requests = [
+    request("/api/v1/incidents"),
+    request("/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1"),
+    actionRequest("unseen-action", retry),
+  ];
+  for (const each of requests) {
+    const response = await routes.handle(each);
+    assert.equal(response?.status, 503);
+    await assertError(
+      response,
+      "incidentSnapshotUnavailable",
+      "The current incident snapshot is unavailable.",
+    );
+  }
+  assert.deepEqual(recorded.reports.map(({ error }) => error), [unavailable, unavailable, unavailable]);
+});
+
 test("rejects methods, malformed paths and queries before protected access", async () => {
   const calls = counters();
   const routes = createRoutes({ calls });

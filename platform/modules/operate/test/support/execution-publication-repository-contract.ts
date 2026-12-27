@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
 
 import {
+  ExecutionPublicationCursorError,
   ExecutionPublicationProjectionStatus,
 } from "@bpmn-lean/platform-operate";
 import type {
@@ -121,6 +122,12 @@ export function registerExecutionPublicationRepositoryContract(
         }))?.pageThroughRevision,
         3,
       );
+      for (const afterRevision of [1, 4]) {
+        await assert.rejects(
+          fixture.executions.page(registration.instance.processInstanceId, { afterRevision }),
+          ExecutionPublicationCursorError,
+        );
+      }
       assert.equal(
         (await fixture.executions.export(registration.instance.processInstanceId))
           ?.headRevision,
