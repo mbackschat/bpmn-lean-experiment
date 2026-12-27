@@ -136,15 +136,17 @@ for (const [where, host] of hosts) {
   });
 }
 
-test("a continued Run whose program this version cannot read keeps its instance: the Workflow Task fails until a version reads it", async () => {
-  const { temporal } = overTemporal();
-  temporal.begin("runProcess", { workflowId: "W", args: [{ kind: RunKind.Continue, program: unreadable, config, population: null, state: {},
-    cursor: { revision: 1, sourceTypes: [] }, run: 2,
-    carry: { registeredAddresses: [], deliveries: [], emits: [], inputs: [], startOutcome: null } }] }, null);
-  await temporal.settle();
-  assert.equal(temporal.run("W")?.status, "RUNNING");
-  assert.match(String(temporal.run("W")?.taskFailure), /codec\.malformed/u);
-});
+for (const [what, program, failure] of [["cannot read", unreadable, /malformed-program: .*codec\.malformed/u], ["refuses", unadmitted, /work\.call\.calledProcessMissing/u]] as const) {
+  test(`a continued Run whose program this version ${what} keeps its instance: the Workflow Task fails until a version takes it`, async () => {
+    const { temporal } = overTemporal();
+    temporal.begin("runProcess", { workflowId: "W", args: [{ kind: RunKind.Continue, program, config, population: null, state: {},
+      cursor: { revision: 1, sourceTypes: [] }, run: 2,
+      carry: { registeredAddresses: [], deliveries: [], emits: [], inputs: [], startOutcome: null } }] }, null);
+    await temporal.settle();
+    assert.equal(temporal.run("W")?.status, "RUNNING");
+    assert.match(String(temporal.run("W")?.taskFailure), failure);
+  });
+}
 
 for (const [what, program, code] of [["cannot read", unreadable, /^malformed-program: /u], ["refuses", unadmitted, /^work\.call\.calledProcessMissing$/u]] as const) {
   test(`a population start whose program the Run ${what} fails with the reason, asked again after its end too`, async () => {
