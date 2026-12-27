@@ -207,11 +207,14 @@ Under a profile selecting `Evaluator.juel`, `Kernel.Admission.Data` refuses at a
 | `expression.juel.function` | any function call; CIB registers `currentUser`, `currentUserGroups`, `now`, `dateTime` | JUEL decision; the Events level admits `now()` and `dateTime()` chains |
 | `expression.juel.method`, `expression.juel.computedMethod` | a call to an unlisted name or argument count, mutating methods included; a method on a bracket target | the closed list |
 | `expression.juel.malformed` | an empty node table; a child index not below its parent's; an integer lexeme that is not digits only or exceeds 2^63−1 | the reader's output contract; never reachable from a well-formed reader |
+| `expression.juel.depth` | a node table nested more than 200 levels, a leaf counting one | the evaluator recurses over the table ([CIB-LIM-0210](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0210--an-expression-a-source-or-a-submitted-value-that-nests-more-than-200-levels-is-refused)); a text whose nesting leaves no node is the reader's `source.expressionDepth` |
 | `expression.outsideJuel` | a Simple Boolean expression | one evaluator per profile |
 
 At a site Core does not admit, `Kernel.Admission.Subscriptions` and `Kernel.Admission.Data` (a Data Association mapping) refuse `.juel` as `expression.juel.site` under either evaluator. Under the standards profile `.juel` is refused as `mapping.expression` in a mapping and `flow.condition.foreign` in a condition, the codes `foreign` has there. `profile.evaluator.juel` is deleted: a profile may now select the evaluator.
 
-The evaluator answers every refused shape with the admission code as `unsupported` (guard 20), so no refused shape evaluates.
+The evaluator answers every refused shape with the admission code as `unsupported` (guard 20), so no refused shape evaluates. The depth is no shape of a node: admission alone decides it, and every host admits a program before it runs one.
+
+A new node form states its children and its refusal in one match, `juelNode`, in both languages. Its children are what admission checks to be earlier nodes and measures the depth over, so a form is bounded once it compiles.
 
 ## IL shape and placement
 

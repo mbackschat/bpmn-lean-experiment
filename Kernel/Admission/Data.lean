@@ -199,39 +199,46 @@ def juelOperator : JuelBinary → Option String
   | .mul => none
   | .mod => none
 
-/-- A function call is refused whole once its arguments are well formed at every JUEL level, so a date-valued Timer
-expression (`now()`, `dateTime()`) is refused (CIB-INT-0023's boundary). -/
-def juelFunction (earlier : List Nat → Option String) : JuelFunctionNode → Option String
-  | { qualifier := _, name := _, args } => earlier args <|> some "expression.juel.function"
-
-/-- Node `position`'s refusal; a child must be an earlier node. -/
-def juelNode (site : Site) (position : Nat) (node : JuelNode) : Option String :=
-  let earlier (children : List Nat) : Option String :=
-    if children.all (· < position) then none else some "expression.juel.malformed"
+/-- All a node states of itself: every child, which `juelNodes` checks and measures the depth over, and the refusal that
+holds once the children are earlier nodes. A new node form answers both here. -/
+def juelNode (site : Site) (node : JuelNode) : List Nat × Option String :=
   match node with
-  | .text value => if site.cardinality && value.isEmpty then some "multiInstance.emptyCardinality" else none
-  | .null => none
-  | .bool _ => none
-  | .stringLiteral _ => none
-  | .identifier name => juelName site name
-  | .integer digits => if (integerLexeme? digits).isSome then none else some "expression.juel.malformed"
-  | .float _ => some "expression.juel.floatLiteral"
-  | .function payload => juelFunction earlier payload
-  | .composite parts => earlier parts
-  | .dot base _ => earlier [base]
-  | .bracket base property => earlier [base, property]
-  | .call payload => earlier (payload.receiver :: payload.args) <|> juelCall payload.target payload.args.length
+  | .text value => ([], if site.cardinality && value.isEmpty then some "multiInstance.emptyCardinality" else none)
+  | .null => ([], none)
+  | .bool _ => ([], none)
+  | .stringLiteral _ => ([], none)
+  | .identifier name => ([], juelName site name)
+  | .integer digits => ([], if (integerLexeme? digits).isSome then none else some "expression.juel.malformed")
+  | .float _ => ([], some "expression.juel.floatLiteral")
+  -- A function call is refused whole at every JUEL level, so a date-valued Timer expression (`now()`, `dateTime()`) is
+  -- refused (CIB-INT-0023's boundary).
+  | .function payload => (payload.args, some "expression.juel.function")
+  | .composite parts => (parts, none)
+  | .dot base _ => ([base], none)
+  | .bracket base property => ([base, property], none)
+  | .call payload => (payload.receiver :: payload.args, juelCall payload.target payload.args.length)
   | .computedCall payload =>
-    earlier (payload.receiver :: payload.name :: payload.args) <|> some "expression.juel.computedMethod"
-  | .unary _ operand => earlier [operand]
-  | .binary payload =>
-    earlier [payload.left, payload.right] <|> juelOperator payload.op
-  | .choice payload => earlier [payload.condition, payload.whenTrue, payload.whenFalse]
+    (payload.receiver :: payload.name :: payload.args, some "expression.juel.computedMethod")
+  | .unary _ operand => ([operand], none)
+  | .binary payload => ([payload.left, payload.right], juelOperator payload.op)
+  | .choice payload => ([payload.condition, payload.whenTrue, payload.whenFalse], none)
 
-/-- The first node a Core JUEL table refuses at `site`, in node order. -/
+/-- The most levels a node table nests, a leaf one (CIB-LIM-0210): what a host's stack holds is no answer a model may
+reach (`packages/kernel/src/admission/data.ts` states the measurement). -/
+def juelDepthLimit : Nat := 200
+
+/-- The first node a Core JUEL table refuses at `site`, in node order: a child that is no earlier node, then the node's
+own refusal (`juelNode`). A table every node of which is admitted is refused where it nests deeper than `juelDepthLimit`.
+Every site that admits a JUEL text reads its table through this one check. -/
 def juelNodes (nodes : List JuelNode) (site : Site := {}) : Option String :=
   if nodes.isEmpty then some "expression.juel.malformed"
-  else (nodes.zipIdx.findSome? fun (node, position) => juelNode site position node)
+  else
+    let stated := nodes.map (juelNode site)
+    let levels := stated.foldl (init := (#[] : Array Nat)) fun levels (children, _) =>
+      levels.push (1 + (children.map (levels.getD · 0)).foldl max 0)
+    (stated.zipIdx.findSome? fun ((children, refused), position) =>
+      if children.all (· < position) then refused else some "expression.juel.malformed") <|>
+    if levels.foldl max 0 ≤ juelDepthLimit then none else some "expression.juel.depth"
 
 /-- The language the reader gives a JUEL text outside the pinned grammar (`kernel-reader/data.ts`). -/
 def juelLanguage : String := "urn:cibseven:expression-language:juel"

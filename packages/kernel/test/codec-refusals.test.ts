@@ -32,6 +32,10 @@ const operation = { kind: "operationMessage", messageId: "M", interfaceId: "I", 
 const binding = (name: string, value: Json = { kind: "null" }): Json => ({ name, value });
 const mapOf = (...names: readonly string[]): Json => ({ kind: "map", value: names.map((name) => binding(name)) });
 
+/** `depth` Lists, or Maps, each the one member of the one around it. */
+const listsOf = (depth: number): Json => Array.from({ length: depth }).reduce<Json>((inner) => ({ kind: "list", value: [inner] }), { kind: "null" });
+const mapsOf = (depth: number): Json => Array.from({ length: depth }).reduce<Json>((inner) => ({ kind: "map", value: [binding("k", inner)] }), { kind: "null" });
+
 const stimuli: ReadonlyArray<readonly [string, Json, string]> = [
   ["an unknown stimulus kind", { kind: "bogus", commandId: "c" }, "codec.malformed"],
   ["an explicit none start trigger", start({ trigger: { kind: "none" } }), "accepted"],
@@ -64,6 +68,15 @@ const stimuli: ReadonlyArray<readonly [string, Json, string]> = [
   ["a Decimal coefficient that is no String", start({ variables: [{ name: "x", value: { kind: "decimal", coefficient: 5, scale: 0 } }] }), "codec.malformed"],
   ["a Decimal coefficient that is no integer", start({ variables: [{ name: "x", value: { kind: "decimal", coefficient: "x", scale: 0 } }] }),
     "codec.malformed"],
+  // A binding list is one level, a binding two and each List two more, the innermost null the last: 199 and 201 levels.
+  ["Lists as deep as a document may nest", start({ variables: [binding("x", listsOf(98))] }), "accepted"],
+  ["Lists one deeper than a document may nest", start({ variables: [binding("x", listsOf(99))] }), "codec.depth"],
+  // Three levels each: 198 and 201.
+  ["Maps as deep as a document may nest", start({ variables: [binding("x", mapsOf(65))] }), "accepted"],
+  ["Maps one deeper than a document may nest", start({ variables: [binding("x", mapsOf(66))] }), "codec.depth"],
+  // Deeper than the decoder's own stack holds, below the bytes a host takes.
+  ["Maps of 1,400 levels in a completion", { kind: "command", commandId: "c", occurrence, action: { kind: "completeUserTask", values: [binding("x", mapsOf(1400))] } },
+    "codec.depth"],
   ["an Integer of each Java class", start({ variables: ["integer", "long", "short"].map((carrier) =>
     binding(carrier, { kind: "integer", value: 7, carrier })) }), "accepted"],
   ["an Integer carrier named unknown, which is spelled by absence", start({ variables: [binding("x", { kind: "integer", value: 7, carrier: "unknown" })] }),

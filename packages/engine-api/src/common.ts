@@ -4,6 +4,7 @@
  */
 import { createHash } from "node:crypto";
 
+import { nestsTooDeep } from "@bpmn-lean/kernel";
 import { canonicalJson, type JsonValue } from "@bpmn-lean/temporal-host/host";
 
 export type { JsonValue };
@@ -113,6 +114,16 @@ export function requireWireString(value: unknown, name: string): string {
     throw new TypeError(`${name} must be a nonempty well-formed Unicode string`);
   }
   return value;
+}
+
+/**
+ * The engine's own copy of a value the caller may still change. Every value a caller submits is copied here, so one that
+ * nests deeper than the kernel's codecs decode (CIB-LIM-0210) is refused before the copy, the identifiers and the host's
+ * encoding recurse over it.
+ */
+export function snapshotValue<T>(value: T, name: string): T {
+  if (nestsTooDeep(value)) throw new TypeError(`${name} nests too many levels of arrays and objects`);
+  return structuredClone(value);
 }
 
 export function requireBytes(value: unknown, name: string): Uint8Array {

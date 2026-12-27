@@ -5,6 +5,7 @@
  */
 import {
   requireWireString,
+  snapshotValue,
   snapshotOverlay,
   snapshotProfile,
   type EngineBinding,
@@ -223,7 +224,7 @@ function snapshot(request: EngineDefinitionStartPreparationRequest): Snapshot {
     processInstanceId: requireWireString(request.processInstanceId, "processInstanceId"),
     initialVariables: request.initialVariables.map((binding) => ({
       name: requireWireString(binding.name, "initialVariables.name"),
-      value: structuredClone(binding.value),
+      value: snapshotValue(binding.value, "initialVariables.value"),
     })),
     limits: { maxBytes: request.limits.maxBytes, parserDeadlineMs: request.limits.parserDeadlineMs },
   };

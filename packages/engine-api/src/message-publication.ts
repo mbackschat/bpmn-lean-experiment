@@ -10,6 +10,7 @@ import { NotTakenError, type CommandAnswer, type PopulationRefusal } from "@bpmn
 
 import {
   requireWireString,
+  snapshotValue,
   type EngineBinding,
   type EngineDefinitionIdentity,
   type EngineFailure,
@@ -116,13 +117,13 @@ export async function publishEngineMessage(request: EngineMessagePublicationRequ
   const { host } = request;
   // The caller may change its objects while the version's registration is read.
   const address = request.message.kind === "channel"
-    ? { channel: structuredClone(request.message.channel) as JsonValue }
+    ? { channel: snapshotValue(request.message.channel, "message.channel") as JsonValue }
     : { name: requireWireString(request.message.name, "message.name") };
   const content = {
     commandId,
-    criteria: structuredClone(request.criteria) as unknown as JsonValue,
-    ...(request.payload === null ? {} : { payload: structuredClone(request.payload) as JsonValue }),
-    variables: structuredClone(request.variables) as unknown as JsonValue,
+    criteria: snapshotValue(request.criteria, "criteria") as unknown as JsonValue,
+    ...(request.payload === null ? {} : { payload: snapshotValue(request.payload, "payload") as JsonValue }),
+    variables: snapshotValue(request.variables, "variables") as unknown as JsonValue,
     ...(request.businessKey === null ? {} : { businessKey: requireWireString(request.businessKey, "businessKey") }),
     mode: request.mode,
   };

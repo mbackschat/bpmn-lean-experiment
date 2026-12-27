@@ -831,7 +831,7 @@ export function encodeExpression(value: Expression): JsonValue {
 
 /** `[{name, value}]`, the scenario contract's variable bindings. */
 export function bindingsFromJson(json: unknown): Decoded<readonly Binding[]> {
-  return entriesFromJson(json);
+  return nestsTooDeep(json) ? refuseDecoding(tooDeep) : entriesFromJson(json);
 }
 
 export function bindingsToJson(bindings: readonly Binding[]): JsonValue {
@@ -848,6 +848,29 @@ export enum CodecRefusalCode {
   UnknownField = "codec.unknownField",
   MissingField = "codec.missingField",
   Malformed = "codec.malformed",
+  Depth = "codec.depth",
+}
+
+/**
+ * The most levels of arrays and objects a decoded document nests (CIB-LIM-0210). The decoders, the canonical encoding
+ * and its comparison recurse over a document before any bound of the profile is read, so every strict decoding, and
+ * every list of bindings a host hands over by itself, passes `nestsTooDeep` first. A value inside the profile's four
+ * containers takes at most 15 levels, and the fixed forms around it fewer than 30.
+ */
+export const jsonDepthLimit = 200;
+
+const tooDeep = `${CodecRefusalCode.Depth}: more than ${jsonDepthLimit} levels of arrays and objects`;
+
+/** Whether `json` nests deeper than `jsonDepthLimit`, read level by level, so that the reading has no depth of its own. */
+export function nestsTooDeep(json: unknown): boolean {
+  const containers = (values: readonly unknown[]): object[] =>
+    values.filter((value): value is object => typeof value === "object" && value !== null);
+  let level = containers([json]);
+  for (let depth = 0; level.length > 0; depth += 1) {
+    if (depth === jsonDepthLimit) return true;
+    level = level.flatMap((container) => containers(Object.values(container)));
+  }
+  return false;
 }
 
 /** Prefix a refusal that carries no code with `codec.malformed`. */
@@ -886,6 +909,7 @@ export function parseStrict(text: string): Decoded<unknown> {
   } catch (error) {
     return refuseDecoding(coded(error instanceof Error ? error.message : String(error)));
   }
+  if (nestsTooDeep(json)) return refuseDecoding(tooDeep);
   return textMembers(text) === jsonMembers(json) ? accept(json) : refuseDecoding(`${CodecRefusalCode.DuplicateField}: an object repeats a key`);
 }
 
@@ -918,6 +942,7 @@ export function shapeRefusal(path: string, input: unknown, canonical: unknown): 
 
 /** Decode `json` through `decode` and accept it only in the canonical encoding `encode` gives. */
 export function strictly<T>(decode: (json: unknown) => Decoded<T>, encode: (value: T) => JsonValue, json: unknown): Decoded<T> {
+  if (nestsTooDeep(json)) return refuseDecoding(tooDeep);
   const decoded = decode(json);
   if (!decoded.ok) return refuseDecoding(coded(decoded.refusal));
   const refusal = shapeRefusal("$", json, encode(decoded.value));

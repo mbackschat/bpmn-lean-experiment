@@ -151,6 +151,20 @@ export const rows: readonly Row[] = [
     control: { xml: task },
   },
   {
+    // The Definitions, the Process, the task, its extension elements, the block, the parameter and the 194 Lists.
+    code: "source.depth",
+    description: "a source nesting one element deeper than 200",
+    evidence: "more than 200 levels",
+    refused: { xml: parameterOn(`<camunda:inputParameter name="i">${"<camunda:list>".repeat(195)}${"</camunda:list>".repeat(195)}</camunda:inputParameter>`) },
+    control: { xml: parameterOn(`<camunda:inputParameter name="i">${"<camunda:list>".repeat(194)}${"</camunda:list>".repeat(194)}</camunda:inputParameter>`) },
+  },
+  {
+    // The importer and the reader both recurse; 5,000 levels are more than either's stack holds.
+    code: "source.depth",
+    description: "a source nesting 5,000 elements",
+    refused: { xml: parameterOn(`<camunda:inputParameter name="i">${"<camunda:list>".repeat(5000)}${"</camunda:list>".repeat(5000)}</camunda:inputParameter>`) },
+  },
+  {
     code: "source.overlay",
     description: "an overlay whose digest is not the declared one",
     evidence: "digest mismatch",

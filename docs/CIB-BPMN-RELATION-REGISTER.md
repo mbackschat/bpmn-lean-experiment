@@ -30,7 +30,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 52 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 63 | 5 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 148 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 149 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation within its clauses; a default flow on a looping Activity, outside them, is the candidate CIB-DEV-0017. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2973,6 +2973,24 @@ A computed text can also become a number, and each multiplication by one adds it
 **Evidence:** `packages/kernel/test/juel-evaluation.test.ts`, paired with the Lean kernel: `replace` of an empty target and of a letter, `concat` and a composite text, each at the limit and one unit above, letters outside the basic plane, and texts of 4,096 and 4,097 digits, zeros among them; `packages/kernel/test/value-views.test.ts`, paired likewise: each site that reads an evaluated value. The pinned source above for CIB. No CIB scenario: the length a JVM reaches is a property of its heap.
 
 **Boundary:** The length of a text while an expression is evaluated, in UTF-16 code units as Java counts them. And the digits of a text an operation converts to a Decimal; the digits a computation gives a number have no limit of their own. Neither bounds the work of a whole expression or command.
+
+### CIB-LIM-0210 — an expression, a source or a submitted value that nests more than 200 levels is refused
+
+**Status:** Profile limitation under every profile; a kernel and reader capacity, not a deviation
+
+BPMN 2.0.2 and EL 2.2 name no limit on nesting. CIB Seven `2.2.0` checks none either: its JUEL parser and evaluator, its XML reader and its value conversion recurse, so the thread's stack bounds them. The kernel and the reader recurse too, and a JavaScript host answers an exhausted stack with an exception: at import that is a server error instead of a refusal, and inside a Workflow it fails a Workflow Task that Temporal repeats. So the depth is decided before anything recurses, by a count that does not recurse itself, at the three places every nested form passes:
+
+- An expression's node table deeper than `juelDepthLimit`, 200 levels with a leaf counting one, is refused at admission as `expression.juel.depth`. `1 + 1 + …` nests on its left side alone, one level for each operator, so a chain of 200 operators is refused.
+- A JUEL text whose parentheses, arguments, brackets, branches of a choice and unary signs nest more than 200 levels, the text's own body counting one, is refused by the reader as `source.expressionDepth`, since a parenthesis leaves no node for admission to count. A BPMN or DMN source whose elements nest more than 200 levels, its root counting one, is refused as `source.depth`.
+- A program, an input's value or bindings, or an effect's outputs of more than 200 levels of arrays and objects are refused as `codec.depth`, each document counted by itself. A value nested deeper than the four containers of the value domain but within this limit stays `value-outside-domain` (CIB-LIM-0014). The engine API refuses such a value with a `TypeError` before it copies it.
+
+The limit leaves a margin of four on the smallest stack of the path. That is Node's main thread, 984 KB by default, where the reader, the engine API and the in-memory host run; a Workflow runs in a Worker thread, to which the Temporal SDK gives Node's default of 4 MB. Without the limit the evaluator held about 1,200 levels of a sum there, the parser about 500 parentheses, the value codec about 1,060 nested Maps and the reader about 1,960 nested Lists (Node 26.14.0, 2026-12-27). The deepest of 5,800 expressions in the models of this repository, CIB Seven, Camunda and the MIWG suite has 6 levels, and the deepest of their 4,981 files nests 15 elements.
+
+What it takes away is a generated chain, such as one comparison for each of 200 or more codes joined by `||`. CIB evaluates one. Grouping the chain in parentheses halves its depth, and a Decision Table or a List variable's `contains` states the same without a chain. An evaluator that loops over a chain's left side would admit it, but the depth admission counts would then be another measure than the depth the source shows.
+
+**Evidence:** `packages/kernel/test/admission-refusals-data.test.ts`, `packages/kernel/test/codec-refusals.test.ts` and `packages/kernel/test/juel-evaluation.test.ts`, paired with the Lean kernel: a sum, a chain of arguments, Lists and Maps, each at the limit and one level above, tables of 5,000 levels and Maps of 1,400, and the evaluation of an expression at the limit. `packages/bpmn-source/test/kernel-reader-juel.test.ts` and `packages/bpmn-source/test/kernel-reader-refusals.test.ts`: every nesting form of the text at 200, 201 and 20,000 levels, and elements at 200, 201 and 5,000. `packages/temporal-host/test/activity-refusals.test.ts` and `packages/engine-api/test/instance-input.test.ts`: a handler's and a caller's value. No CIB scenario: the depth a JVM reaches is a property of its thread's stack.
+
+**Boundary:** Nesting alone. Not the number of an expression's parts, a source's elements or a document's members, which the size limits of the source, the program and the input bound. Nested Sub-Processes and called processes nest no further than those sizes let them, and a structured parameter keeps its own four levels (`mapping.structuredParameter.bounds`).
 
 ## Extension register
 

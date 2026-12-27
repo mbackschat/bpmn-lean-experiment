@@ -21,6 +21,12 @@ const a = { identifier: { name: "a" } };
 const one = { integer: { digits: "1" } };
 /** `${a + 1}`, admitted at Core. */
 const admittedJuel = juel(a, one, { binary: { payload: { op: "add", left: 0, right: 1 } } });
+/** The table of `1 + 1 + …`, `levels` levels deep on its left side alone. */
+const sumOf = (levels: number): Json[] => [one, ...Array.from({ length: levels - 1 }, (_, at) =>
+  [one, { binary: { payload: { op: "add", left: 2 * at, right: 2 * at + 1 } } }]).flat()];
+/** The table of `a.concat(a.concat(…))`, `levels` levels deep on its last side alone. */
+const concatOf = (levels: number): Json[] => [...Array.from({ length: levels }, () => a), ...Array.from({ length: levels - 1 }, (_, at) =>
+  ({ call: { payload: { receiver: levels - 2 - at, target: "concat", args: [levels - 1 + at] } } }))];
 const informal = { unread: { form: { informal: { body: "the order is approved" } } } };
 const resource = { unread: { form: { resource: { payload: { language: "javascript", resource: "approved.js", body: "" } } } } };
 const unsourced = { unread: { form: "unsourced" } };
@@ -201,6 +207,31 @@ export const rows: readonly Row[] = [
     description: "a division",
     mutate: juelInput(a, one, { binary: { payload: { op: "div", left: 0, right: 1 } } }),
     control: juelInput(a, one, { binary: { payload: { op: "mod", left: 0, right: 1 } } }),
+  },
+  {
+    code: "expression.juel.depth",
+    description: "a sum nested one level deeper than an expression may be",
+    mutate: juelInput(...sumOf(201)),
+    control: juelInput(...sumOf(200)),
+  },
+  {
+    code: "expression.juel.depth",
+    description: "a call whose arguments nest one level deeper than an expression may be",
+    mutate: juelInput(...concatOf(201)),
+    control: juelInput(...concatOf(200)),
+  },
+  {
+    // Deeper than the evaluator's own stack holds, and as deep in a condition as in a mapping.
+    code: "expression.juel.depth",
+    description: "a condition of 5,000 levels",
+    mutate: underJuel(gatewayWith(juel(...sumOf(5000)))),
+    control: underJuel(gatewayWith(juel(...sumOf(200)))),
+  },
+  {
+    // The first refused node decides before the depth does.
+    code: "expression.juel.division",
+    description: "a division above a sum too deep",
+    mutate: juelInput(...sumOf(5000), { binary: { payload: { op: "div", left: 0, right: 1 } } }),
   },
   {
     code: "expression.juel.function",

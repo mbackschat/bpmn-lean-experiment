@@ -22,6 +22,7 @@ export {
   bindingsFromJson,
   decodeProgram,
   encodeProgram,
+  nestsTooDeep,
   parseStrict,
   type Decoded,
   type JsonValue,

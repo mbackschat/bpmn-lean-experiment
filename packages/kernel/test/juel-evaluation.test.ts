@@ -263,6 +263,23 @@ for (const row of rows) {
   });
 }
 
+test("juel: an expression as deep as admission admits evaluates, on its left side, its last side and through a call", () => {
+  const steps = Array.from({ length: 199 });
+  const deep: Readonly<Record<string, readonly [(t: Table) => number, Expected]>> = {
+    sum: [(t) => steps.reduce<number>((left) => t.bin("add", left, t.int("1")), t.int("1")), { value: classed(200, "long") }],
+    choices: [(t) => {
+      const parts = steps.map(() => [t.bool(false), t.int("1")] as const);
+      return parts.reduce<number>((last, [condition, whenTrue]) => t.choice(condition, whenTrue, last), t.int("2"));
+    }, { value: classed(2, "long") }],
+    calls: [(t) => steps.reduce<number>((receiver) => t.call(receiver, "trim"), t.str(" a ")), { value: str("a") }],
+  };
+  for (const [name, [build, expected]] of Object.entries(deep)) {
+    const table = new Table();
+    build(table);
+    assert.deepEqual(evaluate({ juel: { nodes: table.nodes } }, []), expected, name);
+  }
+});
+
 test("juel: an empty node table is malformed", () => {
   assert.deepEqual(evaluate({ juel: { nodes: [] } }, []), { unsupported: "expression.juel.malformed" });
 });

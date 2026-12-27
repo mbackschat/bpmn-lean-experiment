@@ -14,6 +14,7 @@ import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { readMessage, withDeadline } from "../moddle-adapter.js";
 import dmnModdle from "./dmn-1.3-moddle.json" with { type: "json" };
+import { requireDepth } from "./depth.js";
 import { inputEntry, inputExpression, outputEntry } from "./feel.js";
 import { ReadRefusal, ReadRefusalCode } from "./model.js";
 import { declaredSourceEncoding, decodeUtf8, sha256Of } from "./source.js";
@@ -157,6 +158,7 @@ export async function readDecisionResource(source: DecisionSource, limits: Limit
   if (encoding !== null && !/^utf-?8$/iu.test(encoding)) throw new ReadRefusal(ReadRefusalCode.SourceEncoding, null, encoding);
   const xml = decodeUtf8(source.bytes);
   if (/<\s*!DOCTYPE\b/iu.test(xml)) throw new ReadRefusal(ReadRefusalCode.SourceDoctype, null, "DOCTYPE present");
+  requireDepth(xml);
   const namespace = rootNamespace(xml);
   if (namespace === null) throw new ReadRefusal(ReadRefusalCode.ParserFailure, null, "no DMN definitions root");
   if (namespace !== dmnModdle.uri) {

@@ -2,7 +2,7 @@
  * Human work: the open User Task waits of a process, one task's detail with selected process variables, and task
  * completion as the kernel's `completeUserTask` command on the task's occurrence.
  */
-import { requireWireString, type EngineBinding, type EngineOccurrenceId, type JsonValue } from "./common.js";
+import { requireWireString, snapshotValue, type EngineBinding, type EngineOccurrenceId, type JsonValue } from "./common.js";
 import type { EngineHost } from "./host.js";
 import {
   ObservedKind,
@@ -117,7 +117,7 @@ export function completeWork(request: EngineCompleteWorkRequest): Promise<Engine
   const taskId = requireOccurrence(request.completion.taskId, "taskId");
   const values = request.completion.values.map((binding) => ({
     name: requireWireString(binding.name, "values.name"),
-    value: structuredClone(binding.value),
+    value: snapshotValue(binding.value, "values.value"),
   }));
   return submitCommand(request.host, parseEngineProcessLocator(request.locator), request.hostingProcessInstanceId, {
     kind: "command",
