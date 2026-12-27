@@ -128,7 +128,7 @@ export class ExecutionPublicationHttpRoutes {
         : route.processInstanceId;
       if (this.options.projectedReads !== undefined) {
         return route.kind === RouteKind.Page
-          ? projectedPageResponse(await this.options.projectedReads.page(
+          ? projectedPageResponse(this.#reported(request, await this.options.projectedReads.page(
               processInstanceId,
               {
                 afterRevision: route.request.afterRevision,
@@ -136,15 +136,15 @@ export class ExecutionPublicationHttpRoutes {
                   ? {}
                   : { limit: route.request.limit }),
               },
-            ))
+            )))
           : projectedExportResponse(
               processInstanceId,
-              await this.options.projectedReads.export(processInstanceId),
+              this.#reported(request, await this.options.projectedReads.export(processInstanceId)),
             );
       }
       const publications = this.options.publications;
       if (publications === undefined) throw new TypeError("local publications are missing");
-      const reconciled = await this.options.reconciliation.reconcile(processInstanceId);
+      const reconciled = this.#reported(request, await this.options.reconciliation.reconcile(processInstanceId));
       switch (reconciled.kind) {
         case ExecutionPublicationReconciliationKind.NotFound:
           return notFound();
@@ -164,13 +164,22 @@ export class ExecutionPublicationHttpRoutes {
   }
 
   #internalFailure(request: Request, error: unknown): Response {
+    this.#report(request, error);
+    return internalFailure();
+  }
+
+  #reported<Read extends Readonly<{ kind: unknown; cause?: unknown }>>(request: Request, read: Read): Read {
+    if (read.cause !== undefined) this.#report(request, read.cause);
+    return read;
+  }
+
+  #report(request: Request, error: unknown): void {
     reportInternalFailure(
       this.options.reportInternalFailure,
       "ExecutionPublicationHttpRoutes",
       request,
       error,
     );
-    return internalFailure();
   }
 
   async #page(

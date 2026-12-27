@@ -12,6 +12,7 @@ import type {
   FlowNodeOccurrencePage,
 } from "@bpmn-lean/platform-contracts";
 import {
+  ExecutionPublicationCursorError,
   PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeOccurrenceRecoveryStep,
   PostgresqlProcessInstanceRepository,
@@ -239,6 +240,11 @@ if (baseUrl === undefined) {
     const exported = await reader.export(exact.instance.processInstanceId);
     assert.equal(exported.kind, PostgresqlProjectionReadKind.Available);
     assert.equal(queryCount, 3);
+    await assert.rejects(
+      reader.page(exact.instance.processInstanceId, { afterRevision: 1 }),
+      ExecutionPublicationCursorError,
+      "the statement finds the retained batch around the cursor",
+    );
 
     await runtime.query({
       text: `
@@ -248,10 +254,9 @@ if (baseUrl === undefined) {
       `,
       values: [candidateKey(exact)],
     });
-    assert.equal(
-      (await reader.export(exact.instance.processInstanceId)).kind,
-      PostgresqlProjectionReadKind.Unavailable,
-    );
+    const drifted = await reader.export(exact.instance.processInstanceId);
+    assert.equal(drifted.kind, PostgresqlProjectionReadKind.Unavailable);
+    assert.ok(drifted.kind === PostgresqlProjectionReadKind.Unavailable && drifted.cause instanceof TypeError);
   });
 
   test("exact no-suffix observations advance both database-clock completion watermarks", async () => {

@@ -14,7 +14,11 @@ import {
 import type {
   ExecutionPublicationPage,
 } from "@bpmn-lean/platform-contracts";
-import { serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
+import {
+  DiagnosedFailure,
+  FailureDiagnosis,
+  serializeCanonicalExecutionPublicationValue,
+} from "@bpmn-lean/platform-contracts";
 
 import {
   current,
@@ -69,11 +73,7 @@ test("classifies an engine integrity failure as a gap", async () => {
     await withService(
       [{ kind: "integrityFailure" }],
       async ({ service, publications }) => {
-        assert.deepEqual(
-          await service[method]("Instance_1"),
-          { kind: ExecutionPublicationReconciliationKind.Gap },
-          method,
-        );
+        assert.equal((await service[method]("Instance_1")).kind, ExecutionPublicationReconciliationKind.Gap, method);
         assert.equal(
           (await publications.get("Instance_1"))?.status,
           ExecutionPublicationProjectionStatus.Gap,
@@ -81,6 +81,30 @@ test("classifies an engine integrity failure as a gap", async () => {
         );
       },
     );
+  }
+});
+
+test("keeps why nobody expected a result, and no cause for an engine that has no answer yet", async () => {
+  const lost = new Error("engine connection lost");
+  const refused = ExecutionPublicationReconciliationKind.Gap;
+  const unavailable = ExecutionPublicationReconciliationKind.Unavailable;
+  const cases: ReadonlyArray<readonly [result: unknown, kind: ExecutionPublicationReconciliationKind, expected: (cause: unknown) => boolean]> = [
+    [lost, unavailable, (cause) => cause === lost],
+    [{ kind: "available", page: { ...firstPage(), requestedAfterRevision: 1 } }, refused, (cause) => cause instanceof TypeError],
+    ...["gap", "integrityFailure"].map((kind) => [{ kind }, refused, (cause: unknown) =>
+      cause instanceof DiagnosedFailure && cause.diagnosis === FailureDiagnosis.ExecutionHistoryRefused &&
+      cause.processInstanceId === "Instance_1"] as const),
+    [{ kind: "notFound" }, unavailable, (cause) => cause === undefined],
+    [{ kind: "unavailable" }, unavailable, (cause) => cause === undefined],
+  ];
+  for (const method of ["reconcile", "rebuild"] as const) {
+    for (const [answer, kind, expected] of cases) {
+      await withService([answer], async ({ service }) => {
+        const result = await service[method]("Instance_1");
+        assert.equal(result.kind, kind);
+        assert.ok(expected("cause" in result ? result.cause : undefined), `${method} ${JSON.stringify(answer)}`);
+      });
+    }
   }
 });
 
@@ -123,10 +147,7 @@ test("classifies a malformed suffix as gap and keeps its page atomic", async () 
       { kind: "available", page: forged },
     ],
     async ({ service, publications, calls }) => {
-      assert.deepEqual(
-        await service.reconcile("Instance_1"),
-        { kind: ExecutionPublicationReconciliationKind.Gap },
-      );
+      assert.equal((await service.reconcile("Instance_1")).kind, ExecutionPublicationReconciliationKind.Gap);
       assert.equal(calls.length, 2);
       const retained = await publications.get("Instance_1");
       assert.equal(retained?.headRevision, 2);
@@ -257,11 +278,7 @@ test("late rebuild failures classify the stale image without retaining partial p
           assert.deepEqual(await retainedSemanticBytes(publications), staleBytes, scenario.name);
         });
 
-        assert.deepEqual(
-          await service.rebuild("Instance_1"),
-          { kind: scenario.reconciliation },
-          scenario.name,
-        );
+        assert.equal((await service.rebuild("Instance_1")).kind, scenario.reconciliation, scenario.name);
         assert.equal((await publications.get("Instance_1"))?.status, scenario.status);
         assert.deepEqual(await retainedSemanticBytes(publications), staleBytes, scenario.name);
         assert.deepEqual(replaceCalls, [], scenario.name);
@@ -376,6 +393,7 @@ async function withService(
           const result = results[index];
           index += 1;
           if (result === undefined) throw new Error("unexpected gateway call");
+          if (result instanceof Error) throw result;
           return structuredClone(result);
         },
       },
