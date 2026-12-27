@@ -39,6 +39,7 @@ const pending: StoredSchedule = {
   nextActionEpochMs: [due],
   recentWorkflowIds: [],
   runningWorkflowIds: [],
+  observedAtEpochMs: due - 1_000,
 };
 
 const started: StoredSchedule = {
@@ -71,6 +72,17 @@ test("a Schedule whose one action ran names the one Workflow it started", () => 
     paused: false,
     workflowId: "process-1-2026-11-09T12:00:00Z",
   });
+});
+
+test("a Schedule read while its action runs is firing until its start can no longer be under way", () => {
+  // Temporal has spent the remaining action and not yet counted it as taken.
+  const takenUp: StoredSchedule = { ...pending, remainingActions: 0, nextActionEpochMs: [], observedAtEpochMs: due + 200 };
+  assert.deepEqual(assessSchedule(takenUp, expected), { phase: SchedulePhase.Firing, paused: false });
+  assert.deepEqual(assessSchedule({ ...takenUp, paused: true }, expected), { phase: SchedulePhase.Firing, paused: true });
+  const last = due + 2 * scheduleCatchupWindowMs;
+  assert.equal(assessSchedule({ ...takenUp, observedAtEpochMs: last }, expected).phase, SchedulePhase.Firing);
+  assert.equal(assessSchedule({ ...takenUp, observedAtEpochMs: last + 1 }, expected).phase, SchedulePhase.InvalidPhase);
+  assert.equal(assessSchedule({ ...takenUp, actionsSkipped: 1 }, expected).phase, SchedulePhase.InvalidPhase);
 });
 
 test("two different started Workflows are an invalid phase, never a choice", () => {
