@@ -42,11 +42,11 @@ const context = {
   occurrence_producer_head_revision: "3",
   occurrence_observed_at_epoch_ms: "999",
   occurrence_open_count: "1",
-  around_from_revision: null, around_through_revision: null, around_command_id: null, around_batch_json: null,
 } as const;
 /** An execution page applied before the head it knows of is reached, as recovery writes it (`postgresql-execution-recovery-storage.ts`). */
 const behind = { current_json: null, current_process_status: null, last_complete_observed_at_epoch_ms: null } as const;
 const noBatch = {
+  lies_around: null,
   from_revision: null, through_revision: null, command_id: null, batch_json: null,
   revision: null, batch_from_revision: null, record_json: null,
 } as const;
@@ -56,6 +56,7 @@ type Row = Readonly<Record<string, unknown>>;
 /** The rows the statement gives for the batches it selects: one for each transition, or one without a batch. */
 function rowsOf(batches: ExecutionPublicationPage["batches"], changed: Row = {}): readonly Row[] {
   const rows = batches.flatMap((batch) => batch.transitions.map((transition) => ({
+    lies_around: false,
     from_revision: String(batch.fromRevision),
     through_revision: String(batch.throughRevision),
     command_id: Buffer.from(batch.commandId),
@@ -70,14 +71,9 @@ function rowsOf(batches: ExecutionPublicationPage["batches"], changed: Row = {})
 const [first] = firstPage().batches;
 const [second] = secondPage().batches;
 
-/** The columns of the last retained batch that starts before a cursor that starts none. */
-const around = (batch: ExecutionPublicationPage["batches"][number], changed: Row = {}): Row => ({
-  around_from_revision: String(batch.fromRevision),
-  around_through_revision: String(batch.throughRevision),
-  around_command_id: Buffer.from(batch.commandId),
-  around_batch_json: canonical(batch),
-  ...changed,
-});
+/** The rows for a cursor that starts no batch: those of the last batch that starts before it, then those of the batches after it. */
+const around = (batch: ExecutionPublicationPage["batches"][number], changed: Row = {}, after: ExecutionPublicationPage["batches"] = [], head: Row = {}): readonly Row[] =>
+  [...rowsOf([batch], { lies_around: true, ...head, ...changed }), ...after.length === 0 ? [] : rowsOf(after, head)];
 
 /** A history of `count` batches of one revision each, and the columns of its head. */
 function longHistory(count: number): Readonly<{ batches: ExecutionPublicationPage["batches"]; head: Row }> {
@@ -110,24 +106,26 @@ test("serves a healthy projection from its retained batches", async () => {
 
 test("blames the caller for a cursor past the head or inside a batch, the last batch too", async () => {
   assert.deepEqual(await answer(rowsOf([]), `${path}?afterRevision=4`), [400, 0]);
-  assert.deepEqual(await answer(rowsOf([], around(first!)), `${path}?afterRevision=1`), [400, 0]);
+  assert.deepEqual(await answer(around(first!, {}, [second!]), `${path}?afterRevision=1`), [400, 0]);
   const last = { head_revision: "2", producer_head_revision: "2", occurrence_head_revision: "2", occurrence_producer_head_revision: "2",
     current_json: canonical(firstPage().current) };
-  assert.deepEqual(await answer(rowsOf([], { ...last, ...around(first!) }), `${path}?afterRevision=1`), [400, 0]);
+  assert.deepEqual(await answer(around(first!, {}, [], last), `${path}?afterRevision=1`), [400, 0]);
 });
 
 test("blames no caller on the word of a batch that contradicts itself or the head", async () => {
   for (const [name, drift] of Object.entries({
-    "its end moved past the head": { around_through_revision: "4" },
-    "its end moved before the cursor": { around_through_revision: "1" },
-    "its payload cannot be read": { around_batch_json: "{" },
-    "its command differs": { around_command_id: Buffer.from("other") },
+    "its end moved past the head": { through_revision: "4" },
+    "its end moved before the cursor": { through_revision: "1" },
+    "its payload cannot be read": { batch_json: "{" },
+    "its command differs": { command_id: Buffer.from("other") },
+    "its records differ": { record_json: "{}" },
   })) {
-    assert.deepEqual(await answer(rowsOf([], around(first!, drift)), `${path}?afterRevision=1`), [503, 1], name);
-    assert.deepEqual(await answer(rowsOf([], around(first!, drift)), `${path}?afterRevision=3`), [200, 0], `${name}: the head is a valid cursor`);
+    assert.deepEqual(await answer(around(first!, drift, [second!]), `${path}?afterRevision=1`), [503, 1], name);
+    assert.deepEqual(await answer(around(first!, drift), `${path}?afterRevision=3`), [200, 0], `${name}: the head is a valid cursor`);
   }
+  assert.deepEqual(await answer(around(first!, {}, [second!]).slice(1), `${path}?afterRevision=1`), [503, 1], "its first record is lost");
   const past = { ...first!, throughRevision: 4, transitions: [...first!.transitions, { ...second!.transitions[0], revision: 3 }, { ...second!.transitions[0], revision: 4 }] as const };
-  assert.deepEqual(await answer(rowsOf([], around(past)), `${path}?afterRevision=1`), [503, 1], "a whole batch past the head");
+  assert.deepEqual(await answer(around(past), `${path}?afterRevision=1`), [503, 1], "a whole batch past the head");
 });
 
 test("ends a page before the head only where its limit ends it", async () => {
@@ -149,7 +147,7 @@ test("reports a missing batch as retained corruption, for the export and any pag
   assert.deepEqual(await answer(rowsOf([second!]), `${path}/export`), [503, 1]);
   assert.deepEqual(await answer(rowsOf([second!]), `${path}?afterRevision=0`), [503, 1]);
   assert.deepEqual(await answer(rowsOf([]), `${path}?afterRevision=0`), [503, 1]);
-  assert.deepEqual(await answer(rowsOf([], around(first!)), `${path}?afterRevision=2`), [503, 1], "the batch at a boundary of the retained prefix");
+  assert.deepEqual(await answer(around(first!), `${path}?afterRevision=2`), [503, 1], "the batch at a boundary of the retained prefix");
 });
 
 test("reports a gap and a projection that no writer leaves", async () => {
@@ -164,15 +162,20 @@ test("reports a gap and a projection that no writer leaves", async () => {
     { status: "gap", ...behind },
     { occurrence_status: "gap" },
     { occurrence_status: "gap", producer_head_revision: "4", ...behind },
-    // Whole, yet nobody observed it whole; and the other way round.
-    { last_complete_observed_at_epoch_ms: null },
-    { occurrence_observed_at_epoch_ms: null },
+    // Observed whole, yet behind its producer's head.
     { producer_head_revision: "4" },
     { occurrence_head_revision: "2" },
     // Occurrences are taken over only up to the retained execution head.
     { occurrence_producer_head_revision: "4", occurrence_observed_at_epoch_ms: null },
     { status: "other" },
     { head_revision: "0", ...behind },
+    // An image recovery refuses to read (`execution-publication-storage.ts`), whatever else is not current.
+    { producer_head_revision: "4", last_complete_observed_at_epoch_ms: null },
+    { now_epoch_ms: "9000", current_json: canonical({ ...secondPage().current, revision: 2 }) },
+    { now_epoch_ms: "9000", current_json: canonical({ ...secondPage().current, state: { ...secondPage().current!.state, kind: "other" } }) },
+    { now_epoch_ms: "9000", current_process_status: "completed" },
+    { now_epoch_ms: "9000", identity_json: "{}" },
+    { status: "unavailable", current_json: canonical({ ...secondPage().current, revision: 2 }) },
   ]) {
     assert.deepEqual(await answer(rowsOf([first!, second!], drift), `${path}/export`), [503, 1], JSON.stringify(drift));
   }
@@ -188,6 +191,10 @@ test("stays quiet about a projection that is only not current", async () => {
     { producer_head_revision: "4", ...behind },
     // The engine's head moved while it read the state, so its head page carried none.
     behind,
+    // Written before the schema had the stamps; recovery observes every such instance again (`postgresql-operate-recovery-candidates.ts`).
+    { last_complete_observed_at_epoch_ms: null },
+    { occurrence_observed_at_epoch_ms: null },
+    { last_complete_observed_at_epoch_ms: null, occurrence_observed_at_epoch_ms: null },
     { occurrence_head_revision: "2", occurrence_observed_at_epoch_ms: null },
     { occurrence_head_revision: "2", occurrence_producer_head_revision: "2" },
     { now_epoch_ms: "9000" },
@@ -195,5 +202,26 @@ test("stays quiet about a projection that is only not current", async () => {
     { observation: "closed", current_process_status: "completed", current_json: canonical({ ...secondPage().current, state: { ...secondPage().current!.state, status: "completed", openWaits: [] } }) },
   ]) {
     assert.deepEqual(await answer(rowsOf([first!, second!], ordinary), `${path}/export`), [503, 0], JSON.stringify(ordinary));
+  }
+});
+
+const freshnessOf = async (changed: Row) => {
+  const reader = new PostgresqlExecutionProjectionReader({ runtime: { query: async () => ({ rows: rowsOf([first!, second!], changed) }) } as never, maxAgeMs: 1_000 });
+  const read = await reader.export(instance.processInstanceId);
+  return read.kind === "available" ? read.read.freshness : read;
+};
+
+test("names the older of the two observations a read rests on", async () => {
+  assert.deepEqual(await freshnessOf({ occurrence_observed_at_epoch_ms: "950" }), { observedAfterEpochMs: 950, maxAgeMs: 1_000 });
+  assert.deepEqual(await freshnessOf({ last_complete_observed_at_epoch_ms: "940" }), { observedAfterEpochMs: 940, maxAgeMs: 1_000 });
+});
+
+// No recovery family lists a closed terminal pair that is aligned and has no open occurrence, and nothing it could observe would change it.
+test("serves a finished instance that nobody observed since the schema has the stamps, at the statement's time", async () => {
+  const finished = { observation: "closed", current_process_status: "completed", occurrence_open_count: "0",
+    current_json: canonical({ ...secondPage().current, state: { ...secondPage().current!.state, status: "completed", openWaits: [] } }) };
+  for (const unstamped of [{}, { last_complete_observed_at_epoch_ms: null }, { occurrence_observed_at_epoch_ms: null },
+    { last_complete_observed_at_epoch_ms: null, occurrence_observed_at_epoch_ms: null }]) {
+    assert.deepEqual(await freshnessOf({ ...finished, ...unstamped }), { observedAfterEpochMs: 1_000, maxAgeMs: 1_000 }, JSON.stringify(unstamped));
   }
 });

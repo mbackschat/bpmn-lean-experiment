@@ -226,8 +226,7 @@ async function decodeMetricsRead(
     if (snapshot.execution === null || snapshot.occurrence === null) {
       throw new TypeError("metrics projection pair is incomplete");
     }
-    const executionObserved = nonnegative(row.execution_observed_at_epoch_ms);
-    const occurrenceObserved = nonnegative(row.occurrence_observed_at_epoch_ms);
+    const stamps = [row.execution_observed_at_epoch_ms, row.occurrence_observed_at_epoch_ms];
     if (
       snapshot.execution.status !== ExecutionPublicationProjectionStatus.Healthy ||
       snapshot.execution.current === null ||
@@ -236,8 +235,7 @@ async function decodeMetricsRead(
       snapshot.occurrence.headRevision !== snapshot.occurrence.producerHeadRevision ||
       snapshot.occurrence.headRevision !== snapshot.execution.headRevision ||
       row.current_process_status !== snapshot.execution.current.state.status ||
-      executionObserved > nowEpochMs ||
-      occurrenceObserved > nowEpochMs
+      stamps.some((stamp) => stamp !== null && nonnegative(stamp) > nowEpochMs)
     ) {
       throw new TypeError("metrics projection pair is not complete and aligned");
     }
@@ -250,7 +248,8 @@ async function decodeMetricsRead(
     if (snapshot.registration.observation === "closed" && !terminal) {
       throw new TypeError("closed metrics projection pair is not terminal");
     }
-    if (!terminal) observedAt.push(executionObserved, occurrenceObserved);
+    // A finished pair needs no observation, and rows older than the stamps have none (`PostgresqlExecutionProjectionReader`).
+    if (!terminal) observedAt.push(...stamps.map(nonnegative));
     snapshots.push(snapshot);
   }
   if (snapshots.length !== populationCount || ordinals.size !== populationCount) {

@@ -8,7 +8,6 @@ import type {
 import {
   applyFlowNodeOccurrencePage,
   createEmptyFlowNodeOccurrenceProjection,
-  FlowNodeOccurrenceProjectionStatus,
   occurrenceIdentityFromRegistration,
 } from "./flow-node-occurrence-projection.js";
 import type {
@@ -20,8 +19,7 @@ import {
 } from "./flow-node-occurrence-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import {
-  appendPostgresqlOccurrenceSuffix,
-  writePostgresqlOccurrenceHeader,
+  writeAppliedPostgresqlOccurrences,
 } from "./postgresql-flow-node-occurrence-repository.js";
 import { sameCanonicalValue } from "./execution-publication-storage.js";
 import { PostgresqlOperateRecoveryFenceError } from "./postgresql-operate-recovery-step.js";
@@ -64,9 +62,5 @@ export async function applyPreparedFlowNodeOccurrencePage(
     snapshot.execution,
     "mayBeAhead",
   );
-  const completeObservation = next.status === FlowNodeOccurrenceProjectionStatus.Healthy &&
-    next.headRevision === next.producerHeadRevision;
-  if (sameCanonicalValue(prior, next) && !completeObservation) return;
-  await writePostgresqlOccurrenceHeader(session, next, completeObservation);
-  await appendPostgresqlOccurrenceSuffix(session, prior, next);
+  await writeAppliedPostgresqlOccurrences(session, prior, next);
 }

@@ -5,7 +5,6 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   CommittedTransitionBatch,
-  CurrentCommittedExecution,
   FlowNodeOccurrenceBatch,
   FlowNodeOccurrencePage,
 } from "@bpmn-lean/platform-contracts";
@@ -25,6 +24,7 @@ import {
   createEmptyExecutionPublicationProjection,
   projectionIdentityFromRegistration,
 } from "./execution-publication-projection.js";
+import { decodeRetainedCurrent } from "./execution-publication-storage.js";
 import {
   applyFlowNodeOccurrencePage,
   canonicalBatchText,
@@ -219,13 +219,7 @@ function decodeExecution(
     row,
     "execution_producer_head_revision",
   );
-  const storedCurrent = row.execution_current_json === null
-    ? null
-    : decodeExactJson(
-        requireString(row, "execution_current_json"),
-        (value) => value as CurrentCommittedExecution,
-        canonicalText,
-      );
+  const storedCurrent = decodeRetainedCurrent(identity, { headRevision, producerHeadRevision }, row.execution_current_json);
   const batches = decodeExecutionBatches(row);
   requireExactExecutionRecords(batches, requireObjectArray(row, "execution_records"));
   let image = createEmptyExecutionPublicationProjection(identity);
@@ -243,11 +237,7 @@ function decodeExecution(
         current: batch.throughRevision === producerHeadRevision ? storedCurrent : null,
       }, { ...identity, afterRevision: batch.fromRevision, limit: 1 }));
     }
-  } else if (
-    batches.length > 0 ||
-    producerHeadRevision !== null ||
-    storedCurrent !== null
-  ) {
+  } else if (batches.length > 0 || producerHeadRevision !== null) {
     throw new TypeError("revision-zero E1 projection retained positive content");
   }
   if (
