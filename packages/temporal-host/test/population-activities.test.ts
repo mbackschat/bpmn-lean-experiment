@@ -6,10 +6,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { CancelledFailure } from "@temporalio/activity";
-import { ApplicationFailure, WorkflowNotFoundError, WorkflowUpdateFailedError, type Client } from "@temporalio/client";
+import {
+  ApplicationFailure, QueryRejectedError, WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError, WorkflowUpdateFailedError, type Client,
+} from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 import type { PopulationActivities } from "../src/population-contract.ts";
+import { overQueryService, type QueryAnswer, type ServedQuery } from "./fixtures/query-service.ts";
 
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
   typeof import("../src/population-activities.ts");
@@ -135,6 +138,12 @@ test("a population start retains the deployment and the instance it runs", async
     { populationStart: { population: "p", deploymentId: 1, processInstanceId: "instance" } });
 });
 
+/** `temporal.api.enums.v1.WorkflowExecutionStatus`, by the SDK's names; the last is one it does not know. */
+const statusCodes = {
+  UNSPECIFIED: 0, RUNNING: 1, COMPLETED: 2, FAILED: 3, CANCELLED: 4, TERMINATED: 5, CONTINUED_AS_NEW: 6, TIMED_OUT: 7, PAUSED: 8, UNKNOWN: 9,
+} as const;
+type Status = keyof typeof statusCodes;
+
 /**
  * A closed chain as Temporal answers for it: an Update by its ID only when the last Run took it (Server 1.31.2,
  * `service/history/api/updateworkflow/api.go` 118-125), with the failure the Run left it when that is an error, any other
@@ -142,7 +151,7 @@ test("a population start retains the deployment and the instance it runs", async
  * chain whose history Temporal no longer retains.
  */
 function closedChain(chain: { readonly lastRun: ReadonlyMap<string, unknown>; readonly ledger: ReadonlyMap<string, unknown> } | null,
-  status = "TERMINATED"): Client {
+  status: Status = "TERMINATED"): Client {
   const notFound = () => Promise.reject(new WorkflowNotFoundError("workflow execution already completed", "chain", undefined));
   const handle = {
     executeUpdate: (_update: unknown, options: { readonly updateId: string }) => {
@@ -150,7 +159,7 @@ function closedChain(chain: { readonly lastRun: ReadonlyMap<string, unknown>; re
       if (answered instanceof Error) return Promise.reject(answered);
       return answered === undefined ? notFound() : Promise.resolve(answered);
     },
-    describe: () => Promise.resolve({ status: { name: status } }),
+    describe: () => Promise.resolve({ status: { name: status, code: statusCodes[status] } }),
     query: (_query: unknown, deliveryId: string, from: number) =>
       chain === null ? notFound() : Promise.resolve(textPage(chain.ledger.get(deliveryId) ?? null, from)),
   };
@@ -176,7 +185,7 @@ const failedUpdate = (cause: Error) => new WorkflowUpdateFailedError("Workflow U
 const unfinished = failedUpdate(ApplicationFailure.create({ message: "closed", type: "AcceptedUpdateCompletedWorkflow", nonRetryable: true }));
 const cancelled = failedUpdate(new CancelledFailure("Workflow cancelled"));
 /** What the delivery answers whose Update ended with `failure`, by a chain of `status` that remembers `ledger`. */
-const deliveredAfter = (failure: Error, ledger: ReadonlyMap<string, unknown>, status: string) => new MockActivityEnvironment(undefined,
+const deliveredAfter = (failure: Error, ledger: ReadonlyMap<string, unknown>, status: Status) => new MockActivityEnvironment(undefined,
   { client: closedChain({ lastRun: new Map([[deliveryUpdateId("delivery"), failure]]), ledger }, status) })
   .run(createPopulationActivities().deliverPopulation, requests.deliverPopulation);
 
@@ -194,7 +203,7 @@ test("a delivery whose handler fails in a receiver that runs on is no verdict", 
   const other = failedUpdate(ApplicationFailure.create({ message: "boom", type: "Other", nonRetryable: true }));
   await assert.rejects(deliveredAfter(other, new Map(), "TERMINATED"), other);
   // A successor, a pause or a status this SDK does not know shows no chain that closed.
-  for (const status of ["RUNNING", "PAUSED", "CONTINUED_AS_NEW", "UNSPECIFIED", "UNKNOWN"]) {
+  for (const status of ["RUNNING", "PAUSED", "CONTINUED_AS_NEW", "UNSPECIFIED", "UNKNOWN"] as const) {
     await assert.rejects(deliveredAfter(cancelled, new Map(), status), cancelled, status);
   }
 });
@@ -202,4 +211,77 @@ test("a delivery whose handler fails in a receiver that runs on is no verdict", 
 test("a delivery whose closed receiver cannot be read is no verdict", async () => {
   const unread = new Error("no Worker answers the Query");
   await assert.rejects(deliveredAfter(unfinished, { get: () => { throw unread; } } as unknown as ReadonlyMap<string, unknown>, "TERMINATED"), unread);
+});
+
+const lookup = { kind: "signal", address: {} };
+const signalScan = { population: "p", action: { kind: "scanSignal", lookup, deployments: [], address: {}, variables: [], emitter: null }, from: null } as never;
+const messageScan = { population: "p", action: { kind: "scanMessage", lookup, publication: {} }, from: null } as never;
+const snapshotScan = { population: "p", action: { kind: "scanSnapshot", lookup, deployments: [], address: {}, variables: [], emitter: null, reach: 0 },
+  from: null, want: 1 } as never;
+/** Every Activity that asks a registered chain whether it waits. */
+const scans = [["scanPopulation", signalScan], ["scanPopulation", messageScan], ["scanSnapshot", snapshotScan]] as const;
+
+/** A population of one registered chain, whose Queries `serve` answers when sent with a condition and `read` otherwise. */
+function oneChain(serve: (query: ServedQuery) => Promise<QueryAnswer>, read: (query: string) => unknown = (query) => assert.fail(`${query} without a condition`)) {
+  let made = 0;
+  let found = false;
+  /** What a Workflow that is no chain answers: the first shard asked holds the chain, a deployment its program. */
+  const answered = (query: string): unknown => {
+    if (query === "program") return {};
+    const [first, entry] = [!found, query === "registryLookup" ? "chain" : ["chain", "I"]];
+    found = true;
+    return { chains: first ? [entry] : [], more: false };
+  };
+  const others = new Set(["program", "registryLookup", "registryIdentityLookup"]);
+  const workflow = overQueryService({
+    getHandle: () => ({
+      query: async ({ name }: { readonly name: string }) => others.has(name) ? answered(name) : read(name),
+      executeUpdate: () => Promise.reject(new WorkflowNotFoundError("closed", "chain", undefined)),
+    }),
+    executeUpdateWithStart: () => Promise.reject(new WorkflowExecutionAlreadyStartedError("started", "chain", "")),
+  }, serve);
+  const { options } = workflow as unknown as { readonly options: object };
+  Object.defineProperty(workflow, "options", { get: () => { made += 1; return options; } });
+  const client = { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow } as unknown as Client;
+  const run = (name: keyof PopulationActivities, request: unknown) => {
+    found = false;
+    return new MockActivityEnvironment(undefined, { client }).run(createPopulationActivities()[name] as (request: unknown) => Promise<unknown>, request);
+  };
+  return { run, made: () => made };
+}
+
+// A chain that closed from outside stays registered with its waits as they stood; one of another status is asked again,
+// since a successor or a resumed Run still takes a delivery.
+test("a scan leaves out a chain that is closed for good and answers nothing for any other its Query is rejected for", async () => {
+  for (const [name, request] of scans) {
+    for (const status of Object.keys(statusCodes) as Status[]) {
+      const asked: ServedQuery[] = [];
+      const { run } = oneChain(async (query) => { asked.push(query); return { rejected: statusCodes[status] }; });
+      if (["COMPLETED", "FAILED", "CANCELLED", "TERMINATED", "TIMED_OUT"].includes(status)) {
+        const { answer } = await run(name, request) as { readonly answer: { readonly chains: unknown } };
+        assert.deepEqual(answer.chains, [], status);
+      } else {
+        await assert.rejects(run(name, request), (error: unknown) => error instanceof QueryRejectedError && error.status === statusCodes[status], status);
+      }
+      assert.deepEqual(asked.map(({ workflowId, rejectsClosed }) => [workflowId, rejectsClosed]), [["chain", true]]);
+    }
+  }
+});
+
+test("the client that asks open chains only is made once beside the Worker's", async () => {
+  const world = oneChain(async () => ({ rejected: statusCodes.TERMINATED }));
+  for (const [name, request] of scans) await world.run(name, request);
+  assert.equal(world.made(), 1);
+});
+
+test("what a closed chain did is read whether it closed or not: its delivery, its start and the Signals it holds", async () => {
+  const read: string[] = [];
+  const { run } = oneChain(({ name }) => assert.fail(`${name} rejects a closed chain`), (query) => {
+    read.push(query);
+    return textPage(query === "pendingIntents" ? { intents: [] } : { kind: "committed" }, 0);
+  });
+  assert.deepEqual(await run("deliverPopulation", requests.deliverPopulation), { kind: "committed" });
+  assert.deepEqual(await run("startPopulation", requests.startPopulation), { kind: "committed" });
+  assert.deepEqual(await run("readPopulationIntents", requests.readPopulationIntents), { intents: [] });
+  assert.deepEqual(read, ["recordedAnswer", "populationStartOutcome", "pendingIntents"]);
 });

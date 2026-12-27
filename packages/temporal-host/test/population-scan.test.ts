@@ -11,6 +11,8 @@ import { MockActivityEnvironment } from "@temporalio/testing";
 
 import { defaultBounds } from "@bpmn-lean/kernel";
 
+import { queryClient } from "./fixtures/query-service.ts";
+
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
   typeof import("../src/population-activities.ts");
 const registry = await import(new URL("../dist/population-registry.js", import.meta.url).href) as
@@ -54,31 +56,26 @@ function populationClient(chains: number, deployments: number, starting: Readonl
   const byShard = new Map(shards.map((state, shard) => [address.registryShardWorkflowId(population, shard), state] as const));
   const byDeployment = new Map(Array.from({ length: deployments }, (_, index) => [address.deploymentWorkflowId(population, index + 1), index + 1] as const));
   const chainIndex = new Map(Array.from({ length: chains }, (_, index) => [chainId(index), index] as const));
-  const workflow = {
-    getHandle: (workflowId: string) => ({
-      query: async (query: { readonly name: string }, ...args: unknown[]): Promise<unknown> => {
-        const shard = byShard.get(workflowId);
-        if (shard !== undefined && query.name === "registryLookup") {
-          return registry.shardLookup(shard, args[0] as import("../src/population-registry.ts").KeyedLookup, args[1] as string | null);
-        }
-        if (shard !== undefined && query.name === "registryIdentityLookup") {
-          return registry.shardIdentityLookup(shard, args[0] as import("../src/population-registry.ts").KeyedLookup,
-            args[1] as import("../src/population-registry.ts").IdentityAfter | null, args[2] as number);
-        }
-        const index = chainIndex.get(workflowId);
-        if (index !== undefined && query.name === "signalReceivers") {
-          return { instanceId: identity(index), receivers: scan.packReceivers([receiver(index)]), refusesVariables: false };
-        }
-        const deploymentId = byDeployment.get(workflowId) ?? 0;
-        if (byDeployment.has(workflowId) && query.name === "startReceivers") {
-          return { receivers: starting.has(deploymentId) ? [{ deploymentId, startEvent: "S" }] : [], refusesVariables: false };
-        }
-        if (byDeployment.has(workflowId) && query.name === "summary") return { deploymentId };
-        throw new Error(`unexpected Query ${query.name} of ${workflowId}`);
-      },
-    }),
-  };
-  return { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow } as unknown as Client;
+  return queryClient(async (workflowId, name, args) => {
+    const shard = byShard.get(workflowId);
+    if (shard !== undefined && name === "registryLookup") {
+      return registry.shardLookup(shard, args[0] as import("../src/population-registry.ts").KeyedLookup, args[1] as string | null);
+    }
+    if (shard !== undefined && name === "registryIdentityLookup") {
+      return registry.shardIdentityLookup(shard, args[0] as import("../src/population-registry.ts").KeyedLookup,
+        args[1] as import("../src/population-registry.ts").IdentityAfter | null, args[2] as number);
+    }
+    const index = chainIndex.get(workflowId);
+    if (index !== undefined && name === "signalReceivers") {
+      return { instanceId: identity(index), receivers: scan.packReceivers([receiver(index)]), refusesVariables: false };
+    }
+    const deploymentId = byDeployment.get(workflowId) ?? 0;
+    if (byDeployment.has(workflowId) && name === "startReceivers") {
+      return { receivers: starting.has(deploymentId) ? [{ deploymentId, startEvent: "S" }] : [], refusesVariables: false };
+    }
+    if (byDeployment.has(workflowId) && name === "summary") return { deploymentId };
+    throw new Error(`unexpected Query ${name} of ${workflowId}`);
+  });
 }
 
 test("a Signal scan of every registered chain at the widest identities answers pages within the page bound, which join to every chain once", async () => {
