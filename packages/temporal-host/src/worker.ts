@@ -15,7 +15,8 @@ import {
 
 import { createEffectActivities, createEngineActivities, type EffectRegistration } from "./activities.js";
 import { engineQueueRefusal, handlerKeysRefusal, handlerQueue } from "./handler-queue.js";
-import { workerGroup, type GroupedWorker } from "./worker-group.js";
+import { openWorker } from "./sdk-worker.js";
+import { openWorkers, type GroupedWorker } from "./worker-group.js";
 
 export { createHostActivities, type EffectContext, type EffectHandler, type EffectRegistration, type HandlerRequest, type HostActivityOptions } from "./activities.js";
 export type { ScriptRequest } from "./host-machine.js";
@@ -89,12 +90,14 @@ export interface HostWorkerOptions {
   readonly taskQueue: string;
   /**
    * The handlers this process serves, each protocol and operation at most once. An effect whose handler no process serves
-   * waits until one does; a process that serves other handlers never takes it.
+   * waits until one does; a process that serves other handlers never takes it (docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md,
+   * "Effects and incidents", says what that holds back).
    */
   readonly effects: readonly EffectRegistration[];
   /**
-   * The calls of one handler this process has under way at once, `defaultCallsPerHandler` without it. Each handler has
-   * its own places, so one that hangs takes none of another's, nor of the population's Activities.
+   * The Activity places of one handler in this process, `defaultCallsPerHandler` without it. Each handler has its own, so
+   * one that hangs takes none of another's, nor of the population's Activities. An abandoned attempt frees its place
+   * while its code may still run (`EffectHandler`), so this does not bound the calls under way.
    */
   readonly callsPerHandler?: number;
   /**
@@ -135,12 +138,12 @@ export function workerParts(options: Omit<HostWorkerOptions, "connection">): { r
   };
 }
 
-/** The Workers of one process as one: they start, stop and fail together (`workerGroup`). */
+/** The Workers of one process as one: they open, start, stop and fail together (`worker-group.ts`). */
 export type HostWorker = GroupedWorker;
 
 /**
  * The process's Workers over `options.connection`, none of which polls before `run`. A handler list no process can serve is
- * refused before any of them exists.
+ * refused before any of them exists, and when one cannot be created, the others are ended before this fails.
  */
 export async function createHostWorker(options: HostWorkerOptions): Promise<HostWorker> {
   const { engine, handlers } = workerParts(options);
@@ -150,10 +153,10 @@ export async function createHostWorker(options: HostWorkerOptions): Promise<Host
     ...(options.identity === undefined ? {} : { identity: options.identity }),
   };
   const workflowBundle = await loadWorkflowBundle();
-  return workerGroup(await Promise.all([
-    Worker.create({ ...shared, ...engine, workflowBundle }),
-    ...handlers.map((handler) => Worker.create({ ...shared, ...handler })),
-  ]));
+  return openWorkers([
+    () => openWorker({ ...shared, ...engine, workflowBundle }),
+    ...handlers.map((handler) => () => openWorker({ ...shared, ...handler })),
+  ]);
 }
 
 /** Replays one captured history against this package's bundle; a nondeterminism error rejects. */
