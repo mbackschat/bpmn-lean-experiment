@@ -743,6 +743,11 @@ test("schedule oracle: an own order that commits what no explored order does fai
   const verdict = checkModel(short, { depth: 0, cap: fixedBounds.cap, total: fixedBounds.total }, [overlapped]);
   assert.match(verdict.apart ?? "", /completeUserTask\(W\)$/u);
   assert.equal(classify(short, { code: null, refusals: [] }, verdict).action, Action.Fail);
+  // Cut off after its first order, the search cannot say that no other order commits the same, only that these two differ.
+  const cut = checkModel(short, { depth: 0, cap: 1, total: fixedBounds.total }, [overlapped]);
+  assert.deepEqual([cut.truncated, cut.apart, cut.tier], [true, null, RaceTier.Data]);
+  assert.match(cut.racing ?? "", /completeUserTask\(W\), picks \[[\d,]*\] against own$/u);
+  assert.equal(classify(short, { code: null, refusals: [] }, cut).action, Action.Fail);
   assert.equal(classify(short, admissionOf(programOf(declared(signalBeforeSplit(true)))), { ...verdict, tier: RaceTier.None }).action, Action.Fail);
 });
 
@@ -952,7 +957,8 @@ test("schedule oracle: a hunt reaches each family, counts every model it draws, 
     drawing("elsewhere", shapeOf(raisingListeners())),
   ], 7, performance.now() + 1500);
   assert.ok(ran.failures.length > 0);
-  for (const failure of ran.failures) assert.match(failure, /^apart, seed \d+: one: the own order commits what no other does on /u);
+  // The deadline may cut the last model's search, which then names the two orders it saw differ.
+  for (const failure of ran.failures) assert.match(failure, /^apart, seed \d+: one: (?:the own order commits what no other does on |data race on .* against own$)/u);
   assert.deepEqual(emptyFamilies(ran), ["apart", "elsewhere"]);
   for (const [name, covered] of ran.covered) {
     assert.ok(covered.drawn > 1, name);
