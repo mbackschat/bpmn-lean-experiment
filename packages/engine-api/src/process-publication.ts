@@ -49,12 +49,13 @@ export type EngineExecutionPublicationResult =
 export async function observeEngineProcessExecution(
   request: EnginePublicationRequest,
 ): Promise<EngineExecutionPublicationResult> {
-  const observed = await observe(request, (page) => page.execution);
+  const named = snapshot(request);
+  const observed = await observe(named, (page) => page.execution);
   if (observed.status !== EnginePublicationStatus.Available) return observed;
-  const through = observed.batches.at(-1)?.throughRevision ?? request.afterRevision;
+  const through = observed.batches.at(-1)?.throughRevision ?? named.afterRevision;
   try {
     const current = through === observed.headRevision && observed.headRevision > 0
-      ? await headState(request.host, engineProcessLocatorWorkflowId(request.locator), observed.headRevision)
+      ? await headState(named.host, named.workflowId, observed.headRevision)
       : null;
     return { ...observed, current };
   } catch {
@@ -62,10 +63,22 @@ export async function observeEngineProcessExecution(
   }
 }
 
-export function observeEngineProcessFlowNodeOccurrences(
+export async function observeEngineProcessFlowNodeOccurrences(
   request: EnginePublicationRequest,
 ): Promise<EnginePublicationResult<EngineOccurrenceBatch>> {
-  return observe(request, (page) => page.occurrences);
+  return observe(snapshot(request), (page) => page.occurrences);
+}
+
+/** What a request named when it was made: its caller may change it while its several reads run, which must read one instance. */
+function snapshot(request: EnginePublicationRequest) {
+  const { host, afterRevision, limit = 100 } = request;
+  const workflowId = engineProcessLocatorWorkflowId(parseEngineProcessLocator(request.locator));
+  const processInstanceId = requireWireString(request.processInstanceId, "processInstanceId");
+  if (!Number.isSafeInteger(afterRevision) || afterRevision < 0) {
+    throw new RangeError("afterRevision must be a non-negative safe integer");
+  }
+  if (!Number.isSafeInteger(limit) || limit <= 0) throw new RangeError("limit must be a positive safe integer");
+  return { host, workflowId, processInstanceId, definition: structuredClone(request.definition), afterRevision, limit };
 }
 
 /**
@@ -80,27 +93,20 @@ async function headState(host: EngineHost, workflowId: string, headRevision: num
 }
 
 async function observe<B>(
-  request: EnginePublicationRequest,
+  { host, workflowId, processInstanceId, definition, afterRevision, limit }: ReturnType<typeof snapshot>,
   select: (page: Readonly<{ execution: readonly EngineExecutionBatch[]; occurrences: readonly EngineOccurrenceBatch[] }>) =>
     readonly B[],
 ): Promise<EnginePublicationResult<B>> {
-  const workflowId = engineProcessLocatorWorkflowId(parseEngineProcessLocator(request.locator));
-  const processInstanceId = requireWireString(request.processInstanceId, "processInstanceId");
-  if (!Number.isSafeInteger(request.afterRevision) || request.afterRevision < 0) {
-    throw new RangeError("afterRevision must be a non-negative safe integer");
-  }
-  const limit = request.limit ?? 100;
-  if (!Number.isSafeInteger(limit) || limit <= 0) throw new RangeError("limit must be a positive safe integer");
   try {
-    const described = await request.host.processes.describe(workflowId);
+    const described = await host.processes.describe(workflowId);
     if (described === null) return { status: EnginePublicationStatus.Unknown };
-    if (!await retainedStartRuns(request.host, described.memo, request.definition, processInstanceId)) {
+    if (!await retainedStartRuns(host, described.memo, definition, processInstanceId)) {
       return {
         status: EnginePublicationStatus.IntegrityFailure,
         evidence: "The chain behind the locator does not run the expected definition and instance.",
       };
     }
-    const page = await request.host.processes.publication(workflowId, request.afterRevision, limit);
+    const page = await host.processes.publication(workflowId, afterRevision, limit);
     switch (page.kind) {
       case PageKind.Available:
         return { status: EnginePublicationStatus.Available, headRevision: page.headRevision, batches: select(page) };
