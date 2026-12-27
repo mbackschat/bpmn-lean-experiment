@@ -34,6 +34,7 @@ import { Action, admissionOf, checkedCodes, classify, type Classified } from "./
 import { atBounds, checkModel, commandsFor, declaringAll, everyOrder, kindOf, outcomeUnder, programOf, RaceTier, unforeseenRecords, type Bounds, type ModelVerdict, type Stimulus, vocabularyOf } from "./schedule-oracle.ts";
 import { chainShapes, undoing } from "./schedule-oracle-chains.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
+import { readinessShapes } from "./schedule-oracle-readiness.ts";
 import { recordShapes } from "./schedule-oracle-records.ts";
 import { cancelledHostWaits, resultShapes } from "./schedule-oracle-results.ts";
 import { runShapes } from "./schedule-oracle-runs.ts";
@@ -797,4 +798,26 @@ test(`schedule oracle: ${String(resultCount)} shapes of seed ${String(resultSeed
     assert.ok(counted(all, true, cancels) >= 2, `no ${kind} cancels a Timer or an effect`);
     assert.ok(counted(all, false, ({ verdict }) => verdict.tier === RaceTier.Data && new RegExp(`${kind}\\([^;]*\\), picks`, "u").test(verdict.racing ?? "")) >= 1, `no refused model races on a ${kind}`);
   }
+});
+
+/**
+ * The fast lane's shapes whose compensation run begins readiness work beside a draining batch (K5b's B8), each also near the bounds of
+ * the closure that throws: a fixed seed, so a failure replays, which draws refused models whose orders differ, there too.
+ */
+const readinessSeed = 1;
+const readinessCount = 24;
+
+test(`schedule oracle: ${String(readinessCount)} shapes of seed ${String(readinessSeed)} whose handlers are ready while a batch drains commit alike, near their closure's bounds too`, (t) => {
+  const all = holdNoAdmittedRace(t, readinessShapes(readinessSeed, readinessCount), readinessCount / 2, ["flow.concurrentWrite"], { depth: 0, cap: 100, total: 400 });
+  // The kernel's own order takes the ready handler first, as no explored order does.
+  assert.ok(counted(all, true, ({ verdict }) => verdict.unlisted > 0) >= 2, "no handler was ready while a batch drained");
+  const near = all.flatMap(({ shape, code }) => {
+    const verdict = atBounds(programOf(shape.json), shape.scripted![0]!, 60);
+    return verdict === null ? [] : [{ code, tag: shape.tag, verdict }];
+  });
+  assert.deepEqual(near.filter(({ code, verdict }) => code === null && verdict.wrong !== null).map(({ tag, verdict }) => `${tag}: ${verdict.wrong ?? ""}`), []);
+  assert.ok(near.some(({ code, verdict }) => code !== null && verdict.wrong !== null), "no refused model's orders differ near the bounds");
+  // One entry short of what the own order scans, some orders commit; with just as many, some stop.
+  assert.ok(near.filter(({ code, verdict }) => code === null && verdict.cheaper > 0).length >= 2);
+  assert.ok(near.filter(({ code, verdict }) => code === null && verdict.dearer > 0).length >= 2);
 });
