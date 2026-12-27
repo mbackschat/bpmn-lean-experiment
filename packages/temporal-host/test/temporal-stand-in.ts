@@ -360,6 +360,11 @@ export class TemporalStandIn {
     return () => { this.timers = this.timers.filter((held) => held !== timer); };
   }
 
+  /** How many durable timers of the Workflow `id` wait for their time. */
+  sleeping(id: string): number {
+    return this.timers.filter(({ move }) => move.actor === `timer of ${this.name(id)}`).length;
+  }
+
   /** A client of this server. A call is a request and an answer, each a move of the acting client or Activity attempt. */
   client(): Client {
     const handle = (workflowId: string, runId?: string) => ({

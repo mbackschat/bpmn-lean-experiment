@@ -392,7 +392,8 @@ def OpenKind.view : OpenKind → WaitView
         recurrence := detail.recurrence, timer := some detail }
   | .effect detail => { input := some .effectResult, published := some ("effect", 3), effect := some detail }
   | .incident detail => { input := some .command, published := some ("incident", 4), incident := some detail }
-  -- No `deadlineMs`: a job is due on arrival. A job whose incident is open publishes as an incident, closed by an
+  -- No `deadlineMs`, which publishes as a Timer's: the host reads a job's due time apart (`JobDetail.dueMs`), its
+  -- arrival's or a later one a retry cycle set. A job whose incident is open publishes as an incident, closed by an
   -- incident command, at an incident's place (R4), and no firing, as CIB acquires no job without retries (R3).
   | .job detail =>
     if detail.incidentOpen then { input := some .command, published := some ("incident", 4), job := some detail }

@@ -68,6 +68,7 @@ export interface WaitView {
   readonly id: OccurrenceId;
   readonly definition?: JsonValue;
   readonly input?: string;
+  /** When the host fires the wait: a Timer's deadline, or the due time of an asynchronous continuation's job. */
   readonly deadlineMs?: number;
   readonly period?: number;
   readonly channel?: JsonValue;

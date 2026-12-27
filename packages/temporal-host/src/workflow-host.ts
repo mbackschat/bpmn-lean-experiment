@@ -82,7 +82,7 @@ import {
   arrivalCommandId,
   arrivalInput,
   assertNever,
-  awaits,
+  awaited,
   clockStimulus,
   decodeRouted,
   historyBudget,
@@ -135,6 +135,7 @@ import {
   type KernelPort,
   type PopulationPort,
   type ReachOutcome,
+  type WaitView,
 } from "./port.js";
 import {
   RunKind,
@@ -721,13 +722,13 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   };
 
   /** Applies `arrival`, whose wait is open: the halt it leaves, `null` when it commits. */
-  const apply = (arrival: Arrival): Halt | null => {
+  const apply = (arrival: Arrival, wait: WaitView): Halt | null => {
     if (arrival.kind === ArrivalKind.EffectFailure) return arrival.halt;
     const commandId = arrivalCommandId(arrival);
     if (arrival.kind === ArrivalKind.Effect && canonicalBytes(arrival.result) > chainCapacity.effectResultBytes) {
       return { commandId, outcome: "unsupported", code: capacityCode(CapacityBound.EffectResult) };
     }
-    const applied = commit(commandId, arrivalInput(port, arrival, instant()));
+    const applied = commit(commandId, arrivalInput(port, arrival, wait, instant()));
     return applied.committed ? null : { commandId, outcome: applied.outcome, code: applied.code };
   };
 
@@ -772,7 +773,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       if (arrival === undefined || instance === null) break;
       taken += 1;
       ownerOf(arrival).delete(arrival.key);
-      if (awaits(instance.view, arrival)) halt = apply(arrival);
+      const wait = awaited(instance.view, arrival);
+      if (wait !== null) halt = apply(arrival, wait);
     }
   }
 

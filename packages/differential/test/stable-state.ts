@@ -10,7 +10,8 @@
  *
  * Accepted limits: a parked arrival is not shown to be unable to fire (a join reach defect, the class DC3 and DC19 fixed,
  * would pass), and a Ready occurrence counts as stable although BPMN re-evaluates an InputSet once its sources become
- * available, which a variable write can do today (#200). Cancellation is never a resumption. The interpretation is the
+ * available, which a variable write can do today (#200). A wait that no input of a host can end is told apart by
+ * `unnamedFirings`. Cancellation is never a resumption. The interpretation is the
  * K2 review of 2026-12-06 recorded in PLAN's K2 closure.
  */
 import { Buffer } from "node:buffer";
@@ -97,6 +98,37 @@ export function classifyFinalState(views: ReadonlyArray<HostViewJson>, parentOf:
     : !held.some(([heldKey]) => heldKey === key));
   if (stranded.length === 0) return { kind: FinalState.Leftover };
   return { kind: FinalState.Unstable, reason: `running with no open wait, leaving ${stranded.map(([key, { sourceType }]) => `${key} (${sourceType})`).join(", ")}` };
+}
+
+/**
+ * The waits of `views` that only a `timerFire` input ends and that name no due time, each by its element and role: that input
+ * must name the time, so no host can ever fire such a wait, and its instance stands still for good. It holds of every kind of
+ * wait, whatever its phase, so a kind that forgets its due time is told by the first scenario that opens one.
+ */
+export function unnamedFirings(views: ReadonlyArray<Readonly<{ openWaits: ReadonlyArray<unknown> }>>): readonly string[] {
+  return [...new Set(views.flatMap(({ openWaits }) => (openWaits as ReadonlyArray<FiredWait>).flatMap(({ id, input, deadlineMs }) =>
+    input === "timerFire" && !Number.isSafeInteger(deadlineMs) ? [`${id.elementId} (${id.role ?? "element"}) names no due time`] : [])))];
+}
+type FiredWait = Readonly<{ id: Readonly<{ elementId: string; role?: string }>; input?: string; deadlineMs?: number; effect?: Readonly<{ dueMs?: number | null }> }>;
+
+/**
+ * The waits of `run` its program did not declare to its host (`hostRequirements`), each by its element and role: a deployment
+ * that serves no timers starts a program that asks for none, and its instance would then wait for a firing that never comes.
+ * It holds of a wait only a `timerFire` input ends, of an effect whose next run is due at a time, and of any wait at all in a
+ * program that declares it can hold none. It cannot see the other error, a service asked for that no wait ever needs, for
+ * which a deployment refuses a program it could run: no journal tells a wait that never opens from one a case left out.
+ */
+export function undeclaredWaits({ hostRequirements: { timers, maxConcurrentWaits }, hostViews }: Readonly<{
+  hostRequirements: Readonly<{ timers: boolean; maxConcurrentWaits: number | null }>;
+  hostViews: ReadonlyArray<Readonly<{ openWaits: ReadonlyArray<unknown> }>>;
+}>): readonly string[] {
+  return [...new Set(hostViews.flatMap(({ openWaits }) => (openWaits as ReadonlyArray<FiredWait>).flatMap(({ id, input, effect }) => {
+    const wait = `${id.elementId} (${id.role ?? "element"})`;
+    return [
+      ...(!timers && (input === "timerFire" || typeof effect?.dueMs === "number") ? [`${wait} waits for a time, and the program asks for no timers`] : []),
+      ...(maxConcurrentWaits === 0 ? [`${wait} is open, and the program declares no wait`] : []),
+    ];
+  })))];
 }
 
 /** A population's process states, each of which ends or waits: the population result carries no journal to classify a leftover by. */

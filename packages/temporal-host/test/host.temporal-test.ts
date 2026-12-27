@@ -1,6 +1,6 @@
 /**
  * Hosted witnesses of the generic Temporal host (W0.3b), run in hosted CI only: start, command, delivery, timer and
- * effect once each on durable scheduling, a Continue-As-New handoff, a Script's committed result reused by a
+ * effect once each on durable scheduling, the jobs of asynchronous continuations, a Continue-As-New handoff, a Script's committed result reused by a
  * replacement Worker (PC-AUTO-06), replay determinism of every captured history, and the scenario runner on external
  * scheduling against the TypeScript kernel's own canonical result.
  *
@@ -40,7 +40,7 @@ import { EffectResultKind, createHostActivities, createHostWorker, loadWorkflowB
 import { boundarySequence, startedBy } from "./fixtures/boundary-sequence.ts";
 import { completeTask, instanceId, scenarioProgram } from "./fixtures/capacity-journey.ts";
 import * as closing from "./fixtures/closed-receiver.ts";
-import { retryBeside } from "./fixtures/service-tasks.ts";
+import { asyncAfter, asyncBefore, failingJob, flows, model, retryBeside, user } from "./fixtures/service-tasks.ts";
 import { firstDisagreement } from "./large-values.ts";
 
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
@@ -236,6 +236,46 @@ test("timer: a durable timer fires the boundary deadline, and a client's timer f
   assert.ok(page.kind === PageKind.Available && page.occurrences.some((batch) => batch.transitions.some((transition) =>
     transition.ended.some((ended) => ended.occurrence.elementId === "BoundedTask" && ended.terminal === "cancelled"))));
   assert.equal((await client.command(id, stimulus(scenario, 2))).outcome, "committed");
+  assert.equal((await client.result(id)).kind, ResultKind.Ended);
+  finished.push(id);
+});
+
+const withoutScenario: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+const firstStart: JsonValue = { kind: "start", commandId: "start", instanceId, variables: [] };
+const isOpenTask = (name: string) => (snapshot: HostSnapshot): boolean =>
+  snapshot.view?.openWaits.some(({ id, userTask }) => id.elementId === name && userTask !== undefined) ?? false;
+
+for (const [where, marked] of [["before", asyncBefore], ["after", asyncAfter]] as const) {
+  test(`job: the host runs the asynchronous continuation ${where} a User Task, and the instance goes on without a caller`, async () => {
+    const id = workflowId(`job-${where}`);
+    const program = await model(marked(user("T")), user("V"), flows(["Start", "T"], ["T", "V"], ["V", "End"]));
+    assert.equal((await client.start({ workflowId: id, program, config: withoutScenario, start: firstStart })).outcome, "committed");
+    await until("the User Task", () => client.hostView(id), isOpenTask("T"));
+    assert.equal((await client.command(id, completeTask("complete-t", "T", 1))).outcome, "committed");
+    await until("the User Task behind it", () => client.hostView(id), isOpenTask("V"));
+    const history = await environment.client.workflow.getHandle(id).fetchHistory();
+    assert.equal(history.events?.filter((event) => event.timerFiredEventAttributes != null).length, 1, "one durable timer ran the job");
+    assert.equal((await client.command(id, completeTask("complete-v", "V", 1))).outcome, "committed");
+    assert.equal((await client.result(id)).kind, ResultKind.Ended);
+    finished.push(id);
+  });
+}
+
+test("job: a failing job runs again as its retry cycle states until its incident, which a person's retry runs once more", async () => {
+  const id = workflowId("job-retry");
+  const program = await model(failingJob("R2/PT2S"), flows(["Start", "Check"]));
+  assert.equal((await client.start({ workflowId: id, program, config: withoutScenario, start: firstStart })).outcome, "committed");
+  const wait = (snapshot: HostSnapshot) => snapshot.view?.openWaits.find(({ id: { elementId } }) => elementId === "Check");
+  const first = wait(await client.hostView(id));
+  assert.ok(first !== undefined);
+  const standing = await until("the incident", () => client.hostView(id), (snapshot) => wait(snapshot)?.incident !== undefined);
+  assert.deepEqual([wait(standing)?.incident, wait(standing)?.deadlineMs], [{ generation: 1, cancellable: true }, undefined]);
+  const fired = (await environment.client.workflow.getHandle(id).fetchHistory()).events?.filter((event) => event.timerFiredEventAttributes != null).length;
+  assert.equal(fired, 2, "the first run and the one the cycle set");
+  assert.equal((await client.command(id, { kind: "command", commandId: "ready", occurrence: first.id,
+    action: { kind: "setVariables", values: [{ name: "ready", value: { kind: "boolean", value: true } }] } } as unknown as JsonValue)).outcome, "committed");
+  assert.equal((await client.command(id, { kind: "command", commandId: "retry", occurrence: first.id,
+    action: { kind: "retryIncident", generation: 1 } } as unknown as JsonValue)).outcome, "committed");
   assert.equal((await client.result(id)).kind, ResultKind.Ended);
   finished.push(id);
 });

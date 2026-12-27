@@ -211,13 +211,13 @@ export function sizingModel(fills: number, inputs: readonly string[], scriptPad:
 
 /**
  * A model that leaves one more open wait with every completion of the User Task *Arm*: a parallel split sends one token
- * to a one-hour Timer catch (`timer`) or to the asynchronous Service Task *Effect* (`effect`), and one back to *Arm*.
+ * to a one-hour Timer catch (`timer`), to the asynchronous Service Task *Effect* (`effect`) or to a User Task that begins in a job (`job`), and one back to *Arm*.
  * A collection holds at most 32 members, so a Multi-Instance body cannot count past the pending-Activity bound.
  */
-export function armingModel(wait: "timer" | "effect"): Uint8Array {
+export function armingModel(wait: "timer" | "effect" | "job"): Uint8Array {
   const waiting = wait === "timer"
     ? `<bpmn:intermediateCatchEvent id="Wait"><bpmn:timerEventDefinition><bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT1H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>`
-    : service("Wait", []);
+    : wait === "job" ? `<bpmn:userTask id="Wait" camunda:asyncBefore="true"/>` : service("Wait", []);
   return new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
   xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:bpmn-lean:test:capacity-arming">

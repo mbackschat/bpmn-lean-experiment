@@ -24,6 +24,11 @@ import {
 
 import {
   activity,
+  compensationTrigger,
+  eventEnvelope,
+  gateway,
+  withEventEnvelope,
+  elementId,
   append,
   base,
   boundary,
@@ -47,6 +52,7 @@ import {
   receiveWork,
   replace,
   scope,
+  scriptWork,
   serviceWork,
   signal,
   signalThrow,
@@ -113,6 +119,12 @@ test("each waiting kind asks the host for exactly the service that serves it and
   assert.deepEqual(waitingOn(activity("T", callWork()), called), serves({ calls: true }, null));
 });
 
+test("a Script the host evaluates is a wait like any other, though no service of the deployment's serves it", () => {
+  const decoded = decodeProgram(wired(replace(base(), "T", activity("T", scriptWork()))));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  assert.deepEqual(hostRequirements(decoded.value), serves({}, null));
+});
+
 test("an execution listener anywhere asks the host inside the transaction, so the program needs its request loop", () => {
   // Every listener implementation asks (`runAt`); the Temporal host has no loop for it until PLAN:H3 (R-67, audit F4).
   const listener: Json = { event: "end", implementation: { handler: { payload: { family: "delegateExpression", text: "${audit}", delegateRoot: "audit", fields: [] } } } };
@@ -135,6 +147,78 @@ test("a bound Message throw needs the host to serve effects, as a Service Task d
     { messageThrowForms: "cibForms" }));
   assert.deepEqual(hostRequirements(throwing({ protocol: "urn:p", operation: "urn:send" })), serves({ effects: true }, null));
   assert.deepEqual(hostRequirements(throwing(null)), serves({}, 0));
+});
+
+test("an asynchronous continuation needs the host's timers wherever its job stands, and the same element without its mark does not", () => {
+  const plain = { asyncBefore: false, asyncAfter: false };
+  const timers = (json: Json): boolean => {
+    const decoded = decodeProgram(wired(json));
+    assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+    const requirements = hostRequirements(decoded.value);
+    if (requirements.timers) assert.equal(requirements.maxConcurrentWaits, null);
+    return requirements.timers;
+  };
+  const inCalled = (env: Json): Json => ({ ...withFlows(append(replace(base(), "T", activity("T", callWork())), start("CS"), activity("CT", "manual", env), end("CE")),
+    flow("cs", "CS", "CT"), flow("ce", "CT", "CE")),
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [], priorities: { job: null, task: null }, listeners: [] }] });
+  const scoped = (kind: Json | string) => (env: Json): Json => append(base(), scope("P", kind, {}, env));
+  const evented = (element: Json) => (env: Json): Json => replace(base(), elementId(element), withEventEnvelope(element, env));
+  const sites: Readonly<Record<string, readonly [(env: Json) => Json, readonly ("asyncBefore" | "asyncAfter")[]]>> = {
+    "an Activity": [(env) => replace(base(), "T", activity("T", "manual", env)), ["asyncBefore", "asyncAfter"]],
+    "a called definition's Activity": [inCalled, ["asyncBefore", "asyncAfter"]],
+    "a loop's instances": [(env) => replace(base(), "T", activity("T", "manual", { multiInstance: loop(env) })), ["asyncBefore", "asyncAfter"]],
+    "a Service Task": [(env) => replace(base(), "T", activity("T", serviceWork(), env)), ["asyncAfter"]],
+    "a boundary Event": [(env) => replace(base(), "T", activity("T", "manual", { boundaries: [
+      boundary("B", signal(), { envelope: { ...(boundary("B", signal()).envelope as Json), ...env } })] })), ["asyncAfter"]],
+    "a Gateway": [(env) => append(base(), gateway("G", "parallel", { envelope: eventEnvelope(env) })), ["asyncBefore", "asyncAfter"]],
+    "a catch Event": [evented(catchEvent("T", signal())), ["asyncBefore", "asyncAfter"]],
+    "an End Event": [evented(end("E")), ["asyncBefore", "asyncAfter"]],
+    "a start Event": [evented(start("S")), ["asyncBefore", "asyncAfter"]],
+    "a Sub-Process": [scoped("embedded"), ["asyncBefore", "asyncAfter"]],
+    "an Event Sub-Process": [scoped(eventSubProcess(signal(), true)), ["asyncBefore"]],
+    "a Compensation Event Sub-Process": [scoped(eventSubProcess(compensationTrigger, true)), ["asyncBefore"]],
+  };
+  for (const [site, [program, marks]] of Object.entries(sites)) {
+    assert.equal(timers(program(plain)), false, site);
+    for (const mark of marks) assert.equal(timers(program({ ...plain, [mark]: true })), true, `${site}, ${mark}`);
+  }
+});
+
+test("a compensation handler's inert marks ask for no timers and keep their job definitions, while a job inside it does", () => {
+  // CIB-LIM-0042: CIB begins and ends a handler without asking its marks, so no job ever waits there.
+  const compensated = (env: Json, ...inside: Json[]): Program => admitted(withOptions(append(
+    replace(base(), "T", activity("T", userWork(), { compensationHandlers: ["H"] })),
+    inside.length === 0 ? activity("H", "manual", { incoming: [], outgoing: [], forCompensation: true, ...env })
+      : scope("H", "embedded", {}, { incoming: [], outgoing: [], forCompensation: true, ...env }), ...inside), { branchSchedule: "declarationDepthFirst" }));
+  const jobs = (program: Program): unknown => definitionCapabilities(program).jobDefinitions;
+  for (const [marks, kinds] of [[{}, []], [{ asyncBefore: true }, ["asyncBefore"]], [{ asyncAfter: true }, ["asyncAfter"]]] as const) {
+    const program = compensated(marks);
+    assert.deepEqual(hostRequirements(program), serves({ userTasks: true }, null), JSON.stringify(marks));
+    assert.deepEqual(jobs(program), kinds.map((kind) => ({ elementId: "H", subject: "element", kind })));
+  }
+  const inner = (env: Json): Json => activity("C", "manual", { incoming: [], outgoing: [], ...env }, "H");
+  assert.deepEqual([{}, { asyncAfter: true }].map((env) => hostRequirements(compensated({ asyncAfter: true }, inner(env))).timers), [false, true]);
+});
+
+test("a retry cycle needs the host's timers exactly where the runtime reads one that delays an effect's next run", () => {
+  const timers = (env: Json, options: Json = {}): boolean => {
+    const decoded = decodeProgram(wired(withOptions(replace(base(), "T", activity("T", serviceWork(), env)), { technicalFailure: "incident", ...options })));
+    assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+    return hostRequirements(decoded.value).timers;
+  };
+  const marked = { asyncBefore: true };
+  const cycled = { retryCycles: [text("R3/PT1M")] };
+  const delaying = { defaultRetryCycle: "R3/PT1M" };
+  assert.deepEqual([timers({ ...marked, ...cycled }), timers(marked), timers({ ...marked, retryCycles: [text("")] }), timers(cycled)],
+    [true, false, false, false], "a cycle counts under an asynchronous mark only");
+  assert.deepEqual([timers(marked, delaying), timers({}, delaying), timers({ ...marked, retryCycles: [text("")] }, delaying)], [true, false, true]);
+  assert.equal(timers(marked, { defaultRetryCycle: "" }), false, "an empty default leaves the standard strategy, which delays nothing");
+  assert.equal(timers({ ...marked, ...cycled }, { technicalFailure: "hostFailure" }), false, "a failure the kernel does not take starts no next run");
+  // A loop's effects are its instances', whose cycle is the loop's own; the element's is its body's.
+  const looping = (env: Json, over: Json = {}): Json => ({ multiInstance: loop({ outputDataItem: null, ...env }), ...over });
+  assert.deepEqual([timers(looping({ ...marked, ...cycled })), timers(looping(marked)), timers(looping(marked, cycled)), timers(looping(cycled))],
+    [true, false, false, false]);
+  assert.deepEqual([timers(looping(marked), delaying), timers(looping({}), delaying)], [true, false], "a marked loop without a cycle takes the default");
 });
 
 test("a Timer start offers the duration the kernel resolves from its schedule", () => {

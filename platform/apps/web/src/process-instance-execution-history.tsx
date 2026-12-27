@@ -82,7 +82,7 @@ function inputTitle(input: ExecutionInputKind): string {
     case ExecutionInputKind.Deliver:
       return "Delivery";
     case ExecutionInputKind.TimerFire:
-      return "Timer firing";
+      return "Timer or job firing";
     case ExecutionInputKind.EffectResult:
       return "Effect result";
     case ExecutionInputKind.CancelInstance:

@@ -382,6 +382,12 @@ def transitionJson (transition : Transition) : Json :=
     (if transition.dropped.isEmpty then [] else [("dropped", Json.arr (transition.dropped.map fun fact =>
       Json.mkObj [("occurrence", keyJson fact.occurrence), ("interruptedBy", keyJson fact.interruptedBy)]).toArray)]))
 
+/-- The time a wait that only a `timerFire` input ends is due at, which that input must name: a Timer's deadline, or the
+due time of a job, whose own view states no deadline, since publication would take it for a Timer's. A wait whose
+incident is open takes no such input. -/
+def firingDueMs? (view : WaitView) : Option Nat :=
+  view.deadlineMs <|> view.job.bind fun job => if job.incidentOpen then none else some job.dueMs
+
 /-- `lastFailure` is a failed job's or Timer's, which the state observation leaves out (CIB-LIM-0131). -/
 def waitJson (wait : Host.OpenWait) : Json :=
   let view := wait.view
@@ -390,7 +396,7 @@ def waitJson (wait : Host.OpenWait) : Json :=
   Json.mkObj ([("id", referenceJson wait.id)] ++
     optional "definition" wait.definition toJson ++
     optional "input" view.input (fun tag => Json.str (inputTagName tag)) ++
-    optional "deadlineMs" view.deadlineMs toJson ++
+    optional "deadlineMs" (firingDueMs? view) toJson ++
     optional "period" (view.recurrence.bind Timer.periodMs?) toJson ++
     optional "channel" view.channel Codec.channelToJson ++
     (if view.criteria.isEmpty then [] else [("criteria", Json.arr (view.criteria.map Json.str).toArray)]) ++

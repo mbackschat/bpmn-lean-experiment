@@ -76,6 +76,16 @@ test("an effect's run that a retry cycle moved is a timer until its due time and
   assert.deepEqual(machine.planHost(views.completed, live, noScripts, true, 60_999).cancelTimers, [key], "it goes with its wait");
 });
 
+test("a run under way or answered stays the host's when the clock reads less than its due time again, until its wait is gone", () => {
+  const key = machine.effectKey(views.effectOpen.openWaits[0]!.id, 0, 1);
+  const live = { timers: new Set<string>(), effects: new Set([key]) };
+  for (const starts of [true, false]) {
+    const kept = machine.planHost(views.effectFailedRunDue, live, noScripts, starts, 60_999);
+    assert.deepEqual([kept.cancelEffects, kept.awaitDue, kept.startEffects], [[], [], []], starts ? "not draining" : "draining");
+  }
+  assert.deepEqual(machine.planHost(views.completed, live, noScripts, true, 60_999).cancelEffects, [key]);
+});
+
 test("a draining host arms no timer for a due time and keeps the one it has", () => {
   const key = machine.effectKey(views.effectOpen.openWaits[0]!.id, 0, 1);
   assert.deepEqual(machine.planHost(views.effectFailedRunDue, nothingLive, noScripts, false, now).awaitDue, []);
@@ -221,7 +231,7 @@ test("a host arrival becomes the timer firing at its deadline or the effect's bu
     key: "t",
     timer: views.occurrence("Deadline"),
     deadlineMs: 1000,
-  }, 1004);
+  }, views.boundedTask.openWaits[1]!, 1004);
   assert.equal(timer.route, Route.TimerFire);
   assert.equal(timer.result.committed ? null : timer.result.code, "Deadline@1000/1004");
   const effect = machine.arrivalInput(fakePort, {
@@ -229,24 +239,30 @@ test("a host arrival becomes the timer firing at its deadline or the effect's bu
     key: "e",
     effect: views.occurrence("Task_Probe"),
     result: { kind: EffectResultKind.TechnicalFailure },
-  }, 1500);
+  }, views.effectOpen.openWaits[0]!, 1500);
   assert.equal(effect.result.committed ? null : effect.result.code, "Task_Probe:technicalFailure/1500");
 });
 
-test("an input's instant is the clock's, but a state's own logical time when the clock lags it, and a fired Timer's deadline", () => {
+test("an input's instant is the clock's, but a state's own logical time when the clock lags it, and at least the time the work was due", () => {
   const state = { view: views.effectOpen };
   assert.deepEqual([machine.hostInstant(fakePort, null, 5), machine.hostInstant(fakePort, state, 1_999), machine.hostInstant(fakePort, state, 2_001)], [5, 2_000, 2_001]);
-  const early = machine.arrivalInput(fakePort, { kind: machine.ArrivalKind.Timer, key: "t", timer: views.occurrence("Deadline"), deadlineMs: 1000 }, 995);
+  const early = machine.arrivalInput(fakePort, { kind: machine.ArrivalKind.Timer, key: "t", timer: views.occurrence("Deadline"), deadlineMs: 1000 }, views.boundedTask.openWaits[1]!, 995);
   assert.equal(early.result.committed ? null : early.result.code, "Deadline@1000/1000");
+  const open = views.effectOpen.openWaits[0]!;
+  const due = { ...open, effect: { ...open.effect!, dueMs: 1000 } };
+  assert.deepEqual([995, 1004].map((atMs) => {
+    const input = machine.arrivalInput(fakePort, { kind: machine.ArrivalKind.Effect, key: "e", effect: views.occurrence("Task_Probe"), result: { kind: EffectResultKind.TechnicalFailure } }, due, atMs);
+    return input.result.committed ? null : input.result.code;
+  }), ["Task_Probe:technicalFailure/1000", "Task_Probe:technicalFailure/1004"]);
 });
 
 test("an arrival's wait is the Timer at that deadline or that run of the effect, and gone otherwise", () => {
   const timer = views.boundedTask.openWaits[1]!.id;
-  assert.deepEqual([1000, 1001].map((deadlineMs) => machine.awaits(views.boundedTask,
-    { kind: machine.ArrivalKind.Timer, key: machine.timerKey(timer, deadlineMs), timer, deadlineMs })), [true, false]);
+  assert.deepEqual([1000, 1001].map((deadlineMs) => machine.awaited(views.boundedTask,
+    { kind: machine.ArrivalKind.Timer, key: machine.timerKey(timer, deadlineMs), timer, deadlineMs })), [views.boundedTask.openWaits[1], null]);
   const effect = views.effectOpen.openWaits[0]!.id;
   const first = { kind: machine.ArrivalKind.Effect, key: machine.effectKey(effect, 0, null), effect, result: { kind: EffectResultKind.TechnicalFailure } } as const;
-  assert.deepEqual([views.effectOpen, views.effectFailedRun, views.incidentOpen, views.effectRetried].map((view) => machine.awaits(view, first)), [true, false, false, false]);
+  assert.deepEqual([views.effectOpen, views.effectFailedRun, views.incidentOpen, views.effectRetried].map((view) => machine.awaited(view, first)), [views.effectOpen.openWaits[0], null, null, null]);
 });
 
 test("a host-clocked stimulus gets the host's time, and one stating its own time is refused, never overridden", () => {
