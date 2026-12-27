@@ -36,7 +36,7 @@ import {
 import { applyInput, assertNever, clockStimulus, decodeRouted, hostInstant, hostOwnsLogicalTime, readOrRefusal } from "./host-machine.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
 import { kernelPort } from "./kernel-port.js";
-import { unlessNotTaken } from "./not-taken.js";
+import { endsByItself, unlessNotTaken } from "./not-taken.js";
 import { populationCommandDigest, processInstanceWorkflowId } from "./population-address.js";
 import type {
   CommandAnswer,
@@ -183,7 +183,11 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
 
   population(name: string, config: HostConfig): PopulationHost {
     const held = (): HeldPopulation<P, S, M> => this.#population(name, config);
-    /** The ingress validator's refusal of a caller under another configuration, beside what is known of an `earlier` sending, `null` for none. */
+    /**
+     * The ingress validator's refusal of a caller under another configuration, beside what is known of an `earlier`
+     * sending, `null` for none. It answers as a later Run of the ingress: in the Run that took a command, Temporal joins
+     * its repeat to it before the validator compares anything.
+     */
     const conflicting = <E>(earlier: () => E | null): PopulationRefusal<E> | null => {
       const conflict = configurationConflict(held().config, config);
       if (conflict === null) return null;
@@ -230,8 +234,11 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         const received = readOrRefusal("malformed-command", () => this.populationPort.decodeCommand(kind, command));
         if ("refused" in received) return received;
         const answered = driver.command(command.commandId, kind, command, digest, this.now());
-        return unlessNotTaken(Refuser.Ingress,
-          "refused" in answered ? { refused: answered.refused } : answered.answer as unknown as CommandAnswer);
+        if (!("refused" in answered)) return answered.answer as unknown as CommandAnswer;
+        // Behind a refusal for the moment an earlier sending's answer is the command's, as `PopulationClient` gives it.
+        const earlier = driver.recorded(command.commandId, digest);
+        return earlier?.kind === "settled" && endsByItself(Refuser.Ingress, answered.refused) ? earlier.answer
+          : unlessNotTaken<CommandAnswer>(Refuser.Ingress, { refused: answered.refused });
       },
       result: async (commandId): Promise<PopulationResult> => {
         return this.#populations.get(name)?.driver.result(commandId) ?? { kind: "unknown" };

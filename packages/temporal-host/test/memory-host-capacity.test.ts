@@ -450,6 +450,10 @@ test("behind a deferred hand-off a population command is refused as waiting on t
   assert.equal((await host.command(workflowId, fx.emitterCompletion(1, 20_000))).outcome, "committed");
   await assert.rejects(population.command("broadcast", { kind: "broadcast", commandId: "b", address: { kind: "named", name: "go" }, variables: [] } as never),
     (error: unknown) => error instanceof NotTakenError && error.code === "host.population.handOffsWaiting");
+  const { deploymentId } = (await population.deployment("Free_0"))!.answer as { readonly deploymentId: number };
+  const fired = { commandId: `fire-${String(deploymentId)}`, deploymentId, startEvent: "S", dueMs: 5_000 };
+  assert.deepEqual({ kind: "settled", answer: await population.command("timerStart", fired) }, await population.result(fired.commandId),
+    "a command that settled before is answered as it was, as on Temporal");
   assert.equal((await host.deliver(workflowId, fx.watchDelivery)).outcome, "committed", "the watcher's Message closes its wait");
   assert.ok((await host.hostView("R")).view?.openWaits.some((wait) => wait.id.elementId === "Catch"), "no hand-off was delivered");
   await fx.freeHandoffRoom(population);
