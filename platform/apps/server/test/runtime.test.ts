@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
 
-import { NodePlatformServerRuntime } from "../src/runtime.ts";
+import { closeResources, NodePlatformServerRuntime } from "../src/runtime.ts";
 
 test("closes every composed owner once and does not connect merely to close", async () => {
   const closed: string[] = [];
@@ -87,4 +87,15 @@ test("a close while binding fails still closes the composed owners", async () =>
   } finally {
     occupied.close();
   }
+});
+
+test("a close that fails with undefined is still a failure", async () => {
+  const closed: string[] = [];
+  let outcome = "closed";
+  await closeResources([
+    { close: () => { closed.push("first"); throw new Error("later failure"); } },
+    { close: () => { closed.push("last"); return Promise.reject(undefined); } },
+  ]).catch((error: unknown) => { outcome = `failed with ${String(error)}`; });
+  assert.equal(outcome, "failed with undefined");
+  assert.deepEqual(closed, ["last", "first"]);
 });

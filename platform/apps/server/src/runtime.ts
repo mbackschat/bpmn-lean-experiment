@@ -110,15 +110,13 @@ export async function closeAfterFailure(
 export async function closeResources(
   resources: ReadonlyArray<CloseableResource>,
 ): Promise<void> {
-  let firstFailure: unknown;
+  const failures: unknown[] = [];
   for (const resource of resources.toReversed()) {
     try {
       await resource.close();
     } catch (error: unknown) {
-      firstFailure ??= error;
+      failures.push(error);
     }
   }
-  if (firstFailure !== undefined) {
-    throw firstFailure;
-  }
+  if (failures.length > 0) throw failures[0];
 }
