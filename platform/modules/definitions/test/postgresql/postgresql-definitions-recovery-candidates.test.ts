@@ -218,6 +218,39 @@ if (baseUrl === undefined) {
     assert.deepEqual(planned, starts);
   });
 
+  test("leaves a waiting schedule alone until shortly before it is due, but no other open one", async () => {
+    await resetDatabase(runtime);
+    const stored = await seedDefinition(runtime, artifacts);
+    const schedules = new PostgresqlDefinitionScheduleRepository(runtime);
+    const reserve = async (scheduleId: string, dueInMs: number, ...states: ReadonlyArray<"creatingHost" | "scheduled">) => {
+      const record = {
+        ...scheduleRecord(stored, scheduleId, `instance-${scheduleId}`),
+        dueAt: new Date(Date.now() + dueInMs).toISOString(),
+      };
+      await schedules.reserve(record);
+      let current: "creating" | "creatingHost" | "scheduled" = "creating";
+      for (const state of states) {
+        await schedules.compareAndSet(record.reference, current, { state });
+        current = state;
+      }
+      return record.reference;
+    };
+    const hour = 3_600_000;
+    await reserve("waiting", hour, "creatingHost", "scheduled");
+    const open = [
+      await reserve("cancelled-while-waiting", hour, "creatingHost", "scheduled"),
+      await reserve("not-yet-created", hour, "creatingHost"),
+      await reserve("overdue", -hour, "creatingHost", "scheduled"),
+      await reserve("reserved", hour),
+      await reserve("soon-due", 5_000, "creatingHost", "scheduled"),
+    ];
+    assert.equal((await schedules.requestCancellation(open[0]!))?.state, "cancelling");
+    assert.deepEqual(
+      await decoded(new PostgresqlDefinitionsRecoveryCandidateSource(runtime), DefinitionsRecoveryFamily.Schedule),
+      open,
+    );
+  });
+
   test("discovers a process once while any of its versions has no recorded engine answer", async () => {
     await resetDatabase(runtime);
     const first = await seedDefinition(runtime, artifacts);
