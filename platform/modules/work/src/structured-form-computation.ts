@@ -27,6 +27,8 @@ export type StructuredFormComputationResult =
   | Readonly<{
       kind: "accepted";
       resolutionActionId: string;
+      /** The fields the request named, in canonical order. */
+      submittedKeys: string[];
       submittedValues: readonly ComputedWorkSubmittedBinding[];
     }>
   | Readonly<{
@@ -62,14 +64,14 @@ export function computeStructuredFormCompletion(
   const fieldsByKey = new Map(taskDefinition.form.fields.map((field) => [field.key, field]));
   const currentByKey = new Map(currentFields.map((field) => [field.key, field]));
   const issues: FormValidationIssue[] = [];
-  const submittedKeys = new Set(Object.keys(request.fields));
-  for (const key of [...submittedKeys].toSorted(compareScalarStrings)) {
+  const submittedKeys = Object.keys(request.fields).toSorted(compareScalarStrings);
+  for (const key of submittedKeys) {
     if (!fieldsByKey.has(key)) {
       issues.push(issue(FormValidationIssueCode.UnknownField, { kind: "field", key }));
     }
   }
   for (const field of taskDefinition.form.fields) {
-    if (submittedKeys.has(field.key) && !isVisible(field, action.id)) {
+    if (Object.hasOwn(request.fields, field.key) && !isVisible(field, action.id)) {
       const key = field.key;
       issues.push(issue(FormValidationIssueCode.HiddenField, { kind: "field", key }));
     }
@@ -140,6 +142,7 @@ export function computeStructuredFormCompletion(
   return {
     kind: "accepted",
     resolutionActionId: action.id,
+    submittedKeys,
     submittedValues,
   };
 }

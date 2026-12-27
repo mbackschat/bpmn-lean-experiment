@@ -128,6 +128,11 @@ export type StructuredWorkCompletionBinding = DeepReadonly<{
   structuredCompletion: {
     catalogIdentity: HumanTaskCatalogBindingIdentityV1;
     resolutionActionId: string;
+    /**
+     * The fields the request named, in canonical order. `submittedValues` holds the resolved value of every field, so it
+     * does not tell a request that left one out from one that named that value.
+     */
+    submittedKeys: string[];
     submittedValues: WorkComputedSubmittedBinding[];
   };
 }>;

@@ -35,6 +35,7 @@ test("current compatible values win, defaults fill absence, and every visible fi
   ), {
     kind: "accepted",
     resolutionActionId: "approve",
+    submittedKeys: [],
     submittedValues: [{
       key: "currentText",
       value: { kind: "string", value: "current text" },
@@ -72,6 +73,7 @@ test("a field hidden for the chosen action submits null so the patch names the w
   ), {
     kind: "accepted",
     resolutionActionId: "approve",
+    submittedKeys: [],
     submittedValues: [{
       key: "approvedAmount",
       value: { kind: "integer", value: 7 },

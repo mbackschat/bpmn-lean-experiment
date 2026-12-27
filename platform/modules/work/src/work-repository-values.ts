@@ -121,6 +121,7 @@ function snapshotStructuredCompletion(
   requireExactKeys(completion, "structured completion", [
     "catalogIdentity",
     "resolutionActionId",
+    "submittedKeys",
     "submittedValues",
   ]);
   const identity = completion.catalogIdentity;
@@ -150,11 +151,7 @@ function snapshotStructuredCompletion(
     }
     return exact;
   });
-  for (let index = 1; index < submittedValues.length; index += 1) {
-    if (compareStrings(submittedValues[index - 1]!.key, submittedValues[index]!.key) >= 0) {
-      throw new TypeError("structured completion patch must be canonically ordered and unique");
-    }
-  }
+  requireCanonicalOrder(submittedValues.map(({ key }) => key), "structured completion patch");
   if (workCompletionCanonicalJsonByteLength(submittedValues) > 65_536) {
     throw new TypeError("structured completion patch exceeds its canonical ceiling");
   }
@@ -169,8 +166,27 @@ function snapshotStructuredCompletion(
       completion.resolutionActionId,
       "structured completion resolutionActionId",
     ),
+    submittedKeys: snapshotSubmittedKeys(completion.submittedKeys, submittedValues),
     submittedValues,
   };
+}
+
+function snapshotSubmittedKeys(value: unknown, submittedValues: readonly Readonly<{ key: string }>[]): string[] {
+  if (!Array.isArray(value)) throw new TypeError("structured completion submitted fields must be a list");
+  const keys = value.map((key: unknown) => requireString(key, "structured completion submitted field"));
+  requireCanonicalOrder(keys, "structured completion submitted fields");
+  if (keys.some((key) => !submittedValues.some((binding) => binding.key === key))) {
+    throw new TypeError("a submitted field of a structured completion has no value in its patch");
+  }
+  return keys;
+}
+
+function requireCanonicalOrder(keys: readonly string[], name: string): void {
+  for (let index = 1; index < keys.length; index += 1) {
+    if (compareStrings(keys[index - 1]!, keys[index]!) >= 0) {
+      throw new TypeError(`${name} must be canonically ordered and unique`);
+    }
+  }
 }
 
 function snapshotSubmittedField(

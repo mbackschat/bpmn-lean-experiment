@@ -341,16 +341,18 @@ test("persists the structured completion root binding and conflicts on changed c
       state: "reserved",
       result: null,
     });
-    assert.equal((await repository.reserveCompletion({
-      binding: {
-        ...binding,
-        structuredCompletion: {
-          ...binding.structuredCompletion,
-          resolutionActionId: "abort",
-        },
-      },
-      audit: completionAudit("reserved", binding.actionId),
-    })).kind, "conflict");
+    for (const changed of [{ resolutionActionId: "abort" }, { submittedKeys: [] }]) {
+      assert.equal((await repository.reserveCompletion({
+        binding: { ...binding, structuredCompletion: { ...binding.structuredCompletion, ...changed } },
+        audit: completionAudit("reserved", binding.actionId),
+      })).kind, "conflict");
+    }
+    for (const submittedKeys of [["unknown"], ["riskFlags", "riskFlags"], ["riskFlags", "resolution"]]) {
+      await assert.rejects(repository.reserveCompletion({
+        binding: { ...binding, structuredCompletion: { ...binding.structuredCompletion, submittedKeys } },
+        audit: completionAudit("reserved", binding.actionId),
+      }), TypeError);
+    }
   } finally {
     await repository.close();
     await rm(root, { recursive: true, force: true });
@@ -405,6 +407,7 @@ function structuredCompletionBinding(actionId: string): StructuredWorkCompletion
         semanticProfile: publication.instance.definition.semanticProfile,
       },
       resolutionActionId: "approve",
+      submittedKeys: ["riskFlags"],
       submittedValues: [{
         key: "resolution",
         value: { kind: "string", value: "approved" },
