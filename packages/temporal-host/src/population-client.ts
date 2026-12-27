@@ -68,7 +68,7 @@ import {
 import type { JsonValue } from "./port.js";
 import { nextRunCode } from "./population.js";
 import { keyShardOf, type DeploymentRequestRecord } from "./population-keys.js";
-import { runHistoryEvents, type RunHistoryEvent } from "./run-history.js";
+import { runHistoryEvents, workflowInput, type RunHistoryEvent } from "./run-history.js";
 import type { PopulationHost } from "./process-port.js";
 import {
   deploymentProgramQuery,
@@ -169,20 +169,6 @@ export async function readCommandRecord(client: Client, population: string, comm
   });
   if (args?.record?.answer?.commandId !== commandId) throw new TypeError(`the command record ${workflowId} holds no answer`);
   return args.record;
-}
-
-/**
- * The argument the Workflow `workflowId` began with, by its first Event, decoded as the SDK's client encoded it: the
- * codecs in opposite order, then the converter, each told the Workflow the payload belongs to. The SDK exports no
- * function for it. A payload the converter offloaded to external storage does not decode, which throws.
- */
-async function workflowInput<T>(client: Client, workflowId: string, started: RunHistoryEvent | undefined): Promise<T | undefined> {
-  const { namespace, loadedDataConverter: { payloadCodecs, payloadConverter } } = client.options;
-  const context = { type: "workflow", namespace, workflowId } as const;
-  let payloads = [...started?.workflowExecutionStartedEventAttributes?.input?.payloads ?? []];
-  for (const codec of payloadCodecs.toReversed()) payloads = await codec.decode(payloads, context);
-  const [payload] = payloads;
-  return payload === undefined ? undefined : payloadConverter.fromPayload<T>(payload, context);
 }
 
 export class PopulationClient implements PopulationHost {

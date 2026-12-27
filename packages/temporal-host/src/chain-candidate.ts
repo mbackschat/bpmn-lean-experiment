@@ -6,9 +6,9 @@
  * candidate commits is composed here alone (`carryAfter`) and comes with the verdict, so a host holds what was judged.
  */
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, chainRefusal, objectBytes, textWithin } from "./capacity.js";
-import { RunKind, Scheduling, type Halt, type HostConfig } from "./host-contract.js";
+import { RunKind, Scheduling, type CommandResult, type Halt, type HostConfig } from "./host-contract.js";
 import { planHost } from "./host-machine.js";
-import { carriedInputs, inputLedgerReserveBytes, type RecordedInput } from "./input-ledger.js";
+import { answeredInput, carriedInputs, inputLedgerReserveBytes, type RecordedInput } from "./input-ledger.js";
 import type { PopulationCarry, PopulationScope } from "./population-contract.js";
 import { distinctAddresses } from "./population-registry.js";
 import type { HostView, JsonValue, KernelPort, PopulationPort, ReachOutcome } from "./port.js";
@@ -89,6 +89,14 @@ export function continuationBytes<P, S, I>(frame: ChainFrame<P, S, I>, stateByte
 /** `held` once the delivery `deliveryId` was answered with `outcome`, whether that committed or not. */
 export function withDelivery(held: HeldCarry, deliveryId: string, outcome: ReachOutcome): HeldCarry {
   return { ...held, deliveries: [...held.deliveries, [deliveryId, outcome] as const].slice(-deliveryLedgerCapacity) };
+}
+
+/**
+ * The first answer `carry` holds for an input sent again: a population delivery's by its `deliveryId`, a caller's input's
+ * by its Update ID, `null` for one it does not hold (`recordedAnswerQuery`).
+ */
+export function answerIn({ deliveries, inputs }: Pick<PopulationCarry, "deliveries" | "inputs">, id: string): ReachOutcome | CommandResult | null {
+  return deliveries.find(([known]) => known === id)?.[1] ?? answeredInput(inputs, id);
 }
 
 /** What the population is told of its input that left `state`: the Signals it threw, which its fan-out goes on with. */
