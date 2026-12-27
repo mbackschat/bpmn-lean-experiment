@@ -176,6 +176,7 @@ async function createLocalPlatformServer(
     temporalTaskQueue: snapshot.temporalTaskQueue,
     temporalConnectTimeoutMs: snapshot.temporalConnectTimeoutMs,
     ...engineDeploymentRuntimeOptions(snapshot.engineDeployment),
+    reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.Engine, error),
     ...(engineHostRuntime === undefined ? {} : { engineHostRuntime }),
   });
   const artifacts = new FileArtifactStore(

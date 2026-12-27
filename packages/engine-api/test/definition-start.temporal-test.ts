@@ -45,7 +45,7 @@ before(async () => {
   running = worker.run();
   runtime = createEngineHostRuntime({
     address: environment.address, namespace: environment.namespace ?? "default", connectTimeoutMs: 10_000,
-    served: servesEverything, effectStartToCloseMs: 10_000, taskQueue,
+    served: servesEverything, effectStartToCloseMs: 10_000, taskQueue, reportFailure: () => undefined,
   });
 });
 

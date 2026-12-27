@@ -48,6 +48,8 @@ export type MemoryEngineHostOptions = Readonly<{
   taskQueue?: string;
   /** Workflow time in epoch milliseconds. */
   now?: () => number;
+  /** Nobody is told when absent. */
+  reportFailure?: EngineHost["reportFailure"];
 }>;
 
 export const servesEverything: EngineServedRequirements = {
@@ -174,6 +176,7 @@ export function createMemoryEngineHost(options: MemoryEngineHostOptions = {}): M
     taskQueue,
     served: options.served ?? servesEverything,
     effectStartToCloseMs,
+    reportFailure: options.reportFailure ?? (() => undefined),
   };
 }
 

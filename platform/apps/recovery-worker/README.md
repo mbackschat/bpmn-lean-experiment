@@ -20,7 +20,7 @@ Standard output has one JSON line for each batch, with counts only. Standard err
 
 | `event` | When | Fields |
 |---|---|---|
-| `recoveryFailure` | a step, or the write of its outcome, met an error; the item goes on as its outcome says | `family`, `error`, and `repeated` or `others` where earlier ones were not told |
+| `recoveryFailure` | a step, or the write of its outcome, met an error; the item goes on as its outcome says | `family`, or `engine` for a read that the engine host failed for any family, `error`, and `repeated` or `others` where earlier ones were not told |
 | `recoveryWorkerFailure` | the worker ends, with exit status 1 | `message`, `family` where one family ended it, `error` with its `cause` |
 
 The same `recoveryFailure` of a family has one line in five minutes. A step that waits because the engine answered that it cannot tell has no line.

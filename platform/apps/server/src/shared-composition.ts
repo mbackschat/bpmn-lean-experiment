@@ -136,6 +136,7 @@ export type SharedPlatformServerCompositionOverrides = Readonly<{
   ) => PostgresqlRuntime;
   createEngineRuntime?: (
     config: ValidatedPlatformServerConfig,
+    reportServiceFailure: ServiceFailureReporter,
   ) => BpmnEngineGatewayRuntime;
   checkReadiness?: (
     options: SharedPlatformServerReadinessOptions,
@@ -159,9 +160,10 @@ export async function createSharedPlatformServer(
     : [await createStaticAssetsRoute(config.webAssetDirectory)];
   const createDatabase = overrides.createPostgresqlRuntime ?? createDatabaseRuntime;
   const database = createDatabase(config);
+  const reportServiceFailure = overrides.reportServiceFailure ?? createStderrServiceFailureReporter();
   let engine: BpmnEngineGatewayRuntime | null = null;
   try {
-    engine = (overrides.createEngineRuntime ?? createEngineGatewayRuntime)(config);
+    engine = (overrides.createEngineRuntime ?? createEngineGatewayRuntime)(config, reportServiceFailure);
     await (overrides.checkReadiness ?? checkSharedPlatformServerReadiness)({
       runtime: database,
       engineRuntime: engine,
@@ -173,7 +175,7 @@ export async function createSharedPlatformServer(
       engine,
       config.projectionMaxAgeMs,
       overrides.reportInternalFailure ?? createStderrInternalFailureReporter(),
-      overrides.reportServiceFailure ?? createStderrServiceFailureReporter(),
+      reportServiceFailure,
     );
   } catch (error: unknown) {
     return await closeAfterFailure(error, () => closeResources(engine === null ? [database] : [database, engine]));
@@ -548,6 +550,7 @@ function createDatabaseRuntime(
 
 function createEngineGatewayRuntime(
   config: ValidatedPlatformServerConfig,
+  reportServiceFailure: ServiceFailureReporter,
 ): BpmnEngineGatewayRuntime {
   return createBpmnEngineGatewayRuntime({
     maxSourceBytes: config.maxSourceBytes,
@@ -557,5 +560,6 @@ function createEngineGatewayRuntime(
     temporalTaskQueue: config.temporalTaskQueue,
     temporalConnectTimeoutMs: config.temporalConnectTimeoutMs,
     ...engineDeploymentRuntimeOptions(config.engineDeployment),
+    reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.Engine, error),
   });
 }

@@ -16,6 +16,7 @@ import {
   DefinitionCompilationStatus,
   DefinitionStartStatus,
   ProcessIncidentObservationStatus,
+  createBpmnEngineGatewayRuntime,
 } from "@bpmn-lean/platform-engine-gateway";
 import {
   decodeFlowNodeOccurrencePublicationResult,
@@ -250,4 +251,24 @@ test("a deployment that serves no Messages answers correlated Messages as unavai
       correlationKeyId: "CorrelationKey_SettlementReference" },
   });
   assert.equal(published.status === DefinitionCorrelatedMessagePublicationStatus.Unavailable && published.code, "host.messages");
+});
+
+test("a runtime whose engine host cannot be reached answers unavailable and tells its owner why", async () => {
+  const told: unknown[] = [];
+  const runtime = createBpmnEngineGatewayRuntime({
+    ...limits, profileRelations, effectStartToCloseMs: 1_000,
+    servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
+    temporalAddress: "127.0.0.1:1", temporalNamespace: "default", temporalTaskQueue: "unreachable", temporalConnectTimeoutMs: 100,
+    reportFailure: (error) => { told.push(error); },
+  });
+  try {
+    const observed = await runtime.processOperations.observeIncidents({
+      locator: runtime.processWork.canonicalLocator("I"), hostingProcessInstanceId: "I",
+    });
+    assert.equal(observed.status, ProcessIncidentObservationStatus.Unavailable);
+    assert.equal(told.length, 1);
+    assert.ok(told[0] instanceof Error);
+  } finally {
+    await runtime.close();
+  }
 });

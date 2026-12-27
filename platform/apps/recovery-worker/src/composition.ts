@@ -99,9 +99,12 @@ import type {
   RecoveryRunReporter,
 } from "./runtime.js";
 
+/** What the worker's log tells failures of: each recovery family, and the engine's reads, which serve every family. */
+export type RecoveryFailureFamily = RecoveryWorkerFamily | "engine";
+
 export type RecoveryWorkerCompositionOverrides = Readonly<{
   createPostgresqlRuntime?: (config: RecoveryWorkerConfig) => PostgresqlRuntime;
-  createEngineRuntime?: (config: RecoveryWorkerConfig) => BpmnEngineGatewayRuntime;
+  createEngineRuntime?: (config: RecoveryWorkerConfig, reportFailure: FailureReporter<RecoveryFailureFamily>) => BpmnEngineGatewayRuntime;
   checkReadiness?: (options: RecoveryWorkerReadinessOptions) => Promise<void>;
   createLoops?: (
     runtime: PostgresqlRuntime,
@@ -111,8 +114,8 @@ export type RecoveryWorkerCompositionOverrides = Readonly<{
     reportFailure: FailureReporter<RecoveryWorkerFamily>,
   ) => readonly SupervisedRecoveryLoop[];
   report?: RecoveryRunReporter;
-  /** Told each failure a family will meet again; at most a bounded number of JSON lines on stderr when absent. */
-  reportFailure?: FailureReporter<RecoveryWorkerFamily>;
+  /** Told each failure that is answered with an outcome; at most a bounded number of JSON lines on stderr when absent. */
+  reportFailure?: FailureReporter<RecoveryFailureFamily>;
 }>;
 
 /** Creates both caller-owned runtimes, proves bounded readiness, then wires the closed loop set. */
@@ -123,10 +126,11 @@ export async function createRecoveryWorker(
   const config = snapshotRecoveryWorkerConfig(configValue);
   const createDatabase = overrides.createPostgresqlRuntime ?? createDatabaseRuntime;
   const database = createDatabase(config);
+  const reportFailure = overrides.reportFailure ?? createFailureReporter<RecoveryFailureFamily>("recoveryFailure");
   let engine: BpmnEngineGatewayRuntime | null = null;
   try {
     const createEngine = overrides.createEngineRuntime ?? createEngineGatewayRuntime;
-    engine = createEngine(config);
+    engine = createEngine(config, reportFailure);
     const store = new PostgresqlRecoveryLeaseStore(database);
     await (overrides.checkReadiness ?? checkRecoveryWorkerReadiness)({
       runtime: database,
@@ -142,7 +146,7 @@ export async function createRecoveryWorker(
       engine,
       config,
       store,
-      overrides.reportFailure ?? createFailureReporter<RecoveryWorkerFamily>("recoveryFailure"),
+      reportFailure,
     );
     return new RecoveryWorkerRuntime(
       loops,
@@ -173,6 +177,7 @@ function createDatabaseRuntime(config: RecoveryWorkerConfig): PostgresqlRuntime 
 
 function createEngineGatewayRuntime(
   config: RecoveryWorkerConfig,
+  reportFailure: FailureReporter<RecoveryFailureFamily>,
 ): BpmnEngineGatewayRuntime {
   return createBpmnEngineGatewayRuntime({
     maxSourceBytes: config.maxSourceBytes,
@@ -182,6 +187,7 @@ function createEngineGatewayRuntime(
     temporalTaskQueue: config.temporalTaskQueue,
     temporalConnectTimeoutMs: config.temporalConnectTimeoutMs,
     ...engineDeploymentRuntimeOptions(config.engineDeployment),
+    reportFailure: (error) => reportFailure("engine", error),
   });
 }
 

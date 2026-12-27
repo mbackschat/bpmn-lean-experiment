@@ -1,13 +1,14 @@
 import { createFailureReporter } from "@bpmn-lean/platform-failure-log";
 import type { FailureReporter } from "@bpmn-lean/platform-failure-log";
 
-/** The services that answer a request although the engine failed them, so that no HTTP boundary reports the failure. */
+/** What answers a request although the engine failed it, so that no HTTP boundary tells why: the services, and the engine's own reads. */
 export const ServiceFailureFamily = Object.freeze({
   DirectStart: "directStart",
   MessageStart: "messageStart",
   DefinitionSchedule: "definitionSchedule",
   IncidentAction: "incidentAction",
   WorkCompletion: "workCompletion",
+  Engine: "engine",
 } as const);
 
 export type ServiceFailureFamily = typeof ServiceFailureFamily[keyof typeof ServiceFailureFamily];

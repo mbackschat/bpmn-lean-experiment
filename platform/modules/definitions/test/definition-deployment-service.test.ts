@@ -339,6 +339,7 @@ test("returns exact engine rejection diagnostics and performs zero writes", asyn
       profileRelations: () => [],
       servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
       effectStartToCloseMs: 1_000,
+      reportFailure: () => undefined,
     });
     const rejectedCompilation = await runtime.gateway.compileDefinition({
       bytes: encoder.encode("<not-bpmn>"),
