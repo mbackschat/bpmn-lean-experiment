@@ -302,6 +302,20 @@ if (baseUrl === undefined) {
     await store.complete(otherFamily, async () => undefined);
   });
 
+  test("every candidate is claimed in turn although each stays a candidate and the batch holds fewer", async () => {
+    await reset(firstRuntime);
+    const store = new PostgresqlRecoveryLeaseStore(firstRuntime);
+    const keys = [Uint8Array.of(1), Uint8Array.of(2), Uint8Array.of(3)];
+    const claimed: number[] = [];
+    for (let round = 0; round < 6; round += 1) {
+      const [lease] = await store.claimCandidates(claim("rounds", keys, "worker", 1));
+      assert.ok(lease);
+      claimed.push(lease.itemKey[0]!);
+      await store.complete(lease, async () => undefined);
+    }
+    assert.deepEqual(claimed, [1, 2, 3, 1, 2, 3]);
+  });
+
   test("a locked first candidate cannot block an unrelated candidate", async () => {
     await reset(firstRuntime);
     const store = new PostgresqlRecoveryLeaseStore(firstRuntime);
