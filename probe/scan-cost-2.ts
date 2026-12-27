@@ -87,8 +87,8 @@ interface Job {
   readonly inputs: number;
   /** `hot`: every instance but ten waits with one value; `unset`: one in a hundred has none. */
   readonly keys?: "hot" | "unset";
-  /** Lifts the server's default limit of requests a second at its matching service. */
-  readonly raisedLimit?: true;
+  /** Lifts the server's default limits of requests a second: at its matching service alone, or at every service. */
+  readonly raisedLimits?: readonly string[];
   readonly workflowThreads?: number;
   readonly phases: readonly Phase[];
 }
@@ -117,7 +117,7 @@ const jobs: Readonly<Record<string, Job>> = {
     phases: [compared(10, 10), filtered(50), { do: "commits", count: 40, minutes: 3 },
       { do: "compare", label: "how many at once", readings: ["filter1", "filter8", "filter", "filter256", "parallel128"], kinds: ["match"], rounds: 10, minutes: 6 },
       { do: "series", reading: "filter", count: 60, minutes: 2 }] },
-  "3000-large-raised": { waiting: 3_000, cache: many, inputs: 10, raisedLimit: true,
+  "3000-large-raised": { waiting: 3_000, cache: many, inputs: 10, raisedLimits: ["matching.rps"],
     phases: [compared(10, 10), { do: "compare", label: "how many at once", readings: ["filter", "filter256", "parallel128"], kinds: ["match"], rounds: 10, minutes: 5 },
       { do: "series", reading: "filter", count: 60, minutes: 2 }] },
   "3000-small": { waiting: 3_000, cache: 50, inputs: 10, phases: [filtered(30), { ...compared(5, 15), deadlineMs: 150_000 } as Phase] },
@@ -136,7 +136,7 @@ const jobs: Readonly<Record<string, Job>> = {
   "3000-race": { waiting: 3_000, cache: many, inputs: 10, phases: [{ do: "race", readings: ["filter", "parallel"], rounds: 40, minutes: 20 }] },
   "8192-large": { waiting: full, cache: many, inputs: 10, workflowThreads: 2,
     phases: [filtered(30), { ...compared(5, 12), deadlineMs: 150_000 } as Phase, { do: "commits", count: 30, minutes: 2 }] },
-  "8192-large-raised": { waiting: full, cache: many, inputs: 10, workflowThreads: 2, raisedLimit: true,
+  "8192-large-raised": { waiting: full, cache: many, inputs: 10, workflowThreads: 2, raisedLimits: ["matching.rps", "history.rps", "frontend.rps", "frontend.namespaceRPS"],
     phases: [filtered(20), { ...compared(5, 12), deadlineMs: 150_000 } as Phase] },
   "8192-small": { waiting: full, cache: 50, inputs: 10, phases: [filtered(20), { ...compared(2, 14), deadlineMs: 130_000 } as Phase] },
 };
@@ -974,7 +974,7 @@ async function measure(): Promise<void> {
       extraArgs: ["--metrics-port", String(serverMetricsPort),
         // The development server keeps 8,096 histories in memory by its own setting, fewer than the widest cell has Workflows.
         "--dynamic-config-value", "history.hostLevelCacheMaxSize=32768",
-        ...(job.raisedLimit === true ? ["--dynamic-config-value", "matching.rps=100000"] : [])],
+        ...(job.raisedLimits ?? []).flatMap((limit) => ["--dynamic-config-value", `${limit}=100000`])],
     },
     client: { identity: "bpmn-lean-probe" },
   });
