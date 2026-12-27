@@ -10,9 +10,10 @@
  */
 import { WorkflowNotFoundError, WorkflowUpdateFailedError, type Client, type QueryRejectedError } from "@temporalio/client";
 
-import type { RunProcessArgs } from "./host-contract.js";
-import type { PopulationActivities } from "./population-contract.js";
-import { activityRequest, runHistoryBackwards, runHistoryEvents, workflowInput, type ReadPlaces, type RunHistoryEvent } from "./run-history.js";
+import type { KeptStart, ProcessResult, RunProcessArgs } from "./host-contract.js";
+import type { PopulationActivities, RegistrationRequest } from "./population-contract.js";
+import type { ReachOutcome } from "./port.js";
+import { activityRequest, runHistoryBackwards, runHistoryEvents, workflowInput, workflowResult, type ReadPlaces, type RunHistoryEvent } from "./run-history.js";
 
 /** `temporal.api.enums.v1.WorkflowExecutionStatus`, whose names the SDK's client does not export. */
 type ChainStatus = QueryRejectedError["status"];
@@ -48,6 +49,11 @@ export interface ClosedRun {
   /** Whether it completed a Workflow Task; one that did not took nothing. */
   readonly tasked: boolean;
   readonly taken: (updateId: string) => Promise<Taken>;
+  /**
+   * What the population start did that its first Workflow Task took and nobody had asked for by then: the request of its
+   * registration tells it, or the Run's result when the start committed nothing; `undefined` when neither does.
+   */
+  readonly startOutcome: () => Promise<ReachOutcome | undefined>;
   /**
    * The last request of the Activity `name` it scheduled that is `wanted`, `undefined` for none. What is asked for stands
    * near the Run's end as a rule, so its history is read from there.
@@ -91,8 +97,26 @@ async function lastRunClosed(client: Client, workflowId: string): Promise<Closed
   return {
     args, tasked,
     taken: async (updateId) => tasked ? takenBy(client, workflowId, runId, updateId) : { kind: "never" },
+    startOutcome: async () => tasked ? keptStart(client, workflowId, runId) : undefined,
     requested: async (name, wanted, places) => tasked ? requestedBy(client, workflowId, runId, name, wanted, places) : undefined,
   };
+}
+
+/** What `ClosedRun.startOutcome` finds in the Run `runId`: the commands of a Workflow Task follow its completion. */
+async function keptStart(client: Client, workflowId: string, runId: string): Promise<ReachOutcome | undefined> {
+  let tasked = false;
+  for await (const event of runHistoryEvents(client, workflowId, runId)) {
+    if (tasked && event.workflowTaskStartedEventAttributes != null) return undefined;
+    tasked ||= event.workflowTaskCompletedEventAttributes != null;
+    let kept: Partial<KeptStart> | undefined;
+    if (event.activityTaskScheduledEventAttributes?.activityType?.name === ("registerPopulation" satisfies keyof PopulationActivities)) {
+      kept = await activityRequest<RegistrationRequest>(client, workflowId, event);
+    } else if (event.workflowExecutionCompletedEventAttributes != null) {
+      kept = await workflowResult<ProcessResult>(client, workflowId, event) as Partial<KeptStart> | undefined;
+    }
+    if (kept?.populationStart != null) return kept.populationStart;
+  }
+  return undefined;
 }
 
 /** What `ClosedRun.requested` finds in the Run `runId`. */

@@ -428,8 +428,10 @@ export class TemporalStandIn {
       const run = runId === null ? this.run(workflowId) : this.executions.get(workflowId)?.find(({ info }) => info.runId === runId);
       if (run === undefined) throw Object.assign(new Error("workflow not found"), { code: grpc.notFound, details: "workflow not found", metadata: {} });
       const started = { workflowExecutionStartedEventAttributes: { input: payloads([run.args]) } };
-      return run.tasked ? [started, { workflowTaskCompletedEventAttributes: {} },
-        ...run.scheduled.map(([name, args]) => ({ activityTaskScheduledEventAttributes: { activityType: { name }, input: payloads(args) } }))] : [started];
+      if (!run.tasked) return [started];
+      const scheduled = run.scheduled.map(([name, args]) => ({ activityTaskScheduledEventAttributes: { activityType: { name }, input: payloads(args) } }));
+      const completed = run.closed !== null && "value" in run.closed ? [{ workflowExecutionCompletedEventAttributes: { result: payloads([run.closed.value]) } }] : [];
+      return [started, { workflowTaskCompletedEventAttributes: {} }, ...scheduled, ...completed];
     };
     // The service itself throws the call's own error, which the SDK's handles turn into theirs.
     const workflowService = {

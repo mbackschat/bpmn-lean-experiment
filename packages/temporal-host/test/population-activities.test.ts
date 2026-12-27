@@ -48,7 +48,7 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   readPopulationIntents: { workflowId: "chain", revision: 1 },
   settlePopulationEmit: { workflowId: "chain", revision: 1 },
   registerPopulation: { population: "p", registration: { workflowId: "chain", processInstanceId: "i", deploymentId: 1, revision: 1,
-    addresses: { strings: [], body: [] } }, reach: "present" },
+    addresses: { strings: [], body: [] } }, reach: "present", populationStart: null },
   refuseRegistration: { workflowId: "chain", refusal: { revision: 1, code: "host.population.registryShardFull" } },
   emitPopulation: { population: "p", reference: {}, handedBack: null, told: null } as never,
   wakePopulationEmit: { workflowId: "chain", wake: { run: "run", revisions: [1] } },
@@ -110,7 +110,7 @@ test("a registration names the same Update ID at the ingress and at its shard on
     const activities = createPopulationActivities();
     for (let attempt = 0; attempt < 2; attempt += 1) {
       await new MockActivityEnvironment(undefined, { client: ingress.client })
-        .run(activities.registerPopulation, { population: "p", registration: { ...registration(revision), addresses: { strings: [], body: [] } }, reach: null });
+        .run(activities.registerPopulation, { population: "p", registration: { ...registration(revision), addresses: { strings: [], body: [] } }, reach: null, populationStart: null });
       await new MockActivityEnvironment(undefined, { client: shard.client })
         .run(activities.registerInShard, { population: "p", registration: registration(revision), admitsNew: true, keyRoom: 0 });
     }
@@ -124,7 +124,7 @@ test("a registration names the same Update ID at the ingress and at its shard on
 
 test("a registration handed over is asked for by its name, and sent whole in the same attempt where the ingress knows none", async () => {
   const request = { population: "p", reach: "present", registration: { workflowId: "chain", processInstanceId: "I", deploymentId: 1, revision: 1,
-    addresses: { strings: [], body: [] } } };
+    addresses: { strings: [], body: [] } }, populationStart: null };
   const asked = async (verdict: () => unknown) => {
     const names: string[] = [];
     const client = { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow: { getHandle: () => ({
@@ -269,11 +269,19 @@ const [byCaller, byPopulation] = [{ kind: "start" }, { kind: "populationStart" }
 /** The answer of a read whose Query fails and whose chain's records do not tell it: the Query's failure. */
 const unknown = Symbol("unknown");
 
+const scheduled = (name: string, request: unknown) =>
+  ({ activityTaskScheduledEventAttributes: { activityType: { name }, input: { payloads: [defaultPayloadConverter.toPayload(request)] } } });
+const registers = (populationStart: unknown) => scheduled("registerPopulation", { populationStart });
+const ended = (result: object) => ({ workflowExecutionCompletedEventAttributes: { result: { payloads: [defaultPayloadConverter.toPayload(result)] } } });
+const failed = { kind: "failed", failure: { tag: "unsupported", code: "no program" } };
+const nextTask = { workflowTaskStartedEventAttributes: {} };
+
 /**
  * What each read of a chain that closed finds without a Query, by the argument of its last Run and what that Run did with the
- * Update the read asks for: nothing before it completed a Workflow Task (`null`), else its answer or the error of the read.
+ * Update the read asks for: nothing before it completed a Workflow Task (`null`), else its answer or the error of the read;
+ * and by the Events after that Task's completion, of which a start reads the Task's own commands.
  */
-const recorded: readonly (readonly ["deliverPopulation" | "startPopulation" | "readPopulationIntents", object, unknown, unknown])[] = [
+const recorded: readonly (readonly ["deliverPopulation" | "startPopulation" | "readPopulationIntents", object, unknown, unknown, (readonly object[])?])[] = [
   ["deliverPopulation", handed, null, committed], ["deliverPopulation", handed, never, committed],
   ["deliverPopulation", handed, unfinished, committed], ["deliverPopulation", bare, answered, answered],
   ["deliverPopulation", bare, unfinished, unknown], ["deliverPopulation", bare, cancelled, unknown],
@@ -283,6 +291,11 @@ const recorded: readonly (readonly ["deliverPopulation" | "startPopulation" | "r
   ["startPopulation", bare, never, { kind: "identityInUse" }], ["startPopulation", byCaller, never, { kind: "identityInUse" }],
   ["startPopulation", byPopulation, null, { kind: "skipped" }], ["startPopulation", byPopulation, answered, answered],
   ["startPopulation", byPopulation, unfinished, unknown], ["startPopulation", byPopulation, never, unknown],
+  ["startPopulation", byPopulation, never, committed, [scheduled("executeEffect", { populationStart: failed }), registers(committed)]],
+  ["startPopulation", byPopulation, never, failed, [ended({ kind: "notStarted", outcome: "failed", code: "no program", populationStart: failed })]],
+  ["startPopulation", byPopulation, never, failed, [ended({ kind: "refused", code: "no program", populationStart: failed })]],
+  ["startPopulation", byPopulation, never, unknown, [registers(null), ended({ kind: "ended", status: "completed", revision: 1 })]],
+  ["startPopulation", byPopulation, never, unknown, [registers(null), nextTask, completed, registers(committed)]],
   ["readPopulationIntents", handed, null, held], ["readPopulationIntents", handed, never, held], ["readPopulationIntents", handed, "settled", null],
   ["readPopulationIntents", bare, never, null], ["readPopulationIntents", { ...bare, cursor: { revision: 0 } }, never, unknown],
   ["readPopulationIntents", { ...bare, cursor: { revision: 0 } }, null, null], ["readPopulationIntents", byCaller, null, null],
@@ -323,13 +336,13 @@ test("a chain that answers no Query is read from what the server recorded of its
         },
       },
     }) as unknown as Client;
-    for (const [name, args, last, answer] of recorded) {
+    for (const [name, args, last, answer, commands = []] of recorded) {
       const run = (client: Client) => new MockActivityEnvironment(undefined, { client })
         .run(createPopulationActivities()[name] as (request: unknown) => Promise<unknown>, requests[name]);
-      const events = [startedWith(args), ...last === null ? [{}] : [{}, completed]];
+      const events = [startedWith(args), ...last === null ? [{}] : [nextTask, completed, ...commands]];
       const shaped = name === "readPopulationIntents" ? (value: unknown) => value : alone;
       const took = () => last === null ? assert.fail("a Run that completed no Workflow Task took nothing") : last instanceof Error ? Promise.reject(last) : Promise.resolve(shaped(last));
-      const label = JSON.stringify([name, args, String(last)]);
+      const label = JSON.stringify([name, args, String(last), commands]);
       for (const status of ["COMPLETED", "FAILED", "CANCELLED", "TERMINATED", "TIMED_OUT"] as const) {
         if (answer === unknown) await assert.rejects(run(chain(status, events, took)), failure, label);
         else assert.deepEqual(await run(chain(status, events, took)), shaped(answer), label);
@@ -347,8 +360,6 @@ test("a chain that answers no Query is read from what the server recorded of its
 });
 
 test("the Signals of a last Run's commit are read from their first offer backwards, and a repeated attempt goes on where the last one stood", async () => {
-  const scheduled = (name: string, request: unknown) =>
-    ({ activityTaskScheduledEventAttributes: { activityType: { name }, input: { payloads: [defaultPayloadConverter.toPayload(request)] } } });
   const offer = (revision: number, told: unknown) => scheduled("emitPopulation", { population: "p", reference: { revision }, handedBack: null, told });
   const events = [startedWith(byCaller), completed, offer(1, held), offer(2, { ...held, intents: [] }), scheduled("registerPopulation", { reference: { revision: 1 }, told: held }), offer(1, null), {}, {}];
   const pages: number[] = [];

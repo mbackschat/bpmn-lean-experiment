@@ -3,7 +3,7 @@
  * the arguments of the ingress and deployment Workflows, their Update payloads and the Activities' requests. It imports
  * nothing from the Temporal SDK; `protocol.ts` adds the SDK definitions.
  */
-import type { HostConfig } from "./host-contract.js";
+import type { HostConfig, KeptStart } from "./host-contract.js";
 import type { RecordedInput } from "./input-ledger.js";
 import type {
   Action,
@@ -263,9 +263,10 @@ export interface PopulationStartRequest {
 
 /**
  * A chain's registration as its Workflow sends it: its distinct addresses, values and all, as `internStrings` writes
- * them, so a name or value its addresses repeat is sent once; the Activity forwards their keys (`keyedRegistration`).
+ * them, so a name or value its addresses repeat is sent once; the Activity forwards their keys (`keyedRegistration`). It
+ * keeps a population start that committed and that nobody had asked about by the Run's first Workflow Task.
  */
-export interface RegistrationRequest {
+export interface RegistrationRequest extends KeptStart {
   readonly population: string;
   readonly registration: Omit<ChainRegistration, "addresses"> & { readonly addresses: JsonValue };
   /** The reach whose answer handed it over (`HandOver`), so that its name should do; `null` for one no answer did. */

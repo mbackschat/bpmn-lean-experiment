@@ -374,7 +374,7 @@ async function deliveryRecorded({ args, taken }: ClosedRun, deliveryId: string):
 }
 
 /** What the chain's population start did, `null` for a chain no population start made. */
-async function startRecorded({ args, tasked, taken }: ClosedRun): Promise<ReachOutcome | null | undefined> {
+async function startRecorded({ args, tasked, taken, startOutcome }: ClosedRun): Promise<ReachOutcome | null | undefined> {
   switch (args.kind) {
     case RunKind.Start: return null;
     case RunKind.Continue: return args.carry.startOutcome;
@@ -382,7 +382,7 @@ async function startRecorded({ args, tasked, taken }: ClosedRun): Promise<ReachO
       // One that was handed over and never ran reached nobody, and nobody can start its identity again.
       if (!tasked) return { kind: "skipped" };
       const last = await taken(startUpdateId);
-      return last.kind === "answered" ? (last.answer as Told<ReachOutcome>).outcome : undefined;
+      return last.kind === "answered" ? (last.answer as Told<ReachOutcome>).outcome : startOutcome();
     }
   }
 }

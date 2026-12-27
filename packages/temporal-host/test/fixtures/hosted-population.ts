@@ -115,7 +115,7 @@ export async function hosted() {
   const deployStarted = async (program?: JsonValue) => {
     program ??= await startedBy("message", "N");
     const deployed = await answer(calling(() => population.registerDeployment({ deploymentRequestId: "D", digest: "D", program })));
-    assert.equal("deploymentId" in deployed && deployed.deploymentId, 3);
+    assert.equal("deploymentId" in deployed ? deployed.deploymentId : deployed.refused, 3);
   };
   return { atShard, temporal, publish, broadcast, deliver, answer, start, startUntasked, closeUntasked, rollOver, touch, deployStarted,
     refuses: (by: typeof refusing) => { refusing = by; }, rolls: (actor: string | null) => { rolling = actor; },

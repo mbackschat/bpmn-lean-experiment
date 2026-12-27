@@ -10,10 +10,14 @@ import { test } from "node:test";
 
 import { startedInstanceId } from "@bpmn-lean/kernel";
 import { ApplicationFailure } from "@temporalio/activity";
+import { ServiceError } from "@temporalio/client";
 
-import type { CommandAnswer, PopulationRefusal } from "../src/population-contract.ts";
-import { started } from "./fixtures/closed-receiver.ts";
+import type { CommandAnswer, PopulationRefusal, RegistrationRequest } from "../src/population-contract.ts";
+import type { JsonValue } from "../src/port.ts";
+import { wireProgram } from "./fixtures/boundary-sequence.ts";
+import { quiet, started } from "./fixtures/closed-receiver.ts";
 import { chainOf, hosted, reached, resolutionOf, waitsAt, type Role } from "./fixtures/hosted-population.ts";
+import type { TemporalStandIn } from "./temporal-stand-in.ts";
 
 test("a receiver terminated after it committed a delivery, before it registered its addresses, answers what it committed", async () => {
   const { temporal, publish, answer, registers } = await hosted();
@@ -367,8 +371,62 @@ test("a chain no Worker can run, terminated after its population start and befor
   holds(({ actor }) => actor === `registerPopulation of ${chain}`);
   const sent = publish("first", "N", "any");
   assert.ok(await temporal.settle(() => temporal.run(chain)?.tasked === true));
+  assert.deepEqual(keptBy(temporal, chain), [undefined], "its answer tells the start");
   temporal.breaks(chain);
   temporal.terminate(chain);
   assert.deepEqual(startedAs(await answer(sent)), [["started", undefined], ["delivered", undefined]]);
   assert.ok(waitsAt(temporal, "L", "Last"), "its Signal arrived");
+});
+
+/** The kinds of the population starts that the registrations of the chain's Run keep. */
+const keptBy = (temporal: TemporalStandIn, chain: string) => temporal.run(chain)!.scheduled.filter(([name]) => name === "registerPopulation")
+  .map(([, [request]]) => (request as RegistrationRequest).populationStart?.kind);
+
+/** A start that no sequence flow takes on. */
+const stuck = await wireProgram("message", ["N"], `<bpmn:exclusiveGateway id="G"/><bpmn:userTask id="U"/>
+  <bpmn:sequenceFlow id="a" sourceRef="Start" targetRef="G"/>${["b", "d"].map((id) => `<bpmn:sequenceFlow id="${id}" sourceRef="G" targetRef="U"><bpmn:conditionExpression>\${false}</bpmn:conditionExpression></bpmn:sequenceFlow>`).join("")}
+  <bpmn:sequenceFlow id="c" sourceRef="U" targetRef="End"/>`, null, { key: "Stuck", starting: `<bpmn:messageEventDefinition id="StartD" messageRef="N"/>` });
+
+/**
+ * What the publication that starts an instance of `program` is answered: the server loses the start's Update before the
+ * Run's first Workflow Task, as it does when a shard moves, and the Run is closed, and unreadable, before it is sent again.
+ */
+async function askedTooLate(program: JsonValue) {
+  const world = await hosted();
+  const { temporal, publish, answer, deployStarted, holds } = world;
+  await deployStarted(program);
+  temporal.terminate(chainOf("R"));
+  const chain = chainOf(startedInstance);
+  holds(({ actor }) => actor === `task ${chain}`);
+  const sent = publish("first", "N", "any");
+  assert.ok(await temporal.settle(() => temporal.run(chain)?.updates.size === 1));
+  const run = temporal.run(chain)!;
+  const [update] = [...run.updates.values()];
+  run.updates.clear();
+  run.jobs.splice(0);
+  update!.answer({ error: new ServiceError("the shard moved", { cause: Object.assign(new Error("the shard moved"), { code: 14, details: "", metadata: {} }) }) });
+  holds(({ actor }) => actor === `registerPopulation of ${chain}`);
+  assert.ok(await temporal.settle(() => run.tasked, { patient: false }));
+  assert.equal(run.updates.size, 0, "nobody asked the Run");
+  temporal.breaks(chain);
+  if (run.status === "RUNNING") temporal.terminate(chain);
+  holds(() => false);
+  return { ...world, answered: await answer(sent) };
+}
+
+for (const [what, program] of [["with waits to register", started], ["with none", await quiet("message")]] as const) {
+  test(`a start ${what} whose Update the server lost before the first Workflow Task is told what it committed by its registration's request`, async () => {
+    const { temporal, answered } = await askedTooLate(program);
+    assert.deepEqual(startedAs(answered), [["started", undefined], ["delivered", undefined]]);
+    assert.deepEqual(keptBy(temporal, chainOf(startedInstance)), ["committed"]);
+    assert.ok(waitsAt(temporal, "L", "Last"), "its Signal arrived");
+  });
+}
+
+test("a start that committed nothing and whose Update the server lost is told its whole failure by its Run's result", async () => {
+  const { temporal, answered, publish, answer } = await askedTooLate(stuck);
+  assert.equal(temporal.run(chainOf(startedInstance))?.status, "COMPLETED");
+  assert.deepEqual(resolutionOf(answered), { kind: "fanOut", entries: [
+    { kind: "failed", target: { kind: "start", deploymentId: 3, startEvent: "Start" }, outcome: "rolledBack", code: "exclusive-gateway-no-outgoing-flow" }] });
+  assert.deepEqual(reached(await answer(publish("later", "Z"))), ["noMatch", undefined, undefined]);
 });

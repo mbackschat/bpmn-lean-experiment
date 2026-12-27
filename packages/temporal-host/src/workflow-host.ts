@@ -271,7 +271,7 @@ async function programRefused(args: Exclude<RunProcessArgs, { readonly kind: Run
   setHandler(populationStartedUpdate, () => alone(outcome ?? { kind: "identityInUse" } as const));
   if (args.kind === RunKind.Start) setHandler(settleUpdate, () => { throw rejection(startNotCommitted); });
   await condition(allHandlersFinished);
-  return { kind: ResultKind.Refused, code };
+  return { kind: ResultKind.Refused, code, populationStart: outcome };
 }
 
 async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort: PopulationPort<P, S, M>, args: RunProcessArgs): Promise<ProcessResult> {
@@ -510,7 +510,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return told(outcome, reach);
   }));
   setHandler(registrationRefusedUpdate, counted(({ code }: RefusedRegistration) => { haltUnregistered(code); }));
+  let startAsked = false;
   setHandler(populationStartedUpdate, counted(async (reach: string) => {
+    startAsked = true;
     // A directly started chain holds the identity: it never gets a start outcome, so the start is refused, not waited on.
     if (startOutcome === null && args.kind !== RunKind.PopulationStart) return alone({ kind: "identityInUse" });
     // The Run's first Workflow Task takes the start and answers, whether the Update was there before it or not.
@@ -519,6 +521,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return told(startOutcome, reach);
   }));
 
+  /** What the population start did when nobody asked for it, until a registration keeps it. */
+  let untold: ReachOutcome | null = null;
   /** The revision up to which an offer of this Run or the argument it was handed tells the Signals; offers go in commit order. */
   let toldUpTo = log.cursor.revision;
 
@@ -526,7 +530,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const startFailed = async (outcome: string, code: string): Promise<ProcessResult> => {
     notStarted = true;
     await condition(allHandlersFinished);
-    return { kind: ResultKind.NotStarted, outcome, code };
+    return { kind: ResultKind.NotStarted, outcome, code, populationStart: startOutcome };
   };
   if (args.kind === RunKind.PopulationStart) {
     const origin = { kind: InputOrigin.PopulationStart } as const;
@@ -535,6 +539,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (startOutcome.kind !== "committed") {
       return startFailed(startOutcome.kind, startOutcome.kind === "failed" ? populationPort.failureCode(startOutcome.failure) : conditionNotHeldCode);
     }
+    if (!startAsked) untold = startOutcome;
   } else if (args.kind === RunKind.Start) {
     const refused = startBound(frame, args.start);
     if (refused !== null) return startFailed("rejected", capacityCode(refused));
@@ -613,11 +618,14 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
    * every emit it has not answered, one at a time in commit order. A registration the ingress refuses halts the chain,
    * never leaving a wait no command can reach, and leaves the registry with what it held, which the halted chain then
    * withdraws; a removal is never refused (`registrationRefusal`, `shardRegister`). A verdict says nothing once an answer
-   * handed over other waits meanwhile, which made the registry `unsure`: the chain registers what is due by then.
+   * handed over other waits meanwhile, which made the registry `unsure`: the chain registers what is due by then. A start
+   * nobody asked about is kept by a registration in any case, one without an address if none is due.
    */
   const reportPopulation = async (): Promise<void> => {
     if (scope === null || instance === null) return;
-    while (populationOwed()) {
+    while (populationOwed() || untold !== null) {
+      const populationStart = untold;
+      untold = null;
       const addresses = canonicalJson(addressesDue());
       const before = registry;
       const registration = registrationDue(instance, scope);
@@ -625,7 +633,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       const outstanding: Registry = { kind: "outstanding", registration: sent };
       registry = outstanding;
       const verdict = await populationActivities().registerPopulation({
-        population: scope.population, registration, reach: handedOver?.registration === sent ? handedOver.reach : null,
+        population: scope.population, registration, reach: handedOver?.registration === sent ? handedOver.reach : null, populationStart,
       });
       // The assertion undoes the narrowing above: an answer may have changed it since.
       const undisturbed = (registry as Registry) === outstanding;

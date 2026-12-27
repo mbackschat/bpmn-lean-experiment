@@ -69,6 +69,11 @@ export function activityRequest<T>(client: Client, workflowId: string, scheduled
   return firstPayload(client, workflowId, scheduled.activityTaskScheduledEventAttributes?.input?.payloads);
 }
 
+/** The result of the Workflow whose completion `completed` records. */
+export function workflowResult<T>(client: Client, workflowId: string, completed: RunHistoryEvent): Promise<T | undefined> {
+  return firstPayload(client, workflowId, completed.workflowExecutionCompletedEventAttributes?.result?.payloads);
+}
+
 type Payload = Parameters<Client["options"]["loadedDataConverter"]["payloadConverter"]["fromPayload"]>[0];
 
 /**

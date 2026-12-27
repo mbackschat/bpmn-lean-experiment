@@ -49,6 +49,8 @@ const { deliveryUpdateId, deploymentWorkflowId } = await import(new URL("../dist
   typeof import("../src/population-address.ts");
 const { deliverUpdate, emitSettledUpdate, populationDeliverUpdate, settleUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
 
+const { populationPort } = await import(new URL("../dist/population-port.js", import.meta.url).href) as typeof import("../src/population-port.ts");
+
 const projectRoot = new URL("../../../", import.meta.url);
 const taskQueue = "bpmn-lean-temporal-host-test";
 const deadlineMs = 20_000;
@@ -657,6 +659,35 @@ for (const [how, close, serving, refusal] of unreadable) {
       assert.deepEqual(await deliver("taken"), { outcome: lost, registration: null });
       assert.deepEqual(await deliver("another"), { outcome: { kind: "gone" }, registration: null });
     }, queue);
+  });
+}
+
+// The Run is started without the Update that asks for its start, as one is whose Update a moving shard lost.
+for (const [what, program, kept] of [["committed", await closing.quiet("timer"), "committed"], ["found its program refused", { format: "none" }, "failed"]] as const) {
+  test(`closed scan: a population start that ${what} and that nobody asked about is told by its closed Run though its replay fails`, async () => {
+    const queue = `${taskQueue}-unasked-${randomUUID()}`;
+    const [name, instance] = [`witness-${randomUUID()}`, "unasked"];
+    const id = processInstanceWorkflowId(name, instance);
+    const config: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
+    const activities = { ...createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 }),
+      registerPopulation: () => Context.current().cancelled };
+    const request = populationPort.timerStartRequest(instance, "Start");
+    const worker = await Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(), activities });
+    const chain = await worker.runUntil(async () => {
+      const started = await environment.client.workflow.start("runProcess", { workflowId: id, taskQueue: queue,
+        args: [{ kind: "populationStart", program, config, population: { population: name, deploymentId: 1 }, request }] });
+      await until("its first Workflow Task", () => firstTaskOf(started), (completed) => completed !== undefined);
+      return started;
+    });
+    if (kept === "committed") await chain.terminate("its Worker cannot run it");
+    await (await brokenWorkerOf(queue)).runUntil(async () => {
+      await assert.rejects(new ProcessClient(environment.client, queue).hostView(id), QueryNotRegisteredError);
+      const { outcome, registration } = await new MockActivityEnvironment({ taskQueue: queue }, { client: environment.client })
+        .run(createPopulationActivities().startPopulation, { reach: "a reach", population: name, config, deploymentId: 1, instanceId: instance, request });
+      assert.deepEqual([outcome.kind, registration], [kept, null]);
+      if (outcome.kind === "committed") assert.equal(outcome.intents.length, 1, "with the Signal it threw");
+      if (outcome.kind === "failed") assert.match(populationPort.failureCode(outcome.failure), /^malformed-program: /u);
+    });
   });
 }
 

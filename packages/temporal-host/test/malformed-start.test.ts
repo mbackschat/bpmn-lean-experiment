@@ -202,5 +202,6 @@ for (const [what, program, code] of [["cannot read", unreadable, /^malformed-pro
     assert.match(outcome.failure.code, code);
     assert.equal(temporal.run("W")?.status, "COMPLETED");
     assert.deepEqual(JSON.parse((temporal.peek("W", "populationStartOutcome", 0) as { text: string }).text), outcome);
+    assert.deepEqual(temporal.run("W")?.closed, { value: { kind: "refused", code: outcome.failure.code, populationStart: outcome } });
   });
 }
