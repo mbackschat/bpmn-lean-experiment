@@ -1,7 +1,7 @@
 /**
  * What the host is known to do otherwise than the kernel would in any order of its inputs, each with a short run that
  * shows it. A cure makes its entry's run right, which fails the test until the entry is gone; entry A's takes `sparesA`
- * with it, all that a random run avoids. D and F change neither an answer nor a final state, so no random run finds them.
+ * with it, all that a random run avoids. F changes neither an answer nor a final state, so no random run finds it.
  */
 import type { Workload as Runnable } from "./host-interleavings.ts";
 import { ProcessClient, createHostActivities, nothing, workflows, type Json, type Plan } from "./host-interleavings.ts";
@@ -9,7 +9,7 @@ import { Verdict } from "./interleaving-oracle.ts";
 import { replay } from "./interleaving-shrink.ts";
 import { complete, ownWorkload, publish, start, throwingTwice } from "./interleaving-workloads.ts";
 import { TemporalStandIn, inOrder, type Move } from "../../temporal-host/test/temporal-stand-in.ts";
-import { boundarySequence, wireProgram } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
+import { boundarySequence } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
 import type { JsonValue } from "@bpmn-lean/temporal-host/host";
 
 export interface Known {
@@ -27,14 +27,13 @@ const signal: Json = { kind: "broadcast", commandId: "send", address: { name: "M
 /** The lost answers that show entry A: a caller's input to an instance, sent again. */
 export const sparesA = ({ actor, label }: Move): boolean => actor.startsWith("client of ") && label.includes(" Process ");
 
-const hour = 3_600_000;
 const startOf = (instanceId: string): JsonValue => ({ kind: "start", commandId: "start", instanceId, variables: [] });
 const completing = (instanceId: string, elementId: string): JsonValue => complete("", instanceId, elementId)["stimulus"] as JsonValue;
 
-/** One instance alone, its Run told to continue as new once `rolls` holds, and its client. */
-function alone(program: JsonValue, scheduling: "external" | "durable", rolls: () => boolean, effects: () => Promise<unknown>) {
-  const temporal = new TemporalStandIn({ workflows, scheduler: { ...inOrder, suggests: rolls },
-    activities: { ...createHostActivities({ effects: effects as Parameters<typeof createHostActivities>[0]["effects"], scriptTimeoutMs: 1_000 }) } });
+/** One instance alone, its Run always told to continue as new, and its client. */
+function alone(program: JsonValue) {
+  const temporal = new TemporalStandIn({ workflows, scheduler: { ...inOrder, suggests: () => true },
+    activities: { ...createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 }) } });
   const client = new ProcessClient(temporal.client(), "q");
   /** What `call` answers, once it did. */
   const answered = async <T>(call: () => Promise<T>): Promise<T> => {
@@ -43,7 +42,7 @@ function alone(program: JsonValue, scheduling: "external" | "durable", rolls: ()
     if (!await temporal.settle(() => answer !== undefined)) throw new Error("no answer");
     return answer!.value;
   };
-  const config = { scheduling, effectStartToCloseMs: 60_000, historyEventBudget: null } as Parameters<typeof client.start>[0]["config"];
+  const config = { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null } as Parameters<typeof client.start>[0]["config"];
   return { temporal, client, answered, start: () => answered(() => client.start({ workflowId: "W", program, config, start: startOf("W") })) };
 }
 
@@ -66,35 +65,9 @@ export const known: readonly Known[] = [
     { suggested: ["task Ingress #36"] }),
   },
   {
-    id: "D", what: "an effect's retry that waits for its time keeps a Run that must continue as new from starting anything else",
-    shows: async () => {
-      const task = (id: string, extra = "", inner = ""): string => `<bpmn:serviceTask id="${id}" implementation="urn:bpmn-lean:effect:probe-v1"
-        camunda:delegateExpression="\${bpmnLeanEffectHandler}" ${extra}>${inner}</bpmn:serviceTask>`;
-      const flows = [["Start", "Split"], ["Split", "Slow"], ["Split", "U"], ["U", "Quick"], ["Quick", "V"], ["V", "Join"], ["Slow", "Join"], ["Join", "End"]];
-      const program = await wireProgram("signal", [], `<bpmn:parallelGateway id="Split"/><bpmn:parallelGateway id="Join"/><bpmn:userTask id="U"/><bpmn:userTask id="V"/>${task("Quick")}${
-        task("Slow", 'camunda:asyncBefore="true"', "<bpmn:extensionElements><camunda:failedJobRetryTimeCycle>R3/PT8H</camunda:failedJobRetryTimeCycle></bpmn:extensionElements>")}${
-        flows.map(([from, to], index) => `<bpmn:sequenceFlow id="F${String(index)}" sourceRef="${from!}" targetRef="${to!}"/>`).join("")}`);
-      let failed = false;
-      let due = false;
-      const { temporal, client, answered, start: begin } = alone(program, "durable", () => due, async () => {
-        if (failed) return { kind: "success", outputs: [] };
-        failed = true;
-        return { kind: "technicalFailure" };
-      });
-      await begin();
-      await temporal.settle(() => false, { patient: false });
-      due = true;
-      await answered(() => client.command("W", completing("W", "U")));
-      const completed = temporal.now;
-      const waitsAt = (elementId: string): boolean => JSON.stringify(temporal.peek("W", "observation", 0) ?? null).includes(`\\"elementId\\":\\"${elementId}\\"`);
-      if (!await temporal.settle(() => waitsAt("V"))) throw new Error("V never waits");
-      return temporal.now - completed > hour;
-    },
-  },
-  {
     id: "F", what: "a reader of an instance's publication that had not read a Run's revisions when it continued as new finds a gap",
     shows: async () => {
-      const { client, answered, start: begin, temporal } = alone(await moving("message"), "external", () => true, async () => { throw new Error("no effect runs"); });
+      const { client, answered, start: begin, temporal } = alone(await moving("message"));
       await begin();
       await answered(() => client.command("W", completing("W", "H1")));
       await temporal.settle();

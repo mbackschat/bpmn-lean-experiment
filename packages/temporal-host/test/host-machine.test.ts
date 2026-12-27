@@ -16,9 +16,10 @@ const { EffectResultKind, Route } = await import(new URL("../dist/port.js", impo
 
 const nothingLive = { timers: new Set<string>(), effects: new Set<string>() };
 const noScripts = (): ScriptSource | null => null;
+const now = 1_000;
 
 test("a start that opens an effect wait starts one Activity keyed by the effect occurrence, its failures and its retries", () => {
-  const plan = machine.planHost(views.effectOpen, nothingLive, noScripts, true);
+  const plan = machine.planHost(views.effectOpen, nothingLive, noScripts, true, now);
   const wait = views.effectOpen.openWaits[0]!;
   assert.deepEqual(plan.startEffects, [{
     key: machine.effectKey(wait.id, 0, null),
@@ -33,23 +34,23 @@ test("a start that opens an effect wait starts one Activity keyed by the effect 
 
 test("a live effect is not started twice", () => {
   const key = machine.effectKey(views.effectOpen.openWaits[0]!.id, 0, null);
-  const plan = machine.planHost(views.effectOpen, { timers: new Set(), effects: new Set([key]) }, noScripts, true);
+  const plan = machine.planHost(views.effectOpen, { timers: new Set(), effects: new Set([key]) }, noScripts, true, now);
   assert.deepEqual(plan.startEffects, []);
 });
 
 test("a draining host starts no effect but still withdraws one", () => {
   const live = { timers: new Set<string>(), effects: new Set(["effect:stale"]) };
-  const plan = machine.planHost(views.effectOpen, live, noScripts, false);
+  const plan = machine.planHost(views.effectOpen, live, noScripts, false, now);
   assert.deepEqual(plan.startEffects, []);
   assert.deepEqual(plan.cancelEffects, ["effect:stale"]);
 });
 
 test("an incident wait starts nothing, and the retried effect is a new Activity", () => {
   const first = machine.effectKey(views.effectOpen.openWaits[0]!.id, 0, null);
-  const incident = machine.planHost(views.incidentOpen, { timers: new Set(), effects: new Set([first]) }, noScripts, true);
+  const incident = machine.planHost(views.incidentOpen, { timers: new Set(), effects: new Set([first]) }, noScripts, true, now);
   assert.deepEqual(incident.startEffects, []);
   assert.deepEqual(incident.cancelEffects, [first]);
-  const retried = machine.planHost(views.effectRetried, nothingLive, noScripts, true);
+  const retried = machine.planHost(views.effectRetried, nothingLive, noScripts, true, now);
   assert.equal(retried.startEffects.length, 1);
   assert.notEqual(retried.startEffects[0]!.key, first);
   assert.equal(retried.startEffects[0]!.failures, 1);
@@ -57,21 +58,32 @@ test("an incident wait starts nothing, and the retried effect is a new Activity"
 
 test("a failed run of an effect's job leaves its next run as a new Activity", () => {
   const first = machine.effectKey(views.effectOpen.openWaits[0]!.id, 0, null);
-  const next = machine.planHost(views.effectFailedRun, nothingLive, noScripts, true);
+  const next = machine.planHost(views.effectFailedRun, nothingLive, noScripts, true, now);
   assert.equal(next.startEffects.length, 1);
   assert.notEqual(next.startEffects[0]!.key, first);
   assert.equal(next.startEffects[0]!.key, machine.effectKey(views.effectOpen.openWaits[0]!.id, 0, 2));
 });
 
-test("an effect's run that a retry cycle moved starts no earlier than its due time; an undue run starts at once", () => {
-  const due = machine.planHost(views.effectFailedRunDue, nothingLive, noScripts, true);
+test("an effect's run that a retry cycle moved is a timer until its due time and an Activity from then on", () => {
   const key = machine.effectKey(views.effectOpen.openWaits[0]!.id, 0, 1);
-  assert.deepEqual([due.startEffects.map((request) => request.key), due.notBeforeMs], [[key], { [key]: 61_000 }]);
-  assert.deepEqual(machine.planHost(views.effectFailedRun, nothingLive, noScripts, true).notBeforeMs, {});
+  const waiting = machine.planHost(views.effectFailedRunDue, nothingLive, noScripts, true, 60_999);
+  assert.deepEqual([waiting.awaitDue, waiting.startEffects], [[{ key, dueMs: 61_000 }], []]);
+  const due = machine.planHost(views.effectFailedRunDue, nothingLive, noScripts, true, 61_000);
+  assert.deepEqual([due.awaitDue, due.startEffects.map((request) => request.key)], [[], [key]]);
+  const live = { timers: new Set([key]), effects: new Set<string>() };
+  const kept = machine.planHost(views.effectFailedRunDue, live, noScripts, true, 60_999);
+  assert.deepEqual([kept.awaitDue, kept.cancelTimers], [[], []], "a live one is neither armed again nor withdrawn");
+  assert.deepEqual(machine.planHost(views.completed, live, noScripts, true, 60_999).cancelTimers, [key], "it goes with its wait");
+});
+
+test("a draining host arms no timer for a due time and keeps the one it has", () => {
+  const key = machine.effectKey(views.effectOpen.openWaits[0]!.id, 0, 1);
+  assert.deepEqual(machine.planHost(views.effectFailedRunDue, nothingLive, noScripts, false, now).awaitDue, []);
+  assert.deepEqual(machine.planHost(views.effectFailedRunDue, { timers: new Set([key]), effects: new Set() }, noScripts, false, now).cancelTimers, []);
 });
 
 test("a timer wait arms one durable timer keyed by occurrence and deadline; command and user waits arm nothing", () => {
-  const plan = machine.planHost(views.boundedTask, nothingLive, noScripts, true);
+  const plan = machine.planHost(views.boundedTask, nothingLive, noScripts, true, now);
   const deadline = views.boundedTask.openWaits[1]!;
   assert.deepEqual(plan.armTimers, [{ key: machine.timerKey(deadline.id, 1000), timer: deadline.id, deadlineMs: 1000 }]);
   assert.deepEqual(plan.startEffects, []);
@@ -79,31 +91,31 @@ test("a timer wait arms one durable timer keyed by occurrence and deadline; comm
 
 test("a cancelled occurrence withdraws its boundary timer", () => {
   const armed = machine.timerKey(views.boundedTask.openWaits[1]!.id, 1000);
-  const plan = machine.planHost(views.boundedTaskCompleted, { timers: new Set([armed]), effects: new Set() }, noScripts, true);
+  const plan = machine.planHost(views.boundedTaskCompleted, { timers: new Set([armed]), effects: new Set() }, noScripts, true, now);
   assert.deepEqual(plan.cancelTimers, [armed]);
   assert.deepEqual(plan.armTimers, []);
 });
 
 test("a deadline that cancels an effect occurrence withdraws its Activity and its own fired timer", () => {
-  const before = machine.planHost(views.effectUnderDeadline, nothingLive, noScripts, true);
+  const before = machine.planHost(views.effectUnderDeadline, nothingLive, noScripts, true, now);
   const live = {
     timers: new Set(before.armTimers.map((timer) => timer.key)),
     effects: new Set(before.startEffects.map((effect) => effect.key)),
   };
-  const after = machine.planHost(views.deadlineWon, live, noScripts, true);
+  const after = machine.planHost(views.deadlineWon, live, noScripts, true, now);
   assert.deepEqual(after.cancelEffects, [...live.effects]);
   assert.deepEqual(after.cancelTimers, [...live.timers]);
 });
 
 test("a delivery wait needs no host work", () => {
-  const plan = machine.planHost(views.messageOpen, nothingLive, noScripts, true);
-  assert.deepEqual(plan, { armTimers: [], cancelTimers: [], startEffects: [], evaluateScripts: [], cancelEffects: [], notBeforeMs: {} });
+  const plan = machine.planHost(views.messageOpen, nothingLive, noScripts, true, now);
+  assert.deepEqual(plan, { armTimers: [], awaitDue: [], cancelTimers: [], startEffects: [], evaluateScripts: [], cancelEffects: [] });
 });
 
 test("a Script Task's effect is evaluated, with the effect's arguments as its read-only context", () => {
   const script: ScriptSource = { format: "javascript", source: "price * 2", resultVariable: "total" };
   const scriptOf = (wait: WaitView): ScriptSource | null => wait.id.elementId === "Script_Total" ? script : null;
-  const plan = machine.planHost(views.scriptOpen, nothingLive, scriptOf, true);
+  const plan = machine.planHost(views.scriptOpen, nothingLive, scriptOf, true, now);
   const wait = views.scriptOpen.openWaits[0]!;
   assert.deepEqual(plan.startEffects, []);
   assert.deepEqual(plan.evaluateScripts, [{
@@ -116,7 +128,7 @@ test("a Script Task's effect is evaluated, with the effect's arguments as its re
 
 test("a completed instance withdraws everything still live", () => {
   const live = { timers: new Set(["timer:a"]), effects: new Set(["effect:b"]) };
-  const plan = machine.planHost(views.completed, live, noScripts, true);
+  const plan = machine.planHost(views.completed, live, noScripts, true, now);
   assert.deepEqual([plan.cancelTimers, plan.cancelEffects], [["timer:a"], ["effect:b"]]);
 });
 

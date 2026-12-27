@@ -18,8 +18,10 @@
  * derived from the program's requirements and the table's trigger, history bytes, accepted Updates, retained
  * publication): it stops starting Activities, waits until none is in flight, no arrival is queued and every Update
  * handler has finished, and carries `{program, state, publication cursor, run ordinal}`. Durable timers do not cross
- * Runs; the next Run re-arms them from the carried state at their remaining logical delay. A chain needing a Run beyond
- * the table's count, or a carried argument beyond its bound, halts instead.
+ * Runs; the next Run re-arms them from the carried state at their remaining logical delay. The wait of a failed effect
+ * for its next run's due time is such a timer, not an Activity in flight, so it holds no draining Run. An Activity whose
+ * transport fails is in flight for as long as Temporal retries it. A chain needing a Run beyond the table's count, or a
+ * carried argument beyond its bound, halts instead.
  *
  * Every committed candidate is first judged against the chain's capacity bounds (`chain-candidate.ts`), so an overflow
  * commits, publishes and starts nothing: a caller's Update is refused in its validator, a population delivery or start
@@ -76,6 +78,8 @@ import {
   planHost,
   timerDelayMs,
   type Arrival,
+  type EffectRequest,
+  type ScriptRequest,
 } from "./host-machine.js";
 import { canonicalJson } from "./canonical-json.js";
 import {
@@ -536,12 +540,15 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const effects = new Map<string, CancellationScope>();
   const arrivals: Arrival[] = [];
 
-  /** Owns `work` under `key` until its arrival is applied or it is withdrawn; a withdrawn scope's outcome is dropped. */
-  const own = <T>(owned: Map<string, CancellationScope>, key: string, work: () => Promise<T>, arrive: (value: T) => Arrival) => {
+  /** The number of commits the work was last planned for; -1 when it must be planned again without one. */
+  let reconciled = -1;
+
+  /** Owns `work` under `key` until its `outcome` is dealt with or it is withdrawn; a withdrawn scope's outcome is dropped. */
+  const own = <T>(owned: Map<string, CancellationScope>, key: string, work: () => Promise<T>, outcome: (value: T) => void) => {
     const scope = new CancellationScope();
     owned.set(key, scope);
     scope.run(work).then(
-      (value) => { if (owned.get(key) === scope) arrivals.push(arrive(value)); },
+      (value) => { if (owned.get(key) === scope) outcome(value); },
       (error: unknown) => {
         if (owned.get(key) !== scope || isCancellation(error)) return;
         // Only a non-retryable Activity failure gets here: no input exists for it, so the schedule halts.
@@ -553,30 +560,23 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const reconcile = (draining: boolean): void => {
     if (!durable || instance === null) return;
     const plan = planHost(instance.view, { timers: new Set(timers.keys()), effects: new Set(effects.keys()) },
-      (wait) => port.scriptOf(program, wait), !draining);
+      (wait) => port.scriptOf(program, wait), !draining, Date.now());
     for (const key of plan.cancelTimers) { timers.get(key)?.cancel(); timers.delete(key); }
     for (const key of plan.cancelEffects) { effects.get(key)?.cancel(); effects.delete(key); }
     for (const { key, timer, deadlineMs } of plan.armTimers) {
       own(timers, key, () => sleep(timerDelayMs(deadlineMs, Date.now())),
-        () => ({ kind: ArrivalKind.Timer, key, timer, deadlineMs }));
+        () => { arrivals.push({ kind: ArrivalKind.Timer, key, timer, deadlineMs }); });
     }
-    // A run a retry cycle moved waits for its due time inside the Activity's own scope, so withdrawing it cancels both.
-    const due = async (key: string): Promise<void> => {
-      const notBeforeMs = plan.notBeforeMs[key];
-      if (notBeforeMs !== undefined) await sleep(timerDelayMs(notBeforeMs, Date.now()));
+    // A due time is no input: it only lets the next plan start the run, or wait on should the clock not have reached it.
+    for (const { key, dueMs } of plan.awaitDue) {
+      own(timers, key, () => sleep(timerDelayMs(dueMs, Date.now())), () => { timers.delete(key); reconciled = -1; });
+    }
+    const perform = (activity: keyof HostActivities, request: EffectRequest | ScriptRequest): void => {
+      own(effects, request.key, () => scheduleActivity<EffectResult>(activity, [request], activityOptions),
+        (result) => { arrivals.push({ kind: ArrivalKind.Effect, key: request.key, effect: request.occurrence, result }); });
     };
-    for (const request of plan.startEffects) {
-      own(effects, request.key, async () => {
-        await due(request.key);
-        return scheduleActivity<EffectResult>("executeEffect" satisfies keyof HostActivities, [request], activityOptions);
-      }, (result) => ({ kind: ArrivalKind.Effect, key: request.key, effect: request.occurrence, result }));
-    }
-    for (const request of plan.evaluateScripts) {
-      own(effects, request.key, async () => {
-        await due(request.key);
-        return scheduleActivity<EffectResult>("evaluateScript" satisfies keyof HostActivities, [request], activityOptions);
-      }, (result) => ({ kind: ArrivalKind.Effect, key: request.key, effect: request.occurrence, result }));
-    }
+    for (const request of plan.startEffects) perform("executeEffect", request);
+    for (const request of plan.evaluateScripts) perform("evaluateScript", request);
   };
 
   const ownerOf = (arrival: Arrival): Map<string, CancellationScope> => {
@@ -609,7 +609,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     }
     return { kind: RunKind.Continue, program: args.program, config, population: scope, state, cursor: log.cursor, carry, run };
   };
-  let reconciled = -1;
   for (;;) {
     if (ended() || halt !== null) break;
     const draining = rolloverDue();
