@@ -205,6 +205,41 @@ test("a retry whose answer is queued is started once though the clock moves back
   assert.deepEqual([slowRuns(run), run.waits(), run.snapshot()!.halt], [2, ["WaitM2"], null]);
 });
 
+for (const [name, sibling, drains] of [["", false, false], [" and another input committed meanwhile", true, false], [", another input committed meanwhile and the Run drains", true, true]] as const) {
+  test(`a retry's answer that comes while the clock reads less than its due time${name} is applied`, async () => {
+    const run = await chain(await retryBeside("PT8S"), (request, nth) =>
+      request.occurrence.elementId !== "Slow" ? success : nth === 1 ? technicalFailure : wait(5_000, success));
+    assert.ok(await run.temporal.settle(() => slowRuns(run) === 2));
+    run.held.behind = minute;
+    run.held.rolls = drains;
+    if (sibling) {
+      const completed = run.complete("U");
+      await run.quiet();
+      assert.equal(completed.answer?.outcome, "committed");
+    }
+    await run.pass(10_000);
+    run.held.rolls = false;
+    await run.quiet();
+    assert.deepEqual([run.snapshot()?.halt, slowRuns(run), [...run.waits()], run.runs() > 1], [null, 2, sibling ? ["V"] : ["U"], drains]);
+  });
+}
+
+test("a retry's answer that waits in the queue while the clock reads less than its due time is applied", async () => {
+  // The Signal's hand-off lasts while the retry answers, and nothing was committed since its due time.
+  const program = await wireProgram("message", [], [`<bpmn:parallelGateway id="Split"/><bpmn:parallelGateway id="Join"/>`, user("U"), user("V"), retried("Slow", "PT1M"),
+    `<bpmn:intermediateThrowEvent id="Throw"><bpmn:signalEventDefinition signalRef="Thrown"/></bpmn:intermediateThrowEvent>`,
+    flows(["Start", "Split"], ["Split", "Slow"], ["Split", "U"], ["U", "Throw"], ["Throw", "V"], ["V", "Join"], ["Slow", "Join"], ["Join", "End"])].join(""), "Thrown");
+  const run = await chain(program, (_, nth) => nth === 1 ? technicalFailure : wait(100, success), inOrder.pick,
+    { registerPopulation: () => Promise.resolve({ kind: "current" }), emitPopulation: () => wait(200, { kind: "accepted" }) });
+  assert.ok(await run.temporal.settle(() => slowRuns(run) === 2));
+  run.held.behind = 1_000;
+  run.complete("U");
+  await run.pass(150);
+  assert.deepEqual([...run.waits()].sort(), ["Slow", "V"], "the answer waits behind the hand-off");
+  await run.pass(100);
+  assert.deepEqual([run.snapshot()?.halt, slowRuns(run), run.waits()], [null, 2, ["V"]]);
+});
+
 /** `W` past its User Task `U`, in a Run whose clock is 20 ms behind the time its state was committed at. */
 async function behindItsState(program: JsonValue, handle: () => EffectResult = () => success) {
   const run = await chain(program, handle);
