@@ -19,7 +19,6 @@ import {
   assertNever,
   copiedMappings,
   BranchSchedule,
-  compareStrings,
   mergeSort,
   valueSourceLiteral,
   type CompensationThrow,
@@ -44,7 +43,6 @@ import {
   committed,
   compareInstanceName,
   completeSignal,
-  type InstanceName,
   failed,
   failedWith,
   instanceOf,
@@ -80,7 +78,7 @@ import {
   ActivationRole, roleMember,
 } from "../../state.js";
 import {
-  EvaluationTag, clearInside, crossed, ctxEndsInstance, ctxEvaluateBusinessKey, nameWithinBound, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxSpliceCopies, evalContext,
+  EvaluationTag, clearInside, crossed, ctxEndsInstance, ctxEvaluateBusinessKey, nameWithinBound, ctxPositionLe, ctxRecordedIssuer, ctxSpliceCopies, evalContext,
   type Ctx,
   TextViewTag, asText,
 } from "../../hooks.js";
@@ -207,11 +205,10 @@ function thrownAddress(ctx: Ctx, context: EvalContext, record: SignalThrow): Res
 
 /**
  * Lean's `ownReceivers`: the open items of `address` in the thrower's own State of an instance not suspended, as CIB's
- * query of a Signal's subscriptions skips a suspended execution's (`EventSubscription.xml:138-147`, R-31), by process
- * instance, then in arming
- * order, the order the linearization of the population fixes for CIB's unordered `HashSet`
- * (`EventSubscriptionManager.java:111-126`): under `declarationDepthFirst` by the instance's prospective identifier,
- * exact there, under `orderInvariant` by its name (KD1's structural key, P09), which no schedule changes.
+ * query of a Signal's subscriptions skips a suspended execution's (`EventSubscription.xml:138-147`, R-31), in arming
+ * order, the kernel's choice for CIB's unordered `HashSet` (`EventSubscriptionManager.java:111-126`): across instances
+ * too under `declarationDepthFirst`; under `orderInvariant`, where two instances may arm in either order, by the
+ * instance's name first (KD1's structural key, P09), which no schedule changes.
  */
 function ownReceivers(ctx: Ctx, state: State, address: SignalAddress): readonly OpenItem[] {
   // Linear in the open items, once per throw: priced debt in docs/PLAN.md#k0-landing-ledger.
@@ -220,20 +217,14 @@ function ownReceivers(ctx: Ctx, state: State, address: SignalAddress): readonly 
     return detail !== null && signalAddressMatches(address, detail.address) && !instanceSuspended(state, item.scope);
   });
   const positionLe = ctxPositionLe(ctx, state);
-  const compareInstances = instanceOrder(ctx, state);
-  return mergeSort(reached, (left, right) => {
-    const order = compareInstances(instanceOf(state, left.scope), instanceOf(state, right.scope));
-    return order < 0 || (order === 0 && positionLe(left.position, right.position));
-  });
-}
-
-/** `ownReceivers`' order of process instances under the schedule. */
-function instanceOrder(ctx: Ctx, state: State): (left: InstanceName, right: InstanceName) => number {
   switch (ctx.program.options.branchSchedule) {
     case BranchSchedule.DeclarationDepthFirst:
-      return (left, right) => compareStrings(ctxNameText(ctx, state, left), ctxNameText(ctx, state, right));
+      return mergeSort(reached, (left, right) => positionLe(left.position, right.position));
     case BranchSchedule.OrderInvariant:
-      return compareInstanceName;
+      return mergeSort(reached, (left, right) => {
+        const order = compareInstanceName(instanceOf(state, left.scope), instanceOf(state, right.scope));
+        return order < 0 || (order === 0 && positionLe(left.position, right.position));
+      });
   }
   return assertNever(ctx.program.options.branchSchedule);
 }

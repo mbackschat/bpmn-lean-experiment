@@ -3466,20 +3466,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/throw-handler-order/called-heard-inside-interrupting-later-name.cibseven-evidence.json",
-    "firstDifference": "trace[1].outcome",
-    "owners": [
-      "CIB-OP-0019"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/throw-handler-order/called-heard-inside-non-interrupting-later-name.cibseven-evidence.json",
-    "firstDifference": "trace[1].outcome",
-    "owners": [
-      "CIB-OP-0019"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/throw-handler-order/escalation-event-subprocess.cibseven-evidence.json",
     "firstDifference": "trace[2].variables[0].value.value",
     "owners": [

@@ -191,21 +191,19 @@ test("the caller's own handler of the throw ends the call with its marked handle
 });
 
 /**
- * An instance's receivers of one throw fire in the order of the instances' names (`ownReceivers`), so the caller `z`, unlike
- * `I`, hears a Signal behind the process it called, `call:1:z:1:C:1`: its handler then withdraws the job `H` has stood
- * before the interruption `H` queued runs.
+ * The receivers of one throw fire in arming order (`ownReceivers`), so the caller's `K`, armed before the Call, fires before
+ * the called process's `H` although the identifier `z`, unlike `I`, sorts after `call:1:z:1:C:1`.
  */
 const later = { begin: { ...begin, instanceId: "z" } as Json, called: { processInstanceId: "call:1:z:1:C:1" } as Json };
 
-test("a caller's handler that fires behind the called process's marked one ends the call with it", () => {
-  for (const [marked, wait] of [[false, "KT:userTask"], [true, "K:job"]] as const) {
+test("the caller's handler ends the call with its marked one whatever the caller's identifier", () => {
+  for (const marked of [false, true]) {
     const stood = run(calling(handler(marked, null, "K")), later.begin, complete("T", later.called));
-    assert.deepEqual(waits(stood), [wait]);
     assert.deepEqual(standing(stood), marked ? ["K:job"] : ["K:element", "KT:element"]);
   }
 });
 
-test("the called process's interruption clears its own scope though the caller's handler withdrew its job", () => {
+test("the caller's identifier does not decide which receiver of a throw fires first", () => {
   const json = program([
     { elements: [start("S"), gateway("P", "parallel"), activity("C", callWork()), activity("U", userWork()), end("X", throws("Sig")), end("E")],
       flows: [flow("a1", "S", "P"), flow("a2", "P", "C"), flow("a3", "C", "E"), flow("a4", "P", "U"), flow("a5", "U", "X")] },
@@ -213,14 +211,14 @@ test("the called process's interruption clears its own scope though the caller's
     handler(true), handler(false, null, "K")], calledProcess("CS", "T", "CE", "H"));
   const stood = run(json, later.begin, complete("U", { processInstanceId: "z" }));
   assert.deepEqual(waits(stood), ["KT:userTask"]);
-  assert.deepEqual(ends(stood).slice(-4), ["complete: X completed", "interrupt: T cancelled", "begin: C cancelled", "begin: KS completed"]);
+  assert.deepEqual(ends(stood), ends(run(json, begin, complete("U"))));
+  assert.deepEqual(ends(stood).slice(-4), ["complete: X completed", "begin: T cancelled", "begin: C cancelled", "begin: KS completed"]);
 });
 
 /**
- * `H` of the called process waits held, so it drops its start's reservation (`Scopes.heldStart`). For the caller `z` the
- * work of `K`, or of the boundary `B` on the Call, stands in the queue behind `H`'s begin and removes the called process:
- * whatever the hold leaves queued finds its occurrence gone, which is an invariant failure. The hold leaves nothing, so
- * the outer receiver ends the called process whichever fires first.
+ * `H` of the called process waits held, so it drops its start's reservation (`Scopes.heldStart`), and `K`, or the boundary
+ * `B` on the Call, removes the called process: whatever a hold leaves queued would then find its occurrence gone, which is
+ * an invariant failure. The hold leaves nothing, whatever identifier the caller has.
  */
 const outerReceivers: readonly (readonly [name: string, waits: readonly string[], call: Json, part: (parent: string | null) => Part])[] = [
   ["a marked handler", ["K:job"], {}, (parent) => handler(true, parent, "K")],

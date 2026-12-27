@@ -91,24 +91,21 @@ def thrownAddress (ctx : Ctx) (context : EvalContext) (record : SignalThrow) : E
   | .addresses, _, none => .error (.unsupported "signal-unnamed")
 
 /-- The open items of `address` in the thrower's own State of an instance not suspended, as CIB's query of a Signal's
-subscriptions skips a suspended execution's (`EventSubscription.xml:138-147`, R-31), by process instance, then in arming
-order, the order the
-linearization of the population fixes for CIB's unordered `HashSet` (`EventSubscriptionManager.java:111-126`). Under
-`declarationDepthFirst` an instance is ordered by its identifier, the prospective one (`Ctx.nameText`) for an instance a
-Call of the closure entered, which is exact there; under `orderInvariant` by its name (KD1's structural key, P09), which
-no schedule changes, where a prospective identifier is only a lower bound a unit yet to run may raise. -/
+subscriptions skips a suspended execution's (`EventSubscription.xml:138-147`, R-31), in arming order, the kernel's choice
+for CIB's unordered `HashSet` (`EventSubscriptionManager.java:111-126`). Under `declarationDepthFirst` that is the order
+across instances too, so no caller's choice of an identifier decides it; under `orderInvariant` two instances may arm in
+either order, so there a receiver's instance goes first, by its name (KD1's structural key, P09), which no schedule
+changes. -/
 def ownReceivers (ctx : Ctx) (state : State) (address : SignalAddress) : List OpenItem :=
   -- Linear in the open items, once per throw: priced debt in docs/PLAN.md#k0-landing-ledger.
   let reached := (itemList state.openItems).filter fun item =>
     item.kind.view.signal.any (address.matches ·.address) && !state.instanceSuspended item.scope
-  let (before, same) : (InstanceName → InstanceName → Bool) × (InstanceName → InstanceName → Bool) :=
-    match ctx.program.options.branchSchedule with
-    | .declarationDepthFirst =>
-      (fun l r => decide (ctx.nameText state l < ctx.nameText state r), fun l r => ctx.nameText state l == ctx.nameText state r)
-    | .orderInvariant => (fun l r => compare l r == .lt, fun l r => l == r)
   reached.mergeSort fun left right =>
-    let (l, r) := (state.instanceOf left.scope, state.instanceOf right.scope)
-    before l r || (same l r && ctx.positionLe left.position right.position)
+    match ctx.program.options.branchSchedule with
+    | .declarationDepthFirst => ctx.positionLe left.position right.position
+    | .orderInvariant =>
+      let (l, r) := (state.instanceOf left.scope, state.instanceOf right.scope)
+      compare l r == .lt || (l == r && ctx.positionLe left.position right.position)
 
 /-- The firing a throw hands each receiver: a broadcast of `address` with the thrown variables, `scheduled` for a throw
 with `camunda:async` (R-35), whose own-instance catches each take a delivery job. -/
