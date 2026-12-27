@@ -259,6 +259,65 @@ if (baseUrl === undefined) {
     assert.ok(drifted.kind === PostgresqlProjectionReadKind.Unavailable && drifted.cause instanceof TypeError);
   });
 
+  test("execution reads tell a projection under way from a gap, a lost batch and a drifted one", async () => {
+    await resetOperateDatabase(runtime);
+    const exact = await register(runtime, registration.instance.processInstanceId);
+    const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 60_000 });
+    const { processInstanceId } = exact.instance;
+    const change = async (sql: string): Promise<void> => {
+      await runtime.query({ text: `${sql} WHERE process_instance_id = $1`, values: [candidateKey(exact)] });
+    };
+    const isQuiet = async (label: string): Promise<void> => {
+      assert.deepEqual(await reader.export(processInstanceId), { kind: PostgresqlProjectionReadKind.Unavailable }, label);
+    };
+    const isLoud = async (read: Promise<Readonly<{ kind: unknown; cause?: unknown }>>, label: string): Promise<void> => {
+      const { kind, cause } = await read;
+      assert.equal(kind, PostgresqlProjectionReadKind.Unavailable, label);
+      assert.ok(cause instanceof Error, label);
+    };
+    const publications = "UPDATE bpmn_platform.operate_execution_publications SET";
+    const batches = "UPDATE bpmn_platform.operate_execution_publication_batches SET";
+
+    await isQuiet("no projection yet");
+    await observeExecution(runtime, exact, firstPage(3));
+    await isQuiet("the first page of two");
+    await change(`${publications} status = 'gap'`);
+    await isLoud(reader.export(processInstanceId), "a gap over an incomplete projection");
+    await change(`${publications} status = 'healthy'`);
+    await observeExecution(runtime, exact, secondPage());
+    await isQuiet("no occurrence projection yet");
+    await observeOccurrence(runtime, exact, occurrenceFirstPage(3));
+    await isQuiet("the occurrences lag");
+    await observeOccurrence(runtime, exact, occurrenceSecondPage());
+
+    const page = async (afterRevision: number, limit?: number) =>
+      await reader.page(processInstanceId, { afterRevision, ...limit === undefined ? {} : { limit } });
+    assert.equal((await reader.export(processInstanceId)).kind, PostgresqlProjectionReadKind.Available);
+    assert.equal((await page(0, 1)).kind, PostgresqlProjectionReadKind.Available, "a page its limit ends before the head");
+    assert.equal((await page(3)).kind, PostgresqlProjectionReadKind.Available);
+    await assert.rejects(page(1), ExecutionPublicationCursorError);
+    await assert.rejects(page(4), ExecutionPublicationCursorError);
+
+    // The columns say that the first batch holds revision 3 as well; its payload does not.
+    await change(`${batches} through_revision = CASE from_revision WHEN 0 THEN 4 ELSE through_revision END`);
+    await isLoud(page(1), "a drifted batch around the cursor");
+    assert.equal((await page(3)).kind, PostgresqlProjectionReadKind.Available, "the head is a valid cursor");
+    await change(`${batches} through_revision = CASE from_revision WHEN 0 THEN 2 ELSE through_revision END`);
+
+    const longer = longerPages(51);
+    await observeExecution(runtime, exact, longer.execution);
+    await observeOccurrence(runtime, exact, longer.occurrence);
+    const exported = await reader.export(processInstanceId);
+    assert.equal(exported.kind === PostgresqlProjectionReadKind.Available ? exported.read.value.batches.length : exported.kind, 51);
+
+    await runtime.query({ text: "DELETE FROM bpmn_platform.operate_execution_publication_records WHERE revision = 52" });
+    await runtime.query({ text: "DELETE FROM bpmn_platform.operate_execution_publication_batches WHERE through_revision = 52" });
+    await isLoud(reader.export(processInstanceId), "the last batch is lost, for the export");
+    await isLoud(page(3), "the last batch is lost, for a page with room for it");
+    await isLoud(page(51), "the last batch is lost, for a cursor that starts it");
+    assert.equal((await page(0, 1)).kind, PostgresqlProjectionReadKind.Available, "a page that does not reach it");
+  });
+
   test("exact no-suffix observations advance both database-clock completion watermarks", async () => {
     await resetOperateDatabase(runtime);
     const exact = await register(runtime, registration.instance.processInstanceId);
@@ -485,6 +544,20 @@ function noSuffixOccurrencePage(): FlowNodeOccurrencePage {
     requestedAfterRevision: initial.headRevision,
     pageThroughRevision: initial.headRevision,
     batches: [],
+  };
+}
+
+/** What follows the fixtures' two batches until the instance holds `count`, each later one of a single revision. */
+function longerPages(count: number): Readonly<{ execution: ExecutionPublicationPage; occurrence: FlowNodeOccurrencePage }> {
+  const last = secondPage();
+  const head = count + 1;
+  const range = { requestedAfterRevision: 3, pageThroughRevision: head, headRevision: head };
+  const suffix = Array.from({ length: count - 2 }, (_, index) => (
+    { commandId: `command-${String(index)}`, fromRevision: 3 + index, throughRevision: 4 + index }));
+  return {
+    execution: { ...last, ...range, current: { ...last.current!, revision: head },
+      batches: suffix.map((batch) => ({ ...batch, transitions: [{ ...last.batches[0]!.transitions[0]!, revision: batch.throughRevision }] })) },
+    occurrence: { ...occurrenceSecondPage(), ...range, batches: suffix.map((batch) => ({ ...batch, transitions: [] })) },
   };
 }
 

@@ -42,8 +42,10 @@ const context = {
   occurrence_producer_head_revision: "3",
   occurrence_observed_at_epoch_ms: "999",
   occurrence_open_count: "1",
-  cursor_inside_batch: false,
+  around_from_revision: null, around_through_revision: null, around_command_id: null, around_batch_json: null,
 } as const;
+/** An execution page applied before the head it knows of is reached, as recovery writes it (`postgresql-execution-recovery-storage.ts`). */
+const behind = { current_json: null, current_process_status: null, last_complete_observed_at_epoch_ms: null } as const;
 const noBatch = {
   from_revision: null, through_revision: null, command_id: null, batch_json: null,
   revision: null, batch_from_revision: null, record_json: null,
@@ -68,6 +70,26 @@ function rowsOf(batches: ExecutionPublicationPage["batches"], changed: Row = {})
 const [first] = firstPage().batches;
 const [second] = secondPage().batches;
 
+/** The columns of the last retained batch that starts before a cursor that starts none. */
+const around = (batch: ExecutionPublicationPage["batches"][number], changed: Row = {}): Row => ({
+  around_from_revision: String(batch.fromRevision),
+  around_through_revision: String(batch.throughRevision),
+  around_command_id: Buffer.from(batch.commandId),
+  around_batch_json: canonical(batch),
+  ...changed,
+});
+
+/** A history of `count` batches of one revision each, and the columns of its head. */
+function longHistory(count: number): Readonly<{ batches: ExecutionPublicationPage["batches"]; head: Row }> {
+  const batches = Array.from({ length: count }, (_, index) => ({
+    ...second!, commandId: `command-${String(index)}`, fromRevision: index, throughRevision: index + 1,
+    transitions: [{ ...second!.transitions[0], revision: index + 1 }] as const,
+  }));
+  const head = String(count);
+  return { batches, head: { head_revision: head, producer_head_revision: head, occurrence_head_revision: head, occurrence_producer_head_revision: head,
+    current_json: canonical({ ...secondPage().current, revision: count }) } };
+}
+
 async function answer(rows: readonly Row[], target: string): Promise<readonly [status: number | undefined, reports: number]> {
   const recorded = recordingInternalFailures();
   const response = await new ExecutionPublicationHttpRoutes({
@@ -88,39 +110,89 @@ test("serves a healthy projection from its retained batches", async () => {
 
 test("blames the caller for a cursor past the head or inside a batch, the last batch too", async () => {
   assert.deepEqual(await answer(rowsOf([]), `${path}?afterRevision=4`), [400, 0]);
-  assert.deepEqual(await answer(rowsOf([second!], { cursor_inside_batch: true }), `${path}?afterRevision=1`), [400, 0]);
+  assert.deepEqual(await answer(rowsOf([], around(first!)), `${path}?afterRevision=1`), [400, 0]);
   const last = { head_revision: "2", producer_head_revision: "2", occurrence_head_revision: "2", occurrence_producer_head_revision: "2",
-    current_json: canonical(firstPage().current), cursor_inside_batch: true };
-  assert.deepEqual(await answer(rowsOf([], last), `${path}?afterRevision=1`), [400, 0]);
+    current_json: canonical(firstPage().current) };
+  assert.deepEqual(await answer(rowsOf([], { ...last, ...around(first!) }), `${path}?afterRevision=1`), [400, 0]);
+});
+
+test("blames no caller on the word of a batch that contradicts itself or the head", async () => {
+  for (const [name, drift] of Object.entries({
+    "its end moved past the head": { around_through_revision: "4" },
+    "its end moved before the cursor": { around_through_revision: "1" },
+    "its payload cannot be read": { around_batch_json: "{" },
+    "its command differs": { around_command_id: Buffer.from("other") },
+  })) {
+    assert.deepEqual(await answer(rowsOf([], around(first!, drift)), `${path}?afterRevision=1`), [503, 1], name);
+    assert.deepEqual(await answer(rowsOf([], around(first!, drift)), `${path}?afterRevision=3`), [200, 0], `${name}: the head is a valid cursor`);
+  }
+  const past = { ...first!, throughRevision: 4, transitions: [...first!.transitions, { ...second!.transitions[0], revision: 3 }, { ...second!.transitions[0], revision: 4 }] as const };
+  assert.deepEqual(await answer(rowsOf([], around(past)), `${path}?afterRevision=1`), [503, 1], "a whole batch past the head");
+});
+
+test("ends a page before the head only where its limit ends it", async () => {
+  assert.deepEqual(await answer(rowsOf([first!]), `${path}?afterRevision=0&limit=1`), [200, 0]);
+  assert.deepEqual(await answer(rowsOf([first!]), `${path}?afterRevision=0&limit=2`), [503, 1], "the batch from 2 to 3 is lost");
+  assert.deepEqual(await answer(rowsOf([first!]), `${path}?afterRevision=0`), [503, 1]);
+  const { batches, head } = longHistory(51);
+  assert.deepEqual(await answer(rowsOf(batches.slice(0, 50), head), `${path}?afterRevision=0`), [200, 0], "the default limit");
+});
+
+test("exports a history of any length", async () => {
+  for (const count of [50, 51, 120]) {
+    const { batches, head } = longHistory(count);
+    assert.deepEqual(await answer(rowsOf(batches, head), `${path}/export`), [200, 0], String(count));
+  }
 });
 
 test("reports a missing batch as retained corruption, for the export and any page", async () => {
   assert.deepEqual(await answer(rowsOf([second!]), `${path}/export`), [503, 1]);
   assert.deepEqual(await answer(rowsOf([second!]), `${path}?afterRevision=0`), [503, 1]);
   assert.deepEqual(await answer(rowsOf([]), `${path}?afterRevision=0`), [503, 1]);
-  assert.deepEqual(await answer(rowsOf([]), `${path}?afterRevision=2`), [503, 1], "the batch at a boundary of the retained prefix");
+  assert.deepEqual(await answer(rowsOf([], around(first!)), `${path}?afterRevision=2`), [503, 1], "the batch at a boundary of the retained prefix");
 });
 
-test("reports a drifted projection and stays quiet about one that is only not current", async () => {
+test("reports a gap and a projection that no writer leaves", async () => {
   for (const drift of [
     { registration_count: "2" },
     { population_head: null },
     { current_process_status: "completed" },
     { occurrence_identity_json: "{}" },
     { current_json: "{" },
+    // Recovery never continues over a gap, so it lasts until somebody repairs it.
+    { status: "gap" },
+    { status: "gap", ...behind },
+    { occurrence_status: "gap" },
+    { occurrence_status: "gap", producer_head_revision: "4", ...behind },
+    // Whole, yet nobody observed it whole; and the other way round.
+    { last_complete_observed_at_epoch_ms: null },
+    { occurrence_observed_at_epoch_ms: null },
+    { producer_head_revision: "4" },
+    { occurrence_head_revision: "2" },
+    // Occurrences are taken over only up to the retained execution head.
+    { occurrence_producer_head_revision: "4", occurrence_observed_at_epoch_ms: null },
+    { status: "other" },
+    { head_revision: "0", ...behind },
   ]) {
     assert.deepEqual(await answer(rowsOf([first!, second!], drift), `${path}/export`), [503, 1], JSON.stringify(drift));
   }
+});
+
+test("stays quiet about a projection that is only not current", async () => {
   const absent = (prefix: string): Row => Object.fromEntries(Object.keys(context).filter((name) => name.startsWith(prefix)).map((name) => [name, null]));
   for (const ordinary of [
-    { status: "gap" },
-    { status: null, identity_json: null, head_revision: null, producer_head_revision: null, current_json: null,
-      last_complete_observed_at_epoch_ms: null, current_process_status: null },
+    { status: null, identity_json: null, head_revision: null, producer_head_revision: null, ...behind },
     { ...absent("occurrence_"), occurrence_open_count: "0" },
-    { producer_head_revision: "4" },
+    { status: "unavailable" },
+    { occurrence_status: "unavailable" },
+    { producer_head_revision: "4", ...behind },
+    // The engine's head moved while it read the state, so its head page carried none.
+    behind,
+    { occurrence_head_revision: "2", occurrence_observed_at_epoch_ms: null },
+    { occurrence_head_revision: "2", occurrence_producer_head_revision: "2" },
     { now_epoch_ms: "9000" },
-    { occurrence_head_revision: "2" },
-    { observation: "closed", current_process_status: "completed" },
+    { now_epoch_ms: "9000", occurrence_head_revision: "2", occurrence_producer_head_revision: "2" },
+    { observation: "closed", current_process_status: "completed", current_json: canonical({ ...secondPage().current, state: { ...secondPage().current!.state, status: "completed", openWaits: [] } }) },
   ]) {
     assert.deepEqual(await answer(rowsOf([first!, second!], ordinary), `${path}/export`), [503, 0], JSON.stringify(ordinary));
   }
