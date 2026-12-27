@@ -55,9 +55,13 @@ export async function createStaticAssetsRoute(rootDirectory: string): Promise<Pl
   };
 }
 
+const wrongRoot = "PLATFORM_WEB_ASSET_DIRECTORY must name a directory that the server can read";
+
 const wrongRootCodes: ReadonlySet<unknown> = new Set(["ENOENT", "ENOTDIR", "EACCES", "ELOOP", "ENAMETOOLONG"]);
 
 async function resolveRoot(rootDirectory: string): Promise<string> {
+  // `resolve` takes an empty path for the working directory, which would then be served.
+  if (rootDirectory.trim().length === 0) throw new PlatformConfigurationError(wrongRoot);
   try {
     const root = await realpath(resolve(rootDirectory));
     await access(root, constants.R_OK | constants.X_OK);
@@ -65,7 +69,7 @@ async function resolveRoot(rootDirectory: string): Promise<string> {
   } catch (error: unknown) {
     if (!(error instanceof Error && "code" in error && wrongRootCodes.has(error.code))) throw error;
   }
-  throw new PlatformConfigurationError("PLATFORM_WEB_ASSET_DIRECTORY must name a directory that the server can read");
+  throw new PlatformConfigurationError(wrongRoot);
 }
 
 function decodePathname(url: string): string | null {
