@@ -17,18 +17,19 @@ import type {
   PublicWorkTask,
 } from "@bpmn-lean/platform-contracts";
 
-import { WorkApiError } from "./work-tasks-api";
 import type { WorkApiClient } from "./work-tasks-api";
 import type { DefinitionApiClient } from "./definitions-api";
 import type { WorkSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import {
   createRetainedCompletionOperation,
+  resolveCompletionError,
   resolveCompletionResult,
   submitRetainedCompletionOperation,
   WorkCompletionViewKind,
 } from "./work-completion-operation";
 import type {
   RetainedCompletionOperation,
+  WorkCompletionResolution,
   WorkCompletionView,
 } from "./work-completion-operation";
 import styles from "./work-inbox.module.css";
@@ -136,6 +137,12 @@ export function WorkInboxPanel({
     }),
     onSuccess: refresh,
   });
+  const applyResolution = (resolution: WorkCompletionResolution): void => {
+    completionOperationRef.current = resolution.operation;
+    if (resolution.operation === null) navigation?.retainSelection(null);
+    setCompletionOperation(resolution.operation);
+    setCompletionView(resolution.view);
+  };
   const complete = useMutation({
     mutationFn: (operation: RetainedCompletionOperation) =>
       submitRetainedCompletionOperation(api, operation),
@@ -145,37 +152,13 @@ export function WorkInboxPanel({
       setCompletionView({ kind: WorkCompletionViewKind.Submitting });
     },
     onError: (error, operation) => {
-      if (isFormValidationFailure(error)) {
-        completionOperationRef.current = null;
-        navigation?.retainSelection(null);
-        setCompletionOperation(null);
-        setCompletionView({
-          kind: WorkCompletionViewKind.ValidationFailed,
-          issues: error.issues,
-        });
-        return;
-      }
-      if (isDefiniteCompletionRefusal(error)) {
-        completionOperationRef.current = null;
-        navigation?.retainSelection(null);
-        setCompletionOperation(null);
-        setCompletionView({
-          kind: WorkCompletionViewKind.NotAccepted,
-          message: completionRefusalMessage(error),
-        });
-        void refresh();
-        return;
-      }
-      completionOperationRef.current = operation;
-      setCompletionOperation(operation);
-      setCompletionView({ kind: WorkCompletionViewKind.TransportFailed });
+      const resolution = resolveCompletionError(operation, error);
+      applyResolution(resolution);
+      if (resolution.view.kind === WorkCompletionViewKind.NotAccepted) void refresh();
     },
     onSuccess: async (result, operation) => {
       const resolution = resolveCompletionResult(operation, result);
-      completionOperationRef.current = resolution.operation;
-      if (resolution.operation === null) navigation?.retainSelection(null);
-      setCompletionOperation(resolution.operation);
-      setCompletionView(resolution.view);
+      applyResolution(resolution);
       if (resolution.closeDetail) {
         returnFocusRef.current = "collection";
         if (navigation === undefined) setSelected(null);
@@ -358,28 +341,6 @@ export function workTaskRowId(task: PublicWorkTask): string {
 
 function errorMessage(value: unknown): string {
   return value instanceof Error ? value.message : "Human work request failed.";
-}
-
-function isDefiniteCompletionRefusal(error: unknown): error is WorkApiError {
-  return error instanceof WorkApiError && error.status >= 400 && error.status < 500;
-}
-
-function isFormValidationFailure(error: unknown): error is WorkApiError {
-  return error instanceof WorkApiError &&
-    error.code === "formValidationFailed" &&
-    error.issues.length > 0;
-}
-
-function completionRefusalMessage(error: WorkApiError): string {
-  switch (error.status) {
-    case 404:
-    case 409:
-      return "Completion was not accepted because the task claim is no longer current.";
-    case 422:
-      return "Completion was not accepted because the form value is no longer compatible.";
-    default:
-      return "Completion was not accepted by the Work API.";
-  }
 }
 
 export {

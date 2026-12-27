@@ -466,7 +466,7 @@ test("keeps indeterminate detail controlled and retries the exact retained opera
     },
   };
 
-  assert.equal(resolution.operation, operation);
+  assert.deepEqual(resolution.operation, { ...operation, submittedBefore: true });
   assert.equal(resolution.closeDetail, false);
   assert.equal(resolution.view.kind, WorkCompletionViewKind.Indeterminate);
   await submitRetainedCompletionOperation(api, operation);

@@ -8,6 +8,7 @@ import type {
 
 import { IncidentOperationsApiError } from "./incident-operations-api.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
+import { refusesSubmission } from "./submission-refusal.ts";
 
 export const IncidentActionView = {
   Committed: "committed",
@@ -56,15 +57,11 @@ export class IncidentActionOperation {
     return this.#retained;
   }
 
-  /**
-   * Submits the retained action and throws while its outcome is uncertain.
-   * Only a first submission can be refused: a refused repeat says nothing about the earlier one,
-   * which the server may still be reading or may have stored for another actor.
-   */
+  /** Submits the retained action and throws while its outcome is uncertain. */
   async submit(): Promise<IncidentActionResult | IncidentActionRefusal> {
     const retained = this.#retained;
     if (retained === null) throw new Error("No incident action is pending");
-    const repeated = this.#submittedBefore;
+    const submittedBefore = this.#submittedBefore;
     this.#submittedBefore = true;
     let result: IncidentActionResult;
     try {
@@ -74,9 +71,8 @@ export class IncidentActionOperation {
       );
     } catch (cause: unknown) {
       if (
-        repeated ||
         !(cause instanceof IncidentOperationsApiError) ||
-        !refusesBeforeStoring(cause.code)
+        !refusesSubmission(cause, submittedBefore)
       ) throw cause;
       this.#retained = null;
       return { ...retained, state: "refused", code: cause.code, reason: cause.message };
@@ -85,22 +81,6 @@ export class IncidentActionOperation {
       this.#retained = null;
     }
     return result;
-  }
-}
-
-function refusesBeforeStoring(code: IncidentOperationsApiError["code"]): boolean {
-  switch (code) {
-    case "invalidRequest":
-    case "methodNotAllowed":
-    case "unsupportedMediaType":
-    case "payloadTooLarge":
-    case "conflict":
-    case "forbidden":
-      return true;
-    case "notFound":
-    case "incidentSnapshotUnavailable":
-    case "internalFailure":
-      return false;
   }
 }
 
