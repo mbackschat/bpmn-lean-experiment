@@ -1,7 +1,7 @@
 /**
  * What each site that reads a value's kind answers for every kind (EXPRESSION-SEMANTICS-SPEC, "Results at a site";
  * `Kernel/State/Views.lean`): the value the site takes, or its own failure. A Date, which admission refuses at every
- * source (`value.date`), ends each site `value-kind`, and the runs step past that refusal and a Double's (`value.double`). Each run
+ * source (`value.date`), ends each site `value-kind`, and the runs step past that refusal. Each run
  * is replayed against the Lean kernel through lean-paired.ts. A text or number past the evaluator's capacity ends every site
  * `unsupported`, whatever the site makes of a failed evaluation.
  */
@@ -126,7 +126,7 @@ const readers: readonly Reader[] = [
     return "value" in read ? read.value : read;
   }, answers: {
     ...Object.fromEntries(kinds.map((kind) => [kind, valueOf(kind, "2")])) as Record<Kind, unknown>, stringList: valueOf("list", "2"),
-    double: { unsupported: "juel.resultOutsideDomain" }, date: { unsupported: "value-kind" }, opaque: { unsupported: "value-opaque" },
+    date: { unsupported: "value-kind" }, opaque: { unsupported: "value-opaque" },
   } },
   { site: "an external task's error definition", run: reported, answers: answers("", Object.fromEntries(kinds.filter((kind) => kind !== "date")
     .map((kind) => [kind, kind === "boolean" ? [] : ["T"]]))) },

@@ -53,9 +53,37 @@ test("a result inside the portable domain: a boolean, an integer of Java's int r
   assert.deepEqual(run("'\\u00e9'.repeat(512)"), written({ kind: "string", value: "é".repeat(512) }));
 });
 
+const double = (value: number): Record<string, unknown> => {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, value);
+  return { kind: "double", bits: String(view.getBigUint64(0)) };
+};
+
+test("the number decides its kind: a whole one of Java's int range is an Integer, every other finite one a Double", () => {
+  for (const [source, value] of [
+    ["1.5", 1.5], ["-1.5", -1.5], ["7 / 2", 3.5], ["2147483648", 2147483648], ["-2147483649", -2147483649], ["Math.pow(2, 53)", 2 ** 53],
+    ["0.1 + 0.2", 0.1 + 0.2], ["Number.MIN_VALUE", Number.MIN_VALUE], ["Number.MAX_VALUE", Number.MAX_VALUE],
+  ] as const) assert.deepEqual(run(source), written(double(value)), source);
+  // CIB answers the Double 4.0 and 3.5 for the last two (CIB-LIM-0052).
+  const quantity = (value: number): Binding[] => [{ name: "qty", value: { kind: "integer", value } }];
+  assert.deepEqual(run("6 / 2"), written({ kind: "integer", value: 3 }));
+  assert.deepEqual(run("qty * 0.5", "result", quantity(8)), written({ kind: "integer", value: 4 }));
+  assert.deepEqual(run("qty * 0.5", "result", quantity(7)), written(double(3.5)));
+});
+
+test("a Script reads a Double as the number it is, at any depth", () => {
+  for (const value of [2.5, 0.1, Number.MIN_VALUE, -1.7976931348623157e308]) {
+    const context: Binding[] = [{ name: "amount", value: double(value) }, { name: "held", value: { kind: "list", value: [double(value)] } }];
+    assert.deepEqual(run("amount", "result", context), written(double(value)), String(value));
+    assert.deepEqual(run("held[0] === amount", "result", context), written({ kind: "boolean", value: true }), String(value));
+  }
+  const context: Binding[] = [{ name: "nan", value: double(NaN) }, { name: "below", value: double(-Infinity) }];
+  assert.deepEqual(run("Number.isNaN(nan) && below === -Infinity", "result", context), written({ kind: "boolean", value: true }));
+});
+
 test("any other result is unsupported, never a technical failure", () => {
   for (const source of [
-    "1.5", "-1.5", "2147483648", "-2147483649", "NaN", "1 / 0", "'a\\uD800b'", "'x'.repeat(1025)", "'\\u00e9'.repeat(513)", "({})", "[1]",
+    "NaN", "1 / 0", "-1 / 0", "'a\\uD800b'", "'x'.repeat(1025)", "'\\u00e9'.repeat(513)", "({})", "[1]",
     "(function () {})", "Symbol('s')", "10n", "Promise.resolve(1)",
   ]) assert.deepEqual(run(source), unsupported("script-result-unrepresentable"), source);
 });

@@ -314,7 +314,8 @@ def binary (op : JuelBinary) (sub : Nat → Eval JVal) (leftIndex rightIndex : N
 
 /-! ## Property access (`AstProperty.eval`; EL §1.6) -/
 
-/-- `ListELResolver`'s index: an Integer narrowed as `intValue`, a String through `Integer.parseInt`. -/
+/-- `ListELResolver`'s index: an Integer narrowed as `intValue`, a Double by `intOfDouble?`, a String through
+`Integer.parseInt`. -/
 def listIndex : JVal → Eval Int
   | .int value _ => .ok (wrap32 value)
   | .string text =>
@@ -323,8 +324,13 @@ def listIndex : JVal → Eval Int
     else match parseJavaInt? text with
       | some parsed => .ok parsed
       | none => fail elError
+  | .double bits =>
+    match intOfDouble? bits with
+    | some index => .ok index
+    -- dynamic-only(interpretation CIB-LIM-0010): CIB reads index 0 for a NaN; no infinity or number beyond `int` was asked
+    | none => limit "juel.indexType"
   -- dynamic-only(interpretation CIB-LIM-0010): another index kind's coercion depends on the shaded resolver.
-  | .null | .bool _ | .decimal _ _ | .double _ | .list _ | .map _ => limit "juel.indexType"
+  | .null | .bool _ | .decimal _ _ | .list _ | .map _ => limit "juel.indexType"
 
 def listItem? (items : List Value) (index : Int) : Option Value :=
   if index < 0 then none else items[index.toNat]?
@@ -368,8 +374,12 @@ def textArgument : Option JVal → Eval String
 
 def intArgument : Option JVal → Eval Int
   | some (.int value _) => .ok (wrap32 value)
-  | none | some .null | some (.bool _) | some (.decimal _ _) | some (.double _) | some (.string _) | some (.list _)
-  | some (.map _) => wrongArgument
+  | some (.double bits) =>
+    match intOfDouble? bits with
+    | some value => .ok value
+    | none => wrongArgument
+  | none | some .null | some (.bool _) | some (.decimal _ _) | some (.string _) | some (.list _) | some (.map _) =>
+    wrongArgument
 
 /-- A String a cut or insertion produced, unless it split a surrogate pair. -/
 def whole (units : List Nat) : Eval JVal :=
@@ -484,8 +494,7 @@ def methodCall (payload : JuelCallNode) (sub : Nat → Eval JVal) : Eval JVal :=
 def floatLiteral (lexeme : String) : Eval JVal :=
   match Double.doubleNumeral? lexeme with
   | none => malformed
-  -- dynamic-only(capacity CIB-LIM-0209): one literal alone, which admission refuses as every other (`expression.juel.floatLiteral`)
-  | some numeral => if numeral.digitCount > decimalBound then limit "juel.decimalRange" else .ok (.double numeral.nearest)
+  | some numeral => if numeral.digitCount > Double.decimalBound then limit "expression.juel.floatLiteral" else .ok (.double numeral.nearest)
 
 /-- One node, given `sub`, the evaluation of an earlier node: the one dispatch over `JuelNode`, kept apart from the
 recursion so that it is a single match site (guard 18). -/

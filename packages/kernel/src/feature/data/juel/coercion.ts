@@ -2,9 +2,10 @@
  * Data: Java's carriers for portable values and the EL coercions between them (`TypeConverterImpl`, EL §1.18), for
  * the Core JUEL evaluator; transcribed from `Kernel/Feature/Data/Juel/Coercion.lean`.
  */
-import { IntClass, ValueTag, assertNever, carrierOf, decimalNumeral, intValue, isAscii, parseJavaLong, untypedNull, utf8ByteSize, type Bounds, type Value } from "../../../il/types.js";
+import { IntClass, ValueTag, assertNever, carrierOf, decimalNumeral, intValue, isAscii, keptDouble, parseJavaLong, untypedNull, utf8ByteSize, type Bounds, type Value } from "../../../il/types.js";
 import {
-  canonicalDecimal, decimalOfDouble, digitCount, doubleNumeral, doubleOfDecimal, nearestDouble, portableInteger, textOfDouble, wholeOfDouble,
+  canonicalDecimal, decimalBound, decimalOfDouble, digitCount, doubleNumeral, doubleOfDecimal, finiteDouble, nearestDouble, portableInteger,
+  textOfDouble, wholeOfDouble,
 } from "../../../hooks.js";
 
 export enum JValTag {
@@ -51,8 +52,6 @@ export const long = (value: bigint): JVal => ({ tag: JValTag.Int, value: BigInt.
 export const integer = (value: number): JVal => ({ tag: JValTag.Int, value: BigInt(value), carrier: IntClass.Integer });
 export const double = (bits: bigint): JVal => ({ tag: JValTag.Double, bits });
 export const text = (value: string): JVal => ({ tag: JValTag.String, value });
-/** A Decimal read from a text of more digits, or at a scale beyond this, is a kernel limit: exact arithmetic on it is unbounded work. */
-export const decimalBound = 4096n;
 
 /**
  * The portable value of a result, or `null` outside the domain (DATA-SEMANTICS-SPEC "Values"). An Integer keeps the
@@ -73,9 +72,11 @@ export function portable(bounds: Bounds, value: JVal): Value | null {
       return canonicalDecimal(value.coefficient, value.scale)
         ? { tag: ValueTag.Decimal, coefficient: value.coefficient, scale: Number(value.scale) }
         : null;
-    case JValTag.Double:
-      // The value domain takes no Double (CIB-LIM-0014).
-      return null;
+    case JValTag.Double: {
+      // `-0.0` alone has no kept form here, as every computed NaN is Java's canonical one (CIB-LIM-0014).
+      const bits = keptDouble(value.bits);
+      return bits === null ? null : { tag: ValueTag.Double, bits };
+    }
     case JValTag.String:
       return utf8ByteSize(value.value) <= bounds.textBytes ? { tag: ValueTag.String, value: value.value } : null;
     case JValTag.List:
@@ -175,6 +176,15 @@ export function siteValue(value: JVal): Value | null {
       return { tag: ValueTag.Map, entries: value.entries };
   }
   return assertNever(value);
+}
+
+/**
+ * `Number.intValue` of a Double whose whole part is an `int`, `null` for every other: Java makes 0 of a NaN and an
+ * `int`'s bound of a number beyond it, so the index or argument would be another number than the model computed.
+ */
+export function intOfDouble(bits: bigint): number | null {
+  const whole = wholeOfDouble(bits, 2n ** 63n);
+  return finiteDouble(bits) && BigInt.asIntN(32, whole) === whole ? Number(whole) : null;
 }
 
 function isBlank(value: JVal): boolean {

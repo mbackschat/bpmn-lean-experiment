@@ -65,7 +65,7 @@ def convert (typeRef : TypeRef) (value : Value) : Except Failure Value :=
   | _, .stringList _ => .error (.unsupported "decision-input-kind") -- dynamic-only(extension CIB-EXT-0032): a collection is the run's data
   -- dynamic-only(mechanism CIB-LIM-0196): the kernel never holds an opaque value's content, which a transformer reads
   | _, .opaque _ => .error (.unsupported "value-opaque")
-  -- dynamic-only(extension CIB-EXT-0032): no input carries a Double or a Date (A3 fills their conversions; the value domain refuses both)
+  -- dynamic-only(extension CIB-EXT-0032): a Double is the run's data and no input carries a Date; the transformers' conversions of both are A3's
   | _, .double _ | _, .date _ => .error (.unsupported "decision-input-kind")
   -- admission refuses a `double`, `long` or `date` typeRef until a level converts to it (`decision.typeRef`)
   | .foreign _, .bool _ | .foreign _, .int _ _ | .foreign _, .decimal _ _ | .foreign _, .string _

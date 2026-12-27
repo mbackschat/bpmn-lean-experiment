@@ -170,6 +170,7 @@ const nestedValues: Readers = {
     const read = record({ kind, coefficient: text(canonicalInteger, 20), scale: integer(0, 6) })(json, path);
     return read.scale > 0 && read.coefficient.endsWith("0") ? damage(path, "a decimal in its shortest form") : read;
   },
+  double: record({ kind, bits: text(/^(?:0|[1-9][0-9]*)$/u, 20) }),
   list: record({ kind, value: list((json, path) => valueOf(nestedValues)(json, path), most) }),
   map: record({ kind, value: list(record({ name: text(/^/u, longest), value: (json, path) => valueOf(nestedValues)(json, path) }), most) }),
   opaque: record({ kind, type: oneOf(["file", "bytes", "json", "xml"]), digest: anyText, size: count }),
@@ -178,7 +179,6 @@ const values: Readers = {
   ...nestedValues,
   string: record({ kind, value: anyText }),
   stringList: record({ kind, value: list(text(/^/u, longest), most) }),
-  double: record({ kind, bits: text(/^(?:0|[1-9][0-9]*)$/u, 20) }),
   date: record({ kind, epochMs: text(canonicalInteger, 20) }),
 };
 

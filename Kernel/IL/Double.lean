@@ -26,6 +26,13 @@ def nan : UInt64 := 0x7ff8000000000000
 /-- The magnitude bits of an infinity, one above the largest finite double's. -/
 def infinityBits : Nat := 0x7ff0000000000000
 
+/-- A Decimal or a Double read from a text of more digits, or a Decimal at a scale beyond this, is a kernel limit: exact
+arithmetic on it is unbounded work. -/
+def decimalBound : Int := 4096
+
+/-- Whether the double is a number, neither an infinity nor a NaN. -/
+def finiteDouble (bits : UInt64) : Bool := bits &&& 0x7fffffffffffffff < 0x7ff0000000000000
+
 /-- `± significand × 2^exponent`. -/
 structure Finite where
   negative : Bool

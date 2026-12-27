@@ -11,14 +11,14 @@ import {
   JuelBinary, JuelCallTag, JuelMethod, JuelNodeTag, JuelUnary, juelMethodCounts, type JuelCallNode, type JuelNode,
 } from "../../il/types/juel.js";
 import {
-  EvaluationTag, addDoubles, digitCount, divideDoubles, doubleNumeral, multiplyDoubles, nearestDouble, negateDouble, orderDoubles, remainderDoubles,
+  EvaluationTag, addDoubles, decimalBound, digitCount, divideDoubles, doubleNumeral, multiplyDoubles, nearestDouble, negateDouble, orderDoubles, remainderDoubles,
   subtractDoubles, type Evaluation,
 } from "../../hooks.js";
 import type { EvalContext } from "../../state.js";
 import {
-  EqualClassTag, JValTag, NumberClass, OrderClassTag, bool, computedText, deciding, decimalBound, dotEe, double, elError, equalClass,
+  EqualClassTag, JValTag, NumberClass, OrderClassTag, bool, computedText, deciding, dotEe, double, elError, equalClass,
   equalRank, fail, firstIndex, fromValue, integer, isList, isMap, isNull, joinText, lastIndex, long, matchCount, nullValue,
-  numberClass, numberRank, ok, orderClass, orderRank, portable, replaceUnits, siteValue, stopped, text, toBool, toDecimal, toDouble, toLong, toText,
+  intOfDouble, numberClass, numberRank, ok, orderClass, orderRank, portable, replaceUnits, siteValue, stopped, text, toBool, toDecimal, toDouble, toLong, toText,
   unsupported,
   type Decimal, type Eval, type JVal,
 } from "./juel/coercion.js";
@@ -123,8 +123,7 @@ function node(context: EvalContext, nodes: readonly JuelNode[], at: number): Eva
 function floatLiteral(lexeme: string): Eval<JVal> {
   const numeral = doubleNumeral(lexeme);
   if (numeral === null) return unsupported("expression.juel.malformed");
-  // dynamic-only(capacity CIB-LIM-0209): one literal alone, which admission refuses as every other (`expression.juel.floatLiteral`)
-  return digitCount(numeral) > decimalBound ? unsupported("juel.decimalRange") : ok(double(nearestDouble(numeral)));
+  return digitCount(numeral) > decimalBound ? unsupported("expression.juel.floatLiteral") : ok(double(nearestDouble(numeral)));
 }
 
 // Operators (NumberOperations, BooleanOperations; EL §1.7 to §1.11)
@@ -578,7 +577,7 @@ function property(base: JVal, name: JVal): Eval<JVal> {
   return assertNever(base);
 }
 
-/** `ListELResolver`'s index: an Integer narrowed as `intValue`, a String through `Integer.parseInt`. */
+/** `ListELResolver`'s index: an Integer narrowed as `intValue`, a Double by `intOfDouble`, a String through `Integer.parseInt`. */
 function listIndex(name: JVal): Eval<number> {
   switch (name.tag) {
     case JValTag.Int:
@@ -589,10 +588,14 @@ function listIndex(name: JVal): Eval<number> {
       const parsed = parseJavaInt(name.value);
       return parsed === null ? fail(elError) : ok(Number(parsed));
     }
+    case JValTag.Double: {
+      const index = intOfDouble(name.bits);
+      // dynamic-only(interpretation CIB-LIM-0010): CIB reads index 0 for a NaN; no infinity or number beyond `int` was asked
+      return index === null ? unsupported("juel.indexType") : ok(index);
+    }
     case JValTag.Null:
     case JValTag.Bool:
     case JValTag.Decimal:
-    case JValTag.Double:
     case JValTag.List:
     case JValTag.Map:
       // dynamic-only(interpretation CIB-LIM-0010): another index kind's coercion depends on the shaded resolver.
@@ -678,10 +681,11 @@ function intArgument(value: JVal | undefined): number | null {
   switch (value.tag) {
     case JValTag.Int:
       return Number(BigInt.asIntN(32, value.value));
+    case JValTag.Double:
+      return intOfDouble(value.bits);
     case JValTag.Null:
     case JValTag.Bool:
     case JValTag.Decimal:
-    case JValTag.Double:
     case JValTag.String:
     case JValTag.List:
     case JValTag.Map:

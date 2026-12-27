@@ -67,7 +67,8 @@ import { retryCycle, retryDue, type RetryCycle } from "./il/timer.js";
 // so `il/timer.ts` keeps five direct importers (guard 15).
 export { ClassifiedTag, TimerKind, armAt, classify, dynamicCode, periodMs, resolve, type Resolved } from "./il/timer.js";
 export {
-  addDoubles, decimalOfDouble, digitCount, divideDoubles, doubleNumeral, doubleOfDecimal, multiplyDoubles, nearestDouble, negateDouble, orderDoubles,
+  addDoubles, decimalBound, decimalOfDouble, digitCount, divideDoubles, doubleNumeral, doubleOfDecimal, finiteDouble, multiplyDoubles, nearestDouble,
+  negateDouble, orderDoubles,
   remainderDoubles, subtractDoubles, textOfDouble, wholeOfDouble,
 } from "./il/double.js";
 export { arrayBytes, canonicalDecimal, entriesBytes, inValueDomain, integerBound, portableInteger, stringBytes, valueBytes } from "./il/values.js";

@@ -87,7 +87,7 @@ test("accepts the order, its revision and every Decimal bound as a variable bind
     order, revision, decimal("0", 0), decimal("9223372036854775807", 0), decimal("-9223372036854775808", 6),
     { kind: "integer", value: -9007199254740991 }, { kind: "integer", value: -2147483648, carrier: "integer" },
     { kind: "integer", value: -32768, carrier: "short" }, list({ kind: "integer", value: -1, carrier: "long" }),
-    decimal("5", 1), list(), map(), list(list(list(list()))), { kind: "stringList", value: ["a", "a"] },
+    { kind: "double", bits: "0" }, list({ kind: "double", bits: "18446744073709551615" }), decimal("5", 1), list(), map(), list(list(list(list()))), { kind: "stringList", value: ["a", "a"] },
     { kind: "opaque", type: "file", digest: "sha256:00", size: 0 }, list({ kind: "opaque", type: "xml", digest: "", size: 1 }),
   ]) {
     assert.equal(validateValue(value), true, JSON.stringify(validateValue.errors));
@@ -113,6 +113,9 @@ test("rejects every shape the schema can express", async () => {
     ["a Number coefficient", { kind: "decimal", coefficient: 12345, scale: 2 }],
     ["a missing scale", { kind: "decimal", coefficient: "1" }],
     ["an extra Decimal field", { kind: "decimal", coefficient: "1", scale: 0, value: 1 }],
+    ["a Double with a sign", { kind: "double", bits: "-1" }],
+    ["a Double as a number", { kind: "double", bits: 1 }],
+    ["a Double by its value", { kind: "double", value: 1.5 }],
     ["an unknown opaque type", { kind: "opaque", type: "pdf", digest: "d", size: 1 }],
     ["an opaque value without its size", { kind: "opaque", type: "file", digest: "d" }],
     ["an opaque size above 2^53 − 1", { kind: "opaque", type: "file", digest: "d", size: 9007199254740992 }],

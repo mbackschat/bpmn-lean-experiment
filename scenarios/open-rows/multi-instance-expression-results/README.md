@@ -40,6 +40,7 @@ The earlier [expression-cardinality-and-collections](../expression-cardinality-a
 | [count-decimal-integral](count-decimal-integral.scenario.json) | cardinality-variable | `count` is the Decimal `2` | PC-DATA-08, PC-DATA-09 |
 | [count-decimal-fractional](count-decimal-fractional.scenario.json) | cardinality-variable | `count` is the Decimal `2.5`; both results, then the close task | PC-DATA-09 |
 | [count-decimal-negative](count-decimal-negative.scenario.json) | cardinality-variable | `count` is the Decimal `-2` | PC-DATA-09 |
+| [count-double-integral](count-double-integral.scenario.json) | cardinality-variable | `count` is the Double 2.0. Predicted CIB answer: two instances. | PC-DATA-08, PC-DATA-09 |
 | [count-integer-over-int](count-integer-over-int.scenario.json) | cardinality-variable | `count` is the Integer `4294967298`; both results, then the close task | PC-DATA-09 |
 | [count-integer-negative](count-integer-negative.scenario.json) | cardinality-variable | `count` is the Integer `-1` | PC-DATA-08, PC-DATA-09 |
 | [count-boolean](count-boolean.scenario.json) | cardinality-variable | `count` is a Boolean | PC-DATA-09 |

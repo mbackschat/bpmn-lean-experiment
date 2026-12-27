@@ -14,7 +14,8 @@ public section
 namespace Kernel.Feature.Data.Juel
 
 /-- A value during evaluation: a portable value with Java's class of an Integer (`IntClass`), a Decimal at any
-scale, a Double of any bits, `-0.0` included, which no portable value has. Java's `null` carries no type, so a typed null evaluates as `null`. -/
+scale, a Double of any bits, `-0.0` included, which no portable value has. Java's `null` carries no type, so a typed null
+evaluates as `null`. -/
 inductive JVal where
   | null
   | bool (value : Bool)
@@ -48,9 +49,6 @@ def wrap32 (value : Int) : Int := (value + 2147483648) % 4294967296 - 2147483648
 def wrap16 (value : Int) : Int := (value + 32768) % 65536 - 32768
 def long (value : Int) : JVal := .int (wrap64 value) .long
 def integer (value : Int) : JVal := .int value .integer
-/-- A Decimal read from a text of more digits, or at a scale beyond this, is a kernel limit: exact arithmetic on it is
-unbounded work. -/
-def decimalBound : Int := 4096
 
 /-! ## UTF-16 -/
 
@@ -129,10 +127,10 @@ def decimalText (text : String) : Eval (Int × Int) :=
   | some (digits, exponent) =>
     let scale := -exponent
     -- dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them.
-    if digits.length > decimalBound then limit "juel.decimalRange"
+    if digits.length > Double.decimalBound then limit "juel.decimalRange"
     else if scale < -2147483648 || scale > 2147483647 then fail elError
     -- dynamic-only(capacity CIB-LIM-0010): a scale this large is exact in Java but unbounded work here.
-    else if scale > decimalBound || scale < -decimalBound then limit "juel.decimalRange"
+    else if scale > Double.decimalBound || scale < -Double.decimalBound then limit "juel.decimalRange"
     else
       let magnitude : Int := decimalNumber digits
       .ok (if negative then -magnitude else magnitude, scale)
@@ -203,11 +201,17 @@ def portable (bounds : Bounds) : JVal → Option Value
   | .int value carrier => if portableInteger value then some (.int value carrier) else none
   | .decimal coefficient scale =>
     if canonicalDecimal coefficient scale then some (.decimal coefficient scale.toNat) else none
-  -- The value domain takes no Double (CIB-LIM-0014).
-  | .double _ => none
+  -- `-0.0` alone has no kept form here, as every computed NaN is Java's canonical one (CIB-LIM-0014).
+  | .double bits => (KeptDouble.of? bits).map .double
   | .string value => if value.utf8ByteSize ≤ bounds.textBytes then some (.string value) else none
   | .list items => some (.list items)
   | .map entries => some (.map entries)
+
+/-- `Number.intValue` of a Double whose whole part is an `int`, none for every other: Java makes 0 of a NaN and an `int`'s
+bound of a number beyond it, so the index or argument would be another number than the model computed. -/
+def intOfDouble? (bits : UInt64) : Option Int :=
+  let whole := Double.wholeOfDouble bits (2 ^ 63)
+  if Double.finiteDouble bits && wrap32 whole == whole then some whole else none
 
 def isBlank : JVal → Bool
   | .null => true
@@ -270,7 +274,7 @@ def toDouble (value : JVal) : Eval UInt64 :=
       match Double.doubleNumeral? text with
       | none => fail elError
       -- dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them.
-      | some numeral => if numeral.digitCount > decimalBound then limit "juel.decimalRange" else .ok numeral.nearest
+      | some numeral => if numeral.digitCount > Double.decimalBound then limit "juel.decimalRange" else .ok numeral.nearest
     | .null | .bool _ | .list _ | .map _ => fail elError
 
 /-- `BigDecimal.toString`: plain notation unless the scale is negative or the adjusted exponent is below −6. -/

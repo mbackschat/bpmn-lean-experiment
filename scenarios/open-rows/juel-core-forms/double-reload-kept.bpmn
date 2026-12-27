@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_DoubleReloadKept" targetNamespace="urn:bpmn-lean:scenarios:juel-core-forms:double-reload-kept">
+  <process id="Process_DoubleReloadKept" name="Read back finite Doubles without a negative zero" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Hold" sourceRef="StartEvent_Start" targetRef="SubProcess_Hold" />
+    <subProcess id="SubProcess_Hold" name="Hold the Doubles in its own scope">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="third">${1.0 / 3}</camunda:inputParameter>
+          <camunda:inputParameter name="smallest">${4.9E-324}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+      <startEvent id="StartEvent_Hold" />
+      <sequenceFlow id="Flow_Hold_Written" sourceRef="StartEvent_Hold" targetRef="UserTask_Written" />
+      <userTask id="UserTask_Written" name="Observe in the transaction that writes">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="thirdText">thirdText=${third}</camunda:inputParameter>
+            <camunda:inputParameter name="smallestText">smallestText=${smallest}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <sequenceFlow id="Flow_Written_Reloaded" sourceRef="UserTask_Written" targetRef="UserTask_Reloaded" />
+      <userTask id="UserTask_Reloaded" name="Observe after the database gave them back">
+        <extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="thirdText">thirdText=${third}</camunda:inputParameter>
+            <camunda:inputParameter name="smallestText">smallestText=${smallest}</camunda:inputParameter>
+          </camunda:inputOutput>
+        </extensionElements>
+      </userTask>
+      <sequenceFlow id="Flow_Reloaded_Held" sourceRef="UserTask_Reloaded" targetRef="EndEvent_Held" />
+      <endEvent id="EndEvent_Held" />
+    </subProcess>
+    <sequenceFlow id="Flow_Hold_Done" sourceRef="SubProcess_Hold" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

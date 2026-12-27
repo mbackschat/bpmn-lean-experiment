@@ -20,6 +20,17 @@ const infinityBits = 0x7ff0000000000000n;
 const signBit = 1n << 63n;
 const implicitBit = 1n << 52n;
 
+/**
+ * A Decimal or a Double read from a text of more digits, or a Decimal at a scale beyond this, is a kernel limit: exact
+ * arithmetic on it is unbounded work.
+ */
+export const decimalBound = 4096n;
+
+/** Whether the double is a number, neither an infinity nor a NaN. */
+export function finiteDouble(bits: bigint): boolean {
+  return (bits & ~signBit) < infinityBits;
+}
+
 /** `± significand × 2^exponent`. */
 type Finite = { readonly negative: boolean; readonly significand: bigint; readonly exponent: number };
 
