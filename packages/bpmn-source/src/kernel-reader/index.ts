@@ -129,6 +129,7 @@ function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<ty
       scriptResourceNames.add(name);
     },
     dataInputAssociations: (activity) => list(activity, "dataInputAssociations").filter((association) => !drawn.ignored.has(association)),
+    dataOutputAssociations: (activity) => list(activity, "dataOutputAssociations").filter((association) => !drawn.ignored.has(association)),
     taskProperties: (task) => drawn.properties.get(task) ?? [],
     readsEmptyCodes,
   };

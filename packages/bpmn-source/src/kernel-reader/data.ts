@@ -393,7 +393,7 @@ function unassociatedData(ctx: ReadContext, activity: ElementRecord): ReadonlySe
   const specification = asElement(activity.ioSpecification) ?? {};
   const loop = asElement(activity.loopCharacteristics) ?? {};
   const targets = [...ctx.dataInputAssociations(activity).map((association) => association.targetRef), loop.loopDataInputRef];
-  const sources = [...list(activity, "dataOutputAssociations").flatMap((association) => list(association, "sourceRef")), loop.loopDataOutputRef];
+  const sources = [...ctx.dataOutputAssociations(activity).flatMap((association) => list(association, "sourceRef")), loop.loopDataOutputRef];
   return new Set([...list(specification, "dataInputs").filter((input) => !targets.includes(input)),
     ...list(specification, "dataOutputs").filter((output) => !sources.includes(output))]);
 }
@@ -413,7 +413,7 @@ const storeDecl = (element: ElementRecord): KernelJson => ({
 
 /** The item-aware elements an element's Data Associations and its loop's data references name, where `itemName` reads them. */
 const namedItems = (ctx: ReadContext, element: ElementRecord): ElementRecord[] => {
-  const associations = [...ctx.dataInputAssociations(element), ...list(element, "dataOutputAssociations")];
+  const associations = [...ctx.dataInputAssociations(element), ...ctx.dataOutputAssociations(element)];
   const loop = asElement(element.loopCharacteristics);
   return [
     ...associations.flatMap((association) => [...list(association, "sourceRef"), ...[asElement(association.targetRef)].filter((end) => end !== undefined)]),

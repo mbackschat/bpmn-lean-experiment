@@ -283,6 +283,8 @@ export type ReadContext = Readonly<{
   noteScriptResource: (name: string) => void;
   /** The Data Input Associations of `activity` a reading reads: all but the drawn arrows ignored (`drawn-data.ts`). */
   dataInputAssociations: (activity: ElementRecord) => ReadonlyArray<ElementRecord>;
+  /** The Data Output Associations of `activity` a reading reads, as `dataInputAssociations`. */
+  dataOutputAssociations: (activity: ElementRecord) => ReadonlyArray<ElementRecord>;
   /** The `bpmn:property` elements of a User Task a reading carries (`drawn-data.ts`), none where the task has a refused one. */
   taskProperties: (task: ElementRecord) => ReadonlyArray<ElementRecord>;
   /** Whether the profile selects `EmptyCodeReading`, which reads an empty Error or Escalation code. */
