@@ -1,0 +1,493 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "message-correlation-criteria-negative-integer",
+    "sha256": "f408c92b5dcea22b379782730e34b6c1e388b9c2b7560abe8c3d3eb0a2b016ec"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "b23c274193d28fe3e050c26989aa935b64934fb307bdd962a68cebbc67ef236d"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "s01-start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "note",
+            "value": {
+              "kind": "null"
+            }
+          },
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "A-1"
+            }
+          },
+          {
+            "name": "region",
+            "value": {
+              "kind": "string",
+              "value": "north"
+            }
+          },
+          {
+            "name": "ticket",
+            "value": {
+              "kind": "integer",
+              "value": -41
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-deliver-positive-ticket",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "note",
+            "value": {
+              "kind": "null"
+            }
+          },
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "A-1"
+            }
+          },
+          {
+            "name": "region",
+            "value": {
+              "kind": "string",
+              "value": "north"
+            }
+          },
+          {
+            "name": "ticket",
+            "value": {
+              "kind": "integer",
+              "value": -41
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-deliver-negative-ticket",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "note",
+            "value": {
+              "kind": "null"
+            }
+          },
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "A-1"
+            }
+          },
+          {
+            "name": "region",
+            "value": {
+              "kind": "string",
+              "value": "north"
+            }
+          },
+          {
+            "name": "ticket",
+            "value": {
+              "kind": "integer",
+              "value": -41
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s04-complete-FulfilOrder-1",
+        "processInstanceCount": 0,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "note",
+            "value": {
+              "kind": "null"
+            }
+          },
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "A-1"
+            }
+          },
+          {
+            "name": "region",
+            "value": {
+              "kind": "string",
+              "value": "north"
+            }
+          },
+          {
+            "name": "ticket",
+            "value": {
+              "kind": "integer",
+              "value": -41
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "s01-start",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "s02-deliver-positive-ticket",
+        "tasks": []
+      },
+      {
+        "afterCommandId": "s03-deliver-negative-ticket",
+        "tasks": [
+          {
+            "elementId": "FulfilOrder",
+            "name": "Fulfil the order"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s04-complete-FulfilOrder-1",
+        "tasks": []
+      }
+    ],
+    "messageSubscriptions": [
+      {
+        "afterCommandId": "s01-start",
+        "subscriptions": [
+          {
+            "elementId": "AwaitConfirmation",
+            "eventName": "order-confirmed",
+            "messageId": "Message_OrderConfirmed",
+            "processInstanceIdMatches": true,
+            "executionIdPresent": true
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-deliver-positive-ticket",
+        "subscriptions": [
+          {
+            "elementId": "AwaitConfirmation",
+            "eventName": "order-confirmed",
+            "messageId": "Message_OrderConfirmed",
+            "processInstanceIdMatches": true,
+            "executionIdPresent": true
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-deliver-negative-ticket",
+        "subscriptions": []
+      },
+      {
+        "afterCommandId": "s04-complete-FulfilOrder-1",
+        "subscriptions": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "s01-start",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s02-deliver-positive-ticket",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s03-deliver-negative-ticket",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s04-complete-FulfilOrder-1",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "s01-start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s02-deliver-positive-ticket",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s03-deliver-negative-ticket",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s04-complete-FulfilOrder-1",
+        "state": "COMPLETED"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "s01-start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "note",
+            "value": {
+              "kind": "null"
+            }
+          },
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "A-1"
+            }
+          },
+          {
+            "name": "region",
+            "value": {
+              "kind": "string",
+              "value": "north"
+            }
+          },
+          {
+            "name": "ticket",
+            "value": {
+              "kind": "integer",
+              "value": -41
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "AwaitConfirmation",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_OrderConfirmed"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s02-deliver-positive-ticket",
+        "outcome": "rejected"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "note",
+            "value": {
+              "kind": "null"
+            }
+          },
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "A-1"
+            }
+          },
+          {
+            "name": "region",
+            "value": {
+              "kind": "string",
+              "value": "north"
+            }
+          },
+          {
+            "name": "ticket",
+            "value": {
+              "kind": "integer",
+              "value": -41
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "AwaitConfirmation",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_OrderConfirmed"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s03-deliver-negative-ticket",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "note",
+            "value": {
+              "kind": "null"
+            }
+          },
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "A-1"
+            }
+          },
+          {
+            "name": "region",
+            "value": {
+              "kind": "string",
+              "value": "north"
+            }
+          },
+          {
+            "name": "ticket",
+            "value": {
+              "kind": "integer",
+              "value": -41
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "FulfilOrder",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Fulfil the order",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s04-complete-FulfilOrder-1",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "completed",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "note",
+            "value": {
+              "kind": "null"
+            }
+          },
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "A-1"
+            }
+          },
+          {
+            "name": "region",
+            "value": {
+              "kind": "string",
+              "value": "north"
+            }
+          },
+          {
+            "name": "ticket",
+            "value": {
+              "kind": "integer",
+              "value": -41
+            }
+          }
+        ],
+        "openWaits": []
+      }
+    ]
+  }
+}
