@@ -133,6 +133,21 @@ test("canonicalizes multiple-choice selections into catalog order and preserves 
   if (empty.kind === "accepted") assert.deepEqual(empty.submission.fields.riskFlags, []);
 });
 
+test("answers an integer below the field's minimum as out of range, as the server does, and never as another type", () => {
+  for (const approvedAmount of ["-5", -5, "1000001"]) {
+    assert.deepEqual(module.prepareStructuredFormSubmission(form, "approve", {
+      ...module.initialStructuredFormDraft(form),
+      requestReference: "EXP-17",
+      expenseDate: "2026-08-16",
+      costCenter: "engineering",
+      approvedAmount,
+    }), {
+      kind: "rejected",
+      issues: [{ code: "valueOutOfRange", target: { kind: "field", key: "approvedAmount" } }],
+    }, JSON.stringify(approvedAmount));
+  }
+});
+
 test("renders every field kind and ordered action without leaking server details", () => {
   const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, {
     form,
