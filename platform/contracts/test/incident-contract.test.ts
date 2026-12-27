@@ -182,6 +182,24 @@ test("requires strict scalar-order incident snapshots", () => {
   );
 });
 
+test("a snapshot tells incidents it cannot present by step and fixed reason alone, in canonical order", () => {
+  const notice = (elementId: string, reason: string) => ({
+    hostingInstance, entry: { processInstanceId: "process-child", elementId, reason },
+  });
+  const twice = notice("Step", "timer");
+  const snapshot = { incidents: [], unsupportedIncidents: [twice, twice, notice("Step_B", "timer")] };
+  assert.deepEqual(decodePublicIncidentSnapshot(snapshot), snapshot);
+  for (const invalid of [
+    [],
+    [notice("Step_B", "timer"), twice],
+    [notice("Step", "weather")],
+    [{ ...twice, entry: { ...twice.entry, value: "private" } }],
+    null,
+  ]) {
+    assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], unsupportedIncidents: invalid }), TypeError);
+  }
+});
+
 test("decodes only exact published action requests and closed results", () => {
   assert.deepEqual(decodeIncidentActionRequest(retry), retry);
   assert.deepEqual(decodeIncidentActionRequest(cancel), cancel);

@@ -1,5 +1,6 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
+import { compareStrings } from "./decoder-primitives.js";
 import type { IncidentAuditPage } from "./incident-audit.js";
 import type {
   IncidentActionApiErrorResponse,
@@ -8,6 +9,7 @@ import type {
   IncidentListApiErrorResponse,
 } from "./incident-errors.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+import type { PublicUnsupportedIncident } from "./unsupported-entries.js";
 
 /** Exact semantic identity of one engine-published effect occurrence. */
 export type PublicEffectOccurrenceId = DeepReadonly<{
@@ -57,8 +59,10 @@ export type PublicIncident = DeepReadonly<{
     | [PublicRetryIncidentInteraction, PublicCancelIncidentProcessInteraction];
 }>;
 
+/** `unsupportedIncidents` is present exactly when an open incident cannot be presented; `incidents` never holds it. */
 export type PublicIncidentSnapshot = DeepReadonly<{
   incidents: PublicIncident[];
+  unsupportedIncidents?: [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]];
 }>;
 
 export type IncidentActionResult =
@@ -105,29 +109,15 @@ export function comparePublicIncidents(
   left: PublicIncident,
   right: PublicIncident,
 ): number {
-  return compareUnicodeScalars(
+  return compareStrings(
     left.hostingInstance.processInstanceId,
     right.hostingInstance.processInstanceId,
-  ) || compareUnicodeScalars(
+  ) || compareStrings(
     left.incident.id.effectId.processInstanceId,
     right.incident.id.effectId.processInstanceId,
-  ) || compareUnicodeScalars(
+  ) || compareStrings(
     left.incident.id.effectId.elementId,
     right.incident.id.effectId.elementId,
   ) || left.incident.id.effectId.activation - right.incident.id.effectId.activation ||
     left.incident.id.generation - right.incident.id.generation;
-}
-
-function compareUnicodeScalars(left: string, right: string): number {
-  const leftScalars = [...left];
-  const rightScalars = [...right];
-  const length = Math.min(leftScalars.length, rightScalars.length);
-  for (let index = 0; index < length; index += 1) {
-    const leftCodePoint = leftScalars[index]?.codePointAt(0);
-    const rightCodePoint = rightScalars[index]?.codePointAt(0);
-    if (leftCodePoint !== rightCodePoint) {
-      return Number(leftCodePoint) - Number(rightCodePoint);
-    }
-  }
-  return leftScalars.length - rightScalars.length;
 }

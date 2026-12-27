@@ -2,11 +2,16 @@ import {
   comparePublicIncidents,
   decodePublicIncident,
   decodePublicIncidentSnapshot,
+  decodeUnsupportedEntries,
+  decodeUnsupportedIncident,
+  publicUnsupportedEntries,
 } from "@bpmn-lean/platform-contracts";
 import type {
   ProjectionRead,
   PublicIncident,
   PublicIncidentSnapshot,
+  PublicUnsupportedIncident,
+  UnsupportedIncident,
 } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -139,6 +144,7 @@ const incidentSnapshotReadSql = `
     item.expected_observation,
     item.state AS item_state,
     item.observed_at AS item_observed_at,
+    item.unsupported_incidents_json,
     process.ordinal,
     process.process_instance_id,
     process.process_id,
@@ -210,6 +216,7 @@ function decodeRead(
   const processIncidentCounts = new Map<number, number>();
   const incidentKeys = new Set<string>();
   const incidents: PublicIncident[] = [];
+  const unsupported: PublicUnsupportedIncident[] = [];
   for (const row of rows) {
     if (positive(row.completed_generation) !== generation || row.item_state !== "succeeded") {
       throw new TypeError("snapshot row generation drifted");
@@ -233,6 +240,11 @@ function decodeRead(
     const prior = registrations.get(ordinal);
     if (prior !== undefined && prior !== registrationKey) {
       throw new TypeError("registration changed within snapshot");
+    }
+    if (prior === undefined && current.observation !== "closed") {
+      for (const entry of decodeStoredUnsupportedIncidents(row.unsupported_incidents_json)) {
+        unsupported.push({ hostingInstance: current.instance, entry });
+      }
     }
     registrations.set(ordinal, registrationKey);
 
@@ -261,12 +273,24 @@ function decodeRead(
   if (registrations.size !== populationHead || incidentKeys.size !== incidentCount) {
     throw new TypeError("snapshot coverage is incomplete");
   }
+  if (incidents.length + unsupported.length > options.maxIncidents) throw new IncidentSnapshotUnavailableError();
   incidents.sort(comparePublicIncidents);
-  const value = decodePublicIncidentSnapshot({ incidents });
+  const unsupportedIncidents = publicUnsupportedEntries(unsupported);
+  const value = decodePublicIncidentSnapshot({
+    incidents,
+    ...(unsupportedIncidents === null ? {} : { unsupportedIncidents }),
+  });
   return {
     value: structuredClone(value),
     freshness: { observedAfterEpochMs, maxAgeMs: options.maxAgeMs },
   };
+}
+
+function decodeStoredUnsupportedIncidents(encoded: unknown): readonly UnsupportedIncident[] {
+  const text = requireString(encoded);
+  const decoded = decodeUnsupportedEntries(JSON.parse(text), "stored incident notices", decodeUnsupportedIncident);
+  if (JSON.stringify(decoded) !== text) throw new TypeError("stored incident notices are not exact canonical JSON");
+  return decoded;
 }
 
 function decodeExpectedRegistration(row: SnapshotReadRow) {
@@ -343,6 +367,7 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   item_process_instance_id: unknown;
   item_state: unknown;
   item_observed_at: unknown;
+  unsupported_incidents_json: unknown;
   expected_ordinal: unknown;
   expected_process_id: unknown;
   expected_definition_version: unknown;

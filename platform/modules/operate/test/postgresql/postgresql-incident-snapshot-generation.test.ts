@@ -71,7 +71,7 @@ if (baseUrl === undefined) {
     assert.deepEqual(await list(source, 10), []);
     const step = recovery(runtime, async () => {
       gatewayCalls += 1;
-      return { status: "observed", incidents: [] };
+      return { status: "observed", incidents: [], unsupportedIncidents: [] };
     });
     assert.ok(step);
     assert.equal(gatewayCalls, 0);
@@ -136,6 +136,7 @@ if (baseUrl === undefined) {
     assert.ok(key);
     const prepared = await recovery(runtime, async () => ({
       status: "observed",
+      unsupportedIncidents: [notice("closing")],
       incidents: [operationsIncident("closing", "Service\u0000Task")],
     })).prepare(key);
     assert.equal(prepared.kind, PostgresqlOperateRecoveryStepKind.Complete);
@@ -156,7 +157,9 @@ if (baseUrl === undefined) {
     for (const [result, kind] of [
       [{ status: "unknown" }, PostgresqlOperateRecoveryStepKind.Retry],
       [{ status: "unavailable" }, PostgresqlOperateRecoveryStepKind.Retry],
-      [{ status: "observed", incidents: [{}] }, PostgresqlOperateRecoveryStepKind.Fail],
+      [{ status: "observed", incidents: [{}], unsupportedIncidents: [] },
+        PostgresqlOperateRecoveryStepKind.Fail],
+      [{ status: "observed", incidents: [], unsupportedIncidents: [{ ...notice("retry"), reason: "weather" }] }, PostgresqlOperateRecoveryStepKind.Fail],
     ] as const) {
       await resetOperateDatabase(runtime);
       await new PostgresqlProcessInstanceRepository(runtime)
@@ -215,22 +218,25 @@ if (baseUrl === undefined) {
     assert.ok(key);
     const prepared = await recovery(runtime, async () => ({
       status: "observed",
+      unsupportedIncidents: [notice("ceiling")],
       incidents: [
         operationsIncident("ceiling", "A"),
         operationsIncident("ceiling", "B"),
       ],
-    }), 2).prepare(key);
+    }), 3).prepare(key);
     assert.equal(prepared.kind, PostgresqlOperateRecoveryStepKind.Complete);
     if (prepared.kind !== PostgresqlOperateRecoveryStepKind.Complete) assert.fail("unreachable");
     await runtime.transaction(prepared.apply);
     await assert.rejects(reader(runtime, { perProcess: 1 }).read(), IncidentSnapshotUnavailableError);
-    await assert.rejects(reader(runtime, { total: 1 }).read(), IncidentSnapshotUnavailableError);
+    await assert.rejects(reader(runtime, { total: 2 }).read(), IncidentSnapshotUnavailableError);
 
     const counted = countingRuntime(runtime);
     const projectionReader = reader(counted.runtime);
     const read = await projectionReader.read();
     assert.equal(counted.queries(), 1);
     assert.equal(read.value.incidents.length, 2);
+    assert.deepEqual(read.value.unsupportedIncidents?.map(({ hostingInstance, entry }) => [hostingInstance.processInstanceId, entry]),
+      [["ceiling", notice("ceiling")]]);
     const original = read.value.incidents[0]!.incident.effect.descriptor.operation;
     (read.value.incidents[0]!.incident.effect.descriptor as { operation: string }).operation = "mutated";
     assert.equal(
@@ -280,12 +286,17 @@ async function completeCandidates(
     const processInstanceId = decodeOperateRecoveryCandidateKey(key);
     const prepared = await recovery(runtime, async () => ({
       status: "observed",
+      unsupportedIncidents: [],
       incidents: [operationsIncident(processInstanceId, `Task-${suffix}`)],
     })).prepare(key);
     assert.equal(prepared.kind, PostgresqlOperateRecoveryStepKind.Complete);
     if (prepared.kind !== PostgresqlOperateRecoveryStepKind.Complete) assert.fail("unreachable");
     await runtime.transaction(prepared.apply);
   }
+}
+
+function notice(processInstanceId: string) {
+  return { processInstanceId, elementId: "Timer\u0000Event", reason: "timer" };
 }
 
 function operationsIncident(processInstanceId: string, elementId: string) {

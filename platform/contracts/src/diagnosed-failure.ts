@@ -12,7 +12,6 @@ export const FailureDiagnosis = {
   EngineSettings: "The engine's population runs with another effectStartToCloseMs than PLATFORM_ENGINE_DEPLOYMENT_JSON names, so a definition version's registration was refused and stays pending; set the value the population was started with",
   EngineStartUndecided: "A stored start could not be sent, because of what the engine deployment serves, of what waits for engine support (host.requestLoop, which no setting serves), of its reading limits or of a registration the engine does not hold; nothing was sent, the start stays stored and the next recovery asks again",
   ExecutionHistoryRefused: "The engine cannot continue the retained execution history",
-  IncidentEffectArguments: "The incident's effect has arguments, which Product 2 cannot present",
   IncidentsUnreadable: "The Process instance has incidents that cannot be read",
   LocalDefinitionsSchema: "The local definitions database does not have the schema of this release; keep the old PLATFORM_DATA_DIRECTORY and set it to a new, empty directory, because the local databases belong together",
   LocalIncidentAuditSchema: "The local incident audit database does not have the schema of this release; keep the old PLATFORM_DATA_DIRECTORY and set it to a new, empty directory, because the local databases belong together",
@@ -23,13 +22,6 @@ export const FailureDiagnosis = {
   SharedDatabaseSchema: "The shared database does not have the schema epoch of this release; run the migrations of this release, or start the release that the database belongs to",
   SharedDatabaseUnanswered: "The shared database did not answer the readiness check; check PLATFORM_POSTGRESQL_RUNTIME_URL and that the migrations have run",
   SharedDatabaseVersion: "The shared database is not PostgreSQL 18",
-  TaskAssignee: "The User Task carries an assignee, which the Work contract cannot present",
-  TaskCandidateUsers: "The User Task carries candidate users, which the Work contract cannot present",
-  TaskFormFieldType: "The User Task carries a form field that is neither string nor boolean, which the Work contract cannot present",
-  TaskFormKey: "The User Task carries a form key, which the Work contract cannot present",
-  TaskFormWithoutGroup: "The User Task carries a form without a candidate group, which the Work contract cannot present",
-  TaskSeveralFormFields: "The User Task carries several form fields, which the Work contract cannot present",
-  TaskSeveralGroups: "The User Task carries several candidate groups, which the Work contract cannot present",
 } as const;
 
 export type FailureDiagnosis = typeof FailureDiagnosis[keyof typeof FailureDiagnosis];

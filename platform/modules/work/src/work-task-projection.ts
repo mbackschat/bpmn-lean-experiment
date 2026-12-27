@@ -1,24 +1,58 @@
 import {
   decodeHumanTaskCatalogV1,
   decodePublicWorkTask,
+  decodeUnsupportedEntries,
+  decodeUnsupportedTask,
   parseStrictJson,
+  publicUnsupportedEntries,
 } from "@bpmn-lean/platform-contracts";
 import type {
   PublicWorkTask,
+  UnsupportedTask,
+  WorkTaskSnapshot,
 } from "@bpmn-lean/platform-contracts";
 import type {
   ActorResolver,
+  OperationsAuthorizationPolicy,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 import {
   isTaskClaimable,
   isTaskVisible,
+  OperationsAuthorizationDecision,
+  OperationsAuthorizationSurface,
 } from "@bpmn-lean/platform-identity-policy";
 
 import type {
   ActorVisibleSystemWorkTask,
+  SystemWorkSnapshot,
   SystemWorkTask,
 } from "./work-service.js";
+
+export type WorkTaskPolicies = Readonly<{
+  actors: ActorResolver;
+  authorization: TaskAuthorizationPolicy;
+  operationsAuthorization: Pick<OperationsAuthorizationPolicy, "decide">;
+}>;
+
+/**
+ * What the current actor may see of one complete system image. A notice names a task the actor's groups may not hold, so
+ * only the operations group gets it.
+ */
+export function projectWorkTaskSnapshot(
+  system: SystemWorkSnapshot,
+  { actors, authorization, operationsAuthorization }: WorkTaskPolicies,
+): WorkTaskSnapshot {
+  const tasks = system.tasks
+    .map((item) => projectVisibleSystemWorkTask(item, actors, authorization)?.publicTask)
+    .filter((task) => task !== undefined);
+  sortPublicWorkTasks(tasks);
+  const operations = operationsAuthorization.decide(actors.resolveActor(), OperationsAuthorizationSurface.UnsupportedTasks);
+  const unsupportedTasks = operations === OperationsAuthorizationDecision.Permitted
+    ? publicUnsupportedEntries(system.unsupportedTasks)
+    : null;
+  return { tasks, ...(unsupportedTasks === null ? {} : { unsupportedTasks }) };
+}
 
 /** Applies actor policy only after one complete system task image has been obtained. */
 export function projectVisibleSystemWorkTask(
@@ -123,6 +157,19 @@ export function decodeStoredOpenWorkTask(
   );
   if (JSON.stringify(decoded) !== text) {
     throw new TypeError("stored Work snapshot task is not exact canonical JSON");
+  }
+  return decoded;
+}
+
+export function decodeStoredUnsupportedTasks(encoded: unknown): readonly UnsupportedTask[] {
+  const text = requireStoredJsonText(encoded, "stored Work snapshot notices");
+  const decoded = decodeUnsupportedEntries(
+    parseStrictJson(new TextEncoder().encode(text)),
+    "stored Work snapshot notices",
+    decodeUnsupportedTask,
+  );
+  if (JSON.stringify(decoded) !== text) {
+    throw new TypeError("stored Work snapshot notices are not exact canonical JSON");
   }
   return decoded;
 }

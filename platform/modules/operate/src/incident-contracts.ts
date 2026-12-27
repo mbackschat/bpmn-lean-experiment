@@ -11,6 +11,7 @@ import type {
   PublicIncidentSnapshot,
   PublicProcessInstanceIdentity,
   PublicRetryIncidentInteraction,
+  UnsupportedIncident,
 } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
@@ -50,7 +51,11 @@ export type CurrentIncident = PublicIncident;
 export type IncidentSnapshot = PublicIncidentSnapshot;
 
 export type IncidentObservationResult =
-  | Readonly<{ status: "observed"; incidents: readonly IncidentPublishedOperations[] }>
+  | Readonly<{
+      status: "observed";
+      incidents: readonly IncidentPublishedOperations[];
+      unsupportedIncidents: readonly UnsupportedIncident[];
+    }>
   | Readonly<{ status: "closed" | "unknown" | "unavailable" }>;
 
 export interface IncidentOperationsGateway {

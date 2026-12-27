@@ -205,7 +205,7 @@ if (baseUrl === undefined) {
     await outbox.reconcileBatch(1);
     let gatewayCalls = 0;
     const gateway = {
-      observeIncidents: async () => ({ status: "observed", incidents: [] }),
+      observeIncidents: async () => ({ status: "observed", incidents: [], unsupportedIncidents: [] }),
       submitIncidentOperation: async () => {
         gatewayCalls += 1;
         return {

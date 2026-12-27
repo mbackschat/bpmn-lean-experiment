@@ -1,4 +1,4 @@
-import type { ProjectionRead } from "@bpmn-lean/platform-contracts";
+import type { ProjectionRead, PublicUnsupportedTask } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
   PostgresqlRuntime,
@@ -11,11 +11,12 @@ import {
   numeric,
 } from "./postgresql-work-values.js";
 import { requireMaximumAge } from "./postgresql-work-snapshot-generation.js";
-import type { SystemWorkTask } from "./work-service.js";
+import type { SystemWorkSnapshot, SystemWorkTask } from "./work-service.js";
 import { WorkSnapshotUnavailableError } from "./work-service.js";
 import {
   decodeStoredOpenWorkTask,
   decodeStoredStructuredTask,
+  decodeStoredUnsupportedTasks,
 } from "./work-task-projection.js";
 import {
   requireNonnegativeSafeInteger,
@@ -41,7 +42,7 @@ export class PostgresqlWorkSnapshotReader {
     this.#options = options;
   }
 
-  async read(): Promise<ProjectionRead<readonly SystemWorkTask[]>> {
+  async read(): Promise<ProjectionRead<SystemWorkSnapshot>> {
     const result = await this.#options.runtime.query<SnapshotReadRow>({
       text: workSnapshotReadSql,
       values: [
@@ -134,6 +135,7 @@ const workSnapshotReadSql = `
     item.expected_observation,
     item.state AS item_state,
     item.observed_at AS item_observed_at,
+    item.unsupported_tasks_json,
     process.process_instance_id,
     process.public_instance_json,
     process.work_locator,
@@ -172,7 +174,7 @@ function decodeRead(
   rows: readonly SnapshotReadRow[],
   maxAgeMs: number,
   maxTasks: number,
-): ProjectionRead<readonly SystemWorkTask[]> {
+): ProjectionRead<SystemWorkSnapshot> {
   const first = rows[0];
   // The statement itself found no complete, fresh generation. That is an ordinary state, not a failure to report.
   if (first === undefined || first.valid !== true) throw new WorkSnapshotUnavailableError();
@@ -202,7 +204,7 @@ function decodeRead(
       throw new TypeError("zero-population snapshot contains retained rows");
     }
     return {
-      value: [],
+      value: { tasks: [], unsupportedTasks: [] },
       freshness: { observedAfterEpochMs, maxAgeMs },
     };
   }
@@ -210,6 +212,7 @@ function decodeRead(
   const registrations = new Map<number, string>();
   const taskKeys = new Set<string>();
   const tasks: SystemWorkTask[] = [];
+  const unsupportedTasks: PublicUnsupportedTask[] = [];
   for (const row of rows) {
     if (positive(row.completed_generation, "completed generation") !== completedGeneration ||
         row.item_state !== "succeeded") {
@@ -241,6 +244,11 @@ function decodeRead(
     const priorRegistration = registrations.get(ordinal);
     if (priorRegistration !== undefined && priorRegistration !== registrationKey) {
       throw new TypeError("snapshot registration changed within one statement");
+    }
+    if (priorRegistration === undefined && current.observation !== "closed") {
+      for (const entry of decodeStoredUnsupportedTasks(row.unsupported_tasks_json)) {
+        unsupportedTasks.push({ hostingInstance: current.instance, entry });
+      }
     }
     registrations.set(ordinal, registrationKey);
 
@@ -280,8 +288,9 @@ function decodeRead(
   if (registrations.size !== populationHead || taskKeys.size !== taskCount) {
     throw new TypeError("snapshot row coverage is incomplete");
   }
+  if (tasks.length + unsupportedTasks.length > maxTasks) throw new WorkSnapshotUnavailableError();
   return {
-    value: structuredClone(tasks),
+    value: structuredClone({ tasks, unsupportedTasks }),
     freshness: { observedAfterEpochMs, maxAgeMs },
   };
 }
@@ -334,6 +343,7 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   expected_observation: unknown;
   item_state: unknown;
   item_observed_at: unknown;
+  unsupported_tasks_json: unknown;
   process_instance_id: unknown;
   public_instance_json: unknown;
   work_locator: unknown;

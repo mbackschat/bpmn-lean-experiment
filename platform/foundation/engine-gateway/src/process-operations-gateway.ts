@@ -9,13 +9,14 @@ import {
   type EngineOccurrenceId,
   type EngineOpenWait,
 } from "@bpmn-lean/engine-api";
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type {
   PublicCancelIncidentProcessInteraction,
   PublicEffectIncident,
   PublicRetryIncidentInteraction,
+  UnsupportedIncident,
 } from "@bpmn-lean/platform-contracts";
 
+import { unsupportedEntry, unsupportedIncidentReason, type IncidentDetail } from "./entry-facts.js";
 import { occurrenceId } from "./gateway-context.js";
 import { processCommandResult, type ProcessCommandResult } from "./process-command-result.js";
 
@@ -30,7 +31,11 @@ export type ProcessIncident = Readonly<{
 }>;
 
 export type ProcessIncidentObservationResult =
-  | Readonly<{ status: EngineIncidentObservationStatus.Observed; incidents: readonly ProcessIncident[] }>
+  | Readonly<{
+      status: EngineIncidentObservationStatus.Observed;
+      incidents: readonly ProcessIncident[];
+      unsupportedIncidents: readonly UnsupportedIncident[];
+    }>
   | Readonly<{
       status: EngineIncidentObservationStatus.Closed | EngineIncidentObservationStatus.Unknown |
         EngineIncidentObservationStatus.Unavailable;
@@ -56,22 +61,12 @@ export type ProcessIncidentOperationRequest = ProcessIncidentObservationRequest 
 
 export type ProcessIncidentOperationResult = ProcessCommandResult;
 
-/** The kernel's incident detail (`canonical-result.schema.json#/$defs/incidentDetail`). */
-type IncidentDetail = Readonly<{
-  effect: Readonly<{ protocol: string; operation: string; arguments: readonly unknown[] }>;
-  generation: number;
-  cancellable: boolean;
-}>;
-
-/**
- * The incident of one open incident wait. Product 2's incident carries no effect arguments, so an incident whose
- * failed effect had arguments is refused here rather than shown without them.
- */
-export function processIncident(wait: EngineOpenWait, hostingProcessInstanceId: string): ProcessIncident {
+/** The incident of one open incident wait, or the notice of one Product 2 cannot present (`entry-facts.ts`). */
+export function processIncident(wait: EngineOpenWait, hostingProcessInstanceId: string): ProcessIncident | UnsupportedIncident {
   const detail = wait.detail as unknown as IncidentDetail;
-  if (detail.effect.arguments.length > 0) {
-    throw new DiagnosedFailure(FailureDiagnosis.IncidentEffectArguments, { processInstanceId: hostingProcessInstanceId });
-  }
+  const reason = unsupportedIncidentReason(wait.id, detail, hostingProcessInstanceId);
+  if (reason !== null) return unsupportedEntry(wait.id, reason);
+  if (detail.effect === undefined) throw new TypeError("an incident names no failed effect, job or Timer");
   const incidentId = { effectId: occurrenceId(wait.id), generation: detail.generation };
   const retry: PublicRetryIncidentInteraction = { kind: "retryIncident", incidentId };
   return {
@@ -103,12 +98,15 @@ export class BpmnProcessOperationsGateway {
       locator: parseEngineProcessLocator(request.locator),
       hostingProcessInstanceId: request.hostingProcessInstanceId,
     });
-    return result.status === EngineIncidentObservationStatus.Observed
-      ? {
-          status: result.status,
-          incidents: result.incidents.map((wait) => processIncident(wait, request.hostingProcessInstanceId)),
-        }
-      : result;
+    if (result.status !== EngineIncidentObservationStatus.Observed) return result;
+    const incidents: ProcessIncident[] = [];
+    const unsupportedIncidents: UnsupportedIncident[] = [];
+    for (const wait of result.incidents) {
+      const incident = processIncident(wait, request.hostingProcessInstanceId);
+      if ("reason" in incident) unsupportedIncidents.push(incident);
+      else incidents.push(incident);
+    }
+    return { status: result.status, incidents, unsupportedIncidents };
   }
 
   async submitIncidentOperation(request: ProcessIncidentOperationRequest): Promise<ProcessIncidentOperationResult> {

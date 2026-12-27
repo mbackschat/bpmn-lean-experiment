@@ -9,7 +9,7 @@ import {
   IncidentSnapshotUnavailableError,
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { decodePublicIncidentSnapshot, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 test("fails the complete aggregate, retains indeterminate classification, and later recovers", async () => {
@@ -17,7 +17,7 @@ test("fails the complete aggregate, retains indeterminate classification, and la
     await repository.recordConfirmed(publication("first"));
     await repository.recordConfirmed(publication("second"));
     const outcomes = new Map<string, unknown>([
-      ["first", { status: "observed", incidents: [operationsIncident("first", "Task_A")] }],
+      ["first", { status: "observed", incidents: [operationsIncident("first", "Task_A")], unsupportedIncidents: [] }],
       ["second", { status: "unavailable" }],
     ]);
     const service = new IncidentAggregationService({
@@ -37,7 +37,7 @@ test("fails the complete aggregate, retains indeterminate classification, and la
     assert.equal((await repository.getRegistration("first"))?.observation, "active");
     assert.equal((await repository.getRegistration("second"))?.observation, "indeterminate");
 
-    outcomes.set("second", { status: "observed", incidents: [] });
+    outcomes.set("second", { status: "observed", incidents: [], unsupportedIncidents: [] });
     const recovered = await service.currentSnapshot();
     assert.deepEqual(
       recovered.incidents.map(({ incident }) => incident.id.effectId.elementId),
@@ -57,7 +57,7 @@ test("names the first instance that failed to be read and keeps its cause", asyn
         observeIncidents: async ({ hostingProcessInstanceId }) => {
           const failure = failures.get(hostingProcessInstanceId);
           if (failure !== undefined) throw failure;
-          return { status: "observed", incidents: [] };
+          return { status: "observed", incidents: [], unsupportedIncidents: [] };
         },
       },
     });
@@ -83,6 +83,7 @@ test("sorts by exact scalar identity and enforces both positive ceilings", async
       gateway: {
         observeIncidents: async ({ hostingProcessInstanceId }) => ({
           status: "observed",
+          unsupportedIncidents: [],
           incidents: [operationsIncident(hostingProcessInstanceId, "Task")],
         }),
       },
@@ -98,7 +99,7 @@ test("sorts by exact scalar identity and enforces both positive ceilings", async
     await assert.rejects(
       new IncidentAggregationService({
         repository,
-        gateway: { observeIncidents: async () => ({ status: "observed", incidents: [] }) },
+        gateway: { observeIncidents: async () => ({ status: "observed", incidents: [], unsupportedIncidents: [] }) },
         maxRegistrations: 1,
         maxIncidents: 10,
       }).currentSnapshot(),
@@ -110,6 +111,7 @@ test("sorts by exact scalar identity and enforces both positive ceilings", async
         gateway: {
           observeIncidents: async ({ hostingProcessInstanceId }) => ({
             status: "observed",
+            unsupportedIncidents: [],
             incidents: [operationsIncident(hostingProcessInstanceId, "A"), operationsIncident(hostingProcessInstanceId, "B")],
           }),
         },
@@ -138,6 +140,7 @@ test("accepts any positive engine generation and orders by it after the effect o
       gateway: {
         observeIncidents: async () => ({
           status: "observed",
+          unsupportedIncidents: [],
           incidents: [operationsIncident("instance", "Task", 2), operationsIncident("instance", "Task", 3)],
         }),
       },
@@ -151,6 +154,7 @@ test("accepts any positive engine generation and orders by it after the effect o
       gateway: {
         observeIncidents: async () => ({
           status: "observed",
+          unsupportedIncidents: [],
           incidents: [operationsIncident("instance", "Task", 3), operationsIncident("instance", "Task", 2)],
         }),
       },
@@ -162,12 +166,36 @@ test("accepts any positive engine generation and orders by it after the effect o
         gateway: {
           observeIncidents: async () => ({
             status: "observed",
+            unsupportedIncidents: [],
             incidents: [operationsIncident("instance", "Task", generation)],
           }),
         },
       });
       await assert.rejects(malformed.currentSnapshot(), IncidentSnapshotUnavailableError);
     }
+  });
+});
+
+test("keeps the readable incidents beside the ones it cannot present, under one ceiling", async () => {
+  await withRepository(async (repository) => {
+    await repository.recordConfirmed(publication("second"));
+    await repository.recordConfirmed(publication("first"));
+    const notice = { processInstanceId: "called", elementId: "Timer", reason: "timer" };
+    const gateway = {
+      observeIncidents: async ({ hostingProcessInstanceId }: { hostingProcessInstanceId: string }) => ({
+        status: "observed",
+        incidents: [operationsIncident(hostingProcessInstanceId, "Task")],
+        unsupportedIncidents: hostingProcessInstanceId === "second" ? [notice, { ...notice, elementId: "Job", reason: "job" }] : [notice],
+      }),
+    };
+    const snapshot = await new IncidentAggregationService({ repository, gateway }).currentSnapshot();
+    assert.deepEqual(snapshot.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), ["first", "second"]);
+    assert.deepEqual(snapshot.unsupportedIncidents?.map(({ hostingInstance, entry }) => [
+      hostingInstance.processInstanceId, entry.elementId, entry.reason,
+    ]), [["first", "Timer", "timer"], ["second", "Job", "job"], ["second", "Timer", "timer"]]);
+    assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
+    const limited = new IncidentAggregationService({ repository, gateway, maxIncidents: 4 });
+    await assert.rejects(limited.currentSnapshot(), IncidentSnapshotUnavailableError);
   });
 });
 
@@ -189,6 +217,7 @@ test("classifies exact closed results and rejects malformed Product 1 incident b
           hostingProcessInstanceId === "malformed"
             ? {
                 status: "observed",
+                unsupportedIncidents: [],
                 incidents: [{
                   ...operationsIncident("malformed", "Task"),
                   privateWorkflowId: "must-not-cross",

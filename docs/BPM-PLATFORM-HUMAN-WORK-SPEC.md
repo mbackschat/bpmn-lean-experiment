@@ -107,6 +107,7 @@ type PublicWorkTask = DeepReadonly<{
 
 type WorkTaskSnapshot = DeepReadonly<{
   tasks: readonly PublicWorkTask[];
+  unsupportedTasks?: readonly [PublicUnsupportedTask, ...PublicUnsupportedTask[]];
 }>;
 ```
 
@@ -119,6 +120,8 @@ The snapshot is sorted by exact Unicode scalar order of hosting Process identity
 The server resolves one `ActorContext` containing a nonempty actor ID and exact group IDs. Requests never choose or override the actor in a body, query, or task identifier. M3 provides a pluggable identity-policy boundary and a configured fake implementation; it selects no authentication provider and makes no authentication-strength claim. Server configuration owns `PLATFORM_FAKE_ACTOR_ID`, defaulting to `demo-user`, and `PLATFORM_FAKE_ACTOR_GROUPS_JSON`, defaulting to `["reviewers"]`. The group value must be a strict JSON array of unique nonempty well-formed Unicode strings with no extra JSON value; malformed, duplicate, empty, or non-string members reject startup. Composition snapshots those values into the fake resolver and no request can alter them.
 
 The system-visible aggregation contains every task in the fresh engine observations. The actor policy then projects it to the public inbox. The selected metadata candidate group governs claim eligibility. The default fake policy shows eligible unclaimed tasks and the current actor's claims, hides ineligible tasks and another actor's claims, and hides metadata-free tasks. Focused evidence must separately prove the system aggregation still contains eligible, ineligible, and metadata-free tasks before filtering. A metadata-free task is never claimable or form-completable through this contract. Metadata does not become an engine completion precondition.
+
+The engine admits User Tasks this contract cannot carry: with an assignee, candidate users, several candidate groups, a form key, several form fields, a form without a candidate group, a field type other than `string` and `boolean`, or a group or field name outside the contract's form. One such task does not keep the others from the inbox (owner, 2026-12-27). An actor of the operations group gets `unsupportedTasks` exactly when there is one: the hosting instance, the Process instance and element of the step, and a fixed reason, but no value of the task. Everyone else gets no hint of it, and the task can be neither read nor claimed. The [incident specification](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#incidents-product-2-cannot-present) names the one owner of the classification. Notices count toward the task ceiling.
 
 Every task read and previously unseen mutation applies the same actor projection immediately before its repository operation. The only exception is the exact retained claim, release, or completion action lookup defined below: it validates the bound actor and content before any current-task refresh. A task already claimed by another actor, an ineligible task, and a metadata-free task are all policy-hidden and return 404 without revealing which condition applied. A true two-actor race may pass the policy while both observe the task as unclaimed; the claim compare-and-set loser then receives 409. Once the winning claim is visible in a later fresh projection, the other actor receives 404 instead.
 
