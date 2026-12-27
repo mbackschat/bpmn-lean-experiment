@@ -17,7 +17,7 @@ import {
 } from "@temporalio/client";
 import type { QueryDefinition } from "@temporalio/workflow";
 
-import { closedForGood, committedBy } from "./closed-chain.js";
+import { closedForGood, committedBy, type ClosedRun } from "./closed-chain.js";
 import { RunKind, rejectionType, workflowType, type ProcessResult, type RunProcessArgs } from "./host-contract.js";
 import {
   commandRecordWorkflowId,
@@ -32,6 +32,8 @@ import {
   registrationUpdateId,
   registryShardOf,
   registryShardWorkflowId,
+  settledUpdateId,
+  startUpdateId,
 } from "./population-address.js";
 import { AnswerLostError, PopulationClient, readCommandRecord } from "./population-client.js";
 import {
@@ -311,17 +313,38 @@ function failingForGood(error: unknown): never {
   throw error;
 }
 
-/**
- * What the population start of a chain did whose last Run was handed `args` and took nothing, `null` for a chain no
- * population start made. A population start that was handed over and never ran reached nobody, and nobody can start its
- * identity again.
- */
-function startOutcomeHanded(args: RunProcessArgs): ReachOutcome | null {
+// What each read of a closed chain finds in the server's records of its last Run, `undefined` when only a replay could tell.
+
+/** What the delivery `deliveryId` did, `null` when no Run took it. */
+async function deliveryRecorded({ args, taken }: ClosedRun, deliveryId: string): Promise<ReachOutcome | null | undefined> {
+  const last = await taken(deliveryUpdateId(deliveryId));
+  switch (last.kind) {
+    case "answered": return last.answer as ReachOutcome;
+    case "unanswered": return undefined;
+    case "never": return args.kind === RunKind.Continue ? answerIn(args.carry, deliveryId) as ReachOutcome | null : null;
+  }
+}
+
+/** What the chain's population start did, `null` for a chain no population start made. */
+async function startRecorded({ args, tasked, taken }: ClosedRun): Promise<ReachOutcome | null | undefined> {
   switch (args.kind) {
     case RunKind.Start: return null;
-    case RunKind.PopulationStart: return { kind: "skipped" };
     case RunKind.Continue: return args.carry.startOutcome;
+    case RunKind.PopulationStart: {
+      // One that was handed over and never ran reached nobody, and nobody can start its identity again.
+      if (!tasked) return { kind: "skipped" };
+      const last = await taken(startUpdateId);
+      return last.kind === "answered" ? last.answer as ReachOutcome : undefined;
+    }
   }
+}
+
+/** The Signals the chain owes for its commit at `revision`, `null` for none. A commit of the last Run left them in its state alone. */
+async function intentsRecorded({ args, tasked, taken }: ClosedRun, revision: number): Promise<HeldIntents | null | undefined> {
+  if ((await taken(settledUpdateId(revision))).kind !== "never") return null;
+  if (args.kind !== RunKind.Continue) return tasked ? undefined : null;
+  const emit = args.carry.emits.find((owed) => owed.revision === revision);
+  return emit !== undefined ? emit.held : tasked && revision > args.cursor.revision ? undefined : null;
 }
 
 /** The population a firing submits to, over the Activity's own client and Task Queue. */
@@ -390,7 +413,7 @@ export function createPopulationActivities(): PopulationActivities {
       // Run's. A read that fails leaves that open, so it is repeated and never read as `gone`.
       const recorded = await unlessGone(() => committedBy(client, request.workflowId,
         async () => await readPages((from) => handle.query(recordedAnswerQuery, request.deliveryId, from)) as ReachOutcome | null,
-        (args) => args.kind === RunKind.Continue ? answerIn(args.carry, request.deliveryId) as ReachOutcome | null : null));
+        (run) => deliveryRecorded(run, request.deliveryId)));
       return recorded ?? { kind: "gone" };
     },
     startPopulation: async (request) => {
@@ -412,14 +435,14 @@ export function createPopulationActivities(): PopulationActivities {
         }),
       });
       try {
-        return await client.workflow.executeUpdateWithStart(populationStartedUpdate, { startWorkflowOperation: start });
+        return await client.workflow.executeUpdateWithStart(populationStartedUpdate, { startWorkflowOperation: start, updateId: startUpdateId });
       } catch (error) {
         // The instance identity started once and its chain has closed: its recorded start answers again, and a closed
         // chain no population start made holds the identity as a running one does.
-        if (!(error instanceof WorkflowExecutionAlreadyStartedError)) throw error;
         const handle = client.workflow.getHandle(workflowId);
+        if (!(error instanceof WorkflowExecutionAlreadyStartedError) && !await closedUnfinished(handle, error)) throw error;
         const recorded = await committedBy(client, workflowId,
-          async () => await readPages((from) => handle.query(populationStartOutcomeQuery, from)) as ReachOutcome | null, startOutcomeHanded);
+          async () => await readPages((from) => handle.query(populationStartOutcomeQuery, from)) as ReachOutcome | null, startRecorded);
         return recorded ?? { kind: "identityInUse" };
       }
     },
@@ -428,12 +451,12 @@ export function createPopulationActivities(): PopulationActivities {
       const handle = client.workflow.getHandle(request.workflowId);
       return unlessGone(() => committedBy(client, request.workflowId,
         async () => await readPages((from) => handle.query(pendingIntentsQuery, request.revision, from)) as HeldIntents | null,
-        (args) => args.kind === RunKind.Continue ? args.carry.emits.find(({ revision }) => revision === request.revision)?.held ?? null : null));
+        (run) => intentsRecorded(run, request.revision)));
     },
     settlePopulationEmit: async (request) => {
       const { client } = Context.current();
       await unlessGone(() => client.workflow.getHandle(request.workflowId)
-        .executeUpdate(emitSettledUpdate, { args: [request.revision] }));
+        .executeUpdate(emitSettledUpdate, { args: [request.revision], updateId: settledUpdateId(request.revision) }));
     },
     registerPopulation: async (request) => {
       const registration = keyedRegistration({ ...request.registration,
