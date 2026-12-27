@@ -244,7 +244,9 @@ test("every job downstream of the optional replay names its prerequisites' resul
   const jobs = [...workflow.matchAll(/^ {2}([\w-]+):\n {4}/gmu)].map((m) => m[1]!);
   const downstream = (job: string): boolean => needsOf(job).some((need) => need === "replace_cib_evidence" || downstream(need));
   const checked = jobs.filter((job) => job !== "verify-complete" && job !== "release_staged_outputs" && downstream(job));
-  assert.ok(checked.includes("verify_temporal") && checked.includes("verify_pipeline"), "the walk reaches the jobs past the runtime");
+  for (const job of ["verify_temporal", "verify_temporal_differential", "verify_pipeline"]) {
+    assert.ok(checked.includes(job), `the walk reaches ${job}, past the runtime`);
+  }
   for (const job of checked) {
     const condition = jobBlock(workflow, job).match(/^ {4}if: (.*)$/mu)?.[1] ?? "";
     assert.match(condition, /!cancelled\(\)/u, `${job} does not inherit a skipped ancestor through the implicit success()`);

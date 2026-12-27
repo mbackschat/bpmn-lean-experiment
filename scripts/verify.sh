@@ -144,9 +144,14 @@ verify_schedule_oracle() {
 verify_temporal() {
   temporal_status=0
   ./scripts/pnpm.sh run test:temporal-host:hosted:built || temporal_status=1
-  ./scripts/pnpm.sh run test:differential:hosted:built || temporal_status=1
   ./scripts/pnpm.sh run test:engine-api:hosted:built || temporal_status=1
   return "$temporal_status"
+}
+
+# The kernel's results against the real host's, over every scenario, split from the host's own suites: the two held the
+# job at 649 s of its 15 minutes, 370 s of them these (Verify run 52105643015).
+verify_temporal_differential() {
+  ./scripts/pnpm.sh run test:differential:hosted:built
 }
 
 # The oracle runs as its own gate so the Lean lane guard sees it here, after the restored `.lake`; `test:pipeline` is
@@ -167,6 +172,7 @@ case "${1:-all}" in
     verify_differential
     verify_differential_invariance
     verify_temporal
+    verify_temporal_differential
     verify_pipeline
     ;;
   lean-library) verify_lean_library ;;
@@ -178,7 +184,8 @@ case "${1:-all}" in
   differential-invariance) build_verification_typescript; verify_differential_invariance ;;
   schedule-oracle) build_verification_typescript; verify_schedule_oracle ;;
   temporal) verify_temporal ;;
+  temporal-differential) verify_temporal_differential ;;
   pipeline) verify_pipeline ;;
-  *) echo "usage: $0 [all|lean-library|lean-checks|lean-clean|lean-increments|runtime|differential|differential-invariance|schedule-oracle|temporal|pipeline]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|lean-library|lean-checks|lean-clean|lean-increments|runtime|differential|differential-invariance|schedule-oracle|temporal|temporal-differential|pipeline]" >&2; exit 2 ;;
 esac
 exit "$verify_failed"

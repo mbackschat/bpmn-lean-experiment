@@ -198,8 +198,10 @@ test("default verification runs every hosted Temporal gate exactly once, on prep
   ) as { scripts?: Record<string, string> };
   // Each gate records its failure instead of exiting, and the stage returns what they recorded.
   await assertLineOccursOnce(verifyScriptPath, 'return "$temporal_status"');
-  for (const gate of ["test:temporal-host:hosted:built", "test:differential:hosted:built", "test:engine-api:hosted:built"]) {
-    await assertLineOccursOnce(verifyScriptPath, `./scripts/pnpm.sh run ${gate} || temporal_status=1`);
+  // The differential suite is a stage of its own, so its status is the stage's.
+  for (const [gate, recorded] of [["test:temporal-host:hosted:built", " || temporal_status=1"], ["test:engine-api:hosted:built", " || temporal_status=1"],
+    ["test:differential:hosted:built", ""]] as const) {
+    await assertLineOccursOnce(verifyScriptPath, `./scripts/pnpm.sh run ${gate}${recorded}`);
     assert.match(manifest.scripts?.[gate] ?? "", /^node --import \.\/scripts\/deep-assert-budget\.ts --test --test-concurrency=1 --test-timeout=\d+ --test-force-exit packages\/[\w-]+\/test\/\*\.temporal-test\.ts$/u, gate);
   }
 });
