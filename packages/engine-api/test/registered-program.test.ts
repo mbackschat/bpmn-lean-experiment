@@ -24,6 +24,7 @@ import {
   engineDefinitionMessageStartWorkflowId,
   engineDeploymentRequestId,
   engineDeploymentScope,
+  holdBpmnDefinitionSchedule,
   inspectBpmnDefinitionSchedule,
   listEngineTimerStartOccurrences,
   pauseBpmnDefinitionSchedule,
@@ -212,6 +213,8 @@ test("a start runs the request it was called with, whatever becomes of the calle
   const listing = { ...timer, fromEpochMs: 0, limit: 1 };
   assert.deepEqual(await changing(listEngineTimerStartOccurrences, listing), await listEngineTimerStartOccurrences(listing));
   assert.deepEqual(await changing(createBpmnDefinitionSchedule, timer), pending(false));
+  assert.deepEqual(await changing(pauseBpmnDefinitionSchedule, timer), pending(true));
+  assert.deepEqual(await changing(holdBpmnDefinitionSchedule, timer), pending(true));
 });
 
 test("a caller cannot change what the in-process registry answers the next one", async () => {

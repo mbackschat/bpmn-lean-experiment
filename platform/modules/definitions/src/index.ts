@@ -19,6 +19,7 @@ export type {
   DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
   DefinitionReference,
+  PendingDefinitionReference,
   DefinitionRepository,
   DefinitionStartCapabilities,
   DefinitionSourceIdentity,

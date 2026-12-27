@@ -229,9 +229,14 @@ test("a start of the local platform reports each open row whose identity cannot 
     }
     database.exec("UPDATE confirmed_process_instances SET process_instance_id = '' WHERE process_instance_id = 'a'");
     database.exec("UPDATE message_start_publications SET publication_id = '' WHERE publication_id = 'a'");
-    database.exec("UPDATE definition_schedules SET schedule_id = '' WHERE schedule_id = 'a'");
+    database.exec("UPDATE definition_schedules SET version = 9007199254740992 WHERE schedule_id = 'a'");
 
     const reported: unknown[] = [];
+    assert.deepEqual(await schedules.listForReconciliation((error) => reported.push(error)), [scheduleReference("b")]);
+    assert.match(String(reported), /^TypeError: SQLite schedule row has invalid version$/u);
+    database.exec("UPDATE definition_schedules SET version = 1, schedule_id = '' WHERE schedule_id = 'a'");
+
+    reported.length = 0;
     await publicationService(publications, []).reconcileAll({ reportFailure: (error) => reported.push(error) });
     assert.match(String(reported), /^TypeError: SQLite publication row has invalid publication_id$/u);
     assert.equal((await publications.get("b"))?.state, MessageStartPublicationState.Accepted);

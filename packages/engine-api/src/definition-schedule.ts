@@ -139,15 +139,17 @@ export async function recoverBpmnDefinitionSchedule(
 }
 
 /**
- * Creates a missing Schedule only while its deployment can be read and this one serves what the registered program needs;
- * an existing one is read whatever became of either.
+ * Creates a missing Schedule only while its deployment can be read and this one serves what the registered program needs.
+ * An existing one is read whatever became of either, and never created again: one gone by the time it is read was deleted
+ * on purpose, and is reported missing (`temporalScheduleMissing`) unless the instance it started is found.
  */
 async function createServed(host: EngineHost, schedule: PreparedSchedule): Promise<EngineDefinitionScheduleResult> {
   if (await host.schedules.describe(schedule.expected.scheduleId) === null) {
     const refusal = await unservedProgram(host, schedule.firing.deploymentId);
     if (refusal !== null) return refusal;
+    await create(host, schedule, false);
   }
-  return createOrCompare(host, schedule);
+  return inspect(host, schedule, false);
 }
 
 /**
@@ -158,10 +160,11 @@ async function createServed(host: EngineHost, schedule: PreparedSchedule): Promi
 export async function holdBpmnDefinitionSchedule(
   request: EngineReservedDefinitionScheduleRequest,
 ): Promise<EngineDefinitionScheduleResult> {
+  const { host } = request;
   const reserved = await storedSchedule(request);
   if ("status" in reserved) return reserved;
-  await create(request.host, reserved, true);
-  return pause(request.host, reserved);
+  await create(host, reserved, true);
+  return pause(host, reserved);
 }
 
 export async function inspectBpmnDefinitionSchedule(
@@ -179,8 +182,9 @@ export async function inspectBpmnDefinitionSchedule(
 export async function pauseBpmnDefinitionSchedule(
   request: EngineReservedDefinitionScheduleRequest,
 ): Promise<EngineDefinitionScheduleResult> {
+  const { host } = request;
   const stored = await storedSchedule(request);
-  return "status" in stored ? stored : pause(request.host, stored);
+  return "status" in stored ? stored : pause(host, stored);
 }
 
 async function pause(host: EngineHost, stored: PreparedSchedule): Promise<EngineDefinitionScheduleResult> {
@@ -262,7 +266,8 @@ async function unservedProgram(host: EngineHost, deploymentId: number): Promise<
   const registered = await host.population.registered(deploymentId);
   if (registered === null) {
     return { status: EngineDefinitionScheduleStatus.Rejected, failure: { code: deploymentLostCode,
-      evidence: "Temporal no longer holds the registered deployment, so the occurrence could start nothing and no Schedule was created. " +
+      evidence: "The registered deployment can no longer be asked for its program, because Temporal no longer holds its Workflow or " +
+        "holds it closed in a state that answers nothing. The occurrence could start nothing, so no Schedule was created. " +
         "Deploy the document again and create the Schedule for the new version.",
     } };
   }
@@ -312,11 +317,6 @@ function expectSchedule(host: EngineHost, scheduleId: string, definition: Engine
 function requireInstant(dueAtEpochMs: number): number {
   if (!Number.isSafeInteger(dueAtEpochMs) || dueAtEpochMs < 0) throw new RangeError("dueAtEpochMs must be a non-negative safe integer");
   return dueAtEpochMs;
-}
-
-async function createOrCompare(host: EngineHost, prepared: PreparedSchedule): Promise<EngineDefinitionScheduleResult> {
-  await create(host, prepared, false);
-  return inspect(host, prepared, false);
 }
 
 /** Creates the Schedule unless its identifier is taken; either way the caller compares the one that is there. */

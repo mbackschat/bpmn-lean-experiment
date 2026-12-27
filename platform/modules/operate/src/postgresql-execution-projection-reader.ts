@@ -234,6 +234,10 @@ function decodeRead(
   if (first.identity_json !== null && canonicalText(identity) !== canonicalText(decodeExactJson<unknown>(first.identity_json))) {
     throw new TypeError("execution identity drifted from registration");
   }
+  if ((first.occurrence_status !== null || first.occurrence_identity_json !== null) &&
+    first.occurrence_identity_json !== occurrenceIdentityText(identity)) {
+    throw new TypeError("occurrence identity drifted from registration");
+  }
   const current = first.current_json === null ? null : decodeRetainedCurrent(identity, {
     headRevision: positive(first.head_revision, "execution head"),
     producerHeadRevision: positive(first.producer_head_revision, "execution producer head"),
@@ -258,9 +262,6 @@ function decodeRead(
     rows, identity, request, exported, first.head_revision === null ? 0 : nonnegative(first.head_revision, "execution head"));
   if (execution === null) throw new ProjectionNotCurrentError("the instance has no execution projection to read");
   if (occurrence === null) throw new ProjectionNotCurrentError("the instance has no occurrence projection to read");
-  if (exactText(first.occurrence_identity_json, "occurrence identity") !== occurrenceIdentityText(identity)) {
-    throw new TypeError("occurrence identity drifted from registration");
-  }
   const { headRevision } = execution;
   // Recovery takes no occurrence page over that knows of a later head than the execution it retains.
   if (occurrence.producerHeadRevision > headRevision) throw new TypeError("occurrence head passed the execution head");

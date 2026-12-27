@@ -10,6 +10,12 @@ import {
   equalDefinitionStartCapabilities,
 } from "./definition-capabilities.js";
 
+/** The version number a row stores, as SQLite's bigint or PostgreSQL's decimal text, or `null` where no version can have it. */
+export function storedVersionNumber(stored: unknown): number | null {
+  const version = Number(stored);
+  return Number.isSafeInteger(version) && version > 0 ? version : null;
+}
+
 export function cloneDefinitionMetadata(
   definition: DefinitionMetadata,
 ): DefinitionMetadata {

@@ -6,6 +6,7 @@ import { EngineDefinitionCompilationStatus, compileBpmnDefinition } from "@bpmn-
 import {
   BpmnEngineGateway,
   DefinitionCompilationStatus,
+  DefinitionRegistrationStatus,
   unknownProfileCode,
 } from "@bpmn-lean/platform-engine-gateway";
 
@@ -85,6 +86,15 @@ test("a profile outside the deployment's catalog is a rejected compilation with 
   assert.equal(result.status, DefinitionCompilationStatus.Rejected);
   assert.equal(result.diagnostics[0]?.code, unknownProfileCode);
   assert.equal(result.source.decodedAs, null);
+});
+
+test("a stored version whose profile the catalog does not hold is not registered, and nothing is decided about it", async () => {
+  const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");
+  const host = testHost();
+  const result = await new BpmnEngineGateway({ ...limits, host, profileRelations }).registerDefinitionVersion({
+    bytes, sourceId: "approval", semanticProfile: "absent", expectedSha256: await sha256(bytes), expectedProcessId: "Process", version: 1 });
+  assert.equal(result.status === DefinitionRegistrationStatus.Undecided && result.failure.code, unknownProfileCode);
+  assert.deepEqual(await host.population.deployments(), []);
 });
 
 test("bytes that differ from the expected digest are rejected", async () => {

@@ -6,11 +6,12 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import { ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
+import { ArtifactDigestError, ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import {
   DefinitionCompilationStatus,
   DefinitionRegistrationStatus,
+  unknownProfileCode,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
   DefinitionCompilationRequest,
@@ -38,7 +39,7 @@ const encoder = new TextEncoder();
 const unreported = { reportFailure: (error: unknown): never => { throw error; } };
 
 /** What the scripted engine does with the next registration of `processId/version`. */
-type Answer = "register" | "refuse" | "unproducible" | "undecide" | "busy" | "unavailable";
+type Answer = "register" | "refuse" | "unproducible" | "undecide" | "unknownProfile" | "busy" | "unavailable";
 
 /** A compiler that admits every source as the process its text names before `:`, and a scripted engine registrar. */
 class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
@@ -81,6 +82,8 @@ class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
         return { status: DefinitionRegistrationStatus.Unproducible, failure: { code: "definitionCompilationRejected", evidence: "start.condition" } };
       case "undecide":
         return { status: DefinitionRegistrationStatus.Undecided, failure: { code: "host.population.configurationConflict", evidence: "refused" } };
+      case "unknownProfile":
+        return { status: DefinitionRegistrationStatus.Undecided, failure: { code: unknownProfileCode, evidence: "refused" } };
       case "busy":
         return { status: DefinitionRegistrationStatus.NotTaken, code: "host.population.queueFull" };
       case "unavailable":
@@ -98,6 +101,7 @@ class MemoryArtifacts implements ExactArtifactStore {
   }
 
   async get(sha256: string): Promise<Uint8Array | null> {
+    if (!/^[0-9a-f]{64}$/u.test(sha256)) throw new ArtifactDigestError(sha256);
     return this.#content.get(sha256) ?? null;
   }
 }
@@ -266,6 +270,11 @@ async function pendingVersions(service: DefinitionDeploymentService, engine: Scr
 
 for (const [damaged, sql] of [
   ["row", "UPDATE definition_versions SET start_capabilities_json = '{}' WHERE process_id = 'P' AND version = 2"],
+  ["source identity", "UPDATE definition_versions SET source_id = '' WHERE process_id = 'P' AND version = 2"],
+  ["profile identity", "UPDATE definition_versions SET semantic_profile = '' WHERE process_id = 'P' AND version = 2"],
+  // SQLite's `length` and `GLOB` end at the null character, so the table's own checks take it.
+  ["source digest", "UPDATE definition_versions SET source_sha256 = source_sha256 || char(0) || 'x' WHERE process_id = 'P' AND version = 2"],
+  ["source length", "UPDATE definition_versions SET source_byte_length = 9007199254740992 WHERE process_id = 'P' AND version = 2"],
   ["retained source", `UPDATE definition_versions SET source_sha256 = '${"0".repeat(64)}' WHERE process_id = 'P' AND version = 2`],
 ] as const) {
   test(`recovery reports a version whose ${damaged} cannot be read once, registers no later one of its process and every other process`, async () => {
@@ -281,6 +290,31 @@ for (const [damaged, sql] of [
     });
   });
 }
+
+test("recovery reports a version whose number no version can have once, and registers the others of its process and every other process", async () => {
+  await withService(async (service, engine, waits, damage) => {
+    await pendingVersions(service, engine);
+    damage("UPDATE definition_versions SET version = 9007199254740993 WHERE process_id = 'P' AND version = 3");
+    const reported: unknown[] = [];
+    await service.reconcileAll({ reportFailure: (error) => reported.push(error) });
+    assert.deepEqual(engine.requests, ["P/1", "P/2", "Q/1", "Q/1"]);
+    assert.deepEqual([reported.length, waits.length], [1, 1]);
+    await assert.rejects(deploy(service, "P", "4"));
+    assert.deepEqual(engine.requests, ["P/1", "P/2", "Q/1", "Q/1"], "nor does a deploy register past it");
+  });
+});
+
+test("a version whose profile the deployment's catalog does not hold is told as that, stays pending and holds up its process alone", async () => {
+  await withService(async (service, engine) => {
+    await pendingVersions(service, engine);
+    engine.answer("P/1", "unknownProfile");
+    const reported: unknown[] = [];
+    await service.reconcileAll({ reportFailure: (error) => reported.push(error) });
+    assert.deepEqual(engine.requests, ["P/1", "Q/1", "Q/1"]);
+    assert.deepEqual(reported.map(undecided(FailureDiagnosis.EngineProfileUnknown)), [true]);
+    assert.deepEqual(await listedVersions(service, "P"), [1, 2, 3]);
+  });
+});
 
 // Whose version it is nobody can tell, and one registered past it could not be put back behind it.
 test("recovery registers nothing while a pending version does not tell its process, and reports it once", async () => {
@@ -321,6 +355,11 @@ test("the shared worker registers no version past one it cannot read, whose proc
   };
   assert.deepEqual(await recover([row(P, 1), row(P, 2)]), { requests: ["P/1", "P/2"], kind: PostgresqlDefinitionsRecoveryStepKind.Complete });
   assert.deepEqual(await recover([row(P, 1), row(P, 2, "{}"), row(P, 3)]), { requests: ["P/1"], kind: "rejected" });
+  assert.deepEqual(await recover([row(P, 1), { ...row(P, 2), source_id: Buffer.from("") }, row(P, 3)]), { requests: ["P/1"], kind: "rejected" });
+  const wide = { ...row(P, 2), version: "9007199254740993" };
+  assert.deepEqual(await recover([row(P, 1), wide]), { requests: ["P/1"], kind: "rejected" });
+  assert.deepEqual(await recover([{ ...wide, process_id: Buffer.from("O") }, row(P, 1)]),
+    { requests: ["P/1"], kind: PostgresqlDefinitionsRecoveryStepKind.Complete }, "another process's");
   assert.deepEqual(await recover([row(P, 1), row(Buffer.from([0x50, 0xff]), 2), row(P, 3)]), { requests: [], kind: "rejected" });
 });
 

@@ -111,13 +111,16 @@ implements DefinitionScheduleRepository {
   }
 
   async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<DefinitionScheduleReference>> {
-    return readableItems(this.#database.prepare(`
+    const open = this.#database.prepare(`
       SELECT process_id, version, schedule_id FROM definition_schedules
       WHERE state IN ('creating', 'creatingHost', 'scheduled', 'cancelling', 'started')
          OR cleanup_complete = 0
       ORDER BY process_id COLLATE BINARY ASC, version ASC,
         schedule_id COLLATE BINARY ASC
-    `).all(), decodeReference, reportUnreadable);
+    `);
+    // As a number, one integer beyond 2^53 would fail the read of every row.
+    open.setReadBigInts(true);
+    return readableItems(open.all(), (row) => decodeReference({ ...row, version: Number(row.version) }), reportUnreadable);
   }
 
   async compareAndSet(

@@ -180,6 +180,11 @@ test("reports a gap and a projection that no writer leaves", async () => {
     { now_epoch_ms: "9000", current_process_status: "completed" },
     { now_epoch_ms: "9000", identity_json: "{}" },
     { status: "unavailable", current_json: canonical({ ...secondPage().current, revision: 2 }) },
+    // Another instance's occurrences, though nobody would read them now.
+    { occurrence_identity_json: "{}", occurrence_status: "unavailable", occurrence_observed_at_epoch_ms: null },
+    { occurrence_identity_json: "{}", occurrence_observed_at_epoch_ms: null },
+    { occurrence_identity_json: "{}", status: "unavailable" },
+    { occurrence_identity_json: "{}", now_epoch_ms: "9000" },
   ]) {
     assert.deepEqual(await answer(rowsOf([first!, second!], drift), `${path}/export`), [503, 1], JSON.stringify(drift));
   }

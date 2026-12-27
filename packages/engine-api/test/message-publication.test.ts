@@ -280,6 +280,18 @@ test("a channel publication delivers by the modeled correlation key at delivery 
     { kind: EnginePopulationResolutionKind.NoMatch });
 });
 
+test("a publication sends the content it was called with, whatever becomes of the caller's objects while the version is read", async () => {
+  const host = await waitingOrders();
+  const criteria = [{ target: { kind: "processVariable" as const, name: "orderId" }, expected: text("B-2") }];
+  const sent = { ...request(host, { definition: { kind: "version", definition: await identity(orders) } }), criteria };
+  const answer = publishEngineMessage(sent);
+  criteria[0]!.expected = text("A-1");
+  Object.assign(sent, { host: testHost(), message: { kind: "name", name: "other" }, businessKey: "other" });
+  const published = await answer;
+  assert.equal(published.status === EngineMessagePublicationStatus.Resolved &&
+    published.result.resolution.kind === EnginePopulationResolutionKind.Committed && published.result.resolution.target.processInstanceId, "order-b");
+});
+
 test("a publication to an undeployed version, or to a deployment that serves no Messages, is refused before any process", async () => {
   const definition = await identity(orders);
   assert.deepEqual(await publishEngineMessage(request(testHost(), { definition: { kind: "version", definition } })), {
