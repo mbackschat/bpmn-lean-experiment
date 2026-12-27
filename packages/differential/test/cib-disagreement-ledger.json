@@ -1184,6 +1184,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/drawn-data-arrows/async-after-property.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0027"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/drawn-data-arrows/declared-output.cibseven-evidence.json",
     "firstDifference": "trace[3].outcome",
     "owners": [
