@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_StartListenerWriteRaiseUncaughtConditional"
+  targetNamespace="urn:bpmn-lean:scenarios:listener-raises:start-listener-write-raise-uncaught-conditional">
+  <bpmn:error id="Error_Raised" name="Raised" errorCode="RAISED" />
+  <bpmn:process id="Process_StartListenerWriteRaiseUncaught" name="A start listener writes what a waiting Conditional reads and raises a BPMN Error nothing catches" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:parallelGateway id="Fork" />
+    <bpmn:userTask id="Gate" name="Open the work" />
+    <bpmn:userTask id="Work" name="Do the work">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="start" expression="${execution.setVariable('runs', runs.concat('w'))}" />
+        <camunda:executionListener event="start">
+          <camunda:script scriptFormat="javascript">execution.setVariable('flag', true);
+        if (execution.getVariable('raise')) { throw new (Java.type('org.cibseven.bpm.engine.delegate.BpmnError'))('RAISED', 'raised after the write'); }</camunda:script>
+        </camunda:executionListener>
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:endEvent id="End_Work" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Fork" sourceRef="Start_Order" targetRef="Fork" />
+    <bpmn:sequenceFlow id="Flow_Fork_Gate" sourceRef="Fork" targetRef="Gate" />
+    <bpmn:sequenceFlow id="Flow_Gate_Work" sourceRef="Gate" targetRef="Work" />
+    <bpmn:sequenceFlow id="Flow_Work_End_Work" sourceRef="Work" targetRef="End_Work" />
+    <bpmn:intermediateCatchEvent id="Waiting">
+      <bpmn:conditionalEventDefinition id="CED_Waiting">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${flag == true}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:userTask id="Fired" name="The condition fired" />
+    <bpmn:endEvent id="End_Fired" />
+    <bpmn:sequenceFlow id="Flow_Fork_Waiting" sourceRef="Fork" targetRef="Waiting" />
+    <bpmn:sequenceFlow id="Flow_Waiting_Fired" sourceRef="Waiting" targetRef="Fired" />
+    <bpmn:sequenceFlow id="Flow_Fired_End_Fired" sourceRef="Fired" targetRef="End_Fired" />
+  </bpmn:process>
+</bpmn:definitions>

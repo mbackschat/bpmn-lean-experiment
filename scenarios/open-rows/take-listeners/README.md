@@ -17,6 +17,7 @@ Answer-free witnesses for [PC-ERROR-01](../../../docs/PRACTICAL-CIB7-COVERAGE-TA
 | [take-fork-three-reordered](take-fork-three-reordered.bpmn) | The first fork with `Work`'s `outgoing` elements listing the flows in reverse, `Task_C` first, while the Sequence Flows stay declared `Task_A` first. |
 | [take-multi-instance](take-multi-instance.bpmn) | The sequential Multi-Instance Human Task `Work` with a cardinality of 2 and an end listener appending `e` to `trace`, whose flow to the Human Task `Next` has a take listener appending `t`; `Next`'s start listener appends `n`. |
 | [take-multi-instance-raise](take-multi-instance-raise.bpmn) | The first model with `Work` a sequential Multi-Instance Human Task with a cardinality of 2 and no end listener. |
+| [take-write-raise-uncaught-conditional](take-write-raise-uncaught-conditional.bpmn) | A Parallel split to the Human Task `Work` and to the Conditional catch `Waiting` (`${flag == true}`) before the Human Task `Fired`. The take listener of the flow from `Work` to the Human Task `Next` appends `w` to `runs`, sets `flag` to true and raises `RAISED` when `raise` is true. No Error catcher. |
 
 ## Schedules
 
@@ -34,5 +35,7 @@ Answer-free witnesses for [PC-ERROR-01](../../../docs/PRACTICAL-CIB7-COVERAGE-TA
 | [take-fork-three-reordered](take-fork-three-reordered.scenario.json) | take-fork-three-reordered | The same stimuli: whether CIB orders the takes by the Sequence Flows' declaration or by the source's `outgoing` elements. |
 | [take-multi-instance-count](take-multi-instance-count.scenario.json) | take-multi-instance | `trace` is empty; `Work` is completed at activations 1 and 2, then `Next`: whether the take listener runs once, after the last instance and its end listener, or per instance. |
 | [take-multi-instance-raise](take-multi-instance-raise.scenario.json) | take-multi-instance-raise | `Work` is completed at activations 1 and 2, then `Handler_Region` and `Handler_Work`: whether the raise follows the last instance, and which boundary catches it. |
+| [take-write-raise-uncaught-conditional](take-write-raise-uncaught-conditional.scenario.json) | take-write-raise-uncaught-conditional | `flag` is false and `raise` true; `Work`, `Fired` and `Next` are completed: whether the completion commits, whether `flag` stays written and whether `Fired` opens. |
+| [take-write-waiting-conditional-no-raise](take-write-waiting-conditional-no-raise.scenario.json) | take-write-raise-uncaught-conditional | The same with `raise` false, the comparison for the one above. |
 
 The schedules carry no expected waits or variables; the retained CIB evidence is the answer. A completion addressed to a Human Task that is not open is a rejected command, which is itself an answer. No schedule here carries a kernel answer: the kernel refuses listeners.

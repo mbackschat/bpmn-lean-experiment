@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_BoundaryStartListenerRaises"
+  targetNamespace="urn:bpmn-lean:scenarios:listener-raises:boundary-start-listener-raises">
+  <bpmn:error id="Error_Raised" name="Raised" errorCode="RAISED" />
+  <bpmn:message id="Message_Ping" name="ping-work" />
+  <bpmn:process id="Process_BoundaryStartListenerRaises" name="A Message boundary's start listener reads the delivered variables and raises a BPMN Error" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:subProcess id="Region" name="Region">
+      <bpmn:startEvent id="Region_Start" />
+      <bpmn:userTask id="Work" name="Do the work" />
+      <bpmn:endEvent id="Region_End" />
+      <bpmn:boundaryEvent id="Ping" attachedToRef="Work">
+        <bpmn:extensionElements>
+          <camunda:executionListener event="start">
+            <camunda:script scriptFormat="javascript">execution.setVariable('seen', String(execution.getVariable('refPing')) + '/' + String(execution.getVariable('refScope')));
+          if (execution.getVariable('raise')) { throw new (Java.type('org.cibseven.bpm.engine.delegate.BpmnError'))('RAISED', 'raised by the boundary event'); }</camunda:script>
+          </camunda:executionListener>
+        </bpmn:extensionElements>
+        <bpmn:messageEventDefinition id="MED_Ping" messageRef="Message_Ping" />
+      </bpmn:boundaryEvent>
+      <bpmn:boundaryEvent id="Caught_Work" attachedToRef="Work">
+        <bpmn:errorEventDefinition id="ED_Caught_Work" errorRef="Error_Raised" />
+      </bpmn:boundaryEvent>
+      <bpmn:userTask id="Handler_Pinged" name="Handle the ping" />
+      <bpmn:userTask id="Handler_Work" name="Handle it at the task" />
+      <bpmn:endEvent id="Region_Pinged_End" />
+      <bpmn:endEvent id="Region_Work_End" />
+      <bpmn:sequenceFlow id="Flow_Region_Start_Work" sourceRef="Region_Start" targetRef="Work" />
+      <bpmn:sequenceFlow id="Flow_Work_Region_End" sourceRef="Work" targetRef="Region_End" />
+      <bpmn:sequenceFlow id="Flow_Ping_Handler_Pinged" sourceRef="Ping" targetRef="Handler_Pinged" />
+      <bpmn:sequenceFlow id="Flow_Handler_Pinged_Region_Pinged_End" sourceRef="Handler_Pinged" targetRef="Region_Pinged_End" />
+      <bpmn:sequenceFlow id="Flow_Caught_Work_Handler_Work" sourceRef="Caught_Work" targetRef="Handler_Work" />
+      <bpmn:sequenceFlow id="Flow_Handler_Work_Region_Work_End" sourceRef="Handler_Work" targetRef="Region_Work_End" />
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Caught_Region" attachedToRef="Region">
+      <bpmn:errorEventDefinition id="ED_Caught_Region" errorRef="Error_Raised" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="Handler_Region" name="Handle it outside" />
+    <bpmn:userTask id="After" name="Continue" />
+    <bpmn:endEvent id="End_After" />
+    <bpmn:endEvent id="End_Region" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Region" sourceRef="Start_Order" targetRef="Region" />
+    <bpmn:sequenceFlow id="Flow_Region_After" sourceRef="Region" targetRef="After" />
+    <bpmn:sequenceFlow id="Flow_After_End_After" sourceRef="After" targetRef="End_After" />
+    <bpmn:sequenceFlow id="Flow_Caught_Region_Handler_Region" sourceRef="Caught_Region" targetRef="Handler_Region" />
+    <bpmn:sequenceFlow id="Flow_Handler_Region_End_Region" sourceRef="Handler_Region" targetRef="End_Region" />
+  </bpmn:process>
+</bpmn:definitions>

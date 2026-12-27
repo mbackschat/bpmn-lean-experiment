@@ -1,0 +1,60 @@
+{
+  "kind": "scenario",
+  "id": "process-listeners-process-end-after-uncaught-raise",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "process-listeners-process-end-after-raise-uncaught",
+    "relativePath": "scenarios/open-rows/process-listeners/process-end-after-raise-uncaught.bpmn",
+    "sha256": "90f27778cf5f38096a794f44d2d1e8d685e298a3b334d8e499ebaf5b9e8d7a02",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "raise",
+          "value": {
+            "kind": "boolean",
+            "value": true
+          }
+        },
+        {
+          "name": "runs",
+          "value": {
+            "kind": "string",
+            "value": ""
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Work",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Work",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.6",
+      "BPMN 2.0.2 §13.5.6"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/operation/AbstractEventAtomicOperation.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/PvmExecutionImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationProcessEnd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/helper/BpmnExceptionHandler.java"
+    ]
+  }
+}

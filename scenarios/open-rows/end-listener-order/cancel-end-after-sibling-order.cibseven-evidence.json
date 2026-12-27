@@ -1,0 +1,343 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "end-listener-order-cancel-end-after-sibling-order",
+    "sha256": "9cdf66c6d23c0cba351a593a5a19047d4ac78ff8b72f888ac63e0cc2157592a6"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "f8d21e999bb7e0df3a8d3cee3fb6066b7f4bb9925a4f7c9132a1f4cc3264c44c"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "s01-start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "order",
+            "value": {
+              "kind": "string",
+              "value": ""
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-complete-Other",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "order",
+            "value": {
+              "kind": "string",
+              "value": "on"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-complete-Trigger",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "order",
+            "value": {
+              "kind": "string",
+              "value": "onfcxcb"
+            }
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s04-complete-Handler_Cancelled",
+        "processInstanceCount": 0,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "order",
+            "value": {
+              "kind": "string",
+              "value": "onfcxcbpn"
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "s01-start",
+        "tasks": [
+          {
+            "elementId": "Other",
+            "name": "Other"
+          },
+          {
+            "elementId": "Trigger",
+            "name": "Trigger"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s02-complete-Other",
+        "tasks": [
+          {
+            "elementId": "Trigger",
+            "name": "Trigger"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s03-complete-Trigger",
+        "tasks": [
+          {
+            "elementId": "Handler_Cancelled",
+            "name": "Handle the cancellation"
+          }
+        ]
+      },
+      {
+        "afterCommandId": "s04-complete-Handler_Cancelled",
+        "tasks": []
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "s01-start",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s02-complete-Other",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s03-complete-Trigger",
+        "jobs": []
+      },
+      {
+        "afterCommandId": "s04-complete-Handler_Cancelled",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "s01-start",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s02-complete-Other",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s03-complete-Trigger",
+        "state": "ACTIVE"
+      },
+      {
+        "afterCommandId": "s04-complete-Handler_Cancelled",
+        "state": "COMPLETED"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "s01-start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "order",
+            "value": {
+              "kind": "string",
+              "value": ""
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Other",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Other",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Trigger",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Trigger",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s02-complete-Other",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "order",
+            "value": {
+              "kind": "string",
+              "value": "on"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Trigger",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Trigger",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s03-complete-Trigger",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "order",
+            "value": {
+              "kind": "string",
+              "value": "onfcxcb"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Instance_1",
+              "elementId": "Handler_Cancelled",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Handle the cancellation",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "command",
+        "commandId": "s04-complete-Handler_Cancelled",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Instance_1",
+        "status": "completed",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "order",
+            "value": {
+              "kind": "string",
+              "value": "onfcxcbpn"
+            }
+          }
+        ],
+        "openWaits": []
+      }
+    ]
+  }
+}

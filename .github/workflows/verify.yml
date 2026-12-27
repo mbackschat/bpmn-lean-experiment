@@ -811,7 +811,8 @@ jobs:
 
   # The schedule oracle (packages/differential/test/schedule-oracle.hosted-test.ts): admission's order-invariance refusals
   # against every queue order of seeded generated shapes and of the admitted corpus scenarios; the seed rotates with the run
-  # and is printed first, so a failure replays with SCHEDULE_ORACLE_SEED. The 15-minute hunt plus build stays below 70%.
+  # and is printed first, so a failure replays with SCHEDULE_ORACLE_SEED. The families of shapes share the 15-minute hunt
+  # (schedule-oracle-families.ts), and one line for each says what it covered. The hunt plus build stays below 70%.
   verify_schedule_oracle:
     name: verify schedule oracle
     needs: changes

@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_CancelEndSibling"
+  targetNamespace="urn:bpmn-lean:scenarios:end-listener-order:cancel-end-sibling">
+  <bpmn:process id="Process_CancelEndSibling" name="A Cancel End Event ends a Transaction while a sibling with an end listener is open" isExecutable="true">
+    <bpmn:extensionElements>
+      <camunda:executionListener event="end">
+        <camunda:script scriptFormat="javascript">execution.setVariable('order', execution.getVariable('order') + 'p' + (execution.isCanceled() ? 'c' : 'n'));</camunda:script>
+      </camunda:executionListener>
+    </bpmn:extensionElements>
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:transaction id="Booking">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="end">
+          <camunda:script scriptFormat="javascript">execution.setVariable('order', execution.getVariable('order') + 'x' + (execution.isCanceled() ? 'c' : 'n'));</camunda:script>
+        </camunda:executionListener>
+      </bpmn:extensionElements>
+      <bpmn:startEvent id="Booking_Start" />
+      <bpmn:parallelGateway id="Fork" />
+      <bpmn:userTask id="Other" name="Other">
+        <bpmn:extensionElements>
+          <camunda:executionListener event="end">
+            <camunda:script scriptFormat="javascript">execution.setVariable('order', execution.getVariable('order') + 'o' + (execution.isCanceled() ? 'c' : 'n'));</camunda:script>
+          </camunda:executionListener>
+        </bpmn:extensionElements>
+      </bpmn:userTask>
+      <bpmn:userTask id="Trigger" name="Trigger" />
+      <bpmn:endEvent id="End_Other" />
+      <bpmn:endEvent id="Finish">
+        <bpmn:extensionElements>
+          <camunda:executionListener event="end">
+            <camunda:script scriptFormat="javascript">execution.setVariable('order', execution.getVariable('order') + 'f' + (execution.isCanceled() ? 'c' : 'n'));</camunda:script>
+          </camunda:executionListener>
+        </bpmn:extensionElements>
+        <bpmn:cancelEventDefinition id="CancelED_Finish" />
+      </bpmn:endEvent>
+      <bpmn:sequenceFlow id="Flow_Booking_Start_Fork" sourceRef="Booking_Start" targetRef="Fork" />
+      <bpmn:sequenceFlow id="Flow_Fork_Other" sourceRef="Fork" targetRef="Other" />
+      <bpmn:sequenceFlow id="Flow_Other_End_Other" sourceRef="Other" targetRef="End_Other" />
+      <bpmn:sequenceFlow id="Flow_Fork_Trigger" sourceRef="Fork" targetRef="Trigger" />
+      <bpmn:sequenceFlow id="Flow_Trigger_Finish" sourceRef="Trigger" targetRef="Finish" />
+    </bpmn:transaction>
+    <bpmn:boundaryEvent id="Cancelled" attachedToRef="Booking">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="start">
+          <camunda:script scriptFormat="javascript">execution.setVariable('order', execution.getVariable('order') + 'b');</camunda:script>
+        </camunda:executionListener>
+      </bpmn:extensionElements>
+      <bpmn:cancelEventDefinition id="CancelED_Cancelled" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="After" name="Continue" />
+    <bpmn:userTask id="Handler_Cancelled" name="Handle the cancellation" />
+    <bpmn:endEvent id="End_After" />
+    <bpmn:endEvent id="End_Cancelled" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Booking" sourceRef="Start_Order" targetRef="Booking" />
+    <bpmn:sequenceFlow id="Flow_Booking_After" sourceRef="Booking" targetRef="After" />
+    <bpmn:sequenceFlow id="Flow_After_End_After" sourceRef="After" targetRef="End_After" />
+    <bpmn:sequenceFlow id="Flow_Cancelled_Handler_Cancelled" sourceRef="Cancelled" targetRef="Handler_Cancelled" />
+    <bpmn:sequenceFlow id="Flow_Handler_Cancelled_End_Cancelled" sourceRef="Handler_Cancelled" targetRef="End_Cancelled" />
+  </bpmn:process>
+</bpmn:definitions>

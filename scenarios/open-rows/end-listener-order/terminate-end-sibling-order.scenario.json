@@ -1,0 +1,67 @@
+{
+  "kind": "scenario",
+  "id": "end-listener-order-terminate-end-sibling-order",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "end-listener-order-terminate-end-sibling",
+    "relativePath": "scenarios/open-rows/end-listener-order/terminate-end-sibling.bpmn",
+    "sha256": "62fa190d4bda626ed4c58cb9da60d46f4e4af3e80c91ae5f569b161cf0469b83",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "order",
+          "value": {
+            "kind": "string",
+            "value": ""
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Trigger",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Trigger",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "s03-complete-After",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "After",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.5",
+      "BPMN 2.0.2 §13.5.6",
+      "BPMN 2.0.2 §13.5.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/TerminateEndEventActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationInterruptScope.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationCancelActivity.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/pvm/runtime/operation/PvmAtomicOperationDeleteCascadeFireActivityEnd.java"
+    ]
+  }
+}

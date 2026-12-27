@@ -1,11 +1,12 @@
 # Process listeners and where a trigger's values land
 
-Answer-free witnesses for [PC-MESSAGE-03](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list), [PC-MESSAGE-04](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list) and [PC-SCOPE-07](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list), owned by R-18 and R-69 of the [conformance risk register](../../../docs/kernel/CONFORMANCE-RISK-REGISTER.md#verdicts). They ask four questions:
+Answer-free witnesses for [PC-MESSAGE-03](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list), [PC-MESSAGE-04](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list) and [PC-SCOPE-07](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list), owned by R-18 and R-69 of the [conformance risk register](../../../docs/kernel/CONFORMANCE-RISK-REGISTER.md#verdicts). They ask these questions:
 - whether a start's values and a process start listener's write reach a root Conditional Event Sub-Process before the start Event begins;
 - whether the listeners of a Message catch, a Message boundary, its interrupted host and an Event-Based arm see the delivered variables;
 - in which order, and marked cancelled or not, the process end listener runs against the other paths' end listeners at a root Terminate End and after an uncaught Error;
 - in which order a cancellation runs the end listeners of a caller, its Call, the called process and the called instance's task;
-- whether a BPMN Error a called process's start or end listener raises reaches the Error boundary of its Call or rolls the command back.
+- whether a BPMN Error a called process's start or end listener raises reaches the Error boundary of its Call or rolls the command back;
+- whether the process end listener still runs after a task's end listener has raised, when the instance ends in that command or in a later one.
 
 Every listener is a JavaScript `camunda:script` that copies or appends what it reads, or in the two `called-*-listener-raises` models throws a BPMN Error.
 
@@ -23,6 +24,9 @@ Every listener is a JavaScript `camunda:script` that copies or appends what it r
 | [called-start-listener-raises](called-start-listener-raises.bpmn) | The Call `Call`, with the Error boundary `Caught` on `RAISED` leading to the Human Task `Handled`, and leaving to the Human Task `After`. The called process's start listener raises `RAISED`; its path is `Called_Start -> Hold -> Called_End`. |
 | [called-end-listener-raises](called-end-listener-raises.bpmn) | The same caller; the called process's end listener raises `RAISED` instead. |
 | [cancel-called-order](cancel-called-order.bpmn) | A caller with the same process end listener. A fork to the Call `Call` and to the `asyncBefore` Service Task `Dispatch`. `Call` has an end listener appending `k`, passes `order` in, and has the interrupting Message boundary `Stop`. The called process has an end listener appending `q`, and the Human Task `Hold`, whose end listener appends `h`. |
+| [process-end-after-raise-uncaught](process-end-after-raise-uncaught.bpmn) | A process end listener appending `p` to `runs`. The Human Task `Work` has one end listener appending `w` and a second raising `RAISED` when `raise` is true; no Error catcher. |
+| [process-end-after-raise-caught](process-end-after-raise-caught.bpmn) | The same with the Error boundary `Caught` on `Work` leading straight to a None End. |
+| [process-end-after-raise-caught-wait](process-end-after-raise-caught-wait.bpmn) | The same with `Caught` leading to the Human Task `Handled`. |
 
 ## Schedules
 
@@ -43,5 +47,10 @@ Every listener is a JavaScript `camunda:script` that copies or appends what it r
 | [cancel-called-by-boundary](cancel-called-by-boundary.scenario.json) | cancel-called-order | `Stop` interrupts the Call while the called instance holds `Hold`: the order and marks in each instance's `order`. |
 | [called-start-listener-raises](called-start-listener-raises.scenario.json) | called-start-listener-raises | The instance starts: whether `Handled` waits, `Hold` waits, or the start fails. |
 | [called-end-listener-raises](called-end-listener-raises.scenario.json) | called-end-listener-raises | `Hold` completes in the called instance: whether `Handled` waits, `After` waits, or the completion fails and `Hold` still waits. |
+| [process-end-after-uncaught-raise](process-end-after-uncaught-raise.scenario.json) | process-end-after-raise-uncaught | `runs` is empty and `raise` true; `Work` is completed: the letters in `runs` and the instance's status. |
+| [process-end-without-raise](process-end-without-raise.scenario.json) | process-end-after-raise-uncaught | The same with `raise` false, the comparison for the one above. |
+| [process-end-after-caught-raise](process-end-after-caught-raise.scenario.json) | process-end-after-raise-caught | `raise` is true; `Work` is completed: the letters in `runs` and the instance's status, with a boundary path that holds no wait. |
+| [process-end-beside-boundary-without-raise](process-end-beside-boundary-without-raise.scenario.json) | process-end-after-raise-caught | The same with `raise` false, the comparison for the one above. |
+| [process-end-after-caught-raise-and-wait](process-end-after-caught-raise-and-wait.scenario.json) | process-end-after-raise-caught-wait | `raise` is true; `Work`, then `Handled` are completed: the letters in `runs` and the instance's status, with a handler that waits. |
 
 The schedules carry no expected waits or variables; the retained CIB evidence is the answer. No schedule here carries a kernel answer: the kernel and the source reader refuse listeners.

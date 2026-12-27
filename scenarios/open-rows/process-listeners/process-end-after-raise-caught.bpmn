@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_ProcessEndAfterRaiseCaught"
+  targetNamespace="urn:bpmn-lean:scenarios:process-listeners:process-end-after-raise-caught">
+  <bpmn:error id="Error_Raised" name="Raised" errorCode="RAISED" />
+  <bpmn:process id="Process_ProcessEndAfterRaiseCaught" name="The process end listener after a task end listener raised into a boundary that ends at once" isExecutable="true">
+    <bpmn:extensionElements>
+      <camunda:executionListener event="end" expression="${execution.setVariable('runs', runs.concat('p'))}" />
+    </bpmn:extensionElements>
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:userTask id="Work" name="Do the work">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="end" expression="${execution.setVariable('runs', runs.concat('w'))}" />
+        <camunda:executionListener event="end">
+          <camunda:script scriptFormat="javascript">if (execution.getVariable('raise')) { throw new (Java.type('org.cibseven.bpm.engine.delegate.BpmnError'))('RAISED', 'raised by the end listener'); }</camunda:script>
+        </camunda:executionListener>
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:endEvent id="End_Work" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Work" sourceRef="Start_Order" targetRef="Work" />
+    <bpmn:sequenceFlow id="Flow_Work_End_Work" sourceRef="Work" targetRef="End_Work" />
+    <bpmn:boundaryEvent id="Caught" attachedToRef="Work">
+      <bpmn:errorEventDefinition id="ED_Caught" errorRef="Error_Raised" />
+    </bpmn:boundaryEvent>
+    <bpmn:endEvent id="End_Caught" />
+    <bpmn:sequenceFlow id="Flow_Caught_End_Caught" sourceRef="Caught" targetRef="End_Caught" />
+  </bpmn:process>
+</bpmn:definitions>

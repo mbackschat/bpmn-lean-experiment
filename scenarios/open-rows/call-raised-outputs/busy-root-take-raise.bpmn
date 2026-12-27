@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_BusyRootTakeRaise"
+  targetNamespace="urn:bpmn-lean:scenarios:call-raised-outputs:busy-root-take-raise">
+  <bpmn:error id="Error_PartFailed" name="Part failed" errorCode="PART_FAILED" />
+  <bpmn:process id="Process_Assembly" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_AssemblyOrdered" />
+    <bpmn:callActivity id="CallActivity_Build" name="Build the unit" calledElement="Process_Build">
+      <bpmn:extensionElements>
+        <camunda:in source="seed" target="progress" />
+        <camunda:out source="progress" target="progress" />
+      </bpmn:extensionElements>
+    </bpmn:callActivity>
+    <bpmn:userTask id="UserTask_AfterBuild" name="Accept the unit" />
+    <bpmn:endEvent id="EndEvent_Accepted" />
+    <bpmn:sequenceFlow id="Flow_StartEvent_AssemblyOrdered_CallActivity_Build" sourceRef="StartEvent_AssemblyOrdered" targetRef="CallActivity_Build" />
+    <bpmn:sequenceFlow id="Flow_CallActivity_Build_UserTask_AfterBuild" sourceRef="CallActivity_Build" targetRef="UserTask_AfterBuild" />
+    <bpmn:sequenceFlow id="Flow_UserTask_AfterBuild_EndEvent_Accepted" sourceRef="UserTask_AfterBuild" targetRef="EndEvent_Accepted" />
+  </bpmn:process>
+  <bpmn:process id="Process_Build" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_BuildRequested" />
+    <bpmn:parallelGateway id="Gateway_BuildFork" name="Build in parallel" gatewayDirection="Diverging" />
+    <bpmn:userTask id="UserTask_Frame" name="Build the frame" />
+    <bpmn:userTask id="UserTask_Wiring" name="Wire the unit" />
+    <bpmn:endEvent id="EndEvent_FrameBuilt" />
+    <bpmn:endEvent id="EndEvent_Wired" />
+    <bpmn:subProcess id="Handler_Build_PartFailed" triggeredByEvent="true">
+      <bpmn:startEvent id="Start_Build_PartFailed" isInterrupting="true">
+        <bpmn:errorEventDefinition id="ED_Start_Build_PartFailed" errorRef="Error_PartFailed" />
+      </bpmn:startEvent>
+      <bpmn:userTask id="UserTask_Recover" name="Recover the build" />
+      <bpmn:endEvent id="EndEvent_Recovered" />
+      <bpmn:sequenceFlow id="Flow_Start_Build_PartFailed_UserTask_Recover" sourceRef="Start_Build_PartFailed" targetRef="UserTask_Recover" />
+      <bpmn:sequenceFlow id="Flow_UserTask_Recover_EndEvent_Recovered" sourceRef="UserTask_Recover" targetRef="EndEvent_Recovered" />
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="Flow_StartEvent_BuildRequested_Gateway_BuildFork" sourceRef="StartEvent_BuildRequested" targetRef="Gateway_BuildFork" />
+    <bpmn:sequenceFlow id="Flow_Gateway_BuildFork_UserTask_Frame" sourceRef="Gateway_BuildFork" targetRef="UserTask_Frame" />
+    <bpmn:sequenceFlow id="Flow_Gateway_BuildFork_UserTask_Wiring" sourceRef="Gateway_BuildFork" targetRef="UserTask_Wiring" />
+    <bpmn:sequenceFlow id="Flow_UserTask_Frame_EndEvent_FrameBuilt" sourceRef="UserTask_Frame" targetRef="EndEvent_FrameBuilt" />
+    <bpmn:sequenceFlow id="Flow_UserTask_Wiring_EndEvent_Wired" sourceRef="UserTask_Wiring" targetRef="EndEvent_Wired">
+      <bpmn:extensionElements>
+        <camunda:executionListener event="take">
+          <camunda:script scriptFormat="javascript">execution.setVariable('progress', execution.getVariable('progress') + 't');
+        throw new (Java.type('org.cibseven.bpm.engine.delegate.BpmnError'))('PART_FAILED', 'raised by the take listener');</camunda:script>
+        </camunda:executionListener>
+      </bpmn:extensionElements>
+    </bpmn:sequenceFlow>
+  </bpmn:process>
+</bpmn:definitions>
