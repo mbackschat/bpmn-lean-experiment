@@ -111,6 +111,10 @@ for (const { what, program, start, outcome, code } of refusedStarts) {
       assert.deepEqual(await ask(() => processes.start({ workflowId: "W", program: readable, config, start: starting([]) })),
         { outcome: "rejected", code: "workflow-already-started", revision: null });
       assert.deepEqual(await ask(() => processes.command("W", completing([]))), { outcome: "rejected", code: "workflow-closed", revision: null });
+      // A Run whose program is refused ends before it can answer for an instance; one whose start commits nothing answers that it has none.
+      const read = ask(() => processes.hostView("W"));
+      if (outcome === "unsupported") await assert.rejects(read);
+      else assert.equal((await read).view, null);
     });
 
     test(`${what}: a population whose start derives the refused start's identity is told so and serves on, ${where}`, async () => {

@@ -9,11 +9,13 @@ import { test } from "node:test";
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 
 import type { JsonValue } from "../src/port.ts";
+import type { MemoryProcessHost } from "../src/memory-host.ts";
 import type { CommandResult, HostConfig } from "../src/protocol.ts";
+import { wireProgram } from "./fixtures/boundary-sequence.ts";
 import { handoffPrograms } from "./fixtures/capacity-journey.ts";
 import { flows, model, retried, service, timer, user } from "./fixtures/service-tasks.ts";
 
-const { createMemoryProcessHost } = await import(new URL("../dist/memory-host.js", import.meta.url).href) as
+const { createMemoryProcessHost, MemoryPopulation } = await import(new URL("../dist/memory-host.js", import.meta.url).href) as
   typeof import("../src/memory-host.ts");
 const { Scheduling } = await import(new URL("../dist/protocol.js", import.meta.url).href) as
   typeof import("../src/protocol.ts");
@@ -21,7 +23,7 @@ const { ChainState } = await import(new URL("../dist/process-port.js", import.me
   typeof import("../src/process-port.ts");
 const { PageKind } = await import(new URL("../dist/publication.js", import.meta.url).href) as
   typeof import("../src/publication.ts");
-const { inputUpdateId, processInstanceWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
+const { inputUpdateId, processInstanceWorkflowId, registryShardOf } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
 
 const durable: HostConfig = { scheduling: Scheduling.Durable, effectStartToCloseMs: 1_000, historyEventBudget: null };
@@ -161,7 +163,7 @@ test("an answer whose wait a Timer closed is dropped unread, and the instance go
 test("a stimulus that is no arrival of the host is the test's own mistake, which throws and halts nothing", async () => {
   const { host, halt } = await arrivalHost(await serviceThenUser());
   const { logicalTimeMs: _, ...undated } = fires("S", 0) as Record<string, JsonValue>;
-  for (const stimulus of [completes("S"), undated, { ...answered("S", success) as Record<string, JsonValue>, commandId: 1 }]) {
+  for (const stimulus of [completes("S"), undated, { ...answered("S", success) as Record<string, JsonValue>, at: 5_000 }]) {
     await assert.rejects(host.arrive("W", stimulus), TypeError);
   }
   assert.equal(await halt(), null);
@@ -225,6 +227,80 @@ test("a caller is refused the inputs the host schedules itself, which the host's
   assert.deepEqual(await host.timerFire("W", fires("S", 5_000)), refused);
   assert.equal(await halt(), null);
   assert.equal((await host.arrive("W", answered("S", success))).outcome, "committed");
+});
+
+test("a host arrival on a chain whose caller owns the schedule is the test's own mistake, which throws and changes nothing", async () => {
+  const host = createMemoryProcessHost({ taskQueue: "queue" });
+  await host.start({ workflowId: "W", program: await serviceThenUser(), config: { ...durable, scheduling: Scheduling.External }, start });
+  const before = await host.state("W");
+  await assert.rejects(host.arrive("W", answered("S", success)), TypeError);
+  assert.deepEqual([await host.state("W"), (await host.hostView("W")).halt], [before, null]);
+});
+
+const catches = (id: string, name = "go"): string =>
+  `<bpmn:intermediateCatchEvent id="${id}"><bpmn:signalEventDefinition id="${id}D" signalRef="${name}"/></bpmn:intermediateCatchEvent>`;
+/** The population `P` of `host` with `program` deployed, and the start member that puts a chain there. */
+async function populated(host: MemoryProcessHost, program: JsonValue) {
+  const population = host.population("P", durable);
+  const deployed = await population.registerDeployment({ deploymentRequestId: "d", digest: "d", program });
+  assert.ok("deploymentId" in deployed);
+  return { population, member: { population: { population: "P", deploymentId: deployed.deploymentId } } };
+}
+const broadcast = (commandId: string) => ({ kind: "broadcast", commandId, address: { kind: "named", name: "go" }, variables: [] }) as never;
+
+test("a halted instance gives back the addresses it registered, and another takes their room at the population's bound", async (context) => {
+  const program = await wireProgram("signal", ["go"], [`<bpmn:parallelGateway id="Split"/>`, service("S"), catches("Catch"), user("V"),
+    flows(["Start", "Split"], ["Split", "S"], ["Split", "Catch"], ["S", "V"], ["V", "End"])].join(""));
+  const host = createMemoryProcessHost({ taskQueue: "queue", now: () => 5_000 });
+  const { population, member } = await populated(host, program);
+  const committed = context.mock.method(MemoryPopulation.prototype, "committed");
+  const begin = async (workflowId: string) => {
+    assert.equal((await host.start({ workflowId, program, config: durable, start: { ...start, instanceId: workflowId }, ...member })).outcome, "committed");
+    return (await host.hostView(workflowId)).halt?.code ?? null;
+  };
+  assert.equal(await begin("One"), null);
+  // Chains of a shard none of the test's own are in hold every address key of the population but the one that One holds.
+  const driver = committed.mock.calls[0]!.this as unknown as InstanceType<typeof MemoryPopulation>;
+  const used = new Set(["One", "Two", "Three"].map((workflowId) => registryShardOf(workflowId, driver.shards.length)));
+  const other = driver.shards.findIndex((_, shard) => !used.has(shard));
+  const { registered } = driver.ingress;
+  driver.ingress = { ...driver.ingress, registered: driver.shards.map((_, shard) =>
+    shard === other ? { count: 1, keys: 65_535, version: 1 } : registered[shard] ?? { count: 0, keys: 0, version: 0 }) };
+  assert.equal(await begin("Two"), "host.population.addressKeyCapacity");
+  assert.equal((await host.arrive("One", { ...answered("S", twice) as Record<string, JsonValue>, occurrence: { processInstanceId: "One", elementId: "S", activation: 1 } })).outcome, "hostFailure");
+  assert.equal(await begin("Three"), null);
+  assert.deepEqual((await population.command("broadcast", broadcast("b")) as unknown as { resolution: JsonValue }).resolution,
+    { kind: "fanOut", entries: [{ kind: "delivered", target: { processInstanceId: "Three", elementId: "Catch", activation: 1 } }] });
+});
+
+test("a broadcast while the clock reads less than a receiver's own time reaches it at that time", async () => {
+  const { receiver } = await handoffPrograms();
+  const clock = { now: 5_000 };
+  const host = createMemoryProcessHost({ taskQueue: "q", now: () => clock.now });
+  const { population, member } = await populated(host, receiver);
+  assert.equal((await host.start({ workflowId: "W", program: receiver, config: durable, start, ...member })).outcome, "committed");
+  clock.now = 4_999;
+  const { resolution } = await population.command("broadcast", broadcast("b")) as unknown as { resolution: JsonValue };
+  assert.deepEqual(resolution, { kind: "fanOut", entries: [{ kind: "delivered", target: { processInstanceId: "I", elementId: "Catch", activation: 1 } }] });
+  assert.equal((await host.observation("W") as { readonly logicalTimeMs: number }).logicalTimeMs, 5_000);
+});
+
+test("an input whose Signal another instance answers before the caller resumes is answered the same when it is sent again", async () => {
+  const throws = (name: string): string =>
+    `<bpmn:intermediateThrowEvent id="Throw"><bpmn:signalEventDefinition id="ThrowD" signalRef="${name}"/></bpmn:intermediateThrowEvent>`;
+  const asking = await wireProgram("signal", ["go", "back"], [`<bpmn:parallelGateway id="Split"/>`, user("U"), user("V"), catches("Catch", "back"), `<bpmn:endEvent id="E2"/>`,
+    throws("go"), flows(["Start", "Split"], ["Split", "U"], ["U", "Throw"], ["Throw", "End"], ["Split", "Catch"], ["Catch", "V"], ["V", "E2"])].join(""));
+  const answering = await wireProgram("signal", ["go", "back"], [catches("Catch"), throws("back"), flows(["Start", "Catch"], ["Catch", "Throw"], ["Throw", "End"])].join(""));
+  const host = createMemoryProcessHost({ taskQueue: "q", now: () => 5_000 });
+  const { member } = await populated(host, asking);
+  for (const [workflowId, program, instanceId] of [["Answering", answering, "A"], ["W", asking, "I"]] as const) {
+    assert.equal((await host.start({ workflowId, program, config: durable, start: { ...start, instanceId }, ...member })).outcome, "committed");
+  }
+  const named = inputUpdateId("command", completes("U"));
+  const first = await host.command("W", completes("U"), named);
+  assert.equal(first.outcome, "committed");
+  assert.ok((await host.hostView("W")).revision > first.revision!, "the answer reached the instance before the caller resumed");
+  assert.deepEqual(await host.command("W", completes("U"), named), first);
 });
 
 test("two populations of one host that derive the same kernel instance identity start two chains", async () => {

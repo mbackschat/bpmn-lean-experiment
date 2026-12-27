@@ -402,7 +402,7 @@ function freeableProgram(key: string, startEvent: string): Promise<JsonValue> {
 
 /**
  * Deploys the hand-off witness's programs to `population`, starts the receiver (from program `receiver`) and the emitter
- * (`instanceId`, from program `emitter`) there, then deploys the freeable processes and fires each one's Timer start
+ * (`emitterInstance`, from program `emitter`) there, then deploys the freeable processes and fires each one's Timer start
  * once, so the ingress's ledger holds an entry for each (`freeHandoffRoom`). Answers whether the ingress took every
  * deployment and firing.
  */
@@ -417,7 +417,7 @@ export async function handoffPopulation(...setup: Parameters<typeof populated>):
 
 async function populated(host: ProcessHost, population: PopulationHost, config: HostConfig, chains: HandoffChains,
   emitter: keyof Omit<HandoffPrograms, "receiver" | "collector"> = "emitter",
-  receiver: "receiver" | "collector" = "receiver"): Promise<boolean> {
+  receiver: "receiver" | "collector" = "receiver", emitterInstance = instanceId): Promise<boolean> {
   const programs = await handoffPrograms();
   const deployments: number[] = [];
   for (const [request, program] of [["emitter", programs[emitter]], ["receiver", programs[receiver]]] as const) {
@@ -432,7 +432,7 @@ async function populated(host: ProcessHost, population: PopulationHost, config: 
     assert.equal((await host.hostView(workflowId)).halt, null, `${workflowId} registered`);
   };
   await start(chains.receiver, programs[receiver], deployments[1]!, "Receiver_1");
-  await start(chains.emitter, programs[emitter], deployments[0]!, instanceId);
+  await start(chains.emitter, programs[emitter], deployments[0]!, emitterInstance);
   for (let index = 0; index < freeable; index += 1) {
     const key = `Free_${String(index)}`;
     const answer = await population.registerDeployment({ deploymentRequestId: key, digest: key, program: await freeableProgram(key, "S") });
@@ -478,11 +478,14 @@ export const watchDelivery: JsonValue = {
     messageId: "Message_Watch" } },
 };
 
-/** The ticker's `activation`th firing of *Tick* at its due time, whose command identifier holds `characters` padding characters. */
-export const tickerFiring = (activation: number, characters: number): JsonValue => ({
-  kind: "timerFire", commandId: `tick-${String(activation)}-${"x".repeat(characters)}`,
-  occurrence: { processInstanceId: instanceId, elementId: "Tick", activation }, logicalTimeMs: activation * 1_000,
+/** The `activation`th firing of *Tick* at its due time, for the ticker `instance` that started at `startedMs`. */
+export const tickerFiring = (activation: number, instance = instanceId, startedMs = 0) => ({
+  kind: "timerFire", occurrence: { processInstanceId: instance, elementId: "Tick", activation }, logicalTimeMs: startedMs + activation * 1_000,
 });
+
+/** That firing as a caller submits it, whose command identifier holds `characters` padding characters. */
+export const submittedFiring = (activation: number, characters: number): JsonValue =>
+  ({ ...tickerFiring(activation), commandId: `tick-${String(activation)}-${"x".repeat(characters)}` });
 
 /** The emitter's `activation`th completion of *Task*, whose command identifier holds `characters` padding characters. */
 export const emitterCompletion = (activation: number, characters: number): JsonValue =>

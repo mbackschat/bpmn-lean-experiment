@@ -394,6 +394,26 @@ test("the memory host halts as the Workflow does on an answer of a handler", asy
   }
 });
 
+const readableAnswers = { "a success": success, "a business failure without a message": { kind: "businessFailure", code: "x", message: null, outputs: [] } as unknown as EffectResult };
+for (const [name, answer] of Object.entries(readableAnswers)) {
+  test(`the memory host commits ${name} and a due Timer as the Workflow does, under the Workflow's own command identifiers`, async () => {
+    const program = await model(service("S"), user("V"), user("Caught"), `<bpmn:boundaryEvent id="Any" attachedToRef="S"><bpmn:errorEventDefinition/></bpmn:boundaryEvent>`,
+      `<bpmn:intermediateCatchEvent id="Wait">${timer("PT1M")}</bpmn:intermediateCatchEvent><bpmn:endEvent id="E2"/>`,
+      flows(["Start", "Wait"], ["Wait", "S"], ["S", "V"], ["V", "End"], ["Any", "Caught"], ["Caught", "E2"]));
+    const run = await chain(program, () => answer);
+    const host = createMemoryProcessHost({ taskQueue: "q", now: () => run.temporal.now });
+    await host.start({ workflowId: "W", program, config: { scheduling: "durable" as HostConfig["scheduling"], effectStartToCloseMs: minute, historyEventBudget: null },
+      start: { kind: "start", commandId: "start", instanceId: "W", variables: [] } });
+    const [due] = run.snapshot()!.view!.openWaits;
+    await run.pass(minute);
+    const waited = (elementId: string) => ({ commandId: "the test's own", occurrence: { processInstanceId: "W", elementId, activation: 1 } });
+    assert.equal((await host.arrive("W", { ...waited("Wait"), kind: "timerFire", logicalTimeMs: due!.deadlineMs! })).outcome, "committed");
+    assert.equal((await host.arrive("W", { ...waited("S"), kind: "effectResult", outcome: answer as unknown as JsonValue })).outcome, "committed");
+    assert.deepEqual(await host.publication("W", 0), JSON.parse(JSON.stringify(run.temporal.peek("W", "publication", 0, 100))));
+    assert.deepEqual((await host.hostView("W")).view, run.snapshot()!.view);
+  });
+}
+
 const line = flows(["Start", "T"], ["T", "V"], ["V", "End"]);
 const split = `<bpmn:parallelGateway id="Split"/>`;
 for (const [where, parts, tasks] of [

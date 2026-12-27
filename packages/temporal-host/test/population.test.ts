@@ -485,6 +485,7 @@ function refusingAfter(commits: number) {
       refused: () => null,
       unstarted: () => undefined,
       answered: () => undefined,
+      instant: (_: State, atMs: number) => atMs,
     };
   };
 }
