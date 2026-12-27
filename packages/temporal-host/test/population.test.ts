@@ -258,7 +258,7 @@ test("a caller whose chain configuration differs from the ingress's is refused, 
     population.configurationConflictCode);
 });
 
-test("an ingress continuing as new releases every waiting Update, so no answer outlives the Update it was for", () => {
+test("a Run continuing as new carries no answer beside its ledger, and stays for a young one the ledger has no room for", () => {
   const view: CommandView = { kind: "broadcast", commandId: "b", address: { name: "S" }, hasVariables: false };
   const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: "broadcast" }), broadcastRefusal: () => null, broadcastEmission: () => null,
     emissionAddress: () => null, emissionVariables: () => null, linearize: () => [],
@@ -266,11 +266,21 @@ test("an ingress continuing as new releases every waiting Update, so no answer o
   let [state] = enqueueCommand(emptyIngress, "b", "broadcast", {}, "d");
   [state] = enqueueCommand(state, "c", "broadcast", {}, "d");
   [state] = advance(kernel, state, 0);
-  const released = carry.releaseHandlers(state);
-  assert.deepEqual([released.current?.item.ticket, ...released.queue.map((item) => item.ticket)], [null, null]);
-  const answered = answerWith(kernel, released, { kind: "signalScan", chains: [], starts: [] });
-  assert.deepEqual(answered.answers, [], "a released command settles into the ledger only");
-  assert.equal(answered.ledger.length, 1);
+  const answered = answerWith(kernel, state, { kind: "signalScan", chains: [], starts: [] });
+  assert.deepEqual(answered.answers, [[1, answered.ledger[0]]]);
+  assert.deepEqual(carry.withoutAnswers(answered).answers, []);
+  const settledAt = new Map([[1, 5_000]]);
+  assert.equal(carry.unreadUntil(answered, settledAt, 30_000), 0, "the ledger carries it");
+  assert.equal(carry.unreadUntil({ ...answered, ledger: [] }, settledAt, 30_000), 35_000);
+  const yielded = { ...answered, ledger: [] };
+  assert.deepEqual(carry.withUnread(yielded, settledAt, 4_999).ledger, answered.ledger);
+  assert.deepEqual(carry.withUnread(yielded, settledAt, 5_000).ledger, [], "its client had its time");
+  assert.equal(carry.withUnread(answered, settledAt, 0), answered, "a held entry is not carried twice");
+  assert.equal(carry.unreadUntil({ ...answered, answers: [], ledger: [] }, settledAt, 30_000), 0, "its Update returned it");
+  // The next Run's ledger may yield what it carried, so that Run holds it as its own.
+  const resumed = carry.resumedState({ ...kernel, machineOf: (machine: Wire) => machine } as never, carry.withoutAnswers(answered));
+  assert.deepEqual(resumed.answers, [[0, answered.ledger[0]]]);
+  assert.deepEqual(population.populationResult({ ...resumed, ledger: [] }, "b"), { kind: "settled", answer: answered.ledger[0]?.kind === "command" ? answered.ledger[0].answer : null });
 });
 
 test("a population start whose instance identity a directly started chain holds is refused, never attached or waited on", async () => {

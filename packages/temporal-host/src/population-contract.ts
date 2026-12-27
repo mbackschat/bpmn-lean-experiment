@@ -101,8 +101,9 @@ export interface PopulationCommandRequest {
 }
 
 /**
- * A command's answer, or `pending` when the ingress continued as new before it settled: the caller then reads the
- * answer from `populationResult`.
+ * A command's answer, or `pending` when its Update did not wait for it, since enough others do
+ * (`populationCapacity.commandsWaiting`) or the ingress continued as new: the caller then reads the answer from
+ * `populationResult`.
  */
 export type PopulationCommandOutcome =
   | { readonly kind: "answered"; readonly answer: CommandAnswer }

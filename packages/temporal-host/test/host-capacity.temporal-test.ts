@@ -9,8 +9,9 @@
  * once room appears; a Run draining while a hand-off is deferred, which still registers a commit made during the
  * drain and continues as new; a start whose Signal is deferred, whose caller's next population command waits behind it;
  * an ingress continuing as new while a hand-off is deferred, which hands it back for its successor Run to deliver
- * exactly once; and, under a lowered Event History budget, a broadcast rolling over before its scan and a publication
- * refused uncommitted before it. The memory host finds each exact knob (`memory-host-capacity.test.ts`), since it judges candidates
+ * exactly once; under a lowered Event History budget, a broadcast rolling over before its scan and a publication
+ * refused uncommitted before it; and a burst of commands past the server's limit on one execution's unfinished Updates,
+ * each answered. The memory host finds each exact knob (`memory-host-capacity.test.ts`), since it judges candidates
  * with the Workflow's own measure.
  */
 import assert from "node:assert/strict";
@@ -34,6 +35,7 @@ import { EffectResultKind, createHostWorker, type EffectResult } from "@bpmn-lea
 
 import type { PopulationActivities } from "../src/population-contract.ts";
 import * as fx from "./fixtures/capacity-journey.ts";
+import { Order, inAWord, orderInstances, orderProgram, orderPublication, reachedBy, reachedTask, recall } from "./fixtures/order-burst.ts";
 
 const { populationIngressWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
@@ -493,4 +495,61 @@ test("history budget: a publication whose scan no Run of the budget holds is ref
   assert.ok((await client.hostView(chain)).view?.openWaits.some((wait) => wait.id.elementId === "Watch"), "the Message wait still waits");
   const runs = await chainHistories(environment.client, populationIngressWorkflowId(population));
   assert.deepEqual([scheduled(runs, "scanPopulation").length, scheduled(runs, "deliverPopulation").length], [0, 0], "no page read, nothing delivered");
+});
+
+test("a burst of thirty commands, past the ten unfinished Updates Temporal allows the ingress, whose receivers go on with other waits or end, is answered whole", async () => {
+  const population = `capacity-burst-${randomUUID()}`;
+  const config = durable(null);
+  const ingress = new PopulationClient(environment.client, taskQueue, population, config);
+  const deployed = new Map<Order, Readonly<{ deploymentId: number; program: JsonValue }>>();
+  for (const order of Object.values(Order)) {
+    const program = await orderProgram(order);
+    const answer = await ingress.registerDeployment({ deploymentRequestId: `${population}:${order}`, digest: order, program });
+    assert.ok("deploymentId" in answer, JSON.stringify(answer));
+    deployed.set(order, { deploymentId: answer.deploymentId, program });
+  }
+  const published = 29;
+  const recalled = 12;
+  const orders = orderInstances(published, recalled).map((instance) => ({ ...instance, id: workflowId(instance.instanceId) }));
+  const commands = [...Array.from({ length: published }, (_, order) => ["publish", orderPublication(order)] as const), ["broadcast", recall] as const];
+  const answered = new Map<string, string>();
+  const failed = new Set<string>();
+  let receivers: readonly string[] = [];
+  let burst: Promise<unknown> = Promise.resolve();
+  try {
+    await Promise.all(orders.map(async ({ order, id, start }) => {
+      const { deploymentId, program } = deployed.get(order)!;
+      const started = await client.start({ workflowId: id, program, config, population: { population, deploymentId }, start });
+      assert.equal(started.outcome, "committed");
+    }));
+    let settled = 0;
+    burst = Promise.all(commands.map(async ([kind, command]) => {
+      try {
+        const answer = await ingress.command(kind, command);
+        answered.set(command.commandId, inAWord(answer));
+        if (kind === "broadcast") receivers = reachedBy(answer);
+      } catch (error) {
+        failed.add(error instanceof Error ? `${error.message}: ${String(error.cause)}` : String(error));
+      }
+      settled += 1;
+    }));
+    // A blockade ends this wait and not the test's own timeout, so what the burst holds is ended behind it.
+    const stop = Date.now() + deadlineMs;
+    while (settled < commands.length && Date.now() < stop) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual({ unanswered: commands.flatMap(([, { commandId }]) => answered.has(commandId) ? [] : [commandId]), failed: [...failed] },
+      { unanswered: [], failed: [] });
+    assert.deepEqual(commands.map(([, { commandId }]) => answered.get(commandId)), commands.map(([kind]) => kind === "publish" ? "committed" : "fanOut"));
+    assert.deepEqual(receivers, Array.from({ length: recalled }, () => "delivered"));
+    for (const { order, id } of orders) {
+      const view = (await client.hostView(id)).view;
+      assert.deepEqual([view?.status, view?.openWaits.map((wait) => wait.id.elementId)],
+        order === Order.GoesOn ? ["running", [reachedTask]] : ["completed", []], id);
+    }
+  } finally {
+    // The ingress first: its end fails the Updates it holds, so every command of a blocked burst settles.
+    for (const id of [populationIngressWorkflowId(population), ...orders.map((order) => order.id)]) {
+      await environment.client.workflow.getHandle(id).terminate("the burst is over").catch(() => undefined);
+    }
+    await burst;
+  }
 });

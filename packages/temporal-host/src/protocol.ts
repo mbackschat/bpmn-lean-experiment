@@ -81,7 +81,7 @@ export const populationRegisterUpdate = defineUpdate<string | null, [KeyedRegist
 export const populationCommandUpdate = defineUpdate<PopulationCommandOutcome, [PopulationCommandRequest]>("command");
 export const populationEmitUpdate = defineUpdate<EmitVerdict, [EmitReference]>("emit");
 /** A command's recorded answer, `{kind: "pending"}` while queued or in flight, `{kind: "unknown"}` otherwise. */
-export const populationResultQuery = defineQuery<JsonValue, [commandId: string]>("populationResult");
+export const populationResultQuery = defineQuery<JsonValue, [commandId: string, digest: string | null]>("populationResult");
 /** The deploy ordinals of the registered deployments, in deploy order. */
 export const populationDeploymentsQuery = defineQuery<readonly number[]>("deployments");
 /** How many commands and hand-offs the ingress has queued or in flight. */

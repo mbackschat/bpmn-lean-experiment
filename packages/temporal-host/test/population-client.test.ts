@@ -1,19 +1,21 @@
 /**
  * A population ingress's refusal before acceptance is an answer of the population port, never an error: the client
  * answers it as `{ refused }`, any other failure propagates as the infrastructure's, and the Timer firing Activity
- * retries only a full queue. The Temporal client here is a stub of the one Update-with-Start a call makes, so this runs
- * without a server.
+ * retries only a full queue. A pending command's answer is read by a Query until it settled. The Temporal client here is a
+ * stub of the calls each makes, so this runs without a server.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ApplicationFailure, WorkflowUpdateFailedError, type Client } from "@temporalio/client";
+import { ApplicationFailure, ServiceError, WorkflowUpdateFailedError, type Client } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 const { PopulationClient } = await import(new URL("../dist/population-client.js", import.meta.url).href) as
   typeof import("../src/population-client.ts");
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
   typeof import("../src/population-activities.ts");
+const { populationCommandDigest } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
+  typeof import("../src/population-address.ts");
 const { Scheduling, rejectionType } = await import(new URL("../dist/protocol.js", import.meta.url).href) as
   typeof import("../src/protocol.ts");
 
@@ -45,6 +47,33 @@ test("any other failure of the Update propagates, never as a refusal", async () 
   const otherFailure = new WorkflowUpdateFailedError("Workflow Update failed", ApplicationFailure.create({ message: "boom", type: "Other" }));
   await assert.rejects(new PopulationClient(failingClient(otherFailure), "queue", "P", config).command("broadcast", { commandId: "b" }),
     (error: unknown) => error === otherFailure);
+});
+
+test("a pending command's client reads on past a Query the busy ingress had no room for, naming its content, and no other failure", async () => {
+  const answer = { commandId: "b", ordinal: 1, atMs: 0, resolution: { kind: "noMatch" }, chain: null };
+  // The status `@grpc/grpc-js` gives a call the server refused as RESOURCE_EXHAUSTED or INTERNAL.
+  const refused = (code: number) => new ServiceError("Failed to query Workflow",
+    { cause: Object.assign(new Error("refused"), { code, details: "refused", metadata: {} }) });
+  const pending = (replies: (() => unknown)[]) => {
+    const asked: unknown[][] = [];
+    const client = { workflow: {
+      executeUpdateWithStart: async () => ({ kind: "pending" }),
+      getHandle: () => ({ query: async (_query: unknown, ...args: unknown[]) => {
+        asked.push(args);
+        return replies.shift()?.();
+      } }),
+    } } as unknown as Client;
+    const command = () => new PopulationClient(client, "queue", "P", config, null, null, null, 1).command("broadcast", { commandId: "b" });
+    return { asked, command };
+  };
+  const failing = (error: Error) => () => {
+    throw error;
+  };
+  const busy = pending([failing(refused(8)), () => ({ kind: "pending" }), () => ({ kind: "settled", answer })]);
+  assert.deepEqual(await busy.command(), answer);
+  assert.deepEqual(busy.asked, Array.from({ length: 3 }, () => ["b", populationCommandDigest("broadcast", { commandId: "b" })]));
+  const internal = refused(13);
+  await assert.rejects(pending([failing(internal)]).command(), (error: unknown) => error === internal);
 });
 
 test("a Timer firing retries the refusals a drain ends, a full queue and waiting hand-offs, and fails for good on any other", async () => {
