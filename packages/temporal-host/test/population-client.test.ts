@@ -17,7 +17,7 @@ const { createPopulationActivities } = await import(new URL("../dist/population-
   typeof import("../src/population-activities.ts");
 const { commandRecordWorkflowId, populationCommandDigest, populationIngressWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
-const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as
+const { EarlierUnreadError, NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as
   typeof import("../src/not-taken.ts");
 const { Scheduling, rejectionType } = await import(new URL("../dist/protocol.js", import.meta.url).href) as
   typeof import("../src/protocol.ts");
@@ -140,11 +140,9 @@ test("a command refused for the moment that a look saw waiting is never told as 
 test("Queries the busy ingress has no room for are no sign of an earlier sending, and end after four in a row as their own failure", async () => {
   const busy = queryRefused(8);
   await assert.rejects(refusedCommand(passing[0]!, [busy, busy, busy, unknownReply]).answer, notTaken(passing[0]!), "a look at last found none");
-  for (const code of [passing[0]!, conflict]) {
-    const throttled = refusedCommand(code, [busy]);
-    await assert.rejects(throttled.answer, (error: unknown) => error === busy, "whether an earlier sending waits is not known");
-    assert.equal(throttled.asked.times, 4);
-  }
+  const throttled = refusedCommand(passing[0]!, [busy]);
+  await assert.rejects(throttled.answer, (error: unknown) => error === busy, "whether an earlier sending waits is not known");
+  assert.equal(throttled.asked.times, 4);
   const interrupted = refusedCommand(passing[0]!, [busy, busy, busy, pendingReply, busy, busy, busy, settledReply]);
   assert.deepEqual(await interrupted.answer, earlier, "an answered look between them counts anew");
 });
@@ -161,8 +159,45 @@ test("a command refused for good stays refused and tells what is known of an ear
     assert.equal(refused.asked.times, 1);
   }
   assert.deepEqual(await refusedCommand(conflict, [unknownReply], { record: { digest: "another", answer: earlier } }).answer, { refused: conflict });
-  const unasked = new Error("no Worker answers");
-  await assert.rejects(refusedCommand(conflict, [unasked]).answer, (error: unknown) => error === unasked);
+});
+
+/** The failure of a look behind the refusal `code`, which names both. */
+const earlierUnread = (code: string, cause: unknown) => (error: unknown): boolean =>
+  error instanceof EarlierUnreadError && error.code === code && error.cause === cause;
+
+// A record answers a sending of which nothing is known. Of a refused one it only tells what an earlier one came to.
+test("a refusal for good is never answered as a success, whatever the look behind it meets, and is told with its failure when that found nothing", async () => {
+  const [busy, internal, unasked] = [queryRefused(8), queryRefused(13), new Error("no Worker answers")];
+  const record = { digest: broadcastDigest, answer: earlier };
+  for (const [reply, times] of [[settledReply, 1], [internal, 1], [unasked, 1], [busy, 4]] as const) {
+    const recorded = refusedCommand(conflict, [reply], { record });
+    assert.deepEqual(await recorded.answer, { refused: conflict, earlier: settledReply });
+    assert.equal(recorded.asked.times, times);
+  }
+  for (const [cause, times] of [[internal, 1], [unasked, 1], [busy, 4]] as const) {
+    for (const none of [null, { digest: "another", answer: earlier }]) {
+      const unread = refusedCommand(conflict, [cause], { record: none });
+      await assert.rejects(unread.answer, earlierUnread(conflict, cause));
+      assert.equal(unread.asked.times, times);
+    }
+  }
+  const undecodable = refusedCommand(conflict, [unknownReply], { record: { digest: broadcastDigest } });
+  await assert.rejects(undecodable.answer, (error: unknown) => error instanceof EarlierUnreadError && error.cause instanceof TypeError);
+  const registering = new PopulationClient({ workflow: {
+    executeUpdateWithStart: () => Promise.reject(rejected(conflict)), getHandle: () => ({ query: () => Promise.reject(internal) }),
+  } } as unknown as Client, "queue", "P", config).registerDeployment(deployment);
+  await assert.rejects(registering, earlierUnread(conflict, internal));
+});
+
+test("a command of whose sending nothing is known is answered from its record, and otherwise fails as the sending did", async () => {
+  const transport = new Error("connection lost");
+  const command = (record: unknown) => new PopulationClient({ ...recordReader("b", record), workflow: {
+    executeUpdateWithStart: () => Promise.reject(transport),
+  } } as unknown as Client, "queue", "P", config).command("broadcast", { commandId: "b" });
+  assert.deepEqual(await command({ digest: broadcastDigest, answer: earlier }), earlier);
+  for (const record of [null, undefined, { digest: "another", answer: earlier }]) {
+    await assert.rejects(command(record), (error: unknown) => error === transport);
+  }
 });
 
 test("a registration refused though an earlier sending was taken answers that one's deployment, or tells it beside a refusal for good", async () => {

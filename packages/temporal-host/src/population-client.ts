@@ -17,10 +17,12 @@
  * caller's connection lost since. So before a caller is told that a command or a registration was refused, the client
  * asks for that one, which costs a refused command one Query and one read of its record. Behind a refusal for the moment
  * it waits for that one's answer while it is pending, and answers it. A refusal for good, as of another configuration,
- * stays one, and tells what the look found (`PopulationRefusal.earlier`). If it cannot tell, it fails otherwise than by the
- * refusal: once a read saw the command pending and nothing holds its answer any more (`AnswerLostError`), and after
- * `refusedReads` reads in a row that the server had no room for, of which none is a sign of an earlier sending. It cannot
- * see a sending still on its way to the ingress, and a caller that submits and reads by itself (`submit`, `answered`), as a
+ * stays one, and tells what the look found (`PopulationRefusal.earlier`), never a success, whatever the record holds. If the
+ * look cannot tell, the call fails otherwise than by the refusal: once a read saw the command pending and nothing holds its
+ * answer any more (`AnswerLostError`), and after a read that failed, or `refusedReads` in a row that the server had no room
+ * for, of which none is a sign of an earlier sending; beside a refusal for good that failure names both (`EarlierUnreadError`).
+ * Only a sending of which nothing is known, not even a refusal, is answered from the record alone (`Sending`). It cannot see
+ * a sending still on its way to the ingress, and a caller that submits and reads by itself (`submit`, `answered`), as a
  * Timer's firing does, is told of the one sending alone.
  *
  * The server's refusal of an Update past the ingress's unfinished ones is no such answer but transport's, which the SDK's
@@ -42,7 +44,7 @@ import {
 
 import { Refuser } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
-import { NotTakenError, unlessNotTaken } from "./not-taken.js";
+import { EarlierUnreadError, NotTakenError, unlessNotTaken } from "./not-taken.js";
 import {
   commandRecordWorkflowId,
   deploymentWorkflowId,
@@ -62,8 +64,10 @@ import {
   type PopulationIngressArgs,
   type PopulationRefusal,
   type PopulationResult,
+  type RegisteredAnswer,
   type RegisteredDeployment,
   type RegistrationAnswer,
+  type TakenCommand,
 } from "./population-contract.js";
 import type { JsonValue } from "./port.js";
 import { nextRunCode } from "./population.js";
@@ -101,6 +105,16 @@ async function refusing<T extends object>(call: () => Promise<T>): Promise<T | P
     throw error;
   }));
 }
+
+/**
+ * What one request's sending came to: `refused` for good, `notTaken` for the moment, or `uncertain`, when its failure says
+ * nothing of the request. A value and not an exception, so that no later failure is taken for the sending's own.
+ */
+type Sending<T> =
+  | { readonly kind: "answered"; readonly answer: T }
+  | { readonly kind: "refused"; readonly code: string }
+  | { readonly kind: "notTaken"; readonly error: NotTakenError }
+  | { readonly kind: "uncertain"; readonly error: unknown };
 
 /**
  * The longest pause between two reads of a pending command's answer: once at it, the 256 commands a queue holds ask for
@@ -203,13 +217,15 @@ export class PopulationClient implements PopulationHost {
     private readonly pollMs = 200,
   ) {}
 
-  /** `call`'s answer once a Run of the ingress takes it, asked again while it takes nothing, `nextRunAttempts` times in all. */
-  private async taken<T extends object>(call: () => Promise<T>): Promise<T | PopulationRefusal> {
+  /** What `call` came to once a Run of the ingress takes it, asked again while it takes nothing, `nextRunAttempts` times in all. */
+  private async sent<T extends object>(call: () => Promise<T | { readonly refused: string }>): Promise<Sending<T>> {
     for (let attempt = 1, pauseMs = this.pollMs; ; attempt += 1, pauseMs = Math.min(longestPollMs, pauseMs * 1.7)) {
       try {
-        return await refusing(call);
+        const answer = await refusing(call);
+        return "refused" in answer ? { kind: "refused", code: answer.refused } : { kind: "answered", answer };
       } catch (error) {
-        if (!(error instanceof NotTakenError) || error.code !== nextRunCode || attempt === nextRunAttempts) throw error;
+        if (!(error instanceof NotTakenError)) return { kind: "uncertain", error };
+        if (error.code !== nextRunCode || attempt === nextRunAttempts) return { kind: "notTaken", error };
       }
       await new Promise((resolve) => setTimeout(resolve, pauseMs));
     }
@@ -220,20 +236,28 @@ export class PopulationClient implements PopulationHost {
    * after a refusal shows a complete registration: its answer stands for a refusal for the moment and beside one for good.
    */
   async registerDeployment(request: Omit<DeploymentRequest, "config">): Promise<RegistrationAnswer> {
-    let answer: DeploymentAnswer;
-    try {
-      answer = await this.taken(() => this.client.workflow.executeUpdateWithStart(registerDeploymentUpdate, {
-        args: [{ ...request, config: this.config }], startWorkflowOperation: this.start(),
-      }));
-    } catch (error) {
-      if (!(error instanceof NotTakenError)) throw error;
-      const recorded = await this.deployment(request.deploymentRequestId);
-      if (recorded?.digest !== request.digest) throw error;
-      return recorded.answer;
+    const sending = await this.sent<RegisteredAnswer>(() => this.client.workflow.executeUpdateWithStart(registerDeploymentUpdate, {
+      args: [{ ...request, config: this.config }], startWorkflowOperation: this.start(),
+    }));
+    const recorded = async (): Promise<DeploymentAnswer | null> => {
+      const record = await this.deployment(request.deploymentRequestId);
+      return record?.digest === request.digest ? record.answer : null;
+    };
+    switch (sending.kind) {
+      case "answered": return sending.answer;
+      case "uncertain": throw sending.error;
+      case "notTaken": {
+        const answer = await recorded();
+        if (answer === null) throw sending.error;
+        return answer;
+      }
+      case "refused": {
+        const answer = await recorded().catch((cause: unknown): never => {
+          throw new EarlierUnreadError(sending.code, cause);
+        });
+        return answer !== null && "deploymentId" in answer ? { refused: sending.code, earlier: answer } : { refused: sending.code };
+      }
     }
-    if (!("refused" in answer)) return answer;
-    const recorded = await this.deployment(request.deploymentRequestId);
-    return recorded?.digest === request.digest && "deploymentId" in recorded.answer ? { ...answer, earlier: recorded.answer } : answer;
   }
 
   /** What a deployment request's key shard records of it, `null` when it was never registered or its shard never started. */
@@ -267,36 +291,59 @@ export class PopulationClient implements PopulationHost {
 
   /**
    * Submit a command in the population scenario contract's form, `kind` its step kind; its answer once it settled. An
-   * ingress that ends fails the Updates that wait, a command's too whose record it wrote before, so any failure is judged
-   * by the record first, and a refusal for the moment by what the ingress holds as well.
+   * ingress that ends fails the Updates that wait, a command's too whose record it wrote before, so the record judges a
+   * failure of which nothing else is known, and a refusal for the moment is judged by what the ingress holds as well.
    */
   async command(kind: string, command: PopulationCommand): Promise<CommandAnswer | PopulationRefusal> {
-    try {
-      return await this.settled(kind, command);
-    } catch (error) {
-      if (!(error instanceof NotTakenError)) {
-        const answer = await this.recordedAnswer(kind, command).catch(() => null);
-        if (answer === null) throw error;
-        return answer;
+    const sending = await this.sent<PopulationCommandOutcome>(() => this.update(kind, command));
+    switch (sending.kind) {
+      case "answered": return sending.answer.kind === "answered" ? sending.answer.answer : this.awaited(kind, command);
+      case "uncertain": return this.recordedOr(kind, command, sending.error);
+      case "notTaken": {
+        const earlier = await this.fate(kind, command, { taken: false, waits: true });
+        if (earlier.kind !== "settled") throw sending.error;
+        return earlier.answer;
       }
-      const earlier = await this.fate(kind, command, { taken: false, waits: true });
-      if (earlier.kind !== "settled") throw error;
-      return earlier.answer;
+      case "refused": {
+        // The settings a sending names are no part of the command's content, so an earlier answer never stands for their refusal.
+        const earlier = await this.earlier(kind, command, sending.code);
+        return earlier === null ? { refused: sending.code } : { refused: sending.code, earlier };
+      }
     }
   }
 
-  /** The command's answer from the ingress, by its Update or by reading it once it settled. */
-  private async settled(kind: string, command: PopulationCommand): Promise<CommandAnswer | PopulationRefusal> {
-    const outcome = await this.taken(() => this.update(kind, command));
-    if ("refused" in outcome) {
-      // The settings a sending names are no part of the command's content, so an earlier answer never stands for their refusal.
-      const earlier = await this.fate(kind, command, { taken: false, waits: false });
-      return earlier.kind === "unknown" ? outcome : { ...outcome, earlier };
+  /** The answer of a command the ingress took, read once it settled. */
+  private async awaited(kind: string, command: PopulationCommand): Promise<CommandAnswer> {
+    let fate: PopulationResult;
+    try {
+      fate = await this.fate(kind, command, { taken: true, waits: true });
+    } catch (error) {
+      return this.recordedOr(kind, command, error);
     }
-    if (outcome.kind === "answered") return outcome.answer;
-    const fate = await this.fate(kind, command, { taken: true, waits: true });
     if (fate.kind !== "settled") throw answerGone(command);
     return fate.answer;
+  }
+
+  /** The command's recorded answer, and without one, or when it cannot be read, `error`, which left it open whether the command settled. */
+  private async recordedOr(kind: string, command: PopulationCommand, error: unknown): Promise<CommandAnswer> {
+    const answer = await this.recordedAnswer(kind, command).catch(() => null);
+    if (answer === null) throw error;
+    return answer;
+  }
+
+  /**
+   * What is known of an earlier sending of a command refused for good with `code`, `null` when neither the ingress nor a
+   * record knows one. Where the ingress could not be asked the record alone may still tell; if it does not, the look says nothing.
+   */
+  private async earlier(kind: string, command: PopulationCommand, code: string): Promise<TakenCommand | null> {
+    try {
+      const fate = await this.fate(kind, command, { taken: false, waits: false });
+      return fate.kind === "unknown" ? null : fate;
+    } catch (cause) {
+      const answer = await this.recordedAnswer(kind, command).catch(() => null);
+      if (answer === null) throw new EarlierUnreadError(code, cause);
+      return { kind: "settled", answer };
+    }
   }
 
   /**

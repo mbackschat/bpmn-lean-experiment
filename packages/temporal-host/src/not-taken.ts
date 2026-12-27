@@ -18,6 +18,19 @@ export class NotTakenError extends Error {
   }
 }
 
+/**
+ * The host refused this sending for good, as `code` says, and whether it took an earlier sending of the same request could
+ * not be read: `cause` is that read's failure. So the refusal is no word on the request, and a caller records none; the
+ * request may be made again.
+ */
+export class EarlierUnreadError extends Error {
+  override readonly name = "EarlierUnreadError";
+
+  constructor(readonly code: string, cause: unknown) {
+    super(`the host refused the request (${code}), and whether it took an earlier sending of it could not be read`, { cause });
+  }
+}
+
 /** Whether `refuser`'s refusal `code` ends without another request or an operator: a passing bound's or a draining queue's. */
 export function endsByItself(refuser: Refuser, code: string): boolean {
   return drainingCodes.has(code) ||

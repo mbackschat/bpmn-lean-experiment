@@ -4,7 +4,7 @@
  * or, outside executions-only, starts the one Message start candidate; none is `noMatch`, several `ambiguous`. A
  * repeated command identifier answers the recorded result, other content under it is an identity conflict, and every
  * settled publication is read back by its command identifier. A population that refuses a request before accepting it
- * answers the typed refusal, never a host error.
+ * answers the typed refusal, and throws only where it could not find out about an earlier sending.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -33,7 +33,7 @@ import {
   type EngineProfile,
   type EngineValue,
 } from "@bpmn-lean/engine-api";
-import { NotTakenError, Scheduling } from "@bpmn-lean/temporal-host/host";
+import { EarlierUnreadError, NotTakenError, Scheduling } from "@bpmn-lean/temporal-host/host";
 
 import { cibProfile, deployed, limits, scenarioBytes, servesEverything, sha256, testHost, testPopulation, type TestHost } from "./support.ts";
 
@@ -342,6 +342,9 @@ test("under another chain configuration a registered version is registered still
     failure: { code, evidence: `The population refused this sending of the publication (${code}). An earlier one settled, and its result stands.` },
   });
   const waiting: EngineHost = { ...host, population: { ...host.population, command: async () => ({ refused: code, earlier: { kind: "pending" } }) } };
+  const unread = new EarlierUnreadError(code, new Error("no Worker answers"));
+  const unknowing: EngineHost = { ...host, population: { ...host.population, command: () => Promise.reject(unread) } };
+  await assert.rejects(publishEngineMessage(request(host, { ...publication, host: unknowing })), (error: unknown) => error === unread);
   const refused = await publishEngineMessage(request(host, { ...publication, host: waiting }));
   assert.equal(refused.status === EngineMessagePublicationStatus.Refused && refused.failure.evidence,
     `The population refused this sending of the publication (${code}). An earlier one waits for its result.`);

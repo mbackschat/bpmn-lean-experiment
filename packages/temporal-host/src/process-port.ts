@@ -116,7 +116,8 @@ export interface PopulationHost {
   deployments(): Promise<readonly RegisteredDeployment[]>;
   /**
    * Submits a command in the population scenario contract's form, `kind` its step kind; its answer once it settled, or
-   * the ingress's refusal before acceptance.
+   * the ingress's refusal before acceptance. Refused for good while an earlier sending could not be looked for, it fails
+   * with the refusal instead (`EarlierUnreadError`), and so does a registration.
    */
   command(kind: string, command: JsonValue & { readonly commandId: string }): Promise<CommandAnswer | PopulationRefusal>;
   /** A command's recorded answer; `unknown` when never submitted or no longer retained. */

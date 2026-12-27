@@ -132,7 +132,8 @@ export type PopulationResult = TakenCommand | { readonly kind: "unknown" };
  * A request the ingress refused before acceptance, with its code: a full queue, a capacity bound, a malformed request
  * or a configuration conflict. It is an answer, never an error, so a caller tells it from a transport failure. It speaks
  * of one sending, which took no effect and recorded nothing. `earlier` is what is known of an earlier sending of the same
- * content, absent when neither the ingress nor a record knows one: such a one may still be on its way.
+ * content, absent when neither the ingress nor a record knows one: such a one may still be on its way. A client that could
+ * not find out answers no refusal, but fails with it (`EarlierUnreadError`).
  */
 export type PopulationRefusal<Earlier = TakenCommand> = { readonly refused: string; readonly earlier?: Earlier };
 
