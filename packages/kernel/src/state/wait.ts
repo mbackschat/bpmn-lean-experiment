@@ -441,14 +441,81 @@ export enum InputTag {
   CancelInstance = "cancelInstance",
 }
 
+/** An input that a caller closes a wait with. */
+export type CallerInput = InputTag.Command | InputTag.Deliver;
+
 /**
- * One open wait, read uniformly: which input closes it, `null` for a wait a variable write closes, how publication
- * names it, and its typed detail. No consumer matches `OpenKind`; each reads the field it is about.
+ * The run a host owes a Timer or a job: when it is due, and which attempt it is, the incidents the work has had and the
+ * runs left once one failed.
+ */
+export interface Firing {
+  readonly dueMs: number;
+  readonly failures: number;
+  readonly retries: number | null;
+}
+
+function timerFiring(timer: TimerDetail): Firing {
+  return { dueMs: timer.deadlineMs, failures: timer.failures, retries: timer.retries };
+}
+
+function jobFiring(job: JobDetail): Firing {
+  return { dueMs: job.dueMs, failures: job.failures, retries: job.retries };
+}
+
+export enum ClosingTag {
+  Write = "write",
+  Caller = "caller",
+  Timer = "timer",
+  Job = "job",
+  Effect = "effect",
+}
+
+/**
+ * Guarded type: how an open wait ends, and for a wait its host ends, which attempt is owed and when. The one source a host
+ * arms, starts, holds and releases work by, so a Timer or a job whose incident is open, which a command closes, names no
+ * run at all (R3). It keeps the run and not the whole detail of a Timer or job, since a view's detail changes where the run
+ * does not: publication renames a job's flow (`publicJob`) and a suspended definition suspends a new Timer
+ * (`openKindCreated`).
+ */
+export type Closing =
+  /** A variable write closes it. */
+  | { readonly tag: ClosingTag.Write }
+  | { readonly tag: ClosingTag.Caller; readonly input: CallerInput }
+  | { readonly tag: ClosingTag.Timer; readonly firing: Firing }
+  | { readonly tag: ClosingTag.Job; readonly firing: Firing }
+  | { readonly tag: ClosingTag.Effect; readonly detail: EffectDetail };
+
+/** The input that closes a wait, `null` for one a variable write closes. */
+export function closingInput(closing: Closing): InputTag | null {
+  switch (closing.tag) {
+    case ClosingTag.Write: return null;
+    case ClosingTag.Caller: return closing.input;
+    case ClosingTag.Timer:
+    case ClosingTag.Job: return InputTag.TimerFire;
+    case ClosingTag.Effect: return InputTag.EffectResult;
+  }
+  return assertNever(closing);
+}
+
+/** The deadline of a Timer its host fires, `null` for a job, whose due time publication would take for a Timer's. */
+export function closingDeadlineMs(closing: Closing): number | null {
+  switch (closing.tag) {
+    case ClosingTag.Timer: return closing.firing.dueMs;
+    case ClosingTag.Write:
+    case ClosingTag.Caller:
+    case ClosingTag.Job:
+    case ClosingTag.Effect: return null;
+  }
+  return assertNever(closing);
+}
+
+/**
+ * One open wait, read uniformly: how it ends, how publication names it, and its typed detail. No consumer matches
+ * `OpenKind`; each reads the field it is about.
  */
 export interface WaitView {
-  readonly input: InputTag | null;
+  readonly closing: Closing;
   readonly published: readonly [string, number] | null;
-  readonly deadlineMs: number | null;
   readonly recurrence: TimerRecurrence | null;
   readonly channel: MessageChannel | null;
   readonly payload: boolean;
@@ -463,10 +530,9 @@ export interface WaitView {
   readonly timer: TimerDetail | null;
 }
 
-const emptyView: WaitView = {
-  input: null,
+/** What a kind that does not say otherwise has; how it ends, each kind says. */
+const emptyView: Omit<WaitView, "closing"> = {
   published: null,
-  deadlineMs: null,
   recurrence: null,
   channel: null,
   payload: false,
@@ -481,14 +547,17 @@ const emptyView: WaitView = {
   timer: null,
 };
 
+const byCommand: Closing = { tag: ClosingTag.Caller, input: InputTag.Command };
+const byDelivery: Closing = { tag: ClosingTag.Caller, input: InputTag.Deliver };
+
 export function openKindView(kind: OpenKind): WaitView {
   switch (kind.tag) {
     case OpenKindTag.UserTask:
-      return { ...emptyView, input: InputTag.Command, published: ["userTask", 0], userTask: kind.detail };
+      return { ...emptyView, closing: byCommand, published: ["userTask", 0], userTask: kind.detail };
     case OpenKindTag.Message:
       return {
         ...emptyView,
-        input: InputTag.Deliver,
+        closing: byDelivery,
         published: ["message", 1],
         channel: kind.detail.channel,
         payload: kind.detail.payload,
@@ -496,31 +565,30 @@ export function openKindView(kind: OpenKind): WaitView {
         name: kind.detail.name,
       };
     case OpenKindTag.Signal:
-      return { ...emptyView, input: InputTag.Deliver, signal: kind.detail, payload: kind.detail.payload };
-    case OpenKindTag.Conditional: return { ...emptyView, input: null, conditional: kind.detail };
+      return { ...emptyView, closing: byDelivery, signal: kind.detail, payload: kind.detail.payload };
+    case OpenKindTag.Conditional: return { ...emptyView, closing: { tag: ClosingTag.Write }, conditional: kind.detail };
     // A Timer whose incident is open publishes as a job's does, and no due time, so nothing fires it (R3).
     case OpenKindTag.Timer:
       return timerIncidentOpen(kind.detail)
-        ? { ...emptyView, input: InputTag.Command, published: ["incident", 4], timer: kind.detail }
+        ? { ...emptyView, closing: byCommand, published: ["incident", 4], timer: kind.detail }
         : {
           ...emptyView,
-          input: InputTag.TimerFire,
+          closing: { tag: ClosingTag.Timer, firing: timerFiring(kind.detail) },
           published: ["timer", 2],
-          deadlineMs: kind.detail.deadlineMs,
           recurrence: kind.detail.recurrence,
           timer: kind.detail,
         };
     case OpenKindTag.Effect:
-      return { ...emptyView, input: InputTag.EffectResult, published: ["effect", 3], effect: kind.detail };
+      return { ...emptyView, closing: { tag: ClosingTag.Effect, detail: kind.detail }, published: ["effect", 3], effect: kind.detail };
     case OpenKindTag.Incident:
-      return { ...emptyView, input: InputTag.Command, published: ["incident", 4], incident: kind.detail };
-    // No `deadlineMs`, which publishes as a Timer's: the host reads a job's due time apart (`JobDetail.dueMs`), its
-    // arrival's or a later one a retry cycle set. A job whose incident is open publishes as an incident, closed by an
-    // incident command, at an incident's place (R4), and no firing, as CIB acquires no job without retries (R3).
+      return { ...emptyView, closing: byCommand, published: ["incident", 4], incident: kind.detail };
+    // A job's due time is its arrival's or a later one a retry cycle set. A job whose incident is open publishes as an
+    // incident, closed by an incident command, at an incident's place (R4), and no firing, as CIB acquires no job without
+    // retries (R3).
     case OpenKindTag.Job:
       return jobIncidentOpen(kind.detail)
-        ? { ...emptyView, input: InputTag.Command, published: ["incident", 4], job: kind.detail }
-        : { ...emptyView, input: InputTag.TimerFire, published: ["job", 5], job: kind.detail };
+        ? { ...emptyView, closing: byCommand, published: ["incident", 4], job: kind.detail }
+        : { ...emptyView, closing: { tag: ClosingTag.Job, firing: jobFiring(kind.detail) }, published: ["job", 5], job: kind.detail };
   }
   return assertNever(kind);
 }

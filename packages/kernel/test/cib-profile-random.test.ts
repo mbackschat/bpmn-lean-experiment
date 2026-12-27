@@ -221,26 +221,25 @@ function drawModel(draw: Draw, held: boolean): Json {
   return wired({ ...base(), variables, processes, elements, flows });
 }
 
-type Wait = Readonly<{ id: Json; input?: string; deadlineMs?: number; channel?: Json }>;
+type Wait = Readonly<{ id: Json; ends: Readonly<{ by: string; input?: string; dueMs?: number }>; channel?: Json }>;
 type View = Readonly<{ status: string; openWaits: readonly Wait[]; addresses?: readonly Readonly<{ occurrence: Json; signal?: Json }>[] }>;
 
 /** The next input over what `view` leaves open: mostly one a wait takes, sometimes a variable write beside a User Task. */
 function nextInput(view: View, now: number, draw: Draw): Json | null {
-  const open = view.openWaits.filter((wait) => wait.input !== undefined);
-  const tasks = open.filter((wait) => wait.input === InputTag.Command);
+  const open = view.openWaits.filter((wait) => wait.ends.input !== undefined);
+  const tasks = open.filter((wait) => wait.ends.input === InputTag.Command);
   const any = <T>(values: readonly T[]): T => values[draw(values.length)] as T;
   const written = (): Json[] => [{ name: any(variables), value: bool(draw(4) > 0) }];
   const command = (wait: Wait, action: Json): Json => ({ kind: "command", occurrence: wait.id, action });
   if (tasks.length > 0 && draw(6) === 0) return command(any(tasks), { kind: "setVariables", values: written() });
   if (open.length === 0) return null;
   const wait = any(open);
-  if (wait.input === InputTag.Command) return command(wait, { kind: "completeUserTask", values: draw(4) === 0 ? written() : [] });
-  if (wait.input === InputTag.TimerFire) {
-    // A job publishes no deadline: it is due at the time it stood, which is the current one unless a timer moved it.
-    const due = wait.deadlineMs ?? now;
+  if (wait.ends.input === InputTag.Command) return command(wait, { kind: "completeUserTask", values: draw(4) === 0 ? written() : [] });
+  if (wait.ends.input === InputTag.TimerFire) {
+    const due = wait.ends.dueMs!;
     return { kind: "timerFire", occurrence: wait.id, logicalTimeMs: due, ...(now > due ? { at: now } : {}) };
   }
-  assert.equal(wait.input, InputTag.Deliver, "a drawn model opens a wait the walk does not serve");
+  assert.equal(wait.ends.input, InputTag.Deliver, "a drawn model opens a wait the walk does not serve");
   if (wait.channel !== undefined) return { kind: "deliver", occurrence: wait.id, trigger: { kind: "message", channel: wait.channel } };
   const address = view.addresses?.find((entry) => JSON.stringify(entry.occurrence) === JSON.stringify(wait.id));
   return { kind: "deliver", occurrence: wait.id, trigger: { kind: "signal", ...address?.signal } };

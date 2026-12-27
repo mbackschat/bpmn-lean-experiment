@@ -38,8 +38,8 @@ import {
   workflowUnknown,
 } from "./host-contract.js";
 import {
-  ArrivalKind, applyInput, arrivalCommandId, arrivalInput, awaited, clockStimulus, decodeRouted, effectKey, hostFailureHalt, hostInstant, hostOwnsLogicalTime, hostScheduled, hostScheduledInput, readOrRefusal,
-  timerKey, type InputArrival, type ReadOrRefused,
+  ArrivalKind, applyInput, arrivalCommandId, arrivalInput, awaited, clockStimulus, decodeRouted, effectKey, hostFailureHalt, hostInstant, hostOwnsLogicalTime, hostScheduled, hostScheduledInput, hostWork, readOrRefusal,
+  timerKey, WorkKind, type InputArrival, type ReadOrRefused,
 } from "./host-machine.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
 import { kernelPort, malformedEffectResult, readEffectResult } from "./kernel-port.js";
@@ -217,7 +217,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     };
     const commandId = arrivalCommandId({ key });
     let arrival: InputArrival;
-    if (kind === ArrivalKind.Timer) arrival = { kind, key, timer: wait.id, deadlineMs: wait.deadlineMs! };
+    if (kind === ArrivalKind.Timer) arrival = { kind, key, timer: wait.id, deadlineMs: hostWork(wait)!.dueMs! };
     else {
       if (canonicalBytes(outcome) > chainCapacity.effectResultBytes) {
         return halted({ commandId, outcome: "unsupported", code: capacityCode(CapacityBound.EffectResult) });
@@ -503,12 +503,16 @@ function arrivalOf(view: HostView, stimulus: JsonValue): {
   if (kind === Route.TimerFire) {
     if (typeof logicalTimeMs !== "number") throw new TypeError("a Timer's arrival names the time it was due");
     const key = timerKey(id, logicalTimeMs);
-    const wait = awaited(view, { kind: ArrivalKind.Timer, key });
+    const wait = awaited(view, { key });
     return wait === null ? { kind: ArrivalKind.Timer, key: null, wait, outcome: null } : { kind: ArrivalKind.Timer, key, wait, outcome: null };
   }
-  const run = view.openWaits.find((wait) => wait.effect !== undefined && effectKey(wait.id, 0, null) === effectKey(id, 0, null));
-  return run?.effect === undefined ? { kind: ArrivalKind.Effect, key: null, wait: null, outcome: null }
-    : { kind: ArrivalKind.Effect, key: effectKey(run.id, run.effect.failures, run.effect.retries), wait: run, outcome: outcome ?? null };
+  for (const wait of view.openWaits) {
+    const work = hostWork(wait);
+    if (work?.kind === WorkKind.Effect && effectKey(wait.id, 0, null) === effectKey(id, 0, null)) {
+      return { kind: ArrivalKind.Effect, key: work.key, wait, outcome: outcome ?? null };
+    }
+  }
+  return { kind: ArrivalKind.Effect, key: null, wait: null, outcome: null };
 }
 
 /** A `ProcessHost` bound to the TypeScript kernel. */

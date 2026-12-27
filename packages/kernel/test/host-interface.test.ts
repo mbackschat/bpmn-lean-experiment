@@ -205,7 +205,7 @@ test("a compensation handler's inert marks ask for no timers and keep their job 
 
 /** The jobs waiting in `state`, each by its element, activation and role, with the input that ends it. */
 const jobWaits = (program: Program, state: State): Json[] => ((hostViewJson(program, state) as Json).openWaits as Json[])
-  .filter(({ input }) => input === "timerFire").map(({ id }) => id as Json);
+  .filter(({ ends }) => (ends as Json).input === "timerFire").map(({ id }) => id as Json);
 
 /** The jobs waiting after `stimuli`, and the state after the first of them fired at 0. */
 function firedJob(program: Program, ...stimuli: Json[]): readonly [Json[], State] {

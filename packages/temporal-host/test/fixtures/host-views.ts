@@ -3,7 +3,7 @@
  * scenarios named per constant (2026-11-08). The incident and Script views are written from `Kernel.Host.View` and
  * `Kernel.State.OpenKind.view`, since no admitted scenario reaches an incident or a Script Task yet.
  */
-import type { HostView, OccurrenceId, TransitionView } from "../../src/port.ts";
+import type { EffectView, HostView, OccurrenceId, TransitionView, WaitEnds, WaitView } from "../../src/port.ts";
 
 export const instance = "Instance_1";
 
@@ -32,20 +32,31 @@ const startJournal: readonly TransitionView[] = [
   },
 ];
 
+const byCommand: WaitEnds = { by: "caller", input: "command" };
+export const byEffect = (effect: EffectView): WaitEnds => ({ by: "host", input: "effectResult", effect });
+const fires = (dueMs: number): WaitEnds => ({ by: "host", input: "timerFire", dueMs, failures: 0, retries: null });
+
+/** The effect whose result ends `wait`, if one does. */
+export const effectOf = (wait: Pick<WaitView, "ends"> | undefined): EffectView | undefined =>
+  wait?.ends.by === "host" && wait.ends.input === "effectResult" ? wait.ends.effect : undefined;
+
+/** When a firing ends `wait`, if one does. */
+export const firesAt = (wait: Pick<WaitView, "ends"> | undefined): number | undefined =>
+  wait?.ends.by === "host" && wait.ends.input === "timerFire" ? wait.ends.dueMs : undefined;
+
 /** `configured-task`: the start opens one effect wait. */
 export const effectOpen: HostView = {
   status: "running",
   openWaits: [{
     id: occurrence("Task_Probe"),
-    input: "effectResult",
-    effect: {
+    ends: byEffect({
       protocol: "urn:bpmn-lean:effect-protocol:activity-v1",
       operation: "urn:bpmn-lean:effect-operation:probe-v1",
       arguments: [{ name: "amount", value: { kind: "integer", value: 42 } }],
       failures: 0,
       retries: null,
       dueMs: null,
-    },
+    }),
   }],
   journal: startJournal,
 };
@@ -53,7 +64,7 @@ export const effectOpen: HostView = {
 /** The effect's technical failure turned it into an incident: no effect wait, a command-closed incident wait. */
 export const incidentOpen: HostView = {
   status: "running",
-  openWaits: [{ id: occurrence("Task_Probe"), input: "command", incident: { generation: 1, cancellable: false } }],
+  openWaits: [{ id: occurrence("Task_Probe"), ends: byCommand, incident: { generation: 1, cancellable: false } }],
   journal: [{ cause: { kind: "input", input: "effectResult" }, element: null, started: [], ended: [] }],
 };
 
@@ -62,8 +73,7 @@ export const effectRetried: HostView = {
   status: "running",
   openWaits: [{
     id: occurrence("Task_Probe"),
-    input: "effectResult",
-    effect: { ...effectOpen.openWaits[0]!.effect!, failures: 1, retries: 1 },
+    ends: byEffect({ ...effectOf(effectOpen.openWaits[0])!, failures: 1, retries: 1 }),
   }],
   journal: [{ cause: { kind: "input", input: "command" }, element: null, started: [], ended: [] }],
 };
@@ -73,8 +83,7 @@ export const effectFailedRun: HostView = {
   status: "running",
   openWaits: [{
     id: occurrence("Task_Probe"),
-    input: "effectResult",
-    effect: { ...effectOpen.openWaits[0]!.effect!, retries: 2 },
+    ends: byEffect({ ...effectOf(effectOpen.openWaits[0])!, retries: 2 }),
   }],
   journal: [{ cause: { kind: "input", input: "effectResult" }, element: null, started: [], ended: [] }],
 };
@@ -82,15 +91,15 @@ export const effectFailedRun: HostView = {
 /** A failed run under a retry cycle, whose next run is due at 61 seconds. */
 export const effectFailedRunDue: HostView = {
   ...effectFailedRun,
-  openWaits: [{ ...effectFailedRun.openWaits[0]!, effect: { ...effectFailedRun.openWaits[0]!.effect!, retries: 1, dueMs: 61_000 } }],
+  openWaits: [{ ...effectFailedRun.openWaits[0]!, ends: byEffect({ ...effectOf(effectFailedRun.openWaits[0])!, retries: 1, dueMs: 61_000 }) }],
 };
 
 /** `activity-boundary-timer`: a User Task with an interrupting boundary timer due at 1000 ms. */
 export const boundedTask: HostView = {
   status: "running",
   openWaits: [
-    { id: occurrence("BoundedTask"), input: "command", userTask: { inputs: [], name: "Bounded work" } },
-    { id: occurrence("Deadline"), input: "timerFire", deadlineMs: 1000 },
+    { id: occurrence("BoundedTask"), ends: byCommand, userTask: { inputs: [], name: "Bounded work" } },
+    { id: occurrence("Deadline"), ends: fires(1000) },
   ],
   journal: startJournal,
 };
@@ -98,7 +107,7 @@ export const boundedTask: HostView = {
 /** The task completed first: the boundary subscription is withdrawn with it. */
 export const boundedTaskCompleted: HostView = {
   status: "running",
-  openWaits: [{ id: occurrence("AfterTask"), input: "command", userTask: { inputs: [], name: "After" } }],
+  openWaits: [{ id: occurrence("AfterTask"), ends: byCommand, userTask: { inputs: [], name: "After" } }],
   journal: [
     {
       cause: { kind: "input", input: "command" },
@@ -118,13 +127,13 @@ export const boundedTaskCompleted: HostView = {
 /** An effect running under a boundary timer, and the view after the deadline cancelled the effect's Activity. */
 export const effectUnderDeadline: HostView = {
   status: "running",
-  openWaits: [effectOpen.openWaits[0]!, { id: occurrence("Deadline"), input: "timerFire", deadlineMs: 5000 }],
+  openWaits: [effectOpen.openWaits[0]!, { id: occurrence("Deadline"), ends: fires(5000) }],
   journal: startJournal,
 };
 
 export const deadlineWon: HostView = {
   status: "running",
-  openWaits: [{ id: occurrence("Escalate"), input: "command", userTask: { inputs: [], name: "Escalate" } }],
+  openWaits: [{ id: occurrence("Escalate"), ends: byCommand, userTask: { inputs: [], name: "Escalate" } }],
   journal: [
     { cause: { kind: "input", input: "timerFire" }, element: null, started: [], ended: [] },
     {
@@ -153,7 +162,7 @@ export const messageOpen: HostView = {
   status: "running",
   openWaits: [{
     id: occurrence("MessageCatch_ApprovalRequest"),
-    input: "deliver",
+    ends: { by: "caller", input: "deliver" },
     channel: { kind: "operationMessage", messageId: "Message_ApprovalRequest" },
   }],
   journal: startJournal,
@@ -164,15 +173,14 @@ export const scriptOpen: HostView = {
   status: "running",
   openWaits: [{
     id: occurrence("Script_Total"),
-    input: "effectResult",
-    effect: {
+    ends: byEffect({
       protocol: "script",
       operation: "javascript",
       arguments: [{ name: "price", value: { kind: "integer", value: 3 } }],
       failures: 0,
       retries: null,
       dueMs: null,
-    },
+    }),
   }],
   journal: startJournal,
 };

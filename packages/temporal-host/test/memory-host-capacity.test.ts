@@ -14,6 +14,7 @@ import type { JsonValue } from "../src/port.ts";
 import type { MemoryProcessHost } from "../src/memory-host.ts";
 import type { PopulationHost } from "../src/process-port.ts";
 import * as fx from "./fixtures/capacity-journey.ts";
+import { effectOf, firesAt } from "./fixtures/host-views.ts";
 import { asyncBefore, flows, model, service, user } from "./fixtures/service-tasks.ts";
 import { firstDisagreement } from "./large-values.ts";
 
@@ -84,7 +85,7 @@ test("the realistic sixteen-body parallel journey fits every bound, with sixteen
   const host = fresh();
   await drive(host, program, durable, [journey.start, ...journey.commercial, ...journey.compliance]);
   const snapshot = await host.hostView(workflowId);
-  assert.equal(snapshot.view?.openWaits.filter((wait) => wait.effect !== undefined).length, 16);
+  assert.equal(snapshot.view?.openWaits.filter((wait) => effectOf(wait) !== undefined).length, 16);
   const encoded = await host.state(workflowId);
   const peak = canonicalBytes(encoded);
   // The 240,000-byte floor is the journey's volume, which the codec's interning no longer writes: the state as the
@@ -163,7 +164,7 @@ const arm = (activation: number): JsonValue => fx.completeTask(`arm-${String(act
 
 test("pending Activities: the thirty-second concurrent effect is planned, a thirty-third is refused", async () => {
   const host = await armed("effect", chainCapacity.pendingActivities);
-  assert.equal((await host.hostView(workflowId)).view?.openWaits.filter((wait) => wait.effect !== undefined).length,
+  assert.equal((await host.hostView(workflowId)).view?.openWaits.filter((wait) => effectOf(wait) !== undefined).length,
     chainCapacity.pendingActivities);
   const unchanged = await observed(host);
   assert.deepEqual(await host.command(workflowId, arm(chainCapacity.pendingActivities + 1)),
@@ -173,7 +174,7 @@ test("pending Activities: the thirty-second concurrent effect is planned, a thir
 
 test("pending Timers: the sixty-fourth durable Timer is armed, a sixty-fifth is refused", async () => {
   const host = await armed("timer", chainCapacity.pendingTimers);
-  assert.equal((await host.hostView(workflowId)).view?.openWaits.filter((wait) => wait.deadlineMs !== undefined).length,
+  assert.equal((await host.hostView(workflowId)).view?.openWaits.filter((wait) => firesAt(wait) !== undefined).length,
     chainCapacity.pendingTimers);
   const unchanged = await observed(host);
   assert.deepEqual(await host.command(workflowId, arm(chainCapacity.pendingTimers + 1)),

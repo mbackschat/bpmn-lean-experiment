@@ -8,7 +8,7 @@ import { BranchSchedule, assertNever, elementJobAfter, programBoundary, programE
 import { TakeOrder, itemOf, type Ctx, type Hooks, unranked } from "../hooks.js";
 import {
   type Answers, activationRoleIsJob, type DeliveryInput, DeliveryTriggerTag, type EffectInput, type OccurrenceRef, SignalReach, breadthUnitKey, CommandActionTag, type CommandInput, CommandSubjectTag,
-  compareOccurrenceId, type Occurrence, type OccurrenceId, occurrenceOf, openKindView, type OpenItem, orderedAny, orderedSize,
+  closingDeadlineMs, compareOccurrenceId, type Occurrence, type OccurrenceId, occurrenceOf, openKindView, type OpenItem, orderedAny, orderedSize,
   scopeOf, type Issuer, type ScopeOccurrenceId, type State,
   continuationBody,
 } from "../state.js";
@@ -106,7 +106,7 @@ export function firedResumed(ctx: Ctx, state: State, item: OpenItem | null): Occ
  * Timer's. A Timer whose incident is open names no deadline; its lookup reaches `trigger`, which refuses it as exhausted.
  */
 export function timerItem(ctx: Ctx, state: State, occurrence: OccurrenceRef): OpenItem | null {
-  return itemOf(ctx, state, occurrence, (view) => view.deadlineMs) ?? itemOf(ctx, state, occurrence, (view) => view.job) ??
+  return itemOf(ctx, state, occurrence, (view) => closingDeadlineMs(view.closing)) ?? itemOf(ctx, state, occurrence, (view) => view.job) ??
     itemOf(ctx, state, occurrence, (view) => view.timer);
 }
 

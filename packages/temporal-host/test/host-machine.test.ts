@@ -24,9 +24,9 @@ test("a start that opens an effect wait starts one Activity keyed by the effect 
   assert.deepEqual(plan.startEffects, [{
     key: machine.effectKey(wait.id, 0, null),
     occurrence: wait.id,
-    protocol: wait.effect!.protocol,
-    operation: wait.effect!.operation,
-    arguments: wait.effect!.arguments,
+    protocol: views.effectOf(wait)!.protocol,
+    operation: views.effectOf(wait)!.operation,
+    arguments: views.effectOf(wait)!.arguments,
     failures: 0,
   }]);
   assert.deepEqual([plan.armTimers, plan.cancelTimers, plan.evaluateScripts, plan.cancelEffects], [[], [], [], []]);
@@ -117,6 +117,17 @@ test("a deadline that cancels an effect occurrence withdraws its Activity and it
   assert.deepEqual(after.cancelTimers, [...live.timers]);
 });
 
+test("only a wait the host ends is work of its own, whose key names the attempt and whose due time says when", () => {
+  const work = (view: HostView) => view.openWaits.map((wait) => machine.hostWork(wait));
+  const [, deadline] = views.boundedTask.openWaits;
+  assert.deepEqual(work(views.boundedTask), [null, { kind: machine.WorkKind.Timer, key: machine.timerKey(deadline!.id, 1000), dueMs: 1000 }]);
+  assert.deepEqual([work(views.incidentOpen), work(views.messageOpen)], [[null], [null]]);
+  const due = views.effectFailedRunDue.openWaits[0]!;
+  assert.deepEqual(work(views.effectFailedRunDue),
+    [{ kind: machine.WorkKind.Effect, key: machine.effectKey(due.id, 0, 1), dueMs: 61_000, effect: views.effectOf(due) }]);
+  assert.equal(machine.hostWork({ ...due, ends: { by: "write" } }), null);
+});
+
 test("a delivery wait needs no host work", () => {
   const plan = machine.planHost(views.messageOpen, nothingLive, noScripts, true, now);
   assert.deepEqual(plan, { armTimers: [], awaitDue: [], cancelTimers: [], startEffects: [], evaluateScripts: [], cancelEffects: [] });
@@ -132,7 +143,7 @@ test("a Script Task's effect is evaluated, with the effect's arguments as its re
     key: machine.effectKey(wait.id, 0, null),
     occurrence: wait.id,
     script,
-    context: wait.effect!.arguments,
+    context: views.effectOf(wait)!.arguments,
   }]);
 });
 
@@ -249,7 +260,7 @@ test("an input's instant is the clock's, but a state's own logical time when the
   const early = machine.arrivalInput(fakePort, { kind: machine.ArrivalKind.Timer, key: "t", timer: views.occurrence("Deadline"), deadlineMs: 1000 }, views.boundedTask.openWaits[1]!, 995);
   assert.equal(early.result.committed ? null : early.result.code, "Deadline@1000/1000");
   const open = views.effectOpen.openWaits[0]!;
-  const due = { ...open, effect: { ...open.effect!, dueMs: 1000 } };
+  const due = { ...open, ends: views.byEffect({ ...views.effectOf(open)!, dueMs: 1000 }) };
   assert.deepEqual([995, 1004].map((atMs) => {
     const input = machine.arrivalInput(fakePort, { kind: machine.ArrivalKind.Effect, key: "e", effect: views.occurrence("Task_Probe"), result: { kind: EffectResultKind.TechnicalFailure } }, due, atMs);
     return input.result.committed ? null : input.result.code;
@@ -259,7 +270,7 @@ test("an input's instant is the clock's, but a state's own logical time when the
 test("an arrival's wait is the Timer at that deadline or that run of the effect, and gone otherwise", () => {
   const timer = views.boundedTask.openWaits[1]!.id;
   assert.deepEqual([1000, 1001].map((deadlineMs) => machine.awaited(views.boundedTask,
-    { kind: machine.ArrivalKind.Timer, key: machine.timerKey(timer, deadlineMs), timer, deadlineMs })), [views.boundedTask.openWaits[1], null]);
+    { key: machine.timerKey(timer, deadlineMs) })), [views.boundedTask.openWaits[1], null]);
   const effect = views.effectOpen.openWaits[0]!.id;
   const first = { kind: machine.ArrivalKind.Effect, key: machine.effectKey(effect, 0, null), effect, result: { kind: EffectResultKind.TechnicalFailure } } as const;
   assert.deepEqual([views.effectOpen, views.effectFailedRun, views.incidentOpen, views.effectRetried].map((view) => machine.awaited(view, first)), [views.effectOpen.openWaits[0], null, null, null]);
