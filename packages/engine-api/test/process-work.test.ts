@@ -106,6 +106,8 @@ test("completion through a locator the host holds no chain for is processUnknown
   assert.deepEqual(await completeWork({
     host, locator: engineProcessLocatorForCanonicalProcess(testPopulation, "nobody"), hostingProcessInstanceId: "nobody", completion }),
     { kind: "processUnknown", commandId: "complete-1", processInstanceId: "nobody" });
+  assert.deepEqual(await completeWork({ host, locator, hostingProcessInstanceId: "nobody", completion: { ...completion, taskId } }),
+    { kind: "processUnknown", commandId: "complete-1", processInstanceId: "nobody" }, "a locator minted for another instance");
 });
 
 test("a completion the chain has no room for at that moment is not taken, and a lost answer is thrown", async () => {
