@@ -36,7 +36,8 @@
  * registration is a barrier: an input's Update returns only once the registry acknowledged exactly the addresses then due,
  * none for an ended or halted instance, and no registration is outstanding, and a start's caller waits on the `settle`
  * Update it sends with the start, which also waits for the ingress's answer to the start's Signals, so a population
- * command sent after the caller saw the commit finds them and follows them.
+ * command sent after the caller saw the commit finds them and follows them. The ingress itself waits for no registration:
+ * a delivery and a population start answer in the Workflow Task that commits and hand it over (`Told`).
  *
  * The Signals a committed input throws are handed to the ingress after the registration, one emit at a time in commit
  * order. An emit the ingress cannot hold is deferred: the ingress keeps it in arrival order and accepts it once room
@@ -48,8 +49,8 @@
  *
  * No deadlock: an offer is one Activity whose ingress handler answers at once, and no handler of the chain waits for
  * room. A Run draining for Continue-As-New still registers and offers whatever a handler waits on, a commit made during
- * the drain included, before it ends. So the ingress fan-out's wait on a chain's `populationDeliver`, which waits on
- * registration, never waits on room the fan-out itself must free. Temporal's per-execution Update limits hold too: at
+ * the drain included, before it ends. The ingress fan-out waits on a chain's `populationDeliver`, which waits on nothing
+ * of the ingress. Temporal's per-execution Update limits hold too: at
  * most `updatesInFlight` caller Updates and `settle`s run at once and the ingress sends one Update at a time, so a
  * hand-back's wake finds one of the ten in-flight slots; and a Run continues as new by its Update count whether or not it
  * committed (`chainRolloverDue`).
@@ -116,6 +117,9 @@ import type {
   EmitVerdict,
   EmitWake,
   PopulationActivities,
+  RefusedRegistration,
+  RegistrationRequest,
+  Told,
   PopulationCarry,
   PopulationDelivery,
   PopulationScope,
@@ -147,6 +151,7 @@ import {
   populationSignalQuery,
   populationStartOutcomeQuery,
   populationStartedUpdate,
+  registrationRefusedUpdate,
   observationQuery,
   stateQuery,
   publicationQuery,
@@ -225,6 +230,9 @@ function hostScheduled(route: Route, scheduling: Scheduling): boolean {
   return assertNever(route);
 }
 
+/** An answer to the population with no registration beside it. */
+const alone = <O>(outcome: O): Told<O> => ({ outcome, registration: null });
+
 function commandResult(applied: Judged<unknown>, revision: number): CommandResult {
   return applied.committed
     ? { outcome: "committed", code: null, revision }
@@ -257,7 +265,7 @@ function admittedProgram<P, S, I>(port: KernelPort<P, S, I>, program: JsonValue)
 async function programRefused(args: Exclude<RunProcessArgs, { readonly kind: RunKind.Continue }>, code: string, failure: JsonValue): Promise<ProcessResult> {
   const outcome: ReachOutcome | null = args.kind === RunKind.PopulationStart ? { kind: "failed", failure } : null;
   setHandler(populationStartOutcomeQuery, (from) => textPage(outcome, from));
-  setHandler(populationStartedUpdate, () => outcome ?? { kind: "identityInUse" } as const);
+  setHandler(populationStartedUpdate, () => ({ outcome: outcome ?? { kind: "identityInUse" } as const, registration: null }));
   if (args.kind === RunKind.Start) setHandler(settleUpdate, () => { throw rejection(startNotCommitted); });
   await condition(allHandlersFinished);
   return { kind: ResultKind.Refused, code };
@@ -327,12 +335,32 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   /**
    * What a caller's input waits for: the registration, and the ingress's answer to every hand-off committed so far,
    * accepted or deferred. The ingress never refuses one, and a deferral holds no Update, since every later command waits
-   * behind it at the ingress. A population Update waits for the registration alone (`populationOwed`): its step's Signals
-   * go back in its answer, and the ingress that sent it may be busy with that very command.
+   * behind it at the ingress. A population Update waits for nothing: its step's Signals and its registration go back in its
+   * answer (`told`).
    */
   const answerOwed = (): boolean => populationOwed() || !allAnswered(held.emits, offers);
+  /** The registration of the addresses due at the current publication revision. */
+  const registrationDue = (now: { readonly state: S }, { deploymentId }: PopulationScope): RegistrationRequest["registration"] => ({
+    workflowId: workflowInfo().workflowId, processInstanceId: populationPort.instanceIdOf(now.state),
+    deploymentId, revision: log.cursor.revision, addresses: internStrings(addressesDue() as unknown as JsonValue),
+  });
+  /** The last registration an answer handed over, as canonical JSON. */
+  let handedOver: string | null = null;
   /**
-   * The barrier before every answer: `answer`, taken in the turn in which nothing is `owed`. Waking says only that nothing
+   * The answer to a population Update, in the turn that commits, so that no close comes between: with it goes the
+   * registration the registry has yet to acknowledge, and the ingress takes no other command before it made that. The main
+   * loop registers the same all the same, since an ingress may never collect the answer.
+   */
+  const told = <O>(outcome: O): Told<O> => {
+    if (instance === null || scope === null || !populationOwed()) return alone(outcome);
+    const registration = registrationDue(instance, scope);
+    handedOver = canonicalJson(registration as unknown as JsonValue);
+    return { outcome, registration };
+  };
+  /** Halts the instance for a registration refused with `code`: it never keeps a wait no command can reach. */
+  const haltUnregistered = (code: string): void => { halt ??= { commandId: "host:population", outcome: "unsupported", code }; };
+  /**
+   * The barrier before every answer to a caller: `answer`, taken in the turn in which nothing is `owed`. Waking says only that nothing
    * was owed when the condition was evaluated: a later job of the same activation may have committed since, and what one
    * wait brought may have been undone during the next, so the waiter looks again and one predicate names all it waits for.
    * An ended or halted chain owes the removal of its addresses, which the main loop makes before the Run ends, so the
@@ -464,24 +492,24 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     // One that is there before the start's verdict waits for it; a start that committed nothing leaves nobody to reach.
     if (instance === null && !notStarted) await condition(() => instance !== null || notStarted);
     const known = delivered(deliveryId);
-    if (known !== undefined) return known;
-    if (instance === null || over()) return { kind: "skipped" } as const;
+    if (known !== undefined) return told(known);
+    if (instance === null || over()) return alone({ kind: "skipped" });
     const origin = { kind: InputOrigin.Delivery, deliveryId } as const;
     const outcome = derivedRefusal(frame, origin, delivery) ?? (() => {
       const step = populationPort.populationReach(program, instance.state, delivery, instant());
       return step.kind === "skipped" ? step : reached(deliveryId, step, origin);
     })();
     if (outcome.kind !== "committed") held = withDelivery(held, deliveryId, outcome);
-    return answeredOnce(populationOwed, () => outcome);
+    return told(outcome);
   }));
+  setHandler(registrationRefusedUpdate, counted(({ code }: RefusedRegistration) => { haltUnregistered(code); }));
   setHandler(populationStartedUpdate, counted(async () => {
     // A directly started chain holds the identity: it never gets a start outcome, so the start is refused, not waited on.
-    if (startOutcome === null && args.kind !== RunKind.PopulationStart) return { kind: "identityInUse" } as const;
+    if (startOutcome === null && args.kind !== RunKind.PopulationStart) return alone({ kind: "identityInUse" });
+    // The Run's first Workflow Task takes the start and answers, whether the Update was there before it or not.
     await condition(() => startOutcome !== null);
-    return answeredOnce(populationOwed, () => {
-      if (startOutcome === null) throw new TypeError("population start without an outcome");
-      return startOutcome;
-    });
+    if (startOutcome === null) throw new TypeError("population start without an outcome");
+    return told(startOutcome);
   }));
 
   /** The Run's result when its start committed nothing, once every handler, a waiting `settle` included, finished. */
@@ -578,15 +606,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       const addresses = addressesDue();
       const before = registry;
       registry = { kind: "outstanding" };
+      const registration = registrationDue(instance, scope);
       const refused = await populationActivities().registerPopulation({
-        population: scope.population,
-        registration: {
-          workflowId: workflowInfo().workflowId, processInstanceId: populationPort.instanceIdOf(instance.state),
-          deploymentId: scope.deploymentId, revision: log.cursor.revision, addresses: internStrings(addresses as unknown as JsonValue),
-        },
+        population: scope.population, registration, handedOver: handedOver === canonicalJson(registration as unknown as JsonValue),
       });
       if (refused !== null) {
-        halt ??= { commandId: "host:population", outcome: "unsupported", code: refused };
+        haltUnregistered(refused);
         registry = before;
       } else {
         registry = { kind: "acknowledged", addresses: canonicalJson(addresses) };

@@ -27,8 +27,12 @@ import type {
   PopulationCommandOutcome,
   PopulationCommandRequest,
   PopulationDelivery,
+  NamedRegistration,
   PopulationStartAnswer,
+  RefusedRegistration,
+  RegistrationVerdict,
   ShardRegistrationRequest,
+  Told,
   SignalQuestion,
 } from "./population-contract.js";
 
@@ -79,6 +83,8 @@ export const settleUpdate = defineUpdate<number>("settle");
 export const registerDeploymentUpdate = defineUpdate<DeploymentAnswer, [DeploymentRequest]>("registerDeployment");
 /** A chain's registration; answers the ingress's refusal code, `null` when registered. */
 export const populationRegisterUpdate = defineUpdate<string | null, [KeyedRegistration]>("register");
+/** The verdict on a registration the chain handed over in its answer (`Told`), asked by its name instead of its addresses. */
+export const registrationVerdictUpdate = defineUpdate<RegistrationVerdict, [NamedRegistration]>("registrationVerdict");
 export const populationCommandUpdate = defineUpdate<PopulationCommandOutcome, [PopulationCommandRequest]>("command");
 export const populationEmitUpdate = defineUpdate<EmitVerdict, [EmitReference]>("emit");
 /** A command's recorded answer, `{kind: "pending"}` while queued or in flight, `{kind: "unknown"}` otherwise. */
@@ -115,7 +121,9 @@ export const populationSignalQuery = defineQuery<ChainSignalAnswer, [SignalQuest
 export const populationMessageQuery = defineQuery<PackedMessageScan, [publication: Wire]>("messageReceivers");
 /** The `HeldIntents` of the commit that reached `revision`, `null` once settled or never held. */
 export const pendingIntentsQuery = defineQuery<TextPage, [revision: number, from: number]>("pendingIntents");
-export const populationDeliverUpdate = defineUpdate<ReachOutcome, [PopulationDelivery]>("populationDeliver");
+export const populationDeliverUpdate = defineUpdate<Told<ReachOutcome>, [PopulationDelivery]>("populationDeliver");
+/** That the ingress was refused a registration the chain handed over, which halts the chain as its own refused one does. */
+export const registrationRefusedUpdate = defineUpdate<void, [RefusedRegistration]>("registrationRefused");
 export const emitSettledUpdate = defineUpdate<void, [revision: number]>("emitSettled");
 /** The ingress Run's hand-back of a chain's deferred emits as it continues as new. */
 export const emitWakeUpdate = defineUpdate<void, [EmitWake]>("emitWake");
@@ -123,7 +131,7 @@ export const emitWakeUpdate = defineUpdate<void, [EmitWake]>("emitWake");
  * The outcome of the chain's population start; sent with the start (Update-with-Start). A chain no population start
  * made answers `identityInUse` at once.
  */
-export const populationStartedUpdate = defineUpdate<PopulationStartAnswer>("populationStart");
+export const populationStartedUpdate = defineUpdate<Told<PopulationStartAnswer>>("populationStart");
 /** The chain's population start outcome, a `ReachOutcome`, `null` for a chain no population start made. */
 export const populationStartOutcomeQuery = defineQuery<TextPage, [from: number]>("populationStartOutcome");
 /**

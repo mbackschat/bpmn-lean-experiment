@@ -30,11 +30,13 @@ import {
   keyedRegistration,
   populationIngressWorkflowId,
   processInstanceWorkflowId,
+  refusedUpdateId,
   registrationUpdateId,
   registryShardOf,
   registryShardWorkflowId,
   settledUpdateId,
   startUpdateId,
+  verdictUpdateId,
 } from "./population-address.js";
 import { AnswerLostError, PopulationClient, readCommandRecord } from "./population-client.js";
 import {
@@ -50,7 +52,11 @@ import {
   type PopulationIngressArgs,
   type PopulationStartAnswer,
   type RegistryShardArgs,
+  type Handed,
+  type IdentifiedRegistration,
+  type RegistrationRequest,
   type ScanRequest,
+  type Told,
   type SnapshotRequest,
   type TimerFiringRequest,
 } from "./population-contract.js";
@@ -84,6 +90,8 @@ import {
   populationSignalQuery,
   populationStartOutcomeQuery,
   populationStartedUpdate,
+  registrationRefusedUpdate,
+  registrationVerdictUpdate,
   recordedAnswerQuery,
   registryIdentityLookupQuery,
   registryLookupQuery,
@@ -325,7 +333,7 @@ function failingForGood(error: unknown): never {
 async function deliveryRecorded({ args, taken }: ClosedRun, deliveryId: string): Promise<ReachOutcome | null | undefined> {
   const last = await taken(deliveryUpdateId(deliveryId));
   switch (last.kind) {
-    case "answered": return last.answer as ReachOutcome;
+    case "answered": return (last.answer as Told<ReachOutcome>).outcome;
     case "unanswered": return undefined;
     case "never": return args.kind === RunKind.Continue ? answerIn(args.carry, deliveryId) as ReachOutcome | null : null;
   }
@@ -340,7 +348,7 @@ async function startRecorded({ args, tasked, taken }: ClosedRun): Promise<ReachO
       // One that was handed over and never ran reached nobody, and nobody can start its identity again.
       if (!tasked) return { kind: "skipped" };
       const last = await taken(startUpdateId);
-      return last.kind === "answered" ? last.answer as ReachOutcome : undefined;
+      return last.kind === "answered" ? (last.answer as Told<ReachOutcome>).outcome : undefined;
     }
   }
 }
@@ -364,15 +372,24 @@ function closedStart(client: Client, workflowId: string): Promise<ReachOutcome |
  * What an earlier attempt of a population start did whose deployment is lost since, so no attempt can start the instance
  * any more: its Update is sent again to the chain that attempt may have started, under the same ID, and never starts one.
  */
-async function startedBefore(client: Client, workflowId: string): Promise<PopulationStartAnswer> {
+async function startedBefore(client: Client, workflowId: string): Promise<Handed<PopulationStartAnswer>> {
   const handle = client.workflow.getHandle(workflowId);
   try {
-    return await handle.executeUpdate(populationStartedUpdate, { updateId: startUpdateId });
+    return handed(await handle.executeUpdate(populationStartedUpdate, { updateId: startUpdateId }));
   } catch (error) {
     if (!(error instanceof WorkflowNotFoundError) && !await closedUnfinished(handle, error)) throw error;
-    return await unlessGone(() => closedStart(client, workflowId)) ?? { kind: "deploymentLost" };
+    return ofClosed(await unlessGone(() => closedStart(client, workflowId)) ?? { kind: "deploymentLost" });
   }
 }
+
+const identified = (registration: RegistrationRequest["registration"]): IdentifiedRegistration => {
+  const keyed = keyedRegistration({ ...registration, addresses: expandStrings(registration.addresses) as unknown as readonly WaitAddress[] });
+  return { id: registrationUpdateId(keyed), registration: keyed };
+};
+const handed = <O>({ outcome, registration }: Told<O>): Handed<O> =>
+  ({ outcome, registration: registration === null ? null : identified(registration) });
+/** What a closed chain left behind of its answer: no registration, since a chain that closes on its own withdrew it before. */
+const ofClosed = <O>(outcome: O): Handed<O> => ({ outcome, registration: null });
 
 /** The population a firing submits to, over the Activity's own client and Task Queue. */
 function firingPopulation(request: TimerFiringRequest): PopulationClient {
@@ -398,6 +415,7 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
     scanSnapshot: settling(activities.scanSnapshot),
     deliverPopulation: settling(activities.deliverPopulation),
     startPopulation: settling(activities.startPopulation),
+    refuseRegistration: settling(activities.refuseRegistration),
     readPopulationIntents: settling(activities.readPopulationIntents),
     settlePopulationEmit: settling(activities.settlePopulationEmit),
     registerPopulation: settling(activities.registerPopulation),
@@ -425,7 +443,7 @@ export function createPopulationActivities(): PopulationActivities {
       const { client } = Context.current();
       const delivery = { deliveryId: request.deliveryId, delivery: request.delivery };
       const handle = client.workflow.getHandle(request.workflowId);
-      const outcome = await unlessGone(async () => {
+      const told = await unlessGone(async () => {
         try {
           return await handle.executeUpdate(populationDeliverUpdate, { args: [delivery], updateId: deliveryUpdateId(request.deliveryId) });
         } catch (error) {
@@ -433,15 +451,15 @@ export function createPopulationActivities(): PopulationActivities {
           throw error;
         }
       });
-      if (outcome !== null) return outcome;
+      if (told !== null) return handed(told);
       // Temporal answers a repeated Update of a closed chain only from the Run that took it (Server 1.31.2,
       // `service/history/api/updateworkflow/api.go` 118-125; Verify 52050907871); a chain that continued as new since
-      // holds the outcome in the ledger it carried, and one that closed between its commit and its answer in its last
+      // holds the outcome in the ledger it carried, and one that closed before it answered in its last
       // Run's. A read that fails leaves that open, so it is repeated and never read as `gone`.
       const recorded = await unlessGone(() => committedBy(client, request.workflowId,
         async () => await readPages((from) => handle.query(recordedAnswerQuery, request.deliveryId, from)) as ReachOutcome | null,
         (run) => deliveryRecorded(run, request.deliveryId)));
-      return recorded ?? { kind: "gone" };
+      return ofClosed(recorded ?? { kind: "gone" });
     },
     startPopulation: async (request) => {
       const { client, info } = Context.current();
@@ -462,13 +480,13 @@ export function createPopulationActivities(): PopulationActivities {
         }),
       });
       try {
-        return await client.workflow.executeUpdateWithStart(populationStartedUpdate, { startWorkflowOperation: start, updateId: startUpdateId });
+        return handed(await client.workflow.executeUpdateWithStart(populationStartedUpdate, { startWorkflowOperation: start, updateId: startUpdateId }));
       } catch (error) {
         // The instance identity started once and its chain has closed: its recorded start answers again, and a closed
         // chain no population start made holds the identity as a running one does.
         const handle = client.workflow.getHandle(workflowId);
         if (!(error instanceof WorkflowExecutionAlreadyStartedError) && !await closedUnfinished(handle, error)) throw error;
-        return await closedStart(client, workflowId) ?? { kind: "identityInUse" };
+        return ofClosed(await closedStart(client, workflowId) ?? { kind: "identityInUse" });
       }
     },
     readPopulationIntents: async (request) => {
@@ -484,10 +502,21 @@ export function createPopulationActivities(): PopulationActivities {
         .executeUpdate(emitSettledUpdate, { args: [request.revision], updateId: settledUpdateId(request.revision) }));
     },
     registerPopulation: async (request) => {
-      const registration = keyedRegistration({ ...request.registration,
-        addresses: expandStrings(request.registration.addresses) as unknown as readonly WaitAddress[] });
-      return ingress(Context.current().client, request.population)
-        .executeUpdate(populationRegisterUpdate, { args: [registration], updateId: registrationUpdateId(registration) });
+      const { client, info } = Context.current();
+      const { id, registration } = identified(request.registration);
+      const { workflowId, processInstanceId, revision } = registration;
+      const handle = ingress(client, request.population);
+      // Only the first attempt asks by name: the ingress may keep it until the chain it is reaching has answered, and a later
+      // attempt waits for no one. The addresses then stand once more in the ingress's history, which its fence judges.
+      if (request.handedOver && info.attempt === 1) {
+        const verdict = await handle.executeUpdate(registrationVerdictUpdate, { args: [{ id, workflowId, processInstanceId, revision }], updateId: verdictUpdateId(id) });
+        if (verdict.kind === "decided") return verdict.refused;
+      }
+      return handle.executeUpdate(populationRegisterUpdate, { args: [registration], updateId: id });
+    },
+    refuseRegistration: async (request) => {
+      await unlessGone(() => Context.current().client.workflow.getHandle(request.workflowId)
+        .executeUpdate(registrationRefusedUpdate, { args: [request.refusal], updateId: refusedUpdateId(request.refusal.revision) }));
     },
     // While the ingress continues as new its validator rejects an emit, which fails this attempt as transport does, so
     // the retry reaches the next Run.

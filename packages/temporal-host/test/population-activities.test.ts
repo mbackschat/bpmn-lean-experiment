@@ -48,7 +48,8 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   readPopulationIntents: { workflowId: "chain", revision: 1 },
   settlePopulationEmit: { workflowId: "chain", revision: 1 },
   registerPopulation: { population: "p", registration: { workflowId: "chain", processInstanceId: "i", deploymentId: 1, revision: 1,
-    addresses: { strings: [], body: [] } } },
+    addresses: { strings: [], body: [] } }, handedOver: true },
+  refuseRegistration: { workflowId: "chain", refusal: { revision: 1, code: "host.population.registryShardFull" } },
   emitPopulation: { population: "p", reference: {}, handedBack: null } as never,
   wakePopulationEmit: { workflowId: "chain", wake: { run: "run", revisions: [1] } },
   startDeployment: { population: "p", deploymentId: 1, program: {}, summary: null },
@@ -108,7 +109,7 @@ test("a registration names the same Update ID at the ingress and at its shard on
     const activities = createPopulationActivities();
     for (let attempt = 0; attempt < 2; attempt += 1) {
       await new MockActivityEnvironment(undefined, { client: ingress.client })
-        .run(activities.registerPopulation, { population: "p", registration: { ...registration(revision), addresses: { strings: [], body: [] } } });
+        .run(activities.registerPopulation, { population: "p", registration: { ...registration(revision), addresses: { strings: [], body: [] } }, handedOver: false });
       await new MockActivityEnvironment(undefined, { client: shard.client })
         .run(activities.registerInShard, { population: "p", registration: registration(revision), admitsNew: true, keyRoom: 0 });
     }
@@ -118,6 +119,20 @@ test("a registration names the same Update ID at the ingress and at its shard on
   assert.ok(first.every((id) => typeof id === "string" && id === first[0]), JSON.stringify(first));
   const later = await ids(2);
   assert.notEqual(later[0], first[0]);
+});
+
+// The first attempt may be kept waiting for the chain's answer, so a later one must not ask by name again.
+test("a registration handed over is asked for by its name once, and sent whole where the ingress knows none", async () => {
+  const request = { population: "p", handedOver: true, registration: { workflowId: "chain", processInstanceId: "I", deploymentId: 1, revision: 1,
+    addresses: { strings: [], body: [] } } };
+  const asked = async (attempt: number, answer: unknown) => {
+    const { client, updateIds } = updateIdClient(answer);
+    const answered = await new MockActivityEnvironment({ attempt }, { client }).run(createPopulationActivities().registerPopulation, request);
+    return [answered, updateIds.map((id) => id?.split(":")[0])];
+  };
+  assert.deepEqual(await asked(1, { kind: "decided", refused: "full" }), ["full", ["verdict"]]);
+  assert.deepEqual((await asked(1, { kind: "unknown" }))[1], ["verdict", "register"]);
+  assert.deepEqual((await asked(2, null))[1], ["register"]);
 });
 
 // A reader compares the memo with what it expects the chain to run; without one the platform's History of such an instance
@@ -130,7 +145,7 @@ test("a population start retains the deployment and the instance it runs", async
       getHandle: () => ({ query: async () => ({}) }),
       executeUpdateWithStart: async (_update: unknown, options: (typeof started)[number]) => {
         started.push(options);
-        return { kind: "gone" };
+        return { outcome: { kind: "gone" }, registration: null };
       },
     },
   } as unknown as Client;
@@ -175,18 +190,21 @@ function closedChain(chain: { readonly lastRun: ReadonlyMap<string, unknown>; re
 const startedWith = (args: unknown) => ({ workflowExecutionStartedEventAttributes: { input: { payloads: [defaultPayloadConverter.toPayload(args)] } } });
 const completed = { workflowTaskCompletedEventAttributes: {} };
 
+/** What a chain answers the population, and what an Activity hands on, with no registration beside it. */
+const alone = (outcome: unknown) => ({ outcome, registration: null });
+
 // An Activity whose answer was lost runs again with the same request; a chain that closed meanwhile must not turn its
 // committed delivery into `gone`, which drops the Signals the delivery threw.
 test("a repeated delivery to a closed chain answers what the delivery did, whichever Run took it", async () => {
   const committed = { kind: "committed", instanceId: "Relay_1", intents: [{ address: "signal-two" }] };
-  const updates = new Map([[deliveryUpdateId("delivery"), committed]]);
+  const updates = new Map([[deliveryUpdateId("delivery"), alone(committed)]]);
   const ledger = new Map([["delivery", committed]]);
   const repeated = (chain: Parameters<typeof closedChain>[0]) => new MockActivityEnvironment(undefined, { client: closedChain(chain) })
     .run(createPopulationActivities().deliverPopulation, requests.deliverPopulation);
-  assert.deepEqual(await repeated({ lastRun: updates, ledger }), committed, "the last Run took it");
-  assert.deepEqual(await repeated({ lastRun: new Map(), ledger }), committed, "an earlier Run took it");
-  assert.deepEqual(await repeated({ lastRun: new Map(), ledger: new Map() }), { kind: "gone" }, "no Run took it");
-  assert.deepEqual(await repeated(null), { kind: "gone" }, "its history is no longer retained");
+  assert.deepEqual(await repeated({ lastRun: updates, ledger }), alone(committed), "the last Run took it");
+  assert.deepEqual(await repeated({ lastRun: new Map(), ledger }), alone(committed), "an earlier Run took it");
+  assert.deepEqual(await repeated({ lastRun: new Map(), ledger: new Map() }), alone({ kind: "gone" }), "no Run took it");
+  assert.deepEqual(await repeated(null), alone({ kind: "gone" }), "its history is no longer retained");
 });
 
 const failedUpdate = (cause: Error) => new WorkflowUpdateFailedError("Workflow Update failed", cause);
@@ -201,8 +219,8 @@ const deliveredAfter = (failure: Error, ledger: ReadonlyMap<string, unknown>, st
 for (const [how, failure, status] of [["terminated", unfinished, "TERMINATED"], ["cancelled", cancelled, "CANCELLED"]] as const) {
   test(`a delivery whose receiver was ${how} before it answered is what the receiver holds, or gone`, async () => {
     const committed = { kind: "committed", instanceId: "Relay_1", intents: [{ address: "signal-two" }] };
-    assert.deepEqual(await deliveredAfter(failure, new Map([["delivery", committed]]), status), committed);
-    assert.deepEqual(await deliveredAfter(failure, new Map(), status), { kind: "gone" });
+    assert.deepEqual(await deliveredAfter(failure, new Map([["delivery", committed]]), status), alone(committed));
+    assert.deepEqual(await deliveredAfter(failure, new Map(), status), alone({ kind: "gone" }));
   });
 }
 
@@ -284,11 +302,12 @@ test("a chain that answers no Query is read from what the server recorded of its
       const run = (client: Client) => new MockActivityEnvironment(undefined, { client })
         .run(createPopulationActivities()[name] as (request: unknown) => Promise<unknown>, requests[name]);
       const events = [startedWith(args), ...last === null ? [{}] : [{}, completed]];
-      const took = () => last === null ? assert.fail("a Run that completed no Workflow Task took nothing") : last instanceof Error ? Promise.reject(last) : Promise.resolve(last);
+      const shaped = name === "readPopulationIntents" ? (value: unknown) => value : alone;
+      const took = () => last === null ? assert.fail("a Run that completed no Workflow Task took nothing") : last instanceof Error ? Promise.reject(last) : Promise.resolve(shaped(last));
       const label = JSON.stringify([name, args, String(last)]);
       for (const status of ["COMPLETED", "FAILED", "CANCELLED", "TERMINATED", "TIMED_OUT"] as const) {
         if (answer === unknown) await assert.rejects(run(chain(status, events, took)), failure, label);
-        else assert.deepEqual(await run(chain(status, events, took)), answer, label);
+        else assert.deepEqual(await run(chain(status, events, took)), shaped(answer), label);
       }
       for (const status of ["RUNNING", "CONTINUED_AS_NEW", "PAUSED", "UNKNOWN"] as const) await assert.rejects(run(chain(status, events, took)), failure, status);
       if (last !== null && !(name === "startPopulation" && args !== byPopulation)) {
@@ -368,8 +387,8 @@ test("what a closed chain did is read whether it closed or not: its delivery, it
     read.push(query);
     return textPage(query === "pendingIntents" ? { intents: [] } : { kind: "committed" }, 0);
   });
-  assert.deepEqual(await run("deliverPopulation", requests.deliverPopulation), { kind: "committed" });
-  assert.deepEqual(await run("startPopulation", requests.startPopulation), { kind: "committed" });
+  assert.deepEqual(await run("deliverPopulation", requests.deliverPopulation), alone({ kind: "committed" }));
+  assert.deepEqual(await run("startPopulation", requests.startPopulation), alone({ kind: "committed" }));
   assert.deepEqual(await run("readPopulationIntents", requests.readPopulationIntents), { intents: [] });
   assert.deepEqual(read, ["recordedAnswer", "populationStartOutcome", "pendingIntents"]);
 });

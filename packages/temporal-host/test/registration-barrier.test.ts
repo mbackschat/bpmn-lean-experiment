@@ -2,7 +2,8 @@
  * The registration barrier (`workflow-host.ts`, `answeredOnce`): a caller's input is answered only once the registry
  * acknowledged exactly the addresses then due, no registration is outstanding and the ingress answered every hand-off. While one is, the registry holds the
  * value before it or its own, whatever the chain's state has become, so a population command sent after the answer could
- * miss a wait the caller saw open. The compiled Workflow runs on the real kernel over the stand-in for Temporal
+ * miss a wait the caller saw open. The population's own Updates wait for none of it: they hand the registration over
+ * (`Told`), and the ingress makes it before it goes on. The compiled Workflow runs on the real kernel over the stand-in for Temporal
  * (`temporal-stand-in.ts`), its registrations go to a real registry shard, and each test decides when a registration is
  * applied and when its answer arrives. What a test sends between two calls of `settle` is one activation.
  */
@@ -14,6 +15,7 @@ import { ActivityFailure, ApplicationFailure } from "@temporalio/workflow";
 import type { JsonValue } from "../src/port.ts";
 import type { ProcessResult, RunProcessArgs } from "../src/protocol.ts";
 import { boundarySequence, boundarySequenceThrowing, type Tasks } from "./fixtures/boundary-sequence.ts";
+import { receiver } from "./fixtures/closed-receiver.ts";
 import { TemporalStandIn } from "./temporal-stand-in.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
@@ -83,7 +85,7 @@ function hold(args: RunProcessArgs) {
     return sent;
   };
   return {
-    run, activities,
+    run, temporal, activities,
     settle: async (): Promise<void> => { await temporal.settle(); },
     /** How the first Run closed, `null` while it runs or once it continued as new. */
     ended: () => run.closed === null ? null : "error" in run.closed ? run.closed.error : run.closed.value as ProcessResult,
@@ -186,6 +188,58 @@ test("a registration that fails for good fails the Run, and no caller is told th
   const failure = run.ended();
   assert.ok(failure instanceof ActivityFailure);
   assert.deepEqual([failure.cause, ...sent.map(outcome)], [refused, null, null]);
+});
+
+/** The delivery of the Message `name` to the one wait of `run`'s instance for it. */
+function messageTo(run: ReturnType<typeof hold>, program: JsonValue, name: string): JsonValue {
+  const decoded = kernelPort.decodeProgram(program);
+  const { text } = run.temporal.peek(workflowId, "state", 0) as { readonly text: string };
+  const { command } = populationPort.decodeCommand("publish", { kind: "publish", commandId: name, address: { name }, criteria: [], variables: [], mode: "any" });
+  const found = populationPort.messageReceivers(decoded, kernelPort.decodeState(decoded, JSON.parse(text) as JsonValue), populationPort.publication(command));
+  assert.ok(found.kind === "receivers" && found.receivers.length === 1);
+  return { deliveryId: `${name}#1`, delivery: populationPort.messageDelivery(command, ...found.receivers[0]!) } as JsonValue;
+}
+type Answered = import("../src/population-contract.ts").Told<{ readonly kind: string }>;
+/** Each answer's outcome and how many addresses it hands over, `null` where it hands no registration over. */
+const handsOver = ({ answered }: { readonly answered: unknown }): unknown => {
+  const told = answered as Answered | null;
+  return told === null ? null : [told.outcome.kind, told.registration === null ? null : (expandStrings(told.registration.addresses) as readonly unknown[]).length];
+};
+
+test("a delivery is answered in the Workflow Task that commits it, whatever registration is under way, and a caller is not", async () => {
+  const { run, held } = await registered(receiver);
+  const first = run.update("populationDeliver", messageTo(run, receiver, "N"));
+  await run.settle();
+  assert.deepEqual(handsOver(first), ["committed", 1]);
+  const underWay = only(run);
+  const settle = run.update("settle");
+  const second = run.update("populationDeliver", messageTo(run, receiver, "Q"));
+  await run.settle();
+  assert.deepEqual([handsOver(second), settle.answered], [["committed", 0], null]);
+  assert.equal(only(run), underWay, "one registration is made at a time");
+  underWay.answer(held.apply(underWay));
+  await run.settle();
+  assert.deepEqual([held.finds("Q"), settle.answered], [["Q"], null], "the registry holds an address no longer due");
+  const last = only(run);
+  assert.deepEqual([underWay, last].map(({ request }) => (request as import("../src/population-contract.ts").RegistrationRequest).handedOver), [true, true]);
+  last.answer(held.apply(last));
+  await run.settle();
+  assert.deepEqual([held.finds("Q"), typeof settle.answered], [[], "number"]);
+});
+
+test("a delivery to a Run told to end is answered in the Workflow Task that commits it, and the Run ends once it registered", async () => {
+  const { run, held } = await registered(receiver);
+  run.run.info.continueAsNewSuggested = true;
+  const delivery = messageTo(run, receiver, "N");
+  const answered = run.update("populationDeliver", delivery);
+  await run.settle();
+  assert.deepEqual([handsOver(answered), run.continued()], [["committed", 1], null]);
+  only(run).answer(held.apply(only(run)));
+  await run.settle();
+  assert.equal(run.continued()?.kind, "continue");
+  const again = run.update("populationDeliver", delivery);
+  await run.settle();
+  assert.deepEqual([handsOver(again), run.activities.length], [["committed", null], 0], "the next Run owes nothing");
 });
 
 test("a Run continues as new only with a registration the registry acknowledged, which its successor takes as held", async () => {

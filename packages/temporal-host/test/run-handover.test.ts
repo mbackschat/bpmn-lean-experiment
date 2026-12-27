@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { Told } from "../src/population-contract.ts";
 import type { JsonValue, ReachOutcome } from "../src/port.ts";
 import type { RunProcessArgs } from "../src/protocol.ts";
 import { boundarySequence, boundarySequenceThrowing } from "./fixtures/boundary-sequence.ts";
@@ -81,7 +82,7 @@ test("a Message reaches a registered wait of a continued Run alike, before the R
   for (const early of [false, true]) {
     const run = chain(args);
     if (!early) await run.quiet();
-    const outcome = await run.update("populationDeliver", deliveryTo(args)) as ReachOutcome;
+    const { outcome } = await run.update("populationDeliver", deliveryTo(args)) as Told<ReachOutcome>;
     assert.deepEqual([outcome.kind, run.waits()], ["committed", ["OnBM"]], early ? "before" : "after");
   }
 });
@@ -92,12 +93,12 @@ test("before a continued Run's first task a delivery it answered gets that answe
   const answered = await carriedOver(program, ["populationDeliver", delivery]);
   const known = answered.carry.deliveries[0]?.[1];
   assert.equal(known?.kind, "committed");
-  assert.deepEqual(await chain(answered).update("populationDeliver", delivery), known);
+  assert.deepEqual(await chain(answered).update("populationDeliver", delivery), { outcome: known, registration: null });
 
   const throwing = await boundarySequenceThrowing("Z", ["B", ["M"]]);
   const missed = deliveryTo(await carriedOver(throwing));
   const over = chain(await carriedOver(throwing, ["command", completing("B")]));
-  assert.deepEqual(await over.update("populationDeliver", missed), { kind: "skipped" });
+  assert.deepEqual(await over.update("populationDeliver", missed), { outcome: { kind: "skipped" }, registration: null });
   assert.equal(over.status(), "completed");
 });
 
@@ -105,9 +106,9 @@ test("a delivery that is there before a start waits for its verdict: it reaches 
   const program = await boundarySequence("message", true, ["B", ["M"]]);
   const delivery = deliveryTo(await carriedOver(program));
   const started = chain(startOf(program));
-  assert.equal((await started.update("populationDeliver", delivery) as ReachOutcome).kind, "committed");
+  assert.equal((await started.update("populationDeliver", delivery) as Told<ReachOutcome>).outcome.kind, "committed");
   assert.deepEqual(started.waits(), ["OnBM"]);
   const refused = chain(startOf(program, [{ name: "x", value: { kind: "integer", value: "7" } }]));
-  assert.deepEqual(await refused.update("populationDeliver", delivery), { kind: "skipped" });
+  assert.deepEqual(await refused.update("populationDeliver", delivery), { outcome: { kind: "skipped" }, registration: null });
   assert.equal((refused.temporal.run("W")!.closed as { readonly value: { readonly kind: string } }).value.kind, "notStarted");
 });

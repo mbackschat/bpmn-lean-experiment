@@ -57,9 +57,9 @@ function scanning(identityBytes: number, command: { readonly commandId: string }
 const waiting = (instanceId: string, workflowId: string) => ({ workflowId, instanceId, refusesVariables: false,
   receivers: [JSON.parse(receiver.replaceAll("recalled_0", instanceId)) as Wire] });
 
-/** The ingress once it scanned the broadcast's 1,000 receivers. */
-function scanned(identityLength: number, workflowIdLength: number): State {
-  const chains = Array.from({ length: populationCapacity.receivers }, (_, index) =>
+/** The ingress once it scanned the broadcast's `count` receivers. */
+function scanned(identityLength: number, workflowIdLength: number, count: number = populationCapacity.receivers): State {
+  const chains = Array.from({ length: count }, (_, index) =>
     waiting(String(index).padStart(identityLength, "I"), String(index).padEnd(workflowIdLength, "w")));
   return population.answer(port, frame, scanning(identityLength), { kind: "signalScan", chains, starts: [] }, populationCapacity.receivers);
 }
@@ -366,6 +366,23 @@ test("the Run's history is kept for the receivers still needed, the addresses th
   const handling = fenceOf(state, program);
   await handling.accept({ bytes: 1, events: 0 }, () => assert.equal(handling.lacks(state, 0, noLoad, "receiver"), historyBudgetCode));
   assert.equal(handling.lacks(state, 0, noLoad, "receiver"), null);
+});
+
+test("a fresh Run holds 203 receivers of a 64 KiB broadcast, the addresses of a whole population beside them, and no more", () => {
+  const most = 203;
+  const lacks = (receivers: number) => {
+    const state = scanned(36, 85, receivers);
+    const { current } = state;
+    assert.ok(current?.item.kind === "command");
+    const empty = { ...current.item, command: "" };
+    const item = { ...empty, command: "x".repeat(65_536 - canonicalBytes(empty)) } as unknown as typeof current.item;
+    assert.equal(canonicalBytes(item), 65_536);
+    // No state is ever carried within this bound, so every receiver is needed.
+    const uncarried = { ...frame, continuationBytes: 1 };
+    const fence = new RunFence(port, uncarried, state, () => ({ bytes: chainCapacity.continuationBytes + 1_024, events: 6 }));
+    return fence.lacks({ ...state, current: { ...current, item } }, 0, noLoad, "receiver");
+  };
+  assert.deepEqual([lacks(most), lacks(most + 1)], [null, historyBudgetCode]);
 });
 
 test("the widest registration a population holds stands within the addresses kept for it", () => {

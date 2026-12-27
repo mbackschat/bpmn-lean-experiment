@@ -146,6 +146,49 @@ export type RegisteredAnswer = Extract<DeploymentAnswer, { readonly deploymentId
  */
 export type RegistrationAnswer = RegisteredAnswer | PopulationRefusal<DeploymentAnswer>;
 
+/**
+ * What a chain answers the population, in the Workflow Task that commits: the outcome and, where the registry has yet to
+ * acknowledge the addresses due, the registration of them, which the ingress makes itself. So the answer waits for nothing
+ * and stands in the Run's history as soon as the commit does.
+ */
+export interface Told<O> {
+  readonly outcome: O;
+  readonly registration: RegistrationRequest["registration"] | null;
+}
+
+/** What an Activity hands the ingress of it, the registration as the shards key it. */
+export interface Handed<O> {
+  readonly outcome: O;
+  readonly registration: IdentifiedRegistration | null;
+}
+
+/** A registration with its `registrationUpdateId`, which Workflow code cannot compute. */
+export interface IdentifiedRegistration {
+  readonly id: string;
+  readonly registration: KeyedRegistration;
+}
+
+/** A chain's registration that the ingress should have from the chain's answer, by its `registrationUpdateId`. */
+export interface NamedRegistration {
+  readonly id: string;
+  readonly workflowId: string;
+  readonly processInstanceId: string;
+  readonly revision: number;
+}
+
+/** What became of a registration asked by name; `unknown` where the ingress holds nothing of it, and the whole one follows. */
+export type RegistrationVerdict = { readonly kind: "decided"; readonly refused: string | null } | { readonly kind: "unknown" };
+
+export interface RefusedRegistration {
+  readonly revision: number;
+  readonly code: string;
+}
+
+export interface RegistrationRefusal {
+  readonly workflowId: string;
+  readonly refusal: RefusedRegistration;
+}
+
 /** One delivery to a chain; `deliveryId` is its Update ID and its key in the chain's delivery ledger. */
 export interface PopulationDelivery {
   readonly deliveryId: string;
@@ -214,6 +257,8 @@ export interface PopulationStartRequest {
 export interface RegistrationRequest {
   readonly population: string;
   readonly registration: Omit<ChainRegistration, "addresses"> & { readonly addresses: JsonValue };
+  /** Whether the chain handed it over in an answer (`Told`), so that its name should do. */
+  readonly handedOver: boolean;
 }
 
 /** An emit offer; `handedBack` is the ingress Run that last handed the chain's deferred emits back (`emitUpdateId`). */
@@ -330,8 +375,10 @@ export interface KeyShardWrite {
 export interface PopulationActivities {
   readonly scanPopulation: (request: ScanRequest) => Promise<ScanPage>;
   readonly scanSnapshot: (request: SnapshotRequest) => Promise<SnapshotPage>;
-  readonly deliverPopulation: (request: DeliverRequest) => Promise<ReachOutcome | { readonly kind: "gone" }>;
-  readonly startPopulation: (request: PopulationStartRequest) => Promise<PopulationStartAnswer>;
+  readonly deliverPopulation: (request: DeliverRequest) => Promise<Handed<ReachOutcome | { readonly kind: "gone" }>>;
+  readonly startPopulation: (request: PopulationStartRequest) => Promise<Handed<PopulationStartAnswer>>;
+  /** Tells a chain that the registration it handed over was refused, which halts it; one that no longer exists needs no word. */
+  readonly refuseRegistration: (request: RegistrationRefusal) => Promise<void>;
   readonly readPopulationIntents: (request: IntentsRequest) => Promise<HeldIntents | null>;
   readonly settlePopulationEmit: (request: IntentsRequest) => Promise<void>;
   /** Returns the ingress's refusal code, `null` when registered. */

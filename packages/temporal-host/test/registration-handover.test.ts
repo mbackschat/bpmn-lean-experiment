@@ -1,0 +1,184 @@
+/**
+ * The registration a chain hands to the population ingress with its answer (`Told`): the ingress makes it before it goes on,
+ * the chain makes the same one itself, and the registry ends with the chain's last word whichever comes first, is repeated
+ * or arrives late. The compiled Workflows, Activities and clients run on the stand-in for Temporal
+ * (`temporal-stand-in.ts`).
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { NamedRegistration } from "../src/population-contract.ts";
+import type { KeyedRegistration } from "../src/population-registry.ts";
+import { chainOf, hosted, reached, waitsAt } from "./fixtures/hosted-population.ts";
+
+const { RegistrationOrder } = await import(new URL("../dist/registration-order.js", import.meta.url).href) as typeof import("../src/registration-order.ts");
+const { populationIngressWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as typeof import("../src/population-address.ts");
+
+type World = Awaited<ReturnType<typeof hosted>>;
+const R = chainOf("R");
+/** What the chain of `R` sent the ingress under the name `update`, in the ingress's current Run. */
+const sentBy = ({ temporal }: World, update: string): number =>
+  [...temporal.run(populationIngressWorkflowId("P"))!.updates.values()].filter(({ name, args: [given] }) =>
+    name === update && (given as { readonly workflowId?: string }).workflowId === R).length;
+/** What the shard was told of `R` from the registration `from` on: how many addresses each held. */
+const toldOf = ({ atShard }: World, from = 0): readonly number[] => atShard.slice(from).filter(([chain]) => chain === R).map(([, , addresses]) => addresses);
+const hangs = (): Promise<never> => new Promise(() => undefined);
+const lets = ({ temporal }: World) => temporal.settle(() => false, { patient: false, limit: 3_000 });
+
+test("a delivery is answered without the chain's own registration, and the next command finds the wait it opened", async () => {
+  const world = await hosted();
+  world.registers(hangs);
+  assert.deepEqual(reached(await world.answer(world.publish("first", "N"))), ["committed", "R", [["delivered", "L"]]]);
+  assert.deepEqual(reached(await world.answer(world.publish("second", "Q"))), ["committed", "R", undefined]);
+});
+
+test("the next command waits until the registration handed over is in the registry", async () => {
+  const world = await hosted();
+  const { temporal, publish, refuses } = world;
+  world.registers(hangs);
+  const { promise, resolve } = Promise.withResolvers<null>();
+  refuses(({ workflowId }) => workflowId === R ? promise : null);
+  const from = world.atShard.length;
+  const first = publish("first", "N");
+  await lets(world);
+  assert.ok(waitsAt(temporal, "R", "Second"), "the chain committed");
+  assert.deepEqual([first.answer, toldOf(world, from)], [undefined, []], "the caller has no answer before the registry has the wait");
+  resolve(null);
+  assert.deepEqual(reached(await world.answer(first)), ["committed", "R", [["delivered", "L"]]]);
+  assert.deepEqual(toldOf(world, from), [1]);
+});
+
+test("a chain makes the registration it handed over by its name, and the shard is told once", async () => {
+  const world = await hosted();
+  const [from, whole] = [world.atShard.length, sentBy(world, "register")];
+  await world.answer(world.publish("first", "N"));
+  await lets(world);
+  assert.deepEqual([toldOf(world, from), sentBy(world, "register") - whole, sentBy(world, "registrationVerdict")], [[1], 0, 1]);
+});
+
+test("an ingress that continues as new between the answer and the chain's own registration loses no address", async () => {
+  const world = await hosted();
+  const { temporal, holds, rolls, publish, answer } = world;
+  const ingress = populationIngressWorkflowId("P");
+  holds(({ actor }) => actor.startsWith(`registerPopulation of ${R}`));
+  const first = publish("first", "N");
+  assert.ok(await temporal.settle(() => first.answer !== undefined, { patient: false }));
+  rolls(`task ${ingress}`);
+  const none = publish("none", "Nobody");
+  assert.ok(await temporal.settle(() => temporal.run(ingress)!.ordinal > 1, { limit: 2_000 }));
+  rolls(null);
+  assert.deepEqual(reached(await answer(none)), ["noMatch", undefined, undefined]);
+  assert.equal(sentBy(world, "registrationVerdict"), 0, "the chain's own registration is still to come");
+  holds(() => false);
+  await lets(world);
+  assert.deepEqual([sentBy(world, "registrationVerdict"), sentBy(world, "register")], [1, 1], "the new Run knows no name and is told the whole");
+  assert.deepEqual(reached(await answer(publish("second", "Q"))), ["committed", "R", undefined]);
+});
+
+test("a chain that asks by name before the ingress has its answer waits for that answer", async () => {
+  const world = await hosted();
+  const { temporal, holds, publish, answer } = world;
+  const whole = sentBy(world, "register");
+  holds(({ label }) => label.startsWith("answer of populationDeliver"));
+  const first = publish("first", "N");
+  assert.ok(await temporal.settle(() => sentBy(world, "registrationVerdict") === 1, { patient: false }));
+  await temporal.settle(() => first.answer !== undefined, { patient: false, limit: 200 }).catch(() => false);
+  holds(() => false);
+  assert.deepEqual(reached(await answer(first)), ["committed", "R", [["delivered", "L"]]]);
+  await lets(world);
+  assert.equal(sentBy(world, "register") - whole, 0);
+});
+
+test("a refused registration halts its chain before the population goes on, and the chain withdraws", async () => {
+  const world = await hosted();
+  const { temporal, publish, answer, refuses, holds } = world;
+  holds(({ actor }) => actor.startsWith(`registerPopulation of ${R}`));
+  refuses(({ workflowId, addresses }) => workflowId === R && addresses.length > 0 ? "host.population.registryShardFull" : null);
+  assert.deepEqual(reached(await answer(publish("first", "N"))), ["committed", "R", [["delivered", "L"]]]);
+  const { text } = temporal.peek(R, "hostView", 0) as { readonly text: string };
+  assert.deepEqual((JSON.parse(text) as { readonly halt: unknown }).halt, { commandId: "host:population", outcome: "unsupported", code: "host.population.registryShardFull" });
+  assert.equal(sentBy(world, "registrationVerdict"), 0, "the chain has it from the ingress, and did not ask yet");
+  refuses(() => null);
+  holds(() => false);
+  assert.deepEqual(reached(await answer(publish("second", "Q"))), ["noMatch", undefined, undefined]);
+  await lets(world);
+  assert.equal(temporal.run(R)?.status, "COMPLETED");
+  assert.equal(toldOf(world).at(-1), 0);
+});
+
+test("an answer that arrives after the instance ended puts no address back", async () => {
+  const world = await hosted();
+  const { temporal, publish, deliver, answer, loses, registers } = world;
+  // Its first attempt fails, and the next waits for no answer.
+  let attempts = 0;
+  registers((make) => (attempts += 1) === 1 ? Promise.reject(new Error("the attempt was lost")) : make());
+  let losses = 0;
+  loses(({ label }) => label === `answer of populationDeliver ${R}` && (losses += 1) <= 3);
+  const sent = publish("first", "N");
+  assert.ok(await temporal.settle(() => waitsAt(temporal, "R", "Second")));
+  assert.equal((await answer(deliver("R", "Second", "Q"))).outcome, "committed");
+  assert.ok(await temporal.settle(() => temporal.run(R)!.status === "COMPLETED"));
+  assert.deepEqual([losses < 4, sent.answer, toldOf(world).at(-1)], [true, undefined, 0], "the ingress still waits for the answer");
+  assert.deepEqual(reached(await answer(sent)), ["committed", "R", [["delivered", "L"]]]);
+  await lets(world);
+  assert.equal(toldOf(world).at(-1), 0, "the last word at the shard is the removal");
+});
+
+/** An order over a shard that answers when told to; `reached` is the chain under way. */
+function order(kept = 2) {
+  const arrived: { readonly revision: number; readonly addresses: number; readonly answer: (refused: string | null) => void }[] = [];
+  const world = { reached: null as string | null };
+  const taken = new RegistrationOrder((registration) => new Promise((answer) => {
+    arrived.push({ revision: registration.revision, addresses: registration.addresses.length, answer });
+  }), () => world.reached, kept);
+  const named = (workflowId: string, revision: number, addresses: number): NamedRegistration =>
+    ({ id: `${workflowId}#${String(revision)}#${String(addresses)}`, workflowId, processInstanceId: workflowId, revision });
+  const take = (workflowId: string, revision: number, addresses: number, handedOver = false) => {
+    const registration: KeyedRegistration = { workflowId, processInstanceId: workflowId, deploymentId: 1, revision,
+      addresses: Array.from({ length: addresses }, (_, index) => ({ signal: String(index) })) };
+    return taken.take({ id: named(workflowId, revision, addresses).id, registration }, handedOver);
+  };
+  return { arrived, world, take, verdict: (workflowId: string, revision: number, addresses: number) => taken.verdict(named(workflowId, revision, addresses)) };
+}
+const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+const atShard = ({ arrived }: ReturnType<typeof order>): unknown => arrived.map(({ revision, addresses }) => [revision, addresses]);
+
+test("one chain's registrations reach the shard one at a time, in the order taken, and an older one not at all", async () => {
+  const held = order();
+  const verdicts = [held.take("W", 1, 1), held.take("W", 3, 2), held.take("W", 2, 1), held.take("W", 3, 2)];
+  await turn();
+  assert.deepEqual(atShard(held), [[1, 1]], "the second waits for the first");
+  held.arrived[0]!.answer("refused first");
+  await turn();
+  assert.deepEqual(atShard(held), [[1, 1], [3, 2]]);
+  held.arrived[1]!.answer(null);
+  assert.deepEqual(await Promise.all(verdicts), ["refused first", null, null, null]);
+});
+
+test("a withdrawal is newer than the registration of its revision, and never the other way round", async () => {
+  const held = order();
+  held.world.reached = "W";
+  void held.take("W", 1, 1);
+  void held.take("W", 1, 0);
+  void held.take("W", 1, 1);
+  held.arrived[0]!.answer("refused");
+  await turn();
+  held.arrived[1]!.answer(null);
+  await turn();
+  void held.take("W", 1, 1);
+  await turn();
+  assert.deepEqual(atShard(held), [[1, 1], [1, 0]]);
+});
+
+test("the verdicts kept are those on what chains handed over, the newest first to stay", async () => {
+  const held = order(2);
+  for (const [chain, handedOver] of [["A", true], ["own", false], ["B", true], ["C", true]] as const) {
+    void held.take(chain, 1, 1, handedOver);
+    held.arrived.at(-1)!.answer(chain);
+    await turn();
+  }
+  assert.deepEqual([held.verdict("A", 1, 1), held.verdict("own", 1, 1)], [null, null]);
+  assert.deepEqual([await held.verdict("B", 1, 1), await held.verdict("C", 1, 1)], ["B", "C"]);
+  assert.equal(held.verdict("C", 1, 2), null, "other addresses at the same revision, as after a Reset, are not what the registry holds");
+  assert.equal(await held.verdict("C", 0, 1), "C", "an older one is overtaken");
+});

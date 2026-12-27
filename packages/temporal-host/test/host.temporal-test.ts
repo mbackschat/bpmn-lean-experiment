@@ -16,7 +16,7 @@ import { after, before, test } from "node:test";
 import { assembleProgram, kernelProfileOptions, readKernelProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
 import { admit, decodeProgram, runScenario as runKernelScenario, startedInstanceId, timerInstanceId } from "@bpmn-lean/kernel";
 import { Context } from "@temporalio/activity";
-import { ApplicationFailure, QueryNotRegisteredError, ServiceError, WorkflowNotFoundError, WorkflowUpdateFailedError, isGrpcServiceError, type WorkflowHandle } from "@temporalio/client";
+import { ApplicationFailure, QueryNotRegisteredError, ServiceError, WorkflowNotFoundError, WorkflowUpdateFailedError, WorkflowUpdateStage, isGrpcServiceError, type WorkflowHandle } from "@temporalio/client";
 import { MockActivityEnvironment, type TestWorkflowEnvironment } from "@temporalio/testing";
 import { Worker } from "@temporalio/worker";
 
@@ -47,7 +47,7 @@ const { createPopulationActivities } = await import(new URL("../dist/population-
   typeof import("../src/population-activities.ts");
 const { deliveryUpdateId, deploymentWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
-const { deliverUpdate, emitSettledUpdate, populationDeliverUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
+const { deliverUpdate, emitSettledUpdate, populationDeliverUpdate, settleUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
 
 const projectRoot = new URL("../../../", import.meta.url);
 const taskQueue = "bpmn-lean-temporal-host-test";
@@ -295,7 +295,7 @@ for (const [run, historyEventBudget] of [["the Run that closed", null], ["an ear
       delivery: { signal: { address: { tag: "named", name: "signal-one" }, variables: [], issuer: null,
         target: { processInstanceId: instanceId, element: "CatchRelaySignalOne", activation: 1 } } },
     });
-    const lost = await deliver();
+    const { outcome: lost } = await deliver();
     assert.ok(lost.kind === "committed" && lost.intents.length === 1, JSON.stringify(lost));
     const lastRunTookIt = async (): Promise<boolean> => (await environment.client.workflow.getHandle(id).fetchHistory()).events
       ?.some((event) => event.workflowExecutionUpdateAcceptedEventAttributes?.protocolInstanceId === deliveryUpdateId(deliveryId)) ?? false;
@@ -303,15 +303,15 @@ for (const [run, historyEventBudget] of [["the Run that closed", null], ["an ear
     assert.equal((await client.command(id, completeTask("acknowledge", "Acknowledge", 1))).outcome, "committed");
     assert.equal((await client.result(id)).kind, ResultKind.Ended);
     assert.equal(await lastRunTookIt(), historyEventBudget === null, "the Run that took the delivery");
-    assert.deepEqual(await deliver(), lost);
+    assert.deepEqual((await deliver()).outcome, lost);
     finished.push(id);
   });
 }
 
-// A receiver answers a delivery once its addresses are registered, so a Worker whose registration never ends for it holds
-// it between its commit and its answer. Temporal then fails the accepted Update, for every repeat as well, and the
-// ingress goes on with what the closed chain holds (`closed-receiver.test.ts` decides the orders).
-test("closed receiver: a population whose receiver is terminated before it answers its delivery delivers its Signals and serves the next command", async () => {
+// A receiver answers a delivery with its commit, though a Worker never ends the registration of its waits, and the ingress
+// goes on (`closed-receiver.test.ts` decides the orders). A caller's Update waits for that registration, and Temporal fails
+// the accepted one when the Run closes, for every repeat as well.
+test("closed receiver: a population whose receiver is terminated before it registers its waits delivers its Signals and serves the next command", async () => {
   const queue = `${taskQueue}-closed-receiver`;
   let held: string | null = null;
   const activities = createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 });
@@ -342,21 +342,17 @@ test("closed receiver: a population whose receiver is terminated before it answe
       return [kind, target?.processInstanceId, cascade?.map((entry) => entry.kind)];
     };
     held = chains.receiver;
-    const first = publish("first", "N");
-    first.catch(() => undefined);
-    await until("the delivery's commit", () => processes.hostView(chains.receiver),
-      (snapshot) => snapshot.view?.openWaits.some((wait) => wait.id.elementId === "Second") ?? false);
+    assert.deepEqual(await publish("first", "N"), ["committed", "receiver", ["delivered"]], "the delivery waits for no registration of the receiver");
     const chain = environment.client.workflow.getHandle(chains.receiver);
-    const taken = ((await chain.fetchHistory()).events ?? []).flatMap((event) => event.workflowExecutionUpdateAcceptedEventAttributes ?? [])
-      .filter((accepted) => accepted.acceptedRequest?.input?.name === populationDeliverUpdate.name);
-    assert.equal(taken.length, 1, "the receiver accepted the delivery");
-    await chain.terminate("the receiver goes before it answers");
-    assert.deepEqual(await first, ["committed", "receiver", ["delivered"]]);
+    // A caller's Update does wait for it, so this one is accepted and unanswered as the receiver goes.
+    const unanswered = await chain.startUpdate(settleUpdate, { updateId: "unanswered", waitForStage: WorkflowUpdateStage.ACCEPTED });
+    await chain.terminate("the receiver goes before it registers its waits");
     assert.deepEqual(await publish("second", "Z"), ["committed", "listener", undefined]);
     // The rule the stand-in states for a closed Run's accepted Update (`temporal-stand-in.ts`, `endUpdates`).
-    await assert.rejects(chain.executeUpdate(populationDeliverUpdate, { args: [{} as never], updateId: taken[0]?.protocolInstanceId ?? "" }),
-      (error: unknown) => error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
+    for (const ask of [() => unanswered.result(), () => chain.executeUpdate(settleUpdate, { updateId: "unanswered" })]) {
+      await assert.rejects(ask, (error: unknown) => error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
         error.cause.type === "AcceptedUpdateCompletedWorkflow");
+    }
   } finally {
     holding.shutdown();
     await polling;
@@ -606,7 +602,7 @@ for (const [how, close, serving, refusal] of unreadable) {
       delivery: { signal: { address: { tag: "named", name: "signal-one" }, variables: [], issuer: null,
         target: { processInstanceId: instanceId, element: "CatchRelaySignalOne", activation: 1 } } },
     });
-    const lost = await (await workerOf(queue)).runUntil(async () => {
+    const { outcome: lost } = await (await workerOf(queue)).runUntil(async () => {
       assert.equal((await processes.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: 5 },
         start: { kind: "start", commandId: "start", instanceId, variables: [] } })).outcome, "committed");
       const answer = await deliver("taken");
@@ -618,8 +614,8 @@ for (const [how, close, serving, refusal] of unreadable) {
     await close(chain, queue);
     await serving(async () => {
       await assert.rejects(processes.hostView(id), refusal);
-      assert.deepEqual(await deliver("taken"), lost);
-      assert.deepEqual(await deliver("another"), { kind: "gone" });
+      assert.deepEqual(await deliver("taken"), { outcome: lost, registration: null });
+      assert.deepEqual(await deliver("another"), { outcome: { kind: "gone" }, registration: null });
     }, queue);
   });
 }
