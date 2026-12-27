@@ -112,7 +112,7 @@ if (baseUrl === undefined) {
       catalogs: { readHumanTaskCatalog: async () => catalog("Review\u0000task") },
       maxTasks: 10,
     });
-    const prepared = await step.prepare(Buffer.from("é😀\u0000z", "utf8"));
+    const prepared = await step.prepare(Buffer.from("é😀\u0000z", "utf8"), { deadlineEpochMs: Date.now() + 10_000 });
     assert.equal(prepared.kind, PostgresqlWorkSnapshotStepKind.Complete);
     assert.equal(gatewayCalls, 1);
     assert.equal(await scalar(runtime, "SELECT count(*)::text AS value FROM bpmn_platform.work_snapshot_tasks"), "0");
@@ -234,7 +234,7 @@ if (baseUrl === undefined) {
         gateway: { observeOpenWork: async () => ({ status: "open", openUserTasks: tasks, unsupportedTasks: notices }) },
         catalogs: { readHumanTaskCatalog: async () => null },
         maxTasks: 10,
-      }).prepare(key);
+      }).prepare(key, { deadlineEpochMs: Date.now() + 10_000 });
       if (step.kind !== PostgresqlWorkSnapshotStepKind.Complete) assert.fail("the item did not complete");
       await runtime.transaction(step.apply);
       for (const text of damages) await runtime.query({ text });
@@ -319,7 +319,7 @@ if (baseUrl === undefined) {
     );
   });
 
-  test("unknown observations retry and stale callbacks cannot replace a newer generation", async () => {
+  test("an instance without an answer stays undecided and stale callbacks cannot replace a newer generation", async () => {
     await resetDatabase(runtime);
     const repository = new PostgresqlWorkRepository(runtime);
     await repository.recordConfirmedProcessInstance(publication("stale\u0000process"));
@@ -330,20 +330,20 @@ if (baseUrl === undefined) {
       5_000,
     );
     assert.ok(key !== undefined);
-    const retry = await new PostgresqlWorkSnapshotRecoveryStep({
+    const unanswered = await new PostgresqlWorkSnapshotRecoveryStep({
       runtime,
       gateway: { observeOpenWork: async () => ({ status: "unknown" }) },
       catalogs: { readHumanTaskCatalog: async () => null },
       maxTasks: 10,
-    }).prepare(key);
-    assert.equal(retry.kind, PostgresqlWorkSnapshotStepKind.Retry);
+    }).prepare(key, { deadlineEpochMs: Date.now() + 10_000 });
+    assert.equal(unanswered.kind, PostgresqlWorkSnapshotStepKind.Undecided);
     const damaged = await new PostgresqlWorkSnapshotRecoveryStep({
       runtime,
       gateway: { observeOpenWork: async () => ({ status: "unreadable", cause: new TypeError("damaged") }) },
       catalogs: { readHumanTaskCatalog: async () => null },
       maxTasks: 10,
-    }).prepare(key);
-    assert.equal(damaged.kind, PostgresqlWorkSnapshotStepKind.Fail);
+    }).prepare(key, { deadlineEpochMs: Date.now() + 10_000 });
+    assert.equal(damaged.kind, PostgresqlWorkSnapshotStepKind.Complete, "an unreadable answer is an answer");
     assert.equal(await scalar(runtime, "SELECT count(*)::text AS value FROM bpmn_platform.work_snapshot_tasks"), "0");
 
     const oldStep = await openStep(runtime, key, "Old");
@@ -509,7 +509,7 @@ if (baseUrl === undefined) {
   });
 }
 
-const noWork = { tasks: [], unsupportedTasks: [] };
+const noWork = { tasks: [], unsupportedTasks: [], unread: [] };
 
 async function completeOpenCandidates(
   runtime: PostgresqlRuntime,
@@ -536,7 +536,7 @@ async function openStep(runtime: PostgresqlRuntime, key: Uint8Array, name: strin
     },
     catalogs: { readHumanTaskCatalog: async () => null },
     maxTasks: 10,
-  }).prepare(key);
+  }).prepare(key, { deadlineEpochMs: Date.now() + 10_000 });
 }
 
 function publication(processInstanceId: string) {

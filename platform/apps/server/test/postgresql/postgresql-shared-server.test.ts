@@ -467,7 +467,7 @@ async function completeStructuredWorkSnapshot(
         await definitions.getHumanTaskCatalog(identity),
     },
     maxTasks: 10,
-  }).prepare(keys[0]!);
+  }).prepare(keys[0]!, { deadlineEpochMs: Date.now() + 10_000 });
   assert.equal(prepared.kind, PostgresqlWorkSnapshotStepKind.Complete);
   if (prepared.kind !== PostgresqlWorkSnapshotStepKind.Complete) {
     assert.fail("structured Work snapshot was not prepared");

@@ -6,6 +6,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   HumanTaskCatalogBindingIdentityV1,
+  PublicUnreadInstance,
   PublicUnsupportedTask,
   PublicWorkTask,
   PublicWorkTaskId,
@@ -56,6 +57,8 @@ export type SystemWorkTask = Readonly<{
 export type SystemWorkSnapshot = Readonly<{
   tasks: readonly SystemWorkTask[];
   unsupportedTasks: readonly PublicUnsupportedTask[];
+  /** The open instances whose tasks are missing here, because they could not be read. */
+  unread: readonly PublicUnreadInstance[];
 }>;
 
 export type ActorVisibleSystemWorkTask = SystemWorkTask & Readonly<{
@@ -204,7 +207,7 @@ export class WorkService {
       }
     }
     if (tasks.length + unsupportedTasks.length > this.#options.limits.maxTasks) throw new WorkSnapshotUnavailableError();
-    return { tasks, unsupportedTasks };
+    return { tasks, unsupportedTasks, unread: [] };
   }
 
   async listTasks(): Promise<WorkTaskSnapshot> {

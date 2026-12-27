@@ -1,3 +1,4 @@
+import { UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { PublicWorkTask, UnsupportedTask } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -47,12 +48,16 @@ export const WorkSnapshotObservationKind = {
   Open: "open",
   Closed: "closed",
   RetainedClosed: "retainedClosed",
+  Unreadable: "unreadable",
 } as const;
 
 export type WorkSnapshotObservationKind =
   typeof WorkSnapshotObservationKind[keyof typeof WorkSnapshotObservationKind];
 
-/** Reads one exact pending item and its current registration without holding a lock. */
+/**
+ * Reads the item of an instance the present generation still asks, and its current registration, without holding a lock.
+ * The present generation is the one being built, or else the complete one. `null` when another worker settled the item.
+ */
 export async function readPreparedWorkSnapshotItem(
   session: PostgresqlSession,
   processInstanceId: string,
@@ -67,6 +72,7 @@ export async function readPreparedWorkSnapshotItem(
         item.expected_work_locator,
         item.expected_observation,
         item.state AS item_state,
+        item.observed_at AS item_observed_at,
         process.process_instance_id,
         process.public_instance_json,
         process.work_locator,
@@ -74,7 +80,7 @@ export async function readPreparedWorkSnapshotItem(
         process.population_ordinal AS current_population_ordinal
       FROM bpmn_platform.work_snapshot_control AS control
       JOIN bpmn_platform.work_snapshot_generation_items AS item
-        ON item.generation = control.building_generation
+        ON item.generation = COALESCE(control.building_generation, control.completed_generation)
       JOIN bpmn_platform.work_processes AS process
         ON process.process_instance_id = item.process_instance_id
       WHERE control.singleton = true
@@ -84,7 +90,8 @@ export async function readPreparedWorkSnapshotItem(
   });
   const row = result.rows[0];
   if (row === undefined) return null;
-  if (result.rows.length !== 1 || row.item_state !== "pending") {
+  if (result.rows.length === 1 && isAnswered(row)) return null;
+  if (result.rows.length !== 1 || (row.item_state !== "pending" && row.item_state !== "unread")) {
     throw new PostgresqlWorkSnapshotStoredValueError();
   }
   try {
@@ -142,14 +149,13 @@ export async function applyPreparedWorkSnapshot(
   }
   const control = await session.query({
     text: `
-      SELECT building_generation
+      SELECT COALESCE(building_generation, completed_generation) AS present_generation
       FROM bpmn_platform.work_snapshot_control
       WHERE singleton = true
       FOR UPDATE
     `,
   });
-  const building = nullablePositive(control.rows[0]?.building_generation);
-  if (building !== prepared.generation) return;
+  if (nullablePositive(control.rows[0]?.present_generation) !== prepared.generation) return;
 
   const generation = await session.query({
     text: `
@@ -161,8 +167,7 @@ export async function applyPreparedWorkSnapshot(
     values: [prepared.generation],
   });
   const generationRow = generation.rows[0];
-  if (generationRow === undefined || generationRow.state !== "building") return;
-  validateGenerationCounts(generationRow, prepared.populationOrdinal);
+  if (generationRow === undefined || (generationRow.state !== "building" && generationRow.state !== "completed")) return;
 
   const item = await session.query<PostgresqlRow & SnapshotItemColumns>({
     text: `
@@ -173,7 +178,8 @@ export async function applyPreparedWorkSnapshot(
         expected_public_instance_json,
         expected_work_locator,
         expected_observation,
-        state AS item_state
+        state AS item_state,
+        observed_at AS item_observed_at
       FROM bpmn_platform.work_snapshot_generation_items
       WHERE generation = $1 AND population_ordinal = $2
       FOR UPDATE
@@ -181,8 +187,13 @@ export async function applyPreparedWorkSnapshot(
     values: [prepared.generation, prepared.populationOrdinal],
   });
   const itemRow = item.rows[0];
-  if (itemRow === undefined || itemRow.item_state === "succeeded") return;
-  if (itemRow.item_state !== "pending") throw new PostgresqlWorkSnapshotStoredValueError();
+  if (itemRow === undefined || isAnswered(itemRow)) return;
+  // The answer of an instance the list went on without replaces its mark, in the complete generation too.
+  const counted = itemRow.item_state === "unread";
+  if (!counted) {
+    if (itemRow.item_state !== "pending" || generationRow.state !== "building") throw new PostgresqlWorkSnapshotStoredValueError();
+    validateGenerationCounts(generationRow, prepared.populationOrdinal);
+  }
   const retainedExpected = decodeExpectedRegistration(itemRow);
   if (!sameJson(retainedExpected, prepared.expectedRegistration)) {
     throw new PostgresqlWorkSnapshotStoredValueError();
@@ -259,9 +270,11 @@ export async function applyPreparedWorkSnapshot(
     });
   }
 
-  const nextObservation = observation === WorkSnapshotObservationKind.Open
-    ? "active"
-    : "closed";
+  // An unreadable answer tells nothing of the registration, which keeps what is known of it.
+  const unreadable = observation === WorkSnapshotObservationKind.Unreadable;
+  const nextObservation = unreadable
+    ? current.observation
+    : observation === WorkSnapshotObservationKind.Open ? "active" : "closed";
   const changedRegistration = await session.query({
     text: `
       UPDATE bpmn_platform.work_processes
@@ -274,16 +287,18 @@ export async function applyPreparedWorkSnapshot(
     throw new PostgresqlWorkSnapshotStoredValueError();
   }
 
-  const succeeded = await session.query({
+  const settled = await session.query({
     text: `
       UPDATE bpmn_platform.work_snapshot_generation_items
-      SET state = 'succeeded',
+      SET state = $6,
           observed_at = CASE WHEN $3 THEN clock_timestamp() ELSE NULL END,
           expected_observation = $4,
-          unsupported_tasks_json = $5
+          unsupported_tasks_json = $5,
+          unread_cause = $7,
+          unread_since_at = CASE WHEN $7::text IS NULL THEN NULL ELSE COALESCE(unread_since_at, clock_timestamp()) END
       WHERE generation = $1
         AND population_ordinal = $2
-        AND state = 'pending'
+        AND state IN ('pending', 'unread')
     `,
     values: [
       prepared.generation,
@@ -291,10 +306,13 @@ export async function applyPreparedWorkSnapshot(
       observation !== WorkSnapshotObservationKind.RetainedClosed,
       nextObservation,
       JSON.stringify(unsupportedTasks),
+      unreadable ? "unread" : "succeeded",
+      unreadable ? UnreadCause.Unreadable : null,
     ],
   });
-  if (succeeded.rowCount !== 1) throw new PostgresqlWorkSnapshotStoredValueError();
-  const counted = await session.query({
+  if (settled.rowCount !== 1) throw new PostgresqlWorkSnapshotStoredValueError();
+  if (counted) return;
+  const changedCount = await session.query({
     text: `
       UPDATE bpmn_platform.work_snapshot_generations
       SET succeeded_count = succeeded_count + 1
@@ -302,8 +320,13 @@ export async function applyPreparedWorkSnapshot(
     `,
     values: [prepared.generation],
   });
-  if (counted.rowCount !== 1) throw new PostgresqlWorkSnapshotStoredValueError();
+  if (changedCount.rowCount !== 1) throw new PostgresqlWorkSnapshotStoredValueError();
   await completeWorkSnapshotGenerationIfReady(session, prepared.generation);
+}
+
+/** Whether the item needs no further question in its generation: it was read, or the engine's answer was unreadable. */
+function isAnswered(row: SnapshotItemColumns): boolean {
+  return row.item_state === "succeeded" || (row.item_state === "unread" && row.item_observed_at !== null);
 }
 
 function normalizePreparedTasks(
@@ -371,7 +394,7 @@ function validateGenerationCounts(row: PostgresqlRow, ordinal: number): void {
 function nullablePositive(value: unknown): number | null {
   if (value === null || value === undefined) return null;
   try {
-    return requirePositiveSafeInteger(numeric(value), "building generation");
+    return requirePositiveSafeInteger(numeric(value), "present generation");
   } catch {
     throw new PostgresqlWorkSnapshotStoredValueError();
   }
@@ -389,4 +412,5 @@ type SnapshotItemColumns = Readonly<{
   expected_work_locator: unknown;
   expected_observation: unknown;
   item_state: unknown;
+  item_observed_at: unknown;
 }>;

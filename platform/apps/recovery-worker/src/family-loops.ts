@@ -202,8 +202,8 @@ export function mapWorkSnapshotRecoveryStep(
   switch (result.kind) {
     case PostgresqlWorkSnapshotStepKind.Complete:
       return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
-    case PostgresqlWorkSnapshotStepKind.Retry:
-      return { kind: RecoveryHandlerOutcomeKind.Retry };
+    case PostgresqlWorkSnapshotStepKind.Undecided:
+      return { kind: RecoveryHandlerOutcomeKind.Undecided, apply: result.apply };
     case PostgresqlWorkSnapshotStepKind.Fail:
       return failure(result.code, result.evidence);
   }

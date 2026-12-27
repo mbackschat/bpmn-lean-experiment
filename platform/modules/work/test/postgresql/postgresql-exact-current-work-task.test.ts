@@ -86,7 +86,7 @@ if (baseUrl === undefined) {
         },
         catalogs: { readHumanTaskCatalog: async () => null },
         maxTasks: 10,
-      }).prepare(candidateKey);
+      }).prepare(candidateKey, { deadlineEpochMs: Date.now() + 10_000 });
       assert.equal(prepared.kind, PostgresqlWorkSnapshotStepKind.Complete);
       if (prepared.kind !== PostgresqlWorkSnapshotStepKind.Complete) assert.fail("unreachable");
       await runtime.transaction(prepared.apply);

@@ -444,8 +444,8 @@ function createDomainRecoveryBindings(
         config.candidateLimit,
         config.projectionRefreshAfterMs,
       ),
-      handle: async (lease) => mapWorkSnapshotRecoveryStep(
-        await workSnapshot.prepare(lease.itemKey),
+      handle: async (lease, context) => mapWorkSnapshotRecoveryStep(
+        await workSnapshot.prepare(lease.itemKey, context),
       ),
     },
   ];

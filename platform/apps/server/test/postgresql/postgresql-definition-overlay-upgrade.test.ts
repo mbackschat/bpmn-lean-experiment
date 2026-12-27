@@ -126,7 +126,7 @@ if (baseConnectionString === undefined) {
     }
     assert.equal((await work.getProcessRegistration(instance.processInstanceId))?.instance.definition.sourceOverlay, null);
     assert.equal((await operate.getRegistration(instance.processInstanceId))?.instance.definition.sourceOverlay, null);
-    assert.deepEqual((await workReader.read()).value, { tasks: [], unsupportedTasks: [] });
+    assert.deepEqual((await workReader.read()).value, { tasks: [], unsupportedTasks: [], unread: [] });
     assert.deepEqual((await operateReader.read()).value, { incidents: [] });
     assert.deepEqual((await runtime.query({ text: "SELECT direct_intent_json, direct_start_command FROM bpmn_platform.confirmed_process_instances ORDER BY process_instance_id" })).rows, privateBefore);
     assert.deepEqual((await runtime.query({ text: "SELECT * FROM bpmn_platform.work_actions" })).rows, historyBefore);
@@ -152,6 +152,6 @@ if (baseConnectionString === undefined) {
     await runtime.query({ text: "UPDATE bpmn_platform.work_snapshot_generation_items SET expected_public_instance_json = regexp_replace(expected_public_instance_json, ',\"sourceOverlay\":null}}$', '}}')" });
     await assert.rejects(workReader.read());
     await runtime.query({ text: "UPDATE bpmn_platform.work_snapshot_generation_items SET expected_public_instance_json = $1", values: [retainedExpected[0]?.expected_public_instance_json] });
-    assert.deepEqual((await workReader.read()).value, { tasks: [], unsupportedTasks: [] });
+    assert.deepEqual((await workReader.read()).value, { tasks: [], unsupportedTasks: [], unread: [] });
   });
 }
