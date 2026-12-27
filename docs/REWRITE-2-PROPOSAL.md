@@ -770,6 +770,7 @@ Sixteen calibration probes (P01–P16, 11:10–17:08, about 9.7 agent hours of a
   - a database shared with the engine, which breaks the dependency direction.
 
 **PD7. A halt suspends the instance visibly; it never ends it (T28, T29, T36, T38).**
+- **Changed by the owner on 2026-12-27** ([owner intents](OWNER-INTENTS-REGISTER.md#host-and-product-2-2026-12-27)): where the cause names a step, only that step is held and the rest of the instance goes on. The points below keep their meaning for a cause that names no step. The design and its price are under review; the code still ends the instance.
 - A chain that cannot commit stays open, suspended, with its halt record: the code, the command and the offending arrival.
 - Observation reports `suspended`, a host fact, never a semantic outcome. Product 2 lists suspended instances in Operations, with cancel (HD4's general cancellation) and resume. Resume re-offers the arrival once the cause is gone without a code change, for example after an operator corrects the external system. A cause that needs new host code, such as a raised bound, waits for Worker versioning, which follows OD7's approvals; before them an upgrade replaces stored state.
 - A host arrival the kernel rejects, such as an effect result outside the value domain, suspends the instance. It is never dropped as stale (T29).

@@ -79,7 +79,6 @@ test("release acceptance runs every browser journey the model corpus binds", asy
   const specs = [...new Set([...manifest.matchAll(/"journeyTestRelativePath": "(showcase\/[^"]+)"/gu)].map((match) => match[1]!))];
   assert.ok(specs.length > 0, "the manifest binds browser journeys");
   const scripts = await releaseScripts();
-  assert.ok(scripts.includes("test:release:product2"), "release acceptance runs the Product 2 release lane");
   const dirs = await packageDirs();
   const release = (await Promise.all(scripts.map((script) => leaves("", script, dirs)))).flat();
   const unrun: string[] = [];

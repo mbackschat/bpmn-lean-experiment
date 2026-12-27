@@ -30,6 +30,7 @@ for (const dependency of [
     JSON.stringify(import.meta.resolve(dependency)),
   );
 }
+runnable = runnable.replaceAll("\"./queued-focus.ts\"", JSON.stringify(import.meta.resolve("../src/queued-focus.ts")));
 const module = await import(
   `data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`
 ) as Readonly<{
