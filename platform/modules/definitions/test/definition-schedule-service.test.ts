@@ -102,6 +102,20 @@ test("accepted response lost after action exhaustion persists one started instan
   assert.equal(fixture.confirmedPublications.length, 1);
 });
 
+test("an unanswered call whose Schedule then cannot be deleted tells its own failure beside the thrown one", async () => {
+  const fixture = createFixture();
+  await fixture.service.put({ ...reference(), dueAt });
+  fixture.host.inspect = async () => {
+    const [[key, record] = assert.fail("nothing is scheduled")] = [...fixture.schedules.records];
+    fixture.schedules.records.set(key, { ...record, state: DefinitionScheduleState.Missed });
+    throw new Error("inspection lost");
+  };
+  fixture.host.failNextDeleteAfterSuccess = true;
+
+  await assert.rejects(fixture.service.reconcileSchedule(reference()), /delete response lost/u);
+  assert.deepEqual(fixture.failures.map(String), ["Error: inspection lost"]);
+});
+
 test("restart completes terminal cleanup after a successful delete response is lost", async () => {
   const fixture = createFixture();
   fixture.host.createResults.push({
@@ -433,6 +447,7 @@ function createFixture(definition: DefinitionMetadata = timerDefinition()) {
     locator: string;
   }>> = [];
   const confirmedInstances = new ConfirmedProcessInstancePublicationService({
+    reportFailure: () => undefined,
     repository: new InMemoryConfirmedProcessInstanceRepository(),
     operate: { recordConfirmedProcessInstance: async () => undefined },
     work: {
@@ -441,7 +456,12 @@ function createFixture(definition: DefinitionMetadata = timerDefinition()) {
       },
     },
   });
+  const failures: unknown[] = [];
   const dependencies = {
+    reportFailure: (error: unknown) => {
+      failures.push(error);
+      throw new Error("no schedule may depend on its report");
+    },
     artifacts,
     definitions,
     schedules,
@@ -464,6 +484,7 @@ function createFixture(definition: DefinitionMetadata = timerDefinition()) {
     schedules,
     host,
     confirmedPublications,
+    failures,
     setNow: (value: string) => {
       now = Date.parse(value);
     },

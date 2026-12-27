@@ -615,6 +615,7 @@ function createFixture(
     repository,
     () => "unused-instance",
     new ConfirmedProcessInstancePublicationService({
+      reportFailure: () => undefined,
       repository: new InMemoryConfirmedProcessInstanceRepository(),
       operate: { recordConfirmedProcessInstance: async () => undefined },
       work: { recordConfirmedProcessInstance: async () => undefined },

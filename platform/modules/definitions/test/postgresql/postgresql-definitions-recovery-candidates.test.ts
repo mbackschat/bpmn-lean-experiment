@@ -179,6 +179,7 @@ if (baseUrl === undefined) {
     );
     let staleHostCalls = 0;
     await new ConfirmedProcessInstancePublicationService({
+      reportFailure: () => undefined,
       repository: confirmed,
       operate: { recordConfirmedProcessInstance: async () => undefined },
       work: { recordConfirmedProcessInstance: async () => undefined },

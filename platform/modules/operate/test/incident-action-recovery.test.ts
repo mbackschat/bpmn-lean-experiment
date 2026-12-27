@@ -368,6 +368,7 @@ function recoveryFixture(
     },
   };
   const mutations = new IncidentMutationService({
+    reportFailure: () => undefined,
     aggregation: new IncidentAggregationService({ repository: processes, gateway, reportUnread: (failure) => assert.fail(failure) }),
     repository: incidents,
     gateway,

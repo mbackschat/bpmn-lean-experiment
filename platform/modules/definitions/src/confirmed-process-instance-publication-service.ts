@@ -1,7 +1,7 @@
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
-import { recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
-import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
+import { guardedFailureReport, recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
+import type { FailureReport, StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   ConfirmedProcessInstanceIntegrityError,
@@ -23,6 +23,8 @@ export type ConfirmedProcessInstancePublicationDependencies = Readonly<{
   repository: ConfirmedProcessInstanceRepository;
   operate: ConfirmedProcessInstanceOperateSubscriber;
   work: ConfirmedProcessInstanceWorkSubscriber;
+  /** Told why the host failed a start whose row then says only how far it came. */
+  reportFailure: FailureReport;
 }>;
 
 /** Owns durable confirmation and independent delivery to Operate and Work. */
@@ -30,11 +32,13 @@ export class ConfirmedProcessInstancePublicationService {
   readonly #repository: ConfirmedProcessInstanceRepository;
   readonly #operate: ConfirmedProcessInstanceOperateSubscriber;
   readonly #work: ConfirmedProcessInstanceWorkSubscriber;
+  readonly #reportFailure: FailureReport;
 
   constructor(dependencies: ConfirmedProcessInstancePublicationDependencies) {
     this.#repository = dependencies.repository;
     this.#operate = dependencies.operate;
     this.#work = dependencies.work;
+    this.#reportFailure = guardedFailureReport(dependencies.reportFailure);
   }
 
   async publishConfirmed(
@@ -55,7 +59,9 @@ export class ConfirmedProcessInstancePublicationService {
     host: DirectProcessInstanceHost,
   ): Promise<ConfirmedProcessInstanceRecord> {
     const started = await this.#startDirect(reservation, host);
-    return "unready" in started ? started.record : started;
+    if (!("unready" in started)) return started;
+    this.#reportFailure(started.unready);
+    return started.record;
   }
 
   /** The row after the start, or as it stays `reserved`, with why the host could not make the start ready. */
@@ -116,6 +122,7 @@ export class ConfirmedProcessInstancePublicationService {
         if (error instanceof ConfirmedProcessInstanceIntegrityError) {
           throw error;
         }
+        this.#reportFailure(error);
         record = await this.#describeOnly(record, snapshot, host);
       }
     } else if (record.state === ConfirmedProcessInstanceState.Indeterminate) {
@@ -243,7 +250,8 @@ export class ConfirmedProcessInstancePublicationService {
     let description;
     try {
       description = await host.describe(reservation);
-    } catch {
+    } catch (error: unknown) {
+      this.#reportFailure(error);
       description = { status: "unavailable" as const };
     }
     switch (description.status) {

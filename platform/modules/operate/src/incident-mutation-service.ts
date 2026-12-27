@@ -13,8 +13,8 @@ import type {
   StoredIncidentAction,
 } from "./incident-contracts.js";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { answerWithinAttempt } from "@bpmn-lean/platform-recovery-runtime";
-import type { RecoveryCause, RecoveryHandlerContext } from "@bpmn-lean/platform-recovery-runtime";
+import { answerWithinAttempt, guardedFailureReport } from "@bpmn-lean/platform-recovery-runtime";
+import type { FailureReport, RecoveryCause, RecoveryHandlerContext } from "@bpmn-lean/platform-recovery-runtime";
 import { IncidentSnapshotUnavailableError, OperateIncidentIntegrityError } from "./incident-contracts.js";
 import type { IncidentAggregationService } from "./incident-aggregation-service.js";
 import type { IncidentActionAuditOutboxService } from "./incident-audit-outbox-service.js";
@@ -46,6 +46,8 @@ export type IncidentMutationServiceOptions = Readonly<{
   auditEvents: IncidentAuditEventFactory;
   recovery?: IncidentActionRecoveryRepository;
   deliveryMode?: IncidentMutationDeliveryMode;
+  /** Told why the engine gave no answer to a request, which the action records only as `indeterminate`. */
+  reportFailure: FailureReport;
 }>;
 
 /** The part of a recovery attempt that bounds how long the engine is asked. */
@@ -81,10 +83,12 @@ type IncidentMutationSuccess = Extract<IncidentMutationResult, { kind: "result" 
 /** Coordinates durable exact binding, reserved-audit delivery, and Product 1 submission. */
 export class IncidentMutationService {
   readonly #options: IncidentMutationServiceOptions;
+  readonly #reportFailure: FailureReport;
   readonly #active = new Map<string, Promise<IncidentMutationSuccess>>();
 
   constructor(options: IncidentMutationServiceOptions) {
     this.#options = options;
+    this.#reportFailure = guardedFailureReport(options.reportFailure);
   }
 
   async submitAuthorized(
@@ -323,7 +327,8 @@ export class IncidentMutationService {
     binding: IncidentActionBinding,
     earlier: EarlierSubmission,
   ): Promise<IncidentMutationSuccess> {
-    const { result } = await this.#requestOutcome(binding, earlier);
+    const { result, cause } = await this.#requestOutcome(binding, earlier);
+    if (cause !== null) this.#reportFailure(cause.error);
     const recorded = await this.#options.repository.recordOutcome(
       binding,
       result,

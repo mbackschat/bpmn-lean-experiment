@@ -145,7 +145,7 @@ if (baseConnectionString === undefined) {
       }),
       describeDefinitionVersionStart: async (request) => { described.push(request.processInstanceId); return { status: DefinitionStartDescriptionStatus.Matching }; },
     };
-    const publication = new ConfirmedProcessInstancePublicationService({ repository: confirmed, operate: { recordConfirmedProcessInstance: async () => {} }, work: { recordConfirmedProcessInstance: async () => {} } });
+    const publication = new ConfirmedProcessInstancePublicationService({ reportFailure: () => undefined, repository: confirmed, operate: { recordConfirmedProcessInstance: async () => {} }, work: { recordConfirmedProcessInstance: async () => {} } });
     await new DefinitionStartService(starter, artifacts, definitions, () => { throw new Error("recovery cannot allocate identity"); }, publication).reconcileAll({ reportFailure: (error) => assert.fail(String(error)) });
     assert.deepEqual(dispatched, ["reserved-🚀\u0000"]); assert.deepEqual(described, ["uncertain-🚀\u0000"]);
     const retainedExpected = (await runtime.query({ text: "SELECT expected_public_instance_json FROM bpmn_platform.work_snapshot_generation_items" })).rows;

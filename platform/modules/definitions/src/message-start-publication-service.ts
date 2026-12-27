@@ -1,6 +1,6 @@
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
-import { recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
-import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
+import { guardedFailureReport, recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
+import type { FailureReport, StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type {
   MessageStartPublication,
@@ -67,9 +67,11 @@ type FreshReading = Readonly<{
 /** Coordinates exact-target durable Message Start publication and recovery. */
 export class MessageStartPublicationService {
   readonly #dependencies: MessageStartPublicationServiceDependencies;
+  readonly #reportFailure: FailureReport;
 
   constructor(dependencies: MessageStartPublicationServiceDependencies) {
     this.#dependencies = dependencies;
+    this.#reportFailure = guardedFailureReport(dependencies.reportFailure);
   }
 
   async put(
@@ -288,7 +290,8 @@ export class MessageStartPublicationService {
     let result;
     try {
       result = await readiness.send();
-    } catch {
+    } catch (error: unknown) {
+      this.#reportFailure(error);
       return await this.#observe(starting);
     }
     switch (result.status) {

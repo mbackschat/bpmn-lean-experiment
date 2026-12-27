@@ -286,6 +286,7 @@ async function createLocalPlatformServer(
       incidentAuditRepository,
     );
     const incidentMutations = new IncidentMutationService({
+      reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.IncidentAction, error),
       aggregation: incidents,
       repository: incidentActions,
       gateway: engineRuntime.processOperations,
@@ -320,6 +321,7 @@ async function createLocalPlatformServer(
       }),
     });
     const confirmedInstances = new ConfirmedProcessInstancePublicationService({
+      reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.DirectStart, error),
       repository: confirmedRepository,
       operate: processInstances,
       work,
@@ -364,6 +366,7 @@ async function createLocalPlatformServer(
       }),
     });
     const scheduleService = new DefinitionScheduleService({
+      reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.DefinitionSchedule, error),
       artifacts,
       definitions: repository,
       schedules: scheduleRepository,
@@ -384,6 +387,7 @@ async function createLocalPlatformServer(
       }),
     });
     const publicationService = new MessageStartPublicationService({
+      reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.MessageStart, error),
       artifacts,
       definitions: repository,
       publications: publicationRepository,

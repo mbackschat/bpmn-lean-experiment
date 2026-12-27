@@ -548,6 +548,7 @@ function createFixture(
       return options.generatedId ?? `instance-${generatedIds}`;
     },
     new ConfirmedProcessInstancePublicationService({
+      reportFailure: () => undefined,
       repository: new InMemoryConfirmedProcessInstanceRepository(),
       operate: { recordConfirmedProcessInstance: async () => undefined },
       work: { recordConfirmedProcessInstance: async () => undefined },

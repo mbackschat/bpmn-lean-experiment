@@ -389,12 +389,14 @@ function fixtureOver(store: MessageStartRowStore): Fixture {
   const reader = (changed: Partial<MessageStartRowReader> = {}): MessageStartRowReader =>
     ({ definitions: store.definitions, host, identities, ...changed });
   const service = (own: MessageStartRowReader) => new MessageStartPublicationService({
+    reportFailure: () => undefined,
     artifacts: store.artifacts,
     definitions: { ...unusedCatalog, get: (reference) => own.definitions.get(reference) },
     publications,
     host: own.host,
     identities: own.identities,
     confirmedInstances: new ConfirmedProcessInstancePublicationService({
+      reportFailure: () => undefined,
       repository: new InMemoryConfirmedProcessInstanceRepository(),
       operate: { recordConfirmedProcessInstance: async () => undefined },
       work: { recordConfirmedProcessInstance: async () => undefined },

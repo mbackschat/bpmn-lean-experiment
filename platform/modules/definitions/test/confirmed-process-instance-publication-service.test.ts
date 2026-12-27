@@ -48,6 +48,7 @@ test("retains subscriber acknowledgements and retries only missing delivery", as
   const work: ConfirmedProcessInstancePublication[] = [];
   let failWork = true;
   const service = new ConfirmedProcessInstancePublicationService({
+    reportFailure: () => undefined,
     repository,
     operate: {
       recordConfirmedProcessInstance: async (confirmed) => {
@@ -94,6 +95,7 @@ test("single-item delivery re-reads one exact registration", async () => {
   await repository.confirm(publication);
   await repository.confirm(other);
   const service = new ConfirmedProcessInstancePublicationService({
+    reportFailure: () => undefined,
     repository,
     operate: {
       recordConfirmedProcessInstance: async ({ instance }) => {
@@ -168,6 +170,7 @@ test("never redispatches a direct start after ambiguous transmission", async () 
   let starts = 0;
   let matching = false;
   const service = new ConfirmedProcessInstancePublicationService({
+    reportFailure: () => undefined,
     repository,
     operate: { recordConfirmedProcessInstance: async () => undefined },
     work: { recordConfirmedProcessInstance: async () => undefined },
@@ -201,9 +204,38 @@ test("never redispatches a direct start after ambiguous transmission", async () 
   assert.equal(starts, 1);
 });
 
+test("a direct start that answers although its host failed tells each failure, and a failing report changes no answer", async () => {
+  const started = async (reportFailure: (error: unknown) => void) => {
+    const service = new ConfirmedProcessInstancePublicationService({
+      reportFailure,
+      repository: new InMemoryConfirmedProcessInstanceRepository(),
+      operate: { recordConfirmedProcessInstance: async () => undefined },
+      work: { recordConfirmedProcessInstance: async () => undefined },
+    });
+    const direct = {
+      ...publication,
+      intent: { protocol: "bpmn-direct-start-v1", intentSha256: "7".repeat(64) },
+      startCommandBytes: Uint8Array.from(emptyStartCommandBytes),
+    };
+    const describe = async () => { throw new Error("description lost"); };
+    const unready = await service.startDirect(direct, { ready: async () => { throw new Error("not ready"); }, describe });
+    const lost = await service.startDirect(direct, { ready: readyStart(async () => { throw new Error("response lost"); }), describe });
+    return [unready.state, lost.state];
+  };
+  const told: unknown[] = [];
+  const states = await started((error) => {
+    told.push(error);
+    throw new Error("no sink");
+  });
+  assert.deepEqual(states, [ConfirmedProcessInstanceState.Reserved, ConfirmedProcessInstanceState.Indeterminate]);
+  assert.deepEqual(told.map(String), ["Error: not ready", "Error: response lost", "Error: description lost"]);
+  assert.deepEqual(await started(() => undefined), states);
+});
+
 test("keeps divergent direct evidence as a stable integrity tombstone", async () => {
   const repository = new InMemoryConfirmedProcessInstanceRepository();
   const service = new ConfirmedProcessInstancePublicationService({
+    reportFailure: () => undefined,
     repository,
     operate: { recordConfirmedProcessInstance: async () => undefined },
     work: { recordConfirmedProcessInstance: async () => undefined },
@@ -252,6 +284,7 @@ test("startup reconciliation describes direct uncertain state without dispatch",
   let starts = 0;
   let describes = 0;
   const service = new ConfirmedProcessInstancePublicationService({
+    reportFailure: () => undefined,
     repository,
     operate: { recordConfirmedProcessInstance: async () => undefined },
     work: { recordConfirmedProcessInstance: async () => undefined },
@@ -291,7 +324,7 @@ test("startup reconciliation reports each pending delivery that cannot be read o
       delivered.push(instance.processInstanceId);
     },
   };
-  const service = new ConfirmedProcessInstancePublicationService({ repository, operate: subscriber, work: subscriber });
+  const service = new ConfirmedProcessInstancePublicationService({ reportFailure: () => undefined, repository, operate: subscriber, work: subscriber });
   const host = { ready: () => assert.fail("nothing is sent"), describe: () => assert.fail("nothing is described") };
   const reported: unknown[] = [];
   const recover = () => service.reconcileAll(host, { reportFailure: (error) => reported.push(error) });
@@ -469,6 +502,7 @@ function directPublicationService(
   repository: InMemoryConfirmedProcessInstanceRepository,
 ): ConfirmedProcessInstancePublicationService {
   return new ConfirmedProcessInstancePublicationService({
+    reportFailure: () => undefined,
     repository,
     operate: { recordConfirmedProcessInstance: async () => undefined },
     work: { recordConfirmedProcessInstance: async () => undefined },

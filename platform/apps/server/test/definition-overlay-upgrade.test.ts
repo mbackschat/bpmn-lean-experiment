@@ -61,7 +61,7 @@ test("populated previous SQLite schemas upgrade to strict current Definitions, s
         }),
         describeDefinitionVersionStart: async (request) => { described.push(request.processInstanceId); return { status: DefinitionStartDescriptionStatus.Matching }; },
       };
-      const publication = new ConfirmedProcessInstancePublicationService({ repository: confirmed, operate: { recordConfirmedProcessInstance: async () => {} }, work: { recordConfirmedProcessInstance: async () => {} } });
+      const publication = new ConfirmedProcessInstancePublicationService({ reportFailure: () => undefined, repository: confirmed, operate: { recordConfirmedProcessInstance: async () => {} }, work: { recordConfirmedProcessInstance: async () => {} } });
       const service = new DefinitionStartService(starter, { get: async () => Uint8Array.from(bytes), put: async () => ({ status: "stored" }) }, definitions, () => { throw new Error("recovery cannot allocate identity"); }, publication);
       await service.reconcileAll({ reportFailure: (error) => assert.fail(String(error)) });
       assert.deepEqual(dispatched, ["reserved-🚀\u0000"]);

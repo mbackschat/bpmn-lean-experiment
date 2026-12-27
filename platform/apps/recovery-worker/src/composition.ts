@@ -194,7 +194,7 @@ function createDomainRecoveryLoops(
 ): readonly SupervisedRecoveryLoop[] {
   return createRecoveryLoops({
     store,
-    bindings: createDomainRecoveryBindings(database, engine, config),
+    bindings: createDomainRecoveryBindings(database, engine, config, reportFailure),
     workerId: new TextEncoder().encode(config.workerId),
     batchSize: config.batchSize,
     leaseDurationMs: config.leaseDurationMs,
@@ -211,6 +211,7 @@ function createDomainRecoveryBindings(
   database: PostgresqlRuntime,
   engine: BpmnEngineGatewayRuntime,
   config: RecoveryWorkerConfig,
+  reportFailure: FailureReporter<RecoveryWorkerFamily>,
 ): readonly RecoveryFamilyBinding[] {
   const definitionsCandidates = new PostgresqlDefinitionsRecoveryCandidateSource(database);
   const operateCandidates = new PostgresqlOperateRecoveryCandidateSource(database);
@@ -221,6 +222,7 @@ function createDomainRecoveryBindings(
   const operate = new PostgresqlProcessInstanceRepository(database);
   const work = new PostgresqlWorkRepository(database);
   const confirmedPublications = new ConfirmedProcessInstancePublicationService({
+    reportFailure: (error) => reportFailure(RecoveryWorkerFamily.DefinitionsDirectStart, error),
     repository: confirmedRepository,
     operate: {
       recordConfirmedProcessInstance: async (publication) => {
@@ -251,6 +253,7 @@ function createDomainRecoveryBindings(
     },
   };
   const incidentMutations = new IncidentMutationService({
+    reportFailure: (error) => reportFailure(RecoveryWorkerFamily.OperateIncidentAction, error),
     aggregation: recoveryOnlyAggregation,
     repository: incidentActions,
     recovery: incidentActions,

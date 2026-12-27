@@ -52,7 +52,7 @@ async function fixture() {
     describeDefinitionVersionStart: async () => ({ status: DefinitionStartDescriptionStatus.Matching }),
   };
   const confirmed = new InMemoryConfirmedProcessInstanceRepository();
-  const publication = new ConfirmedProcessInstancePublicationService({ repository: confirmed, operate: { recordConfirmedProcessInstance: async () => {} }, work: { recordConfirmedProcessInstance: async () => {} } });
+  const publication = new ConfirmedProcessInstancePublicationService({ reportFailure: () => undefined, repository: confirmed, operate: { recordConfirmedProcessInstance: async () => {} }, work: { recordConfirmedProcessInstance: async () => {} } });
   const deployment = new DefinitionDeploymentService(compiler, artifacts, repository);
   const start = new DefinitionStartService(starter, artifacts, repository, () => "instance", publication);
   return { root, repository, content, writes, artifacts, compiler, starter, confirmed, publication, deployment, start, calls };

@@ -73,6 +73,7 @@ const catalog = (stored: ReadonlyMap<string, Stored>): DefinitionRepository => (
 });
 
 const confirmed = (repository = new InMemoryConfirmedProcessInstanceRepository()) => new ConfirmedProcessInstancePublicationService({
+  reportFailure: () => undefined,
   repository,
   operate: { recordConfirmedProcessInstance: async () => undefined },
   work: { recordConfirmedProcessInstance: async () => undefined },
@@ -143,7 +144,7 @@ const message = {
       locators: { canonicalLocator: (id: string) => `locator:${id}` },
     });
     const service = (settings: Settings) =>
-      new MessageStartPublicationService({ ...reader(settings), publications: rows, confirmedInstances: confirmed() });
+      new MessageStartPublicationService({ reportFailure: () => undefined, ...reader(settings), publications: rows, confirmedInstances: confirmed() });
     return {
       reserve: async (processId: string, settings: Settings) => {
         const id = `publication-to-${processId}`;

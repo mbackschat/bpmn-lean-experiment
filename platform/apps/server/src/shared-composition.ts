@@ -210,6 +210,7 @@ function composeSharedPlatformServer(
     config.operationsGroupId,
   );
   const confirmedInstances = new ConfirmedProcessInstancePublicationService({
+    reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.DirectStart, error),
     repository: confirmed,
     operate: processInstances,
     work: workRepository,
@@ -237,6 +238,7 @@ function composeSharedPlatformServer(
     generationDeadlineMs: presentationGenerationDeadlineMs,
   });
   const scheduleService = new DefinitionScheduleService({
+    reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.DefinitionSchedule, error),
     artifacts,
     definitions,
     schedules,
@@ -249,6 +251,7 @@ function composeSharedPlatformServer(
     locators: engine.processWork,
   });
   const messageStartService = new MessageStartPublicationService({
+    reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.MessageStart, error),
     artifacts,
     definitions,
     publications: messageStarts,
@@ -280,6 +283,7 @@ function composeSharedPlatformServer(
     incidentAuditRepository,
   );
   const incidentMutations = new IncidentMutationService({
+    reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.IncidentAction, error),
     aggregation: new PostgresqlIncidentMutationAggregation({
       reader: incidentReader,
       repository: processRepository,

@@ -313,6 +313,7 @@ test("a lost response over an undecided Message start stays pending, and the ker
     assert.equal(undecided.publication.status, "pending");
     assert.equal(undecided.publication.instance, null);
     assert.equal((await repository.get("undecided"))?.state, MessageStartPublicationState.Starting);
+    assert.deepEqual(capture.failures.map(String), ["Error: possibly transmitted"]);
 
     host.descriptionStatus = "notCommitted";
     await assert.rejects(
@@ -485,6 +486,7 @@ function service(
   confirmedRepository = new InMemoryConfirmedProcessInstanceRepository(),
 ): MessageStartPublicationService {
   const confirmedInstances = new ConfirmedProcessInstancePublicationService({
+    reportFailure: () => undefined,
     repository: confirmedRepository,
     operate: { recordConfirmedProcessInstance: async () => undefined },
     work: {
@@ -494,6 +496,10 @@ function service(
     },
   });
   return new MessageStartPublicationService({
+    reportFailure: (error) => {
+      capture.failures.push(error);
+      throw new Error("no publication may depend on its report");
+    },
     publications,
     host,
     artifacts,
@@ -575,6 +581,7 @@ function expectedWorkflowId(processInstanceId: string): string {
 function publicationCapture() {
   return {
     canonicalInputs: [] as string[],
+    failures: [] as unknown[],
     confirmedPublications: [] as Array<Readonly<{
       instance: Readonly<{
         processInstanceId: string;

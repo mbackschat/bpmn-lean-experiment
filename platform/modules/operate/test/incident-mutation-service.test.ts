@@ -256,13 +256,18 @@ test("converges response loss and restart and coalesces one in-process same-acti
     const published = incidentPublication("instance", false);
     await processRepository.recordConfirmed(publication("instance"));
     const lost = gatewayFor([published], async () => { throw new Error("response lost"); });
-    const first = service(processRepository, actionRepository, lost);
+    const told: unknown[] = [];
+    const first = service(processRepository, actionRepository, lost, undefined, undefined, (error) => {
+      told.push(error);
+      throw new Error("no action may depend on its report");
+    });
     const uncertain = await first.submitAuthorized(
       { actorId: "operator" },
       "action",
       published.interactions[0],
     );
     assert.equal(uncertain.kind === "result" && uncertain.result.state, "indeterminate");
+    assert.deepEqual(told.map(String), ["Error: response lost"]);
     actionRepository.close();
 
     const reopened = new SqliteIncidentActionRepository(databaseFile);
@@ -407,6 +412,7 @@ function service(
   gateway: Omit<ReturnType<typeof gatewayFor>, "observeIncidents"> & Readonly<{ observeIncidents: () => Promise<unknown> }>,
   sink = { record: async (_item: IncidentAuditOutboxItem) => 1 },
   deliveryMode: IncidentMutationDeliveryMode = IncidentMutationDeliveryMode.Immediate,
+  reportFailure: (error: unknown) => void = () => undefined,
 ) {
   const timestampByOutcome = {
     reserved: "2026-08-14T00:00:00.001Z",
@@ -416,6 +422,7 @@ function service(
     outcomeUnknown: "2026-08-14T00:00:00.005Z",
   } as const;
   return new IncidentMutationService({
+    reportFailure,
     aggregation: new IncidentAggregationService({ repository: processRepository, gateway, reportUnread: () => undefined }),
     repository: actionRepository,
     gateway,
