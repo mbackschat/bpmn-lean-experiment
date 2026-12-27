@@ -230,6 +230,10 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         return held === undefined ? [] : registeredDeploymentIds(held.driver.ingress).map((deploymentId) =>
           ({ deploymentId, program: held.programs.get(deploymentId)?.wire ?? null }));
       },
+      registered: async (deploymentId): Promise<RegisteredDeployment | null> => {
+        const program = this.#populations.get(name)?.programs.get(deploymentId);
+        return program === undefined ? null : { deploymentId, program: program.wire };
+      },
       command: async (kind, command): Promise<CommandAnswer | PopulationRefusal> => {
         const { driver } = held();
         const digest = populationCommandDigest(kind, command);

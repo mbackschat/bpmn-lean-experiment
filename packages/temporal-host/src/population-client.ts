@@ -43,11 +43,11 @@ import {
 } from "@temporalio/client";
 
 import { Refuser } from "./capacity.js";
+import { askDeployment } from "./deployment-read.js";
 import type { HostConfig } from "./host-contract.js";
 import { EarlierUnreadError, NotTakenError, unlessNotTaken } from "./not-taken.js";
 import {
   commandRecordWorkflowId,
-  deploymentWorkflowId,
   keyShardWorkflowId,
   populationCommandDigest,
   populationCommandUpdateId,
@@ -263,8 +263,9 @@ export class PopulationClient implements PopulationHost {
   }
 
   /**
-   * Every registered deployment with its program, in deploy order, none when no ingress runs: the ingress names the
-   * deployments and each deployment's Workflow answers its program.
+   * Every registered deployment that Temporal can still tell, with its program, in deploy order, none when no ingress runs:
+   * the ingress names the deployments and each deployment's Workflow answers its program. A lost one is left out
+   * (`askDeployment`), so one deployment, superseded or not, never fails the reading of the others.
    */
   async deployments(): Promise<readonly RegisteredDeployment[]> {
     let deploymentIds: readonly number[];
@@ -274,10 +275,13 @@ export class PopulationClient implements PopulationHost {
       if (error instanceof WorkflowNotFoundError) return [];
       throw error;
     }
-    return Promise.all(deploymentIds.map(async (deploymentId) => ({
-      deploymentId,
-      program: await this.client.workflow.getHandle(deploymentWorkflowId(this.population, deploymentId)).query(deploymentProgramQuery),
-    })));
+    return (await Promise.all(deploymentIds.map((deploymentId) => this.registered(deploymentId)))).filter((held) => held !== null);
+  }
+
+  /** The registered deployment `deploymentId` with its program, `null` when it is lost. */
+  async registered(deploymentId: number): Promise<RegisteredDeployment | null> {
+    const held = await askDeployment(this.client, this.population, deploymentId, (deployment) => deployment.query(deploymentProgramQuery));
+    return held === null ? null : { deploymentId, program: held.answer };
   }
 
   /**

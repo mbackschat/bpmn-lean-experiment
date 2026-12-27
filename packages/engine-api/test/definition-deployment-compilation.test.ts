@@ -61,6 +61,13 @@ test("a Call that no deployment's process answers keeps the kernel's calledProce
     "with nothing registered, no other deployment answers the Call");
 });
 
+test("a Call that only a deployment Temporal no longer holds would answer is one nothing answers", async () => {
+  const host = await withCallee();
+  assert.equal(await codeOf(host, caller("Callee")), engineCrossDeploymentCallCode);
+  const lost: TestHost = { ...host, population: { ...host.population, deployments: async () => [] } };
+  assert.equal(await codeOf(lost, caller("Callee")), "work.call.calledProcessMissing", "no process of that name exists to call");
+});
+
 test("a document admitted on its own compiles for deployment as it compiles alone", async () => {
   const host = await withCallee();
   const alone = await compileBpmnDefinition({ bytes: callee, sourceId: "callee-again", profile: standardProfile, limits });

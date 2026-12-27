@@ -19,6 +19,7 @@ import {
   SchedulePhase,
   assessSchedule,
   canonicalJson,
+  deploymentLostCode,
   scheduleHold,
   timerFiringWorkflowId,
   timerFiringWorkflowType,
@@ -251,8 +252,13 @@ async function storedSchedule(request: EngineReservedDefinitionScheduleRequest):
 
 /** Why the deployment may not host the program `deploymentId` registered, or `null`. */
 async function unservedProgram(host: EngineHost, deploymentId: number): Promise<EngineDefinitionScheduleResult | null> {
-  const registered = (await host.population.deployments()).find((deployment) => deployment.deploymentId === deploymentId);
-  if (registered === undefined) throw new Error(`the population lists no deployment ${String(deploymentId)} it registered`);
+  const registered = await host.population.registered(deploymentId);
+  if (registered === null) {
+    return { status: EngineDefinitionScheduleStatus.Rejected, failure: { code: deploymentLostCode,
+      evidence: "Temporal no longer holds the registered deployment, so the occurrence could start nothing and no Schedule was created. " +
+        "Deploying the definition again gives it a deployment that can.",
+    } };
+  }
   const program = decodeProgram(registered.program);
   if (!program.ok) throw new TypeError(`a registered program decodes: ${program.refusal}`);
   const code = engineHostRefusal(hostRequirements(program.value), host.served);

@@ -18,7 +18,7 @@ const { MemoryPopulation, heldChains } = await import(new URL("../dist/populatio
   typeof import("../src/population-memory.ts");
 const { kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as typeof import("../src/kernel-port.ts");
 const keys = await import(new URL("../dist/population-keys.js", import.meta.url).href) as typeof import("../src/population-keys.ts");
-const { chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
+const { canonicalBytes, chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
 const carry = await import(new URL("../dist/population-carry.js", import.meta.url).href) as typeof import("../src/population-carry.ts");
 const answer = await import(new URL("../dist/population-answer.js", import.meta.url).href) as typeof import("../src/population-answer.ts");
 const { populationCapacity } = population;
@@ -184,14 +184,16 @@ test("a chain registering an identity past its deployment's bound is refused wit
   assert.equal(population.registeredChains(memory.ingress), 1, "the refused chain holds no registration");
 });
 
-test("the fan-out's stop reserve is the entry of an identity at the deployments' bound and an identifier at a program's, however short the registered ones", async () => {
+test("the fan-out's stop reserve is the entry of an identity at the deployments' bound and an identifier at a program's, however short the registered ones, beside its lost deployments", async () => {
   const memory = hourlyPopulation(frame.continuationBytes);
   const signalled = await program(signalStartXml);
   memory.deploy("d", "digest", signalled, 0);
   const identifiers = Math.max(binding.populationPort.identifierBytes(signalled), chainCapacity.elementIdentifierBytes + 2);
   // Escaping makes a control character six bytes of canonical JSON: the most UTF-8 bytes of identity can take.
-  const reserve = binding.populationPort.stopEntryBytes(6 * identityBound(signalled) + 2, identifiers);
-  assert.deepEqual(answer.fanOutBounds(binding.populationPort, memory.ingress), { identityBytes: identityBound(signalled), stopBytes: reserve });
+  const stop = binding.populationPort.stopEntryBytes(6 * identityBound(signalled) + 2, identifiers);
+  // A cascade learns of a lost deployment after any of its entries, so the room for both is kept from its first one on.
+  const lost = canonicalBytes({ lostDeployments: { count: Number.MAX_SAFE_INTEGER, first: Number.MAX_SAFE_INTEGER } }) - canonicalBytes({}) + 1;
+  assert.deepEqual(answer.fanOutBounds(binding.populationPort, memory.ingress), { identityBytes: identityBound(signalled), stopBytes: stop + lost });
 });
 
 /** A process `id` that starts and ends at once. */

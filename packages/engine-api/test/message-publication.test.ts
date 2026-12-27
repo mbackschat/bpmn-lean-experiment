@@ -33,7 +33,7 @@ import {
   type EngineProfile,
   type EngineValue,
 } from "@bpmn-lean/engine-api";
-import { EarlierUnreadError, NotTakenError, Scheduling } from "@bpmn-lean/temporal-host/host";
+import { EarlierUnreadError, NotTakenError, Scheduling, type CommandAnswer } from "@bpmn-lean/temporal-host/host";
 
 import { cibProfile, deployed, limits, scenarioBytes, servesEverything, sha256, testHost, testPopulation, type TestHost } from "./support.ts";
 
@@ -141,6 +141,17 @@ test("a publication by name reaches the one instance its criterion matches and i
   assert.deepEqual((await variablesOf(host, orders, "order-b")).find((binding) => binding.name === "confirmedBy"),
     { name: "confirmedBy", value: text("ops") });
   assert.equal((await variablesOf(host, orders, "order-a")).some((binding) => binding.name === "confirmedBy"), false);
+});
+
+test("a result names the deployments a Signal could not ask, and one that names none of them is no result", async () => {
+  const host = await waitingOrders();
+  const answering = (lostDeployments: unknown): TestHost => ({ ...host, population: { ...host.population,
+    command: async (kind, command) => ({ ...await host.population.command(kind, command), lostDeployments }) as CommandAnswer } });
+  const published = await publishEngineMessage(request(answering({ count: 2, first: 7 }), { criteria: onOrder("B-2") }));
+  assert.deepEqual(published.status === EngineMessagePublicationStatus.Resolved && published.result.lostDeployments, { count: 2, first: 7 });
+  for (const malformed of [null, {}, { count: 1 }, { count: 0, first: 1 }, { count: 1, first: 0 }, { count: "1", first: 1 }, { count: 1, first: 1.5 }]) {
+    await assert.rejects(publishEngineMessage(request(answering(malformed), { criteria: onOrder("B-2") })), TypeError, JSON.stringify(malformed));
+  }
 });
 
 test("several matching instances, none, and another business key change no instance", async () => {

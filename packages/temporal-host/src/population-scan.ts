@@ -9,6 +9,7 @@ import { defaultBounds } from "@bpmn-lean/kernel";
 
 import { canonicalBytes } from "./capacity.js";
 import type { Answer, ChainSignals } from "./population.js";
+import { bothLost, type AskedDeployments } from "./population-lost.js";
 import type { JsonValue, MessageScan, Wire } from "./port.js";
 import { expandStrings, internStrings } from "./wire-codec.js";
 
@@ -22,7 +23,7 @@ export const scanPageBytes = 1_048_576;
 const widestString = (bytes: number): number => 6 * bytes + 2;
 
 /**
- * The most a page adds around its entries: the answer's kind and lists, and the cursor. The wider cursor is a snapshot's,
+ * The most a page adds around its entries: the answer's kind, lists and lost deployments, and the cursor. The wider cursor is a snapshot's,
  * an instance identity at the kernel's bound and a Workflow ID at Temporal's (`limit.maxIDLength`, 1,000 bytes); a whole
  * read's (`ScanCursor`) names the Workflow ID alone.
  */
@@ -71,7 +72,7 @@ export type PackedMessageScan = Exclude<MessageScan, { readonly kind: "receivers
 /** A scan page's answer as it travels: each chain's receivers packed. */
 export type PackedScanAnswer =
   | Exclude<ScanAnswer, { readonly kind: "signalScan" | "messageScan" }>
-  | { readonly kind: "signalScan"; readonly chains: readonly PackedChainSignals[]; readonly starts: Extract<ScanAnswer, { kind: "signalScan" }>["starts"] }
+  | AskedDeployments & { readonly kind: "signalScan"; readonly chains: readonly PackedChainSignals[]; readonly starts: Extract<ScanAnswer, { kind: "signalScan" }>["starts"] }
   | { readonly kind: "messageScan"; readonly chains: readonly { readonly workflowId: string; readonly scan: PackedMessageScan }[] };
 
 export function packMessageScan(scan: MessageScan): PackedMessageScan {
@@ -170,12 +171,12 @@ function joinedPair(left: ScanAnswer, right: ScanAnswer): ScanAnswer {
   const mismatch = (): never => { throw new TypeError(`a ${left.kind} scan answered a ${right.kind} page`); };
   switch (left.kind) {
     case "signalScan":
-      return right.kind === "signalScan" ? { kind: left.kind, chains: [...left.chains, ...right.chains], starts: [...left.starts, ...right.starts] } : mismatch();
+      return right.kind === "signalScan" ? { kind: left.kind, chains: [...left.chains, ...right.chains], starts: [...left.starts, ...right.starts], ...bothLost(left, right) } : mismatch();
     case "messageScan":
       return right.kind === "messageScan" ? { kind: left.kind, chains: [...left.chains, ...right.chains] } : mismatch();
     case "messageStarts":
-      return right.kind === "messageStarts" ? { kind: left.kind, starts: [...left.starts, ...right.starts] } : mismatch();
+      return right.kind === "messageStarts" ? { kind: left.kind, starts: [...left.starts, ...right.starts], ...bothLost(left, right) } : mismatch();
     case "conditionalStarts":
-      return right.kind === "conditionalStarts" ? { kind: left.kind, starts: [...left.starts, ...right.starts] } : mismatch();
+      return right.kind === "conditionalStarts" ? { kind: left.kind, starts: [...left.starts, ...right.starts], ...bothLost(left, right) } : mismatch();
   }
 }
