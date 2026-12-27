@@ -107,7 +107,7 @@ function refusalAdvice(code: IncidentActionRefusal["code"]): string {
 }
 
 export type EndedIncidentActionNotice = Readonly<{ message: string }> & (
-  | Readonly<{ currentness: "checking" | "unavailable" }>
+  | Readonly<{ currentness: "checking" | "over" | "unavailable" }>
   | Readonly<{ currentness: "current"; incident: PublicIncident }>
 );
 
@@ -121,6 +121,13 @@ export async function* endedIncidentActionNotices(
   try {
     incident = await readIncident();
   } catch (cause: unknown) {
+    if (cause instanceof IncidentOperationsApiError && cause.code === "notFound") {
+      yield {
+        message: `${ended} This incident is no longer current. If the step failed again, Incidents lists that failure as a new generation.`,
+        currentness: "over",
+      };
+      return;
+    }
     const reason = cause instanceof Error ? cause.message : "Unknown incident operation failure";
     yield { message: `${ended} The current incident could not be confirmed. ${reason}`, currentness: "unavailable" };
     return;

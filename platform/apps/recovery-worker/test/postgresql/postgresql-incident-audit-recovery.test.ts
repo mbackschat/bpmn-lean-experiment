@@ -62,7 +62,7 @@ if (baseUrl === undefined) {
     await runtime.close();
   });
 
-  test("applies a bounded incident audit prefix atomically behind the caller transaction", async () => {
+  test("applies a bounded audit prefix of three incident generations atomically behind the caller transaction", async () => {
     await resetDatabase(runtime);
     const processes = new PostgresqlProcessInstanceRepository(runtime);
     const source = new PostgresqlIncidentActionRepository(runtime);
@@ -71,7 +71,7 @@ if (baseUrl === undefined) {
       processPublication("incident-instance", "Incident_Process"),
     );
     for (let ordinal = 1; ordinal <= 3; ordinal += 1) {
-      const binding = incidentBinding(`incident-action-${ordinal}`);
+      const binding = incidentBinding(`incident-action-${ordinal}`, "operator-a", ordinal);
       assert.equal(
         (await source.reserve(
           binding,
@@ -149,6 +149,10 @@ if (baseUrl === undefined) {
     await runtime.transaction(suffix.apply);
     assert.deepEqual(await auditStatus(runtime), { sinkHead: 3, sinkCount: 3 });
     assert.deepEqual(await source.listUndeliveredAuditEvents(), []);
+    assert.deepEqual(
+      (await sink.search({ limit: 10 })).map(({ ordinal, event }) => [ordinal, event.incidentId.generation]),
+      [[1, 1], [2, 2], [3, 3]],
+    );
     assert.deepEqual(
       await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(
         OperatePostgresqlRecoveryFamily.IncidentAudit,

@@ -22,6 +22,7 @@ export type IncidentRepositoryContractFixture = Readonly<{
 export function incidentBinding(
   actionId: string,
   actorId = "operator-a",
+  generation = 1,
 ): IncidentActionBinding {
   const publication = processPublication("incident-instance", "Incident_Process");
   const effectId = {
@@ -29,7 +30,7 @@ export function incidentBinding(
     elementId: "Service_Task",
     activation: 1,
   } as const;
-  const incidentId = { effectId, generation: 1 } as const;
+  const incidentId = { effectId, generation };
   return {
     actionId,
     actorId,
@@ -179,23 +180,21 @@ export function registerIncidentActionRepositoryContract(
     }
   });
 
-  test(`${label} reserves nothing for an incident generation the audit cannot record`, async () => {
+  test(`${label} binds each action to the generation of its incident and queues their audit in order`, async () => {
     const fixture = await create();
     try {
       await fixture.processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
-      const first = incidentBinding("second-generation");
-      const id = { ...first.incident.id, generation: 2 };
-      const binding: IncidentActionBinding = {
-        ...first,
-        incident: { ...first.incident, id },
-        interaction: { kind: "retryIncident", incidentId: id },
-      };
+      for (const generation of [1, 2, Number.MAX_SAFE_INTEGER]) {
+        const binding = incidentBinding(`repair-${generation}`, "operator-a", generation);
+        assert.equal((await fixture.incidents.reserve(binding, incidentAudit(binding, "reserved"))).kind, "reserved");
+        assert.deepEqual((await fixture.incidents.get(binding.actionId))?.binding, binding);
+      }
+      const reused = incidentBinding("repair-1", "operator-a", 2);
+      assert.deepEqual(await fixture.incidents.reserve(reused, incidentAudit(reused, "reserved")), { kind: "conflict" });
       assert.deepEqual(
-        await fixture.incidents.reserve(binding, incidentAudit(binding, "reserved")),
-        { kind: "conflict" },
+        (await fixture.incidents.listUndeliveredAuditEvents()).map(({ ordinal, event }) => [ordinal, event.incidentId.generation]),
+        [[1, 1], [2, 2], [3, Number.MAX_SAFE_INTEGER]],
       );
-      assert.equal(await fixture.incidents.get(binding.actionId), null);
-      assert.deepEqual(await fixture.incidents.listUndeliveredAuditEvents(), []);
     } finally {
       await fixture.dispose();
     }
