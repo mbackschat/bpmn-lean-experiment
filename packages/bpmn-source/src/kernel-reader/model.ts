@@ -12,6 +12,10 @@ export enum ReadRefusalCode {
   SourceOverlay = "source.overlay",
   SourceAmbiguousBoolean = "source.ambiguousBoolean",
   SourceContainmentCardinality = "source.containmentCardinality",
+  /** Elements nested deeper than `sourceDepthLimit` (`depth.ts`). */
+  SourceDepth = "source.depth",
+  /** A JUEL text nested deeper than its parser reads (`juel.ts`). */
+  SourceExpressionDepth = "source.expressionDepth",
   SourceNoProcess = "source.noProcess",
   SourceMissingId = "source.missingId",
   SourceReference = "source.reference",

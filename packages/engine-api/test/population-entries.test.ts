@@ -244,3 +244,12 @@ test("a sending the population did not take is refused by its code, and an outco
     assert.match(answer.status === EnginePopulationCommandStatus.Refused ? answer.failure.code : answer.status, /^malformed-command: /u);
   }
 });
+
+test("a value nested deeper than the kernel decodes is refused before anything is sent, and leaves the identifier free", async () => {
+  const host = await hosting(largeOrder);
+  const deep = [{ name: "amount", value: Array.from({ length: 5_000 }).reduce<EngineValue>((inner) => ({ kind: "list", value: [inner] }), { kind: "null" }) }];
+  await assert.rejects(broadcastEngineSignal(shiftClosed(host, { variables: deep })), /^TypeError: variables nests too many levels/u);
+  await assert.rejects(evaluateEngineStartConditions(evaluation(host, { variables: deep })), /^TypeError: variables nests too many levels/u);
+  assert.deepEqual(fanOut(await broadcastEngineSignal(shiftClosed(host))), []);
+  assert.equal(fanOut(await evaluateEngineStartConditions(evaluation(host))).length, 1);
+});

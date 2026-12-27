@@ -25,6 +25,7 @@ Admission decides whether a program lies inside the admitted surface before any 
 | Code | Refused |
 |---|---|
 | `source.tooLarge`, `source.encoding`, `source.doctype`, `source.identityMismatch`, `source.overlay` | source bytes outside the preservation contract |
+| `source.depth`, `source.expressionDepth` | elements, or an expression's parentheses, arguments, brackets, branches and signs, nested more than 200 levels ([CIB-LIM-0210](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0210--an-expression-a-source-or-a-submitted-value-that-nests-more-than-200-levels-is-refused)) |
 | `source.noProcess`, `source.missingId`, `source.reference`, `source.containmentCardinality` | a model with no executable process, a missing identifier, a reference that does not resolve inside the document (the QName rule of the [flow semantics](FLOW-SEMANTICS-SPEC.md#references-and-qname-closure)) or malformed containment |
 | `source.schema` | a document the pinned OMG `BPMN20.xsd` rejects, checked against a table generated from the schemas ([flow semantics](FLOW-SEMANTICS-SPEC.md#xsd-validity)) |
 | `source.ambiguousBoolean` | an `xsd:boolean` attribute whose lexeme the parser's coercion does not preserve |

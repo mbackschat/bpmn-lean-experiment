@@ -4,7 +4,7 @@
  * holds (CIB-EXT-0044). A start that does not hold gives no entry; without a Conditional start in scope the command is
  * `rejected` as `no-conditional-start`. The kernel command's explicit `order` is not offered, as a broadcast's is not.
  */
-import { requireWireString, type EngineBinding, type JsonValue } from "./common.js";
+import { requireWireString, snapshotValue, type EngineBinding, type JsonValue } from "./common.js";
 import type { EngineHost } from "./host.js";
 import {
   selectorJson,
@@ -28,7 +28,7 @@ export async function evaluateEngineStartConditions(request: EngineConditionEval
   // The caller may change its objects while the version's registration is read.
   const content = {
     commandId: requireWireString(request.commandId, "commandId"),
-    variables: structuredClone(request.variables) as unknown as JsonValue,
+    variables: snapshotValue(request.variables, "variables") as unknown as JsonValue,
     ...(request.businessKey === null ? {} : { businessKey: requireWireString(request.businessKey, "businessKey") }),
   };
   const selector = await selectorJson(host, request.definition);

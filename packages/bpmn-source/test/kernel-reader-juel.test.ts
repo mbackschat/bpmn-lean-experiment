@@ -284,6 +284,30 @@ test("juel reader: a loop body with a whitespace-only text node bpmn-moddle drop
   assert.deepEqual(empty.count, { cardinality: { count: nodes(text("")) } });
 });
 
+test("juel reader: a text nests at most 200 levels, each parenthesis, argument, bracket, branch and sign one more", async () => {
+  // The levels leave no trace in the table where they are parentheses alone, so admission cannot count them.
+  const nests: Readonly<Record<string, (levels: number) => string>> = {
+    parentheses: (levels) => `${"(".repeat(levels - 1)}1${")".repeat(levels - 1)}`,
+    arguments: (levels) => `${"a.concat(".repeat(levels - 1)}a${")".repeat(levels - 1)}`,
+    brackets: (levels) => `${"a[".repeat(levels - 1)}a${"]".repeat(levels - 1)}`,
+    signs: (levels) => `${"!".repeat(levels - 1)}a`,
+    branches: (levels) => `${"a ? 1 : ".repeat(levels - 1)}2`,
+  };
+  const outcome = async (text: string): Promise<string> => {
+    const xml = model(`<bpmn:userTask id="U"><bpmn:extensionElements><camunda:inputOutput>
+<camunda:inputParameter name="value">\${${text}}</camunda:inputParameter></camunda:inputOutput></bpmn:extensionElements></bpmn:userTask>`);
+    const read = await readKernelProgram({ bytes: new TextEncoder().encode(xml), overlay: null, profile: "juel-reader",
+      limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 } }, kernelProfileOptions([]));
+    return read.kind === "refused" ? read.code : read.kind;
+  };
+  for (const [name, text] of Object.entries(nests)) {
+    assert.deepEqual([await outcome(text(200)), await outcome(text(201)), await outcome(text(20_000))],
+      ["read", "source.expressionDepth", "source.expressionDepth"], name);
+  }
+  // A chain nests nothing: its table is deep, which admission bounds.
+  assert.equal(await outcome(`1${" + 1".repeat(5_000)}`), "read");
+});
+
 test("juel reader: an explicit tExpression condition on a Sequence Flow is carried as informal, which CIB refuses", async () => {
   // `BpmnParse.java:4404-4407` accepts only `tFormalExpression` as an explicit type; admission refuses it
   // (`expression.informal`).

@@ -26,6 +26,26 @@ test("one place of the engine API sends an instance its inputs, and names them b
   assert.deepEqual(holds, []);
 });
 
+test("a value nested deeper than the kernel decodes is refused before anything is sent", async () => {
+  const sent: string[] = [];
+  const host = testHost();
+  const command: typeof host.processes.command = async (workflowId) => {
+    sent.push(workflowId);
+    return { outcome: "committed", code: null, revision: 1 };
+  };
+  type Value = Parameters<typeof completeWork>[0]["completion"]["values"][number]["value"];
+  const lists = (depth: number): Value => Array.from({ length: depth }).reduce<Value>((inner) => ({ kind: "list", value: [inner] }), { kind: "null" });
+  const complete = async (value: Value) => completeWork({
+    host: { ...host, processes: { ...host.processes, command } as typeof host.processes },
+    locator: engineProcessLocatorForCanonicalProcess(testPopulation, "I"), hostingProcessInstanceId: "I",
+    completion: { commandId: "c", taskId: { processInstanceId: "I", elementId: "T", activation: 1 }, values: [{ name: "x", value }] },
+  });
+  for (const depth of [100, 5_000]) await assert.rejects(complete(lists(depth)), /^TypeError: values\.value nests too many levels/u);
+  assert.deepEqual(sent, []);
+  await complete(lists(4));
+  assert.equal(sent.length, 1);
+});
+
 test("equal content has one name whatever the order of its keys, other content another", async () => {
   const names: (string | undefined)[] = [];
   const host = testHost();

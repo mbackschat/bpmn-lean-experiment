@@ -6,7 +6,7 @@
  * instance, as CIB Seven correlates (root decision, WP2, 2026-11-09). The receiver scan, the criteria refusals and the
  * target's recheck are the kernel's ([population semantics](../../../docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md)).
  */
-import { requireWireString, type EngineBinding, type EngineValue, type JsonValue } from "./common.js";
+import { requireWireString, snapshotValue, type EngineBinding, type EngineValue, type JsonValue } from "./common.js";
 import type { EngineMessageChannel } from "./definition-capabilities.js";
 import { engineHostRefusalCodes } from "./definition.js";
 import type { EngineHost } from "./host.js";
@@ -74,13 +74,13 @@ export async function publishEngineMessage(request: EngineMessagePublicationRequ
   const { host } = request;
   // The caller may change its objects while the version's registration is read.
   const address = request.message.kind === "channel"
-    ? { channel: structuredClone(request.message.channel) as JsonValue }
+    ? { channel: snapshotValue(request.message.channel, "message.channel") as JsonValue }
     : { name: requireWireString(request.message.name, "message.name") };
   const content = {
     commandId,
-    criteria: structuredClone(request.criteria) as unknown as JsonValue,
-    ...(request.payload === null ? {} : { payload: structuredClone(request.payload) as JsonValue }),
-    variables: structuredClone(request.variables) as unknown as JsonValue,
+    criteria: snapshotValue(request.criteria, "criteria") as unknown as JsonValue,
+    ...(request.payload === null ? {} : { payload: snapshotValue(request.payload, "payload") as JsonValue }),
+    variables: snapshotValue(request.variables, "variables") as unknown as JsonValue,
     ...(request.businessKey === null ? {} : { businessKey: requireWireString(request.businessKey, "businessKey") }),
     mode: request.mode,
   };

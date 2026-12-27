@@ -7,6 +7,7 @@ import { firstContainmentCardinalityMismatch } from "../singleton-containment-ad
 import { parseStrictJson } from "../source-overlay-json.js";
 import { ReadRefusal, ReadRefusalCode } from "./model.js";
 import type { EffectBinding } from "./model.js";
+import { requireDepth } from "./depth.js";
 import { bindReference, isUnreadNotationReference } from "./references.js";
 import { firstSchemaViolation } from "./schema.js";
 import { droppedLoopWhitespace } from "./multi-instance.js";
@@ -252,6 +253,7 @@ export async function parseKernelSource(source: KernelSource, relations: readonl
   if (encoding !== null && !/^utf-?8$/iu.test(encoding)) refuse(ReadRefusalCode.SourceEncoding, encoding);
   const xml = decodeUtf8(source.bytes);
   if (/<\s*!DOCTYPE\b/iu.test(xml)) refuse(ReadRefusalCode.SourceDoctype, "DOCTYPE present");
+  requireDepth(xml);
   refuseAmbiguousBoolean(xml);
   const overlay = await readOverlay(source);
 

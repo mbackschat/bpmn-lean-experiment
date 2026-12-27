@@ -75,12 +75,12 @@ export function isSourceOffsetInsideBpmnUserTaskRendering(
   return stack.some(({ insideRendering }) => insideRendering);
 }
 
-function skipMarkup(xml: string, start: number, close: string): number {
+export function skipMarkup(xml: string, start: number, close: string): number {
   const end = xml.indexOf(close, start);
   return end < 0 ? xml.length : end + close.length;
 }
 
-function findTagEnd(xml: string, start: number): number | undefined {
+export function findTagEnd(xml: string, start: number): number | undefined {
   let quote: "\"" | "'" | null = null;
   for (let cursor = start; cursor < xml.length; cursor += 1) {
     const character = xml[cursor];

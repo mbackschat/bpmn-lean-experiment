@@ -16,7 +16,7 @@ import {
   scriptSourceRefusal,
 } from "../il/types.js";
 import {
-  JuelBinary, JuelCallTag, JuelNodeTag, juelMethodCounts, type JuelCall, type JuelFunctionNode, type JuelNode,
+  JuelBinary, JuelCallTag, JuelNodeTag, juelMethodCounts, type JuelCall, type JuelNode,
 } from "../il/types/juel.js";
 import { expressionReads } from "../il/reads.js";
 import { inValueDomain } from "../il/values.js";
@@ -254,14 +254,32 @@ export function instanceRead(site: Site, body: Expression): string | null {
   });
 }
 
-/** The first node a Core JUEL table refuses at `site`, in node order; a child must be an earlier node. */
+/** The greatest of `sizes`, 0 of none; `Math.max(...sizes)` would put each of them on the stack. */
+const greatest = (sizes: readonly number[]): number => sizes.reduce((most, size) => Math.max(most, size), 0);
+
+/**
+ * The most levels a node table nests, a leaf one (CIB-LIM-0210). The evaluator recurses over the table, and what a host's
+ * stack holds is no answer a model may reach: on the smallest one, Node's 984 KB main thread, it holds 1,200 levels of a
+ * sum (Node 26.14.0, 2026-12-27). The deepest expression of this repository's models, CIB Seven's, Camunda's and MIWG's
+ * has 6.
+ */
+const juelDepthLimit = 200;
+
+/**
+ * The first node a Core JUEL table refuses at `site`, in node order: a child that is no earlier node, then the node's own
+ * refusal (`juelNode`). A table every node of which is admitted is refused where it nests deeper than `juelDepthLimit`.
+ * Every site that admits a JUEL text reads its table through this one check.
+ */
 export function juelNodes(nodes: readonly JuelNode[], site: Site = outsideInstances): string | null {
   if (nodes.length === 0) return "expression.juel.malformed";
+  const levels: number[] = [];
   for (const [at, node] of nodes.entries()) {
-    const refused = juelNode(site, at, node);
+    const [children, refused] = juelNode(site, node);
+    if (!children.every((index) => Number.isInteger(index) && index >= 0 && index < at)) return "expression.juel.malformed";
     if (refused !== null) return refused;
+    levels.push(1 + greatest(children.map((index) => levels[index] ?? 0)));
   }
-  return null;
+  return greatest(levels) <= juelDepthLimit ? null : "expression.juel.depth";
 }
 
 /** The language the reader gives a JUEL text outside the pinned grammar (`kernel-reader/data.ts`). */
@@ -339,56 +357,46 @@ export function loopCardinality(bounds: Bounds, count: Expression): string | nul
   return loopAt(bounds, { ...outsideInstances, cardinality: true }, count);
 }
 
-function juelNode(site: Site, at: number, node: JuelNode): string | null {
-  const earlier = (...children: readonly number[]): string | null =>
-    children.every((index) => Number.isInteger(index) && index >= 0 && index < at) ? null : "expression.juel.malformed";
+/**
+ * All a node states of itself: every child, which `juelNodes` checks and measures the depth over, and the refusal that
+ * holds once the children are earlier nodes. A new node form answers both here.
+ */
+function juelNode(site: Site, node: JuelNode): readonly [children: readonly number[], refused: string | null] {
   switch (node.tag) {
     case JuelNodeTag.Text:
-      return site.cardinality === true && node.value === "" ? "multiInstance.emptyCardinality" : null;
+      return [[], site.cardinality === true && node.value === "" ? "multiInstance.emptyCardinality" : null];
     case JuelNodeTag.Null:
     case JuelNodeTag.Bool:
     case JuelNodeTag.StringLiteral:
-      return null;
+      return [[], null];
     case JuelNodeTag.Identifier:
-      return juelName(site, node.name);
+      return [[], juelName(site, node.name)];
     case JuelNodeTag.Integer:
-      return integerLexeme(node.digits) === null ? "expression.juel.malformed" : null;
+      return [[], integerLexeme(node.digits) === null ? "expression.juel.malformed" : null];
     case JuelNodeTag.Float:
-      return "expression.juel.floatLiteral";
+      return [[], "expression.juel.floatLiteral"];
+    // A function call is refused whole at every JUEL level, so a date-valued Timer expression (`now()`, `dateTime()`) is
+    // refused (CIB-INT-0023's boundary).
     case JuelNodeTag.Function:
-      return juelFunction(earlier, node.payload);
+      return [node.payload.args, "expression.juel.function"];
     case JuelNodeTag.Composite:
-      return earlier(...node.parts);
+      return [node.parts, null];
     case JuelNodeTag.Dot:
-      return earlier(node.base);
+      return [[node.base], null];
     case JuelNodeTag.Bracket:
-      return earlier(node.base, node.property);
+      return [[node.base, node.property], null];
     case JuelNodeTag.Call:
-      return earlier(node.payload.receiver, ...node.payload.args) ?? juelCall(node.payload.target, node.payload.args.length);
-    case JuelNodeTag.ComputedCall: {
-      const { receiver, name, args } = node.payload;
-      return earlier(receiver, name, ...args) ?? "expression.juel.computedMethod";
-    }
+      return [[node.payload.receiver].concat(node.payload.args), juelCall(node.payload.target, node.payload.args.length)];
+    case JuelNodeTag.ComputedCall:
+      return [[node.payload.receiver, node.payload.name].concat(node.payload.args), "expression.juel.computedMethod"];
     case JuelNodeTag.Unary:
-      return earlier(node.operand);
-    case JuelNodeTag.Binary: {
-      const { op, left, right } = node.payload;
-      return earlier(left, right) ?? juelOperator(op);
-    }
-    case JuelNodeTag.Choice: {
-      const { condition, whenTrue, whenFalse } = node.payload;
-      return earlier(condition, whenTrue, whenFalse);
-    }
+      return [[node.operand], null];
+    case JuelNodeTag.Binary:
+      return [[node.payload.left, node.payload.right], juelOperator(node.payload.op)];
+    case JuelNodeTag.Choice:
+      return [[node.payload.condition, node.payload.whenTrue, node.payload.whenFalse], null];
   }
   return assertNever(node);
-}
-
-/**
- * A function call is refused whole once its arguments are well formed at every JUEL level, so a date-valued Timer
- * expression (`now()`, `dateTime()`) is refused (CIB-INT-0023's boundary).
- */
-function juelFunction(earlier: (...children: readonly number[]) => string | null, call: JuelFunctionNode): string | null {
-  return earlier(...call.args) ?? "expression.juel.function";
 }
 
 /** Division yields a Double over Integers (EL §1.7.2), outside the portable domain; every other operator is admitted. */
@@ -539,7 +547,7 @@ function parameterDeployment(errors: DeploymentErrors, entry: Mapping): string |
 /** The containers nested in each node of a table, its own included; a malformed child counts as none. */
 function containerDepths(nodes: readonly ParameterNode[]): readonly number[] {
   const depths: number[] = [];
-  const deepest = (children: readonly number[]): number => Math.max(0, ...children.map((child) => depths[child] ?? 0));
+  const deepest = (children: readonly number[]): number => greatest(children.map((child) => depths[child] ?? 0));
   const depth = (node: ParameterNode): number => {
     switch (node.tag) {
       case ParameterNodeTag.Value:

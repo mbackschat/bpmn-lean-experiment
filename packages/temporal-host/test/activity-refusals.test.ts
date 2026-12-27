@@ -77,11 +77,13 @@ test("an answer the kernel cannot read fails the Activity for good with the reas
   const output = (name: string) => ({ name, value: { kind: "string", value: "v" } });
   const success = (...names: readonly string[]) => ({ kind: "success", outputs: names.map(output) });
   const failure = { kind: "businessFailure", code: "E", message: null, outputs: [] };
+  const nestedLists = (depth: number): JsonValue => Array.from({ length: depth }).reduce<JsonValue>((inner) => ({ kind: "list", value: [inner] }), { kind: "null" });
   const repeated = "effect outputs: codec.bindingOrder: a name-value list repeats a name or breaks canonical order";
   const malformed: readonly (readonly [unknown, string])[] = [
     [undefined, "it is no JSON value"], [{ kind: "success", outputs: [1n] }, "it is no JSON value"],
     [null, "it names no known kind of result"], [{ kind: "done", outputs: [] }, "it names no known kind of result"],
     [success("a", "a"), repeated], [success("b", "a", "b"), repeated],
+    [{ kind: "success", outputs: [{ name: "a", value: nestedLists(1_500) }] }, "effect outputs: codec.depth: more than 200 levels of arrays and objects"],
     [{ kind: "success" }, "effect outputs: expected JSON array"],
     [{ ...failure, code: 7 }, "code is not text"], [{ ...failure, message: 7 }, "message is not text"], [{ kind: "unsupported" }, "code is not text"],
   ];

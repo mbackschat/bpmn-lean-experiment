@@ -6,7 +6,7 @@
  * tells what became of each receiver it lists, never that nobody else waited. Which receiver comes first is the engine's
  * choice: the kernel command's explicit `order` replays a recorded one and is not offered.
  */
-import { requireWireString, type EngineBinding, type JsonValue } from "./common.js";
+import { requireWireString, snapshotValue, type EngineBinding, type JsonValue } from "./common.js";
 import type { EngineHost } from "./host.js";
 import { submitPopulationCommand, type EnginePopulationCommandAnswer } from "./population-command.js";
 
@@ -40,6 +40,6 @@ export async function broadcastEngineSignal(request: EngineSignalBroadcastReques
   return submitPopulationCommand(request.host, "broadcast", "broadcast", {
     commandId: requireWireString(request.commandId, "commandId"),
     address: addressJson(request.signal),
-    variables: structuredClone(request.variables) as unknown as JsonValue,
+    variables: snapshotValue(request.variables, "variables") as unknown as JsonValue,
   });
 }

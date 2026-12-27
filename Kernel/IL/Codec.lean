@@ -58,8 +58,33 @@ deriving instance FromJson, ToJson for JuelFunctionNode, JuelCallNode, JuelCompu
   ExtensionForm, InertExtension, Bounds, ProfileOptions,
   CalledProcess, ScriptResource, RetainedExtension, DeploymentFactKind, DeploymentFact, Program
 
+/-- The most levels of arrays and objects a decoded document nests (CIB-LIM-0210). The decoders, the canonical encoding
+and its comparison recurse over a document before any bound of the profile is read, so every strict decoding, and every
+list of bindings a host hands over by itself, passes `nested` first. -/
+def jsonDepthLimit : Nat := 200
+
+def depthCode : String := "codec.depth"
+
+/-- Whether a container lies below `levels` levels of the documents `level`. -/
+def nestsBelow : Nat → List Json → Bool
+  | levels, level =>
+    let inner := level.flatMap fun
+      | .arr items => [items.toList]
+      | .obj members => [members.toList.map (·.2)]
+      | _ => []
+    match levels with
+    | 0 => !inner.isEmpty
+    | levels + 1 => !inner.isEmpty && nestsBelow levels inner.flatten
+
+/-- `json`, refused when it nests deeper than `jsonDepthLimit`. -/
+def nested (json : Json) : Except String Json :=
+  if nestsBelow jsonDepthLimit [json] then
+    throw s!"{depthCode}: more than {jsonDepthLimit} levels of arrays and objects"
+  else pure json
+
 /-- `[{name, value}]`, the scenario contract's variable bindings. -/
 def bindingsFromJson (json : Json) : Except String (List (String × Value)) := do
+  let json ← nested json
   let entries ← fromJson? (α := Array Json) json
   canonicalEntries (← entries.toList.mapM fun entry => do
     pure (← entry.getObjValAs? String "name", ← valueFromJson (← entry.getObjVal? "value")))
@@ -100,7 +125,7 @@ partial def jsonMembers : Json → Nat
 /-- `Json.parse`, refusing a text whose objects repeat a key: parsing keeps one member per key, so the text then has
 more members than the parsed JSON. -/
 def parseStrict (text : String) : Except String Json := do
-  let json ← (Json.parse text).mapError coded
+  let json ← nested (← (Json.parse text).mapError coded)
   if textMembers text == jsonMembers json then pure json
   else throw s!"{duplicateField}: an object repeats a key"
 
@@ -123,7 +148,7 @@ partial def shapeRefusal (path : String) (input canonical : Json) : Option Strin
 
 /-- Decode `json` through `decode` and accept it only in the canonical encoding `encode` gives. -/
 def strictly {α : Type} (decode : Json → Except String α) (encode : α → Json) (json : Json) : Except String α := do
-  let value ← (decode json).mapError coded
+  let value ← (decode (← nested json)).mapError coded
   match shapeRefusal "$" json (encode value) with
   | some refusal => throw refusal
   | none => pure value
