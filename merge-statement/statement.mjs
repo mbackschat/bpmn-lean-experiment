@@ -1,19 +1,35 @@
 // The statement of the merge step, checked condition by condition along runs of the compiled kernel.
 //
-// Units of one closure are ordered by what every run must order: a unit comes after the unit that queued it, a completion
-// after every unit that ran in the scope occurrence it completes (and after the one that opened it), a join's firing after the
-// units that parked the arrivals it takes. For two branches a, b of one fan-out the territory of a against b is every unit
-// after a that is not after b. THE STATEMENT: a's account against b covers its whole territory. Any two unordered units lie in
-// opposite territories of one pair of branches (condition `parts`), so admission has compared accounts that cover them.
+// THE ORDER, read off one run. A unit comes after
+//  (q) the unit that queued it,
+//  (c) every unit that ran in the scope occurrence it completes, and the one that opened it (idle check, a loop's finish),
+//  (r) every unit that ran before the rest at which it fires a join,
+//  (h) every handler run a compensation's readiness work waited for (a handler with two or more predecessors, the run's end).
+// THE STATEMENT. For two branches a, b of one fan-out the territory of a against b is every unit after a and not after b.
+// a's account against b covers its territory, a compensation handler's up to that handler's end; and any two live units
+// that are not ordered lie in opposite territories of one pair whose accounts cover both, which admission compared.
 //
-// No condition speaks of a history of lines: each reads one pair of branches, one unit and the order.
+// WHERE THE KERNEL FIXES AN ORDER (`settle` in step.ts, `enabledUnits` in step/order.ts), and what the order makes of it:
+//  1 the input's transition runs first: every unit descends from it, or from what it seeds (q).
+//  2 signals run before any token or idle check: no rule, since a token queued earlier may run before the signal's parent;
+//    `parts` is asked of every two live units, due together or not, and an `ordered` pair is one this phase keeps apart.
+//  3 a batch of signals runs in its order: no rule; two of one batch are branches, or one queues nothing (`barren`).
+//  4 a loop's finish and a compensation's readiness run under a group's key, whichever member came last: (c) and (h).
+//  5 an idle check waits until nothing stands or is queued in its place: (c), whose reading is `last`.
+//  6 joins: `join` in feature/flow.ts only parks an arrival under orderInvariant (`parksOnly`), wherever the join lies and
+//    whatever moved the token; `settle` is the one caller that offers a parked arrival again, when no signal, token or
+//    idle check is left, and fires that round's joins one after the other before what they queue: (r).
+//  7 the instance's completion follows an empty round: nothing runs beside it or after it.
+//  8 an ended instance runs nothing more: units left over are gone, and admission refuses what could run beside such an end.
+//  9 a waiting Data Input is offered again by a write (`queueReleases`) as a signal of that write's batch: (q), as 3.
+// 10 the commit orders the journal and numbers the issues after the last unit: no unit.
 import * as X from './libmain.mjs';
 const {C,W,A,L,N,T,P,entries,text}=X,VT=W.VisitTag;
 export const js=v=>JSON.stringify(v,(_,x)=>typeof x==='bigint'?String(x):x);
 const scopeTextOf=o=>{const t=typeof o==='string'?o:js(o);return t.slice(t.indexOf('@')+1)};
 const elemOf=o=>{const t=typeof o==='string'?o:String(o),i=t.indexOf(':'),n=Number(t.slice(0,i));return t.slice(i+1,i+1+n)};
 const inside=(s,m)=>s!==undefined&&(s===m||m===''||s.endsWith('/'+m));
-export const conditions=['start','queue','opened','last','ascends','shared','arrives','closing','twin','taken','withdrawn','cleared','barren','parts','apart','ordered','sameUnits','sameOrder'];
+export const conditions=['start','queue','opened','last','ascends','shared','twin','handlers','taken','withdrawn','cleared','barren','parts','apart','ordered','sameUnits','sameOrder'];
 const caches=new WeakMap();
 // plant: a fault put into the statement, by which a condition must be found violated
 export function watch(program,opt={}){
@@ -41,7 +57,6 @@ export function watch(program,opt={}){
      return C.heldWalk(reading,program,u,[...begun.map(W.toEnter),...(begun.length?[]:[W.toComplete(e)])])}
     if(b.tag[0]==='cont')return C.pathOf(reading,program,visitFor(a.tag[1]),e);const v=visitFor(a.tag[1]),w=visitFor(b.tag[1]);return C.pathBeside(reading,program,v,anchor(w),C.joinBetween(program,v,w))}
    case 'compensating':{const h=el(a.src),u=C.holding(reading,program,h,[a.src,...N.sharedBy(program,h,h)],a.src);return C.heldWalk(reading,program,u,[W.toEnter(h)])}
-   case 'twin':{const v=visitFor(a.tag[1]);return C.startedBy(C.takenBy(reading,program,W.thrownSignal(el(a.tag[2]))),C.pathBeside(reading,program,v,anchor(v)))}
    case 'rejoined':{const e=el(a.src),o=el(b.src);
     if(C.parallelJoin(e)&&C.parallelJoin(o)){const v=W.toComplete(e),w=W.toComplete(o);return C.pathBeside(reading,program,v,o,C.joinBetween(program,v,w))}
     return a.src===b.src?C.pathOf(reading,program,W.toComplete(e),e):C.continuation(reading,program,e)}
@@ -54,26 +69,26 @@ export function watch(program,opt={}){
  const vis=(a,b)=>memo('v'+js([a.mech,a.src,a.tag,b.tag]),()=>{const s=new Set(arm(a,b).taken.map(([v])=>v.tag+':'+(v.boundary?.id??T.elementHeader(v.element).id)));
   if(plant==='ascends')for(const k of [...s])if(k.startsWith(VT.Completes)&&T.elementScope(el(k.slice(VT.Completes.length+1)))!==null)s.delete(k);
   if(plant==='opened')for(const k of [...s]){const e=el(k.slice(k.indexOf(':')+1));if(e!==null&&T.elementScope(e)!==null)s.delete(k)}
-    if(plant==='twin'&&(a.mech==='twin'||a.tag[0]==='resumed'&&a.tag[1]===b.tag[1]))for(const e of program.elements)if(C.parallelJoin(e)||C.inclusiveJoin(e)){s.delete(E(T.elementHeader(e).id));s.delete(Q(T.elementHeader(e).id))}
-  if(plant==='queue')for(const k of [...s])if(k.startsWith(VT.Enters)&&el(k.slice(VT.Enters.length+1))&&T.elementEvent(el(k.slice(VT.Enters.length+1)))!==null)s.delete(k);
+    if(plant==='queue')for(const k of [...s])if(k.startsWith(VT.Enters)&&el(k.slice(VT.Enters.length+1))&&T.elementEvent(el(k.slice(VT.Enters.length+1)))!==null)s.delete(k);
   return s});
  const E=id=>VT.Enters+':'+id,Q=id=>VT.Completes+':'+id,Z=id=>VT.Fires+':'+id;
  const goesInto=(a,b,e)=>{const w=arm(a,b).walk;return w.ascends&&(w.ascendsInto?.(e)??true)};
  const own=(a,e)=>a.mech==='instances'&&a.src===e;
- let ran_=null,barren,batches,ev,pairs,opener,itemOf,parker,scopeOpener,byItem,round,trace,resting,void_;
+ let ran_=null,rest=[],handlers,barren,batches,ev,pairs,opener,itemOf,parker,scopeOpener,byItem,round,trace,resting,void_;
  const n0=()=>({});const st={closures:0,states:0,units:0,cases:{},untold:{},kinds:{},selfQueue:{},selfLast:{},completions:0,completionsOfMany:0,livePairs:0,duePairs:0,livePairsWithCompletion:0,unnamed:{},refound:0};
  const violations=[];
  const count=(c,k='')=>{const m=st.cases[c]??={};m[k]=(m[k]??0)+1};
  const fail=(c,d)=>{violations.push({condition:c,...d,trace:trace.join(' ')})};
- const bit=i=>1n<<BigInt(i),after=(n,a)=>(ev[n].up>>BigInt(a)&1n)===1n;
- const node=(d,parents)=>{const i=ev.length;let up=bit(i);for(const p of parents)up|=ev[p].up;ev.push({i,...d,up,kids:[],left:[],parents:[...new Set(parents)]});return i};
+ const bit=i=>1n<<BigInt(i),after=(n,a)=>(ev[n].up>>BigInt(a)&1n)===1n,fed=(n,a)=>(ev[n].low>>BigInt(a)&1n)===1n; // `fed`: the order without the rest, by a join's own arrivals alone
+ const node=(d,parents)=>{const i=ev.length;let up=bit(i),low=bit(i);for(const p of parents){up|=ev[p].up;low|=ev[p].low}ev.push({i,...d,up,low,kids:[],left:[],parents:[...new Set(parents)]});return i};
  const covers=(a,b,n)=>{const s=vis(a,b),x=ev[n],ran=e=>s.has(Q(e))||s.has(E(e))&&!(el(e)&&arm(a,b).walk.stop(el(e)));
   switch(x.kind){
    case 'cont':return true;
    case 'token':return s.has(E(target(x.flow)));
    case 'occur':case 'fire':return s.has(Z(x.el))||s.has(Q(x.el))||s.has(E(x.el));
    case 'begin':return s.has(E(x.el))||own(a,x.el);
-   case 'join':return plant!=='arrives'&&ran(x.el)||a.mech==='rejoined'&&a.src===x.el;
+   case 'join':return plant!=='twin'&&ran(x.el)||a.mech==='rejoined'&&a.src===x.el;
+   case 'compensationReady':return a.i===n||ran(x.el);
    case 'raise':case 'compensate':return s.has(E(x.el))||s.has(Q(x.el));
    case 'cancel':return s.has(Q(x.el))||(T.elementEnvelope(el(x.el))?.boundaries??[]).some(z=>s.has(Z(z.id)));
    case 'idle':{const o=scopeOpener.get(x.home);return s.has(Q(x.el))||(o!==undefined&&after(o,a.i)&&!after(o,b.i)&&(s.has(E(x.el))||own(a,x.el)))}
@@ -88,7 +103,8 @@ export function watch(program,opt={}){
    if(g.tag==='begin'){it.el=g.request.element;it.home=String(g.request.scope);it.cont=g.request.continuation?.tag}
    else if(g.tag==='occur'){it.el=g.element;it.home=String(g.scope)}
    else if(o!==null){it.el=g.tag==='fire'?espOf(elemOf(o)):elemOf(o);it.home=scopeTextOf(o);if(g.tag==='complete'){it.flows=g.leave.selected??[];const m=sp.find(([,v])=>v.occurrence!==null&&String(v.occurrence)===String(o));if(m){it.spot=m[0];it.home=m[0]}}}
-   else{it.home=String(g.scope??g.origin?.scope??'');it.el=g.origin?.element??g.trigger?.element;it.trigger=js(g.trigger??null)}
+   else{it.home=String(g.scope??g.origin?.scope??'');it.el=g.origin?.element??g.trigger?.element;it.trigger=js(g.trigger??null);
+    if(g.tag==='compensationReady'){const run=entries(s.slots.compensation.runs).map(([,v])=>v).find(v=>v.scope===g.scope&&js(v.trigger)===it.trigger),done=run&&entries(run.joins).find(([,at])=>at===g.ordinal)?.[0],rec=done===undefined?null:entries(run.pending).find(([k])=>js(k)===js(done))?.[1];if(rec){it.subject=rec.subject;it.handler=rec.handler}}}
    if(it.spot!==undefined&&String((k.step??k.root).tag).toLowerCase()==='finish'){it.kind='idle';it.finish=true}
    out.set(id,it);}
   // A queued cancellation runs before any idle check, so a place it ends has no completion to wait for.
@@ -103,14 +119,11 @@ export function watch(program,opt={}){
   for(const p of pairs)for(const [a,b] of [[p.a,p.b],[p.b,p.a]]){if(!after(n,a.i))continue;
    const sharedB=after(n,b.i);
    if(x.kind==='idle'&&sharedB){const o=scopeOpener.get(x.home);if(!(o!==undefined&&after(o,a.i))&&!goesInto(a,b,x.el))count('shared','both began inside'+(x.finish?' finish':''));continue}
-   if(x.kind==='join'&&sharedB){if(arm(a,b).walk.stop(el(x.el)))count('closing','takes a token of each');continue}
    if(sharedB)continue;
+   if(a.mech==='compensating'&&n!==a.i&&ev.some(y=>y.kind==='idle'&&y.ran&&y.el===a.src&&y.i!==n&&after(y.i,a.i)&&after(n,y.i))){count('handlers','past the handler\'s end');continue}
    const ok=covers(a,b,n),told=(c,k)=>{count(c,k);if(!ok)fail(c,{n:name(n),a:bname(a),b:bname(b)})};
    if(n===a.i){told('start',a.mech);continue}
    if(by==='queue'){const parent=x.parents[0];if(!covers(a,b,parent)){st.untold.queue=(st.untold.queue??0)+1;continue}told('queue',a.mech+' '+ev[parent].kind+'>'+x.kind);const k=ev[parent].kind+(ev[parent].kind==='idle'&&T.elementScope(el(ev[parent].el))===null?' of a Call':'');st.selfQueue[k]=(st.selfQueue[k]??0)+1}
-   else if(by==='join'){const from=x.parents.filter(p=>after(p,a.i)&&covers(a,b,p));if(!from.length){st.untold.join=(st.untold.join??0)+1;continue}
-     if(arm(a,b).walk.stop(el(x.el))){if(a.tag[0]==='resumed'&&b.tag[0]==='resumed'&&![a,b].every(c=>inside(ev[c.i].home,x.home))){count('closing','two occurrences of the block');continue}count('closing','');fail('closing',{n:name(n),a:bname(a),b:bname(b)});continue}
-     told('arrives',a.mech+' '+(C.parallelJoin(el(x.el))?'parallel':'inclusive'))}
    else if(by==='idle'){const o=scopeOpener.get(x.home),opened=o!==undefined&&after(o,a.i);
      if(opened){told('opened',a.mech+(x.finish?' finish':''));continue}
      if(!goesInto(a,b,x.el)){count('shared','');fail('shared',{n:name(n),a:bname(a),b:bname(b)});continue}
@@ -120,6 +133,7 @@ export function watch(program,opt={}){
      const good=clean.filter(m=>covers(a,b,m));if(!good.length){st.untold.idle=(st.untold.idle??0)+1;continue}
      told('ascends',a.mech+(x.finish?' finish':'')+(last.length>1?' several last':''))}
   }};
+ const handled=h=>program.elements.filter(e=>(T.elementEnvelope(e)?.compensationHandlers??[]).includes(h)).map(e=>T.elementHeader(e).id);
  const pair=(a,b)=>{pairs.push({a,b});
     const c=memo('c'+js([a.mech,a.src,a.tag,b.src,b.tag]),()=>{
    if(a.tag[0]==='resumed'&&b.tag[0]==='resumed'&&C.contested(reading,program,visitFor(a.tag[1]),visitFor(b.tag[1])))return 'ordered';
@@ -147,11 +161,15 @@ export function watch(program,opt={}){
   if(toks.length)groups.push(toks.map(k=>({i:add(k,from),mech:'split',src:source(k.flow),tag:['flow',k.flow]})));
   if(begs.length)groups.push(begs.map((k,j)=>({i:add(k,from),mech:handling?'compensating':k.cont==='multiInstance'?'instances':'entered',src:handling||k.cont==='multiInstance'?k.el:T.elementHeader(el(k.el)).parent,tag:k.cont==='multiInstance'?['index',j]:['child',k.el]})));
   for(const k of others)groups.push([{i:add(k,from),mech:'other',src:k.el,tag:[k.kind]}]);
-  for(const i of made)if(ev[i].kind==='compensationReady'){const c=ev.find(y=>y.kind==='compensate'&&y.trigger===ev[i].trigger);for(const y of ev)if(y.i!==i&&y.ran&&(c?after(y.i,c.i):y.kind==='idle'&&T.elementEnvelope(el(y.el))?.forCompensation)){ev[i].up|=y.up;ev[i].parents.push(y.i)}}
+  for(const i of made)if(ev[i].kind==='compensationReady'){ // (h): the handler runs it waited for
+   const x=ev[i],wait=plant==='handlers'?()=>true:x.subject?y=>handled(y.el).some(q=>q===x.subject||N.leadsTo(program,el(x.subject),q)):()=>true;
+   for(const y of ev)if(y.i!==i&&y.ran&&y.kind==='idle'&&T.elementEnvelope(el(y.el))?.forCompensation&&wait(y)){x.up|=y.up;x.low|=y.low;x.parents.push(y.i)}}
+  for(const i of made){const y=ev[i],h=y.kind==='compensationReady'?y.handler:y.kind==='begin'&&T.elementEnvelope(el(y.el))?.forCompensation&&ev[y.parents[0]].kind!=='compensationReady'?y.el:null;if(!h)continue;
+   const br={i,mech:'compensating',src:h,tag:['child',h]};for(const o of handlers)if(!after(i,o.i)){count('handlers','two of one closure');pair(o,br)}handlers.push(br)}
   const link=bs=>{for(const [j,a] of bs.entries())for(const b of bs.slice(j+1))pair(a,b)};
-  link(branches);for(const g of groups)if(g[0].mech!=='other')link(g);
+  link(branches);for(const g of groups)if(g[0].mech!=='other'&&g[0].mech!=='compensating')link(g);
   if(groups.length>1)for(const g of groups)for(const k of g)if(k.mech==='other'){batches.push([k.i,groups.flat().map(b=>b.i)]);if(ev[k.i].kind==='cancel'||ev[k.i].kind==='complete'&&!ev[k.i].flows?.length)if(plant!=='barren')barren.add(k.i)}
-  for(const [j,g] of groups.entries())for(const h of groups.slice(j+1)){if(![...g,...h].some(k=>barren.has(k.i)))fail('barren',{why:'two units of one batch go on and are no two branches',x:name(g[0].i),z:name(h[0].i)});const k=ev[g[0].i].kind+'+'+ev[h[0].i].kind;st.unnamed[k]=(st.unnamed[k]??0)+1}
+  for(const [j,g] of groups.entries())for(const h of groups.slice(j+1)){if(![...g,...h].some(k=>barren.has(k.i))&&!pairs.some(q=>[q.a.i,q.b.i].includes(g[0].i)&&[q.a.i,q.b.i].includes(h[0].i)))fail('barren',{why:'two units of one batch go on and are no two branches',x:name(g[0].i),z:name(h[0].i)});const k=ev[g[0].i].kind+'+'+ev[h[0].i].kind;st.unnamed[k]=(st.unnamed[k]??0)+1}
   if(plant==='parts')pairs=pairs.filter(q=>q.a.tag[0]!=='cont'&&q.b.tag[0]!=='cont');
   return made};
  const settleIdle=(s)=>{ // the completions due now, each after all that ran in its place
@@ -189,9 +207,9 @@ export function watch(program,opt={}){
   for(const m of sa.keys())if(!sb.has(m))scopeOpener.set(m,n);
   return took};
  const drop=(o,k,by)=>{for(const t of ev[o].left)if(t.item===k)t.by=by};
- const reset=()=>{ran_=null;barren=new Set();batches=[];ev=[];pairs=[];opener=new Map();parker=new Map();scopeOpener=new Map();byItem=new Map();round=[];resting=false};
+ const reset=()=>{handlers=[];ran_=null;barren=new Set();batches=[];ev=[];pairs=[];opener=new Map();parker=new Map();scopeOpener=new Map();byItem=new Map();round=[];resting=false};
  // An occurrence's name also counts the units run before it, a number no observation reads.
- const plain=t=>plant==='sameUnits'?t:t?.replace(/#~\d+\.\d+:(\d+)\.([0-9a-f]+)\.\d+\.I/g,'#~$1.$2');
+ const plain=t=>plant==='sameUnits'?t:t?.replace(/#~\d+\.\d+:(\d+)\.([0-9a-f]+)\.\d+\./g,'#~$1.$2.');
  const shape=()=>{const key=new Map(),used=new Map();for(const x of ev){const k0=plain(x.item)??(x.kind==='cont'?'c'+(key.get(x.parents[0])):x.kind+(x.el??'')+'@'+plain(x.home)),k=used.has(k0)?k0+'#'+used.get(k0):k0;used.set(k0,(used.get(k0)??0)+1);if(x.ran)key.set(x.i,k)}
   return new Map([...key].map(([i,k])=>[k,new Set([...key].filter(([j])=>j!==i&&after(i,j)).map(([,q])=>q))]))};
  const shapes=[];const closed=()=>{if(ev?.length)shapes.push(shape());ev=[]};
@@ -202,16 +220,18 @@ export function watch(program,opt={}){
   const kids=[...a.values()].filter(i=>!b.has(i.id)&&i.kind!=='idle');
   if(next===undefined){ // one firing of a round
    n=node({kind:'join',el:slot.element,home:String(slot.scope)},[]);trace.push('join '+slot.element);
-   let took=reckon(n,before,now);if(plant==='closing')took=took.slice(-1);
-   for(const p of took){ev[n].up|=ev[p].up;ev[n].parents.push(p)}ev[n].ran=true;
+   const took=reckon(n,before,now);for(const p of took){ev[n].up|=ev[p].up;ev[n].low|=ev[p].low;ev[n].parents.push(p)}
+   if(!resting)rest=ev.filter(y=>y.ran&&!y.gone).map(y=>y.i);if(plant!=='rest')for(const p of rest){ev[n].up|=ev[p].up;ev[n].parents.push(p)}ev[n].ran=true;
    if(!resting){round=[];resting=true;if([...b.values()].length)fail('parts',{why:'something is live when a round fires'})}
    const br={i:n,mech:'rejoined',src:slot.element,tag:['join',slot.element,round.length]};
-   for(const o of round){const [e,f]=[el(o.src),el(br.src)];if(o.src===br.src||C.parallelJoin(e)&&C.parallelJoin(f)&&!(N.heldBeside(reading,program,o.src)(f)||N.heldBeside(reading,program,br.src)(e))){if(o.src!==br.src){st.unnamed['two Parallel joins not held together']=(st.unnamed['two Parallel joins not held together']??0)+1;continue}
-     // one join twice: a resumption that filled it, held against itself, passes it
-     const twin=(x,y)=>{for(const q of pairs)for(const c of [q.a,q.b])if(c.tag[0]==='resumed'&&after(x,c.i)&&!after(y,c.i)){const t={i:x,mech:'twin',src:br.src,tag:['twin',c.tag[1],c.src]};if(covers(t,t,x))return t}return null};
-     const t=twin(n,o.i),u=twin(o.i,n);count('twin','');if(t&&u){pairs.push({a:t,b:{...t,i:o.i}});pairs.push({a:{...u,i:n},b:u});continue}
-     let other=false;for(const q of pairs)for(const [c,d] of [[q.a,q.b],[q.b,q.a]])if(after(n,c.i)&&!after(n,d.i)&&after(o.i,d.i)&&!after(o.i,c.i)&&covers(c,d,n)&&covers(d,c,o.i))other=true;
-     if(!other&&C.inclusiveJoin(e)){st.unnamed['one Inclusive join twice, released']=(st.unnamed['one Inclusive join twice, released']??0)+1;pair(o,br);continue}if(!other)fail('twin',{n:name(n)});continue}pair(o,br)}
+   for(const o of round){const [e,f]=[el(o.src),el(br.src)];
+    if(o.src!==br.src){if(C.parallelJoin(e)&&C.parallelJoin(f)&&!(N.heldBeside(reading,program,o.src)(f)||N.heldBeside(reading,program,br.src)(e)))fail('twin',{why:'two Parallel joins admission holds never ready together',n:name(n)});pair(o,br);continue}
+    // One join of two places in one round. Admission compares no pair of its own for a Parallel one, so the pair that parted
+    // the arrivals stands in, where its accounts pass the join, else a resumption held against itself that passes it.
+    let twin=null;for(const q of pairs)for(const [c,d] of [[q.a,q.b],[q.b,q.a]])if(!twin&&fed(n,c.i)&&!fed(n,d.i)&&fed(o.i,d.i)&&!fed(o.i,c.i)&&covers(c,d,n)&&covers(d,c,o.i))twin=[{...c,i:n},{...d,i:o.i},'the pair that parted the arrivals'];
+    if(!twin)for(const q of pairs)for(const c of [q.a,q.b])if(!twin&&c.tag[0]==='resumed'){const t={...c,i:n},u={...c,i:o.i};if(covers(t,u,n))twin=[t,u,'a resumption against itself']}
+    if(!twin&&C.inclusiveJoin(e)){count('twin','an Inclusive join against itself');pair(o,br);continue}
+    count('twin',twin?.[2]??'');if(!twin){fail('twin',{why:'no pair passes the join',n:name(n)});continue}pairs.push({a:twin[0],b:twin[1]})}
    round.push(br);judge(n,'join');
    for(const k of births(n,kids))judge(k,'queue');
    return}

@@ -24,7 +24,7 @@ export const L=await import(dist+'admission/flow/level.js'), N=await import(dist
 export const T=await import(dist+'il/types.js'), P=await import(dist+'il/paths.js'), Key=await import(dist+'state/key.js');
 export const H=await import(root+'packages/kernel/test/admission-refusal-support.ts');
 export const entries=m=>[...K.orderedEntries(m)];
-export const text=k=>k.parent?text(k.parent)+'/'+k.step.tag[0]+(k.step.index??JSON.stringify(k.step)):JSON.stringify(k.root,(_,v)=>typeof v==='bigint'?String(v):v);
+export const text=k=>k.parent?text(k.parent)+'/'+k.step.tag[0]+(k.step.index===undefined?JSON.stringify(k.step):k.step.index+(k.step.ordinal===undefined?'':'.'+k.step.ordinal)+(k.step.round===undefined?'':'.'+k.step.round)):JSON.stringify(k.root,(_,v)=>typeof v==='bigint'?String(v):v);
 const group=k=>['finish','ready'].includes((k.step??k.root).tag);
 const ahead=(k,u)=>{const a=O.batchOf(k);for(let b=O.batchOf(u).parent;b;b=b.parent)if(!Key.compareUnitKey(a,b))return true;return false};
 export const due=s=>O.enabledUnits(s,null,O.idleChecks(s)).filter(e=>e.tag!=='signal'||entries(s.queuedSignals).every(([k])=>group(k)||!ahead(k,e.unit)));
