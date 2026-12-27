@@ -93,6 +93,30 @@ def replaceUnits (target replacement : List Nat) : List Nat → List Nat
   termination_by units => units.length
   decreasing_by all_goals (simp_all [List.length_drop] <;> omega)
 
+/-- The matches `replaceUnits` replaces. -/
+def matchCount (target : List Nat) : List Nat → Nat
+  | [] => 0
+  | unit :: rest =>
+    if target.isPrefixOf (unit :: rest) then matchCount target (rest.drop (target.length - 1)) + 1
+    else matchCount target rest
+  termination_by units => units.length
+  decreasing_by all_goals (simp_all [List.length_drop] <;> omega)
+
+/-- The longest text an expression computes, in UTF-16 code units: what one `replace` makes of three texts the value
+domain stores, 1,024 units in each of the 1,025 places between 1,024 (`Bounds.textBytes`). Each further `replace` of a
+computed text could multiply its length again, until the host fails at its longest string or its memory. -/
+def textCapacity : Nat := 1050624
+
+/-- The computed text of `length` code units that `build` makes, refused before it is built where it is longer than
+`textCapacity`: every rule that can lengthen a text, `concat`, `replace` and a composite text, builds it here. -/
+def computedText {α : Type} (length : Nat) (build : Unit → Eval α) : Eval α :=
+  -- dynamic-only(capacity CIB-LIM-0209): the length depends on the run's data.
+  if length ≤ textCapacity then build () else limit "juel.textCapacity"
+
+/-- `left` followed by `right`. -/
+def joinText (left right : String) : Eval String :=
+  computedText ((utf16 left).length + (utf16 right).length) fun _ => .ok (left ++ right)
+
 /-- Java `String.trim`: strip characters up to U+0020 at both ends. -/
 def javaTrim (chars : List Char) : List Char :=
   let blank (char : Char) : Bool := char.toNat ≤ 0x20

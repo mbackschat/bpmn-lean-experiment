@@ -61,6 +61,15 @@ const map = (...entries: [string, Value][]): Value => ({ kind: "map", value: ent
 type Expected = Readonly<{ value: Value }> | Readonly<{ failure: string }> | Readonly<{ unsupported: string }>;
 type Row = Readonly<{ name: string; build: (t: Table) => unknown; variables?: [string, Value][]; expect: Expected }>;
 
+/** The longest text the domain stores, and the longest a computed one may be: 1,025 of it inserted into itself. */
+const page = "a".repeat(1024);
+const longest = (t: Table): number => t.call(t.str(page), "replace", t.str(""), t.str(page));
+/** `longest` with `b` for its first letter. */
+const marked = (t: Table): number => t.call(t.str("b"), "concat", t.call(longest(t), "substring", t.int("1")));
+/** 525,824 code units, of which 524,800 make 262,400 letters outside the basic plane. */
+const faces = (t: Table): number => t.call(t.str(page), "replace", t.str(""), t.str("\u{1F600}".repeat(256)));
+const tooLong: Expected = { unsupported: "juel.textCapacity" };
+
 const bindings = (entries: readonly (readonly [string, Value])[]): unknown[] => [...entries].sort(byName).map(([name, value]) => ({ name, value }));
 
 const context: [string, Value][] = [
@@ -171,6 +180,20 @@ const rows: readonly Row[] = [
   { name: "lastIndexOf takes the last of overlapping matches", build: (t) => t.call(t.str("baaa"), "lastIndexOf", t.str("aa")), expect: { value: classed(2, "integer") } },
   { name: "lastIndexOf without a match", build: (t) => t.call(t.id("word"), "lastIndexOf", t.str("cb")), expect: { value: classed(-1, "integer") } },
   { name: "contains a text longer than the receiver", build: (t) => t.call(t.id("word"), "contains", t.str("abcd")), expect: { value: bool(false) } },
+  // The capacity of a computed text, 1,050,624 UTF-16 units (CIB-LIM-0209), decided before the text is built.
+  { name: "replace of an empty target at the capacity", build: (t) => t.call(longest(t), "length"), expect: { value: classed(1_050_624, "integer") } },
+  { name: "replace of an empty target one unit above the capacity", build: (t) => t.call(t.str("b"), "replace", t.str(""), t.call(longest(t), "substring", t.int("525312"))), expect: tooLong },
+  { name: "replace of a letter at the capacity", build: (t) => t.call(t.call(marked(t), "replace", t.str("b"), t.str("c")), "length"), expect: { value: classed(1_050_624, "integer") } },
+  { name: "replace of a letter one unit above the capacity", build: (t) => t.call(marked(t), "replace", t.str("b"), t.str("cc")), expect: tooLong },
+  { name: "replace that shortens the longest text", build: (t) => t.call(longest(t), "replace", t.str(page), t.str("")), expect: { value: str("") } },
+  { name: "replace of every letter of the longest text by that text", build: (t) => t.call(longest(t), "replace", t.str("a"), longest(t)), expect: tooLong },
+  { name: "concat at the capacity", build: (t) => t.call(marked(t), "length"), expect: { value: classed(1_050_624, "integer") } },
+  { name: "concat one unit above the capacity", build: (t) => t.call(longest(t), "concat", t.str("b")), expect: tooLong },
+  { name: "concat counts a letter outside the basic plane as two units", build: (t) => t.call(faces(t), "concat", faces(t)), expect: tooLong },
+  { name: "replace above the capacity that would also split a surrogate pair", build: (t) => t.call(faces(t), "replace", t.str(""), t.str(page)), expect: tooLong },
+  { name: "a composite text at the capacity is refused only as a result", build: (t) => t.composite(t.text("b"), t.call(longest(t), "substring", t.int("1"))), expect: { unsupported: "juel.resultOutsideDomain" } },
+  { name: "a composite text one unit above the capacity", build: (t) => t.composite(t.text("b"), longest(t)), expect: tooLong },
+  { name: "a composite text stops at the part that passes the capacity", build: (t) => t.composite(t.text("b"), longest(t), t.id("missing")), expect: tooLong },
   { name: "trim strips controls and spaces", build: (t) => t.call(t.str("\t a \u0001"), "trim"), expect: { value: str("a") } },
   { name: "ASCII upper case", build: (t) => t.call(t.id("word"), "toUpperCase"), expect: { value: str("ABC") } },
   { name: "non-ASCII case mapping is unsupported", build: (t) => t.call(t.str("é"), "toUpperCase"), expect: { unsupported: "juel.nonAsciiText" } },

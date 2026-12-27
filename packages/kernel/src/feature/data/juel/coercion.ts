@@ -398,6 +398,13 @@ export function lastIndex(needle: string, haystack: string): number {
   return last;
 }
 
+/** The matches of `target` in `value` that `replaceUnits` replaces. */
+export function matchCount(target: string, value: string): number {
+  let count = target.length === 0 ? value.length + 1 : 0;
+  if (target.length > 0) eachMatch(target, value, false, () => { count += 1; return true; });
+  return count;
+}
+
 /**
  * Java `String.replace(CharSequence, CharSequence)`: every match of `target`, left to right, becomes `replacement`, taken
  * literally; an empty target matches before each unit and at the end.
@@ -413,6 +420,27 @@ export function replaceUnits(target: string, replacement: string, value: string)
   if (target.length === 0) for (let start = 0; start <= value.length; start += 1) replace(start);
   else eachMatch(target, value, false, replace);
   return out + value.slice(from);
+}
+
+/**
+ * The longest text an expression computes, in UTF-16 code units: what one `replace` makes of three texts the value domain
+ * stores, 1,024 units in each of the 1,025 places between 1,024 (`Bounds.textBytes`). Each further `replace` of a computed
+ * text could multiply its length again, until the host fails at its longest string or its memory.
+ */
+export const textCapacity = 1_050_624;
+
+/**
+ * The computed text of `length` code units that `build` makes, refused before it is built where it is longer than
+ * `textCapacity`: every rule that can lengthen a text, `concat`, `replace` and a composite text, builds it here.
+ */
+export function computedText<T>(length: number, build: () => Eval<T>): Eval<T> {
+  // dynamic-only(capacity CIB-LIM-0209): the length depends on the run's data.
+  return length <= textCapacity ? build() : unsupported("juel.textCapacity");
+}
+
+/** `left` followed by `right`. */
+export function joinText(left: string, right: string): Eval<string> {
+  return computedText(left.length + right.length, () => ok(left + right));
 }
 
 // Operand classes (NumberOperations, BooleanOperations; EL §1.7 to §1.11)

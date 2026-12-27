@@ -118,7 +118,7 @@ Each coercion is EL §1.18 as `TypeConverterImpl` implements it; "fails" means a
 | `not` `!` | to Boolean, negated (EL §1.9.2) |
 | `empty` | true for null, `""`, an empty List or Map; false for every other value, never a failure; its operand is evaluated first, so `empty missing` fails (`BooleanOperations.java:176`; EL §1.10) |
 | `?:` | condition to Boolean; only the chosen branch is evaluated (`AstChoice.java:31`; EL §1.11) |
-| composite | each part evaluated left to right and coerced to String, then concatenated; the result is a String even for `${x}${x}` (`AstComposite.java:31`; EL §1.2.3) |
+| composite | each part evaluated left to right and coerced to String, then concatenated; the result is a String even for `${x}${x}` (`AstComposite.java:31`; EL §1.2.3); at the part that passes the text capacity it is `unsupported` (`juel.textCapacity`) and evaluates no later part |
 
 ### Identifiers and property access
 
@@ -149,10 +149,12 @@ The reader writes a call's method name as it stands; the codecs decode it throug
 | `substring(i)`, `substring(i, j)` | Integer `i`, `j` narrowed to 32 bits | | | out of range fails `juel.error`; a cut inside a surrogate pair is `unsupported` (`juel.surrogateSplit`) |
 | `toUpperCase()`, `toLowerCase()` | ASCII receivers | | | a receiver with a non-ASCII character is `unsupported` (`juel.nonAsciiText`): Java maps it by the JVM's default locale |
 | `trim()` | yes | | | strips characters up to U+0020 at both ends |
-| `concat(s)` | String `s` | | | String |
-| `replace(s, t)` | String `s`, `t` | | | every non-overlapping occurrence, left to right, Java's `CharSequence` overload; an empty `s` inserts `t` at every UTF-16 position, `unsupported` when that splits a surrogate pair |
+| `concat(s)` | String `s` | | | String, within the text capacity |
+| `replace(s, t)` | String `s`, `t` | | | every non-overlapping occurrence, left to right, Java's `CharSequence` overload; an empty `s` inserts `t` at every UTF-16 position, `unsupported` when that splits a surrogate pair; within the text capacity |
 | `get(x)` | | Integer `x` narrowed to 32 bits; outside the List fails `juel.error` | String key; absent is null | the element, class unknown |
 | `containsKey(k)`, `containsValue(v)` | | | String `k`; any `v`, three-valued | Boolean |
+
+A computed text has at most 1,050,624 UTF-16 units (`Feature.Data.Juel.textCapacity`), the longest result one `replace` gives three stored texts: `concat`, `replace` or a composite text that would be longer is `unsupported` (`juel.textCapacity`), decided from the lengths before the text is built ([CIB-LIM-0209](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0209--an-expression-that-computes-a-text-of-more-than-1050624-utf-16-units-is-unsupported)). No other rule lengthens a text: a case is mapped only in ASCII, where it keeps the length.
 
 Every other name, `getClass`, `toString`, `hashCode` and every mutating method (`add`, `remove`, `put`, `set`, `clear`, …) included, is refused at admission. A Map's mutating `replace(k, v)` shares a listed name and arity; it reaches the evaluator only on a Map receiver, where `replace` is not listed, so it is `unsupported` and never runs.
 

@@ -30,7 +30,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 52 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 63 | 5 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 15 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 147 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 148 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation within its clauses; a default flow on a looping Activity, outside them, is the candidate CIB-DEV-0017. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -2959,6 +2959,18 @@ The limit lies above what a host can keep: the Temporal host's 262,144 state byt
 **Evidence:** `packages/kernel/test/multi-instance-count-capacity.test.ts`, paired with the Lean kernel: 20,000 and 20,001 instances under both count rules and both input failure rules, a parallel body and a collection past the limit, and the unchanged state after a refusal. The pinned sources above for CIB. No CIB scenario: a loop past the limit is no size the evidence lane runs.
 
 **Boundary:** The number of instances one loop counts, from a cardinality or a collection. The value domain keeps a collection at 32 items (CIB-LIM-0014). A count within the limit can still be refused by `closure-bound` or by a host's capacity.
+
+### CIB-LIM-0209 — an expression that computes a text of more than 1,050,624 UTF-16 units is `unsupported`
+
+**Status:** Profile limitation under every profile that evaluates JUEL; a kernel capacity, not a deviation
+
+BPMN 2.0.2 leaves the expression language's limits to the language, and EL 2.2 names none for a String. CIB Seven `2.2.0` bounds a computed text only by the JVM: `String.replace` and `String.concat` build whatever fits an array and the heap, and a composite expression appends its parts to a `StringBuilder` (`AstComposite.java:31-37`). Each `replace` multiplies: a stored text of 1,024 letters becomes 1,048,576 by one `replace` of its letter by itself and passes the longest string a JavaScript host holds with the next, whose exception fails a Workflow Task that Temporal repeats. So the kernel decides each length before it builds the text: where `concat`, `replace` or a composite text would be longer than `Feature.Data.Juel.textCapacity`, 1,050,624 code units, the evaluation is `unsupported "juel.textCapacity"` (dynamic-only), at every site and whatever the site makes of a failed evaluation, and the operation that reached it commits nothing.
+
+The limit is the longest result one `replace` gives three texts the value domain stores (CIB-LIM-0014): 1,024 units in each of the 1,025 places between 1,024. So an expression that lengthens stored texts once is never refused by it. What it takes away is an expression that lengthens a computed text again past the limit and then shortens it, by `length()`, `substring` or a comparison, since a text of more than 1,024 bytes is no result a site reads (`juel.resultOutsideDomain`) save as a loop's count: CIB evaluates one, and the kernel did, up to the host's memory, before this limit.
+
+**Evidence:** `packages/kernel/test/juel-evaluation.test.ts`, paired with the Lean kernel: `replace` of an empty target and of a letter, `concat` and a composite text, each at the limit and one unit above, and letters outside the basic plane; `packages/kernel/test/value-views.test.ts`, paired likewise: each site that reads an evaluated value. The pinned source above for CIB. No CIB scenario: the length a JVM reaches is a property of its heap.
+
+**Boundary:** The length of a text while an expression is evaluated, in UTF-16 code units as Java counts them. A stored text is bounded by the value domain, and the digits of a computed number by neither.
 
 ## Extension register
 

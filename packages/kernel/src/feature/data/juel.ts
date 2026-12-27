@@ -13,9 +13,9 @@ import {
 import { EvaluationTag, type Evaluation } from "../../hooks.js";
 import type { EvalContext } from "../../state.js";
 import {
-  EqualClassTag, JValTag, NumberClass, OrderClassTag, bool, deciding, dotEe, double, elError, equalClass,
-  equalRank, fail, firstIndex, fromValue, integer, isList, isMap, isNull, javaTrim, lastIndex, long, nullValue, numberClass,
-  numberRank, ok, orderClass, orderRank, portable, replaceUnits, siteValue, stopped, text, toBool, toDecimal, toLong, toText,
+  EqualClassTag, JValTag, NumberClass, OrderClassTag, bool, computedText, deciding, dotEe, double, elError, equalClass,
+  equalRank, fail, firstIndex, fromValue, integer, isList, isMap, isNull, javaTrim, joinText, lastIndex, long, matchCount, nullValue,
+  numberClass, numberRank, ok, orderClass, orderRank, portable, replaceUnits, siteValue, stopped, text, toBool, toDecimal, toLong, toText,
   unsupported,
   type Decimal, type Eval, type JVal,
 } from "./juel/coercion.js";
@@ -56,7 +56,9 @@ function node(context: EvalContext, nodes: readonly JuelNode[], at: number): Eva
         if (!value.ok) return stopped(value);
         const rendered = toText(value.value);
         if (!rendered.ok) return stopped(rendered);
-        out += rendered.value;
+        const joined = joinText(out, rendered.value);
+        if (!joined.ok) return stopped(joined);
+        out = joined.value;
       }
       return ok(text(out));
     }
@@ -643,8 +645,12 @@ function stringMethod(method: JuelMethod, receiver: string, args: readonly JVal[
       return withText(first, (argument) => integer(firstIndex(argument, receiver)));
     case JuelMethod.LastIndexOf:
       return withText(first, (argument) => integer(lastIndex(argument, receiver)));
-    case JuelMethod.Concat:
-      return withText(first, (argument) => text(receiver + argument));
+    case JuelMethod.Concat: {
+      const suffix = textArgument(first);
+      if (suffix === null) return wrongArgument();
+      const joined = joinText(receiver, suffix);
+      return joined.ok ? ok(text(joined.value)) : stopped(joined);
+    }
     case JuelMethod.Substring: {
       const begin = intArgument(first);
       const end = args.length === 1 ? receiver.length : intArgument(second);
@@ -663,7 +669,8 @@ function stringMethod(method: JuelMethod, receiver: string, args: readonly JVal[
       const target = textArgument(first);
       const replacement = textArgument(second);
       if (target === null || replacement === null) return wrongArgument();
-      return whole(replaceUnits(target, replacement, receiver));
+      return computedText(receiver.length + matchCount(target, receiver) * (replacement.length - target.length),
+        () => whole(replaceUnits(target, replacement, receiver)));
     }
     case JuelMethod.Size:
     case JuelMethod.Get:
