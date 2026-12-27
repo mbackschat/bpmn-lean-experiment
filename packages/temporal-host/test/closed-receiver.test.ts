@@ -1,5 +1,5 @@
 /**
- * A receiver whose Workflow closes from outside, because an operator terminates it or its Run fails: before a scan asks it
+ * A receiver whose Workflow closes from outside, because an operator terminates or cancels it or its Run fails: before a scan asks it
  * whether it waits, or before its delivery is answered. An Activity runs without end until it answers, and the ingress
  * takes one item at a time, so a receiver that never answers would stop every later command of the population. The
  * compiled Workflows, Activities and clients run on the stand-in for Temporal (`temporal-stand-in.ts`).
@@ -114,6 +114,17 @@ test("a receiver terminated after it committed a delivery, before its addresses 
   temporal.terminate(chainOf("R"));
   assert.deepEqual(reached(await answer(sent)), ["committed", "R", [["delivered", "L"]]]);
   assert.ok(waitsAt(temporal, "L", "Last"), "its Signal arrived");
+  assert.deepEqual(reached(await answer(publish("second", "Z"))), ["committed", "L", undefined]);
+});
+
+test("a receiver cancelled after it committed a delivery, before its addresses were registered, answers what it committed", async () => {
+  const { temporal, publish, answer, registers } = await hosted();
+  registers(() => new Promise(() => undefined));
+  const sent = publish("first", "N");
+  assert.ok(await temporal.settle(() => waitsAt(temporal, "R", "Second")));
+  temporal.cancel(chainOf("R"));
+  assert.deepEqual(reached(await answer(sent)), ["committed", "R", [["delivered", "L"]]]);
+  assert.equal(temporal.run(chainOf("R"))?.status, "CANCELLED");
   assert.deepEqual(reached(await answer(publish("second", "Z"))), ["committed", "L", undefined]);
 });
 

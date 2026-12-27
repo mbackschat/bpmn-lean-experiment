@@ -22,6 +22,11 @@
  * - A Query is put to the current Run, a closed one included, in this order (same file): one sent with the condition NOT_OPEN
  *   is rejected with the status of a Run that is closed (lines 91-102), without a Worker; then a closed Run that completed no
  *   Workflow Task answers none, as FAILED_PRECONDITION (lines 115-119, `ErrWorkflowClosedBeforeWorkflowTaskStarted`).
+ * - A Run's Event History is read without a Worker, a closed one's too. Its first Event holds the Run's argument, for the next
+ *   Run of a chain the one it was handed, and each Workflow Task that completed leaves an Event of its own.
+ * - A Run asked to cancel is told in a Workflow Task, where everything it waits for fails as cancelled; it closes as cancelled
+ *   when its Workflow function ends with that failure (`@temporalio/workflow` `internals.js`, `cancelWorkflow`,
+ *   `handleWorkflowFailure`).
  * - In an activation Updates come before other jobs (`sdk-core/src/worker/workflow/mod.rs`, `variant_ordinal`). Each job
  *   runs up to its first `await`; conditions are evaluated after each job and what they wake runs after the last one
  *   (`@temporalio/workflow` `worker-interface.js`, `activate`, `tryUnblockConditions`), so a waiter may wake to a condition
@@ -65,8 +70,8 @@ const suggested = { updates: 1_800, events: 4_096, bytes: 4_194_304 } as const;
 const eventBytes = 200;
 /** gRPC's NOT_FOUND, RESOURCE_EXHAUSTED, FAILED_PRECONDITION and UNAVAILABLE. */
 const grpc = { notFound: 5, resourceExhausted: 8, failedPrecondition: 9, unavailable: 14 } as const;
-/** `temporal.api.enums.v1.WorkflowExecutionStatus`. */
-const statusCodes: Readonly<Record<Exclude<Run["status"], "RUNNING">, number>> = { COMPLETED: 2, FAILED: 3, TERMINATED: 5, CONTINUED_AS_NEW: 6 };
+/** `temporal.api.enums.v1.WorkflowExecutionStatus`, by the SDK's names. */
+const statusCodes: Readonly<Record<Run["status"], number>> = { RUNNING: 1, COMPLETED: 2, FAILED: 3, CANCELLED: 4, TERMINATED: 5, CONTINUED_AS_NEW: 6 };
 /** How often a client makes one call at most, and how long it waits at first for each reason to repeat it. */
 const clientAttempts = 10;
 const clientWaits = { refused: 1_000, unanswered: 100 } as const;
@@ -145,7 +150,7 @@ export interface Run {
   readonly requestId: string | null;
   /** Its place among the Runs of its Workflow ID, from 1. */
   readonly ordinal: number;
-  status: "RUNNING" | "COMPLETED" | "FAILED" | "TERMINATED" | "CONTINUED_AS_NEW";
+  status: "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED" | "TERMINATED" | "CONTINUED_AS_NEW";
   /** The result or the failure it closed with. */
   closed: Settled | null;
   /** The error a Workflow Task failed with, which the server repeats without end: the Run stands still. */
@@ -154,6 +159,8 @@ export interface Run {
   readonly unfinished: string[];
   readonly handlers: Map<string, Readonly<{ run: Handler; validator: Handler | undefined }>>;
   readonly conditions: Set<Readonly<{ holds: () => boolean; resolve: () => void }>>;
+  /** What fails everything it waits for once it is cancelled, `null` from then on. */
+  cancels: Set<() => void> | null;
   readonly updates: Map<string, Update>;
   readonly jobs: Job[];
   buffered: Update[];
@@ -283,6 +290,11 @@ export class TemporalStandIn {
       : copy(acting.run({ temporal: this, run, actor: workflowId, scope: null }, () => run.handlers.get(query)?.run(...args)));
   }
 
+  /** Whether the move `label` can be made and was not yet. */
+  waits(label: string): boolean {
+    return this.moves.some((move) => move.label === label);
+  }
+
   /** The acting client's turn to begin something: a move of its own. */
   turn(label: string): Promise<void> {
     return new Promise((begin) => { this.move(this.actor(), label, () => { begin(); }); });
@@ -338,8 +350,8 @@ export class TemporalStandIn {
           return { outcome: this.admit(this.known(workflowId), nameOf(definition), args, updateId) };
         }),
       describe: () => this.exchange(`describe ${this.name(workflowId)}`, () => {
-        const run = this.known(workflowId);
-        return { outcome: { workflowId, type: run.type, taskQueue: "q", status: { name: run.status }, memo: run.memo, runId: run.info.runId,
+        const run = this.known(workflowId, runId);
+        return { outcome: { workflowId, type: run.type, taskQueue: "q", status: { name: run.status, code: statusCodes[run.status] }, memo: run.memo, runId: run.info.runId,
           raw: { workflowExecutionInfo: { firstRunId: run.info.firstExecutionRunId } } } };
       }),
       result: async () => {
@@ -376,12 +388,13 @@ export class TemporalStandIn {
     }, (query) => this.queried(query));
     // The service itself throws the call's own error, which the SDK's handles turn into theirs.
     const workflowService = {
-      getWorkflowExecutionHistory: ({ execution: { workflowId } }: { readonly execution: { readonly workflowId: string } }) =>
+      getWorkflowExecutionHistory: ({ execution: { workflowId, runId } }: { readonly execution: { readonly workflowId: string; readonly runId: string | null } }) =>
         this.exchange(`history of ${this.name(workflowId)}`, () => {
-          const run = this.run(workflowId);
+          const run = runId === null ? this.run(workflowId) : this.executions.get(workflowId)?.find(({ info }) => info.runId === runId);
           if (run === undefined) throw Object.assign(new Error("workflow not found"), { code: grpc.notFound, details: "workflow not found", metadata: {} });
           const started = { workflowExecutionStartedEventAttributes: { input: { payloads: [defaultPayloadConverter.toPayload(run.args)] } } };
-          return { outcome: { history: { events: [started] }, nextPageToken: null } };
+          const events = run.tasked ? [started, { workflowTaskCompletedEventAttributes: {} }] : [started];
+          return { outcome: { history: { events }, nextPageToken: null } };
         }),
     };
     return {
@@ -426,6 +439,16 @@ export class TemporalStandIn {
     run.closed = { error: new WorkflowFailedError("Workflow execution terminated", new TerminatedFailure("terminated"), "NON_RETRYABLE_FAILURE") };
     this.history.push(`  terminated: ${this.name(workflowId)}`);
     this.endUpdates(run);
+  }
+
+  /** Asks the current Run of `workflowId` to cancel, as an operator does. */
+  cancel(workflowId: string): void {
+    const run = this.known(workflowId);
+    this.enqueue(run, { update: false, apply: () => {
+      const cancels = run.cancels ?? new Set();
+      run.cancels = null;
+      for (const cancel of cancels) cancel();
+    } });
   }
 
   /** `workflowId`'s name in labels. */
@@ -533,7 +556,7 @@ export class TemporalStandIn {
     const run: Run = {
       info: { workflowId, runId, firstExecutionRunId: first ?? runId, historyLength: 3, historySize: 1_000, continueAsNewSuggested: false },
       type, args: copy(args), memo, requestId, ordinal: runs.length + 1, status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
-      conditions: new Set(), updates: new Map(), jobs: [], buffered: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
+      conditions: new Set(), cancels: new Set(), updates: new Map(), jobs: [], buffered: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
       begun: false, tasked: false, checks: false, now: this.read(),
     };
     runs.push(run);
@@ -695,7 +718,8 @@ export class TemporalStandIn {
     run.conditions.clear();
     const name = this.name(run.info.workflowId);
     if (run.end.continued === null) {
-      run.status = run.closed !== null && "error" in run.closed ? "FAILED" : "COMPLETED";
+      run.status = run.closed === null || !("error" in run.closed) ? "COMPLETED"
+        : run.cancels === null && run.closed.error instanceof CancelledFailure ? "CANCELLED" : "FAILED";
       this.history.push(`  closed: ${name}`);
       return;
     }
@@ -775,7 +799,14 @@ export const condition = (holds: () => boolean, timeout?: unknown): Promise<void
   const { run } = inWorkflow();
   run.waits += 1;
   if (run.waits > wakesOfATask) throw new Error(`a Workflow Task waited more than ${String(wakesOfATask)} times (wakesOfATask)`);
-  return holds() ? Promise.resolve() : new Promise((resolve) => { inWorkflow().run.conditions.add({ holds, resolve }); });
+  if (run.cancels === null) return Promise.reject(new CancelledFailure("cancelled"));
+  const { cancels } = run;
+  return holds() ? Promise.resolve() : new Promise((resolve, reject) => {
+    const waiting = { holds, resolve: () => { cancels.delete(cancel); resolve(); } };
+    const cancel = (): void => { run.conditions.delete(waiting); reject(new CancelledFailure("cancelled")); };
+    run.conditions.add(waiting);
+    cancels.add(cancel);
+  });
 };
 export const continueAsNew = async (args: unknown): Promise<never> => { throw new ContinuedAsNew(args); };
 
@@ -799,11 +830,14 @@ function cancellable<T>(start: (run: Run, temporal: TemporalStandIn, resolve: (v
   return new Promise<T>((resolve, reject) => {
     let stop: (() => void) | void;
     const withdraw = temporal.command(run, () => { stop = start(run, temporal, resolve, reject); });
-    scope?.own(() => {
+    const cancel = (): void => {
       withdraw();
       stop?.();
       reject(new CancelledFailure("cancelled"));
-    });
+    };
+    if (run.cancels === null) return cancel();
+    run.cancels.add(cancel);
+    scope?.own(cancel);
   });
 }
 export const sleep = (ms: number): Promise<void> => cancellable<void>((run, temporal, resolve) => {
