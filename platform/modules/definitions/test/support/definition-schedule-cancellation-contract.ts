@@ -20,8 +20,14 @@ import {
   DefinitionScheduleService,
   DefinitionScheduleState,
   InMemoryConfirmedProcessInstanceRepository,
+  PostgresqlDefinitionsRecoveryStepKind,
 } from "@bpmn-lean/platform-definitions";
-import type { DefinitionScheduleHost, ExactArtifactStore, NewDefinitionMetadata } from "@bpmn-lean/platform-definitions";
+import type {
+  DefinitionScheduleHost,
+  ExactArtifactStore,
+  NewDefinitionMetadata,
+  PostgresqlDefinitionsRecoveryStepResult,
+} from "@bpmn-lean/platform-definitions";
 
 import type { EngineChangeScheduleStore } from "./definition-schedule-engine-change-contract.ts";
 
@@ -133,7 +139,8 @@ export function registerScheduleCancellationContract(
   scenario("a deployment that stopped serving the program creates no missing Schedule, and still cancels the reservation", async (fixture) => {
     await fixture.reserveInterrupted();
     fixture.serve({ timers: false });
-    assert.equal((await fixture.recover()).length, 1);
+    const [failure, ...others] = await fixture.recover();
+    assert.deepEqual([fixture.retries(failure), others], [true, []]);
     assert.deepEqual(fixture.host.schedules.created, []);
     assert.equal((await fixture.service().delete(fixture.reference))?.status, DefinitionScheduleState.Cancelled);
     assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "paused"]);
@@ -154,12 +161,15 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
   const bytes = new Uint8Array(await readFile(new URL("../../../../../scenarios/timer-start-event/process.bpmn", import.meta.url)));
   let now = 1_000;
   const { host } = createMemoryEngineHostRuntime({ taskQueue: profile, now: () => now });
-  const waiting: Array<() => Promise<void>> = [];
+  const waiting: Array<Readonly<{ step: () => Promise<void>; answered: boolean }>> = [];
   const schedules: EngineHostRuntime["host"]["schedules"] = {
     ...host.schedules,
     create: async (request) => {
-      await waiting.shift()?.();
-      return await host.schedules.create(request);
+      const next = waiting.shift();
+      await next?.step();
+      const creation = await host.schedules.create(request);
+      if (next?.answered === false) throw new Error("the create's reply was lost");
+      return creation;
     },
   };
   let served = host.served;
@@ -218,7 +228,10 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
     schedules: store.schedules,
     at: (epochMs: number) => { now = epochMs; },
     serve: (changed: Partial<typeof served>) => { served = { ...served, ...changed }; },
-    beforeNextCreate: (step: () => Promise<void>) => { waiting.push(step); },
+    beforeNextCreate: (step: () => Promise<void>, answered = true) => { waiting.push({ step, answered }); },
+    /** Whether recovery tries again after `failure`: a local platform does at its next start, the worker unless it failed for good. */
+    retries: (failure: unknown) => failure instanceof Error ||
+      (failure as PostgresqlDefinitionsRecoveryStepResult).kind === PostgresqlDefinitionsRecoveryStepKind.Retry,
     recover: () => store.recover(service(), gateway),
     /** Leaves the row reserved at the host, the platform having stopped before or after its create call. */
     reserveInterrupted: async (when: "before" | "after" = "before") => {

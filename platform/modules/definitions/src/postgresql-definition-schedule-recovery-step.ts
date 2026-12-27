@@ -196,6 +196,8 @@ function applyHostResult(
   expectPaused: boolean,
 ): PostgresqlDefinitionsRecoveryStepResult {
   switch (result.phase) {
+    case DefinitionScheduleHostPhase.Unserved:
+      return retryHostUnavailable();
     case DefinitionScheduleHostPhase.IntegrityFailure:
       return failRecovery(
         PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,

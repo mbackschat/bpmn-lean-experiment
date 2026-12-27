@@ -244,7 +244,7 @@ test("a missing Schedule is created only while the deployment serves the registe
   const reduced = { ...host, served: { ...host.served, timers: false } };
   const selected = await request(host);
   const missing = await recoverBpmnDefinitionSchedule({ ...selected, host: reduced });
-  assert.equal(missing.status === EngineDefinitionScheduleStatus.Rejected && missing.failure.code, "host.timers");
+  assert.equal(missing.status === EngineDefinitionScheduleStatus.Unserved && missing.failure.code, "host.timers");
   assert.deepEqual(host.schedules.created, []);
   await createBpmnDefinitionSchedule(selected);
   assert.deepEqual(await recoverBpmnDefinitionSchedule({ ...selected, host: reduced }), { status: EngineDefinitionScheduleStatus.Pending, paused: false });

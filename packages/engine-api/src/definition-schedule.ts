@@ -59,6 +59,8 @@ export enum EngineDefinitionScheduleStatus {
   Refused = "refused",
   /** The service passed the action instant without starting anything, and nothing is left to fire. */
   Missed = "missed",
+  /** The deployment does not serve now what the registered program needs, so nothing was created; it may serve it again. */
+  Unserved = "unserved",
   Rejected = "rejected",
   IntegrityFailure = "integrityFailure",
 }
@@ -100,7 +102,7 @@ export type EngineDefinitionScheduleResult =
   | Readonly<{ status: EngineDefinitionScheduleStatus.Refused; paused: boolean; failure: EngineFailure }>
   | Readonly<{ status: EngineDefinitionScheduleStatus.Missed; paused: boolean }>
   | Readonly<{
-      status: EngineDefinitionScheduleStatus.Rejected | EngineDefinitionScheduleStatus.IntegrityFailure;
+      status: EngineDefinitionScheduleStatus.Unserved | EngineDefinitionScheduleStatus.Rejected | EngineDefinitionScheduleStatus.IntegrityFailure;
       failure: EngineFailure;
     }>;
 
@@ -253,7 +255,7 @@ async function unservedProgram(host: EngineHost, deploymentId: number): Promise<
   const program = decodeProgram(registered.program);
   if (!program.ok) throw new TypeError(`a registered program decodes: ${program.refusal}`);
   const code = engineHostRefusal(hostRequirements(program.value), host.served);
-  return code === null ? null : { status: EngineDefinitionScheduleStatus.Rejected, failure: {
+  return code === null ? null : { status: EngineDefinitionScheduleStatus.Unserved, failure: {
     code, evidence: `The deployment does not serve what the registered program requires (${code}), so no Schedule was created.`,
   } };
 }

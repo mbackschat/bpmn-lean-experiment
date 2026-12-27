@@ -94,6 +94,8 @@ export const DefinitionScheduleHostPhase = {
   /** The action ran and the engine refused the occurrence, such as after a redeploy superseded the version. */
   Refused: "refused",
   Missed: "missed",
+  /** The deployment does not serve now what the version needs, so nothing was created; it may serve it again. */
+  Unserved: "unserved",
   IntegrityFailure: "integrityFailure",
 } as const;
 
@@ -102,7 +104,7 @@ export type DefinitionScheduleHostResult =
   | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Started; processInstanceId: string; processLocator: string }>
   | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Refused; code: string }>
   | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Missed }>
-  | Readonly<{ phase: typeof DefinitionScheduleHostPhase.IntegrityFailure; evidence: string }>;
+  | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Unserved | typeof DefinitionScheduleHostPhase.IntegrityFailure; evidence: string }>;
 
 export interface DefinitionScheduleHost {
   validateDefinition(request: DefinitionScheduleValidationRequest): Promise<DefinitionScheduleValidationResult>;
@@ -266,6 +268,8 @@ function mapHostResult(result: EngineDefinitionScheduleResult): DefinitionSchedu
       return { phase: DefinitionScheduleHostPhase.Refused, code: result.failure.code };
     case EngineDefinitionScheduleStatus.Missed:
       return { phase: DefinitionScheduleHostPhase.Missed };
+    case EngineDefinitionScheduleStatus.Unserved:
+      return { phase: DefinitionScheduleHostPhase.Unserved, evidence: result.failure.evidence };
     case EngineDefinitionScheduleStatus.Rejected:
     case EngineDefinitionScheduleStatus.IntegrityFailure:
       return { phase: DefinitionScheduleHostPhase.IntegrityFailure, evidence: result.failure.evidence };

@@ -442,6 +442,7 @@ export class DefinitionScheduleService {
     paused: boolean,
   ): Promise<DefinitionScheduleRecord> {
     switch (result.phase) {
+      case DefinitionScheduleHostPhase.Unserved:
       case DefinitionScheduleHostPhase.IntegrityFailure:
         throw new DefinitionScheduleIntegrityError(result.evidence);
       case DefinitionScheduleHostPhase.Pending:
