@@ -9,7 +9,6 @@ import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { ExecutionPublicationProjectionStatus } from "./execution-publication-contracts.js";
 import {
   applyFlowNodeOccurrencePage,
   createEmptyFlowNodeOccurrenceProjection,
@@ -22,6 +21,7 @@ import type {
   FlowNodeOccurrenceProjectionImage,
 } from "./flow-node-occurrence-projection.js";
 import {
+  hasReadyExecutionAuthority,
   readPostgresqlOccurrenceSnapshot,
 } from "./flow-node-occurrence-storage.js";
 import type {
@@ -52,9 +52,10 @@ export type PostgresqlFlowNodeOccurrenceRecoveryStepOptions = Readonly<{
 /**
  * Prepares one occurrence page only after reading its retained E1 authority coherently.
  *
- * E1 is the authority for which semantic revisions may exist. If the producer returns an occurrence
- * page ahead of retained E1, the step retries until E1 recovery catches up instead of accepting an
- * occurrence the platform cannot yet corroborate. Preparation performs no durable mutation or
+ * E1 is the authority for which semantic revisions may exist. While retained E1 is not complete, or
+ * the producer's occurrence page is ahead of it, the step retries until E1 recovery catches up instead
+ * of accepting an occurrence the platform cannot yet corroborate. Neither is ever a failure: a failed
+ * lease is not claimed again. Preparation performs no durable mutation or
  * gateway call inside a transaction. A Complete result carries the sole apply callback, which the
  * recovery loop invokes under the current lease token and which revalidates the exact retained image.
  */
@@ -159,19 +160,6 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
 
 function isStoredValueFailure(error: unknown): boolean {
   return error instanceof FlowNodeOccurrenceStoredValueError;
-}
-
-function hasReadyExecutionAuthority(
-  snapshot: PostgresqlOccurrenceSnapshot,
-): snapshot is PostgresqlOccurrenceSnapshot & Readonly<{
-  execution: NonNullable<PostgresqlOccurrenceSnapshot["execution"]>;
-}> {
-  const execution = snapshot.execution;
-  return execution !== null &&
-    execution.status === ExecutionPublicationProjectionStatus.Healthy &&
-    execution.current !== null &&
-    execution.headRevision === execution.producerHeadRevision &&
-    execution.headRevision >= (snapshot.occurrence?.headRevision ?? 0);
 }
 
 function prepareAvailable(

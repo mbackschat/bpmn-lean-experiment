@@ -15,6 +15,7 @@ import type {
 } from "./flow-node-occurrence-projection.js";
 import {
   encodePostgresqlText,
+  hasReadyExecutionAuthority,
   readPostgresqlOccurrenceSnapshot,
 } from "./flow-node-occurrence-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
@@ -49,7 +50,7 @@ export async function applyPreparedFlowNodeOccurrencePage(
     snapshot === null ||
     !sameCanonicalValue(snapshot.registration, expectedRegistration) ||
     !sameCanonicalValue(snapshot.occurrence, expectedImage) ||
-    snapshot.execution === null
+    !hasReadyExecutionAuthority(snapshot)
   ) {
     throw new PostgresqlOperateRecoveryFenceError();
   }

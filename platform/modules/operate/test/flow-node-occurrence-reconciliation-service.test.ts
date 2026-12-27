@@ -14,7 +14,7 @@ import {
 } from "@bpmn-lean/platform-operate";
 import type { FlowNodeOccurrenceReconciliationResult } from "@bpmn-lean/platform-operate";
 
-import { firstPage, secondPage } from "./execution-publication-fixture.ts";
+import { firstPage, headOnlyPage, headPageWithoutCurrent, secondPage } from "./execution-publication-fixture.ts";
 import {
   occurrenceFirstPage,
   occurrenceRegistration,
@@ -175,6 +175,43 @@ test("reads its retained occurrence cursor after E1 has advanced and applies the
     assert.equal((await service.reconcile(registration)).kind,
       FlowNodeOccurrenceReconciliationKind.Available);
     assert.deepEqual(gateway.cursors, [2]);
+  } finally {
+    occurrences.close();
+    executions.close();
+    instances.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("waits, without marking anything, for an execution that is not whole or not as far as the occurrences", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-occurrence-not-ready-"));
+  const databaseFile = join(root, "operate.sqlite");
+  const instances = new SqliteProcessInstanceRepository(databaseFile);
+  const executions = new SqliteExecutionPublicationRepository(databaseFile);
+  const occurrences = new SqliteFlowNodeOccurrenceRepository(databaseFile, executions);
+  try {
+    await instances.recordConfirmed({
+      instance: occurrenceRegistration.instance,
+      locator: occurrenceRegistration.locator,
+    });
+    const registration = await instances.getRegistration("Instance_1");
+    assert.ok(registration);
+    const reconcile = async (method: "reconcile" | "rebuild", ...pages: readonly unknown[]) =>
+      (await new FlowNodeOccurrenceReconciliationService({
+        publications: occurrences,
+        gateway: new QueueGateway(pages.map((page) => ({ kind: "available", page }))),
+      })[method](registration)).kind;
+    const { Available, Unavailable } = FlowNodeOccurrenceReconciliationKind;
+
+    assert.equal(await reconcile("reconcile", occurrenceFirstPage()), Unavailable, "no execution yet");
+    await executions.applyPage(registration, firstPage());
+    assert.equal(await reconcile("reconcile", occurrenceFirstPage()), Available);
+    assert.equal(await reconcile("reconcile", occurrenceSecondPage()), Unavailable, "the instance moved after its execution was read");
+    await executions.applyPage(registration, headPageWithoutCurrent(secondPage()));
+    assert.equal(await reconcile("reconcile", occurrenceSecondPage()), Unavailable, "its state is not read yet");
+    assert.equal(await reconcile("rebuild", occurrenceFirstPage(3), occurrenceSecondPage()), Unavailable, "nor for a rebuild");
+    await executions.applyPage(registration, headOnlyPage(3, true));
+    assert.equal(await reconcile("reconcile", occurrenceSecondPage()), Available);
   } finally {
     occurrences.close();
     executions.close();

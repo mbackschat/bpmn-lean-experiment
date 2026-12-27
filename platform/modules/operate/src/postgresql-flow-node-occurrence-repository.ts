@@ -16,6 +16,7 @@ import {
   canonicalBatchText,
   canonicalOccurrenceText,
   createEmptyFlowNodeOccurrenceProjection,
+  FlowNodeOccurrenceAuthorityNotReadyError,
   FlowNodeOccurrenceIntegrityError,
   FlowNodeOccurrenceProjectionStatus,
   FlowNodeOccurrenceStoredValueError,
@@ -76,9 +77,7 @@ export class PostgresqlFlowNodeOccurrenceRepository
     return await this.#runtime.transaction(async (session) => {
       const snapshot = await this.#lockAndRead(session, registration);
       if (snapshot.execution === null) {
-        throw new FlowNodeOccurrenceIntegrityError(
-          "occurrence publication has no retained E1 projection",
-        );
+        throw new FlowNodeOccurrenceAuthorityNotReadyError();
       }
       const prior = snapshot.occurrence ?? createEmptyFlowNodeOccurrenceProjection(
         occurrenceIdentityFromRegistration(registration),
@@ -106,9 +105,7 @@ export class PostgresqlFlowNodeOccurrenceRepository
     return await this.#runtime.transaction(async (session) => {
       const snapshot = await this.#lockAndRead(session, registration);
       if (snapshot.execution === null) {
-        throw new FlowNodeOccurrenceIntegrityError(
-          "occurrence publication has no retained E1 projection",
-        );
+        throw new FlowNodeOccurrenceAuthorityNotReadyError();
       }
       let candidate = createEmptyFlowNodeOccurrenceProjection(
         occurrenceIdentityFromRegistration(registration),

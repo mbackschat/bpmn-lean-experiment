@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 
 import {
@@ -20,6 +21,8 @@ import type {
 import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { PostgresqlRecoveryLeaseStore, RecoveryHandlerOutcomeKind, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryHandlerOutcome } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   PostgresqlExecutionRecoveryStep,
@@ -493,6 +496,75 @@ if (baseUrl === undefined) {
     }).prepare(candidateKey(exactRegistration));
 
     assertRetry(result, PostgresqlOperateRecoveryRetryReason.ExecutionAuthorityNotReady);
+  });
+
+  test("an execution stored without its state delays the occurrences and never ends their recovery", async () => {
+    await resetOperateDatabase(runtime);
+    await register(runtime);
+    const { CommittedExecution, FlowNodeOccurrence } = OperatePostgresqlRecoveryFamily;
+    await runtime.query({
+      text: "DELETE FROM bpmn_platform.recovery_leases WHERE family = ANY($1::text[])",
+      values: [[CommittedExecution, FlowNodeOccurrence]],
+    });
+    const recover = async (
+      family: OperatePostgresqlRecoveryFamily,
+      Step: typeof PostgresqlExecutionRecoveryStep | typeof PostgresqlFlowNodeOccurrenceRecoveryStep,
+      page: unknown,
+    ) => {
+      const step = new Step({ runtime, gateway: { observe: async () => ({ kind: "available", page }) } });
+      const candidates = new PostgresqlOperateRecoveryCandidateSource(runtime);
+      const { claimed, completed, retried, permanentlyFailed, errors } = await new RecoveryLoop(
+        new PostgresqlRecoveryLeaseStore(runtime),
+        {
+          family,
+          workerId: new TextEncoder().encode("worker"),
+          batchSize: 1,
+          leaseDurationMs: 30_000,
+          itemDeadlineMs: 10_000,
+          retryDelayMs: 0,
+          concurrency: 1,
+          pollingDelayMs: 1,
+          createLeaseToken: randomUUID,
+          listCandidateKeys: async () => await candidates.listCandidateKeys(family, 10),
+          handle: async (lease): Promise<RecoveryHandlerOutcome> => {
+            const result = await step.prepare(lease.itemKey);
+            switch (result.kind) {
+              case PostgresqlOperateRecoveryStepKind.Complete:
+                return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+              case PostgresqlOperateRecoveryStepKind.Retry:
+                return { kind: RecoveryHandlerOutcomeKind.Retry };
+              case PostgresqlOperateRecoveryStepKind.Fail:
+                return {
+                  kind: RecoveryHandlerOutcomeKind.Fail,
+                  failureCode: result.code,
+                  failureEvidence: new TextEncoder().encode(result.evidence),
+                };
+            }
+          },
+        },
+      ).runOnce();
+      return { claimed, completed, retried, permanentlyFailed, errors };
+    };
+    const executions = async (page: unknown) => await recover(CommittedExecution, PostgresqlExecutionRecoveryStep, page);
+    const occurrences = async (page: unknown) => await recover(FlowNodeOccurrence, PostgresqlFlowNodeOccurrenceRecoveryStep, page);
+    const completed = { claimed: 1, completed: 1, retried: 0, permanentlyFailed: 0, errors: 0 };
+
+    assert.deepEqual(await executions(firstPage()), completed);
+    assert.deepEqual(await occurrences(occurrenceFirstPage()), completed);
+    assert.deepEqual(await executions(headPageWithoutCurrent(secondPage())), completed);
+    for (const attempt of [1, 2]) {
+      assert.deepEqual(
+        await occurrences(occurrenceSecondPage()),
+        { ...completed, completed: 0, retried: 1 },
+        `attempt ${attempt}`,
+      );
+    }
+    assert.deepEqual(await executions(headOnlyPage(3, true)), completed);
+    assert.deepEqual(await occurrences(occurrenceSecondPage()), completed);
+    assert.deepEqual(
+      pickOccurrence(await new PostgresqlFlowNodeOccurrenceRepository(runtime).get(registration.instance.processInstanceId)),
+      { status: FlowNodeOccurrenceProjectionStatus.Healthy, head: 3, producer: 3 },
+    );
   });
 
   test("occurrence apply rollback retains neither header nor suffix", async () => {

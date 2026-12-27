@@ -1,0 +1,64 @@
+import { serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
+import type { FlowNodeOccurrencePage } from "@bpmn-lean/platform-contracts";
+import {
+  applyExecutionPublicationPage,
+  applyFlowNodeOccurrencePage,
+  createEmptyExecutionPublicationProjection,
+  createEmptyFlowNodeOccurrenceProjection,
+} from "@bpmn-lean/platform-operate";
+import type { ExecutionPublicationProjectionImage, FlowNodeOccurrenceProjectionImage } from "@bpmn-lean/platform-operate";
+import type { ExecutionPublicationPage } from "@bpmn-lean/platform-contracts";
+
+import { identity, registration } from "./execution-publication-fixture.ts";
+
+const canonical = (value: unknown) => new TextDecoder().decode(serializeCanonicalExecutionPublicationValue(value));
+
+/** The execution that the pages, applied in turn, leave stored. */
+export function storedExecution(...pages: readonly ExecutionPublicationPage[]): ExecutionPublicationProjectionImage {
+  return pages.reduce(applyExecutionPublicationPage, createEmptyExecutionPublicationProjection(identity));
+}
+
+/** The occurrences that one page leaves stored under `execution`. */
+export function storedOccurrences(page: FlowNodeOccurrencePage, execution: ExecutionPublicationProjectionImage): FlowNodeOccurrenceProjectionImage {
+  return applyFlowNodeOccurrencePage(createEmptyFlowNodeOccurrenceProjection(identity), page, execution, "mayBeAhead");
+}
+
+/** The row in which one statement reads an instance's registration, execution and occurrences. */
+export function storedPairRow(
+  execution: ExecutionPublicationProjectionImage | null,
+  occurrence: FlowNodeOccurrenceProjectionImage | null,
+): Readonly<Record<string, unknown>> {
+  const stored = (batch: Readonly<{ fromRevision: number; throughRevision: number; commandId: string }>) => ({
+    from_revision: String(batch.fromRevision),
+    through_revision: String(batch.throughRevision),
+    command_id_hex: Buffer.from(batch.commandId).toString("hex"),
+  });
+  const revision = (value: number | null | undefined) => value === null || value === undefined ? null : String(value);
+  return {
+    registration_ordinal: String(registration.ordinal),
+    public_identity_json: JSON.stringify(registration.instance),
+    process_locator: Buffer.from(registration.locator),
+    observation: registration.observation,
+    execution_identity_json: execution === null ? null : canonical(execution.identity),
+    execution_status: execution?.status ?? null,
+    execution_head_revision: revision(execution?.headRevision),
+    execution_producer_head_revision: revision(execution?.producerHeadRevision),
+    execution_current_json: execution === null || execution.current === null ? null : canonical(execution.current),
+    execution_batches: (execution?.batches ?? []).map((batch) => ({ ...stored(batch), batch_json: canonical(batch) })),
+    execution_records: (execution?.batches ?? []).flatMap((batch) => batch.transitions.map((record) => ({
+      revision: String(record.revision),
+      batch_from_revision: String(batch.fromRevision),
+      record_json: canonical(record),
+    }))),
+    occurrence_identity_json: occurrence === null ? null : JSON.stringify(occurrence.identity),
+    occurrence_status: occurrence?.status ?? null,
+    occurrence_head_revision: revision(occurrence?.headRevision),
+    occurrence_producer_head_revision: revision(occurrence?.producerHeadRevision),
+    occurrence_batches: (occurrence?.batches ?? []).map((batch) => ({ ...stored(batch), batch_json: JSON.stringify(batch) })),
+    occurrence_rows: (occurrence?.occurrences ?? []).map((value) => ({
+      start_revision: String(value.startRevision),
+      start_index: String(value.startIndex),
+      occurrence_json: JSON.stringify(value),
+    })),
+  };
+}

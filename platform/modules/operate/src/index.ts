@@ -50,6 +50,7 @@ export type {
 export {
   applyFlowNodeOccurrencePage,
   createEmptyFlowNodeOccurrenceProjection,
+  FlowNodeOccurrenceAuthorityNotReadyError,
   FlowNodeOccurrenceIntegrityError,
   FlowNodeOccurrenceProjectionStatus,
   FlowNodeOccurrenceStoredValueError,

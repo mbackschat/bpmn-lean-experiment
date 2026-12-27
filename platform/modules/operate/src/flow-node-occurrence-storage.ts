@@ -6,7 +6,6 @@ import {
 import type {
   CommittedTransitionBatch,
   FlowNodeOccurrenceBatch,
-  FlowNodeOccurrencePage,
 } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -26,15 +25,16 @@ import {
 } from "./execution-publication-projection.js";
 import { decodeRetainedCurrent } from "./execution-publication-storage.js";
 import {
-  applyFlowNodeOccurrencePage,
   canonicalBatchText,
   canonicalOccurrenceText,
   createEmptyFlowNodeOccurrenceProjection,
   FlowNodeOccurrenceIntegrityError,
   FlowNodeOccurrenceProjectionStatus,
   FlowNodeOccurrenceStoredValueError,
+  isCompleteExecution,
   occurrenceIdentityFromRegistration,
   occurrenceIdentityText,
+  replayStoredFlowNodeOccurrences,
 } from "./flow-node-occurrence-projection.js";
 import type {
   FlowNodeOccurrenceProjectionImage,
@@ -50,7 +50,17 @@ export type PostgresqlOccurrenceSnapshot = Readonly<{
   occurrence: FlowNodeOccurrenceProjectionImage | null;
 }>;
 
-/** Reads registration, occurrence state, and complete E1 authority in one statement snapshot. */
+/** Whether the execution of a coherent read can admit a page now; until then occurrence recovery waits. */
+export function hasReadyExecutionAuthority(
+  snapshot: PostgresqlOccurrenceSnapshot,
+): snapshot is PostgresqlOccurrenceSnapshot & Readonly<{
+  execution: ExecutionPublicationProjectionImage;
+}> {
+  return isCompleteExecution(snapshot.execution) &&
+    snapshot.execution.headRevision >= (snapshot.occurrence?.headRevision ?? 0);
+}
+
+/** Reads registration, occurrence state, and the retained E1, complete or not, in one statement snapshot. */
 export async function readPostgresqlOccurrenceSnapshot(
   session: PostgresqlSession,
   processInstanceId: string,
@@ -318,16 +328,7 @@ function decodeOccurrence(
     if (producerHeadRevision === null || execution === null) {
       throw new TypeError("positive occurrence head has no E1 authority");
     }
-    for (const batch of batches) {
-      const page: FlowNodeOccurrencePage = {
-        ...identity,
-        requestedAfterRevision: batch.fromRevision,
-        pageThroughRevision: batch.throughRevision,
-        headRevision: producerHeadRevision,
-        batches: [batch],
-      };
-      image = applyFlowNodeOccurrencePage(image, page, execution, "mayBeAhead");
-    }
+    image = replayStoredFlowNodeOccurrences(identity, producerHeadRevision, batches, execution);
   } else if (batches.length > 0 || producerHeadRevision !== null) {
     throw new TypeError("revision-zero occurrence projection retained content");
   }
