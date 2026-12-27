@@ -165,7 +165,7 @@ function tenantSource(ctx: ReadContext, element: ElementRecord, attribute: strin
 }
 
 /** BPMN Call Activity data: a Call's DataInput or DataOutput corresponds by position to the called Process's (§10.3.6). */
-function correspondingData(call: ElementRecord, called: ElementRecord | undefined, key: "dataInputs" | "dataOutputs", id: string | null): string | null {
+export function correspondingData(call: ElementRecord, called: ElementRecord | undefined, key: "dataInputs" | "dataOutputs", id: string | null): string | null {
   const own = list(asElement(call.ioSpecification) ?? {}, key);
   const position = own.findIndex((entry) => entry.id === id);
   const counterpart = position < 0 ? undefined : list(asElement(called?.ioSpecification) ?? {}, key)[position];

@@ -1198,21 +1198,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/drawn-data-arrows/plain-output-arrow-store.cibseven-evidence.json",
-    "firstDifference": "trace[0].outcome",
-    "owners": [
-      "CIB-LIM-0013",
-      "CIB-LIM-0102"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/drawn-data-arrows/plain-output-arrow.cibseven-evidence.json",
-    "firstDifference": "trace[0].outcome",
-    "owners": [
-      "CIB-LIM-0013"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/drawn-data-arrows/property-mapped.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [

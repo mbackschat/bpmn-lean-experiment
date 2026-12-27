@@ -4,8 +4,8 @@
  * preservation, unknown or unrepresentable source), and every semantic refusal belongs to `Kernel.Admission`. A profile
  * decides only what counts as readable source: the parser warnings a relation proves safe (`ParserWarningException`),
  * whether the Activiti namespace reads as Camunda's (`ActivitiAlias`), whether an empty Error or Escalation code
- * reads as pinned CIB parses it (`EmptyCodeReading`) and whether a data arrow drawn into a User Task is ignored as CIB
- * ignores it (`DrawnDataArrows`); the reader never reads a profile identifier.
+ * reads as pinned CIB parses it (`EmptyCodeReading`) and which data arrows drawn at an Activity are ignored as CIB
+ * ignores them (`drawn-data.ts`); the reader never reads a profile identifier.
  */
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
@@ -13,7 +13,7 @@ import { executionListeners } from "./binding.js";
 import { priorities } from "./build.js";
 import { indexCompensation } from "./compensation.js";
 import { flowCondition, processDeclarations } from "./data.js";
-import { DrawnDataArrows, drawnData } from "./drawn-data.js";
+import { drawnData } from "./drawn-data.js";
 import type { DrawnData } from "./drawn-data.js";
 import { isEventDefinition, readEvent } from "./events.js";
 import { readGateway } from "./flow.js";
@@ -105,9 +105,13 @@ function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<ty
   const flows = scan.flows;
   const tracker = createExtensionTracker(definitions, namespaces);
   const standardRead = new Map<ElementRecord, Set<string>>();
+  const readStandard = (element: ElementRecord, property: string): void => {
+    standardRead.set(element, (standardRead.get(element) ?? new Set<string>()).add(property));
+  };
+  for (const activity of drawn.dropped) readStandard(activity, "properties");
   return {
     ...tracker,
-    readStandard: (element, property) => standardRead.set(element, (standardRead.get(element) ?? new Set<string>()).add(property)),
+    readStandard,
     standardReadBy: (element) => standardRead.get(element) ?? new Set<string>(),
     definitions,
     rootProcess: selectRootProcess(definitions, processes, scan.nodes),
@@ -356,7 +360,9 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     const deploymentFacts: DeploymentFactJson[] = [];
     const extensionNamespaces = extensionNamespacesOf(options.relations);
     const scriptResourceNames = new Set<string>();
-    const drawn = drawnData(parsed.definitions, scan.nodes, options.relations.includes(DrawnDataArrows));
+    const drawn = drawnData({
+      definitions: parsed.definitions, processes, nodes: scan.nodes, ...createExtensionTracker(parsed.definitions, extensionNamespaces),
+    }, options.relations);
     const ctx = createContext(parsed.definitions, parsed, scan, processes, extensionNamespaces, deploymentFacts,
       options.relations.includes(EmptyCodeReading), scriptResourceNames, drawn);
     rootDeploymentFacts(rootElements, ctx.noteDeploymentFact);

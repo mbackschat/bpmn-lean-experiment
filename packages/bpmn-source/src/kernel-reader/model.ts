@@ -52,11 +52,12 @@ export class ReadRefusal extends Error {
 
 /**
  * Something an accepted source holds that the program does not carry and its author must be told. `element` is the id of
- * the BPMN element concerned and `detail` the id of what the notice is about: for an ignored data arrow its source, since
- * BPMN lets the association itself have no id (`drawn-data.ts`). A notice refuses nothing.
+ * the BPMN element concerned and `detail` the id of what the notice is about: for an ignored data arrow the item at its far
+ * end, the source of one into the element and the target of one out of it, since BPMN lets the association itself have no
+ * id (`drawn-data.ts`). A notice refuses nothing.
  */
 export type ReaderNotice = Readonly<{
-  code: "reader.dataArrowIgnored";
+  code: "reader.dataArrowIgnored" | "reader.inputArrowIgnored" | "reader.outputArrowIgnored";
   element: string;
   detail: string;
 }>;
@@ -272,9 +273,9 @@ export type ReadContext = Readonly<{
   genericAttribute: (element: ElementRecord, localName: string) => string | null;
   extensions: (element: ElementRecord, localName: string) => ReadonlyArray<ElementRecord>;
   /**
-   * Records that a reading carried the standard property `property` of `element`, which the containment walk then does
-   * not retain: a `PropertyClassTag.Retained` row whose property some readings carry and others leave unread; nor refuse, a
-   * `PropertyClassTag.Carried` one.
+   * Records that a reading carried the standard property `property` of `element`, or ignored it by a relation, which the
+   * containment walk then does not retain: a `PropertyClassTag.Retained` row whose property some readings carry and others
+   * leave unread; nor refuse, a `PropertyClassTag.Carried` one.
    */
   readStandard: (element: ElementRecord, property: string) => void;
   /** Records a source form CIB refuses deploying (`Program.deploymentFacts`), once per form and element. */
