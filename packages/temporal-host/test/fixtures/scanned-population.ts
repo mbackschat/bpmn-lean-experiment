@@ -69,6 +69,7 @@ export function populationClient(chains: number, deployments: number, starting: 
       asked.push(workflowId);
       return { receivers: starting.has(deploymentId) ? [{ deploymentId, startEvent: "S" }] : [], refusesVariables: false };
     }
+    if (byDeployment.has(workflowId) && (name === "messageStartCandidates" || name === "conditionalStarts")) return [{ deploymentId }];
     if (byDeployment.has(workflowId) && name === "summary") return { deploymentId };
     throw new Error(`unexpected Query ${name} of ${workflowId}`);
   });
