@@ -640,19 +640,27 @@ test("a command sent again after the ingress rolled over without it is answered 
   assert.deepEqual(await waits(one), [reachedTask]);
   const two = await start();
   const waiting = await waits(two);
-  const firstRun = (await handle.describe()).runId;
   const spent: number[] = [];
-  /** The ledger forgets the command within one Run already; only a later Run holds nothing of it for certain. */
-  const heldOn = async (): Promise<boolean> => (await handle.describe()).runId === firstRun
-    || (await handle.query("populationResult", "again", null) as { readonly kind: string }).kind !== "unknown";
-  for (let other = 1; await heldOn(); other += 1) {
-    assert.ok(other < 60, "the ingress rolls over and forgets the command");
-    const before = await handle.describe();
-    const startedAt = performance.now();
-    assert.equal(inAWord(await ingress.command("publish", orderPublication(other + 100))), "noMatch");
-    const after = await handle.describe();
-    if (after.runId === before.runId) spent.push(after.historyLength - before.historyLength, Math.round(performance.now() - startedAt));
-  }
+  let other = 100;
+  /**
+   * Publishes to nobody until a Run after the present one holds nothing of the command. The ledger forgets it within a Run
+   * already, but Temporal answers a repeated Update of one Run with its first answer.
+   */
+  const forgotten = async (): Promise<void> => {
+    const present = (await handle.describe()).runId;
+    const heldOn = async (): Promise<boolean> => (await handle.describe()).runId === present
+      || (await handle.query("populationResult", "again", null) as { readonly kind: string }).kind !== "unknown";
+    for (const last = other + 60; await heldOn();) {
+      other += 1;
+      assert.ok(other < last, "the ingress rolls over and forgets the command");
+      const before = await handle.describe();
+      const startedAt = performance.now();
+      assert.equal(inAWord(await ingress.command("publish", orderPublication(other))), "noMatch");
+      const after = await handle.describe();
+      if (after.runId === before.runId) spent.push(after.historyLength - before.historyLength, Math.round(performance.now() - startedAt));
+    }
+  };
+  await forgotten();
   context.diagnostic(`events and milliseconds of each publication that reached nobody: ${JSON.stringify(spent)}`);
   assert.deepEqual(resolutionOf(await ingress.command("publish", publication)), resolutionOf(first));
   assert.deepEqual(await waits(two), waiting, "nobody else is reached");
@@ -661,10 +669,7 @@ test("a command sent again after the ingress rolled over without it is answered 
   const record = commandRecordWorkflowId(population, "again");
   await environment.client.workflowService.deleteWorkflowExecution({ namespace: environment.namespace ?? "default", workflowExecution: { workflowId: record } });
   await until("the record's removal", () => readCommandRecord(environment.client, population, "again"), (found) => found === null);
-  for (let other = 100; (await handle.query("populationResult", "again", null) as { readonly kind: string }).kind !== "unknown"; other += 1) {
-    assert.ok(other < 160, "the ingress forgets the repeat");
-    await ingress.command("publish", orderPublication(other + 100));
-  }
+  await forgotten();
   assert.deepEqual(await ingress.result("again"), { kind: "unknown" });
   assert.equal(inAWord(await ingress.command("publish", publication)), "committed");
   assert.deepEqual(await waits(two), [reachedTask], "past its retention the same command is a new one");
