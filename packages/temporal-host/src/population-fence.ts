@@ -19,11 +19,17 @@
  * it: receivers that throw, since the need grows by what they threw, or that fail; an evaluation whose starts pass, since
  * a stretch is judged as if all of them committed and ends with the answer's room for that, so it may be longer; and a
  * chain that commits about `margin` further inputs during one delivery.
+ *
+ * What receivers threw is looked up beside that, and where the Run's history ends first, the cascade ends with one read of
+ * all it has still to look up (`population-closing.ts`). The Run holds the room for that read from the scan to the last
+ * receiver: a page is read, and a receiver reached, only where the read's requests still fit after it (`scanHolds`,
+ * `lacksNext`). So past the budget come once a Run what its last receiver threw, that again, and one answer.
  */
 import { canonicalBytes } from "./capacity.js";
+import { closingBytes } from "./population-closing.js";
 import { besideFanOutBytes, carriedItem, fanOutWalk, widestCounts, type FanOutWalk, type IngressFrame } from "./population-carry.js";
 import { historyRoom, type HistoryUsage } from "./population-history.js";
-import { fanOutCapacityCode, historyBudgetCode, populationCapacity, type InFlight, type IngressState } from "./population.js";
+import { fanOutCapacityCode, historyBudgetCode, populationCapacity, thrownAhead, type InFlight, type IngressState } from "./population.js";
 import type { PopulationPort } from "./port.js";
 
 export const updateBudget = {
@@ -272,16 +278,26 @@ export class RunFence<P, S, M> {
     return historyRoom(this.frame.historyBytes, this.history(), this.owed.bytes + bytes, this.owed.events + events);
   }
 
+  /** Whether the history has room for a scan's `bytes` and `events` beside the read that would close `state`'s cascade. */
+  scanHolds(state: IngressState<M>, bytes: number, events: number): boolean {
+    return this.historyHolds(bytes + this.closing(state), events);
+  }
+
+  private closing(state: IngressState<M>): number {
+    return closingBytes(this.frame.population, state.currentIds, thrownAhead(this.port, state));
+  }
+
   /** Whether the Run takes no Update any more, though it needs none for a fan-out. */
   get spent(): boolean {
     return this.accepted >= updateBudget.perRun - updateBudget.margin;
   }
 
-  /** The code of what the Run lacks for the next receiver, handed `delivery`, whatever comes after it. */
-  lacksNext(delivery: unknown): string | null {
+  /** The code of what the Run lacks for the next receiver of `state`, handed `delivery`, and the read that closes the cascade behind it. */
+  lacksNext(delivery: unknown, state: IngressState<M>): string | null {
     if (this.accepted > updateBudget.perRun - updateBudget.margin) return fanOutCapacityCode;
     const record = recordLoad(this.frame);
-    return this.historyHolds(canonicalBytes(delivery) + receiverLoad.each.bytes + record.bytes, receiverLoad.each.events + record.events) ? null : historyBudgetCode;
+    return this.historyHolds(canonicalBytes(delivery) + receiverLoad.each.bytes + record.bytes + this.closing(state),
+      receiverLoad.each.events + record.events) ? null : historyBudgetCode;
   }
 }
 

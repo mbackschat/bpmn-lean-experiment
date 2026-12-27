@@ -17,6 +17,7 @@ import type { DeploymentRequestRecord, KeyShardState, KeyWrites, RegistryAsk, Re
 import type { CommandAnswer, CommandRecord } from "./population-record.js";
 import type { KeyedRegistration, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
 import type { PackedReceivers, ScanCursor, ScanPage } from "./population-scan.js";
+import type { ClosingAnswer, ClosingRequest } from "./population-closing.js";
 import type { SnapshotCursor, SnapshotPage } from "./population-snapshot.js";
 
 /** The Workflow type of the one population ingress of an engine population. */
@@ -330,6 +331,8 @@ export interface KeyShardWrite {
 export interface PopulationActivities {
   readonly scanPopulation: (request: ScanRequest) => Promise<ScanPage>;
   readonly scanSnapshot: (request: SnapshotRequest) => Promise<SnapshotPage>;
+  /** The first receiver of the Signals a cascade had still to look up, which goes from page to page by itself (`population-closing.ts`). */
+  readonly firstReceiver: (request: ClosingRequest) => Promise<ClosingAnswer>;
   readonly deliverPopulation: (request: DeliverRequest) => Promise<ReachOutcome | { readonly kind: "gone" }>;
   readonly startPopulation: (request: PopulationStartRequest) => Promise<PopulationStartAnswer>;
   readonly readPopulationIntents: (request: IntentsRequest) => Promise<HeldIntents | null>;

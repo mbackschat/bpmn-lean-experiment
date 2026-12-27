@@ -21,6 +21,7 @@ const address = await import(new URL("../dist/population-address.js", import.met
 const scan = await import(new URL("../dist/population-scan.js", import.meta.url).href) as typeof import("../src/population-scan.ts");
 const snapshot = await import(new URL("../dist/population-snapshot.js", import.meta.url).href) as
   typeof import("../src/population-snapshot.ts");
+const closing = await import(new URL("../dist/population-closing.js", import.meta.url).href) as typeof import("../src/population-closing.ts");
 const history = await import(new URL("../dist/population-history.js", import.meta.url).href) as typeof import("../src/population-history.ts");
 const { populationCapacity } = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
 const { registrationCapacityCode } = await import(new URL("../dist/population-registration.js", import.meta.url).href) as
@@ -244,13 +245,16 @@ test("past the history budget the snapshot's fallback holds the receiver the who
     const [world, read] = rooted(instanceIds, new Set(called));
     const action = { kind: "scanSnapshot", lookup: { kind: "signal", address: signal }, deployments: [...world.starts.keys()], address: signal,
       variables: [], emitter: null, reach: 5 } as const;
-    const answer = await history.budgetedScan("P", action, { room: () => false, mayRoll: () => false }, {
+    const answer = await history.budgetedScan("P", action, { room: () => false, mayRoll: () => false, ahead: () => [action] }, {
       page: async () => { throw new Error("a snapshot reads no scan page"); },
-      snapshot: async (_action, from, want) => snapshot.snapshotPage(read, action.deployments, from, want),
+      snapshot: async () => { throw new Error("no page fits the budget"); },
+      closing: async (request) => closing.firstReceiver(request, (asks, from) => snapshot.snapshotPage(read, asks.deployments, from, 1), null, () => undefined),
     });
-    assert.ok(answer?.kind === "historyBudget" && answer.least !== null);
-    const least = linearizeReceivers(answer.least.chains.map((chain) => [chain.instanceId!, chain.receivers] as const) as never,
-      answer.least.starts.map((start) => [start.deploymentId, start.receivers] as const) as never);
+    assert.ok(answer?.kind === "closed" && answer.first !== null);
+    const held = scan.unpackScanAnswer(answer.first);
+    assert.ok(held.kind === "signalScan");
+    const least = linearizeReceivers(held.chains.map((chain) => [chain.instanceId!, chain.receivers] as const) as never,
+      held.starts.map((start) => [start.deploymentId, start.receivers] as const) as never);
     assert.deepEqual(reachedIn(least).slice(0, 1), [first]);
     assert.equal(text(least[0]), text(whole(world)[0]));
   }

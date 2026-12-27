@@ -55,6 +55,7 @@ import {
   type TimerFiringRequest,
 } from "./population-contract.js";
 import { emptyKeyShard, keyShardOf, keyShardRoom, noRecords } from "./population-keys.js";
+import { firstReceiver, type ClosingPosition } from "./population-closing.js";
 import { withLost, type AskedDeployments } from "./population-lost.js";
 import { registryCapacity, type RegistryLookup, type WaitAddress } from "./population-registry.js";
 import { expandStrings } from "./wire-codec.js";
@@ -427,6 +428,7 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
   return {
     scanPopulation: settling(activities.scanPopulation),
     scanSnapshot: settling(activities.scanSnapshot),
+    firstReceiver: settling(activities.firstReceiver),
     deliverPopulation: settling(activities.deliverPopulation),
     startPopulation: settling(activities.startPopulation),
     readPopulationIntents: settling(activities.readPopulationIntents),
@@ -452,6 +454,11 @@ export function createPopulationActivities(): PopulationActivities {
   return settlingOnCancellation({
     scanPopulation: async (request) => scan(Context.current().client, request.population, request.action, request.from),
     scanSnapshot: async (request) => snapshot(Context.current().client, request),
+    firstReceiver: async (request) => {
+      const { client, info } = Context.current();
+      return firstReceiver(request, (action, from) => snapshot(client, { population: request.population, action, from, want: 1 }),
+        info.heartbeatDetails as ClosingPosition | undefined ?? null, (position) => { Context.current().heartbeat(position); });
+    },
     deliverPopulation: async (request) => {
       const { client } = Context.current();
       const delivery = { deliveryId: request.deliveryId, delivery: request.delivery };

@@ -43,6 +43,7 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   scanPopulation: { population: "p", action: { kind: "scanConditionalStarts", deployments: [1] }, from: null } as never,
   scanSnapshot: { population: "p", action: { kind: "scanSnapshot", lookup: { kind: "signal", address: {} }, deployments: [1], address: {},
     variables: [], emitter: null, reach: 0 }, from: null, want: 1 } as never,
+  firstReceiver: { population: "p", deployments: [1], signals: [{ lookup: { kind: "signal", address: {} }, address: {}, variables: [], emitter: null }] } as never,
   deliverPopulation: { workflowId: "chain", deliveryId: "delivery", delivery: {} } as never,
   startPopulation: { population: "p", config: {}, deploymentId: 1, instanceId: "instance", request: {} } as never,
   readPopulationIntents: { workflowId: "chain", revision: 1 },

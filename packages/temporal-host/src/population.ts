@@ -23,11 +23,12 @@ import type { HostConfig } from "./host-contract.js";
 import { IngressCapacityExceeded, admittedAtRest, answerReserve, committedEntry, fittedAtRest, ingressContinuationCode, startIdentity, type IngressFrame } from "./population-carry.js";
 import { deploymentLostCode, lacksDeployment, lostDeploymentsOf, lostTimerRefusal, type AskedDeployments, type LostDeployments } from "./population-lost.js";
 import { entryBytes, fanningOut, recorded, roomFor, snapshotTaken, spent, stoppable, type AnswerBytes } from "./population-answer.js";
+import type { ClosingAnswer, ThrownSignal } from "./population-closing.js";
 import type { RegistryAsk, RegistryRecords } from "./population-keys.js";
 import { firstHeld, firstSettled, heldCommand, lookedUpRecord, repeated, type CommandRecord, type SettledCommand, type Unrecorded } from "./population-record.js";
 import type { ShardCount } from "./population-registration.js";
 import type { RegistryLookup } from "./population-registry.js";
-import { scanReceivers } from "./population-scan.js";
+import { scanReceivers, unpackScanAnswer } from "./population-scan.js";
 import {
   consumeTimer, emptyTimerLedger, timerConsumed, timerLedgerEntries, type NextOccurrence, type TimerLedger,
 } from "./population-timers.js";
@@ -340,11 +341,10 @@ export type Answer =
   | { readonly kind: "deployment"; readonly summary: Wire | null }
   | { readonly kind: "registry"; readonly records: RegistryRecords }
   | { readonly kind: "reached"; readonly outcome: ReachAnswer }
-  /**
-   * A scan the Run's Event History budget cut short; `least`, at a cascade's snapshot only, holds the snapshot's least
-   * chain or, without one, its least deployment, so it linearizes to the receiver the cascade would reach first.
-   */
-  | { readonly kind: "historyBudget"; readonly least: SignalScan | null };
+  /** A command's scan the Run's Event History budget cut short, before any receiver. */
+  | { readonly kind: "historyBudget" }
+  /** The first receiver of a cascade whose snapshot that budget cut short, over every Signal it had still to look up. */
+  | { readonly kind: "closed" } & ClosingAnswer;
 
 export interface SignalScan extends AskedDeployments {
   readonly kind: "signalScan";
@@ -660,6 +660,27 @@ function commandIdOfFlight<M>(current: InFlight<M>): string {
   return current.item.kind === "emit" ? current.item.reference.commandId : current.view?.commandId ?? "";
 }
 
+function thrownSignal<P, S, M>(port: PopulationPort<P, S, M>, step: ReturnType<typeof port.fanOutThrown>[number]): ThrownSignal {
+  return { lookup: { kind: "signal", address: step.address }, address: port.emissionAddress(step.emission),
+    variables: port.emissionVariables(step.emission), emitter: step.emitter };
+}
+
+/** The Signal of each step a port answered, made once, so what is measured of it is measured once (`closingBytes`). */
+const thrownSignals = new WeakMap<object, ThrownSignal>();
+
+/**
+ * The Signals the fan-out in flight has still to look up before a receiver it already holds (`PopulationPort.fanOutThrown`),
+ * which a cascade that stops for its Run's history looks up in one read.
+ */
+export function thrownAhead<P, S, M>(port: PopulationPort<P, S, M>, { current }: IngressState<M>): readonly ThrownSignal[] {
+  if (current?.phase.kind !== "fanOut") return [];
+  return port.fanOutThrown(current.phase.machine).map((step) => {
+    const signal = thrownSignals.get(step) ?? thrownSignal(port, step);
+    thrownSignals.set(step, signal);
+    return signal;
+  });
+}
+
 /** The action a fan-out needs next, or the finished item; `limit` is the most its answer may grow the ingress. */
 function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, limit: number): readonly [IngressState<M>, Action | null] {
   const current = inFlight(state);
@@ -681,11 +702,7 @@ function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, state: IngressStat
       throw new TypeError("unknown fan-out finish");
     }
     case "snapshot":
-      return [state, {
-        kind: "scanSnapshot", lookup: { kind: "signal", address: next.address }, deployments: state.currentIds,
-        address: port.emissionAddress(next.emission), variables: port.emissionVariables(next.emission), emitter: next.emitter,
-        reach: port.fanOutReach(phase.machine),
-      }];
+      return [state, { kind: "scanSnapshot", ...thrownSignal(port, next), deployments: state.currentIds, reach: port.fanOutReach(phase.machine) }];
     case "reach": {
       const view = next.view;
       if (view.kind === "occurrence") {
@@ -820,22 +837,27 @@ function signalSnapshot<P, S, M>(port: PopulationPort<P, S, M>, state: IngressSt
   return [snapshot, { ...read, current: { ...current, routes: [...current.routes, ...routes] } }];
 }
 
-/**
- * The item in flight once its scan passed the Run's Event History budget: a scan no receiver precedes is refused without
- * commit, and a cascade's snapshot stops the cascade as its spent receivers would, at the receiver it would reach first,
- * which `least` linearizes to; with no receiver the snapshot reaches none and the cascade goes on.
- */
 const unreachedScans: ReadonlySet<Phase<unknown>["kind"]> = new Set(["messageScan", "messageStarts", "broadcastScan", "conditionsScan"]);
 
-function overBudget<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, least: SignalScan | null): IngressState<M> {
+/**
+ * The cascade in flight once its Run's Event History could not hold its snapshot: it stops as its spent receivers would,
+ * at the receiver it would reach first. The `passed` Signals before that receiver's reach nobody; without `first` none of
+ * those it had still to look up does, and it stops at the next receiver it already held, or ended if it held none.
+ */
+function closedCascade<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, { passed, first, lost }: ClosingAnswer): IngressState<M> {
   const phase = inFlight(state).phase;
-  if (phase.kind === "fanOut" && least !== null && port.fanOutNext(phase.machine).kind === "snapshot") {
-    const [snapshot, read] = signalSnapshot(port, state, least);
-    const stopped = spent(port, phase, historyBudgetCode);
-    return withPhase(read, snapshotTaken(port, read, stopped, port.fanOutSnapshot(stopped.machine, snapshot), least));
-  }
-  if (least === null && unreachedScans.has(phase.kind)) return rejected(port, state, historyBudgetCode);
-  throw new TypeError(`no ${phase.kind} step scans that far`);
+  if (phase.kind !== "fanOut") throw new TypeError(`a ${phase.kind} step is no cascade`);
+  // The cascade would ask for the same snapshot again without end.
+  if (passed === 0 && first === null) throw new TypeError("a closing read settles the Signal in turn");
+  const stopped = spent(port, phase, historyBudgetCode);
+  let machine = stopped.machine;
+  for (let index = 0; index < passed; index += 1) machine = port.fanOutSnapshot(machine, []);
+  const asked = lost === null ? {} : { lost };
+  if (first === null) return withPhase(state, snapshotTaken(port, state, stopped, machine, asked));
+  const found = unpackScanAnswer(first);
+  if (found.kind !== "signalScan") throw new TypeError("a snapshot answers a Signal scan");
+  const [snapshot, read] = signalSnapshot(port, state, found);
+  return withPhase(read, snapshotTaken(port, read, stopped, port.fanOutSnapshot(machine, snapshot), asked));
 }
 
 /** The command in flight refused with `code` before it reached a receiver, as its Run could not hold its fan-out. */
@@ -865,7 +887,11 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
   const phase = current.phase;
   const view = current.view;
   const capacity = receivers;
-  if (given.kind === "historyBudget") return overBudget(port, state, given.least);
+  if (given.kind === "closed") return closedCascade(port, state, given);
+  if (given.kind === "historyBudget") {
+    if (!unreachedScans.has(phase.kind)) throw new TypeError(`no ${phase.kind} step scans that far`);
+    return rejected(port, state, historyBudgetCode);
+  }
   if (unreachedScans.has(phase.kind) && lacksDeployment(given)) return rejected(port, state, deploymentLostCode);
   switch (phase.kind) {
     case "recall": {

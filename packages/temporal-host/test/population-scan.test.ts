@@ -12,6 +12,7 @@ import { MockActivityEnvironment } from "@temporalio/testing";
 
 import { defaultBounds } from "@bpmn-lean/kernel";
 
+import type { ClosingAnswer, ClosingPosition, ClosingRequest, ThrownSignal } from "../src/population-closing.ts";
 import { queryClient } from "./fixtures/query-service.ts";
 
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
@@ -174,32 +175,63 @@ for (const kind of ["scanSignal", "scanSnapshot", "scanMessageStarts", "scanCond
   });
 }
 
-// The stop of a cascade reads past the budget (`budgetedScan`), so what it records must fit what Temporal's limit leaves
-// beyond it, however many pages of silent Workflows come before the first receiver and however wide the thrown Signal is.
-test("a stopped cascade's read for its first receiver records less than the room beyond the history budget", async () => {
+/** The mocked Activity that closes a cascade; `begun` holds the details of the attempt before it, `beats` those it reports. */
+async function closeCascade(client: Client, request: ClosingRequest, begun?: ClosingPosition, beats: ClosingPosition[] = []): Promise<ClosingAnswer> {
+  const environment = new MockActivityEnvironment(begun === undefined ? undefined : { heartbeatDetails: begun }, { client });
+  environment.on("heartbeat", (position: ClosingPosition) => { beats.push(position); });
+  return environment.run(createPopulationActivities().firstReceiver, request) as Promise<ClosingAnswer>;
+}
+
+// However many pages of silent Workflows come before the first receiver, the read that closes a cascade records its
+// request and its answer once, and its attempts pass over no page again that an earlier one read.
+test("the read that closes a cascade records one request and one answer, and an attempt goes on where the last one stood", async () => {
   const { registrations: chains, deployments } = populationCapacity;
   // The Signal's variables at the widest argument a chain carries, which holds what it threw.
   const action = { kind: "scanSnapshot", lookup: { kind: "signal", address: signal }, deployments: Array.from({ length: deployments }, (_, index) => index + 1),
     address: signal, variables: ["v".repeat(chainCapacity.continuationBytes)], emitter: null, reach: 0 } as const;
-  const client = populationClient(chains, deployments, new Set([deployments]), { silent: () => true, lost: (deploymentId) => deploymentId < deployments });
-  const activities = createPopulationActivities();
-  const recorded = { bytes: 0, pages: 0 };
-  const answer = await history.budgetedScan(population, action, { room: () => false, mayRoll: () => false }, {
+  const asked: string[] = [];
+  const client = populationClient(chains, deployments, new Set([deployments]),
+    { silent: () => true, lost: (deploymentId) => deploymentId < deployments, asked });
+  const beats: ClosingPosition[] = [];
+  let [read, bytes] = [0, 0];
+  const answer = await history.budgetedScan(population, action, { room: () => false, mayRoll: () => false, ahead: () => [action] }, {
     page: () => assert.fail("a snapshot reads no scan page"),
-    snapshot: async (asks, from, want) => {
-      const request = { population, action: asks, from, want };
-      const page = await new MockActivityEnvironment(undefined, { client }).run(activities.scanSnapshot, request);
-      recorded.bytes += canonicalBytes(request) + canonicalBytes(page);
-      recorded.pages += 1;
-      return page;
+    snapshot: () => assert.fail("no page fits the budget"),
+    closing: async (request) => {
+      read += 1;
+      const answered = await closeCascade(client, request, undefined, beats);
+      bytes += canonicalBytes(request) + canonicalBytes(answered);
+      asked.length = 0;
+      const [half, again] = [Math.floor(beats.length / 2), await closeCascade(client, request, beats[Math.floor(beats.length / 2)])];
+      assert.deepEqual(again, answered, "the attempt that goes on answers the same");
+      assert.equal(asked.length, chains + deployments - (half + 1) * scan.scanPageWorkflows, "and asks nobody again");
+      return answered;
     },
   });
-  assert.ok(answer?.kind === "historyBudget");
-  assert.deepEqual(answer?.kind === "historyBudget" ? answer.least?.starts.map((start) => start.deploymentId) : null, [deployments]);
-  const events = recorded.pages * history.historyBudget.pageEvents;
-  const told = `${String(recorded.bytes)} B and ${String(events)} events in ${String(recorded.pages)} pages`;
-  // Temporal ends a Run past 50 MiB or 51,200 events; a tenth of the room stays for the events' own attributes.
-  assert.ok(recorded.bytes <= 0.9 * (50 * 1_048_576 - history.historyBudget.bytes) && events <= 0.9 * (51_200 - history.historyBudget.events), told);
+  assert.ok(answer?.kind === "closed");
+  if (answer?.kind !== "closed") return;
+  assert.deepEqual([read, answer.passed, answer.first?.starts.map((start) => start.deploymentId), answer.lost], [1, 0, [deployments], { count: deployments - 1, first: 1 }]);
+  assert.equal(beats.length, (chains + deployments) / scan.scanPageWorkflows - 1, "each page but the last is reported");
+  assert.ok(bytes < chainCapacity.continuationBytes + scan.scanPageBytes, `${String(bytes)} B`);
+});
+
+test("the read that closes a cascade passes over the Signals that reach nobody, and ends with its cancellation", async () => {
+  const named = (name: string): ThrownSignal => ({ lookup: { kind: "signal", address: { tag: "Named", name } as never }, address: signal, variables: [], emitter: null });
+  const client = populationClient(3, 2, new Set([2]), { silent: (index) => index !== 1 });
+  const nobody = named("nobody");
+  const [silent, one] = [{ population, deployments: [1], signals: [nobody, nobody, nobody] }, { population, deployments: [1], signals: [nobody, nobody, { ...nobody, lookup: { kind: "signal", address: signal } } as ThrownSignal, nobody] }];
+  assert.deepEqual(await closeCascade(client, silent), { passed: 3, first: null, lost: null });
+  const answer = await closeCascade(client, one);
+  assert.deepEqual([answer.passed, answer.first?.chains.map((chain) => chain.instanceId)], [2, [identity(1)]]);
+  const beats: ClosingPosition[] = [];
+  const environment = new MockActivityEnvironment(undefined, { client });
+  environment.on("heartbeat", (position: ClosingPosition) => {
+    beats.push(position);
+    environment.cancel();
+  });
+  await assert.rejects(environment.run(createPopulationActivities().firstReceiver, silent), CancelledFailure);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(beats.length, 1, "it asks for no Signal more");
 });
 
 // The next attempt asks the same Workflows from the page's beginning, so what a cut-off one still asks only delays it.
@@ -307,7 +339,7 @@ test("a scan reads a page only while the Run's history leaves room for it, and a
  * rolling over gives the scan more room. `wants` lists what each snapshot page was asked for.
  */
 function scriptedScan(pages: number, budget: number, start: number, mayRoll: boolean) {
-  const read = { pages: 0, wants: [] as number[] };
+  const read = { pages: 0, wants: [] as number[], closed: [] as number[] };
   let used = start;
   const chain = (index: number) => ({ workflowId: chainId(index), instanceId: identity(index), receivers: scan.packReceivers([receiver(index)]),
     refusesVariables: false });
@@ -326,8 +358,12 @@ function scriptedScan(pages: number, budget: number, start: number, mayRoll: boo
       used += scan.scanPageBytes;
       return { answer: answer(index), next: index + 1 < pages && want > 1 ? { kind: "chains", instanceId: identity(index), shard: index + 1, workflowId: chainId(index) } : null };
     },
+    closing: async ({ signals }) => {
+      read.closed.push(signals.length);
+      return { passed: 0, first: answer(0), lost: null };
+    },
   };
-  const run = { room: (bytes: number) => used + bytes <= budget, mayRoll: () => mayRoll };
+  const run = { room: (bytes: number) => used + bytes <= budget, mayRoll: () => mayRoll, ahead: () => [snapshotAction(0)] };
   return { read, readers, run };
 }
 
@@ -354,14 +390,14 @@ test("a publication's scan past the budget rolls over where it can, and is answe
   const rolling = scriptedScan(4, budget, 0, true);
   assert.equal(await history.budgetedScan(population, messageAction, rolling.run, rolling.readers), null);
   const last = scriptedScan(4, budget, 0, false);
-  assert.deepEqual(await history.budgetedScan(population, messageAction, last.run, last.readers), { kind: "historyBudget", least: null });
-  assert.ok(last.read.pages < 4 && last.read.wants.length === 0, "it stops before the page that would pass the budget, and reads no snapshot");
+  assert.deepEqual(await history.budgetedScan(population, messageAction, last.run, last.readers), { kind: "historyBudget" });
+  assert.ok(last.read.pages < 4 && last.read.closed.length === 0, "it stops before the page that would pass the budget, and closes no cascade");
   const whole = scriptedScan(2, budget, 0, false);
   assert.equal((await history.budgetedScan(population, messageAction, whole.run, whole.readers))?.kind, "signalScan",
     "within the budget the scan answers whole");
 });
 
-test("a cascade's snapshot asks for one receiver past its reach, and past the budget answers its first chain for the stop", async () => {
+test("a cascade's snapshot asks for one receiver past its reach, and past the budget closes the cascade with one read", async () => {
   const reached = scriptedScan(3, history.historyBudget.bytes, 0, false);
   const answered = await history.budgetedScan(population, snapshotAction(2), reached.run, reached.readers);
   assert.equal(answered?.kind === "signalScan" && answered.chains.length, 3);
@@ -369,9 +405,9 @@ test("a cascade's snapshot asks for one receiver past its reach, and past the bu
   const budget = 3 * scan.scanPageBytes;
   const stopped = scriptedScan(400, budget, 0, false);
   const answer = await history.budgetedScan(population, snapshotAction(399), stopped.run, stopped.readers);
-  assert.equal(answer?.kind, "historyBudget");
-  assert.deepEqual(answer?.kind === "historyBudget" ? answer.least?.chains.map((chain) => chain.instanceId) : null, [identity(0)]);
-  assert.equal(stopped.read.wants.at(-1), 1, "the stop reads the snapshot's first receiver only");
+  assert.equal(answer?.kind, "closed");
+  assert.deepEqual(answer?.kind === "closed" ? answer.first?.chains.map((chain) => chain.instanceId) : null, [identity(0)]);
+  assert.deepEqual([stopped.read.closed, stopped.read.pages < 4], [[1], true], "no page past the budget, and one read of the Signals ahead");
 });
 
 // Progress: the ingress asks a scan's Run to roll over only once it acted (`mayRoll`), so a fresh Run, which cannot,

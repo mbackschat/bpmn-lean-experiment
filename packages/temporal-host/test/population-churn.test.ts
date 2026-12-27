@@ -13,6 +13,7 @@ import { test } from "node:test";
 import { MockActivityEnvironment } from "@temporalio/testing";
 import { defaultBounds, type FanOutMachine, type Program, type State } from "@bpmn-lean/kernel";
 
+import type { ClosingAnswer } from "../src/population-closing.ts";
 import type { PopulationChain } from "../src/population-memory.ts";
 import type { ScanAction, ScanReaders } from "../src/population-history.ts";
 import type { ScanAnswer, ScanCursor, ScanPage } from "../src/population-scan.ts";
@@ -46,11 +47,12 @@ function activities(answer: (id: string, query: string, args: readonly never[]) 
     hook()("after", name, id);
     return answered;
   });
-  const { scanPopulation, scanSnapshot } = createPopulationActivities();
+  const { scanPopulation, scanSnapshot, firstReceiver } = createPopulationActivities();
   return {
     page: (action, from) => new MockActivityEnvironment(undefined, { client }).run(scanPopulation, { population: "P", action, from }) as Promise<ScanPage>,
     snapshot: (action, from, want) =>
       new MockActivityEnvironment(undefined, { client }).run(scanSnapshot, { population: "P", action, from, want }) as Promise<SnapshotPage>,
+    closing: (request) => new MockActivityEnvironment(undefined, { client }).run(firstReceiver, request) as Promise<ClosingAnswer>,
   };
 }
 const shardOf = new Map(Array.from({ length: registry.registryCapacity.shards }, (_, shard) => [address.registryShardWorkflowId("P", shard), shard] as const));
@@ -227,12 +229,13 @@ for (const [name, action] of Object.entries(reads)) {
     const readers: ScanReaders = {
       page: async (request, from) => { const page = await world.readers.page(request, from); world.move(lastOf(page)); return page; },
       snapshot: async (request, from, want) => { const page = await world.readers.snapshot(request, from, want); world.move(lastOf(page)); return page; },
+      closing: () => assert.fail("a Run that rolls over closes no cascade"),
     };
     let rooms = 0;
-    const first = await history.budgetedScan("P", action, { room: () => { rooms += 1; return rooms <= 3; }, mayRoll: () => true }, readers);
+    const first = await history.budgetedScan("P", action, { room: () => { rooms += 1; return rooms <= 3; }, mayRoll: () => true, ahead: () => [] }, readers);
     assert.equal(first, null, "the first Run asks to roll over after two pages");
     const begun = new Map(inOneShard(30).map(({ workflowId }) => [workflowId, world.occurrence(workflowId)] as const));
-    const next = await history.budgetedScan("P", action, { room: () => true, mayRoll: () => false }, readers) as ScanAnswer;
+    const next = await history.budgetedScan("P", action, { room: () => true, mayRoll: () => false, ahead: () => [] }, readers) as ScanAnswer;
     assert.equal(once(next), every(30));
     assert.ok(answered(next).every(([id, occurrence]) => occurrence >= begun.get(id)!), "no answer the first Run read is among them");
   });
@@ -348,7 +351,7 @@ async function kernelPopulation(wire: JsonValue) {
       memory.ingress = state;
       if (action === null) return;
       const given = action.kind === "scanSignal" || action.kind === "scanSnapshot" || action.kind === "scanMessage"
-        ? await history.budgetedScan("P", { ...action, deployments: [] } as ScanAction, { room: () => true, mayRoll: () => false }, readers) : drivable.perform(action, 1);
+        ? await history.budgetedScan("P", { ...action, deployments: [] } as ScanAction, { room: () => true, mayRoll: () => false, ahead: () => [] }, readers) : drivable.perform(action, 1);
       memory.ingress = population.answer(populationPort, frame, memory.ingress, given!, 1_000);
     }
   };

@@ -444,6 +444,11 @@ export interface PopulationPort<P, S, M> {
    * intent, whose receivers only its snapshot tells.
    */
   readonly fanOutAhead: (machine: M) => readonly { readonly receiver: Wire | null; readonly emission: Wire | null; readonly bytes: number }[];
+  /**
+   * The snapshots the fan-out has still to take before a receiver it already holds, in order: those before its next
+   * receiver, or where that comes first, those behind it. The same machine's answers hold the same objects.
+   */
+  readonly fanOutThrown: (machine: M) => readonly Extract<FanOutStep, { readonly kind: "snapshot" }>[];
   /** The machine with no receiver left to spend, so its next step stops at its next receiver as at its bound. */
   readonly fanOutSpent: (machine: M) => M;
   /** The receivers the fan-out may still reach before it stops at the next. */

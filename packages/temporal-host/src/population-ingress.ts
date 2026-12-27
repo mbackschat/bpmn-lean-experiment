@@ -87,6 +87,7 @@ import {
   refuseUnreached,
   sameEmit,
   stopFanOut,
+  thrownAhead,
   type Action,
   type Enqueued,
   type Queued,
@@ -216,6 +217,7 @@ async function perform(population: PopulationIngressArgs, action: Action, run: S
       return budgetedScan(population.population, action, run, {
         page: (scan, from) => activities.scanPopulation({ population: population.population, action: scan, from }),
         snapshot: (scan, from, want) => activities.scanSnapshot({ population: population.population, action: scan, from, want }),
+        closing: activities.firstReceiver,
       });
     case "readDeployment":
       return { kind: "deployment", summary: await activities.readDeployment({ population: population.population, deploymentId: action.deploymentId }) };
@@ -486,7 +488,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       throw error;
     }
   };
-  const scanRun: ScanRun = { room: (bytes, events) => fence.historyHolds(bytes, events), mayRoll: () => acted && carriable() };
+  const scanRun: ScanRun = { room: (bytes, events) => fence.scanHolds(state, bytes, events), mayRoll: () => acted && carriable(),
+    ahead: () => thrownAhead(port, state) };
   /** The action under way needs more than this Run has left, and runs again in the next Run. */
   let rollsFirst = false;
   /** Whether the next Run would hold more than this one, which then is not as good as fresh. */
@@ -553,7 +556,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     if (reaches && state.current?.phase.kind === "fanOut") {
       rollsFirst = worthRolling() && fence.rollsBefore(state, admission);
       if (rollsFirst) continue;
-      const lacking = fence.lacksNext(action);
+      const lacking = fence.lacksNext(action, state);
       if (lacking !== null) {
         // The Run holds no further receiver. What the receivers threw may have made the fan-out need more of them than its
         // scan told; if it still cannot be carried it ends here, since a receiver reached now might never be answered.

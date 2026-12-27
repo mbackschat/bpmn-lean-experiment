@@ -308,6 +308,25 @@ function stoppedAtBound(entries: readonly FanOutEntry[]): boolean {
     last.failure.code === cascadeStopCode();
 }
 
+type SnapshotStep = Extract<FanOutStep, { readonly kind: "snapshot" }>;
+
+/** The step of each pending intent met, which every machine that still holds the intent shares. */
+const thrownSteps = new WeakMap<Pending, SnapshotStep>();
+
+/** The snapshot steps of the pending intents before a receiver, and past a first receiver those behind it. */
+function thrownAhead(machine: FanOutMachine): readonly SnapshotStep[] {
+  const steps: SnapshotStep[] = [];
+  let rest = machine.pending as Stack<Pending>;
+  if (rest?.head.tag === PendingTag.Receiver) rest = rest.tail;
+  for (; rest !== null && rest.head.tag === PendingTag.Intent; rest = rest.tail) {
+    const held = thrownSteps.get(rest.head) ?? nextStep({ ...machine, pending: rest });
+    if (held.kind !== "snapshot") throw new TypeError("a pending intent asks for its snapshot");
+    thrownSteps.set(rest.head, held);
+    steps.push(held);
+  }
+  return steps;
+}
+
 function nextStep(machine: FanOutMachine): FanOutStep {
   const next = fanOutNext(machine);
   switch (next.tag) {
@@ -532,6 +551,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
       bytes: canonicalBytes(toWire(item)),
     }));
   },
+  fanOutThrown: thrownAhead,
   fanOutSpent: (machine) => ({ ...machine, budget: 0 }),
   fanOutReach: (machine) => machine.budget,
   stopEntryBytes,
