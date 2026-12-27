@@ -767,7 +767,7 @@ test("deployments: the ingress lists its registered programs, so a Call only dep
   assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "callee", digest: "callee", program: callee }));
   const missing = await caller("Nowhere");
   assert.deepEqual(await population.registerDeployment({ deploymentRequestId: "missing", digest: "missing", program: missing }),
-    { refused: "work.call.calledProcessMissing" });
+    { refused: "work.call.calledProcessMissing", earlier: { refused: "work.call.calledProcessMissing" } }, "its record holds the refusal");
   const registered = await population.deployments();
   assert.deepEqual(registered, [{ deploymentId: 1, program: callee }], "a refused request takes an ordinal but is no deployment");
   const crossing = await caller("Callee");
