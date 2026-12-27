@@ -237,7 +237,8 @@ test("a rollover with the record and without it, in turns", { timeout: 260_000 }
     for (const { name, record, chain } of chains) {
       const walk = await walked(chain.id);
       const bases = [...walk.runs.slice(1).map(({ base }) => base), walk.base];
-      const crossing = bases.map((base) => chain.answers.find(({ revision }) => revision > base)!);
+      // The last Run may have begun after the last answer.
+      const crossing = bases.flatMap((base) => chain.answers.find(({ revision }) => revision > base) ?? []);
       const ordinary = chain.answers.slice(1).filter((answer) => !crossing.includes(answer));
       medians.set(`${name} ${String(record)}`, spread(crossing.map(({ ms }) => ms)));
       measure("rollover", { size: name, record, rounds, first: spread(crossing.map(({ ms }) => ms)), ordinary: spread(ordinary.map(({ ms }) => ms)),
