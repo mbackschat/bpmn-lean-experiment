@@ -133,6 +133,8 @@ export interface Run {
   finished: (() => void)[];
   readonly end: { continued: ContinuedAsNew | null };
   running: number;
+  /** How often the Workflow Task under way made it wait. */
+  waits: number;
   begun: boolean;
   checks: boolean;
   now: number;
@@ -194,7 +196,12 @@ export interface StandInOptions {
   readonly now?: number;
   /** The time Workflows, Activities and clients read, instead of the server's `now`: a test's own logical clock. */
   readonly clock?: () => number;
+  /** Told what every request brought, by its label without a number, before its answer can be lost. */
+  readonly heard?: (request: string, value: unknown) => void;
 }
+
+/** How often one Workflow Task may wake its Run or make it wait anew; one that goes on for ever fails with this in its error. */
+const wakesOfATask = 10_000;
 
 /** The server, its Worker and its clients. */
 export class TemporalStandIn {
@@ -385,6 +392,7 @@ export class TemporalStandIn {
         await new Promise<void>((again) => { this.after(Math.min(5_000, 1_000 * 1.7 ** attempt), actor, `${actor} waited`, again); });
         continue;
       }
+      if ("value" in settled) this.options.heard?.(label, settled.value);
       const answered = `answer of ${label}`;
       await new Promise<void>((resolve, reject) => {
         this.move(actor, answered, (move) => {
@@ -420,7 +428,7 @@ export class TemporalStandIn {
     const run: Run = {
       info: { workflowId, runId: `run-${String(this.ordinal)}`, historyLength: 3, historySize: 1_000, continueAsNewSuggested: false },
       type, args: copy(args), memo, ordinal: runs.length + 1, status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
-      conditions: new Set(), updates: new Map(), jobs: [], buffered: [], commands: [], finished: [], end: { continued: null }, running: 0,
+      conditions: new Set(), updates: new Map(), jobs: [], buffered: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
       begun: false, checks: false, now: this.read(),
     };
     runs.push(run);
@@ -511,6 +519,7 @@ export class TemporalStandIn {
   private async activate(run: Run): Promise<void> {
     const jobs = run.jobs.splice(0);
     run.now = this.read();
+    run.waits = 0;
     run.checks = jobs.some(({ update }) => !update);
     acting.run({ temporal: this, run, actor: run.info.workflowId, scope: null }, () => {
       for (const { apply } of [...jobs.filter(({ update }) => update), ...jobs.filter(({ update }) => !update)]) {
@@ -642,6 +651,9 @@ export const setHandler = (definition: Definition, handler: Handler, options?: R
 export const allHandlersFinished = (): boolean => inWorkflow().run.running === 0;
 export const condition = (holds: () => boolean, timeout?: unknown): Promise<void> => {
   if (timeout !== undefined) throw new Error("the stand-in has no condition with a timeout");
+  const { run } = inWorkflow();
+  run.waits += 1;
+  if (run.waits > wakesOfATask) throw new Error(`a Workflow Task waited more than ${String(wakesOfATask)} times (wakesOfATask)`);
   return holds() ? Promise.resolve() : new Promise((resolve) => { inWorkflow().run.conditions.add({ holds, resolve }); });
 };
 export const continueAsNew = async (args: unknown): Promise<never> => { throw new ContinuedAsNew(args); };

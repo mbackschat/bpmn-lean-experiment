@@ -17,8 +17,15 @@ export const workflows = { ...await import("@bpmn-lean/temporal-host/workflow") 
 export const { createHostActivities } = await import("@bpmn-lean/temporal-host/worker");
 export const { ProcessClient, PopulationClient, processInstanceWorkflowId } = await import("@bpmn-lean/temporal-host/client");
 
-// Two registry shards whose lookups answer one chain a page: the shards and pages a large population has, in a small one.
-Object.assign(registryCapacity, { shards: 2, pageEntries: 1 });
+/** The registry's bounds of one run: few shards whose lookups answer a chain or two a page, as a large population has them. */
+export interface RegistryBounds {
+  readonly shards: number;
+  readonly pageEntries: number;
+}
+export const smallRegistry: RegistryBounds = { shards: 2, pageEntries: 1 };
+
+/** How many moves one run may make; one that makes more is stuck. The test prints the most a run made. */
+export const movesBound = 20_000;
 
 export type Json = Readonly<Record<string, unknown>>;
 
@@ -32,6 +39,12 @@ export interface Workload {
   readonly to: number;
   /** The ingress's lowered continuation bound, `null` for its own; under one, time passes for the Workflows too. */
   readonly continuationBytes: number | null;
+  readonly registry: RegistryBounds;
+  /**
+   * Who sends each step, by the step's index: of the steps sent at once, one caller's go one after another, each once the
+   * last was answered. `null` gives every step a caller of its own.
+   */
+  readonly callers: readonly number[] | null;
 }
 
 /** One step a client sent, with what it was answered and when, counted in the stand-in's moves. */
@@ -67,6 +80,8 @@ export interface Outcome {
   /** Why the run did not come to its end, `null` when it did. */
   readonly stuck: string | null;
   readonly history: readonly string[];
+  /** What happened, by kind: what every request brought, and what `history` tells beside the moves. */
+  readonly happened: ReadonlySet<string>;
 }
 
 export const isDeploy = (step: Json): boolean => step["kind"] === "deploy";
@@ -111,13 +126,46 @@ const config = { scheduling: "external", effectStartToCloseMs: 60_000, historyEv
 /** How often a client sends a request again that brought an error, with the same command identifier. */
 const resends = 25;
 
-/** Runs `workload`, its order of events decided by `scheduler`. */
-export async function run(workload: Workload, scheduler: Scheduler): Promise<Outcome> {
+/** The kind of what `label` names: its request, Activity or task and the type of Workflow, without the one Workflow or number. */
+export const kindOf = (label: string): string => label.endsWith(" is sent") ? "is sent"
+  : /^(?:answer of )?\S+(?: (?:of |at )?[A-Z][a-z]\w*)?/u.exec(label)?.[0] ?? label;
+
+/** The words an answer tells its kind by, and whether pages follow it. */
+function wordsOf(value: unknown, depth = 0): readonly string[] {
+  if (value === null || typeof value !== "object" || depth > 4) return [];
+  if (Array.isArray(value)) return value.flatMap((entry) => wordsOf(entry, depth + 1));
+  return Object.entries(value).flatMap(([key, held]) => ["kind", "code", "refused", "outcome"].includes(key) && typeof held === "string" ? [`${key} ${held}`]
+    : key === "more" && held === true ? ["more pages"] : wordsOf(held, depth + 1));
+}
+
+/** What `history` tells beside the moves, by kind, each with the Activities under way when it happened. */
+function eventsOf(history: readonly string[]): readonly string[] {
+  const under = new Map<string, number>();
+  return history.flatMap((line) => {
+    const begins = /^(\w+) of (.*?)( #\d+)? begins( #\d+)?$/u.exec(line);
+    if (begins !== null) {
+      under.set(begins[1]!, (under.get(begins[1]!) ?? 0) + 1);
+      return begins[4] === undefined ? [] : [`begins again: ${begins[1]!}`];
+    }
+    const answered = /^answer of (\w+) of /u.exec(line);
+    if (answered !== null) under.set(answered[1]!, (under.get(answered[1]!) ?? 0) - 1);
+    const told = /^  ([a-z ]+?)(?: for (\w+) at|:) (.*)$/u.exec(line);
+    if (told === null || told[1]!.startsWith("suggested")) return [];
+    const what = `${told[1]!}: ${told[2] === undefined ? "" : `${told[2]} at `}${told[1] === "lost" ? kindOf(told[3]!) : told[3]!.split(" ")[0]!}`;
+    return [what, ...[...under].flatMap(([activity, count]) => count > 0 && !what.startsWith("lost") ? [`${what} during ${activity}`] : [])];
+  });
+}
+
+/** Runs `workload`, its order of events decided by `scheduler`; `atOnce` is called before the steps that are sent at once. */
+export async function run(workload: Workload, scheduler: Scheduler, atOnce: () => void = () => undefined): Promise<Outcome> {
+  Object.assign(registryCapacity, workload.registry);
+  const happened = new Set<string>();
   let clock = 0;
   const temporal = new TemporalStandIn({
     workflows, scheduler, activities: { ...createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 }) },
     nameOf: (type, _workflowId, args) => shortName(type, args as Json),
     ...(workload.continuationBytes === null ? { clock: () => clock } : {}),
+    heard: (request, value) => { for (const word of wordsOf(value)) happened.add(`${kindOf(request)}: ${word}`); },
   });
   const processes = new ProcessClient(temporal.client(), "q");
   const ingress = new PopulationClient(temporal.client(), "q", population, config, null, workload.continuationBytes);
@@ -207,17 +255,27 @@ export async function run(workload: Workload, scheduler: Scheduler): Promise<Out
         ? operations.filter(({ index }) => index >= workload.from && index < workload.to) : [first];
       next += group.length;
       clock = first.step["at"] as number;
-      for (const operation of group) void temporal.as(`client of ${commandIdOf(operation.step)}`, () => client(operation));
+      if (group.length > 1) atOnce();
+      const last = new Map<number, Promise<void>>();
+      for (const operation of group) {
+        const caller = workload.callers?.[operation.index] ?? -1 - operation.index;
+        const before = last.get(caller);
+        last.set(caller, temporal.as(`client of ${commandIdOf(operation.step)}`, async () => {
+          await before;
+          await client(operation);
+        }));
+      }
       // Every step is asked after every move, since the first to be asked would hide when the others ended.
-      if (await temporal.settle(() => group.map(settled).every((done) => done))) continue;
+      if (await temporal.settle(() => group.map(settled).every((done) => done), { limit: movesBound - temporal.history.length })) continue;
       stuck = `unanswered: ${group.filter((operation) => !settled(operation)).map(({ step }) => commandIdOf(step)).join(", ")}`;
     }
-    if (stuck === null) await temporal.settle();
+    if (stuck === null) await temporal.settle(undefined, { limit: movesBound - temporal.history.length });
   } catch (error) {
-    stuck = error instanceof Error ? error.message : String(error);
+    stuck = temporal.history.length >= movesBound ? `more than ${String(movesBound)} moves (movesBound)` : error instanceof Error ? error.message : String(error);
   }
   const failing = temporal.history.find((line) => line.startsWith("  failing"));
-  return { operations, stuck: failing?.trim() ?? stuck, history: temporal.history, states: statesOf(temporal) };
+  for (const event of eventsOf(temporal.history)) happened.add(event);
+  return { operations, stuck: failing?.trim() ?? stuck, history: temporal.history, states: statesOf(temporal), happened };
 }
 
 /** The identifiers of the Workflows of `type`. */
@@ -314,19 +372,38 @@ export function numbers(seed: number): () => number {
   };
 }
 
+/** Divides the chance that the leading actor falls at a move of a new kind, so that a run falls about as often as it means to. */
+const kindsOfARun = 50;
+/** The chance that a kind of move is slow, or an answer or task of a kind often lost or told to continue as new, all through a run. */
+const habitual = 0.06;
+
 /**
- * Probabilistic concurrency testing (Burckhardt et al., ASPLOS 2010): every actor a random rank, and at up to three of the
- * run's about `moves` moves the leading actor falls behind all others. An order that shows a defect usually needs only
- * that one actor be slow at one or two places, which a uniform choice at every move almost never gives. In half of the
- * runs each, answers are lost and Runs told to continue as new. `plan` is what was decided so far.
+ * Probabilistic concurrency testing (Burckhardt et al., ASPLOS 2010): every actor a random rank, and up to about three
+ * times, once steps are sent at once (`atOnce`), the leading actor falls behind all others. An order that shows a defect
+ * usually needs only that one actor be slow at one or two places, which a uniform choice at every move almost never gives.
+ * In half of the runs each, answers are lost and Runs told to continue as new. The more moves of a kind there were, the
+ * less likely the next one is chosen for any of the three, so what happens once in a run is chosen as often as what
+ * happens at every turn; and a few kinds have it for a habit, since some orders need it of several moves of one kind.
+ * `plan` is what was decided so far.
  */
-export function exploring(random: () => number, moves: number, spares: (move: Move) => boolean): { readonly scheduler: Scheduler; readonly plan: () => Plan } {
+export function exploring(random: () => number, spares: (move: Move) => boolean):
+  { readonly scheduler: Scheduler; readonly atOnce: () => void; readonly plan: () => Plan } {
   const ranks = new Map<string, number>();
   const plan = { held: [] as string[], lost: [] as string[], suggested: [] as string[] };
-  const falls = new Set(Array.from({ length: Math.floor(random() * 4) }, () => Math.floor(random() * moves)));
-  const rate = (): number => random() < 0.5 ? 0 : 0.02 + random() * 0.1;
+  const falling = Math.floor(random() * 4) / kindsOfARun;
+  const rate = (): number => random() < 0.5 ? 0 : 0.05 + random() * 0.3;
   const [losing, suggesting] = [rate(), rate()];
-  let made = 0;
+  let together = false;
+  const seen = new Map<string, { count: number; readonly habit: boolean }>();
+  /** Whether a decision of probability `chance` for the first move of its kind falls on `move`; before `atOnce` seldom. */
+  const chosen = (decision: string, move: Move, chance: number, always = 0.5): boolean => {
+    if (!together) return random() < chance / 20;
+    const kind = `${decision} ${kindOf(move.label)}`;
+    const known = seen.get(kind) ?? { count: 0, habit: chance > 0 && random() < habitual };
+    seen.set(kind, known);
+    known.count += 1;
+    return random() < (known.habit ? always : chance / known.count);
+  };
   const rankOf = (actor: string): number => {
     const known = ranks.get(actor);
     if (known !== undefined) return known;
@@ -338,15 +415,20 @@ export function exploring(random: () => number, moves: number, spares: (move: Mo
     if (yes) into.push(move.label);
     return yes;
   };
+  /** The moves whose fall is decided: the one that leads although it fell goes, or nothing would. */
+  const weighed = new Set<string>();
+  const falls = (move: Move): boolean => {
+    if (!together || weighed.has(move.label)) return false;
+    weighed.add(move.label);
+    return decided(plan.held, move, chosen("falls", move, falling, 1));
+  };
   return {
     scheduler: {
-      pick: byRank(rankOf, () => false, (move) => {
-        made += 1;
-        return decided(plan.held, move, falls.delete(made));
-      }),
-      loses: (move) => decided(plan.lost, move, random() < losing && !spares(move)),
-      suggests: (move) => decided(plan.suggested, move, random() < suggesting),
+      pick: byRank(rankOf, () => false, falls),
+      loses: (move) => decided(plan.lost, move, chosen("loses", move, losing) && !spares(move)),
+      suggests: (move) => decided(plan.suggested, move, chosen("suggests", move, suggesting)),
     },
+    atOnce: () => { together = true; },
     plan: () => ({ ranks: [...ranks], ...plan }),
   };
 }

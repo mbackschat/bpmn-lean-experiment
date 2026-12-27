@@ -7,7 +7,7 @@ import type { Workload as Runnable } from "./host-interleavings.ts";
 import { ProcessClient, createHostActivities, nothing, workflows, type Json, type Plan } from "./host-interleavings.ts";
 import { Verdict } from "./interleaving-oracle.ts";
 import { replay } from "./interleaving-shrink.ts";
-import { complete, ownWorkload, publish, start, throwingTwice } from "./interleaving-workloads.ts";
+import { complete, ownWorkload, publish, relaying, start, throwingTwice } from "./interleaving-workloads.ts";
 import { TemporalStandIn, inOrder, type Move } from "../../temporal-host/test/temporal-stand-in.ts";
 import { boundarySequence, wireProgram } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
 import type { JsonValue } from "@bpmn-lean/temporal-host/host";
@@ -62,7 +62,7 @@ export const known: readonly Known[] = [
     id: "I", what: "a command sent again after the ledger yielded its answer and the ingress continued as new acts twice",
     // The bound leaves the ledger about 20,000 bytes beside the room every admission keeps for an answer.
     shows: judged(Verdict.Unexplained, async () => ownWorkload("I", { moving: await moving("message") }, [start("moving", "One"), publish("again"), start("moving", "Two"),
-      ...Array.from({ length: 12 }, (_, index) => publish(`other ${String(index)}`, `nobody ${String(index)}`)), publish("again")], 0, 0, 215_000),
+      ...Array.from({ length: 12 }, (_, index) => publish(`other ${String(index)}`, `nobody ${String(index)}`)), publish("again")], 0, 0, { continuationBytes: 215_000 }),
     { suggested: ["task Ingress #36"] }),
   },
   {
@@ -112,5 +112,17 @@ export const known: readonly Known[] = [
     shows: judged(Verdict.ReceiverGone, async () => ownWorkload("receiver gone", { moving: await moving("message") },
       [start("moving", "One"), publish("send"), complete("moving", "One", "H1")], 1, 3),
     { ranks: [["client of complete H1 of One", 0.3]], held: ["answer of messageReceivers? Process One"] }),
+  },
+  {
+    id: "told early", what: "an answer that committed nothing, as a Query's, tells of an instance whose waits are not registered yet, and what its caller sends next misses it",
+    shows: judged(Verdict.ToldEarly, async () => ownWorkload("told early", { moving: await moving("message") },
+      [start("moving", "One"), complete("moving", "One", "OnH1M"), publish("send")], 0, 3, { callers: [0, 1, 1] }),
+    { ranks: [["registerPopulation of Process One", 0.3]] }),
+  },
+  {
+    id: "within a fan-out", what: "an input falls between two receivers of one broadcast, as the engine contract allows; the judge, whose commands are one step each, cannot order it",
+    shows: judged(Verdict.WithinFanOut, async () => ownWorkload("within a fan-out", await relaying(),
+      [start("relay", "One"), start("relay", "Two"), signal, start("waits", "Late")], 2, 4),
+    { ranks: [["client of start Late", 0.3]], held: ["deliverPopulation of Ingress #2 begins"] }),
   },
 ];

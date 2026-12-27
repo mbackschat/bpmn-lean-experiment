@@ -7,7 +7,7 @@ import type { JsonValue } from "@bpmn-lean/temporal-host/host";
 
 import { boundarySequence, wireProgram } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
 import { Order, orderInstances, orderProgram, orderPublication, recall } from "../../temporal-host/test/fixtures/order-burst.ts";
-import { grouped, isDeploy, isInstance, type Json, type Workload } from "./host-interleavings.ts";
+import { grouped, isDeploy, isInstance, smallRegistry, type Json, type RegistryBounds, type Workload } from "./host-interleavings.ts";
 import { populationPrograms } from "./population-programs.ts";
 import { DiscoveredKind, discoverScenarios, type PopulationScenarioDocument } from "./scenario-discovery.ts";
 
@@ -28,13 +28,23 @@ export async function corpusWorkloads(): Promise<readonly Workload[]> {
     if (scenario.kind !== DiscoveredKind.PopulationScenario || boundless.has(scenario.document.id)) continue;
     const sources = await populationPrograms(scenario.relativePath, scenario.document);
     if (!hosted(sources)) continue;
-    found.push(grouped({ id: scenario.document.id, document: scenario.document, sources, continuationBytes: null }, 0, 0));
+    found.push(grouped({ id: scenario.document.id, document: scenario.document, sources, continuationBytes: null, registry: smallRegistry, callers: null }, 0, 0));
   }
   return found;
 }
 
 /** At most this many steps are sent at once, since the oracle may try each of their orders. */
 const groupSteps = 5;
+
+/** Few shards and short pages, as `random` says. */
+const anyRegistry = (random: () => number): RegistryBounds => ({ shards: random() < 0.7 ? 1 : 2, pageEntries: random() < 0.8 ? 1 : 2 });
+
+/** Every step its own caller, or two or three callers for all of them. */
+function anyCallers(steps: number, random: () => number): readonly number[] | null {
+  if (random() < 0.5) return null;
+  const callers = 2 + Math.floor(random() * 2);
+  return Array.from({ length: steps }, () => Math.floor(random() * callers));
+}
 
 /** `workload` with two to `groupSteps` steps that follow one another sent at once, `null` when it has no such steps. */
 export function overlapping(workload: Workload, random: () => number): Workload | null {
@@ -49,17 +59,17 @@ export function overlapping(workload: Workload, random: () => number): Workload 
     if (isDeploy(steps[to]!)) deploying.add(steps[to]!["definitionRef"]);
     to += 1;
   }
-  return to - from < 2 ? null : grouped(workload, from, to);
+  return to - from < 2 ? null : grouped({ ...workload, registry: anyRegistry(random), callers: anyCallers(steps.length, random) }, from, to);
 }
 
 /** A workload of `programs`, by definition, with `steps`, those from `from` up to `to` sent at once. */
 export function ownWorkload(id: string, programs: Readonly<Record<string, JsonValue>>, steps: readonly Json[], from: number, to: number,
-  continuationBytes: number | null = null): Workload {
+  { continuationBytes = null, registry = smallRegistry, callers = null }: Partial<Pick<Workload, "continuationBytes" | "registry" | "callers">> = {}): Workload {
   const identity = (program: JsonValue) => (program as { readonly identity: { readonly sourceSha256: string; readonly profile: string } }).identity;
   const document: PopulationScenarioDocument = { kind: DiscoveredKind.PopulationScenario, id, profile: identity(Object.values(programs)[0]!).profile, steps,
     definitions: Object.entries(programs).map(([definitionRef, program]) =>
       ({ definitionRef, bpmn: { id: definitionRef, relativePath: definitionRef, sha256: identity(program).sourceSha256, sourceOverlay: null } })) };
-  return grouped({ id, document, sources: Object.values(programs), continuationBytes }, from, to);
+  return grouped({ id, document, sources: Object.values(programs), continuationBytes, registry, callers }, from, to);
 }
 
 export const start = (definitionRef: string, instanceId: string, variables: readonly unknown[] = []): Json =>
@@ -72,27 +82,45 @@ export const publish = (commandId: string, name = "M"): Json =>
 const broadcast = (commandId: string): Json => ({ kind: "broadcast", commandId, address: { name: "M" }, variables: [] });
 
 /**
- * Instances that go from task to task, every other of which waits for the event `M`, while it is sent: what a fan-out
- * finds changes under it, and each instance leaves the registry and returns to it.
+ * Two or three instances at any of their tasks, every other of which waits for the event `M`. A caller for each takes it up
+ * to three tasks on, the one the event leads to among them, while another sends the event: what a fan-out finds changes
+ * under it, and instances leave the registry, return to it and close. Where the event does not interrupt the task, a
+ * receiver found twice takes it twice.
  */
 async function moving(random: () => number): Promise<Workload> {
+  const below = (count: number): number => Math.floor(random() * count);
   const event = random() < 0.5 ? "message" : "signal";
-  const tasks = ["H1", "H2", "H3", "H4"];
-  const programs = { moving: await sequences.get(event)! };
-  const instances = ["One", "Two", "Three"].slice(0, 2 + Math.floor(random() * 2));
-  const at = instances.map(() => 0);
-  let sent = 0;
-  const any = (): Json => {
-    const which = Math.floor(random() * (instances.length + 1));
-    if (which === instances.length || at[which]! >= tasks.length) return (event === "message" ? publish : broadcast)(`send ${String(sent += 1)}`);
-    return complete("moving", instances[which]!, tasks[at[which]!++]!);
-  };
-  const before = [...instances.map((instanceId) => start("moving", instanceId)), ...Array.from({ length: Math.floor(random() * 3) }, any)];
-  const together = Array.from({ length: 2 + Math.floor(random() * (groupSteps - 1)) }, any);
-  return ownWorkload(`moving instances, ${event}`, programs, [...before, ...together, any()], before.length, before.length + together.length);
+  const interrupting = random() < 0.5;
+  const names = ["One", "Two", "Three", "Four", "Five", "Six"];
+  const instances = Array.from({ length: 2 + below(2) }, () => names.splice(below(names.length), 1)[0]!);
+  const send = (number: number): Json => (event === "message" ? publish : broadcast)(`send ${String(number)}`);
+  const at = instances.map(() => below(movingTasks.length));
+  const before = [
+    ...instances.map((instanceId) => start("moving", instanceId)),
+    ...instances.flatMap((instanceId, index) => movingTasks.slice(0, at[index]).map(([task]) => complete("moving", instanceId, task))),
+    ...(random() < 0.25 ? [send(0)] : []),
+  ];
+  const together = instances.flatMap((instanceId, caller) => {
+    const steps: (readonly [Json, number])[] = [];
+    let next = at[caller]!;
+    for (let left = below(4); left > 0 && next < movingTasks.length; left -= 1) {
+      const [task, waits] = movingTasks[next]!;
+      const led = waits.length > 0 && random() < 0.4;
+      steps.push([complete("moving", instanceId, led ? `On${task}M` : task), caller]);
+      if (!led) next += 1;
+      else if (interrupting) next = movingTasks.length;
+    }
+    return steps;
+  });
+  const sends = Math.max(1 + below(2), 2 - together.length);
+  for (let sent = 1; sent <= sends; sent += 1) together.push([send(sent), instances.length]);
+  const callers = [...before.map(() => 0), ...together.map(([, caller]) => caller), instances.length];
+  return ownWorkload(`moving instances, ${event}${interrupting ? "" : " beside the task"}`, { moving: await movingPrograms.get(`${event} ${String(interrupting)}`)! },
+    [...before, ...together.map(([step]) => step), send(9)], before.length, before.length + together.length, { registry: anyRegistry(random), callers });
 }
-const sequences = new Map((["message", "signal"] as const).map((event) =>
-  [event, boundarySequence(event, true, ["H1", ["M"]], ["H2", []], ["H3", ["M"]], ["H4", []])]));
+const movingTasks = [["H1", ["M"]], ["H2", []], ["H3", ["M"]], ["H4", []]] as const;
+const movingPrograms = new Map((["message", "signal"] as const).flatMap((event) => [true, false].map((interrupting) =>
+  [`${event} ${String(interrupting)}`, boundarySequence(event, interrupting, ...movingTasks)])));
 
 /** More commands at once than the server admits unfinished Updates; the ingress numbers them, so one order is left to try. */
 async function burst(random: () => number): Promise<Workload> {
@@ -101,15 +129,15 @@ async function burst(random: () => number): Promise<Workload> {
   const commands = [...orders.flatMap(({ order }, index) => order === Order.Recalled ? [] : [{ kind: "publish", ...orderPublication(index) }]),
     { kind: "broadcast", ...recall }];
   return ownWorkload("a burst of commands", { [Order.GoesOn]: await orders3.goesOn, [Order.Ends]: await orders3.ends, [Order.Recalled]: await orders3.recalled },
-    [...starts, ...commands], starts.length, starts.length + commands.length);
+    [...starts, ...commands], starts.length, starts.length + commands.length, { registry: anyRegistry(random) });
 }
 const orders3 = { goesOn: orderProgram(Order.GoesOn), ends: orderProgram(Order.Ends), recalled: orderProgram(Order.Recalled) };
 
 /** A workload `random` decides: mostly a scenario of `corpus`, else one of the populations above. */
 export async function anyWorkload(corpus: readonly Workload[], random: () => number): Promise<Workload> {
   const kind = random();
-  if (kind < 0.25) return moving(random);
-  if (kind < 0.3) return burst(random);
+  if (kind < 0.45) return moving(random);
+  if (kind < 0.5) return burst(random);
   for (;;) {
     const workload = overlapping(corpus[Math.floor(random() * corpus.length)]!, random);
     if (workload !== null) return workload;
@@ -124,4 +152,13 @@ export async function throwingTwice(): Promise<Readonly<Record<string, JsonValue
   const twice = await wireProgram("signal", ["Z"], `<bpmn:userTask id="T1"/><bpmn:userTask id="T2"/>${throws("Z1")}${throws("Z2")}${
     [["Start", "T1"], ["T1", "Z1"], ["Z1", "T2"], ["T2", "Z2"], ["Z2", "End"]].map(([from, to], index) => flow(`F${String(index)}`, from!, to!)).join("")}`);
   return { twice, waits: await boundarySequence("signal", false, ["W", ["Z"]]) };
+}
+
+/** A Process that waits for the Signal `M` and then throws `Z`, and one whose task `W` waits for `Z`. */
+export async function relaying(): Promise<Readonly<Record<string, JsonValue>>> {
+  const event = (kind: string, id: string, name: string): string => `<bpmn:${kind} id="${id}"><bpmn:signalEventDefinition id="${id}D" signalRef="${name}"/></bpmn:${kind}>`;
+  const relay = await wireProgram("signal", ["M", "Z"], `${event("intermediateCatchEvent", "Catch", "M")}${event("intermediateThrowEvent", "Throw", "Z")}${
+    [["Start", "Catch"], ["Catch", "Throw"], ["Throw", "End"]].map(([from, to], index) =>
+      `<bpmn:sequenceFlow id="F${String(index)}" sourceRef="${from!}" targetRef="${to!}"/>`).join("")}`);
+  return { relay, waits: await boundarySequence("signal", true, ["W", ["Z"]]) };
 }

@@ -15,7 +15,15 @@
  * - `Verdict.ReceiverGone`: the same for a fan-out that found a receiver which was gone at its turn (`skipped`), or an
  *   order exists once a command is left out whose only receiver was gone (`failed`), an input under way with it. All its
  *   receivers may have been read at one instant, so CIB-LIM-0205, which that would close, does not cover it.
- * The last two are verdicts of their own, never a pass.
+ * - `Verdict.ToldEarly`: an order exists once an instance's answer that committed nothing need not stand before what was
+ *   sent after it. A chain refuses an input before it accepts one, as it answers a Query, so the refusal may tell of a
+ *   wait, or of an instance, whose registration is under way, and what its caller sends next may still miss it.
+ * - `Verdict.WithinFanOut`: no order of whole commands can say it. A command that reached several receivers, each its own
+ *   unit of commitment, had an input to one of those instances between two of them, which the engine contract allows
+ *   (POPULATION-SEMANTICS-SPEC, "Signal broadcasts", item 4) and the runner, for which a command is one step, cannot do.
+ *   The judge then compares only what that command did not reach, and that it reached no occurrence twice.
+ * - `Verdict.Undecided`: the search came to `kernelRunsBound` before it found an order or had tried all.
+ * All but the first are verdicts of their own, never a pass.
  */
 // guard-exception(16): harness: the population runner's answer the hosted run is compared with; its own pairing with
 // Lean runs over the same scenarios
@@ -34,6 +42,12 @@ export const Verdict = Object.freeze({
   MixedInstants: "mixedInstants",
   /** Only an order explains it in which a command reached its receivers later than it found them. */
   ReceiverGone: "receiverGone",
+  /** Only an order explains it in which an instance told of a commit before the registry had it. */
+  ToldEarly: "toldEarly",
+  /** An input fell between two receivers of one command; what the command did not reach is explained. */
+  WithinFanOut: "withinFanOut",
+  /** The search for an order came to its bound. */
+  Undecided: "undecided",
   /** No order does. */
   Unexplained: "unexplained",
   /** A step was never answered, or the host stood still or never came to rest. */
@@ -44,7 +58,13 @@ export interface Judged {
   readonly verdict: Verdict;
   /** The order that explains the run, or what stood against the one that came furthest. */
   readonly why: string;
+  /** How often the judge ran the kernel's runner. */
+  readonly kernelRuns: number;
 }
+
+/** How often one judgement may run the kernel's runner. */
+export const kernelRunsBound = 5_000;
+class KernelRunsSpent extends Error {}
 
 type Result = Readonly<{ deployments: readonly JsonValue[]; steps?: readonly Json[]; inputFailures?: readonly Json[]; processStates: readonly JsonValue[] }>;
 const none: Result = { deployments: [], processStates: [] };
@@ -83,6 +103,7 @@ function asTold(expected: JsonValue, actual: JsonValue | undefined, unstamped = 
 /** The kernel runner over the steps of a workload in any order, each order's prefixes run once. */
 export class Kernel {
   private readonly results = new Map<string, Result>();
+  runs = 0;
   private readonly workload: Workload;
   private readonly deployments: readonly { readonly step: Json }[];
   constructor(workload: Workload, operations: readonly Operation[]) {
@@ -95,6 +116,8 @@ export class Kernel {
     const key = order.map(({ step, index }) => `${String(index)}${commandIdOf(step)}`).join("\n");
     const known = this.results.get(key);
     if (known !== undefined) return known;
+    if (this.runs === kernelRunsBound) throw new KernelRunsSpent();
+    this.runs += 1;
     const { document, sources } = this.workload;
     const steps = order.filter(({ index }) => index >= 0).map(({ step }) => step);
     // The runner deploys every definition no step names before the first step, so one not deployed yet leaves the document.
@@ -112,6 +135,7 @@ export class Kernel {
     try {
       return this.lastAnswer(order);
     } catch (error) {
+      if (error instanceof KernelRunsSpent) throw error;
       return { noSuchOrder: String(error) };
     }
   }
@@ -156,10 +180,38 @@ function underOneFanOut(fans: readonly Operation[], left: Operation, right: Oper
     fans.some((fan) => fan !== left && fan !== right && overlap(fan, left) && overlap(fan, right));
 }
 
+/** Whether `operation`'s answer tells of an instance without having committed anything to it. */
+const onlyTold = ({ step, answer }: Operation): boolean => step["kind"] === "instance" && (answer!.value as Json)["outcome"] !== "committed";
+
+/** Every object in `value`. */
+const objectsOf = (value: unknown): readonly Json[] => value === null || typeof value !== "object" ? []
+  : [...Array.isArray(value) ? [] : [value as Json], ...Object.values(value).flatMap(objectsOf)];
+
+/**
+ * The instances of `states` a command reached, a called instance's root by the identity that holds its own; `null` when
+ * its answer has fewer than two receivers or one twice.
+ */
+function reachedBy(answer: JsonValue, states: readonly JsonValue[]): ReadonlySet<string> | null {
+  const objects = objectsOf(answer);
+  const targets = objects.filter((entry) => Object.hasOwn(entry, "target") && entry["kind"] !== "skipped").map(({ target }) => JSON.stringify(target));
+  if (targets.length < 2 || new Set(targets).size < targets.length) return null;
+  const named = objects.flatMap((entry) => ["processInstanceId", "instanceId"].map((key) => entry[key]).filter((id) => typeof id === "string"));
+  return new Set(states.map((state) => (state as Json)["instanceId"] as string).filter((id) => named.some((name) => name === id || name.includes(`:${id}:`))));
+}
+
 /** Judges what running `workload` came to. */
 export function judge(workload: Workload, outcome: Outcome): Judged {
-  if (outcome.stuck !== null) return { verdict: Verdict.Stuck, why: outcome.stuck };
+  if (outcome.stuck !== null) return { verdict: Verdict.Stuck, why: outcome.stuck, kernelRuns: 0 };
   const kernel = new Kernel(workload, outcome.operations);
+  try {
+    return { ...judged(workload, outcome, kernel), kernelRuns: kernel.runs };
+  } catch (error) {
+    if (!(error instanceof KernelRunsSpent)) throw error;
+    return { verdict: Verdict.Undecided, why: `more than ${String(kernelRunsBound)} runs of the kernel (kernelRunsBound)`, kernelRuns: kernel.runs };
+  }
+}
+
+function judged(workload: Workload, outcome: Outcome, kernel: Kernel): Omit<Judged, "kernelRuns"> {
   const form = (value: JsonValue): JsonValue => workload.continuationBytes === null ? withoutSkipped(value) : untimed(withoutSkipped(value));
   const taken = outcome.operations.filter(({ answer }) => answer!.refusal === null);
   let furthest = -1;
@@ -169,19 +221,32 @@ export function judge(workload: Workload, outcome: Outcome): Judged {
     furthest = depth;
     against = `${order.map(({ step }) => commandIdOf(step)).join(", ")}: ${JSON.stringify(firstValueDisagreement(expected, actual, "kernel against host"))}`;
   };
-  const search = (operations: readonly Operation[], before: (left: Operation, right: Operation) => boolean): readonly Operation[] | null => {
+  /** An order of `operations` that keeps `before` and explains everything but the instances `apart`. */
+  const search = (operations: readonly Operation[], before: (left: Operation, right: Operation) => boolean,
+    apart: ReadonlySet<string> = new Set()): readonly Operation[] | null => {
+    const others = (states: readonly JsonValue[]) => states.filter((state) => !apart.has((state as Json)["instanceId"] as string));
+    // Orders of the same steps that brought the kernel to the same place go on alike, so only the first is followed.
+    const followed = new Set<string>();
     const extend = (order: readonly Operation[], rest: readonly Operation[]): readonly Operation[] | null => {
       if (rest.length === 0) {
-        const [expected, actual] = [form(asTold(kernel.result(order).processStates, outcome.states)), form(outcome.states)];
+        const states = others(outcome.states);
+        const [expected, actual] = [form(asTold(others(kernel.result(order).processStates), states)), form(states)];
         if (firstValueDisagreement(expected, actual, "states") === null) return order;
         note(order.length + 1, order, expected, actual);
         return null;
+      }
+      if (order.length > 0) {
+        const { deployments, processStates } = kernel.result(order);
+        const place = JSON.stringify([rest.map((operation) => operations.indexOf(operation)), deployments, processStates]);
+        if (followed.has(place)) return null;
+        followed.add(place);
       }
       for (const next of rest) {
         if (rest.some((other) => other !== next && before(other, next))) continue;
         const longer = [...order, next];
         const [expected, actual] = [form(kernel.answerOrError(longer)), form(next.answer!.value)];
-        if (firstValueDisagreement(expected, actual, "answer") !== null) {
+        const compared = !isInstance(next) || !apart.has(next.step["instanceId"] as string) || Object.hasOwn(expected as object, "noSuchOrder");
+        if (compared && firstValueDisagreement(expected, actual, "answer") !== null) {
           note(order.length, longer, expected, actual);
           continue;
         }
@@ -195,6 +260,8 @@ export function judge(workload: Workload, outcome: Outcome): Judged {
   const told = (order: readonly Operation[]): string => order.filter(({ index }) => index >= 0).map(({ step }) => commandIdOf(step)).join(", ");
   const serial = search(taken, precedes);
   if (serial !== null) return { verdict: Verdict.Serial, why: told(serial) };
+  const early = taken.some(onlyTold) ? search(taken, (left, right) => !onlyTold(left) && precedes(left, right)) : null;
+  if (early !== null) return { verdict: Verdict.ToldEarly, why: told(early) };
   // A population command, or an input whose thrown Signals went on after its answer.
   const fans = outcome.operations.filter((operation) => operation.step["kind"] !== "deploy" && (!isInstance(operation) || operation.ended > operation.answered));
   const under = (allowed: readonly Operation[]) => search(taken, (left, right) => precedes(left, right) && !underOneFanOut(allowed, left, right));
@@ -202,5 +269,13 @@ export function judge(workload: Workload, outcome: Outcome): Judged {
   if (mixed !== null) return { verdict: Verdict.MixedInstants, why: told(mixed) };
   const reached = taken.filter((operation) => operation.answer!.gone !== true || !taken.some((other) => other !== operation && isInstance(other) && overlap(other, operation)));
   const gone = under(fans) ?? (reached.length === taken.length ? null : search(reached, precedes));
-  return gone === null ? { verdict: Verdict.Unexplained, why: against } : { verdict: Verdict.ReceiverGone, why: told(gone) };
+  if (gone !== null) return { verdict: Verdict.ReceiverGone, why: told(gone) };
+  const why = against;
+  for (const fan of fans) {
+    const instances = reachedBy(fan.answer!.value, outcome.states);
+    if (instances === null || !taken.some((other) => other !== fan && isInstance(other) && overlap(other, fan) && instances.has(other.step["instanceId"] as string))) continue;
+    const apart = search(taken.filter((operation) => operation !== fan), precedes, instances);
+    if (apart !== null) return { verdict: Verdict.WithinFanOut, why: `apart from ${commandIdOf(fan.step)}: ${told(apart)}` };
+  }
+  return { verdict: Verdict.Unexplained, why };
 }
