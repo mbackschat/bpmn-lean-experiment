@@ -21,7 +21,7 @@ export interface ChainFrame<P, S, I> {
   readonly population: PopulationScope | null;
 }
 
-/** The bytes every admission counts for a halt, which comes unjudged and may still have to be carried. */
+/** The bytes every admission counts for a halt beside the `null` it replaces: it comes unjudged and may still have to be carried. */
 export const haltReserveBytes = 4_096;
 
 /** A candidate the host may commit with its view and appended log, or why not; `capacity` marks a host refusal. */
@@ -54,12 +54,27 @@ function judgedPart(carry: Omit<PopulationCarry, "inputs">): PopulationCarry {
   return { ...carry, deliveries: carry.deliveries.filter(([, outcome]) => outcome.kind === "committed"), inputs: [] };
 }
 
-/** `halt` within `room` bytes, its texts cut where it takes more: a handler wrote its code, and its identifier holds the instance's. */
+/** What a text that was cut ends with, so that nobody takes the rest for the whole identifier or code. */
+const cutMark = "… [cut]";
+
+/** `text`, or as much of it as `bytes` hold inside a JSON string with the mark that it was cut. */
+function cutTo(text: string, bytes: number): string {
+  return textBytes(text) <= bytes ? text : textWithin(text, bytes - textBytes(cutMark)) + cutMark;
+}
+
+/** The bytes `text` takes inside a JSON string. */
+function textBytes(text: string): number {
+  return canonicalBytes(text) - canonicalBytes("");
+}
+
+/**
+ * `halt` within `room` bytes, its texts cut where it takes more: a handler wrote its code, and its identifier holds the
+ * instance's. Each text has half the room, and what one does not need the other has too.
+ */
 function haltWithin(halt: Halt, room: number): Halt {
-  if (canonicalBytes(halt) <= room) return halt;
   const texts = room - canonicalBytes({ ...halt, commandId: "", code: "" });
-  const commandId = textWithin(halt.commandId, Math.floor(texts / 2));
-  return { ...halt, commandId, code: textWithin(halt.code, texts - (canonicalBytes(commandId) - 2)) };
+  const commandId = cutTo(halt.commandId, Math.max(Math.floor(texts / 2), texts - textBytes(halt.code)));
+  return { ...halt, commandId, code: cutTo(halt.code, texts - textBytes(commandId)) };
 }
 
 /**
@@ -72,9 +87,10 @@ export function successorCarry<P, S, I>(frame: ChainFrame<P, S, I>, stateBytes: 
   carry: Omit<PopulationCarry, "inputs">, halt: Halt | null, inputs: readonly RecordedInput[]):
   { readonly carry: PopulationCarry; readonly halt: Halt | null } {
   const judged = judgedPart(carry);
-  let room = chainCapacity.continuationBytes - continuationBytes(frame, stateBytes, cursor, judged);
-  const carriedHalt = halt === null ? null : haltWithin(halt, Math.max(haltReserveBytes, room - inputLedgerReserveBytes));
-  if (carriedHalt !== null) room -= canonicalBytes(carriedHalt);
+  const noHalt = canonicalBytes(null);
+  let room = chainCapacity.continuationBytes - (continuationBytes(frame, stateBytes, cursor, judged) - noHalt);
+  const carriedHalt = halt === null ? null : haltWithin(halt, Math.max(haltReserveBytes + noHalt, room - inputLedgerReserveBytes));
+  room -= canonicalBytes(carriedHalt);
   if (room < 0) throw new TypeError("the chain owes more than a Continue-As-New argument holds");
   const kept = new Set(judged.deliveries);
   for (const entry of [...carry.deliveries].reverse()) {

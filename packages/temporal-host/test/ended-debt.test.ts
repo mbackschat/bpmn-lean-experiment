@@ -29,7 +29,7 @@ const { ProcessClient } = await load("client") as typeof import("../src/client.t
 const { distinctAddresses } = await load("population-registry") as typeof import("../src/population-registry.ts");
 const { unpackScanAnswer } = await load("population-scan") as typeof import("../src/population-scan.ts");
 const { canonicalBytes, chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
-const { haltReserveBytes } = await load("chain-candidate") as typeof import("../src/chain-candidate.ts");
+const { continuationBytes, haltReserveBytes, successorCarry } = await load("chain-candidate") as typeof import("../src/chain-candidate.ts");
 const { inputIdPrefix, inputLedgerReserve, inputLedgerReserveBytes } = await load("input-ledger") as typeof import("../src/input-ledger.ts");
 
 type Continued = Extract<RunProcessArgs, { readonly kind: "continue" }>;
@@ -321,6 +321,38 @@ test("a Message on its way to an instance that ended meanwhile finds it gone, wh
   assert.equal(scanned(), 0);
 });
 
+test("a halt's texts share the room there is: what one leaves the other takes, and a cut one says so", () => {
+  const frame = { port: kernelPort, program: null as never, programBytes: 1_000, population: { population: "P", deploymentId: 1 },
+    config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null } } as unknown as Parameters<typeof successorCarry>[0];
+  const cursor = { revision: 1, sourceTypes: [] };
+  const carry = { registeredAddresses: [], deliveries: [], emits: [], startOutcome: null };
+  /** The halt a successor carries beside the largest state an admission takes. */
+  const carried = (commandId: string, code: string) => {
+    const others = continuationBytes(frame, 0, cursor, { ...carry, inputs: [] });
+    const stateBytes = chainCapacity.continuationBytes - inputLedgerReserveBytes - haltReserveBytes - others;
+    const { halt } = successorCarry(frame, stateBytes, cursor, carry, { commandId, outcome: "rejected", code }, []);
+    // The admission counted the `null` in the halt's place as well.
+    const unused = haltReserveBytes + canonicalBytes(null) - canonicalBytes(halt);
+    assert.ok(halt !== null && unused >= 0, `${String(-unused)} bytes too many`);
+    return { ...halt, unused };
+  };
+  const long = "x".repeat(8_000);
+  const cut = /^x+… \[cut\]$/u;
+  const longName = carried(long, "refused");
+  assert.deepEqual([longName.code, longName.unused], ["refused", 0]);
+  assert.match(longName.commandId, cut);
+  const longCode = carried("complete-B", long);
+  assert.deepEqual([longCode.commandId, longCode.unused], ["complete-B", 0]);
+  assert.match(longCode.code, cut);
+  const both = carried(long, long);
+  assert.equal(both.unused, 0);
+  assert.match(both.commandId, cut);
+  assert.match(both.code, cut);
+  assert.ok(Math.abs(both.commandId.length - both.code.length) <= 1, "each has half");
+  const whole = carried("x".repeat(2_000), "y".repeat(2_000));
+  assert.deepEqual([whole.commandId.length, whole.code.length], [2_000, 2_000], "what fits is not cut");
+});
+
 test("the largest carry an admission allows, with the longest halt, failed deliveries and a full input ledger, stays within 448 KiB", async () => {
   const steps = ["Start", "B", "Throw", "Fill0", "Fill1", "Fill2", "Fill3", "Fill4", "Held", "Script", "End"];
   const modelOf = (padding: number): Promise<JsonValue> => wireProgram("message", ["M"], [
@@ -380,6 +412,6 @@ test("the largest carry an admission allows, with the longest halt, failed deliv
   assert.ok(size > chainCapacity.continuationBytes - 1_024, `${String(size)} bytes use the room there is`);
   assert.deepEqual(after.carry.emits, before.carry.emits, "the Signals it owes, whole");
   assert.ok(after.carry.inputs.length >= inputLedgerReserve, "the newest inputs");
-  assert.match(after.halt?.code ?? "", /^\u0001{600,}$/u, "as much of the halt as its reserve holds");
+  assert.match(after.halt?.code ?? "", /^\u0001{600,}… \[cut\]$/u, "as much of the halt as its reserve holds");
   assert.equal(after.halt?.commandId, "host:population");
 });
