@@ -24,7 +24,7 @@ export interface RegistryBounds {
 }
 export const smallRegistry: RegistryBounds = { shards: 2, pageEntries: 1 };
 
-/** How many moves one run may make; one that makes more is stuck. The test prints the most a run made. */
+/** How many moves one run may make; one that makes more is unfinished. The test prints the most a run made. */
 export const movesBound = 20_000;
 
 export type Json = Readonly<Record<string, unknown>>;
@@ -77,8 +77,10 @@ export interface Outcome {
   readonly operations: readonly Operation[];
   /** Each instance's state observation at the end, by instance identity. */
   readonly states: readonly JsonValue[];
-  /** Why the run did not come to its end, `null` when it did. */
+  /** Why the run stood still, `null` when it did not. */
   readonly stuck: string | null;
+  /** Whether the run came to `movesBound` with moves left to make, so nobody knows how it ends. */
+  readonly unfinished: boolean;
   readonly history: readonly string[];
   /** What happened, by kind: what every request brought, and what `history` tells beside the moves. */
   readonly happened: ReadonlySet<string>;
@@ -248,6 +250,7 @@ export async function run(workload: Workload, scheduler: Scheduler, atOnce: () =
   const operations: Operation[] = operationsOf(workload).map(({ step, index }) => ({ step, index, issued: Number.POSITIVE_INFINITY,
     answered: Number.POSITIVE_INFINITY, ended: Number.POSITIVE_INFINITY, answer: null }));
   let stuck: string | null = null;
+  let unfinished = false;
   try {
     for (let next = 0; next < operations.length && stuck === null;) {
       const first = operations[next]!;
@@ -271,11 +274,12 @@ export async function run(workload: Workload, scheduler: Scheduler, atOnce: () =
     }
     if (stuck === null) await temporal.settle(undefined, { limit: movesBound - temporal.history.length });
   } catch (error) {
-    stuck = temporal.history.length >= movesBound ? `more than ${String(movesBound)} moves (movesBound)` : error instanceof Error ? error.message : String(error);
+    unfinished = temporal.history.length >= movesBound;
+    if (!unfinished) stuck = error instanceof Error ? error.message : String(error);
   }
   const failing = temporal.history.find((line) => line.startsWith("  failing"));
   for (const event of eventsOf(temporal.history)) happened.add(event);
-  return { operations, stuck: failing?.trim() ?? stuck, history: temporal.history, states: statesOf(temporal), happened };
+  return { operations, stuck: failing?.trim() ?? stuck, unfinished, history: temporal.history, states: statesOf(temporal), happened };
 }
 
 /** The identifiers of the Workflows of `type`. */
@@ -376,6 +380,11 @@ export function numbers(seed: number): () => number {
 const kindsOfARun = 50;
 /** The chance that a kind of move is slow, or an answer or task of a kind often lost or told to continue as new, all through a run. */
 const habitual = 0.06;
+/**
+ * The most answers of one kind a run loses, and tasks of one kind it tells to continue as new. An Activity that needs
+ * twenty answers in one attempt hardly ever got them all while each second one was lost, and a client gives up after `resends`.
+ */
+const mostOfAKind = 6;
 
 /**
  * Probabilistic concurrency testing (Burckhardt et al., ASPLOS 2010): every actor a random rank, and up to about three
@@ -394,15 +403,17 @@ export function exploring(random: () => number, spares: (move: Move) => boolean)
   const rate = (): number => random() < 0.5 ? 0 : 0.05 + random() * 0.3;
   const [losing, suggesting] = [rate(), rate()];
   let together = false;
-  const seen = new Map<string, { count: number; readonly habit: boolean }>();
+  const seen = new Map<string, { count: number; chosen: number; readonly habit: boolean }>();
   /** Whether a decision of probability `chance` for the first move of its kind falls on `move`; before `atOnce` seldom. */
-  const chosen = (decision: string, move: Move, chance: number, always = 0.5): boolean => {
+  const chosen = (decision: string, move: Move, chance: number, always = 0.5, most = mostOfAKind): boolean => {
     if (!together) return random() < chance / 20;
     const kind = `${decision} ${kindOf(move.label)}`;
-    const known = seen.get(kind) ?? { count: 0, habit: chance > 0 && random() < habitual };
+    const known = seen.get(kind) ?? { count: 0, chosen: 0, habit: chance > 0 && random() < habitual };
     seen.set(kind, known);
     known.count += 1;
-    return random() < (known.habit ? always : chance / known.count);
+    const yes = random() < (known.habit ? always : chance / known.count) && known.chosen < most;
+    if (yes) known.chosen += 1;
+    return yes;
   };
   const rankOf = (actor: string): number => {
     const known = ranks.get(actor);
@@ -420,7 +431,7 @@ export function exploring(random: () => number, spares: (move: Move) => boolean)
   const falls = (move: Move): boolean => {
     if (!together || weighed.has(move.label)) return false;
     weighed.add(move.label);
-    return decided(plan.held, move, chosen("falls", move, falling, 1));
+    return decided(plan.held, move, chosen("falls", move, falling, 1, Number.POSITIVE_INFINITY));
   };
   return {
     scheduler: {

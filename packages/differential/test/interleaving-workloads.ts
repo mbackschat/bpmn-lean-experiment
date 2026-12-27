@@ -114,7 +114,9 @@ async function moving(random: () => number): Promise<Workload> {
   });
   const sends = Math.max(1 + below(2), 2 - together.length);
   for (let sent = 1; sent <= sends; sent += 1) together.push([send(sent), instances.length]);
-  const callers = [...before.map(() => 0), ...together.map(([, caller]) => caller), instances.length];
+  // Else each goes to any of them, so two may move one instance at once, and who was answered for it sends the event next.
+  const mixed = random() < 0.5;
+  const callers = [...before.map(() => 0), ...together.map(([, caller]) => mixed ? below(2) : caller), instances.length];
   return ownWorkload(`moving instances, ${event}${interrupting ? "" : " beside the task"}`, { moving: await movingPrograms.get(`${event} ${String(interrupting)}`)! },
     [...before, ...together.map(([step]) => step), send(9)], before.length, before.length + together.length, { registry: anyRegistry(random), callers });
 }

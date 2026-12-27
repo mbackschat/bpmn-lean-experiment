@@ -8,13 +8,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { exploring, numbers, run } from "./host-interleavings.ts";
+import { cured } from "./interleaving-cured.ts";
 import { known, sparesA } from "./interleaving-known.ts";
 import { Verdict, judge } from "./interleaving-oracle.ts";
-import { shrink, told, type Failing } from "./interleaving-shrink.ts";
+import { replay, shrink, told, type Failing } from "./interleaving-shrink.ts";
 import { anyWorkload, corpusWorkloads } from "./interleaving-workloads.ts";
 
 /** What fails the test: no order explains the run, or the judge or the run came to a bound counted in work. */
-const failingVerdicts: ReadonlySet<Verdict> = new Set([Verdict.Unexplained, Verdict.Undecided, Verdict.Stuck]);
+const failingVerdicts: ReadonlySet<Verdict> = new Set([Verdict.Unexplained, Verdict.Undecided, Verdict.Unfinished, Verdict.Stuck]);
 
 const range = /^(\d+)-(\d+)$/u.exec(process.env["BPMN_INTERLEAVING_SEEDS"] ?? "1-300");
 if (range === null) throw new Error("BPMN_INTERLEAVING_SEEDS is <first>-<last>");
@@ -23,6 +24,13 @@ const [first, last] = [Number(range[1]), Number(range[2])];
 for (const { id, what, shows } of known) {
   test(`known ${id}: ${what}`, async () => {
     assert.ok(await shows(), `${id} shows no more: take its entry out of interleaving-known.ts, with what it spares`);
+  });
+}
+
+for (const { what, failing } of cured) {
+  test(`an order that once failed: ${what}`, async () => {
+    const { verdict, why } = await replay(await failing());
+    assert.equal(verdict, Verdict.Serial, why);
   });
 }
 

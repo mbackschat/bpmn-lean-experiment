@@ -22,7 +22,8 @@
  *   unit of commitment, had an input to one of those instances between two of them, which the engine contract allows
  *   (POPULATION-SEMANTICS-SPEC, "Signal broadcasts", item 4) and the runner, for which a command is one step, cannot do.
  *   The judge then compares only what that command did not reach, and that it reached no occurrence twice.
- * - `Verdict.Undecided`: the search came to `kernelRunsBound` before it found an order or had tried all.
+ * - `Verdict.Undecided`: the search came to `kernelRunsBound` or `ordersBound` before it found an order or had tried all.
+ * - `Verdict.Unfinished`: the run came to its own bound, `movesBound`, and nothing is known of how it ends.
  * All but the first are verdicts of their own, never a pass.
  */
 // guard-exception(16): harness: the population runner's answer the hosted run is compared with; its own pairing with
@@ -31,7 +32,7 @@ import { runPopulation } from "@bpmn-lean/kernel";
 import { firstValueDisagreement } from "@bpmn-lean/differential";
 import type { JsonValue } from "@bpmn-lean/temporal-host/host";
 
-import { commandIdOf, type Json, type Operation, type Outcome, type Workload } from "./host-interleavings.ts";
+import { commandIdOf, movesBound, type Json, type Operation, type Outcome, type Workload } from "./host-interleavings.ts";
 import { populationStepDigests } from "./population-digest.ts";
 
 /** Test sources run type-stripped, which has no `enum`. */
@@ -48,9 +49,11 @@ export const Verdict = Object.freeze({
   WithinFanOut: "withinFanOut",
   /** The search for an order came to its bound. */
   Undecided: "undecided",
+  /** The run came to its bound with moves left to make. */
+  Unfinished: "unfinished",
   /** No order does. */
   Unexplained: "unexplained",
-  /** A step was never answered, or the host stood still or never came to rest. */
+  /** A step was never answered though nothing was left to happen, or a Workflow Task fails for ever. */
   Stuck: "stuck",
 } as const);
 export type Verdict = typeof Verdict[keyof typeof Verdict];
@@ -64,7 +67,10 @@ export interface Judged {
 
 /** How often one judgement may run the kernel's runner. */
 export const kernelRunsBound = 5_000;
-class KernelRunsSpent extends Error {}
+/** How many steps one judgement may weigh as the next of an order, those whose result it has or that may not stand there included. */
+export const ordersBound = 500_000;
+/** A bound of the judge was spent; the message names it. */
+class Spent extends Error {}
 
 type Result = Readonly<{ deployments: readonly JsonValue[]; steps?: readonly Json[]; inputFailures?: readonly Json[]; processStates: readonly JsonValue[] }>;
 const none: Result = { deployments: [], processStates: [] };
@@ -104,6 +110,7 @@ function asTold(expected: JsonValue, actual: JsonValue | undefined, unstamped = 
 export class Kernel {
   private readonly results = new Map<string, Result>();
   runs = 0;
+  private weighed = 0;
   private readonly workload: Workload;
   private readonly deployments: readonly { readonly step: Json }[];
   constructor(workload: Workload, operations: readonly Operation[]) {
@@ -116,7 +123,7 @@ export class Kernel {
     const key = order.map(({ step, index }) => `${String(index)}${commandIdOf(step)}`).join("\n");
     const known = this.results.get(key);
     if (known !== undefined) return known;
-    if (this.runs === kernelRunsBound) throw new KernelRunsSpent();
+    if (this.runs === kernelRunsBound) throw new Spent(`more than ${String(kernelRunsBound)} runs of the kernel (kernelRunsBound)`);
     this.runs += 1;
     const { document, sources } = this.workload;
     const steps = order.filter(({ index }) => index >= 0).map(({ step }) => step);
@@ -130,12 +137,18 @@ export class Kernel {
     return result;
   }
 
+  /** Counts one step weighed as the next of an order. */
+  weigh(): void {
+    this.weighed += 1;
+    if (this.weighed > ordersBound) throw new Spent(`more than ${String(ordersBound)} steps weighed (ordersBound)`);
+  }
+
   /** `lastAnswer`, or `{noSuchOrder}`, which no host answer equals. */
   answerOrError(order: readonly Operation[]): JsonValue {
     try {
       return this.lastAnswer(order);
     } catch (error) {
-      if (error instanceof KernelRunsSpent) throw error;
+      if (error instanceof Spent) throw error;
       return { noSuchOrder: String(error) };
     }
   }
@@ -202,12 +215,13 @@ function reachedBy(answer: JsonValue, states: readonly JsonValue[]): ReadonlySet
 /** Judges what running `workload` came to. */
 export function judge(workload: Workload, outcome: Outcome): Judged {
   if (outcome.stuck !== null) return { verdict: Verdict.Stuck, why: outcome.stuck, kernelRuns: 0 };
+  if (outcome.unfinished) return { verdict: Verdict.Unfinished, why: `more than ${String(movesBound)} moves (movesBound)`, kernelRuns: 0 };
   const kernel = new Kernel(workload, outcome.operations);
   try {
     return { ...judged(workload, outcome, kernel), kernelRuns: kernel.runs };
   } catch (error) {
-    if (!(error instanceof KernelRunsSpent)) throw error;
-    return { verdict: Verdict.Undecided, why: `more than ${String(kernelRunsBound)} runs of the kernel (kernelRunsBound)`, kernelRuns: kernel.runs };
+    if (!(error instanceof Spent)) throw error;
+    return { verdict: Verdict.Undecided, why: error.message, kernelRuns: kernel.runs };
   }
 }
 
@@ -242,6 +256,7 @@ function judged(workload: Workload, outcome: Outcome, kernel: Kernel): Omit<Judg
         followed.add(place);
       }
       for (const next of rest) {
+        kernel.weigh();
         if (rest.some((other) => other !== next && before(other, next))) continue;
         const longer = [...order, next];
         const [expected, actual] = [form(kernel.answerOrError(longer)), form(next.answer!.value)];
