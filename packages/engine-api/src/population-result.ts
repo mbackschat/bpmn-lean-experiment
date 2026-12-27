@@ -8,7 +8,8 @@
  * once the ingress forgot it; after the retention period of the engine's Temporal Namespace it is `unknown`, like one
  * never submitted.
  */
-import type { CommandAnswer, PopulationResult } from "@bpmn-lean/temporal-host/host";
+import { compareStrings } from "@bpmn-lean/kernel";
+import { canonicalJson, type CommandAnswer, type PopulationResult } from "@bpmn-lean/temporal-host/host";
 
 import { member, occurrenceRoleOf, requireWireString, type EngineOccurrenceId } from "./common.js";
 import type { EngineHost } from "./host.js";
@@ -27,7 +28,9 @@ export type EnginePopulationReceiver =
  * One receiver of a fan-out, each its own unit of commitment. A started instance carries its locator, since a
  * population start hosts it at its canonical address; `version` is the kernel's version of the deployment's key, as
  * `EngineDeploymentResult.versions` gives it. `skipped` was gone before its turn; `failed` names the kernel's outcome
- * (`rejected`, `rolledBack`, `semanticFailure` or `unsupported`) and its code, or a host refusal code.
+ * (`rejected`, `rolledBack`, `semanticFailure` or `unsupported`) and its code, or a host refusal code. Where the code is a
+ * bound of one command (`population-cascade-bound`, or `host.population.fanOutCapacity`, CIB-LIM-0144), the command ended
+ * at that receiver: those it would have reached after it are neither reached nor named.
  */
 export type EngineFanOutEntry =
   | Readonly<{ kind: "delivered"; occurrence: EngineOccurrenceId }>
@@ -43,11 +46,11 @@ export type EngineFanOutEntry =
   | Readonly<{ kind: "failed"; receiver: EnginePopulationReceiver; outcome: string; code: string }>;
 
 export enum EnginePopulationResolutionKind {
-  /** Delivered to its sole receiver; `cascade` lists the receivers the Signals that step threw reached, in order. */
+  /** Delivered to its sole receiver; `cascade` lists the receivers the Signals that step threw reached. */
   Committed = "committed",
   /** The sole receiver refused the delivery; no instance changed. */
   Failed = "failed",
-  /** A start, a broadcast or a Conditional start evaluation: its receivers in the order the population reached them. */
+  /** A start, a broadcast or a Conditional start evaluation: the outcome of each receiver reached, cascades included. */
   FanOut = "fanOut",
   NoMatch = "noMatch",
   Ambiguous = "ambiguous",
@@ -166,9 +169,16 @@ function occurrence(json: unknown): EngineOccurrenceId {
   };
 }
 
+/**
+ * The entries of `json`, sorted by their content: which receiver came first is the engine's own choice, so the public
+ * answer keeps each outcome and leaves out the order the population reached them in.
+ */
 function entries(json: unknown, population: string): readonly EngineFanOutEntry[] {
   if (!Array.isArray(json)) throw new TypeError("a population result's entries must be an array");
-  return json.map((entry: unknown) => fanOutEntry(entry, population));
+  return json.map((entry: unknown) => fanOutEntry(entry, population))
+    .map((entry) => [canonicalJson(entry), entry] as const)
+    .sort(([left], [right]) => compareStrings(left, right))
+    .map(([, entry]) => entry);
 }
 
 function receiver(json: unknown): EnginePopulationReceiver {

@@ -16,7 +16,7 @@ import {
   EngineDefinitionStartStatus,
   EngineDeploymentStatus,
   EngineMessagePublicationMode,
-  EngineMessagePublicationStatus,
+  EnginePopulationCommandStatus,
   EnginePopulationResolutionKind,
   EngineTimerStartOccurrencesStatus,
   compileBpmnDefinition,
@@ -363,6 +363,6 @@ test("a published Message starts the registered program, whatever the engine com
       ref: { definitionKey: model.expectedProcessId, version: 1, sha256: model.expectedSha256 }, profile: changedProfile.id, sourceOverlay: null } },
     criteria: [], payload: null, variables: [], businessKey: null, mode: EngineMessagePublicationMode.StartOnly,
   });
-  assert.equal(published.status === EngineMessagePublicationStatus.Resolved && published.result.resolution.kind,
+  assert.equal(published.status === EnginePopulationCommandStatus.Resolved && published.result.resolution.kind,
     EnginePopulationResolutionKind.FanOut);
 });

@@ -1,8 +1,8 @@
 /**
  * Product 1's narrow entry point for Product 2: compilation through the kernel reader and admission, starts, Timer
- * start Schedules, Message publication, population results, human work, incident operations and committed publication,
- * over the generic Temporal host. No kernel program, kernel state or Temporal identity crosses it; Product 2 holds
- * opaque locators and intents.
+ * start Schedules, Message publication, Signal broadcasts, Conditional start evaluations, population results, human work,
+ * incident operations and committed publication, over the generic Temporal host. No kernel program, kernel state or
+ * Temporal identity crosses it; Product 2 holds opaque locators and intents.
  */
 export {
   type EngineBinding,
@@ -117,16 +117,24 @@ export {
   type EngineDeploymentScope,
 } from "./definition-deployment.js";
 export {
+  EnginePopulationCommandStatus,
+  type EngineDefinitionSelector,
+  type EnginePopulationCommandAnswer,
+} from "./population-command.js";
+export {
   EngineMessagePublicationMode,
-  EngineMessagePublicationStatus,
   publishEngineMessage,
   type EngineCorrelationMatch,
   type EngineCriterionTarget,
-  type EngineDefinitionSelector,
   type EngineMessageAddress,
   type EngineMessagePublicationRequest,
-  type EngineMessagePublicationResult,
 } from "./message-publication.js";
+export {
+  broadcastEngineSignal,
+  type EngineSignalAddress,
+  type EngineSignalBroadcastRequest,
+} from "./signal-broadcast.js";
+export { evaluateEngineStartConditions, type EngineConditionEvaluationRequest } from "./condition-evaluation.js";
 export {
   EnginePopulationResolutionKind,
   EnginePopulationResultStatus,

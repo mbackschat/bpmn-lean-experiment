@@ -10,12 +10,12 @@
  */
 import {
   EngineMessagePublicationMode,
-  EngineMessagePublicationStatus,
+  EnginePopulationCommandStatus,
   EnginePopulationResolutionKind,
   engineHostRefusalCodes,
   publishEngineMessage,
   type EngineDefinitionCapabilities,
-  type EngineMessagePublicationResult,
+  type EnginePopulationCommandAnswer,
   type EngineSourceOverlaySelection,
 } from "@bpmn-lean/engine-api";
 import type { PublicSourceOverlayIdentity } from "@bpmn-lean/platform-contracts";
@@ -216,13 +216,13 @@ function semantic(commandId: string, ingressOrdinal: number,
   };
 }
 
-function resolution(commandId: string, published: EngineMessagePublicationResult): DefinitionCorrelatedMessagePublicationResult {
+function resolution(commandId: string, published: EnginePopulationCommandAnswer): DefinitionCorrelatedMessagePublicationResult {
   switch (published.status) {
-    case EngineMessagePublicationStatus.IdentityConflict:
+    case EnginePopulationCommandStatus.IdentityConflict:
       return { status: DefinitionCorrelatedMessagePublicationStatus.IdentityConflict };
-    case EngineMessagePublicationStatus.Refused:
+    case EnginePopulationCommandStatus.Refused:
       return { status: DefinitionCorrelatedMessagePublicationStatus.Unavailable, ...published.failure };
-    case EngineMessagePublicationStatus.Resolved:
+    case EnginePopulationCommandStatus.Resolved:
       break;
   }
   const { ingressOrdinal, resolution: answered } = published.result;

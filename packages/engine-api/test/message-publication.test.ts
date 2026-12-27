@@ -14,7 +14,7 @@ import {
   EngineDefinitionStartStatus,
   EngineMessagePublicationMode,
   EngineDeploymentStatus,
-  EngineMessagePublicationStatus,
+  EnginePopulationCommandStatus,
   EnginePopulationResolutionKind,
   EnginePopulationResultStatus,
   EnginePublicationStatus,
@@ -126,7 +126,7 @@ test("a publication by name reaches the one instance its criterion matches and i
     criteria: onOrder("B-2"), variables: [{ name: "confirmedBy", value: text("ops") }],
   }));
   assert.deepEqual(published, {
-    status: EngineMessagePublicationStatus.Resolved,
+    status: EnginePopulationCommandStatus.Resolved,
     result: {
       commandId: "publication-1",
       ingressOrdinal: 1,
@@ -148,7 +148,7 @@ test("a result names the deployments a Signal could not ask, and one that names 
   const answering = (lostDeployments: unknown): TestHost => ({ ...host, population: { ...host.population,
     command: async (kind, command) => ({ ...await host.population.command(kind, command), lostDeployments }) as CommandAnswer } });
   const published = await publishEngineMessage(request(answering({ count: 2, first: 7 }), { criteria: onOrder("B-2") }));
-  assert.deepEqual(published.status === EngineMessagePublicationStatus.Resolved && published.result.lostDeployments, { count: 2, first: 7 });
+  assert.deepEqual(published.status === EnginePopulationCommandStatus.Resolved && published.result.lostDeployments, { count: 2, first: 7 });
   for (const malformed of [null, {}, { count: 1 }, { count: 0, first: 1 }, { count: 1, first: 0 }, { count: "1", first: 1 }, { count: 1, first: 1.5 }]) {
     await assert.rejects(publishEngineMessage(request(answering(malformed), { criteria: onOrder("B-2") })), TypeError, JSON.stringify(malformed));
   }
@@ -158,7 +158,7 @@ test("several matching instances, none, and another business key change no insta
   const host = await waitingOrders();
   const resolution = async (commandId: string, overrides: Partial<EngineMessagePublicationRequest>) => {
     const published = await publishEngineMessage(request(host, { commandId, ...overrides }));
-    return published.status === EngineMessagePublicationStatus.Resolved ? published.result.resolution : published;
+    return published.status === EnginePopulationCommandStatus.Resolved ? published.result.resolution : published;
   };
   assert.deepEqual(await resolution("ambiguous", {}), { kind: EnginePopulationResolutionKind.Ambiguous });
   assert.deepEqual(await resolution("unmatched", { criteria: onOrder("Z-9") }), { kind: EnginePopulationResolutionKind.NoMatch });
@@ -173,14 +173,14 @@ test("a payload reaches the Data Output of the catch it is published to; a catch
   await deploy(host, payloads);
   await start(host, payloads, "payloads", [{ name: "items", value: { kind: "stringList", value: [] } }]);
   const quoted = await publishEngineMessage(request(host, { message: { kind: "name", name: "quote" }, payload: text("quote 7") }));
-  assert.equal(quoted.status === EngineMessagePublicationStatus.Resolved && quoted.result.resolution.kind,
+  assert.equal(quoted.status === EnginePopulationCommandStatus.Resolved && quoted.result.resolution.kind,
     EnginePopulationResolutionKind.Committed);
   assert.deepEqual((await variablesOf(host, payloads, "payloads")).find((binding) => binding.name === "Property_Quote"),
     { name: "Property_Quote", value: text("quote 7") });
 
   const ordered = await waitingOrders();
   const refused = await publishEngineMessage(request(ordered, { criteria: onOrder("A-1"), payload: text("unexpected") }));
-  assert.deepEqual(refused.status === EngineMessagePublicationStatus.Resolved && refused.result.resolution, {
+  assert.deepEqual(refused.status === EnginePopulationCommandStatus.Resolved && refused.result.resolution, {
     kind: EnginePopulationResolutionKind.Failed,
     target: { processInstanceId: "order-a", elementId: "AwaitConfirmation", activation: 1 },
     locator: locatorOf("order-a"),
@@ -193,14 +193,14 @@ test("outside executions-only a publication no wait takes starts the one Message
   const host = testHost();
   await deploy(host, intake);
   const executionsOnly = await publishEngineMessage(request(host, { commandId: "waits-only" }));
-  assert.equal(executionsOnly.status === EngineMessagePublicationStatus.Resolved && executionsOnly.result.resolution.kind,
+  assert.equal(executionsOnly.status === EnginePopulationCommandStatus.Resolved && executionsOnly.result.resolution.kind,
     EnginePopulationResolutionKind.NoMatch);
   const started = await publishEngineMessage(request(host, {
     commandId: "starts", mode: EngineMessagePublicationMode.Any,
     definition: { kind: "currentVersion", definitionKey: "Process_ConfirmationIntake" },
   }));
-  assert.equal(started.status, EngineMessagePublicationStatus.Resolved);
-  if (started.status !== EngineMessagePublicationStatus.Resolved) return;
+  assert.equal(started.status, EnginePopulationCommandStatus.Resolved);
+  if (started.status !== EnginePopulationCommandStatus.Resolved) return;
   assert.equal(started.result.resolution.kind, EnginePopulationResolutionKind.FanOut);
   if (started.result.resolution.kind !== EnginePopulationResolutionKind.FanOut) return;
   const [entry] = started.result.resolution.entries;
@@ -230,15 +230,15 @@ test("outside executions-only a publication no wait takes starts the one Message
   const unknownKey = await publishEngineMessage(request(host, {
     commandId: "unknown-key", mode: EngineMessagePublicationMode.StartOnly, definition: { kind: "currentVersion", definitionKey: "Process_Unknown" },
   }));
-  assert.deepEqual(unknownKey.status === EngineMessagePublicationStatus.Resolved && unknownKey.result.resolution,
+  assert.deepEqual(unknownKey.status === EnginePopulationCommandStatus.Resolved && unknownKey.result.resolution,
     { kind: EnginePopulationResolutionKind.Rejected, code: engineDefinitionNotDeployedCode });
 });
 
 test("a settled publication is read back by its command identifier; an unknown identifier is unknown", async () => {
   const host = await waitingOrders();
   const published = await publishEngineMessage(request(host, { criteria: onOrder("A-1") }));
-  assert.equal(published.status, EngineMessagePublicationStatus.Resolved);
-  if (published.status !== EngineMessagePublicationStatus.Resolved) return;
+  assert.equal(published.status, EnginePopulationCommandStatus.Resolved);
+  if (published.status !== EnginePopulationCommandStatus.Resolved) return;
   assert.deepEqual(await observeEnginePopulationResult({ host, commandId: "publication-1" }),
     { status: EnginePopulationResultStatus.Settled, result: published.result });
   assert.deepEqual(await observeEnginePopulationResult({ host, commandId: "publication-2" }), { status: EnginePopulationResultStatus.Unknown });
@@ -265,7 +265,7 @@ test("a channel publication delivers by the modeled correlation key at delivery 
     criteria: [{ target: { kind: "processVariable", name: correlationKey }, expected: text(reference) }],
   }));
   const first = await keyed("publication-1", "settlement-43");
-  assert.deepEqual(first.status === EngineMessagePublicationStatus.Resolved && first.result.resolution, {
+  assert.deepEqual(first.status === EnginePopulationCommandStatus.Resolved && first.result.resolution, {
     kind: EnginePopulationResolutionKind.Committed,
     target: { processInstanceId: "settlement-1", elementId: "MessageCatch_CorrelatedSettlement", activation: 1 },
     locator: locatorOf("settlement-1"),
@@ -273,10 +273,10 @@ test("a channel publication delivers by the modeled correlation key at delivery 
   });
   // A repeat answers the recorded result under the population's next ordinal (population contract §7).
   assert.deepEqual(await keyed("publication-1", "settlement-43"),
-    first.status === EngineMessagePublicationStatus.Resolved ? { ...first, result: { ...first.result, ingressOrdinal: 2 } } : null);
-  assert.deepEqual(await keyed("publication-1", "settlement-42"), { status: EngineMessagePublicationStatus.IdentityConflict });
+    first.status === EnginePopulationCommandStatus.Resolved ? { ...first, result: { ...first.result, ingressOrdinal: 2 } } : null);
+  assert.deepEqual(await keyed("publication-1", "settlement-42"), { status: EnginePopulationCommandStatus.IdentityConflict });
   const again = await keyed("publication-2", "settlement-43");
-  assert.deepEqual(again.status === EngineMessagePublicationStatus.Resolved && again.result.resolution,
+  assert.deepEqual(again.status === EnginePopulationCommandStatus.Resolved && again.result.resolution,
     { kind: EnginePopulationResolutionKind.NoMatch });
 });
 
@@ -288,18 +288,18 @@ test("a publication sends the content it was called with, whatever becomes of th
   criteria[0]!.expected = text("A-1");
   Object.assign(sent, { host: testHost(), message: { kind: "name", name: "other" }, businessKey: "other" });
   const published = await answer;
-  assert.equal(published.status === EngineMessagePublicationStatus.Resolved &&
+  assert.equal(published.status === EnginePopulationCommandStatus.Resolved &&
     published.result.resolution.kind === EnginePopulationResolutionKind.Committed && published.result.resolution.target.processInstanceId, "order-b");
 });
 
 test("a publication to an undeployed version, or to a deployment that serves no Messages, is refused before any process", async () => {
   const definition = await identity(orders);
   assert.deepEqual(await publishEngineMessage(request(testHost(), { definition: { kind: "version", definition } })), {
-    status: EngineMessagePublicationStatus.Refused,
+    status: EnginePopulationCommandStatus.Refused,
     failure: { code: engineDefinitionNotDeployedCode, evidence: "No population registration holds the definition version." },
   });
   assert.deepEqual(await publishEngineMessage(request(testHost({ ...servesEverything, messages: false }), {})), {
-    status: EngineMessagePublicationStatus.Refused,
+    status: EnginePopulationCommandStatus.Refused,
     failure: { code: "host.messages", evidence: "The deployment does not serve Messages." },
   });
 });
@@ -309,13 +309,13 @@ test("a payload the value codec cannot read is refused before acceptance with a 
   const published = await publishEngineMessage(request(host, {
     criteria: onOrder("A-1"), payload: { kind: "date", value: "2026-11-14" } as unknown as EngineValue,
   }));
-  assert.equal(published.status, EngineMessagePublicationStatus.Refused);
-  if (published.status !== EngineMessagePublicationStatus.Refused) return;
+  assert.equal(published.status, EnginePopulationCommandStatus.Refused);
+  if (published.status !== EnginePopulationCommandStatus.Refused) return;
   assert.match(published.failure.code, /^malformed-command: /u);
   assert.equal(published.failure.evidence, `The population refused this sending of the publication (${published.failure.code}). No earlier one is known.`);
   assert.deepEqual(await observeEnginePopulationResult({ host, commandId: "publication-1" }), { status: EnginePopulationResultStatus.Unknown });
   const retried = await publishEngineMessage(request(host, { criteria: onOrder("A-1") }));
-  assert.equal(retried.status === EngineMessagePublicationStatus.Resolved && retried.result.resolution.kind,
+  assert.equal(retried.status === EnginePopulationCommandStatus.Resolved && retried.result.resolution.kind,
     EnginePopulationResolutionKind.Committed, "the same command identifier, now readable, reaches the still open wait");
 });
 
@@ -335,13 +335,13 @@ test("a population running under another chain configuration refuses a registrat
     failure: { code, evidence: `The population refused this sending of the registration (${code}), which decides nothing about the version.` },
   });
   assert.deepEqual(await publishEngineMessage(request(host, { host: conflicting, criteria: onOrder("A-1") })), {
-    status: EngineMessagePublicationStatus.Refused,
+    status: EnginePopulationCommandStatus.Refused,
     failure: { code, evidence: `The population refused this sending of the publication (${code}). No earlier one is known.` },
   });
   assert.deepEqual(await observeEnginePopulationResult({ host: conflicting, commandId: "publication-1" }),
     { status: EnginePopulationResultStatus.Unknown }, "a reading takes no configuration, as the ingress's Query does");
   const published = await publishEngineMessage(request(host, { criteria: onOrder("A-1") }));
-  assert.equal(published.status === EngineMessagePublicationStatus.Resolved && published.result.resolution.kind,
+  assert.equal(published.status === EnginePopulationCommandStatus.Resolved && published.result.resolution.kind,
     EnginePopulationResolutionKind.Committed, "the refused requests left the population unchanged");
 });
 
@@ -359,9 +359,9 @@ test("under another chain configuration a registered version is registered still
   assert.deepEqual(await registerEngineDeployment({ ...registration, host: conflicting }), await registerEngineDeployment({ ...registration, host }));
   const publication = { criteria: onOrder("A-1") };
   const published = await publishEngineMessage(request(host, publication));
-  assert.equal(published.status, EngineMessagePublicationStatus.Resolved);
+  assert.equal(published.status, EnginePopulationCommandStatus.Resolved);
   assert.deepEqual(await publishEngineMessage(request(host, { ...publication, host: conflicting })), {
-    status: EngineMessagePublicationStatus.Refused,
+    status: EnginePopulationCommandStatus.Refused,
     failure: { code, evidence: `The population refused this sending of the publication (${code}). An earlier one settled, and its result stands.` },
   });
   const waiting: EngineHost = { ...host, population: { ...host.population, command: async () => ({ refused: code, earlier: { kind: "pending" } }) } };
@@ -369,7 +369,7 @@ test("under another chain configuration a registered version is registered still
   const unknowing: EngineHost = { ...host, population: { ...host.population, command: () => Promise.reject(unread) } };
   await assert.rejects(publishEngineMessage(request(host, { ...publication, host: unknowing })), (error: unknown) => error === unread);
   const refused = await publishEngineMessage(request(host, { ...publication, host: waiting }));
-  assert.equal(refused.status === EngineMessagePublicationStatus.Refused && refused.failure.evidence,
+  assert.equal(refused.status === EnginePopulationCommandStatus.Refused && refused.failure.evidence,
     `The population refused this sending of the publication (${code}). An earlier one waits for its result.`);
 });
 
@@ -436,13 +436,13 @@ test("a publication the population could not take at that moment is refused with
   const code = "host.population.queueFull";
   const full = { ...host, population: { ...host.population, command: () => Promise.reject(new NotTakenError(code)) } };
   assert.deepEqual(await publishEngineMessage(request(host, { host: full, criteria: onOrder("A-1") })), {
-    status: EngineMessagePublicationStatus.Refused,
+    status: EnginePopulationCommandStatus.Refused,
     failure: { code, evidence: `The population refused this sending of the publication (${code}). No earlier one is known.` },
   });
   const lost = new Error("connection lost");
   await assert.rejects(publishEngineMessage(request(host, { host: { ...full, population: { ...full.population, command: () => Promise.reject(lost) } } })),
     (error: unknown) => error === lost);
   const published = await publishEngineMessage(request(host, { criteria: onOrder("A-1") }));
-  assert.equal(published.status === EngineMessagePublicationStatus.Resolved && published.result.resolution.kind,
+  assert.equal(published.status === EnginePopulationCommandStatus.Resolved && published.result.resolution.kind,
     EnginePopulationResolutionKind.Committed);
 });
