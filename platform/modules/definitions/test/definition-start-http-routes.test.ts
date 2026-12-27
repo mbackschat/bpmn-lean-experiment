@@ -417,6 +417,7 @@ function createFixture(
       status: DefinitionCompilationStatus.Accepted,
       source: { ...storedDefinition.source },
       diagnostics: [],
+      notices: [],
       definition: {
       sourceOverlay: null,
         processId: storedDefinition.processId,

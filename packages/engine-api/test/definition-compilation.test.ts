@@ -17,6 +17,28 @@ import { limits, scenarioBytes, sha256, standardProfile } from "./support.ts";
 
 const { engineDefinitionCapabilitiesFromJson, engineTimerScheduleFromJson } =
   await import(new URL("../dist/definition-capabilities.js", import.meta.url).href) as typeof import("../src/definition-capabilities.ts");
+const { admitDefinition, readDefinition } =
+  await import(new URL("../dist/definition.js", import.meta.url).href) as typeof import("../src/definition.ts");
+
+test("an accepted compilation carries the reader's notices, in order and unchanged", async () => {
+  const request = {
+    bytes: await scenarioBytes("user-task-preserved-notation/process.bpmn"), sourceId: "approval", profile: standardProfile, limits };
+  const unnoticed = await compileBpmnDefinition(request);
+  assert.equal(unnoticed.status, EngineDefinitionCompilationStatus.Accepted);
+  if (unnoticed.status !== EngineDefinitionCompilationStatus.Accepted) return;
+  assert.deepEqual(unnoticed.notices, []);
+
+  // The reader cannot yet produce a notice, so two are stated on its result before admission.
+  const notices = [
+    { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataObjectReference_1" },
+    { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataObjectReference_2" },
+  ] as const;
+  const read = await readDefinition(request);
+  assert.ok("decoded" in read);
+  const admitted = admitDefinition({ ...read, notices });
+  assert.ok("program" in admitted);
+  assert.deepEqual(admitted.compilation.notices, notices);
+});
 
 test("an admitted definition publishes its identity, its host requirements and a none start", async () => {
   const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");

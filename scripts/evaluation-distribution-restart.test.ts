@@ -49,7 +49,7 @@ class FakePlatform {
     const json = (status: number, value: unknown) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
     const definition = { processId: "Process_UserTaskMetadata", version: 1 };
     const task = { processInstanceId: "I-1", elementId: "UserTask_Approve", activation: 1 };
-    if (method === "POST" && url.pathname === "/api/v1/definitions") return json(201, { status: "deployed", definition });
+    if (method === "POST" && url.pathname === "/api/v1/definitions") return json(201, { status: "deployed", definition, notices: [] });
     if (method === "GET" && url.pathname === "/api/v1/definitions") return json(200, { definitions: [definition] });
     if (method === "POST" && url.pathname === "/api/v1/definitions/Process_UserTaskMetadata/versions/1/start") {
       this.#instance = "I-1";

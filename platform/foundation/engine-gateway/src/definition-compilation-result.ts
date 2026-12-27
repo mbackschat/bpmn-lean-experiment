@@ -1,0 +1,43 @@
+/** The engine's compilation answer in Product 2's terms: what it accepted or refused, under Product 2's identity. */
+import { EngineDefinitionCompilationStatus, type EngineDefinitionCompilationResult } from "@bpmn-lean/engine-api";
+import type { ExactPublicSourceIdentity } from "@bpmn-lean/platform-contracts";
+
+import { mapDefinitionStartCapabilities } from "./definition-capabilities.js";
+import { platformIdentity, platformSource } from "./gateway-context.js";
+import type { DefinitionCompilationResult, DefinitionDiagnostic } from "./index.js";
+
+/**
+ * An accepted answer keeps the engine's notices unchanged; one whose start capabilities Product 2 cannot publish
+ * becomes a refusal.
+ */
+export function platformCompilationResult(result: EngineDefinitionCompilationResult): DefinitionCompilationResult {
+  switch (result.status) {
+    case EngineDefinitionCompilationStatus.Accepted: {
+      const mapped = mapDefinitionStartCapabilities(result.capabilities);
+      if (mapped.kind === "refused") {
+        return rejectedCompilation(platformSource(result.source),
+          { code: mapped.code, element: mapped.element, evidence: mapped.evidence });
+      }
+      return {
+        status: EngineDefinitionCompilationStatus.Accepted,
+        source: platformSource(result.source),
+        diagnostics: [],
+        notices: result.notices,
+        definition: platformIdentity(result.definition),
+        startCapabilities: mapped.capabilities,
+      };
+    }
+    case EngineDefinitionCompilationStatus.Rejected:
+      return {
+        status: result.status,
+        source: platformSource(result.source),
+        diagnostics: result.diagnostics,
+        definition: undefined,
+      };
+  }
+}
+
+export function rejectedCompilation(source: ExactPublicSourceIdentity, diagnostic: DefinitionDiagnostic):
+  DefinitionCompilationResult {
+  return { status: EngineDefinitionCompilationStatus.Rejected, source, diagnostics: [diagnostic], definition: undefined };
+}

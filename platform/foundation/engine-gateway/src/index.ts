@@ -15,6 +15,7 @@ import {
   type EngineDefinitionStartPreparationResult,
   type EngineDefinitionStartRequest,
   type EngineDefinitionStartResult,
+  type EngineDefinitionNotice,
   type EngineDiagnostic,
   type EngineHost,
   type EngineHostRuntime,
@@ -27,7 +28,8 @@ import type {
   VariableBinding as PlatformVariableBinding,
 } from "@bpmn-lean/platform-contracts";
 
-import { mapDefinitionStartCapabilities, type DefinitionStartCapabilities } from "./definition-capabilities.js";
+import type { DefinitionStartCapabilities } from "./definition-capabilities.js";
+import { platformCompilationResult, rejectedCompilation } from "./definition-compilation-result.js";
 import { BpmnDefinitionCorrelatedMessageGateway } from "./definition-correlated-message-host.js";
 import { BpmnDefinitionMessageStartGateway } from "./definition-message-start-gateway.js";
 import { BpmnDefinitionScheduleGateway } from "./definition-schedule-gateway.js";
@@ -58,6 +60,7 @@ export const DefinitionStartDescriptionStatus = EngineStartDescriptionStatus;
 export type DefinitionSourceOverlaySelection = EngineSourceOverlaySelection;
 export type DefinitionStartIntent = EngineIntent;
 export type DefinitionDiagnostic = EngineDiagnostic;
+export type DefinitionNotice = EngineDefinitionNotice;
 export type { DefinitionIdentity, EngineHostRuntime, ProfileRelations };
 
 /** The refusal of a definition whose profile the deployment's catalog does not hold. */
@@ -68,6 +71,8 @@ export type DefinitionCompilationResult =
       status: EngineDefinitionCompilationStatus.Accepted;
       source: ExactPublicSourceIdentity;
       diagnostics: readonly [];
+      /** What the engine accepted but does not execute; empty when there is nothing to tell the author. */
+      notices: readonly DefinitionNotice[];
       definition: DefinitionIdentity;
       startCapabilities: DefinitionStartCapabilities;
     }>
@@ -171,7 +176,7 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
     const profile = resolveProfile(this.#context, request.semanticProfile);
     const bytes = Uint8Array.from(request.bytes);
     if (profile === null) {
-      return rejected({
+      return rejectedCompilation({
         kind: "bpmnSource", id: request.sourceId, sha256: "", byteLength: bytes.byteLength, declaredEncoding: null, decodedAs: null,
       },
         { code: unknownProfileCode, element: null, evidence: `The profile catalog does not hold ${request.semanticProfile}.` });
@@ -186,28 +191,7 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
       sourceOverlay: request.sourceOverlay ?? null,
       limits: this.#context.limits,
     });
-    switch (result.status) {
-      case EngineDefinitionCompilationStatus.Accepted: {
-        const mapped = mapDefinitionStartCapabilities(result.capabilities);
-        if (mapped.kind === "refused") {
-          return rejected(platformSource(result.source), { code: mapped.code, element: mapped.element, evidence: mapped.evidence });
-        }
-        return {
-          status: EngineDefinitionCompilationStatus.Accepted,
-          source: platformSource(result.source),
-          diagnostics: [],
-          definition: platformIdentity(result.definition),
-          startCapabilities: mapped.capabilities,
-        };
-      }
-      case EngineDefinitionCompilationStatus.Rejected:
-        return {
-          status: result.status,
-          source: platformSource(result.source),
-          diagnostics: result.diagnostics,
-          definition: undefined,
-        };
-    }
+    return platformCompilationResult(result);
   }
 
   async registerDefinitionVersion(request: DefinitionVersionRegistrationRequest): Promise<DefinitionVersionRegistrationResult> {
@@ -275,10 +259,6 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
       limits: this.#context.limits,
     };
   }
-}
-
-function rejected(source: ExactPublicSourceIdentity, diagnostic: DefinitionDiagnostic): DefinitionCompilationResult {
-  return { status: EngineDefinitionCompilationStatus.Rejected, source, diagnostics: [diagnostic], definition: undefined };
 }
 
 function platformStart<R extends EngineDefinitionStartResult | EngineDefinitionStartPreparationResult>(

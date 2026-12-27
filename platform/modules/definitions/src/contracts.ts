@@ -84,6 +84,14 @@ type RejectedCompilation = Extract<
   { status: "rejected" }
 >;
 
+type AcceptedCompilation = Extract<
+  DefinitionCompilationResult,
+  { status: "accepted" }
+>;
+
+/** What the engine accepted but does not execute: answered once with the deployment and stored with no version. */
+export type DefinitionNotice = AcceptedCompilation["notices"][number];
+
 export type DefinitionSourceIdentity = DefinitionCompilationResult["source"];
 export type DefinitionDiagnostic =
   | RejectedCompilation["diagnostics"][number]
@@ -97,6 +105,7 @@ export type DeployedDefinitionDeployment = Readonly<{
   status: typeof DefinitionDeploymentStatus.Deployed;
   source: DefinitionSourceIdentity;
   diagnostics: readonly [];
+  notices: ReadonlyArray<DefinitionNotice>;
   definition: DefinitionMetadata;
 }>;
 

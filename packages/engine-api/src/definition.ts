@@ -35,6 +35,12 @@ export type EngineHostRequirements = ReturnType<typeof hostRequirements>;
 
 export type EngineDiagnostic = Readonly<{ code: string; element: string | null; evidence: string }>;
 
+/**
+ * Something an accepted source holds that the engine does not execute and its author must be told: a stable code, the id
+ * of the BPMN element concerned and the id of what the notice is about (`ReaderNotice`). It is no refusal.
+ */
+export type EngineDefinitionNotice = Readonly<{ code: string; element: string; detail: string }>;
+
 export enum EngineDefinitionCompilationStatus {
   Accepted = "accepted",
   Rejected = "rejected",
@@ -56,6 +62,8 @@ export type EngineAcceptedDefinitionCompilation = Readonly<{
   definition: EngineDefinitionIdentity;
   hostRequirements: EngineHostRequirements;
   capabilities: EngineDefinitionCapabilities;
+  /** Empty when the engine executes everything it accepted. */
+  notices: readonly EngineDefinitionNotice[];
 }>;
 
 export type EngineRejectedDefinitionCompilation = Readonly<{
@@ -92,6 +100,7 @@ export type ReadDefinition = Readonly<{
   overlay: ReturnType<typeof snapshotOverlay>;
   program: JsonValue;
   decoded: Program;
+  notices: readonly EngineDefinitionNotice[];
 }>;
 
 /** Reads, decodes and admits one source; every refusal is one diagnostic with its stable code. */
@@ -132,7 +141,7 @@ export async function readDefinition(
   const programJson = JSON.parse(JSON.stringify(read.program)) as JsonValue;
   const decoded = decodeProgram(programJson);
   if (!decoded.ok) return rejected(source, "kernel.decode", null, decoded.refusal);
-  return { source, profile, overlay, program: programJson, decoded: decoded.value };
+  return { source, profile, overlay, program: programJson, decoded: decoded.value, notices: read.notices };
 }
 
 /**
@@ -148,7 +157,7 @@ function admissionDiagnostic(refusal: AdmissionRefusal): EngineDiagnostic {
 
 /** Admits a decoded source: its compilation, or every refusal the kernel reports, each naming its refused element. */
 export function admitDefinition(read: ReadDefinition): CompiledDefinition | EngineRejectedDefinitionCompilation {
-  const { source, profile, overlay, decoded } = read;
+  const { source, profile, overlay, decoded, notices } = read;
   const report = admitAll(decoded);
   const [first, ...rest] = report.refusals.map(admissionDiagnostic);
   if (first !== undefined) {
@@ -166,6 +175,7 @@ export function admitDefinition(read: ReadDefinition): CompiledDefinition | Engi
       },
       hostRequirements: hostRequirements(decoded),
       capabilities: engineDefinitionCapabilitiesFromJson(capabilitiesJson(definitionCapabilities(decoded))),
+      notices,
     },
   };
 }

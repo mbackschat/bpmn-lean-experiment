@@ -38,6 +38,8 @@ import {
 
 const encoder = new TextEncoder();
 const compilerFailure = new Error("private compiler detail");
+/** The reader cannot yet produce a notice, so the compiler stub states one. */
+const ignoredArrow = { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataObjectReference_1" };
 
 const CompilerBehavior = {
   Accept: "accept",
@@ -166,6 +168,7 @@ test("forwards exact bytes and returns only the closed deployed projection", asy
       startCapabilities: { messageStarts: [], timerStarts: [] },
       sourceOverlay: null,
     },
+    notices: [ignoredArrow],
   });
 });
 
@@ -534,6 +537,7 @@ function createFixture(
         status: DefinitionCompilationStatus.Accepted,
         source,
         diagnostics: [],
+        notices: [ignoredArrow],
         definition: { sourceOverlay: null, processId, semanticProfile: request.semanticProfile },
         startCapabilities: { messageStarts: [], timerStarts: [] },
       } as const satisfies DefinitionCompilationResult;

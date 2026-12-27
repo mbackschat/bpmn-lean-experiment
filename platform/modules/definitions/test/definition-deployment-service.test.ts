@@ -41,6 +41,9 @@ import { registeringEngine } from "./support/engine-registration.ts";
 
 const encoder = new TextEncoder();
 
+/** The reader cannot yet produce a notice, so the compiler stub states one. */
+const ignoredArrow = { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataObjectReference_1" };
+
 function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
@@ -115,6 +118,7 @@ class AcceptedCompiler implements DefinitionCompiler, DefinitionVersionRegistrar
         decodedAs: "UTF-8",
       },
       diagnostics: [],
+      notices: [ignoredArrow],
       definition: {
       sourceOverlay: null,
         processId: this.#processId,
@@ -582,6 +586,24 @@ test("returns fresh metadata and source values from the read boundary", async ()
       }),
       expectedBytes,
     );
+  });
+});
+
+test("answers a deployment with the engine's notices and stores none of them", async () => {
+  await withRepository(async ({ repository }) => {
+    const service = new DefinitionDeploymentService(
+      new AcceptedCompiler("Process_Notice"),
+      new MemoryArtifactStore(),
+      repository,
+    );
+    const deployed = await deployText(service, "noticed");
+    assert.equal(deployed.status, DefinitionDeploymentStatus.Deployed);
+    if (deployed.status !== DefinitionDeploymentStatus.Deployed) return;
+    assert.deepEqual(deployed.notices, [ignoredArrow]);
+    assert.equal(Object.hasOwn(deployed.definition, "notices"), false);
+    const stored = await repository.get({ processId: "Process_Notice", version: 1 });
+    assert.ok(stored !== null);
+    assert.equal(Object.hasOwn(stored, "notices"), false);
   });
 });
 

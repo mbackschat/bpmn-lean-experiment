@@ -40,6 +40,7 @@ function deployedResult(bytes: Uint8Array) {
         timerStarts: [{ startEventId: "TimerStart_PT1S", durationMs: 1_000 }],
       },
     },
+    notices: [{ code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataObjectReference_1" }],
   } as const;
 }
 

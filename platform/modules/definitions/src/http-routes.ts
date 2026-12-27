@@ -9,6 +9,7 @@ import type {
   DefinitionDeployResult,
   DefinitionListResponse,
   DefinitionVersionListResponse,
+  DeploymentNotice,
   InternalFailureReporter,
   ProcessInstanceStartResult,
   ResolvedBpmnDiagramPresentation,
@@ -21,6 +22,7 @@ import {
 import type {
   DefinitionDeploymentResult,
   DefinitionDiagnostic,
+  DefinitionNotice,
   DefinitionVersionStartResult,
 } from "./contracts.js";
 import type { DefinitionDeploymentService } from "./definition-deployment-service.js";
@@ -406,6 +408,7 @@ function toPublicDeployment(
       return {
         status: DefinitionDeployStatus.Deployed,
         definition: toPublicDefinition(result.definition),
+        notices: result.notices.map(toPublicNotice),
       };
     case DefinitionDeploymentStatus.Rejected: {
       const [first, ...remainder] = result.diagnostics.map(toPublicDiagnostic);
@@ -422,6 +425,10 @@ function toPublicDeployment(
     default:
       return assertNever(result);
   }
+}
+
+function toPublicNotice({ code, element, detail }: DefinitionNotice): DeploymentNotice {
+  return { code, element, detail };
 }
 
 function toPublicDiagnostic(

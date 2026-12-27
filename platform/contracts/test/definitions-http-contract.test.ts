@@ -52,14 +52,48 @@ test("decodes an exact deployed-definition result", () => {
   const input = {
     status: "deployed",
     definition: deployedDefinition,
+    notices: [],
   };
 
   assert.deepEqual(decodeDefinitionDeployResult(input), input);
 });
 
+const notice = { code: "reader.dataArrowIgnored", element: "Task_1", detail: "DataObjectReference_1" };
+
+test("decodes a deployment's notices in order, without interpreting their codes", () => {
+  const input = {
+    status: "deployed",
+    definition: deployedDefinition,
+    notices: [notice, { code: "reader.futureNotice", element: "Task_2", detail: "Flow_9" }],
+  };
+
+  assert.deepEqual(decodeDefinitionDeployResult(input), input);
+});
+
+test("refuses a deployed result whose notice list is missing, open or incomplete", () => {
+  const deployed = { status: "deployed", definition: deployedDefinition };
+  assert.throws(() => decodeDefinitionDeployResult(deployed), /deployment result must contain exactly its public fields/u);
+  assert.throws(() => decodeDefinitionDeployResult({ ...deployed, notices: notice }), /notices must be an array/u);
+  assert.throws(
+    () => decodeDefinitionDeployResult({ ...deployed, notices: [{ ...notice, severity: "info" }] }),
+    /notices\[0\] must contain exactly its public fields/u,
+  );
+  assert.throws(
+    () => decodeDefinitionDeployResult({ ...deployed, notices: [notice, { code: notice.code, element: "Task_1" }] }),
+    /notices\[1\] must contain exactly its public fields/u,
+  );
+  for (const field of ["code", "element", "detail"]) {
+    assert.throws(
+      () => decodeDefinitionDeployResult({ ...deployed, notices: [{ ...notice, [field]: "" }] }),
+      new RegExp(`notices\\[0\\]\\.${field} must not be empty`, "u"),
+    );
+  }
+});
+
 test("rejects a naive-cast deployed result with private engine state and a string version", () => {
   const unsafeWireValue = {
     status: "deployed",
+    notices: [],
     definition: {
       ...deployedDefinition,
       version: "2",
@@ -77,6 +111,7 @@ test("rejects a malformed digest nested inside a deployed definition", () => {
   assert.throws(
     () => decodeDefinitionDeployResult({
       status: "deployed",
+      notices: [],
       definition: {
         ...deployedDefinition,
         source: { ...source, sha256: "ABC123" },

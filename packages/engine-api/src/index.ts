@@ -30,6 +30,7 @@ export {
   type EngineAcceptedDefinitionCompilation,
   type EngineDefinitionCompilationRequest,
   type EngineDefinitionCompilationResult,
+  type EngineDefinitionNotice,
   type EngineDiagnostic,
   type EngineHostCapability,
   type EngineHostRequirements,

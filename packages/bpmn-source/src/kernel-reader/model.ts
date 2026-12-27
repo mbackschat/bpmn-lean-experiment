@@ -40,13 +40,6 @@ export enum ReadRefusalCode {
   DecisionSchema = "decision.schema",
 }
 
-/**
- * What an accepted read ignored of the source, for the author to see: `reader.dataArrowIgnored` is a data arrow drawn
- * into the task `element` from the Data Object, Data Object Reference, Property or Data Store (Reference) `detail`, one
- * notice per arrow (`drawn-data.ts`). The arrow itself is not named: BPMN lets a Data Association have no id.
- */
-export type ReaderNotice = Readonly<{ code: "reader.dataArrowIgnored"; element: string; detail: string }>;
-
 export class ReadRefusal extends Error {
   constructor(
     readonly code: ReadRefusalCode,
@@ -56,6 +49,17 @@ export class ReadRefusal extends Error {
     super(`${code}: ${evidence}`);
   }
 }
+
+/**
+ * Something an accepted source holds that the program does not carry and its author must be told. `element` is the id of
+ * the BPMN element concerned and `detail` the id of what the notice is about: for an ignored data arrow its source, since
+ * BPMN lets the association itself have no id (`drawn-data.ts`). A notice refuses nothing.
+ */
+export type ReaderNotice = Readonly<{
+  code: "reader.dataArrowIgnored";
+  element: string;
+  detail: string;
+}>;
 
 /** One closed view of a BPMN flow element's `$type`, so that dispatch is an exhaustive switch. */
 export enum FlowElementKind {

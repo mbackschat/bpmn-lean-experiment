@@ -1,6 +1,6 @@
 # Engine API
 
-`@bpmn-lean/engine-api` is Product 1's narrow entry point for Product 2. It exposes compilation, start preparation and recovery, committed observation, scheduling, Message Start, Message publication and population results, human-work commands, and incident operations without exposing Semantic Process programs or Temporal SDK identities. Accepted compilation projects complete target-free correlated Message capabilities from the immutable program, and the independently approved definition-scoped publication operation retains semantic, capacity, and infrastructure outcomes without exposing candidate or host identity.
+`@bpmn-lean/engine-api` is Product 1's narrow entry point for Product 2. It exposes compilation, start preparation and recovery, committed observation, scheduling, Message Start, Message publication and population results, human-work commands, and incident operations without exposing Semantic Process programs or Temporal SDK identities. Accepted compilation carries `notices`, the reader's `{ code, element, detail }` entries for what the engine accepts but does not execute, empty when there are none. It projects complete target-free correlated Message capabilities from the immutable program, and the independently approved definition-scoped publication operation retains semantic, capacity, and infrastructure outcomes without exposing candidate or host identity.
 
 ## What you can do
 
