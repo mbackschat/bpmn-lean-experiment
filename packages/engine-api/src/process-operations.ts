@@ -13,24 +13,22 @@ import {
   observeProcess,
   requireOccurrence,
   submitCommand,
-  waitsWithDetail,
   type EngineCommandResult,
-  type EngineOpenWait,
 } from "./process-observation.js";
+import type { EngineIncidentWait, EngineObservationIntegrityError } from "./open-waits.js";
 import { parseEngineProcessLocator, type EngineProcessLocator } from "./process-locator.js";
-
-/** The canonical result's detail form of an incident wait. */
-const incidentDetail = "incident";
 
 export enum EngineIncidentObservationStatus {
   Observed = "observed",
   Closed = "closed",
   Unknown = "unknown",
   Unavailable = "unavailable",
+  Unreadable = "unreadable",
 }
 
 export type EngineIncidentObservationResult =
-  | Readonly<{ status: EngineIncidentObservationStatus.Observed; incidents: readonly EngineOpenWait[] }>
+  | Readonly<{ status: EngineIncidentObservationStatus.Observed; incidents: readonly EngineIncidentWait[] }>
+  | Readonly<{ status: EngineIncidentObservationStatus.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{
       status: EngineIncidentObservationStatus.Closed | EngineIncidentObservationStatus.Unknown |
         EngineIncidentObservationStatus.Unavailable;
@@ -63,13 +61,15 @@ export async function observeEngineProcessIncidents(
   const observed = await observeProcess(request.host, parseEngineProcessLocator(request.locator), request.hostingProcessInstanceId);
   switch (observed.kind) {
     case ObservedKind.Running:
-      return { status: EngineIncidentObservationStatus.Observed, incidents: waitsWithDetail(observed.state, incidentDetail) };
+      return { status: EngineIncidentObservationStatus.Observed, incidents: observed.waits.incidents };
     case ObservedKind.Closed:
       return { status: EngineIncidentObservationStatus.Closed };
     case ObservedKind.Unknown:
       return { status: EngineIncidentObservationStatus.Unknown };
     case ObservedKind.Unavailable:
       return { status: EngineIncidentObservationStatus.Unavailable };
+    case ObservedKind.Unreadable:
+      return { status: EngineIncidentObservationStatus.Unreadable, cause: observed.cause };
   }
 }
 

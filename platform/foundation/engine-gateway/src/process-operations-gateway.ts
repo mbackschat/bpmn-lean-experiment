@@ -6,8 +6,9 @@ import {
   parseEngineProcessLocator,
   submitEngineIncidentOperation,
   type EngineHost,
+  type EngineIncidentWait,
+  type EngineObservationIntegrityError,
   type EngineOccurrenceId,
-  type EngineOpenWait,
 } from "@bpmn-lean/engine-api";
 import type {
   PublicCancelIncidentProcessInteraction,
@@ -16,7 +17,7 @@ import type {
   UnsupportedIncident,
 } from "@bpmn-lean/platform-contracts";
 
-import { unsupportedEntry, unsupportedIncidentReason, type IncidentDetail } from "./entry-facts.js";
+import { unsupportedEntry, unsupportedIncidentReason } from "./entry-facts.js";
 import { occurrenceId } from "./gateway-context.js";
 import { processCommandResult, type ProcessCommandResult } from "./process-command-result.js";
 
@@ -36,6 +37,7 @@ export type ProcessIncidentObservationResult =
       incidents: readonly ProcessIncident[];
       unsupportedIncidents: readonly UnsupportedIncident[];
     }>
+  | Readonly<{ status: EngineIncidentObservationStatus.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{
       status: EngineIncidentObservationStatus.Closed | EngineIncidentObservationStatus.Unknown |
         EngineIncidentObservationStatus.Unavailable;
@@ -62,11 +64,11 @@ export type ProcessIncidentOperationRequest = ProcessIncidentObservationRequest 
 export type ProcessIncidentOperationResult = ProcessCommandResult;
 
 /** The incident of one open incident wait, or the notice of one Product 2 cannot present (`entry-facts.ts`). */
-export function processIncident(wait: EngineOpenWait, hostingProcessInstanceId: string): ProcessIncident | UnsupportedIncident {
-  const detail = wait.detail as unknown as IncidentDetail;
+export function processIncident(wait: EngineIncidentWait, hostingProcessInstanceId: string): ProcessIncident | UnsupportedIncident {
+  const { detail } = wait;
   const reason = unsupportedIncidentReason(wait.id, detail, hostingProcessInstanceId);
   if (reason !== null) return unsupportedEntry(wait.id, reason);
-  if (detail.effect === undefined) throw new TypeError("an incident names no failed effect, job or Timer");
+  if (detail.effect === undefined) throw new TypeError("an incident of a job or Timer passed for presentable");
   const incidentId = { effectId: occurrenceId(wait.id), generation: detail.generation };
   const retry: PublicRetryIncidentInteraction = { kind: "retryIncident", incidentId };
   return {

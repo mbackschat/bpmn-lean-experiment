@@ -174,3 +174,5 @@ export function createMemoryEngineHost(options: MemoryEngineHostOptions = {}): M
     effectStartToCloseMs,
   };
 }
+
+export { EngineObservationIntegrityError, engineObservation } from "./open-waits.js";

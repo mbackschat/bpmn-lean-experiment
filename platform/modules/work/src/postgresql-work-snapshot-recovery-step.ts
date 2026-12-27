@@ -71,6 +71,7 @@ type WorkObservationGateway = Readonly<{
     hostingProcessInstanceId: string;
   }>): Promise<
     | Readonly<{ status: "open"; openUserTasks: readonly unknown[]; unsupportedTasks: readonly unknown[] }>
+    | Readonly<{ status: "unreadable"; cause: unknown }>
     | Readonly<{ status: "closed" | "unknown" | "unavailable" }>
   >;
 }>;
@@ -149,6 +150,7 @@ export class PostgresqlWorkSnapshotRecoveryStep {
         );
       case "open":
         return await this.#prepareOpen(prepared, observation.openUserTasks, observation.unsupportedTasks);
+      case "unreadable":
       default:
         return failProducer();
     }

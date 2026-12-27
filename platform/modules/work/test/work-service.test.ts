@@ -92,6 +92,15 @@ test("names the instance whose tasks could not be read and keeps the cause", asy
   });
 });
 
+test("tells damage in what the engine published apart from an engine that does not answer", async () => {
+  const damaged = createService({ "host-a": { status: "open", openUserTasks: [] }, "host-b": { status: "unreadable", cause: new TypeError("damaged") } });
+  await assert.rejects(damaged.listTasks(), (error: unknown) => {
+    assert.ok(error instanceof DiagnosedFailure && error.cause instanceof TypeError);
+    assert.deepEqual([error.diagnosis, error.processInstanceId, error.cause.message], [FailureDiagnosis.OpenTasksUnreadable, "host-b", "damaged"]);
+    return true;
+  });
+});
+
 test("projects actor-visible tasks only after exact system aggregation", async () => {
   const service = createService({
     "host-a": {
@@ -267,6 +276,7 @@ test("narrows an engine-observed task to the fields the Work contract owns", asy
 
 type WorkObservation =
   | { status: "open"; openUserTasks: readonly unknown[]; unsupportedTasks?: readonly unknown[] }
+  | { status: "unreadable"; cause: Error }
   | { status: "closed" | "unknown" | "unavailable" };
 
 type ServiceOptions = Readonly<{

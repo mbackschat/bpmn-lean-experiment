@@ -74,6 +74,22 @@ test("names the first instance that failed to be read and keeps its cause", asyn
   });
 });
 
+test("tells damage in what the engine published apart from an engine that does not answer", async () => {
+  await withRepository(async (repository) => {
+    await repository.recordConfirmed(publication("only"));
+    const cause = new TypeError("damaged");
+    let answer: object = { status: "unreadable", cause };
+    const service = new IncidentAggregationService({ repository, gateway: { observeIncidents: async () => answer } });
+    await assert.rejects(service.currentSnapshot(), (error: unknown) =>
+      error instanceof IncidentSnapshotUnavailableError && error.cause instanceof DiagnosedFailure &&
+        error.cause.diagnosis === FailureDiagnosis.IncidentsUnreadable && error.cause.cause === cause);
+    assert.equal((await repository.getRegistration("only"))?.observation, "indeterminate");
+    answer = { status: "unavailable" };
+    await assert.rejects(service.currentSnapshot(), (error: unknown) =>
+      error instanceof IncidentSnapshotUnavailableError && error.cause === undefined);
+  });
+});
+
 test("sorts by exact scalar identity and enforces both positive ceilings", async () => {
   await withRepository(async (repository) => {
     await repository.recordConfirmed(publication("\u{1f300}"));

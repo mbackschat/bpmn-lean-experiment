@@ -13,12 +13,13 @@ import {
   EngineWorkDetailStatus,
   type EngineBinding,
   type EngineHost,
+  type EngineObservationIntegrityError,
   type EngineOccurrenceId,
-  type EngineOpenWait,
+  type EngineUserTaskWait,
 } from "@bpmn-lean/engine-api";
 import type { PublicWorkTask, UnsupportedTask, VariableBinding as PlatformVariableBinding } from "@bpmn-lean/platform-contracts";
 
-import { unsupportedEntry, unsupportedTaskReason, type UserTaskDetail } from "./entry-facts.js";
+import { unsupportedEntry, unsupportedTaskReason } from "./entry-facts.js";
 import { engineBindings, occurrenceId } from "./gateway-context.js";
 import { processCommandResult, type ProcessCommandResult } from "./process-command-result.js";
 
@@ -34,6 +35,7 @@ export type ProcessWorkObservationResult =
       openUserTasks: readonly ProcessWorkTask[];
       unsupportedTasks: readonly UnsupportedTask[];
     }>
+  | Readonly<{ status: EngineOpenWorkStatus.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{ status: EngineOpenWorkStatus.Closed | EngineOpenWorkStatus.Unknown | EngineOpenWorkStatus.Unavailable }>;
 
 export type ProcessWorkDetailResult =
@@ -41,6 +43,7 @@ export type ProcessWorkDetailResult =
       status: EngineWorkDetailStatus.Found;
       detail: Readonly<{ task: ProcessWorkTask; inputVariables: readonly EngineBinding[] }>;
     }>
+  | Readonly<{ status: EngineWorkDetailStatus.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{
       status: EngineWorkDetailStatus.NotFound | EngineWorkDetailStatus.Closed | EngineWorkDetailStatus.Unknown |
         EngineWorkDetailStatus.Unavailable;
@@ -78,8 +81,8 @@ export type ProcessWorkCompletionRequest = ProcessWorkObservationRequest & Reado
  * The Work task of one open User Task wait, or the notice of one whose assignment or form Work cannot present
  * (`entry-facts.ts`).
  */
-export function processWorkTask(wait: EngineOpenWait): ProcessWorkTask | UnsupportedTask {
-  const detail = wait.detail as unknown as UserTaskDetail;
+export function processWorkTask(wait: EngineUserTaskWait): ProcessWorkTask | UnsupportedTask {
+  const { detail } = wait;
   const reason = unsupportedTaskReason(detail);
   if (reason !== null) return unsupportedEntry(wait.id, reason);
   const [group] = detail.candidateGroups;

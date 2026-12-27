@@ -10,24 +10,22 @@ import {
   requireOccurrence,
   sameOccurrence,
   submitCommand,
-  waitsWithDetail,
   type EngineCommandResult,
-  type EngineOpenWait,
 } from "./process-observation.js";
+import type { EngineObservationIntegrityError, EngineUserTaskWait } from "./open-waits.js";
 import { parseEngineProcessLocator, type EngineProcessLocator } from "./process-locator.js";
-
-/** The canonical result's detail form of a User Task wait. */
-const userTaskDetail = "userTask";
 
 export enum EngineOpenWorkStatus {
   Open = "open",
   Closed = "closed",
   Unknown = "unknown",
   Unavailable = "unavailable",
+  Unreadable = "unreadable",
 }
 
 export type EngineOpenWorkResult =
-  | Readonly<{ status: EngineOpenWorkStatus.Open; openUserTasks: readonly EngineOpenWait[] }>
+  | Readonly<{ status: EngineOpenWorkStatus.Open; openUserTasks: readonly EngineUserTaskWait[] }>
+  | Readonly<{ status: EngineOpenWorkStatus.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{ status: EngineOpenWorkStatus.Closed | EngineOpenWorkStatus.Unknown | EngineOpenWorkStatus.Unavailable }>;
 
 export enum EngineWorkDetailStatus {
@@ -36,12 +34,14 @@ export enum EngineWorkDetailStatus {
   Closed = "closed",
   Unknown = "unknown",
   Unavailable = "unavailable",
+  Unreadable = "unreadable",
 }
 
-export type EngineWorkDetail = Readonly<{ task: EngineOpenWait; inputVariables: readonly EngineBinding[] }>;
+export type EngineWorkDetail = Readonly<{ task: EngineUserTaskWait; inputVariables: readonly EngineBinding[] }>;
 
 export type EngineWorkDetailResult =
   | Readonly<{ status: EngineWorkDetailStatus.Found; detail: EngineWorkDetail }>
+  | Readonly<{ status: EngineWorkDetailStatus.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{
       status: EngineWorkDetailStatus.NotFound | EngineWorkDetailStatus.Closed | EngineWorkDetailStatus.Unknown |
         EngineWorkDetailStatus.Unavailable;
@@ -71,13 +71,15 @@ export async function observeOpenWork(request: EngineOpenWorkRequest): Promise<E
   const observed = await observeProcess(request.host, parseEngineProcessLocator(request.locator), request.hostingProcessInstanceId);
   switch (observed.kind) {
     case ObservedKind.Running:
-      return { status: EngineOpenWorkStatus.Open, openUserTasks: waitsWithDetail(observed.state, userTaskDetail) };
+      return { status: EngineOpenWorkStatus.Open, openUserTasks: observed.waits.userTasks };
     case ObservedKind.Closed:
       return { status: EngineOpenWorkStatus.Closed };
     case ObservedKind.Unknown:
       return { status: EngineOpenWorkStatus.Unknown };
     case ObservedKind.Unavailable:
       return { status: EngineOpenWorkStatus.Unavailable };
+    case ObservedKind.Unreadable:
+      return { status: EngineOpenWorkStatus.Unreadable, cause: observed.cause };
   }
 }
 
@@ -88,7 +90,7 @@ export async function readWorkDetail(request: EngineWorkDetailRequest): Promise<
   const observed = await observeProcess(request.host, parseEngineProcessLocator(request.locator), request.hostingProcessInstanceId);
   switch (observed.kind) {
     case ObservedKind.Running: {
-      const task = waitsWithDetail(observed.state, userTaskDetail).find((wait) => sameOccurrence(wait.id, taskId));
+      const task = observed.waits.userTasks.find((wait) => sameOccurrence(wait.id, taskId));
       if (task === undefined) return { status: EngineWorkDetailStatus.NotFound };
       const variables = observed.state.variables;
       const inputVariables = names.flatMap((name) => variables.filter((binding) => binding.name === name));
@@ -100,6 +102,8 @@ export async function readWorkDetail(request: EngineWorkDetailRequest): Promise<
       return { status: EngineWorkDetailStatus.Unknown };
     case ObservedKind.Unavailable:
       return { status: EngineWorkDetailStatus.Unavailable };
+    case ObservedKind.Unreadable:
+      return { status: EngineWorkDetailStatus.Unreadable, cause: observed.cause };
   }
 }
 

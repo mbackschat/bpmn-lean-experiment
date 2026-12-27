@@ -51,6 +51,8 @@ export function snapshotObservationResult(
         throw new TypeError("incident observation is malformed");
       }
       return { status: value.status };
+    case "unreadable":
+      return { status: value.status, cause: value.cause };
     case "observed": {
       if (!hasOnlyKeys(value, ["status", "incidents", "unsupportedIncidents"]) || !Array.isArray(value.incidents)) {
         throw new TypeError("incident observation is malformed");

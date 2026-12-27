@@ -105,6 +105,7 @@ type WorkObservationGatewayPort = Readonly<{
     // Declared as unknown because the engine's published task is a superset the Work contract
     // narrows; typing it as the Work shape hid every engine field addition until the wire broke.
     | Readonly<{ status: "open"; openUserTasks: readonly unknown[]; unsupportedTasks: readonly unknown[] }>
+    | Readonly<{ status: "unreadable"; cause: unknown }>
     | Readonly<{ status: "closed" | "unknown" | "unavailable" }>
   >;
 }>;
@@ -158,6 +159,8 @@ export class WorkService {
             "indeterminate",
           );
           throw new WorkSnapshotUnavailableError();
+        case "unreadable":
+          throw unreadableTasks(registration, observation.cause);
         case "open":
           await this.#options.repository.recordObservation(
             registration.instance.processInstanceId,
@@ -242,7 +245,7 @@ function decodeUnsupportedTasks(value: unknown, registration: WorkProcessRegistr
 }
 
 /** Names the instance, because one instance fails the read of every other one's tasks. */
-function unreadableTasks(registration: WorkProcessRegistration, cause: unknown): DiagnosedFailure {
+export function unreadableTasks(registration: Pick<WorkProcessRegistration, "instance">, cause: unknown): DiagnosedFailure {
   const { processInstanceId } = registration.instance;
   return new DiagnosedFailure(FailureDiagnosis.OpenTasksUnreadable, { processInstanceId, cause });
 }

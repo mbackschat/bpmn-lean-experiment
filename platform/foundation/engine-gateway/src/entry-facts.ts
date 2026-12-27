@@ -2,11 +2,12 @@
  * What Product 2 does with each fact the engine publishes of an open User Task and an open incident: the one place that
  * decides whether an entry can be presented. An entry it cannot present is told as its step and a fixed reason, never
  * shown with less authority or meaning attached than the engine gave it, and never keeps another entry from its list.
+ * It judges only entries the engine API has read whole: a damaged one is no entry (`EngineObservationIntegrityError`).
  *
  * The tables name every member of the engine's published details (`canonical-result.schema.json`); a test holds them to the
  * schema, so a new member needs an entry here before it can reach a list.
  */
-import type { EngineOccurrenceId } from "@bpmn-lean/engine-api";
+import type { EngineIncidentDetail, EngineOccurrenceId, EngineUserTaskDetail } from "@bpmn-lean/engine-api";
 import {
   isWorkCandidateGroup,
   isWorkMetadataIdentity,
@@ -15,26 +16,7 @@ import {
   type UnsupportedEntry,
 } from "@bpmn-lean/platform-contracts";
 
-/** The kernel's User Task detail (`canonical-result.schema.json#/$defs/userTaskDetail`), as far as a rule reads it. */
-export type UserTaskDetail = Readonly<{
-  name: string | null;
-  assignee: string | null;
-  candidateUsers: readonly string[];
-  candidateGroups: readonly string[];
-  formKey: string | null;
-  formFields: readonly Readonly<{ key: string; type: string }>[];
-}>;
-
-/** The kernel's incident detail (`#/$defs/incidentDetail`): exactly one of `effect`, `job` and `timer` is its subject. */
-export type IncidentDetail = Readonly<{
-  effect?: IncidentEffect;
-  job?: unknown;
-  timer?: unknown;
-  generation: number;
-  cancellable: boolean;
-}>;
-
-type IncidentEffect = Readonly<{ protocol: string; operation: string; arguments: readonly unknown[] }>;
+type IncidentEffect = NonNullable<EngineIncidentDetail["effect"]>;
 
 export enum FactUse {
   Presented = "presented",
@@ -44,7 +26,7 @@ export enum FactUse {
 
 type FactRules<Detail, Reason> = Readonly<Record<string, FactUse | ((detail: Detail) => Reason | null)>>;
 
-export const userTaskFacts: FactRules<UserTaskDetail, UnsupportedTaskReason> = {
+export const userTaskFacts: FactRules<EngineUserTaskDetail, UnsupportedTaskReason> = {
   kind: FactUse.Presented,
   name: FactUse.Presented,
   assignee: ({ assignee }) => assignee === null ? null : UnsupportedTaskReason.Assignee,
@@ -69,12 +51,12 @@ export const userTaskFacts: FactRules<UserTaskDetail, UnsupportedTaskReason> = {
   locals: FactUse.LeftOut,
 };
 
-export const formFieldFacts: FactRules<UserTaskDetail["formFields"][number], UnsupportedTaskReason> = {
+export const formFieldFacts: FactRules<EngineUserTaskDetail["formFields"][number], UnsupportedTaskReason> = {
   key: ({ key }) => isWorkMetadataIdentity(key) ? null : UnsupportedTaskReason.FormFieldKey,
   type: ({ type }) => type === "string" || type === "boolean" ? null : UnsupportedTaskReason.FormFieldType,
 };
 
-export const incidentFacts: FactRules<IncidentDetail, UnsupportedIncidentReason> = {
+export const incidentFacts: FactRules<EngineIncidentDetail, UnsupportedIncidentReason> = {
   kind: FactUse.Presented,
   effect: ({ effect }) => effect === undefined ? null : unsupportedBy(incidentEffectFacts, effect),
   job: ({ job }) => job === undefined ? null : UnsupportedIncidentReason.Job,
@@ -93,14 +75,14 @@ export const incidentEffectFacts: FactRules<IncidentEffect, UnsupportedIncidentR
 };
 
 /** Why Work cannot present the task, `null` when it can. */
-export function unsupportedTaskReason(detail: UserTaskDetail): UnsupportedTaskReason | null {
+export function unsupportedTaskReason(detail: EngineUserTaskDetail): UnsupportedTaskReason | null {
   return unsupportedBy(userTaskFacts, detail);
 }
 
 /** Why Product 2 cannot present the incident of `id` in the instance `hostingProcessInstanceId`, `null` when it can. */
 export function unsupportedIncidentReason(
   id: EngineOccurrenceId,
-  detail: IncidentDetail,
+  detail: EngineIncidentDetail,
   hostingProcessInstanceId: string,
 ): UnsupportedIncidentReason | null {
   const reason = unsupportedBy(incidentFacts, detail);

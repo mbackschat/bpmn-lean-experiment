@@ -56,6 +56,7 @@ export type IncidentObservationResult =
       incidents: readonly IncidentPublishedOperations[];
       unsupportedIncidents: readonly UnsupportedIncident[];
     }>
+  | Readonly<{ status: "unreadable"; cause: unknown }>
   | Readonly<{ status: "closed" | "unknown" | "unavailable" }>;
 
 export interface IncidentOperationsGateway {

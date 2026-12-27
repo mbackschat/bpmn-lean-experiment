@@ -157,6 +157,7 @@ if (baseUrl === undefined) {
     for (const [result, kind] of [
       [{ status: "unknown" }, PostgresqlOperateRecoveryStepKind.Retry],
       [{ status: "unavailable" }, PostgresqlOperateRecoveryStepKind.Retry],
+      [{ status: "unreadable", cause: new TypeError("damaged") }, PostgresqlOperateRecoveryStepKind.Fail],
       [{ status: "observed", incidents: [{}], unsupportedIncidents: [] },
         PostgresqlOperateRecoveryStepKind.Fail],
       [{ status: "observed", incidents: [], unsupportedIncidents: [{ ...notice("retry"), reason: "weather" }] }, PostgresqlOperateRecoveryStepKind.Fail],

@@ -57,14 +57,14 @@ const taskExamples: Readonly<Record<UnsupportedTaskReason, readonly object[]>> =
 const { effect: _, ...withoutEffect } = incident;
 const incidentExamples: Readonly<Record<UnsupportedIncidentReason, Readonly<{ id: object; detail: object }>>> = {
   effectArguments: { id, detail: { ...incident, effect: { ...effect, arguments: [{ name: "a", value: { kind: "null" } }] } } },
-  job: { id: { ...id, role: "job" }, detail: { ...withoutEffect, job: { phase: "before", flow: null, dueMs: null } } },
+  job: { id: { ...id, role: "job" }, detail: { ...withoutEffect, job: { phase: "before", flow: null, dueMs: 0 } } },
   timer: { id, detail: { ...withoutEffect, timer: { deadlineMs: 1, recurrence: null } } },
   occurrenceRole: { id: { ...id, role: "multiInstanceBody" }, detail: incident },
   calledProcess: { id: { ...id, processInstanceId: "called-instance" }, detail: incident },
 };
 
 function wait(detail: object, occurrence: object = id) {
-  return { id: occurrence, definition: null, input: null, detail } as Parameters<typeof processWorkTask>[0];
+  return { id: occurrence, definition: null, input: "command", detail } as Parameters<typeof processWorkTask>[0];
 }
 
 test("every member the engine's schema publishes of a task and an incident has its rule", async () => {
@@ -146,12 +146,10 @@ test("a group or field name is presented exactly where the Work contract decodes
   }
 });
 
-test("one entry Product 2 cannot present leaves the instance's others in its observation", async () => {
-  const at = (elementId: string) => ({ ...id, elementId });
-  const openWaits = [
-    wait(userTask, at("Readable")), wait({ ...userTask, assignee: "ada" }, at("Assigned")),
-    wait(incident, at("Effect")), wait(incidentExamples.job.detail, { ...at("Job"), role: "job" }),
-  ];
+const at = (elementId: string) => ({ ...id, elementId });
+
+/** Both gateways over one running instance whose state the engine publishes with `changes`. */
+async function gatewaysOver(changes: object) {
   const host = testHost();
   const gateway = new BpmnEngineGateway({ ...limits, host, profileRelations });
   const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");
@@ -163,10 +161,48 @@ test("one entry Product 2 cannot present leaves the instance's others in its obs
   await gateway.startDefinitionVersion({ ...version, processInstanceId: hosting, initialVariables: [] });
   const observe = host.processes.observation.bind(host.processes);
   Object.defineProperty(host.processes, "observation", {
-    value: async (workflowId: string) => Object.assign({}, await observe(workflowId), { openWaits }),
+    configurable: true,
+    value: async (workflowId: string) => Object.assign({}, await observe(workflowId), changes),
   });
   const work = new BpmnProcessWorkGateway(host);
   const request = { locator: work.canonicalLocator(hosting), hostingProcessInstanceId: hosting };
+  return { work, operations: new BpmnProcessOperationsGateway(host), request, host };
+}
+
+const { assignee: _assignee, ...withoutAssignee } = userTask;
+for (const [damage, openWaits, place] of [
+  ["a task without its assignee", [wait(withoutAssignee)], "openWaits[0].detail.assignee"],
+  ["an incident of two subjects", [wait({ ...incident, timer: { deadlineMs: 1, recurrence: null } })], "openWaits[0].detail"],
+  ["a task with a damaged member after a valid reason", [wait({ ...userTask, assignee: "ada", inputs: [{ name: "a" }] })], "openWaits[0].detail.inputs[0].value"],
+  ["an incident with a damaged member after a valid reason", [wait({ ...incidentExamples.timer.detail, generation: 0 })], "openWaits[0].detail.generation"],
+  ["a called instance's incident without a usable identity", [wait(incident, { ...id, processInstanceId: "called-instance", activation: 0 })], "openWaits[0].id.activation"],
+  ["a wait of no known form beside healthy ones", [wait(userTask), wait({ ...userTask, kind: "weather" }, at("Other"))], "openWaits[1].detail.kind"],
+] as const) {
+  test(`${damage} is damage with its place, no notice and no silence, for work and incidents alike`, async () => {
+    const { work, operations, request } = await gatewaysOver({ openWaits });
+    const detail = await work.readWorkDetail({ ...request, taskId: id, inputVariableNames: [] });
+    for (const result of [await work.observeOpenWork(request), detail, await operations.observeIncidents(request)]) {
+      assert.equal(result.status, "unreadable");
+      assert.ok("cause" in result && result.cause.message.includes(`${place} is not`), JSON.stringify(result));
+    }
+  });
+}
+
+test("a state without a readable status is damage and closes nothing, and an engine that fails is only unavailable", async () => {
+  for (const status of [undefined, "weather"]) {
+    const { work, operations, request } = await gatewaysOver({ status });
+    assert.deepEqual([(await work.observeOpenWork(request)).status, (await operations.observeIncidents(request)).status], ["unreadable", "unreadable"]);
+  }
+  const { work, operations, request, host } = await gatewaysOver({});
+  Object.defineProperty(host.processes, "observation", { value: async () => { throw new TypeError("no answer"); } });
+  assert.deepEqual([(await work.observeOpenWork(request)).status, (await operations.observeIncidents(request)).status], ["unavailable", "unavailable"]);
+});
+
+test("one entry Product 2 cannot present leaves the instance's others in its observation", async () => {
+  const { work, operations, request } = await gatewaysOver({ openWaits: [
+    wait(userTask, at("Readable")), wait({ ...userTask, assignee: "ada" }, at("Assigned")),
+    wait(incident, at("Effect")), wait(incidentExamples.job.detail, { ...at("Job"), role: "job" }),
+  ] });
 
   const tasks = await work.observeOpenWork(request);
   assert.ok(tasks.status === ProcessWorkObservationStatus.Open);
@@ -175,7 +211,7 @@ test("one entry Product 2 cannot present leaves the instance's others in its obs
   const detail = await work.readWorkDetail({ ...request, taskId: at("Assigned"), inputVariableNames: [] });
   assert.deepEqual(detail, { status: ProcessWorkDetailStatus.NotFound });
 
-  const incidents = await new BpmnProcessOperationsGateway(host).observeIncidents(request);
+  const incidents = await operations.observeIncidents(request);
   assert.ok(incidents.status === ProcessIncidentObservationStatus.Observed);
   assert.deepEqual(incidents.incidents.map(({ incident: { id: { effectId } } }) => effectId.elementId), ["Effect"]);
   assert.deepEqual(incidents.unsupportedIncidents, [{ processInstanceId: hosting, elementId: "Job", reason: "job" }]);

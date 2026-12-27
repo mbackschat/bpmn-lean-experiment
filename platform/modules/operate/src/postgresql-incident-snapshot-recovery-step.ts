@@ -95,6 +95,8 @@ export class PostgresqlIncidentSnapshotRecoveryStep {
         };
       case "unavailable":
         return retryUnavailable();
+      case "unreadable":
+        return failProducer();
       case "closed":
         return complete(
           prepared,

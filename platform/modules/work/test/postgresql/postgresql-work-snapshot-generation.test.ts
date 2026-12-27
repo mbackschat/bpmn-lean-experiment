@@ -285,6 +285,13 @@ if (baseUrl === undefined) {
       maxTasks: 10,
     }).prepare(key);
     assert.equal(retry.kind, PostgresqlWorkSnapshotStepKind.Retry);
+    const damaged = await new PostgresqlWorkSnapshotRecoveryStep({
+      runtime,
+      gateway: { observeOpenWork: async () => ({ status: "unreadable", cause: new TypeError("damaged") }) },
+      catalogs: { readHumanTaskCatalog: async () => null },
+      maxTasks: 10,
+    }).prepare(key);
+    assert.equal(damaged.kind, PostgresqlWorkSnapshotStepKind.Fail);
     assert.equal(await scalar(runtime, "SELECT count(*)::text AS value FROM bpmn_platform.work_snapshot_tasks"), "0");
 
     const oldStep = await openStep(runtime, key, "Old");

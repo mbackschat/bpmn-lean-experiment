@@ -16,6 +16,7 @@ import {
   type ExactCurrentActorVisibleWorkTask,
   type WorkExactTaskDetailReader,
   type WorkVisibleTaskReader,
+  unreadableTasks,
   WorkSnapshotUnavailableError,
 } from "./work-service.js";
 
@@ -33,6 +34,7 @@ type WorkDetailGatewayPort = Readonly<{
           inputVariables: readonly unknown[];
         }>;
       }>
+    | Readonly<{ status: "unreadable"; cause: unknown }>
     | Readonly<{ status: "notFound" | "closed" | "unknown" | "unavailable" }>
   >;
 }>;
@@ -133,6 +135,8 @@ export class WorkTaskDetailService {
       case "unknown":
       case "unavailable":
         throw new WorkSnapshotUnavailableError();
+      case "unreadable":
+        throw unreadableTasks(current.registration, result.cause);
       case "found":
         if (!sameTask(result.detail.task, current.task)) {
           throw new WorkSnapshotUnavailableError();

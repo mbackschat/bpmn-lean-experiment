@@ -100,6 +100,8 @@ export class IncidentAggregationService {
             );
             incomplete = true;
             break;
+          case "unreadable":
+            throw result.cause;
         }
       } catch (error: unknown) {
         await this.#repository.recordObservation(
