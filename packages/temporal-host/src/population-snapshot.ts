@@ -13,6 +13,7 @@
  */
 import { compareStrings } from "@bpmn-lean/kernel";
 
+import { withLost, type AskedDeployments } from "./population-lost.js";
 import type { IdentityAfter, IdentityEntry } from "./population-registry.js";
 import { PageFill, type PackedChainSignals, type PackedScanAnswer } from "./population-scan.js";
 
@@ -34,7 +35,8 @@ export interface SnapshotReaders {
   readonly lookup: (shard: number, after: IdentityAfter | null, limit: number) => Promise<Readonly<{ chains: readonly IdentityEntry[]; more: boolean }>>;
   /** `null` for a chain that is gone or reaches no receiver. */
   readonly chain: (workflowId: string) => Promise<PackedChainSignals | null>;
-  readonly deployment: (deploymentId: number) => Promise<SnapshotStarts[number]>;
+  /** `null` for a lost deployment, which the page counts and passes over. */
+  readonly deployment: (deploymentId: number) => Promise<SnapshotStarts[number] | null>;
 }
 
 /** The chains a shard's lookup answers at a time, and the chains whose answers one step reads together. */
@@ -89,8 +91,8 @@ async function nextChains(read: SnapshotReaders, heads: readonly Head[], count: 
 
 /**
  * The page of the snapshot from `from` on, in the kernel's order, holding the chains and then the starts of `deployments`
- * (ascending, as `linearizeReceivers` orders them) until it holds `want` receivers, or its page is full; `next` is
- * `null` once it holds them or nothing is left.
+ * (ascending, as `linearizeReceivers` orders them) until it holds `want` receivers, or its page is full or asked its
+ * count of Workflows; `next` is `null` once it holds them or nothing is left.
  */
 export async function snapshotPage(read: SnapshotReaders, deployments: readonly number[], from: SnapshotCursor | null,
   want: number): Promise<SnapshotPage> {
@@ -98,7 +100,8 @@ export async function snapshotPage(read: SnapshotReaders, deployments: readonly 
   const chains: PackedChainSignals[] = [];
   const starts: SnapshotStarts[number][] = [];
   let receivers = 0;
-  const page = (next: SnapshotCursor | null): SnapshotPage => ({ answer: { kind: "signalScan", chains, starts }, next });
+  let lost: AskedDeployments = {};
+  const page = (next: SnapshotCursor | null): SnapshotPage => ({ answer: { kind: "signalScan", chains, starts, ...lost }, next });
   if (from === null || from.kind === "chains") {
     const heads: Head[] = await Promise.all(Array.from({ length: read.shards }, async (_, shard) => {
       const found = await read.lookup(shard, shardAfter(from, shard), snapshotLookahead);
@@ -106,7 +109,8 @@ export async function snapshotPage(read: SnapshotReaders, deployments: readonly 
     }));
     let position: SnapshotCursor | null = from;
     for (;;) {
-      const batch = await nextChains(read, heads, snapshotLookahead);
+      if (fill.spent) return page(position);
+      const batch = fill.ask(await nextChains(read, heads, snapshotLookahead));
       if (batch.length === 0) break;
       const answers = await Promise.all(batch.map(([, [workflowId]]) => read.chain(workflowId)));
       for (const [index, answer] of answers.entries()) {
@@ -123,7 +127,13 @@ export async function snapshotPage(read: SnapshotReaders, deployments: readonly 
   }
   const ordered = [...deployments].sort((left, right) => left - right);
   for (let index = from?.kind === "starts" ? from.index : 0; index < ordered.length; index += 1) {
-    const answered = await read.deployment(ordered[index]!);
+    if (fill.spent) return page({ kind: "starts", index });
+    const [deploymentId] = fill.ask([ordered[index]!]);
+    const answered = await read.deployment(deploymentId!);
+    if (answered === null) {
+      lost = withLost(lost, ordered[index]!);
+      continue;
+    }
     if (answered.receivers.length === 0) continue;
     if (!fill.take(answered)) return page({ kind: "starts", index });
     starts.push(answered);

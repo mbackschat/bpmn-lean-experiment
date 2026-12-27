@@ -39,7 +39,7 @@ import {
   type EngineProfile,
 } from "@bpmn-lean/engine-api";
 import { createMemoryEngineHost } from "@bpmn-lean/engine-api/testing";
-import { deployed, limits, scenarioBytes, sha256, standardProfile, testHost, testPopulation } from "./support.ts";
+import { cibProfile, deployed, limits, scenarioBytes, sha256, standardProfile, testHost, testPopulation } from "./support.ts";
 
 const programChanged = "host.deployment.programChanged";
 /** The same profile identity as `standardProfile`, compiling to another program. */
@@ -125,6 +125,35 @@ test("a changed engine learns that the version is registered, by the record alon
   const unread = await reading(async () => null);
   assert.equal(unread.status === EngineDeploymentStatus.Undecided && unread.failure.code, conflict);
   await assert.rejects(reading(() => Promise.reject(new Error("the registry could not be read"))), /could not be read/u);
+});
+
+// The first answer may be lost and the engine changed before the registration is asked for again.
+test("an engine that compiles a registered version no more learns its registration, and decides nothing about one it finds no record of", async () => {
+  const host = testHost();
+  const profile = await cibProfile();
+  const bytes = await scenarioBytes("open-rows/conditional-start-compositions/large-order.bpmn");
+  const compiled = await compileBpmnDefinition({ bytes, sourceId: "stored", profile, limits });
+  if (compiled.status !== EngineDefinitionCompilationStatus.Accepted) throw new Error("not admitted");
+  const request = { host, bytes, sourceId: "stored", expectedSha256: await sha256(bytes), profile,
+    expectedProcessId: compiled.definition.ref.definitionKey, version: 1, limits };
+  const newer = { ...request, profile: { ...profile, relations: profile.relations.filter((relation) => relation !== "CIB-EXT-0044") } };
+  const told = async (sent: typeof request) => {
+    const answer = await registerEngineDeployment(sent);
+    return "failure" in answer ? [answer.status, answer.failure.code] : [answer.status];
+  };
+  assert.deepEqual(await told(newer), ["unproducible", "definitionCompilationRejected"]);
+  assert.deepEqual(await host.population.deployments(), []);
+  const first = await registerEngineDeployment(request);
+  assert.equal(first.status, EngineDeploymentStatus.Registered);
+  assert.deepEqual(await registerEngineDeployment(newer), first);
+  assert.deepEqual(await registerEngineDeployment({ ...request, limits: { ...limits, maxBytes: 10 } }), first, "nor does a reading limit hide it");
+  assert.deepEqual(await told({ ...newer, version: 2 }), ["unproducible", "definitionCompilationRejected"], "another version is another registration");
+  const damaged = Uint8Array.from([...bytes, 32]);
+  assert.deepEqual(await told({ ...request, bytes: damaged }), ["integrityFailure", "definitionCompilationRejected"], "damaged bytes stay a fault of their own");
+  const reading = (deployment: EngineHost["population"]["deployment"]) => ({ ...newer, host: { ...host, population: { ...host.population, deployment } } as typeof host });
+  assert.deepEqual(await told(reading(async (deploymentRequestId) =>
+    ({ deploymentRequestId, digest: "older", answer: { refused: "deployment.messageStartName" } }))), ["refused", "deployment.messageStartName"]);
+  await assert.rejects(told(reading(() => Promise.reject(new Error("the registry could not be read")))), /could not be read/u);
 });
 
 test("another version, source or overlay is another registration, so a conflict never answers for it", async () => {

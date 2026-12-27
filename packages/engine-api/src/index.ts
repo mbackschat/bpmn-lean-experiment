@@ -132,6 +132,7 @@ export {
   EnginePopulationResultStatus,
   observeEnginePopulationResult,
   type EngineFanOutEntry,
+  type EngineLostDeployments,
   type EnginePopulationCommandResult,
   type EnginePopulationReceiver,
   type EnginePopulationResolution,

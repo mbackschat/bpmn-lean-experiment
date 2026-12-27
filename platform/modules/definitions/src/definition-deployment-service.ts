@@ -40,7 +40,7 @@ import {
 } from "./definition-values.js";
 import { cloneDefinitionStartCapabilities } from "./definition-capabilities.js";
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
-import { registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
+import { UnproducibleVersion, registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
 
 // guard-exception(7): PLAN P1: the platform selects the human-work catalog by profile identity until the catalog property lands
 const structuredHumanWorkProfile = "bpmn-2.0.2";
@@ -204,7 +204,7 @@ export class DefinitionDeploymentService {
     for (const pending of await this.#repository.listPendingEngineRegistrations()) {
       if (notTaken.has(pending.processId) || undecided.has(pending.processId)) continue;
       try {
-        await this.#register(pending);
+        await this.#register(pending, UnproducibleVersion.LeavePending);
       } catch (error: unknown) {
         if (error instanceof DefinitionRegistrationNotTakenError) notTaken.add(pending.processId);
         else if (error instanceof DefinitionRegistrationUndecidedError) {
@@ -260,15 +260,15 @@ export class DefinitionDeploymentService {
   async #registerThrough(definition: DefinitionMetadata): Promise<DefinitionEngineRegistration> {
     for (const pending of await this.#repository.listPendingEngineRegistrations(definition.processId)) {
       if (pending.version >= definition.version) break;
-      await this.#register(pending);
+      await this.#register(pending, UnproducibleVersion.Refuse);
     }
-    return await this.#register(definition);
+    return await this.#register(definition, UnproducibleVersion.Refuse);
   }
 
   /** Registers one stored version from its retained exact bytes and records the engine's answer. */
-  async #register(definition: DefinitionMetadata): Promise<DefinitionEngineRegistration> {
+  async #register(definition: DefinitionMetadata, unproducible: UnproducibleVersion): Promise<DefinitionEngineRegistration> {
     const retained = await readRetainedDefinitionArtifacts(this.#artifacts, definition);
-    const registration = await registerRetainedDefinitionVersion(this.#compiler, definition, retained);
+    const registration = await registerRetainedDefinitionVersion(this.#compiler, definition, retained, unproducible);
     await this.#repository.recordEngineRegistration(
       { processId: definition.processId, version: definition.version },
       registration,

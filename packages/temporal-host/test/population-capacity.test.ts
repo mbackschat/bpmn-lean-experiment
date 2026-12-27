@@ -12,13 +12,15 @@ import type { PopulationChain } from "../src/population-memory.ts";
 import type { JsonValue, Wire } from "../src/port.ts";
 
 const population = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
+const registrations = await import(new URL("../dist/population-registration.js", import.meta.url).href) as
+  typeof import("../src/population-registration.ts");
 const binding = await import(new URL("../dist/population-port.js", import.meta.url).href) as typeof import("../src/population-port.ts");
 const timerLedger = await import(new URL("../dist/population-timers.js", import.meta.url).href) as typeof import("../src/population-timers.ts");
 const { MemoryPopulation, heldChains } = await import(new URL("../dist/population-memory.js", import.meta.url).href) as
   typeof import("../src/population-memory.ts");
 const { kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as typeof import("../src/kernel-port.ts");
 const keys = await import(new URL("../dist/population-keys.js", import.meta.url).href) as typeof import("../src/population-keys.ts");
-const { chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
+const { canonicalBytes, chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
 const carry = await import(new URL("../dist/population-carry.js", import.meta.url).href) as typeof import("../src/population-carry.ts");
 const answer = await import(new URL("../dist/population-answer.js", import.meta.url).href) as typeof import("../src/population-answer.ts");
 const { populationCapacity } = population;
@@ -178,20 +180,22 @@ test("a chain registering an identity past its deployment's bound is refused wit
   };
   startAs("x".repeat(bound));
   assert.equal(memory.halts.get("x".repeat(bound)), undefined);
-  assert.equal(population.registeredChains(memory.ingress), 1);
+  assert.equal(registrations.registeredChains(memory.ingress), 1);
   startAs("é".repeat(Math.ceil((bound + 1) / 2)));
   assert.equal(memory.halts.get("é".repeat(Math.ceil((bound + 1) / 2))), population.instanceIdentityBoundCode);
-  assert.equal(population.registeredChains(memory.ingress), 1, "the refused chain holds no registration");
+  assert.equal(registrations.registeredChains(memory.ingress), 1, "the refused chain holds no registration");
 });
 
-test("the fan-out's stop reserve is the entry of an identity at the deployments' bound and an identifier at a program's, however short the registered ones", async () => {
+test("the fan-out's stop reserve is the entry of an identity at the deployments' bound and an identifier at a program's, however short the registered ones, beside its lost deployments", async () => {
   const memory = hourlyPopulation(frame.continuationBytes);
   const signalled = await program(signalStartXml);
   memory.deploy("d", "digest", signalled, 0);
   const identifiers = Math.max(binding.populationPort.identifierBytes(signalled), chainCapacity.elementIdentifierBytes + 2);
   // Escaping makes a control character six bytes of canonical JSON: the most UTF-8 bytes of identity can take.
-  const reserve = binding.populationPort.stopEntryBytes(6 * identityBound(signalled) + 2, identifiers);
-  assert.deepEqual(answer.fanOutBounds(binding.populationPort, memory.ingress), { identityBytes: identityBound(signalled), stopBytes: reserve });
+  const stop = binding.populationPort.stopEntryBytes(6 * identityBound(signalled) + 2, identifiers);
+  // A cascade learns of a lost deployment after any of its entries, so the room for both is kept from its first one on.
+  const lost = canonicalBytes({ lostDeployments: { count: Number.MAX_SAFE_INTEGER, first: Number.MAX_SAFE_INTEGER } }) - canonicalBytes({}) + 1;
+  assert.deepEqual(answer.fanOutBounds(binding.populationPort, memory.ingress), { identityBytes: identityBound(signalled), stopBytes: stop + lost });
 });
 
 /** A process `id` that starts and ends at once. */
@@ -212,7 +216,7 @@ test("the 4,097th deployment of a population is refused with the deployment coun
     assert.ok("deploymentId" in answer, `deployment ${String(index + 1)}: ${JSON.stringify(answer)}`);
   }
   assert.ok(carry.admittedAtRest(frame, memory.ingress) !== null, "the ingress has room left");
-  assert.deepEqual(memory.deploy("over", "d", programs[0]!, populationCapacity.deployments), { refused: population.deploymentCapacityCode });
+  assert.deepEqual(memory.deploy("over", "d", programs[0]!, populationCapacity.deployments), { refused: registrations.deploymentCapacityCode });
   assert.deepEqual(memory.requested("r0"), {
     deploymentRequestId: "r0", digest: "d", answer: { deploymentId: 1, versions: [["Orders", 1]], deployedAtMs: 0 },
   }, "the first request answers again, with the digest it registered");
@@ -247,7 +251,7 @@ test("4,096 deployments of distinct 36- and 255-character keys reach the deploym
     const { memory, keyed } = await distinctKeys(length);
     assert.ok(carry.admittedAtRest(frame, memory.ingress) !== null, "the ingress has room left");
     assert.deepEqual(memory.deploy("over", "d", keyed(populationCapacity.deployments), populationCapacity.deployments),
-      { refused: population.deploymentCapacityCode });
+      { refused: registrations.deploymentCapacityCode });
     assert.equal(memory.ingress.currentIds.length, populationCapacity.deployments);
     assert.ok(memory.keyShards.every((shard) => shard.bytes <= keys.keyShardCapacity.bytes));
     resting.push(carry.restingIngressBytes(frame, memory.ingress));
@@ -274,12 +278,12 @@ test("a deployment request past an identifier's byte bound is refused with that 
   const named = async (bytes: number) => program(messageStartXml("Orders", twoByte(bytes)));
   const longKey = await keyedPrograms(populationCapacity.processKeyBytes + 1);
   assert.deepEqual(memory.deploy(twoByte(populationCapacity.deploymentRequestIdBytes + 1), "d", plain, 0),
-    { refused: population.deploymentRequestIdBoundCode });
+    { refused: registrations.deploymentRequestIdBoundCode });
   assert.deepEqual(memory.deploy("r", "d".repeat(populationCapacity.deploymentDigestBytes + 1), plain, 0),
-    { refused: population.deploymentDigestBoundCode });
-  assert.deepEqual(memory.deploy("r", "d", longKey(0), 0), { refused: population.processKeyBoundCode });
+    { refused: registrations.deploymentDigestBoundCode });
+  assert.deepEqual(memory.deploy("r", "d", longKey(0), 0), { refused: registrations.processKeyBoundCode });
   assert.deepEqual(memory.deploy("r", "d", await named(populationCapacity.messageStartNameBytes + 1), 0),
-    { refused: population.messageStartNameBoundCode });
+    { refused: registrations.messageStartNameBoundCode });
   assert.equal(memory.ingress.deployments, 0, "no refusal took an ordinal");
   assert.equal(memory.requested("r"), null, "no refusal recorded an answer");
   const atBound = await keyedPrograms(populationCapacity.processKeyBytes);
@@ -310,9 +314,9 @@ test("a deployment of more process keys or root Message starts than its bound is
   const memory = hourlyPopulation(frame.continuationBytes);
   const { deploymentKeys, deploymentMessageStarts } = populationCapacity;
   assert.deepEqual(memory.deploy("r", "d", await program(wideXml(deploymentKeys + 1, 1)("Orders")), 0),
-    { refused: population.deploymentKeysBoundCode });
+    { refused: registrations.deploymentKeysBoundCode });
   assert.deepEqual(memory.deploy("r", "d", await program(wideXml(1, deploymentMessageStarts + 1)("Orders")), 0),
-    { refused: population.deploymentMessageStartsBoundCode });
+    { refused: registrations.deploymentMessageStartsBoundCode });
   assert.equal(memory.ingress.deployments, 0, "no refusal took an ordinal");
   assert.equal(memory.requested("r"), null, "no refusal recorded an answer");
   const answer = memory.deploy("r", "d", await program(wideXml(deploymentKeys, deploymentMessageStarts)("Orders")), 0);
@@ -330,7 +334,7 @@ test("a deployment that would make a Message start name's subscribers pass their
   }
   const deployments = memory.ingress.deployments;
   assert.deepEqual(memory.deploy("over", "d", await program(subscriber("Over")), 0),
-    { refused: population.messageStartSubscribersBoundCode });
+    { refused: registrations.messageStartSubscribersBoundCode });
   assert.equal(memory.ingress.deployments, deployments, "the refusal took no ordinal");
   assert.ok("deploymentId" in memory.deploy("again", "d", await program(subscriber("K0")), 0), "a subscribed key deploys again");
 });
@@ -353,7 +357,7 @@ test("4,096 deployments at every key, name and identifier bound reach the deploy
     const answer = memory.deploy(request(index), digest, widest(index), index);
     assert.ok("deploymentId" in answer, `deployment ${String(index + 1)}: ${JSON.stringify(answer).slice(0, 200)}`);
   }
-  assert.deepEqual(memory.deploy(request(-1), digest, widest(-1), 0), { refused: population.deploymentCapacityCode });
+  assert.deepEqual(memory.deploy(request(-1), digest, widest(-1), 0), { refused: registrations.deploymentCapacityCode });
   const fullest = Math.max(...memory.keyShards.map((shard) => shard.bytes));
   assert.ok(fullest <= keys.keyShardCapacity.bytes, `the fullest key shard holds ${String(fullest)} bytes`);
   const first = memory.requested(request(0))?.answer;

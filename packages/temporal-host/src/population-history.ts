@@ -11,7 +11,7 @@ import { canonicalBytes } from "./capacity.js";
 import type { ScanRequest, SnapshotRequest } from "./population-contract.js";
 import { populationCapacity, type Answer } from "./population.js";
 import {
-  scanPageBytes, scanPageEnvelopeBytes, scanPages, scanReceivers, unpackScanAnswer, type ScanCursor, type ScanPage,
+  scanPageBytes, scanPageEnvelopeBytes, scanPageWorkflows, scanPages, scanReceivers, unpackScanAnswer, type ScanCursor, type ScanPage,
 } from "./population-scan.js";
 import type { SnapshotCursor, SnapshotPage } from "./population-snapshot.js";
 
@@ -21,8 +21,9 @@ const MiB = 1_048_576;
  * The budget is 80% of Temporal's `limit.historySize.error` (50 MiB) and `limit.historyCount.error` (51,200 events),
  * past which the server terminates the Workflow Execution (temporalio/documentation at
  * 16c1899a0380eaf3457a0b163b2b2b2232c39a5d, `docs/references/dynamic-configuration.mdx` lines 212 and 214); the rest
- * holds what the room check does not count: each event's own attributes and the one snapshot page a stopped cascade
- * reads for its first receiver (`budgetedScan`).
+ * holds what the room check does not count: each event's own attributes and the snapshot a stopped cascade reads for its
+ * first receiver (`firstReceiver`), with every page before it empty and a Signal as wide as a chain carries about 8 MB
+ * and 294 events (measured 2026-12-27).
  */
 export const historyBudget = {
   bytes: 40 * MiB,
@@ -31,19 +32,27 @@ export const historyBudget = {
    * The room a scan needs before it starts, for Workflow IDs that are digests (`processInstanceWorkflowId`): the widest
    * answer a capped scan then records, 1,000 receivers of 12,796 bytes each (one receiver a chain, its identity and
    * element identifier at their bounds; measured 2026-12-09) and the page that passes the cap, about 13.8 MB, and beside
-   * each page its cursor, twice, in its answer's envelope and in the next request (`scanPageEnvelopeBytes`), together
-   * about 14.2 MB. It is no bound: a Workflow ID a caller chose at Temporal's limit widens a receiver's entry to about
-   * 18.7 KB and the scan to about 20 MB, which `historyRoom` holds within the budget page by page. A Message chain's receiver adds its channel's three
-   * identifiers, each within the same bound, but names no identity beside its receivers, so its entry stays narrower
-   * (about 7.5 KB, measured 2026-12-10); no receiver carries a flow.
+   * each page its cursor, twice, in its answer's envelope and in the next request, together at most about 14.6 MB with the
+   * pages that end by their count (`scanHeadroomEvents`). It is no bound: a Workflow ID a caller chose at Temporal's limit
+   * widens a receiver's entry to about 18.7 KB and the scan to about 20 MB, which `historyRoom` holds within the budget
+   * page by page. A Message chain's receiver adds its channel's three identifiers, each within the same bound, but names
+   * no identity beside its receivers, so its entry stays narrower (about 7.5 KB, measured 2026-12-10); no receiver carries
+   * a flow.
    */
   scanHeadroomBytes: 14 * MiB,
   /** A page's Activity scheduled, started and completed, and the Workflow Task its result wakes, scheduled, started and completed. */
   pageEvents: 6,
 } as const;
 
-/** The events of `scanHeadroomBytes` in whole pages. */
-export const scanHeadroomEvents = Math.ceil(historyBudget.scanHeadroomBytes / scanPageBytes) * historyBudget.pageEvents;
+/** The pages of a scan of everything a population holds that end by the Workflows they asked, however little these answered. */
+const countedPages = (): number => Math.ceil((populationCapacity.registrations + populationCapacity.deployments) / scanPageWorkflows);
+
+/**
+ * The events of `scanHeadroomBytes` in whole pages, and of the pages that end by their count; read when asked, since
+ * `population.ts` and this module import each other.
+ */
+export const scanHeadroomEvents = (): number =>
+  (Math.ceil(historyBudget.scanHeadroomBytes / scanPageBytes) + countedPages()) * historyBudget.pageEvents;
 
 /** A Run's Event History so far, as `workflowInfo()` reads it after the last activation. */
 export interface HistoryUsage {
@@ -100,7 +109,7 @@ export interface ScanReaders {
  * chain or start, which holds the receiver the cascade would reach first.
  */
 export async function budgetedScan(population: string, action: ScanAction, run: ScanRun, readers: ScanReaders): Promise<Answer | null> {
-  if (!run.room(historyBudget.scanHeadroomBytes, scanHeadroomEvents) && run.mayRoll()) return null;
+  if (!run.room(historyBudget.scanHeadroomBytes, scanHeadroomEvents()) && run.mayRoll()) return null;
   const room = <C>(from: C | null, want: number | null) =>
     run.room(scanPageCost(want === null ? { population, action, from } : { population, action, from, want }), historyBudget.pageEvents);
   const scanned = action.kind === "scanSnapshot"
@@ -110,9 +119,22 @@ export async function budgetedScan(population: string, action: ScanAction, run: 
   if (scanned !== null) return scanned.answer;
   if (run.mayRoll()) return null;
   if (action.kind !== "scanSnapshot") return { kind: "historyBudget", least: null };
-  const least = await snapshotPages(readers, action, 1, () => true);
-  if (least === null || least.answer.kind !== "signalScan") throw new TypeError("a snapshot answers a Signal scan");
-  return { kind: "historyBudget", least: least.answer };
+  return { kind: "historyBudget", least: await firstReceiver(readers, action) };
+}
+
+/**
+ * The first chain or start of a snapshot, read past the budget. The pages before it may hold nothing and are as many as
+ * the population's Workflows need, so those of the chains, which read neither the Signal's variables nor the deployments,
+ * record neither.
+ */
+async function firstReceiver(readers: ScanReaders, action: SnapshotRequest["action"]) {
+  const first = async (asks: SnapshotRequest["action"], begin: SnapshotCursor | null) => {
+    const read = await snapshotPages({ ...readers, snapshot: (asked, from, want) => readers.snapshot(asked, from ?? begin, want) }, asks, 1, () => true);
+    if (read === null || read.answer.kind !== "signalScan") throw new TypeError("a snapshot answers a Signal scan");
+    return read.answer;
+  };
+  const chains = await first({ ...action, deployments: [], variables: [] }, null);
+  return scanReceivers(chains) > 0 ? chains : first(action, { kind: "starts", index: 0 });
 }
 
 /** A snapshot's pages until they hold `want` receivers, each asking for those the pages before it left. */

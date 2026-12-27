@@ -19,6 +19,7 @@ import {
   SchedulePhase,
   assessSchedule,
   canonicalJson,
+  deploymentLostCode,
   scheduleHold,
   timerFiringWorkflowId,
   timerFiringWorkflowType,
@@ -120,14 +121,13 @@ export async function createBpmnDefinitionSchedule(
   if ("refusal" in prepared) return refused(prepared);
   const occurrence = occurrenceAt(prepared, dueAtEpochMs);
   if ("code" in occurrence) return { status: EngineDefinitionScheduleStatus.Rejected, failure: occurrence };
-  return createOrCompare(host, expectSchedule(
+  return createServed(host, expectSchedule(
     host, scheduleId, prepared.compiled.compilation.definition, prepared.deployment, prepared.startEventId, dueAtEpochMs));
 }
 
 /**
  * Creates the Schedule a reservation was made for, or finds it already created, after an interruption between the two.
- * It computes no occurrence (`storedSchedule` checks the reserved one). A missing Schedule is created only while the
- * deployment serves what the registered program needs, as a fresh one is; an existing one is read whatever it serves.
+ * It computes no occurrence (`storedSchedule` checks the reserved one).
  */
 export async function recoverBpmnDefinitionSchedule(
   request: EngineReservedDefinitionScheduleRequest,
@@ -135,11 +135,19 @@ export async function recoverBpmnDefinitionSchedule(
   const { host } = request;
   const reserved = await storedSchedule(request);
   if ("status" in reserved) return reserved;
-  if (await host.schedules.describe(reserved.expected.scheduleId) === null) {
-    const refusal = await unservedProgram(host, reserved.firing.deploymentId);
+  return createServed(host, reserved);
+}
+
+/**
+ * Creates a missing Schedule only while its deployment can be read and this one serves what the registered program needs;
+ * an existing one is read whatever became of either.
+ */
+async function createServed(host: EngineHost, schedule: PreparedSchedule): Promise<EngineDefinitionScheduleResult> {
+  if (await host.schedules.describe(schedule.expected.scheduleId) === null) {
+    const refusal = await unservedProgram(host, schedule.firing.deploymentId);
     if (refusal !== null) return refusal;
   }
-  return createOrCompare(host, reserved);
+  return createOrCompare(host, schedule);
 }
 
 /**
@@ -251,8 +259,13 @@ async function storedSchedule(request: EngineReservedDefinitionScheduleRequest):
 
 /** Why the deployment may not host the program `deploymentId` registered, or `null`. */
 async function unservedProgram(host: EngineHost, deploymentId: number): Promise<EngineDefinitionScheduleResult | null> {
-  const registered = (await host.population.deployments()).find((deployment) => deployment.deploymentId === deploymentId);
-  if (registered === undefined) throw new Error(`the population lists no deployment ${String(deploymentId)} it registered`);
+  const registered = await host.population.registered(deploymentId);
+  if (registered === null) {
+    return { status: EngineDefinitionScheduleStatus.Rejected, failure: { code: deploymentLostCode,
+      evidence: "Temporal no longer holds the registered deployment, so the occurrence could start nothing and no Schedule was created. " +
+        "Deploy the document again and create the Schedule for the new version.",
+    } };
+  }
   const program = decodeProgram(registered.program);
   if (!program.ok) throw new TypeError(`a registered program decodes: ${program.refusal}`);
   const code = engineHostRefusal(hostRequirements(program.value), host.served);

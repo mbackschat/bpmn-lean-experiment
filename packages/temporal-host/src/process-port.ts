@@ -113,8 +113,16 @@ export interface PopulationHost {
    * A caller that holds a program compares the digest: the deployment runs the registered one.
    */
   deployment(deploymentRequestId: string): Promise<DeploymentRequestRecord | null>;
-  /** Every registered deployment with its program, in deploy order; none before the first registration. */
+  /**
+   * Every registered deployment that Temporal can still tell, with its program, in deploy order; none before the first
+   * registration. A lost one is left out: its Workflow was deleted, its retention ended, or it closed where nobody can read it.
+   */
   deployments(): Promise<readonly RegisteredDeployment[]>;
+  /**
+   * The deployment that registered as `deploymentId`, with its program; `null` when it is lost. The ordinal must come from a
+   * registration's answer: the Workflow alone does not tell a deployment from one refused after its Workflow started.
+   */
+  registered(deploymentId: number): Promise<RegisteredDeployment | null>;
   /**
    * Submits a command in the population scenario contract's form, `kind` its step kind; its answer once it settled, or
    * the ingress's refusal before acceptance. Refused for good while an earlier sending could not be looked for, it fails

@@ -8,6 +8,8 @@ import { test } from "node:test";
 import type { PopulationPort, Wire } from "../src/port.ts";
 
 const population = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
+const registrations = await import(new URL("../dist/population-registration.js", import.meta.url).href) as
+  typeof import("../src/population-registration.ts");
 const registry = await import(new URL("../dist/population-registry.js", import.meta.url).href) as
   typeof import("../src/population-registry.ts");
 const carry = await import(new URL("../dist/population-carry.js", import.meta.url).href) as typeof import("../src/population-carry.ts");
@@ -18,7 +20,8 @@ const codec = await import(new URL("../dist/wire-codec.js", import.meta.url).hre
 const { keyedLookup, keyedRegistration } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
 
-const { populationCapacity, registrationCapacityCode } = population;
+const { populationCapacity } = population;
+const { registrationCapacityCode } = registrations;
 const { addressKeyCapacityCode, registryCapacity, registryShardFullCode } = registry;
 const frame = { population: "P", config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null }, rolloverEvents: null,
   continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes } as
@@ -56,13 +59,13 @@ const chain = (index: number) => `I${String(index)}`;
 test("the population counts its chains across the shards its spread fills: the 8,193rd new chain meets the count", () => {
   const { memory, commit } = waitingPopulation();
   for (let index = 0; index < populationCapacity.registrations; index += 1) assert.equal(commit(chain(index)), null, chain(index));
-  assert.equal(population.registeredChains(memory.ingress), populationCapacity.registrations);
+  assert.equal(registrations.registeredChains(memory.ingress), populationCapacity.registrations);
   const sizes = memory.shards.map((shard) => shard.registrations.length);
   assert.ok(Math.max(...sizes) < registryCapacity.registrations, `no shard is full, so the count decides: ${sizes.join(",")}`);
   assert.equal(commit("Inew"), registrationCapacityCode);
   assert.equal(commit(chain(1)), null, "a held chain still registers a later revision at the count");
   assert.equal(commit(chain(2), true), null, "and leaves");
-  assert.equal(population.registeredChains(memory.ingress), populationCapacity.registrations - 1);
+  assert.equal(registrations.registeredChains(memory.ingress), populationCapacity.registrations - 1);
   assert.equal(commit("Inext"), null, "the room it left takes the next new chain");
 });
 
@@ -93,9 +96,9 @@ test("chains of 414 distinct Message addresses reach the address-key count befor
   })));
   const fits = Math.floor(populationCapacity.addressKeys / keysEach);
   for (let index = 0; index < fits; index += 1) assert.equal(commit(chain(index)), null, chain(index));
-  assert.equal(population.registeredAddressKeys(memory.ingress), fits * keysEach);
+  assert.equal(registrations.registeredAddressKeys(memory.ingress), fits * keysEach);
   assert.equal(commit("Inew"), addressKeyCapacityCode);
-  assert.equal(population.registeredChains(memory.ingress), fits, "the refused chain holds nothing");
+  assert.equal(registrations.registeredChains(memory.ingress), fits, "the refused chain holds nothing");
   assert.ok(memory.shards.every((shard) => shard.registrationBytes < registry.shardRoom(shardFrame)));
   assert.equal(commit(chain(1), true), null, "a chain leaving frees its keys");
   assert.equal(commit("Inext"), null, "which the next chain takes");
@@ -113,26 +116,26 @@ test("a chain bringing the registered address keys to exactly 65,536 is admitted
   })));
   for (let index = 0; index < fits; index += 1) assert.equal(commit(chain(index)), null, chain(index));
   assert.equal(commit("Ilast"), null, `the last ${String(rest)} keys`);
-  assert.equal(population.registeredAddressKeys(memory.ingress), populationCapacity.addressKeys);
+  assert.equal(registrations.registeredAddressKeys(memory.ingress), populationCapacity.addressKeys);
   assert.equal(commit("Iover"), addressKeyCapacityCode);
-  assert.equal(population.registeredAddressKeys(memory.ingress), populationCapacity.addressKeys, "the refused key is not held");
+  assert.equal(registrations.registeredAddressKeys(memory.ingress), populationCapacity.addressKeys, "the refused key is not held");
 });
 
 test("a shard at its own cap refuses a new chain with its own code, though the population's count would take it", () => {
   // A planted spread that sends every chain to shard 0.
   const { memory, commit } = waitingPopulation(() => 0);
   for (let index = 0; index < registryCapacity.registrations; index += 1) assert.equal(commit(chain(index)), null, chain(index));
-  assert.ok(population.admitsNewRegistration(memory.ingress, 0), "the count admits it");
+  assert.ok(registrations.admitsNewRegistration(memory.ingress, 0), "the count admits it");
   assert.equal(commit("Inew"), registryShardFullCode);
   assert.notEqual(registryShardFullCode, registrationCapacityCode);
   assert.equal(commit(chain(3)), null, "a held chain still registers a later revision in the full shard");
-  assert.equal(population.registeredChains(memory.ingress), registryCapacity.registrations);
+  assert.equal(registrations.registeredChains(memory.ingress), registryCapacity.registrations);
 });
 
 test("near the count, a registration waits for those at their shards, so concurrent new chains never pass it", () => {
-  const near = population.withRegistered(population.emptyIngress, 3, { count: populationCapacity.registrations - 1, keys: 0, version: 1 });
-  assert.ok(population.admitsNewRegistration(near, 0));
-  assert.equal(population.admitsNewRegistration(near, 1), false, "one already at its shard may take the last place");
+  const near = registrations.withRegistered(population.emptyIngress, 3, { count: populationCapacity.registrations - 1, keys: 0, version: 1 });
+  assert.ok(registrations.admitsNewRegistration(near, 0));
+  assert.equal(registrations.admitsNewRegistration(near, 1), false, "one already at its shard may take the last place");
 });
 
 // The address-key count is one arithmetic: the keys the shards hold, those the registrations at their shards hold, each
@@ -140,12 +143,12 @@ test("near the count, a registration waits for those at their shards, so concurr
 test("the key room counts pending registrations whole and never refuses a removal or a smaller registration", () => {
   const keysOf = (count: number, tag: string, revision = 2) => keyedRegistration({ workflowId: "W", processInstanceId: "I", deploymentId: 1,
     revision, addresses: Array.from({ length: count }, (_, index) => ({ signal: { name: `${tag}${String(index)}` } })) });
-  const near = population.withRegistered(population.emptyIngress, 0, { count: 10, keys: populationCapacity.addressKeys - 10, version: 1 });
-  assert.equal(population.addressKeyRoom(near, 0), 10);
-  assert.equal(population.addressKeyRoom(near, 6), 4, "a registration at its shard holds its keys whole");
-  assert.ok(population.registrationProceeds(near, { registrations: 0, keys: 0 }, 12), "alone it proceeds, and its shard decides");
-  assert.ok(population.registrationProceeds(near, { registrations: 1, keys: 6 }, 4), "beside one at its shard, within the room left");
-  assert.equal(population.registrationProceeds(near, { registrations: 1, keys: 6 }, 5), false, "past it, it waits");
+  const near = registrations.withRegistered(population.emptyIngress, 0, { count: 10, keys: populationCapacity.addressKeys - 10, version: 1 });
+  assert.equal(registrations.addressKeyRoom(near, 0), 10);
+  assert.equal(registrations.addressKeyRoom(near, 6), 4, "a registration at its shard holds its keys whole");
+  assert.ok(registrations.registrationProceeds(near, { registrations: 0, keys: 0 }, 12), "alone it proceeds, and its shard decides");
+  assert.ok(registrations.registrationProceeds(near, { registrations: 1, keys: 6 }, 4), "beside one at its shard, within the room left");
+  assert.equal(registrations.registrationProceeds(near, { registrations: 1, keys: 6 }, 5), false, "past it, it waits");
   const [held] = registry.shardRegister(shardFrame, registry.emptyShard, keysOf(10, "a", 1), true, registrationCapacityCode, 10);
   for (const room of [0, -5]) {
     const [smaller, shrunk] = registry.shardRegister(shardFrame, held, keysOf(9, "b"), true, registrationCapacityCode, room);
@@ -167,12 +170,12 @@ test("the count takes each shard's latest count, so a retried registration and a
   assert.deepEqual(retried, { count: 1, keys: 1, version: 1, refused: null }, "the retry changed nothing");
   assert.equal(twice, once);
   const [, second] = registry.shardRegister(shardFrame, once, keyedRegistration({ ...registration, workflowId: "W2" }), true, registrationCapacityCode, populationCapacity.addressKeys);
-  let state = population.withRegistered(population.emptyIngress, 0, first);
-  state = population.withRegistered(state, 0, retried);
-  state = population.withRegistered(state, 0, second);
-  state = population.withRegistered(state, 0, first);
-  assert.equal(population.registeredChains(state), 2);
-  assert.equal(population.registeredChains(population.withRegistered(state, 15, first)), 3, "shards count apart");
+  let state = registrations.withRegistered(population.emptyIngress, 0, first);
+  state = registrations.withRegistered(state, 0, retried);
+  state = registrations.withRegistered(state, 0, second);
+  state = registrations.withRegistered(state, 0, first);
+  assert.equal(registrations.registeredChains(state), 2);
+  assert.equal(registrations.registeredChains(registrations.withRegistered(state, 15, first)), 3, "shards count apart");
 });
 
 test("a full shard's registrations stay within its byte room, and one that would pass it is refused with the continuation code", () => {

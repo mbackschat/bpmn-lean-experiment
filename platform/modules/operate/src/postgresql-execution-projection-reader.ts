@@ -320,16 +320,13 @@ function decodeSelection(
   exported: boolean,
   headRevision: number,
 ): Readonly<{ batches: readonly CommittedTransitionBatch[]; throughRevision: number; refusesCursor: boolean }> {
-  const batches = decodeBatches(rows.filter((row) => row.lies_around === false));
+  const batches = decodeBatches(rows.filter((row) => row.lies_around === false), identity, headRevision);
   const refused = { batches: [], throughRevision: afterRevision, refusesCursor: true };
   if (afterRevision > headRevision) return refused;
-  if (
-    afterRevision < headRevision && batches[0]?.fromRevision !== afterRevision &&
-    liesInRetainedBatch(rows.filter((row) => row.lies_around === true), identity, afterRevision, headRevision)
-  ) {
-    return refused;
-  }
-  let throughRevision = afterRevision;
+  const around = afterRevision < headRevision && batches[0]?.fromRevision !== afterRevision
+    ? batchAround(rows.filter((row) => row.lies_around === true), identity, afterRevision, headRevision)
+    : null;
+  let throughRevision = around?.throughRevision ?? afterRevision;
   for (const batch of batches) {
     if (batch.fromRevision !== throughRevision) throw new TypeError("a retained execution batch is missing");
     ({ throughRevision } = batch);
@@ -337,7 +334,7 @@ function decodeSelection(
   if (throughRevision !== headRevision && (exported || throughRevision > headRevision || batches.length !== (limit ?? defaultPageLimit))) {
     throw new TypeError("the retained execution batches do not end at the head");
   }
-  return { batches, throughRevision, refusesCursor: false };
+  return around === null ? { batches, throughRevision, refusesCursor: false } : refused;
 }
 
 function decodeExactRegistration(row: ExecutionReadRow, populationHead: number) {
@@ -404,19 +401,12 @@ function decodeHeader(
   return { headRevision, producerHeadRevision, whole, observedAtEpochMs };
 }
 
-/** Whether `cursor` lies inside the retained batch of `rows`, whose columns, payload and records must agree on it. */
-function liesInRetainedBatch(rows: readonly ExecutionReadRow[], identity: PublicationIdentity, cursor: number, headRevision: number): boolean {
-  const [batch] = decodeBatches(rows);
-  if (batch === undefined) return false;
-  decodeExecutionPublicationPage({
-    ...identity,
-    requestedAfterRevision: batch.fromRevision,
-    pageThroughRevision: batch.throughRevision,
-    headRevision,
-    batches: [batch],
-    current: null,
-  }, { ...identity, afterRevision: batch.fromRevision, limit: 1 });
-  return batch.fromRevision < cursor && cursor < batch.throughRevision;
+/** The retained batch of `rows` when `cursor` lies inside it, else `null`. */
+function batchAround(
+  rows: readonly ExecutionReadRow[], identity: PublicationIdentity, cursor: number, headRevision: number,
+): CommittedTransitionBatch | null {
+  const [batch] = decodeBatches(rows, identity, headRevision);
+  return batch !== undefined && batch.fromRevision < cursor && cursor < batch.throughRevision ? batch : null;
 }
 
 /** A batch whose redundant columns agree with its payload. */
@@ -432,7 +422,8 @@ function decodeBatch(row: Pick<ExecutionReadRow, "from_revision" | "through_revi
   return batch;
 }
 
-function decodeBatches(rows: readonly ExecutionReadRow[]): CommittedTransitionBatch[] {
+/** The batches of `rows`, each in the published form, at or before the head, and in agreement with its columns and records. */
+function decodeBatches(rows: readonly ExecutionReadRow[], identity: PublicationIdentity, headRevision: number): CommittedTransitionBatch[] {
   const batches: CommittedTransitionBatch[] = [];
   const seen = new Set<number>();
   for (const row of rows) {
@@ -440,6 +431,14 @@ function decodeBatches(rows: readonly ExecutionReadRow[]): CommittedTransitionBa
     const fromRevision = nonnegative(row.from_revision, "batch from revision");
     if (seen.has(fromRevision)) continue;
     const batch = decodeBatch(row);
+    decodeExecutionPublicationPage({
+      ...identity,
+      requestedAfterRevision: batch.fromRevision,
+      pageThroughRevision: batch.throughRevision,
+      headRevision,
+      batches: [batch],
+      current: null,
+    }, { ...identity, afterRevision: batch.fromRevision, limit: 1 });
     const records = rows.filter((candidate) =>
       candidate.batch_from_revision !== null &&
       nonnegative(candidate.batch_from_revision, "record batch cursor") === fromRevision

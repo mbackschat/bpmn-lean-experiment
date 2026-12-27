@@ -20,6 +20,8 @@ import { advancedPastRecords, answeredAndRecorded } from "./fixtures/records.ts"
 import { firstDisagreement } from "./large-values.ts";
 
 const population = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
+const registrations = await import(new URL("../dist/population-registration.js", import.meta.url).href) as
+  typeof import("../src/population-registration.ts");
 const carry = await import(new URL("../dist/population-carry.js", import.meta.url).href) as typeof import("../src/population-carry.ts");
 const { emptyKeyShard: keys0, keyShardRead, keyShardWrite, noRecords } =
   await import(new URL("../dist/population-keys.js", import.meta.url).href) as typeof import("../src/population-keys.ts");
@@ -44,7 +46,7 @@ const advance = (kernel: PopulationPort<never, never, Wire>, state: IngressState
 const answerWith = (kernel: PopulationPort<never, never, Wire>, state: IngressState, given: import("../src/population.ts").Answer) =>
   answeredAndRecorded(population, kernel, frame, state, given, populationCapacity.receivers);
 const registerDeployment = (kernel: PopulationPort<never, never, Wire>, state: IngressState, ...rest: [string, string,
-  import("../src/population.ts").DeploymentCandidate, number]) => population.registerDeployment(kernel, frame, state, noRecords, ...rest);
+  import("../src/population-registration.ts").DeploymentCandidate, number]) => registrations.registerDeployment(kernel, frame, state, noRecords, ...rest);
 /** A command accepted for the queue, as `[state, ticket]`, or `[state, null]` when the ingress refused it. */
 function enqueueCommand(state: IngressState, commandId: string, kind: string, command: JsonValue, digest: string): readonly [IngressState, number | null] {
   const enqueued = population.enqueueCommand(frame, state, commandId, kind, command, digest, []);
@@ -145,11 +147,11 @@ test("a deployment request answers once, conflicts with other content, and super
   let state: import("../src/population.ts").IngressState<Wire> = { ...emptyIngress, timers: [[1, 0, 60_000, []]] };
   // As the ingress registers a request: its shard's record, if any, answers it; otherwise the ingress decides.
   let records: import("../src/population-keys.ts").DeploymentRequestRecord[] = [];
-  const deploy = (deploymentRequestId: string, digest: string, candidate: import("../src/population.ts").DeploymentCandidate, atMs: number) => {
+  const deploy = (deploymentRequestId: string, digest: string, candidate: import("../src/population-registration.ts").DeploymentCandidate, atMs: number) => {
     const known = records.find((record) => record.deploymentRequestId === deploymentRequestId) ?? null;
     const read = "summary" in candidate ? keyShardRead(keys, { keys: [String(candidate.summary)], names: [] }) : noRecords;
-    const registered = population.requestAnswered(state, digest,
-      population.registerDeployment(kernel, frame, state, read, deploymentRequestId, digest, candidate, atMs), known, null);
+    const registered = registrations.requestAnswered(state, digest,
+      registrations.registerDeployment(kernel, frame, state, read, deploymentRequestId, digest, candidate, atMs), known, null);
     state = registered.state;
     if (registered.writes !== null) [keys] = keyShardWrite(keys, registered.writes);
     if (registered.writes !== null) records = [...records, ...registered.writes.requests];
@@ -159,12 +161,12 @@ test("a deployment request answers once, conflicts with other content, and super
   assert.deepEqual(deployed, { deploymentId: 1, versions: [["Orders", 1]], deployedAtMs: 0 });
   const first = state;
   assert.deepEqual(deploy("r1", "d1", orders, 5), deployed);
-  assert.deepEqual(deploy("r1", "other", orders, 5), { refused: population.deploymentRequestConflictCode });
+  assert.deepEqual(deploy("r1", "other", orders, 5), { refused: registrations.deploymentRequestConflictCode });
   assert.equal(state, first, "a repeated request changes nothing");
   const refusal = deploy("r2", "d2", { refused: "deployment.messageStartName" }, 5);
   assert.deepEqual(refusal, { refused: "deployment.messageStartName" });
   assert.equal(state.deployments, 2, "a refused deployment takes its ordinal");
-  assert.deepEqual(population.registeredDeploymentIds(state), [1]);
+  assert.deepEqual(registrations.registeredDeploymentIds(state), [1]);
   assert.equal(state.timers.length, 1);
   assert.deepEqual(deploy("r3", "d3", orders, 10), { deploymentId: 3, versions: [["Orders", 3]], deployedAtMs: 10 });
   assert.deepEqual(deploy("r2", "d2", { refused: "deployment.messageStartName" }, 15), refusal, "a refused request answers alike");

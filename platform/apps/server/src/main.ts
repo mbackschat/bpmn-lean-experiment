@@ -42,6 +42,8 @@ export async function runPlatformServer(
     resolveStopped = resolve;
     rejectStopped = reject;
   });
+  // A signal during a listen that fails settles this before anybody awaits it; that path reports the close by itself.
+  stopped.catch(() => undefined);
   const stop = (): void => {
     shutdown ??= runtime.close();
     void shutdown.then(resolveStopped!, rejectStopped!);

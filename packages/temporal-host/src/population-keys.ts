@@ -10,7 +10,7 @@
  */
 import { canonicalJson } from "./canonical-json.js";
 import { canonicalBytes } from "./capacity.js";
-import type { DeploymentAnswer } from "./population.js";
+import type { DeploymentAnswer } from "./population-registration.js";
 import type { KeyRecord } from "./port.js";
 
 export type { KeyRecord } from "./port.js";

@@ -252,6 +252,22 @@ test("a missing Schedule is created only while the deployment serves the registe
   assert.deepEqual(await pauseBpmnDefinitionSchedule({ ...selected, host: reduced }), { status: EngineDefinitionScheduleStatus.Pending, paused: true });
 });
 
+test("a missing Schedule of a deployment Temporal no longer holds is not created, whatever other deployment is lost beside it", async () => {
+  const host = testHost();
+  const reserved = await request(host);
+  const losing = (lost: number) => ({ ...host, population: { ...host.population,
+    deployments: () => Promise.reject(new Error("one Schedule reads one deployment")),
+    registered: async (id: number) => id === lost ? null : host.population.registered(id) } });
+  for (const operation of [createBpmnDefinitionSchedule, recoverBpmnDefinitionSchedule]) {
+    const refused = await operation({ ...reserved, host: losing(1) });
+    assert.equal(refused.status === EngineDefinitionScheduleStatus.Rejected && refused.failure.code, "host.population.deploymentLost");
+    assert.deepEqual(host.schedules.created, []);
+  }
+  const pending = { status: EngineDefinitionScheduleStatus.Pending, paused: false };
+  assert.deepEqual(await recoverBpmnDefinitionSchedule({ ...reserved, host: losing(2) }), pending);
+  assert.deepEqual(await createBpmnDefinitionSchedule({ ...reserved, host: losing(1) }), pending, "one that exists is told, whatever is lost since");
+});
+
 test("pause expects the Schedule paused afterwards; delete removes one that is not held", async () => {
   const host = testHost();
   await createBpmnDefinitionSchedule(await request(host));

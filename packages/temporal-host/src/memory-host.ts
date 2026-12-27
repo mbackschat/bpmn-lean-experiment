@@ -53,11 +53,8 @@ import { historyBudget } from "./population-history.js";
 import type { DeploymentRequestRecord } from "./population-keys.js";
 import { MemoryPopulation, type PopulationChain, type PopulationChains } from "./population-memory.js";
 import { populationPort } from "./population-port.js";
-import {
-  configurationConflict,
-  populationCapacity,
-  registeredDeploymentIds,
-} from "./population.js";
+import { configurationConflict, populationCapacity } from "./population.js";
+import { registeredDeploymentIds } from "./population-registration.js";
 
 export { MemoryPopulation, heldChains, type PopulationChain, type PopulationChains } from "./population-memory.js";
 export { populationPort } from "./population-port.js";
@@ -229,6 +226,10 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         const held = this.#populations.get(name);
         return held === undefined ? [] : registeredDeploymentIds(held.driver.ingress).map((deploymentId) =>
           ({ deploymentId, program: held.programs.get(deploymentId)?.wire ?? null }));
+      },
+      registered: async (deploymentId): Promise<RegisteredDeployment | null> => {
+        const program = this.#populations.get(name)?.programs.get(deploymentId);
+        return program === undefined ? null : { deploymentId, program: program.wire };
       },
       command: async (kind, command): Promise<CommandAnswer | PopulationRefusal> => {
         const { driver } = held();

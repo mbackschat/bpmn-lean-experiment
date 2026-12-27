@@ -82,8 +82,15 @@ export enum EngineDeploymentStatus {
    * arrive and be taken. So it is no verdict to store. The same registration may be made again, once its cause is gone.
    */
   Undecided = "undecided",
+  /**
+   * This engine makes no program it can register of the stored source, and the population holds no record of the version.
+   * An engine that compiled it otherwise may have sent it before, and that sending may still arrive, so this is no
+   * verdict on the version either; but no repeat to this engine ends it.
+   */
+  Unproducible = "unproducible",
   /** The population had no room for the registration at that moment; the same registration may be made again. */
   NotTaken = "notTaken",
+  /** The bytes are not those the version was stored with. */
   IntegrityFailure = "integrityFailure",
 }
 
@@ -114,19 +121,27 @@ export type EngineDeploymentResult =
       deployedAtMs: number;
     }>
   | Readonly<{
-      status: EngineDeploymentStatus.Refused | EngineDeploymentStatus.Undecided | EngineDeploymentStatus.IntegrityFailure;
+      status: EngineDeploymentStatus.Refused | EngineDeploymentStatus.Undecided | EngineDeploymentStatus.Unproducible |
+        EngineDeploymentStatus.IntegrityFailure;
       failure: EngineFailure;
     }>
   | Readonly<{ status: EngineDeploymentStatus.NotTaken; code: string }>;
 
-/** Recompiles the stored version, checks it is what the platform stored, and registers it with the population. */
+/**
+ * Recompiles the stored version, checks it is what the platform stored, and registers it with the population. A version
+ * this engine cannot register is looked up by the identity it was stored with, since an engine that compiled it otherwise
+ * may have registered it.
+ */
 export async function registerEngineDeployment(request: EngineDeploymentRequest): Promise<EngineDeploymentResult> {
   const { host } = request;
   const compiled = await compileStored(request);
-  if ("status" in compiled) return compiled;
-  if (canonicalBytes(compiled.program) > chainCapacity.programBytes) {
-    const code = capacityCode(CapacityBound.Program);
-    return { status: EngineDeploymentStatus.Refused, failure: { code, evidence: `The program exceeds the host's byte bound (${code}).` } };
+  if ("status" in compiled) {
+    if (compiled.status === EngineDeploymentStatus.IntegrityFailure) return compiled;
+    const { profile, sourceOverlay: overlay } = request;
+    const record = await host.population.deployment(engineDeploymentRequestId({
+      ref: { definitionKey: request.expectedProcessId, version: request.version, sha256: request.expectedSha256 },
+      profile: profile.id, sourceOverlay: overlay == null ? null : { id: overlay.id, sha256: overlay.sha256 } }));
+    return record === null ? compiled : decided(record.answer);
   }
   const deploymentRequestId = engineDeploymentRequestId(compiled.compilation.definition);
   let answer;
@@ -145,19 +160,20 @@ export async function registerEngineDeployment(request: EngineDeploymentRequest)
   const conflicting = "refused" in answer && answer.refused === deploymentRequestConflictCode;
   const registered = !("refused" in answer) ? answer
     : conflicting ? (await host.population.deployment(deploymentRequestId))?.answer ?? null : answer.earlier ?? null;
-  if (registered === null || "refused" in registered) {
-    const code = registered?.refused ?? (answer as { readonly refused: string }).refused;
-    return registered !== null || !conflicting && registrationRefusedForGood(code)
-      ? { status: EngineDeploymentStatus.Refused, failure: { code, evidence: `The population refused the deployment (${code}).` } }
-      : { status: EngineDeploymentStatus.Undecided, failure: { code,
-          evidence: `The population refused this sending of the registration (${code}), which decides nothing about the version.` } };
+  if (registered !== null) return decided(registered);
+  const code = (answer as { readonly refused: string }).refused;
+  return !conflicting && registrationRefusedForGood(code) ? decided({ refused: code })
+    : { status: EngineDeploymentStatus.Undecided, failure: { code,
+        evidence: `The population refused this sending of the registration (${code}), which decides nothing about the version.` } };
+}
+
+/** The result of a registration the population decided. */
+function decided(answer: DeploymentAnswer): EngineDeploymentResult {
+  if ("refused" in answer) {
+    return { status: EngineDeploymentStatus.Refused, failure: { code: answer.refused, evidence: `The population refused the deployment (${answer.refused}).` } };
   }
-  return {
-    status: EngineDeploymentStatus.Registered,
-    deploymentId: registered.deploymentId,
-    versions: registered.versions,
-    deployedAtMs: registered.deployedAtMs,
-  };
+  const { deploymentId, versions, deployedAtMs } = answer;
+  return { status: EngineDeploymentStatus.Registered, deploymentId, versions, deployedAtMs };
 }
 
 /**
@@ -287,18 +303,23 @@ async function compileStored(request: EngineDeploymentRequest): Promise<Compiled
   });
   if (!("program" in read)) {
     const failure = storedCompilationFailure(read, EngineDeploymentIntegrityCode.CompilationRejected);
-    return { status: readingLimitCodes.has(failure.code) ? EngineDeploymentStatus.Undecided : EngineDeploymentStatus.IntegrityFailure, failure };
+    return { status: sha256Hex(request.bytes) !== expectedSha256 ? EngineDeploymentStatus.IntegrityFailure
+      : readingLimitCodes.has(failure.code) ? EngineDeploymentStatus.Undecided : EngineDeploymentStatus.Unproducible, failure };
   }
   const compiled = atVersion(read, version);
   const { source, definition } = compiled.compilation;
   if (source.id !== sourceId || source.sha256 !== expectedSha256 || definition.ref.definitionKey !== expectedProcessId ||
       definition.profile !== profile.id) {
-    return integrityFailure(EngineDeploymentIntegrityCode.IdentityDrift,
+    return unproducible(EngineDeploymentIntegrityCode.IdentityDrift,
       "Compiled source and definition identity did not match the stored definition version.");
+  }
+  if (canonicalBytes(compiled.program) > chainCapacity.programBytes) {
+    const code = capacityCode(CapacityBound.Program);
+    return unproducible(code, `The program exceeds the host's byte bound (${code}).`);
   }
   return compiled;
 }
 
-function integrityFailure(code: EngineDeploymentIntegrityCode, evidence: string): Failed {
-  return { status: EngineDeploymentStatus.IntegrityFailure, failure: { code, evidence } };
+function unproducible(code: string, evidence: string): Failed {
+  return { status: EngineDeploymentStatus.Unproducible, failure: { code, evidence } };
 }

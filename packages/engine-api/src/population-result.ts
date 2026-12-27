@@ -76,6 +76,13 @@ export type EnginePopulationResolution =
   | Readonly<{ kind: EnginePopulationResolutionKind.Rejected | EnginePopulationResolutionKind.Unsupported; code: string }>;
 
 /**
+ * The registered deployments that a Signal thrown while the command was answered could not ask, since Temporal no longer
+ * holds them: a start by this Signal may be missing among the entries. Whether one is, nobody can tell. `first` is the
+ * lowest `deploymentId` of the `count` deployments; of several Signals the one is meant that could not ask the most.
+ */
+export type EngineLostDeployments = Readonly<{ count: number; first: number }>;
+
+/**
  * A settled command: `ingressOrdinal` numbers the population's commands in arrival order from 1. A repeated command
  * answers the recorded resolution under the next ordinal; read back, the result has the first.
  */
@@ -83,6 +90,8 @@ export type EnginePopulationCommandResult = Readonly<{
   commandId: string;
   ingressOrdinal: number;
   resolution: EnginePopulationResolution;
+  /** Present only when there was one, see `EngineLostDeployments`. */
+  lostDeployments?: EngineLostDeployments;
 }>;
 
 export enum EnginePopulationResultStatus {
@@ -120,7 +129,14 @@ export function populationCommandResult(host: EngineHost, answer: CommandAnswer)
     commandId: answer.commandId,
     ingressOrdinal: answer.ordinal,
     resolution: resolutionOf(host.population.population, answer),
+    ...(answer.lostDeployments === undefined ? {} : { lostDeployments: lostDeployments(answer.lostDeployments) }),
   };
+}
+
+function lostDeployments(json: unknown): EngineLostDeployments {
+  const lost = { count: natural(json, "count"), first: natural(json, "first") };
+  if (lost.count === 0 || lost.first === 0) throw new TypeError("a population result's lost deployments name at least one");
+  return lost;
 }
 
 function text(json: unknown, key: string): string {

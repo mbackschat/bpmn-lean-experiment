@@ -9,20 +9,31 @@ import { defaultBounds } from "@bpmn-lean/kernel";
 
 import { canonicalBytes } from "./capacity.js";
 import type { Answer, ChainSignals } from "./population.js";
+import { bothLost, type AskedDeployments } from "./population-lost.js";
 import type { JsonValue, MessageScan, Wire } from "./port.js";
 import { expandStrings, internStrings } from "./wire-codec.js";
 
 /**
- * The bytes of entries one page holds: entries join a page while it stays within this, and a page holds at least one,
- * so an entry is never split. One entry is one chain's or one deployment's Query answer.
+ * The bytes of entries one page holds: entries join a page while it stays within this, and its first joins whatever it
+ * weighs, so an entry is never split. One entry is one chain's or one deployment's Query answer.
  */
 export const scanPageBytes = 1_048_576;
+
+/**
+ * The Workflows one page asks at most, chains and deployments together, whether they answer an entry or nothing: a page
+ * is one attempt of an Activity, whose time ends after a minute and whose next attempt begins the page again, so a page
+ * that needs longer never ends and holds every command behind it. A Worker that no longer caches an instance took 43 ms
+ * to answer for it (measured 2026-12-27, instances of ten inputs), so 256 of them take 11 s and, beside the 256 registry
+ * shards a page may look up, were those as slow, 22 s; the rest is for longer histories and slower Workers. A smaller
+ * count would only add pages, each recorded in the ingress's history (`population-history.ts`).
+ */
+export const scanPageWorkflows = 256;
 
 /** The most canonical JSON writes for a string of `bytes` UTF-8 bytes: six for a control character, and its quotes. */
 const widestString = (bytes: number): number => 6 * bytes + 2;
 
 /**
- * The most a page adds around its entries: the answer's kind and lists, and the cursor. The wider cursor is a snapshot's,
+ * The most a page adds around its entries: the answer's kind, lists and lost deployments, and the cursor. The wider cursor is a snapshot's,
  * an instance identity at the kernel's bound and a Workflow ID at Temporal's (`limit.maxIDLength`, 1,000 bytes); a whole
  * read's (`ScanCursor`) names the Workflow ID alone.
  */
@@ -30,9 +41,10 @@ export const scanPageEnvelopeBytes = 256 + widestString(defaultBounds.instanceId
 
 /**
  * Where a scan's next page starts: the chains of registry shard `shard` past the Workflow ID `after`, or from its first
- * when `null`, then the later shards, then the named deployments from index `deployment` on. A full page names the last
- * chain before the one it had no room for, which the next page asks again with those after it; so a scan keeps at most
- * one answer of a chain, whether the chain registers, leaves or returns between two pages (`LookupPage`).
+ * when `null`, then the later shards, then the named deployments from index `deployment` on. A page that asked its count
+ * of Workflows names the last it asked, and a full one the last chain before the one it had no room for, which the next
+ * page asks again with those after it; so a scan keeps at most one answer of a chain, whether the chain registers, leaves
+ * or returns between two pages (`LookupPage`).
  */
 export interface ScanCursor {
   readonly shard: number;
@@ -71,7 +83,7 @@ export type PackedMessageScan = Exclude<MessageScan, { readonly kind: "receivers
 /** A scan page's answer as it travels: each chain's receivers packed. */
 export type PackedScanAnswer =
   | Exclude<ScanAnswer, { readonly kind: "signalScan" | "messageScan" }>
-  | { readonly kind: "signalScan"; readonly chains: readonly PackedChainSignals[]; readonly starts: Extract<ScanAnswer, { kind: "signalScan" }>["starts"] }
+  | AskedDeployments & { readonly kind: "signalScan"; readonly chains: readonly PackedChainSignals[]; readonly starts: Extract<ScanAnswer, { kind: "signalScan" }>["starts"] }
   | { readonly kind: "messageScan"; readonly chains: readonly { readonly workflowId: string; readonly scan: PackedMessageScan }[] };
 
 export function packMessageScan(scan: MessageScan): PackedMessageScan {
@@ -97,10 +109,23 @@ export interface ScanPage {
   readonly next: ScanCursor | null;
 }
 
-/** One page's entries so far, counted as they join it. */
+/** What one page holds and asked so far; it may end without an entry, once it asked `scanPageWorkflows` that answer none. */
 export class PageFill {
   private entries = 0;
   private bytes = 0;
+  private asked = 0;
+
+  /** Whether the page asks no further Workflow. */
+  get spent(): boolean {
+    return this.asked >= scanPageWorkflows;
+  }
+
+  /** The first of `workflows` that the page may still ask, counted as asked. */
+  ask<W>(workflows: readonly W[]): readonly W[] {
+    const taken = workflows.slice(0, scanPageWorkflows - this.asked);
+    this.asked += taken.length;
+    return taken;
+  }
 
   /**
    * Whether `entry` joins the page within `scanPageBytes`, or as its first entry; a joining entry is counted with the
@@ -170,12 +195,12 @@ function joinedPair(left: ScanAnswer, right: ScanAnswer): ScanAnswer {
   const mismatch = (): never => { throw new TypeError(`a ${left.kind} scan answered a ${right.kind} page`); };
   switch (left.kind) {
     case "signalScan":
-      return right.kind === "signalScan" ? { kind: left.kind, chains: [...left.chains, ...right.chains], starts: [...left.starts, ...right.starts] } : mismatch();
+      return right.kind === "signalScan" ? { kind: left.kind, chains: [...left.chains, ...right.chains], starts: [...left.starts, ...right.starts], ...bothLost(left, right) } : mismatch();
     case "messageScan":
       return right.kind === "messageScan" ? { kind: left.kind, chains: [...left.chains, ...right.chains] } : mismatch();
     case "messageStarts":
-      return right.kind === "messageStarts" ? { kind: left.kind, starts: [...left.starts, ...right.starts] } : mismatch();
+      return right.kind === "messageStarts" ? { kind: left.kind, starts: [...left.starts, ...right.starts], ...bothLost(left, right) } : mismatch();
     case "conditionalStarts":
-      return right.kind === "conditionalStarts" ? { kind: left.kind, starts: [...left.starts, ...right.starts] } : mismatch();
+      return right.kind === "conditionalStarts" ? { kind: left.kind, starts: [...left.starts, ...right.starts], ...bothLost(left, right) } : mismatch();
   }
 }
