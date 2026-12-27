@@ -108,8 +108,11 @@ export interface DefinitionScheduleRepository {
   listForDefinition(
     reference: DefinitionReference,
   ): Promise<ReadonlyArray<DefinitionScheduleRecord>>;
-  /** The open rows by identity alone, so that one that does not decode is found and reported by itself. */
-  listForReconciliation(): Promise<ReadonlyArray<DefinitionScheduleReference>>;
+  /**
+   * The open rows by identity alone, so that one that does not decode is found and reported by itself; an identity that
+   * itself cannot be read goes to `reportUnreadable`.
+   */
+  listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<DefinitionScheduleReference>>;
   compareAndSet(
     reference: DefinitionScheduleReference,
     expected: DefinitionScheduleState,

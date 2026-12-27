@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { test } from "node:test";
 
 import {
   answerWithinAttempt,
+  columnKey,
   LeaseMutationResult,
   PostgresqlRecoveryLeaseStore,
+  RecoveryCandidatePager,
   RecoveryHandlerOutcomeKind,
   RecoveryLoop,
 } from "../dist/index.js";
@@ -275,6 +278,26 @@ test("binds guarded intermediate applies to the current lease without spanning e
   assert.deepEqual(store.intermediateLeaseTokens, [lease(1).leaseToken]);
 });
 
+test("an item whose key cannot be recovered fails for good unseen by the handler, and its sibling is served", async () => {
+  const [key] = await new RecoveryCandidatePager().page(
+    { query: async () => ({ rowCount: 1, rows: [{ id: new Uint8Array(4_097), wrapped: false }] }) } as never,
+    { family: "test", text: "", key: columnKey("id") }, 1);
+  assert(key !== undefined);
+  const store = new FakeLeaseStore([{ ...lease(1), itemKey: key }, lease(2)]);
+  const handled: Uint8Array[] = [];
+  const loop = new RecoveryLoop(store, loopOptions({
+    handle: async ({ itemKey }) => {
+      handled.push(itemKey);
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined };
+    },
+  }));
+  assert.deepEqual(await loop.runOnce(), { claimed: 2, completed: 1, retried: 0, permanentlyFailed: 1, leaseLost: 0, errors: 0 });
+  assert.deepEqual(handled, [lease(2).itemKey]);
+  assert.deepEqual(store.failures.map(({ failureCode }) => failureCode), ["unrecoverableKey"]);
+  const digest = createHash("sha256").update(new Uint8Array(4_097)).digest("hex");
+  assert.match(new TextDecoder().decode(store.failures[0]?.failureEvidence), new RegExp(digest, "u"));
+});
+
 test("a timed-out handler retries while unrelated work completes", async () => {
   const store = new FakeLeaseStore([lease(1), lease(2)]);
   const never = new Promise<never>(() => undefined);
@@ -398,6 +421,7 @@ class FakeLeaseStore implements RecoveryLeaseStore {
   maximumOutcomeTransactions = 0;
   readonly intermediateLeaseTokens: string[] = [];
   readonly retryDelaysMs: number[] = [];
+  readonly failures: FailLeaseInput[] = [];
 
   constructor(leases: readonly RecoveryLease[]) {
     this.#leases = leases;
@@ -441,8 +465,9 @@ class FakeLeaseStore implements RecoveryLeaseStore {
 
   async fail(
     _lease: RecoveryLease,
-    _input: FailLeaseInput,
+    input: FailLeaseInput,
   ): Promise<LeaseMutationResult> {
+    this.failures.push(input);
     return await this.#inOutcomeTransaction(async () => undefined);
   }
 

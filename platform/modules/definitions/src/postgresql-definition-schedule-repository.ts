@@ -3,6 +3,7 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
+import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { DefinitionReference } from "./contracts.js";
 import {
@@ -142,7 +143,7 @@ export class PostgresqlDefinitionScheduleRepository
     });
   }
 
-  async listForReconciliation(): Promise<ReadonlyArray<DefinitionScheduleReference>> {
+  async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<DefinitionScheduleReference>> {
     const result = await this.#runtime.query({
       text: `
         SELECT process_id, version, schedule_id FROM bpmn_platform.definition_schedules
@@ -151,7 +152,7 @@ export class PostgresqlDefinitionScheduleRepository
         ORDER BY process_id ASC, version ASC, schedule_id ASC
       `,
     });
-    return result.rows.map(decodeReference);
+    return readableItems(result.rows, decodeReference, reportUnreadable);
   }
 
   async compareAndSet(

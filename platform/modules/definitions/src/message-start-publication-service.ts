@@ -113,7 +113,7 @@ export class MessageStartPublicationService {
    */
   async reconcileAll(options: StartRecoveryOptions): Promise<void> {
     await recoverAtStart(
-      await this.#dependencies.publications.listForReconciliation(),
+      await this.#dependencies.publications.listForReconciliation(options.reportFailure),
       (publicationId) => this.reconcilePublication(publicationId),
       options,
     );

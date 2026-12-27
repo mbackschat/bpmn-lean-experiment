@@ -1,5 +1,6 @@
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
+import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
 
 import type {
   DefinitionMessageStartCapability,
@@ -102,7 +103,7 @@ export class PostgresqlMessageStartPublicationRepository
     return row === undefined ? null : requireOwnPublication(publicationId, decodeRecord(row));
   }
 
-  async listForReconciliation(): Promise<ReadonlyArray<string>> {
+  async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>> {
     const result = await this.#runtime.query({
       text: `
         SELECT publication_id FROM bpmn_platform.message_start_publications
@@ -110,7 +111,7 @@ export class PostgresqlMessageStartPublicationRepository
         ORDER BY publication_id ASC
       `,
     });
-    return result.rows.map((row) => requireNonemptyByteText(row, "publication_id"));
+    return readableItems(result.rows, (row) => requireNonemptyByteText(row, "publication_id"), reportUnreadable);
   }
 
   async compareAndSet(

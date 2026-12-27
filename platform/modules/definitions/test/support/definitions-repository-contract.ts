@@ -365,7 +365,7 @@ export function registerDefinitionsRepositoryContract(
         (await messages.get(first.publicationId))?.state,
         MessageStartPublicationState.Accepted,
       );
-      assert.deepEqual(await messages.listForReconciliation(), [first.publicationId]);
+      assert.deepEqual(await messages.listForReconciliation((error) => { throw error; }), [first.publicationId]);
     });
   });
 }

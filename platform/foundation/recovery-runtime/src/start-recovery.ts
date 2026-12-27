@@ -32,3 +32,20 @@ export async function recoverAtStart<Item>(
     clearTimeout(timer);
   }
 }
+
+/** The items `decode` reads from `rows`; a row it cannot read is reported by itself and holds up no other. */
+export function readableItems<Row, Item>(
+  rows: Iterable<Row>,
+  decode: (row: Row) => Item,
+  reportUnreadable: (error: unknown) => void,
+): readonly Item[] {
+  const items: Item[] = [];
+  for (const row of rows) {
+    try {
+      items.push(decode(row));
+    } catch (error: unknown) {
+      reportUnreadable(error);
+    }
+  }
+  return items;
+}

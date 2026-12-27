@@ -113,7 +113,7 @@ test("persists the closed lifecycle and refuses stale or dispatch-restoring CAS"
       ))?.state,
       MessageStartPublicationState.IntegrityFailure,
     );
-    assert.deepEqual(await repository.listForReconciliation(), []);
+    assert.deepEqual(await repository.listForReconciliation((error) => { throw error; }), []);
   });
 });
 
@@ -127,7 +127,7 @@ test("a row that does not decode is found by its identity for recovery", async (
     await repository.reserve(record("sound", 2));
     database.prepare("UPDATE message_start_publications SET start_capabilities_json = '[]' WHERE publication_id = 'broken'").run();
 
-    assert.deepEqual(await repository.listForReconciliation(), ["broken", "sound"]);
+    assert.deepEqual(await repository.listForReconciliation((error) => { throw error; }), ["broken", "sound"]);
     await assert.rejects(repository.get("broken"));
     assert.equal((await repository.get("sound"))?.state, MessageStartPublicationState.Reserved);
   } finally {
@@ -164,7 +164,7 @@ test("reopen preserves starting and indeterminate rows without making them dispa
     const reopened = new SqliteMessageStartPublicationRepository(databaseFile);
     try {
       assert.deepEqual(
-        await Promise.all((await reopened.listForReconciliation()).map(async (publicationId) => ({
+        await Promise.all((await reopened.listForReconciliation((error) => { throw error; })).map(async (publicationId) => ({
           publicationId,
           state: (await reopened.get(publicationId))?.state,
         }))),

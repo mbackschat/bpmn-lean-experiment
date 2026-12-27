@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
@@ -199,7 +203,54 @@ test("a store that answers with another identity's row has nothing written, foll
   await assert.rejects(instances.compareAndSetState("asked", "reserved", "starting"));
 });
 
-function readerDependencies(started: string[]) {
+test("a start of the local platform reports each open row whose identity cannot be read and recovers its sibling", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-unreadable-"));
+  const databaseFile = join(root, "definitions.sqlite");
+  const publications = new SqliteMessageStartPublicationRepository(databaseFile);
+  const schedules = new SqliteDefinitionScheduleRepository(databaseFile);
+  const database = new DatabaseSync(databaseFile);
+  try {
+    for (const id of ["a", "b"]) {
+      await publications.reserve(publication(id));
+      await schedules.reserve(schedule(id));
+    }
+    database.exec("UPDATE message_start_publications SET publication_id = '' WHERE publication_id = 'a'");
+    database.exec("UPDATE definition_schedules SET schedule_id = '' WHERE schedule_id = 'a'");
+
+    const reported: unknown[] = [];
+    await publicationService(publications, []).reconcileAll({ reportFailure: (error) => reported.push(error) });
+    assert.match(String(reported), /^TypeError: SQLite publication row has invalid publication_id$/u);
+    assert.equal((await publications.get("b"))?.state, MessageStartPublicationState.Accepted);
+
+    reported.length = 0;
+    assert.deepEqual(await schedules.listForReconciliation((error) => reported.push(error)), [scheduleReference("b")]);
+    assert.match(String(reported), /^TypeError: SQLite schedule row has invalid schedule_id$/u);
+  } finally {
+    database.close();
+    publications.close();
+    schedules.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the shared store reports each open row whose identity cannot be read and lists its sibling", async () => {
+  const stored = new ByteKeyedPostgresql();
+  const { publications, schedules } = overPostgresql(stored.runtime);
+  for (const id of ["a", "b"]) {
+    await publications.reserve(publication(id));
+    await schedules.reserve(schedule(id));
+  }
+  for (const [table, column] of [["message_start_publications", "publication_id"], ["definition_schedules", "schedule_id"]] as const) {
+    stored.rows(table)[0]![column] = Uint8Array.of(0xff);
+  }
+  const reported: unknown[] = [];
+  const report = (error: unknown) => reported.push(error);
+  assert.deepEqual(await publications.listForReconciliation(report), ["b"]);
+  assert.deepEqual(await schedules.listForReconciliation(report), [scheduleReference("b")]);
+  assert.equal(reported.length, 2);
+});
+
+function readerDependencies(started: string[], sent: () => Promise<void> = async () => undefined) {
   return {
     artifacts: { put: async () => ({ status: "stored" as const }), get: async () => new Uint8Array(messageDefinition.source.byteLength) },
     definitions: {
@@ -212,6 +263,7 @@ function readerDependencies(started: string[]) {
       deployment: async () => testDeployment,
       start: async ({ workflowId }: Readonly<{ workflowId: string }>) => {
         started.push(workflowId);
+        await sent();
         return { status: "started" as const };
       },
       describe: async () => ({ status: "missing" as const }),
@@ -219,9 +271,13 @@ function readerDependencies(started: string[]) {
   };
 }
 
-function publicationService(publications: MessageStartPublicationRepository, started: string[]): MessageStartPublicationService {
+function publicationService(
+  publications: MessageStartPublicationRepository,
+  started: string[],
+  sent?: () => Promise<void>,
+): MessageStartPublicationService {
   return new MessageStartPublicationService({
-    ...readerDependencies(started), publications, identities: publicationIdentities,
+    ...readerDependencies(started, sent), publications, identities: publicationIdentities,
     confirmedInstances: { publishConfirmed: async () => undefined, isConfirmed: async () => true } as never,
     locators: { canonicalLocator: (id) => `locator:${id}` },
   });

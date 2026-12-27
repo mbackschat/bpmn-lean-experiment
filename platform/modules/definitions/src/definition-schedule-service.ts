@@ -189,7 +189,7 @@ export class DefinitionScheduleService {
    */
   async reconcileAll(options: StartRecoveryOptions): Promise<void> {
     await recoverAtStart(
-      await this.#dependencies.schedules.listForReconciliation(),
+      await this.#dependencies.schedules.listForReconciliation(options.reportFailure),
       (reference) => this.reconcileSchedule(reference),
       options,
     );

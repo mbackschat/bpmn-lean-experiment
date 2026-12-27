@@ -1,5 +1,6 @@
 import { definitionSchedulesTableSql } from "./definition-sqlite-tables.js";
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
+import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 
@@ -107,14 +108,14 @@ implements DefinitionScheduleRepository {
     });
   }
 
-  async listForReconciliation(): Promise<ReadonlyArray<DefinitionScheduleReference>> {
-    return this.#database.prepare(`
+  async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<DefinitionScheduleReference>> {
+    return readableItems(this.#database.prepare(`
       SELECT process_id, version, schedule_id FROM definition_schedules
       WHERE state IN ('creating', 'creatingHost', 'scheduled', 'cancelling', 'started')
          OR cleanup_complete = 0
       ORDER BY process_id COLLATE BINARY ASC, version ASC,
         schedule_id COLLATE BINARY ASC
-    `).all().map(decodeReference);
+    `).all(), decodeReference, reportUnreadable);
   }
 
   async compareAndSet(
