@@ -142,7 +142,8 @@ export type StartDispatch =
  * only cannot tell a reading that failed here from a lost start, so it reads the deployment beforehand. A Workflow ID already
  * taken by a chain with the same intent is this start, retried, answering that start's own verdict; with another intent it
  * is a different start holding the address. A start the kernel did not commit is rejected with the kernel's code. A retry
- * racing a start that is not confirmed yet throws, as a lost response does, for a later description to settle.
+ * racing a start that is not confirmed yet throws, as a lost response does, for a later description to settle; so does one
+ * whose taken address shows no chain, since evidence that is missing says nothing about who holds it.
  */
 export async function dispatchStart(host: EngineHost, prepared: PreparedStart, deployment: EngineDeploymentScope):
   Promise<StartDispatch> {
@@ -174,7 +175,10 @@ export async function dispatchStart(host: EngineHost, prepared: PreparedStart, d
     };
   }
   const described = await host.processes.describe(prepared.workflowId);
-  if (described === null || !holdsStart(host, described, prepared.intent)) {
+  if (described === null) {
+    throw new Error(`${prepared.workflowId} is taken and shows no Workflow, so the start is not confirmed yet.`);
+  }
+  if (!holdsStart(host, described, prepared.intent)) {
     return {
       kind: StartDispatchKind.IntegrityFailure,
       failure: { code: "startAddressTaken", evidence: "Another start already holds this process instance's host address." },

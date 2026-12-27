@@ -237,6 +237,14 @@ for (const kind of kinds) {
     assert.match((await start.dispatched({ processes })).answer, /another/u);
   });
 
+  test(`a ${kind} start whose address is taken and shows no Workflow is undecided, neither confirmed nor refused`, async () => {
+    const start = await starting(kind, "waits", null);
+    await start.dispatched();
+    const processes = Object.assign(Object.create(start.processes) as typeof start.processes, { describe: async () => null });
+    assert.match((await start.dispatched({ processes })).answer, /not confirmed yet/u);
+    assert.equal((await start.dispatched()).answer, EngineDefinitionStartStatus.Started);
+  });
+
   test(`a ${kind} start sent again is not answered by a Workflow of another type or Task Queue`, async () => {
     const start = await starting(kind, "waits", null);
     await start.dispatched();
