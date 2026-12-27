@@ -47,6 +47,15 @@ test("Operations is a primary keyboard-reachable workspace", async ({ page }) =>
   await expect(page.getByRole("heading", { name: "Operations", level: 1 })).toBeFocused();
 });
 
+test("an incident that cannot be shown is told with its step and reason, and the list is not called empty @responsive", async ({ page }) => {
+  await openIncidents(page, { incidents: FixtureIncidentCollectionState.Unsupported });
+  const notices = page.getByRole("table", { name: "Open incidents that cannot be shown here" });
+  await expect(notices).toContainText(operationsFixtureLabels.element);
+  await expect(notices).toContainText("A Timer failed");
+  await expect(page.getByText("No current incidents.")).toHaveCount(0);
+  await assertNoOverflow(page.locator('[data-ui="incident-collection"]'), "incident collection with notices");
+});
+
 test("incident collection and full-width detail remain contained and focus-safe @responsive", async ({ page }) => {
   await openIncidents(page);
   const workspace = page.locator('[data-ui="operations-workspace"]');

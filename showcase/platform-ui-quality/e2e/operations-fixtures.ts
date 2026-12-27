@@ -12,6 +12,7 @@ export enum FixtureIncidentCollectionState {
   Loading = "loading",
   Error = "error",
   Unavailable = "unavailable",
+  Unsupported = "unsupported",
 }
 
 export enum FixtureIncidentActionState {
@@ -191,6 +192,10 @@ async function fulfillIncidentCollection(
       return json(route, { incidents: [primaryIncident, secondaryIncident] });
     case FixtureIncidentCollectionState.Empty:
       return json(route, { incidents: [] });
+    case FixtureIncidentCollectionState.Unsupported: {
+      const { hostingInstance, incident: { id: { effectId: { processInstanceId, elementId } } } } = primaryIncident;
+      return json(route, { incidents: [], unsupportedIncidents: [{ hostingInstance, entry: { processInstanceId, elementId, reason: "timer" } }] });
+    }
     case FixtureIncidentCollectionState.Loading:
       await delay(500);
       return json(route, { incidents: [primaryIncident, secondaryIncident] });

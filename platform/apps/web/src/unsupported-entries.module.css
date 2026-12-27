@@ -1,0 +1,14 @@
+.notices {
+  display: grid;
+  gap: var(--ui-space-3);
+  min-width: 0;
+}
+
+.notices h3,
+.notices p {
+  margin: 0;
+}
+
+.notices p {
+  color: var(--ui-color-muted);
+}

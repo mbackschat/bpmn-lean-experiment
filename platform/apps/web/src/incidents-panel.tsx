@@ -1,7 +1,7 @@
 import { createRef, useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
-import type { PublicIncident } from "@bpmn-lean/platform-contracts";
+import type { PublicIncident, PublicUnsupportedIncident } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import {
@@ -15,6 +15,7 @@ import { IncidentCollection, incidentKey } from "./incident-collection.tsx";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import styles from "./incidents-panel.module.css";
+import { UnsupportedIncidents } from "./unsupported-entries.tsx";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 
 export type IncidentsPanelProps = Readonly<{
@@ -31,6 +32,7 @@ export function IncidentsPanel({
   navigation,
 }: IncidentsPanelProps) {
   const [incidents, setIncidents] = useState<readonly PublicIncident[]>([]);
+  const [unsupported, setUnsupported] = useState<readonly PublicUnsupportedIncident[]>([]);
   const [detailSelection, setDetailSelection] = useState<IncidentDetailSelection>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -59,6 +61,7 @@ export function IncidentsPanel({
       const snapshot = await api.listIncidents();
       if (!requests.current.isCurrent(generation)) return;
       setIncidents(snapshot.incidents);
+      setUnsupported(snapshot.unsupportedIncidents ?? []);
       if (focusHeading && active.current) queueFocus(heading.current);
     } catch (cause: unknown) {
       if (requests.current.isCurrent(generation)) setError(collectionErrorMessage(cause));
@@ -119,6 +122,7 @@ export function IncidentsPanel({
         const snapshot = await api.listIncidents();
         if (!current) return;
         setIncidents(snapshot.incidents);
+        setUnsupported(snapshot.unsupportedIncidents ?? []);
         setLoading(false);
         const incident = snapshot.incidents.find((candidate) => incidentKey(candidate) === routeIncident);
         if (incident === undefined) throw new Error("No matching current public incident was found.");
@@ -221,7 +225,7 @@ export function IncidentsPanel({
       {announcement === null ? null : <p role="status" className={styles.success}>{announcement}</p>}
       {loading ? <p role="status" className={styles.status}>Loading current incidents…</p> : null}
       {error === null ? null : <p role="alert" className={styles.error}>{error}</p>}
-      {!loading && error === null && incidents.length === 0
+      {!loading && error === null && incidents.length === 0 && unsupported.length === 0
         ? <p className={styles.empty}>No current incidents.</p>
         : null}
       {incidents.length === 0 ? null : (
@@ -241,6 +245,7 @@ export function IncidentsPanel({
           }}
         />
       )}
+      {unsupported.length === 0 ? null : <UnsupportedIncidents entries={unsupported} />}
     </section>
   );
 }
