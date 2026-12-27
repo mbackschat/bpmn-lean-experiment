@@ -5,6 +5,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { SignalAddressTag } from "@bpmn-lean/kernel";
+
 import { Order, orderInstances, orderProgram, recall } from "./fixtures/order-burst.ts";
 import { advancedPastRecords } from "./fixtures/records.ts";
 import type { JsonValue, Wire } from "../src/port.ts";
@@ -16,7 +18,7 @@ const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel
 const { populationPort: port } = await load("population-port") as typeof import("../src/population-port.ts");
 const population = await load("population") as typeof import("../src/population.ts");
 const carry = await load("population-carry") as typeof import("../src/population-carry.ts");
-const { RunFence, loads, receiverLoad, updateBudget } = await load("population-fence") as typeof import("../src/population-fence.ts");
+const { RunFence, countedDigits, loads, receiverLoad, updateBudget } = await load("population-fence") as typeof import("../src/population-fence.ts");
 const { Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
 const { fanOutCapacityCode, historyBudgetCode, populationCapacity } = population;
 
@@ -35,11 +37,12 @@ const receiver = (() => {
   return JSON.stringify(first);
 })();
 
-/** The ingress once it scanned the broadcast's 1,000 receivers, beside a queue filled with what it admits. */
-function scanned(identityLength: number, workflowIdLength: number): State {
-  const enqueue = (state: State, commandId: string, kind: "broadcast" | "publish", command: JsonValue) =>
-    population.enqueueCommand(frame, state, commandId, kind, command, digest, []);
-  const first = enqueue({ ...population.emptyIngress, identityBytes: identityLength, identifierBytes: 20 }, "recall", "broadcast", recall);
+const enqueue = (state: State, commandId: string, kind: "broadcast" | "publish", command: JsonValue) =>
+  population.enqueueCommand(frame, state, commandId, kind, command, digest, []);
+
+/** The ingress about to scan for the broadcast, beside a queue filled with what it admits. */
+function scanning(identityBytes: number): State {
+  const first = enqueue({ ...population.emptyIngress, identityBytes, identifierBytes: 20 }, "recall", "broadcast", recall);
   assert.ok("state" in first);
   let [state] = advancedPastRecords(population, port, frame, first.state, 1);
   for (let bytes = 60_000, index = 0; bytes >= 1;) {
@@ -47,12 +50,40 @@ function scanned(identityLength: number, workflowIdLength: number): State {
     if ("state" in queued) [state, index] = [queued.state, index + 1];
     else bytes = Math.floor(bytes / 2);
   }
-  const chains = Array.from({ length: populationCapacity.receivers }, (_, index) => {
-    const instanceId = String(index).padStart(identityLength, "I");
-    return { workflowId: String(index).padEnd(workflowIdLength, "w"), instanceId, refusesVariables: false,
-      receivers: [JSON.parse(receiver.replaceAll("recalled_0", instanceId)) as Wire] };
-  });
-  return population.answer(port, frame, state, { kind: "signalScan", chains, starts: [] }, populationCapacity.receivers);
+  return state;
+}
+
+const waiting = (instanceId: string, workflowId: string) => ({ workflowId, instanceId, refusesVariables: false,
+  receivers: [JSON.parse(receiver.replaceAll("recalled_0", instanceId)) as Wire] });
+
+/** The ingress once it scanned the broadcast's 1,000 receivers. */
+function scanned(identityLength: number, workflowIdLength: number): State {
+  const chains = Array.from({ length: populationCapacity.receivers }, (_, index) =>
+    waiting(String(index).padStart(identityLength, "I"), String(index).padEnd(workflowIdLength, "w")));
+  return population.answer(port, frame, scanning(identityLength), { kind: "signalScan", chains, starts: [] }, populationCapacity.receivers);
+}
+
+/** Signal starts of `count` deployments. */
+const startsOf = (count: number) => Array.from({ length: count }, (_, index) => {
+  const registered = port.registerSummary(port.emptyRegistry, index + 1, port.deploymentSummary(program), 0);
+  assert.ok("summary" in registered);
+  return { deploymentId: index + 1, refusesVariables: false, summary: registered.summary, receivers: [port.startReceiver(index + 1, "Start")] };
+});
+
+/** The ingress once the broadcast's first receiver, of `identityLength` bytes, threw a Signal that starts an instance of each of `deployments`, before `behind`. */
+function cascading(identityLength: number, deployments: number, behind: readonly ReturnType<typeof waiting>[] = []): State {
+  const thrower = "A".repeat(identityLength);
+  const thrown = { address: { tag: SignalAddressTag.Named, name: "orders-recalled" }, variables: [], businessKey: null,
+    origin: { processInstanceId: thrower, element: "Throw", activation: 1 }, issuer: null } as unknown as Wire;
+  return [
+    { kind: "signalScan", chains: [waiting(thrower, "w"), ...behind], starts: [] } as const,
+    { kind: "reached", outcome: { kind: "committed", instanceId: thrower, intents: [thrown] } } as const,
+    { kind: "signalScan", chains: [], starts: startsOf(deployments) } as const,
+  ].reduce<State>((state, given) => {
+    const [next, action] = population.advance(port, frame, state, 1);
+    assert.ok(action !== null);
+    return population.answer(port, frame, next, given, populationCapacity.receivers);
+  }, scanning(1_024));
 }
 
 const noLoad = { bytes: 0, events: 0 };
@@ -64,7 +95,7 @@ const accept = async (fence: Fence, count: number) => {
 /** `state` once the next receiver committed and threw nothing. */
 function reached(fence: Fence, state: State): State {
   const [next, action] = population.advance(port, frame, state, 1);
-  assert.ok(action?.kind === "deliver");
+  assert.ok(action?.kind === "deliver" || action?.kind === "start");
   const after = population.answer(port, frame, next, { kind: "reached", outcome: { kind: "committed", instanceId: "", intents: [] } },
     populationCapacity.receivers);
   fence.reachedNext(next, after);
@@ -85,6 +116,49 @@ for (const [identityLength, workflowIdLength] of [[36, 85], [36, 1_000], [100, 4
     assert.ok(fenceOf(state).needed(state) <= 1, "a walk begun here tells the same");
   });
 }
+
+const heldBytes = (state: State) => canonicalBytes(carry.carriedState(port, state).current);
+
+for (const [name, begin] of [
+  ["instances that wait", () => scanned(36, 85)],
+  ["starts a thrower of 36 bytes cascades to", () => cascading(36, 900)],
+  ["starts a thrower of 700 bytes cascades to", () => cascading(700, 900)],
+] as const) {
+  test(`${name}: the walk tells what the fan-out weighs once each receiver was reached, and at no need the ingress can carry it`, () => {
+    let state = begin();
+    const fence = fenceOf(state);
+    const walk = carry.fanOutWalk(port, frame, state, state.current!);
+    const needed = fence.needed(state);
+    assert.ok(needed > 100 && walk.freed.length >= needed, String([needed, walk.freed.length]));
+    let carried = 0;
+    // The last receiver also frees the emission they share, which the walk leaves out.
+    for (const [index, freed] of walk.freed.slice(0, -1).entries()) {
+      state = reached(fence, state);
+      if (index % 20 === 0) {
+        const weighs = heldBytes(state) - (walk.bytes - freed);
+        assert.ok(weighs >= -9 && weighs <= countedDigits, `${String(weighs)} bytes more than told after ${String(index + 1)}`);
+      }
+      if (fence.needed(state) > 0) continue;
+      if (carried % 50 === 0) assert.notEqual(carry.fittedIngress(port, frame, state), null);
+      carried += 1;
+    }
+  });
+}
+
+test("a cascade that outgrows what the ingress can carry needs the receivers until it shrank again, those behind it included", () => {
+  let state = cascading(700, 100, Array.from({ length: 100 }, (_, index) => waiting(String(index).padStart(36, "I"), String(index).padEnd(1_200, "w"))));
+  const fence = fenceOf(state);
+  const needs = [fence.needed(state)];
+  while (needs.length <= 200) {
+    state = reached(fence, state);
+    needs.push(fence.needed(state));
+  }
+  const outgrown = needs.findIndex((need) => need > 0);
+  assert.ok(outgrown > 0 && outgrown < 100, needs.join());
+  const most = needs[outgrown]!;
+  assert.ok(outgrown + most > 100, "it shrinks only behind the starts");
+  assert.deepEqual(needs.slice(outgrown), Array.from({ length: needs.length - outgrown }, (_, index) => Math.max(0, most - index)));
+});
 
 test("the Run holds a fan-out exactly while its Updates last for the receivers still needed, and others leave one more for each", async () => {
   const state = scanned(36, 85);

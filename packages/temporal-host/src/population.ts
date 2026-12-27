@@ -19,7 +19,7 @@ import { leastRefusal } from "@bpmn-lean/kernel";
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
-import { IngressCapacityExceeded, admittedAtRest, answerReserve, committedEntry, fittedAtRest, ingressContinuationCode, type IngressFrame } from "./population-carry.js";
+import { IngressCapacityExceeded, admittedAtRest, answerReserve, committedEntry, fittedAtRest, ingressContinuationCode, startIdentity, type IngressFrame } from "./population-carry.js";
 import { entryBytes, fanningOut, recorded, roomFor, spent, stoppable, type AnswerBytes } from "./population-answer.js";
 import { noRecords, registryWrites, type DeploymentRequestRecord, type KeyWrites, type RegistryAsk, type RegistryRecords } from "./population-keys.js";
 import { firstHeld, firstSettled, lookedUpRecord, repeated, type CommandRecord, type SettledCommand, type Unrecorded } from "./population-record.js";
@@ -706,7 +706,7 @@ function startFailure<P, S, M>(port: PopulationPort<P, S, M>, outcome: Exclude<R
 }
 
 /** The failure a population start of `instanceId` records when the identity is past the population's bound, else null. */
-function identityFailure<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, instanceId: string): Wire | null {
+export function identityFailure<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, instanceId: string): Wire | null {
   return utf8Bytes(instanceId) > state.identityBytes ? port.capacityFailure(instanceIdentityBoundCode) : null;
 }
 
@@ -915,19 +915,14 @@ function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, state: IngressStat
         }
         if (next.emission === null) throw new TypeError("an occurrence is reached only by a Signal");
         // Reached only with room for the entry it commits with; one that fails commits nothing (`answered`).
-        const delivered = port.deliveredEntry(port.receiverTarget(next.receiver));
+        const delivered = committedEntry(port, state, current, next.receiver, next.emission);
         if (!roomFor(port, state, phase, entryBytes(port, delivered), limit)) return [withPhase(state, spent(port, phase, fanOutCapacityCode)), null];
         return [state, { kind: "deliver", workflowId, deliveryId: deliveryId(current),
           delivery: port.signalDelivery(next.emission, port.receiverTarget(next.receiver)) }];
       }
-      const instanceId = next.emission === null
-        ? port.startedInstanceId(commandIdOfFlight(current), view.deploymentId, view.startEvent)
-        : port.emissionStartedId(next.emission, commandIdOfFlight(current), view.deploymentId, view.startEvent);
-      const summary = requireSummary(state, view.deploymentId);
-      // A start past the identity bound is never made: its failure is recorded as the start's would be.
+      const instanceId = startIdentity(port, current, next.emission, view);
       const refusedIdentity = identityFailure(port, state, instanceId);
-      const entry = refusedIdentity === null
-        ? port.startedEntry(summary, instanceId, view.startEvent) : port.failedEntry(next.receiver, refusedIdentity);
+      const entry = committedEntry(port, state, current, next.receiver, next.emission);
       if (!roomFor(port, state, phase, entryBytes(port, entry), limit)) return [withPhase(state, spent(port, phase, fanOutCapacityCode)), null];
       if (refusedIdentity !== null) return [withPhase(state, recorded(port, phase, entry, [], "")), null];
       if (next.emission === null) {
@@ -1173,7 +1168,8 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
       const begun = withPhase(withSignalSummaries(state, given), fanning, { routes });
       // All of its receivers or none: a caller told of the refusal can act on it, one told of a part cannot undo it. The
       // room is for receivers that commit: what one throws, or that it fails with a longer entry, is known only once reached.
-      const entries = snapshot.map((receiver) => committedEntry(port, inFlight(begun), receiver));
+      const emission = port.broadcastEmission(current.command);
+      const entries = snapshot.map((receiver) => committedEntry(port, state, inFlight(begun), receiver, emission));
       return stoppable(port, state, fanning, entries, limit) ? begun : rejected(port, state, fanOutCapacityCode);
     }
     case "conditionsScan": {
@@ -1254,9 +1250,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
       }
       if (outcome.kind === "passed") return withPhase(state, { ...phase, machine: port.fanOutPass(phase.machine) }, { reached });
       const summary = requireSummary(state, next.view.deploymentId);
-      const instanceId = next.emission === null
-        ? port.startedInstanceId(commandIdOfFlight(current), next.view.deploymentId, next.view.startEvent)
-        : port.emissionStartedId(next.emission, commandIdOfFlight(current), next.view.deploymentId, next.view.startEvent);
+      const instanceId = startIdentity(port, current, next.emission, next.view);
       if (outcome.kind === "committed") {
         return record(port.startedEntry(summary, instanceId, next.view.startEvent), outcome.intents, outcome.instanceId);
       }

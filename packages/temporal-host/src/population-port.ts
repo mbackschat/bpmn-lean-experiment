@@ -523,8 +523,15 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     intents.map((intent) => decode<BroadcastIntent>(intent)), emitter),
   machineWire: machineToWire,
   machineOf: machineFromWire,
-  fanOutAhead: (machine) => flatPending(machine)[0].map((item) =>
-    ({ receiver: item.tag === PendingTag.Receiver ? toWire(item.receiver) : null, bytes: canonicalBytes(toWire(item)) })),
+  fanOutAhead: (machine) => {
+    const [pending, emissions] = flatPending(machine);
+    const shared = emissions.map(toWire);
+    return pending.map((item) => ({
+      receiver: item.tag === PendingTag.Receiver ? toWire(item.receiver) : null,
+      emission: item.tag === PendingTag.Receiver && item.emission !== null ? shared[item.emission]! : null,
+      bytes: canonicalBytes(toWire(item)),
+    }));
+  },
   fanOutSpent: (machine) => ({ ...machine, budget: 0 }),
   fanOutReach: (machine) => machine.budget,
   stopEntryBytes,

@@ -10,9 +10,9 @@ import type { HostConfig } from "./host-contract.js";
 import { entryBytes, roomFor, withEntry } from "./population-answer.js";
 import { loweredHistory } from "./population-history.js";
 import {
-  occurrenceKey, populationCapacity, type InFlight, type IngressState, type Phase, type Settled, type ShardCount,
+  identityFailure, occurrenceKey, populationCapacity, type InFlight, type IngressState, type Phase, type Settled, type ShardCount,
 } from "./population.js";
-import type { PopulationPort, Wire } from "./port.js";
+import type { PopulationPort, ReceiverView, Wire } from "./port.js";
 import { registryCapacity } from "./population-registry.js";
 
 /** The code of a registration, deployment, command or Timer start the ingress could no longer carry across Continue-As-New. */
@@ -217,9 +217,9 @@ export function fanOutWalk<P, S, M>(port: PopulationPort<P, S, M>, frame: Ingres
   const summaries = new Map(current.summaries);
   const routes = new Map(current.routes);
   let sum = 0;
-  for (const [index, { receiver, bytes: held }] of port.fanOutAhead(phase.machine).entries()) {
+  for (const [index, { receiver, emission, bytes: held }] of port.fanOutAhead(phase.machine).entries()) {
     if (receiver === null) continue;
-    const entry = committedEntry(port, current, receiver);
+    const entry = committedEntry(port, state, current, receiver, emission);
     const rendered = entryBytes(port, entry);
     // Without room for its entry the fan-out ends before this receiver, and nothing of it is carried.
     if (!roomFor(port, state, phase, rendered, answerReserve(frame))) break;
@@ -247,14 +247,28 @@ export function besideFanOutBytes<M>(frame: IngressFrame, state: IngressState<M>
   return argumentBytes(frame, canonicalBytes({ ...withoutAnswers(state), ledger: [], current: null, registered })) - canonicalBytes(null);
 }
 
-/** What the fan-out records once `receiver` committed; every started identity the population derives is as long. */
-export function committedEntry<P, S, M>(port: PopulationPort<P, S, M>, current: InFlight<M>, receiver: Wire): Wire {
+/**
+ * What the fan-out records once `receiver`, reached by `emission`, committed, or the failure of a start past the identity
+ * bound, which is never made. Every measure of an entry not yet recorded reads it here: a start's identity embeds the
+ * command's identifier and, in a cascade, the throw it answers, so no two emissions' entries need be as long.
+ */
+export function committedEntry<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, current: InFlight<M>, receiver: Wire,
+  emission: Wire | null): Wire {
   const view = port.receiverView(receiver);
   if (view.kind === "occurrence") return port.deliveredEntry(port.receiverTarget(receiver));
   const summary = current.summaries.find(([held]) => held === view.deploymentId)?.[1];
   if (summary === undefined) throw new TypeError(`deployment ${String(view.deploymentId)} is not registered`);
-  return port.startedEntry(summary, port.startedInstanceId(current.item.kind === "command" ? current.item.commandId : current.item.reference.commandId,
-    view.deploymentId, view.startEvent), view.startEvent);
+  const instanceId = startIdentity(port, current, emission, view);
+  const refused = identityFailure(port, state, instanceId);
+  return refused === null ? port.startedEntry(summary, instanceId, view.startEvent) : port.failedEntry(receiver, refused);
+}
+
+/** The identity of the instance the fan-out of `current` starts at `start`: `emission`'s, or the command's without one. */
+export function startIdentity<P, S, M>(port: PopulationPort<P, S, M>, current: InFlight<M>, emission: Wire | null,
+  start: Extract<ReceiverView, { kind: "start" }>): string {
+  const commandId = current.item.kind === "command" ? current.item.commandId : current.item.reference.commandId;
+  return emission === null ? port.startedInstanceId(commandId, start.deploymentId, start.startEvent)
+    : port.emissionStartedId(emission, commandId, start.deploymentId, start.startEvent);
 }
 
 /** What a Timer start in flight may add to the state at rest before its queue entry makes up for it, and to spare. */

@@ -138,7 +138,8 @@ export class RunFence<P, S, M> {
     const { walk: { bytes, freed }, reached } = this.walked;
     const excess = besideFanOutBytes(frame, state, this.registered) + bytes + countedDigits - frame.continuationBytes;
     if (excess <= (freed[reached - 1] ?? 0)) return 0;
-    const last = freed.findIndex((sum) => sum >= excess);
+    // A cascade's starts may lengthen the carry before what is behind them shortens it, so only what is ahead counts.
+    const last = freed.findIndex((sum, index) => index >= reached && sum >= excess);
     return Math.max(1, (last < 0 ? freed.length : last + 1) - reached);
   }
 
@@ -180,5 +181,8 @@ export class RunFence<P, S, M> {
   }
 }
 
-/** The digits the counts a machine carries may gain while its receivers are reached: `reached`, at most 1,000. */
-const countedDigits = 3;
+/**
+ * The digits the counts of an item in flight may gain while its receivers are reached: `reached` and the answer's entries,
+ * at most 1,000 each, and the answer's growth, from two digits to the six of the Query bound.
+ */
+export const countedDigits = 3 + 3 + 4;

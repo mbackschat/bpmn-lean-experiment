@@ -100,16 +100,22 @@ test("a broadcast reaches all of its waiting receivers or none, whichever their 
   assert.deepEqual(outcomes, [...outcomes].sort((left, right) => Number(left) - Number(right)));
 });
 
+const starts = (count: number): Scan => ({ kind: "signalScan", chains: [], starts: Array.from({ length: count }, (_, index) => {
+  const registered = port.registerSummary(port.emptyRegistry, index + 1, port.deploymentSummary(program), 0);
+  assert.ok("summary" in registered);
+  return { deploymentId: index + 1, refusesVariables: false, summary: registered.summary, receivers: [port.startReceiver(index + 1, "Start")] };
+}) });
+
 test("a broadcast reaches all of the starts its scan found or none, their identities embedding its command's", () => {
-  const candidate = port.deploymentSummary(program);
-  const starts = (count: number): Scan => ({ kind: "signalScan", chains: [], starts: Array.from({ length: count }, (_, index) => {
-    const registered = port.registerSummary(port.emptyRegistry, index + 1, candidate, 0);
-    assert.ok("summary" in registered);
-    return { deploymentId: index + 1, refusesVariables: false, summary: registered.summary, receivers: [port.startReceiver(index + 1, "Start")] };
-  }) });
   const outcomes = Array.from({ length: 24 }, (_, index) => 160 + index).map((count) =>
     refused(broadcast(starts(count), "c".repeat(980)), count, "started"));
   assert.deepEqual([...new Set(outcomes)], [false, true]);
+});
+
+test("starts whose identities pass the bound take the room of the failure each records", () => {
+  const { resolution, reached } = broadcast(starts(300), "c".repeat(1_020));
+  assert.equal(reached, 0);
+  assert.deepEqual(resolution.entries?.map((entry) => entry.code), Array.from({ length: 300 }, () => population.instanceIdentityBoundCode));
 });
 
 test("the widest broadcast taken reaches all of its receivers though a deployment of longer identifiers registers meanwhile", () => {
