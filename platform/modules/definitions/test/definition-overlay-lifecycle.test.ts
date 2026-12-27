@@ -1,5 +1,5 @@
 import { decodeDefinitionDeployResult } from "@bpmn-lean/platform-contracts";
-import { DefinitionCompilationStatus, DefinitionStartDescriptionStatus, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
+import { DefinitionCompilationStatus, DefinitionStartDescriptionStatus, DefinitionStartReadinessStatus, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -44,8 +44,10 @@ async function fixture() {
   });
   const starter: DefinitionVersionStarter = {
     prepareDefinitionVersion: async (request) => ({ ...engineIdentity(request), status: DefinitionStartStatus.Admitted, locator: "opaque", intent: { protocol: "bpmn-direct-start-v1", intentSha256: "e".repeat(64) }, deployment: testDeployment }),
-    definitionVersionDeployment: async () => testDeployment,
-    startPreparedDefinitionVersion: async (request) => { calls.push(structuredClone(request)); return { ...engineIdentity(request), status: DefinitionStartStatus.Started }; },
+    readyDefinitionVersionStart: async (request) => ({
+      status: DefinitionStartReadinessStatus.Ready,
+      send: async () => { calls.push(structuredClone(request)); return { ...engineIdentity(request), status: DefinitionStartStatus.Started }; },
+    }),
     startDefinitionVersion: async () => { throw new Error("unprepared start"); },
     describeDefinitionVersionStart: async () => ({ status: DefinitionStartDescriptionStatus.Matching }),
   };

@@ -11,6 +11,7 @@ import {
   DefinitionCompilationStatus,
   DefinitionRegistrationStatus,
   DefinitionStartDescriptionStatus,
+  DefinitionStartReadinessStatus,
   DefinitionStartStatus as EngineDefinitionStartStatus,
   ProcessWorkObservationStatus,
 } from "@bpmn-lean/platform-engine-gateway";
@@ -30,12 +31,10 @@ import {
   SqliteConfirmedProcessInstanceRepository,
 } from "@bpmn-lean/platform-definitions";
 import {
-  PostgresqlDefinitionsRecoveryIntermediateResult,
   PostgresqlDefinitionsRecoveryStepKind,
   PostgresqlDirectStartRecoveryStep,
 } from "@bpmn-lean/platform-definitions";
 import type {
-  ConfirmedProcessInstanceRecord,
   ConfirmedProcessInstanceReservationResult,
   DirectProcessInstanceReservation,
   DefinitionMetadata,
@@ -44,6 +43,7 @@ import type {
   NewDefinitionMetadata,
 } from "@bpmn-lean/platform-definitions";
 import { testDeployment } from "./support/direct-start-host.ts";
+import { recoveryRuntime, runRecoveryStep } from "./support/local-recovery-runtime.ts";
 
 const source = new TextEncoder().encode("direct start recovery");
 const definition: DefinitionMetadata = {
@@ -80,7 +80,7 @@ test("restart reconciliation describes an uncertain direct start without redispa
     (error: unknown) => error instanceof DefinitionStartIntegrityError,
   );
   fixture.setDescription("matching");
-  await fixture.restartedService().reconcileAll();
+  await fixture.restartedService().reconcileAll({ reportFailure: (error) => assert.fail(String(error)) });
 
   assert.equal(fixture.preparedStarts, 1);
   assert.equal(fixture.describes, 2);
@@ -125,20 +125,22 @@ test("restart dispatches one durable reserved direct start and never redispatche
       prepareDefinitionVersion: async () => {
         throw new Error("restart must use the durable reservation");
       },
-      definitionVersionDeployment: async () => testDeployment,
-      startPreparedDefinitionVersion: async (request) => {
-        starts += 1;
-        return {
-          status: EngineDefinitionStartStatus.Started,
-          source: structuredClone(definition.source),
-          definition: {
-          sourceOverlay: null,
-            processId: definition.processId,
-            semanticProfile: definition.semanticProfile,
-          },
-          processInstanceId: request.processInstanceId,
-        };
-      },
+      readyDefinitionVersionStart: async (request) => ({
+        status: DefinitionStartReadinessStatus.Ready,
+        send: async () => {
+          starts += 1;
+          return {
+            status: EngineDefinitionStartStatus.Started,
+            source: structuredClone(definition.source),
+            definition: {
+            sourceOverlay: null,
+              processId: definition.processId,
+              semanticProfile: definition.semanticProfile,
+            },
+            processInstanceId: request.processInstanceId,
+          };
+        },
+      }),
       describeDefinitionVersionStart: async () => {
         describes += 1;
         return {
@@ -158,7 +160,7 @@ test("restart dispatches one durable reserved direct start and never redispatche
     );
 
     await service.reconcileProcessInstance(reservation.instance.processInstanceId);
-    await service.reconcileAll();
+    await service.reconcileAll({ reportFailure: (error) => assert.fail(String(error)) });
 
     assert.equal(starts, 1);
     assert.equal(describes, 0);
@@ -197,20 +199,22 @@ test("restart dispatches the exact command captured before a caller mutation", a
       },
       deployment: testDeployment,
     }),
-    definitionVersionDeployment: async () => testDeployment,
-    startPreparedDefinitionVersion: async (request) => {
-      dispatchedVariables.push(structuredClone(request.initialVariables));
-      return {
-        status: EngineDefinitionStartStatus.Started,
-        source: structuredClone(definition.source),
-        definition: {
-        sourceOverlay: null,
-          processId: definition.processId,
-          semanticProfile: definition.semanticProfile,
-        },
-        processInstanceId: request.processInstanceId,
-      };
-    },
+    readyDefinitionVersionStart: async (request) => ({
+      status: DefinitionStartReadinessStatus.Ready,
+      send: async () => {
+        dispatchedVariables.push(structuredClone(request.initialVariables));
+        return {
+          status: EngineDefinitionStartStatus.Started,
+          source: structuredClone(definition.source),
+          definition: {
+          sourceOverlay: null,
+            processId: definition.processId,
+            semanticProfile: definition.semanticProfile,
+          },
+          processInstanceId: request.processInstanceId,
+        };
+      },
+    }),
     describeDefinitionVersionStart: async () => {
       throw new Error("a reserved recovery must dispatch before describe");
     },
@@ -262,21 +266,23 @@ test("composition obtains the artifact-validating direct recovery host", async (
     prepareDefinitionVersion: async () => {
       throw new Error("recovery must not prepare the retained intent again");
     },
-    definitionVersionDeployment: async () => testDeployment,
-    startPreparedDefinitionVersion: async (request) => {
-      starts += 1;
-      assert.deepEqual(request.bytes, source);
-      return {
-        status: EngineDefinitionStartStatus.Started,
-        source: structuredClone(definition.source),
-        definition: {
-        sourceOverlay: null,
-          processId: definition.processId,
-          semanticProfile: definition.semanticProfile,
-        },
-        processInstanceId: request.processInstanceId,
-      };
-    },
+    readyDefinitionVersionStart: async (request) => ({
+      status: DefinitionStartReadinessStatus.Ready,
+      send: async () => {
+        starts += 1;
+        assert.deepEqual(request.bytes, source);
+        return {
+          status: EngineDefinitionStartStatus.Started,
+          source: structuredClone(definition.source),
+          definition: {
+          sourceOverlay: null,
+            processId: definition.processId,
+            semanticProfile: definition.semanticProfile,
+          },
+          processInstanceId: request.processInstanceId,
+        };
+      },
+    }),
     describeDefinitionVersionStart: async () => {
       describes += 1;
       return { status: DefinitionStartDescriptionStatus.Matching };
@@ -498,8 +504,9 @@ for (const unreadable of ["registry", "source"] as const) {
           if (!readable && unreadable === "source") throw new Error("the artifact store could not be read");
           return Uint8Array.from(engine.bytes);
         });
+      const reported: string[] = [];
       const recover = async (ends: PostgresqlDefinitionsRecoveryStepKind): Promise<void> => {
-        if (recovery === "server") return await service.reconcileAll();
+        if (recovery === "server") return await service.reconcileAll({ reportFailure: (error) => reported.push(String(error)) });
         const step = new PostgresqlDirectStartRecoveryStep({
           runtime: recoveryRuntime(engine.repository), host: service.directStartRecoveryHost(),
         });
@@ -508,10 +515,13 @@ for (const unreadable of ["registry", "source"] as const) {
 
       await recover(PostgresqlDefinitionsRecoveryStepKind.Retry);
       assert.equal((await engine.repository.get(instanceId))?.state, ConfirmedProcessInstanceState.Reserved);
+      if (recovery === "server") assert.match(reported.join("\n"), /^Error: .*could not be read$/u, "the operator is told once");
+      reported.length = 0;
 
       readable = true;
       await recover(PostgresqlDefinitionsRecoveryStepKind.Complete);
       assert.equal((await engine.repository.get(instanceId))?.state, ConfirmedProcessInstanceState.Confirmed);
+      assert.deepEqual(reported, []);
     });
   }
 }
@@ -742,62 +752,6 @@ function unansweredStart(processes: EngineProcesses) {
   return { processes: held, answer: () => { startAnswered = true; } };
 }
 
-/**
- * The recovery worker's reads and fenced compare-and-set over the in-memory rows: the SELECT the step reads a row with
- * and the UPDATE its transition applies, as `applyConfirmedRecoveryState` issues them.
- */
-function recoveryRuntime(repository: InMemoryConfirmedProcessInstanceRepository) {
-  const decoder = new TextDecoder();
-  return {
-    query: async ({ text, values }: { text: string; values: readonly unknown[] }) => {
-      if (/^\s*SELECT \* FROM bpmn_platform\.confirmed_process_instances/u.test(text)) {
-        const record = await repository.get(decoder.decode(values[0] as Uint8Array));
-        return record === null ? { rowCount: 0, rows: [] } : { rowCount: 1, rows: [{
-          process_instance_id: Buffer.from(record.instance.processInstanceId),
-          public_instance_json: JSON.stringify(record.instance),
-          work_locator: Buffer.from(record.locator),
-          direct_intent_json: JSON.stringify(record.intent),
-          direct_start_command: record.startCommandBytes === null ? null : Buffer.from(record.startCommandBytes),
-          state: record.state,
-          operate_pending: record.operatePending,
-          work_pending: record.workPending,
-        }] };
-      }
-      if (/^\s*UPDATE bpmn_platform\.confirmed_process_instances/u.test(text)) {
-        const updated = await repository.compareAndSetState(
-          decoder.decode(values[1] as Uint8Array),
-          values[2] as ConfirmedProcessInstanceRecord["state"],
-          values[0] as ConfirmedProcessInstanceRecord["state"],
-        );
-        return { rowCount: updated === null ? 0 : 1, rows: [] };
-      }
-      throw new Error(`the witness runtime does not answer ${text}`);
-    },
-  } as never;
-}
-
-/**
- * One recovery-worker pass over the item, its intermediates applied while owned as `handleDefinitionsRecoveryStep` does;
- * the pass must end in `expected`, and what it has to write is applied.
- */
-async function runRecoveryStep(
-  step: PostgresqlDirectStartRecoveryStep,
-  repository: InMemoryConfirmedProcessInstanceRepository,
-  processInstanceId: string,
-  expected: PostgresqlDefinitionsRecoveryStepKind = PostgresqlDefinitionsRecoveryStepKind.Complete,
-): Promise<void> {
-  const session = recoveryRuntime(repository);
-  let result = await step.prepare(new TextEncoder().encode(JSON.stringify([processInstanceId])));
-  while (result.kind === PostgresqlDefinitionsRecoveryStepKind.Intermediate) {
-    if (await result.applyWhileOwned(session) !== PostgresqlDefinitionsRecoveryIntermediateResult.Applied) return;
-    result = await result.continue();
-  }
-  if (result.kind !== expected) {
-    throw new Error(`the recovery step answered ${result.kind}`);
-  }
-  if ("apply" in result) await result.apply(session);
-}
-
 function createFixture(initialDescription: "missing" | "matching") {
   let description = initialDescription;
   let preparedStarts = 0;
@@ -824,11 +778,13 @@ function createFixture(initialDescription: "missing" | "matching") {
       },
       deployment: testDeployment,
     }),
-    definitionVersionDeployment: async () => testDeployment,
-    startPreparedDefinitionVersion: async () => {
-      preparedStarts += 1;
-      throw new Error("host accepted but its response was lost");
-    },
+    readyDefinitionVersionStart: async () => ({
+      status: DefinitionStartReadinessStatus.Ready,
+      send: async () => {
+        preparedStarts += 1;
+        throw new Error("host accepted but its response was lost");
+      },
+    }),
     describeDefinitionVersionStart: async () => {
       describes += 1;
       return {

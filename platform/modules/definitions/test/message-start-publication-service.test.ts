@@ -11,6 +11,7 @@ import type {
 import type {
   DefinitionMessageStartHost,
 } from "@bpmn-lean/platform-engine-gateway";
+import { definitionProgramChangedCode, definitionUnregisteredCode } from "@bpmn-lean/platform-engine-gateway";
 import {
   ConfirmedProcessInstancePublicationService,
   InMemoryConfirmedProcessInstanceRepository,
@@ -21,6 +22,7 @@ import {
   MessageStartPublicationState,
   MessageStartPublicationProgramChangedError,
   MessageStartPublicationUnregisteredError,
+  MessageStartPublicationValidationError,
   SqliteMessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
 import type {
@@ -32,8 +34,8 @@ import type {
   MessageStartPublicationDescriptionResult,
   MessageStartPublicationHost,
   MessageStartPublicationHostRequest,
+  MessageStartPublicationReadiness,
 } from "@bpmn-lean/platform-definitions";
-import { testDeployment } from "./support/direct-start-host.ts";
 
 type GatewayHostIsLifecycleCompatible = DefinitionMessageStartHost extends
   MessageStartPublicationHost ? true : false;
@@ -328,11 +330,13 @@ test("a publication of a version that compiles to another program than the regis
   await withDatabase(async ({ databaseFile, artifacts, definitions }) => {
     const repository = new SqliteMessageStartPublicationRepository(databaseFile);
     const host = new RecordingHost();
-    host.deploymentRefusal = "programChanged";
+    host.refusal = { status: "rejected", failure: { code: definitionProgramChangedCode, evidence: "refused" } };
     const sut = service(repository, host, artifacts, definitions);
     await assert.rejects(sut.put("changed", request()), MessageStartPublicationProgramChangedError);
-    host.deploymentRefusal = "integrityFailure";
+    host.refusal = { status: "integrityFailure", failure: { code: "drift", evidence: "refused" } };
     await assert.rejects(sut.put("changed", request()), MessageStartPublicationIntegrityError);
+    host.refusal = { status: "undecided", failure: { code: "host.requirements", evidence: "refused" } };
+    await assert.rejects(sut.put("changed", request()), MessageStartPublicationValidationError);
     assert.equal(await repository.get("changed"), null);
     assert.equal(host.starts, 0);
     repository.close();
@@ -343,18 +347,19 @@ test("a publication before its version is registered reserves nothing, and the s
   await withDatabase(async ({ databaseFile, artifacts, definitions }) => {
     const repository = new SqliteMessageStartPublicationRepository(databaseFile);
     const host = new RecordingHost();
-    host.deploymentRefusal = "unregistered";
+    const unregistered = { status: "undecided", failure: { code: definitionUnregisteredCode, evidence: "refused" } } as const;
+    host.refusal = unregistered;
     const sut = service(repository, host, artifacts, definitions);
 
     await assert.rejects(sut.put("early", request()), MessageStartPublicationUnregisteredError);
     assert.equal(await repository.get("early"), null);
     assert.equal(host.starts, 0);
 
-    host.deploymentRefusal = null;
+    host.refusal = null;
     assert.equal((await sut.put("early", request())).publication.status, "accepted");
 
     // A stored publication is judged by its own start, so reading it asks nothing of the registration.
-    host.deploymentRefusal = "unregistered";
+    host.refusal = unregistered;
     assert.equal((await sut.get("early"))?.status, "accepted");
     assert.equal((await sut.put("early", request())).publication.status, "accepted");
     repository.close();
@@ -368,9 +373,10 @@ test("a stored row that cannot be recovered is reported, and the start recovers 
     const sut = service(repository, host, artifacts, definitions);
     for (const id of ["a", "b"]) await assert.rejects(sut.put(id, request()), /simulated crash/u);
     let read = 0;
-    host.deployment = async () => {
+    const { ready } = host;
+    host.ready = async (request) => {
       if (++read === 1) throw new Error("the registry could not be read");
-      return testDeployment;
+      return await ready.call(host, request);
     };
     const failures: unknown[] = [];
     await sut.reconcileAll({ reportFailure: (error) => failures.push(error) });
@@ -407,7 +413,7 @@ class CrashAfterReservationRepository extends SqliteMessageStartPublicationRepos
 }
 
 class RecordingHost implements MessageStartPublicationHost {
-  deploymentRefusal: "unregistered" | "programChanged" | "integrityFailure" | null = null;
+  refusal: Exclude<MessageStartPublicationReadiness, Readonly<{ status: "ready" }>> | null = null;
   registryReadable = true;
   prepares = 0;
   starts = 0;
@@ -439,12 +445,14 @@ class RecordingHost implements MessageStartPublicationHost {
     };
   }
 
-  async deployment() {
+  async ready(request: MessageStartPublicationHostRequest): Promise<MessageStartPublicationReadiness> {
     if (!this.registryReadable) throw new Error("the registry could not be read");
-    return this.deploymentRefusal === null ? testDeployment : { refused: this.deploymentRefusal, evidence: "refused" };
+    return this.refusal === null
+      ? { status: "ready", send: async () => await this.#send(request) }
+      : { ...this.refusal, failure: { ...this.refusal.failure } };
   }
 
-  async start(request: MessageStartPublicationHostRequest) {
+  async #send(request: MessageStartPublicationHostRequest) {
     this.starts += 1;
     this.startedRequest = request;
     await this.onStart?.();
@@ -526,10 +534,7 @@ function unavailableAcceptedRecoveryDependencies() {
       calls.prepare += 1;
       throw new Error("accepted recovery must not prepare through Product 1");
     },
-    deployment: async () => {
-      throw new Error("accepted recovery must not ask Product 1 for the registration");
-    },
-    start: async () => {
+    ready: async () => {
       throw new Error("accepted recovery must not start through Product 1");
     },
     describe: async () => {

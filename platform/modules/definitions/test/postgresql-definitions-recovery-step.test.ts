@@ -11,7 +11,7 @@ import {
   PostgresqlMessageStartRecoveryStep,
 } from "@bpmn-lean/platform-definitions";
 import type { DefinitionMetadata } from "@bpmn-lean/platform-definitions";
-import { readyStart, testDeployment } from "./support/direct-start-host.ts";
+import { readyStart } from "./support/direct-start-host.ts";
 
 test("Definitions recovery exposes one erasable closed step result", () => {
   assert.deepEqual(Object.values(PostgresqlDefinitionsRecoveryStepKind), [
@@ -281,8 +281,7 @@ for (const [state, description, kind, written] of [
       },
       definitions: { get: async () => describedDefinition },
       host: {
-        deployment: async () => testDeployment,
-        start: async () => assert.fail("a dispatched start is described, never dispatched again"),
+        ready: async () => assert.fail("a dispatched start is described, never dispatched again"),
         describe: async () => ({ status: description }),
       },
       locators: { canonicalLocator: (id) => `message:${id}` },

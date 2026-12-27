@@ -1,4 +1,4 @@
-import { DefinitionStartDescriptionStatus, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
+import { DefinitionStartDescriptionStatus, DefinitionStartReadinessStatus, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
@@ -139,12 +139,14 @@ if (baseConnectionString === undefined) {
     const dispatched: string[] = []; const described: string[] = [];
     const starter: DefinitionVersionStarter = {
       prepareDefinitionVersion: async () => { throw new Error("recovery cannot reprepare"); }, startDefinitionVersion: async () => { throw new Error("recovery cannot allocate a new start"); },
-      definitionVersionDeployment: async () => ({ population: "test-population", deploymentId: 1, deploymentRequestId: "test-registration", programSha256: "0".repeat(64) }),
-      startPreparedDefinitionVersion: async (request) => { dispatched.push(request.processInstanceId); return { status: DefinitionStartStatus.Started, processInstanceId: request.processInstanceId, source, definition: { processId: definition.processId, semanticProfile: definition.semanticProfile, sourceOverlay: null } }; },
+      readyDefinitionVersionStart: async (request) => ({
+        status: DefinitionStartReadinessStatus.Ready,
+        send: async () => { dispatched.push(request.processInstanceId); return { status: DefinitionStartStatus.Started, processInstanceId: request.processInstanceId, source, definition: { processId: definition.processId, semanticProfile: definition.semanticProfile, sourceOverlay: null } }; },
+      }),
       describeDefinitionVersionStart: async (request) => { described.push(request.processInstanceId); return { status: DefinitionStartDescriptionStatus.Matching }; },
     };
     const publication = new ConfirmedProcessInstancePublicationService({ repository: confirmed, operate: { recordConfirmedProcessInstance: async () => {} }, work: { recordConfirmedProcessInstance: async () => {} } });
-    await new DefinitionStartService(starter, artifacts, definitions, () => { throw new Error("recovery cannot allocate identity"); }, publication).reconcileAll();
+    await new DefinitionStartService(starter, artifacts, definitions, () => { throw new Error("recovery cannot allocate identity"); }, publication).reconcileAll({ reportFailure: (error) => assert.fail(String(error)) });
     assert.deepEqual(dispatched, ["reserved-🚀\u0000"]); assert.deepEqual(described, ["uncertain-🚀\u0000"]);
     const retainedExpected = (await runtime.query({ text: "SELECT expected_public_instance_json FROM bpmn_platform.work_snapshot_generation_items" })).rows;
     await runtime.query({ text: "UPDATE bpmn_platform.work_snapshot_generation_items SET expected_public_instance_json = regexp_replace(expected_public_instance_json, ',\"sourceOverlay\":null}}$', '}}')" });

@@ -59,7 +59,7 @@ import { overlayBytes, overlayIdentity, registerRetainedOverlayRecoveryContract 
 import { recoverThroughWorker, registerMessageStartSentRowsContract } from "../support/message-start-sent-rows-contract.ts";
 import { registerScheduleCancellationContract } from "../support/definition-schedule-cancellation-contract.ts";
 import { recoverScheduleThroughWorker, registerScheduleEngineChangeContract } from "../support/definition-schedule-engine-change-contract.ts";
-import { readyStart, testDeployment } from "../support/direct-start-host.ts";
+import { readyStart } from "../support/direct-start-host.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -140,6 +140,37 @@ if (baseUrl === undefined) {
       await applyIntermediateFence(runtime, lost),
       PostgresqlDefinitionsRecoveryIntermediateResult.LeaseLost,
     );
+    assert.equal((await repository.get(processInstanceId))?.state, "confirmed");
+    assert.equal(startCalls, 1);
+  });
+
+  test("direct recovery leaves a start the engine leaves undecided reserved, and sends it once the engine decides", async () => {
+    await resetDatabase(runtime);
+    const definition = await seedDefinition(runtime, artifacts);
+    const repository = new PostgresqlConfirmedProcessInstanceRepository(runtime);
+    const processInstanceId = "undecided\u0000😀";
+    await repository.reserveDirect(directReservation(processInstanceId, definition));
+    let decided = false;
+    let startCalls = 0;
+    const send = readyStart(async () => {
+      startCalls += 1;
+      return { status: "started" };
+    });
+    const recovery = new PostgresqlDirectStartRecoveryStep({
+      runtime,
+      host: {
+        ready: async (reservation) =>
+          decided ? await send(reservation) : { status: "undecided", evidence: "the deployment serves no User Tasks" },
+        describe: async () => assert.fail("a reserved start is not described"),
+      },
+    });
+
+    const undecided = await recovery.prepare(directKey(processInstanceId));
+    assert.equal(undecided.kind, PostgresqlDefinitionsRecoveryStepKind.Undecided);
+    await apply(runtime, undecided);
+    assert.equal((await repository.get(processInstanceId))?.state, "reserved");
+    decided = true;
+    await apply(runtime, await continueIntermediate(runtime, await recovery.prepare(directKey(processInstanceId))));
     assert.equal((await repository.get(processInstanceId))?.state, "confirmed");
     assert.equal(startCalls, 1);
   });
@@ -478,20 +509,21 @@ if (baseUrl === undefined) {
       runtime,
       artifacts,
       host: {
-        deployment: async () => {
+        ready: async (request) => {
           if (!registryReadable) throw new Error("the registry could not be read");
-          return testDeployment;
-        },
-        start: async (request) => {
-          hostCalls += 1;
-          assert.deepEqual(request.deployment, testDeployment);
           assert.equal(
             new TextDecoder().decode(request.bytes),
             "lease-fenced recovery definition",
           );
           assert.equal(request.definition.processId, definition.processId);
           assert.deepEqual(request.expectedIntent, record.intent);
-          return { status: "started" };
+          return {
+            status: "ready",
+            send: async () => {
+              hostCalls += 1;
+              return { status: "started" };
+            },
+          };
         },
         describe: async () => {
           hostCalls += 1;
@@ -541,8 +573,7 @@ if (baseUrl === undefined) {
         },
       },
       host: {
-        deployment: async () => testDeployment,
-        start: async () => {
+        ready: async () => {
           throw new Error("accepted recovery must not start Product 1");
         },
         describe: async () => {
@@ -570,11 +601,13 @@ if (baseUrl === undefined) {
       runtime,
       artifacts,
       host: {
-        deployment: async () => testDeployment,
-        start: async () => {
-          lostStarts += 1;
-          throw new Error("accepted response was lost");
-        },
+        ready: async () => ({
+          status: "ready",
+          send: async () => {
+            lostStarts += 1;
+            throw new Error("accepted response was lost");
+          },
+        }),
         describe: async () => {
           lostDescribes += 1;
           return { status: "matching" };

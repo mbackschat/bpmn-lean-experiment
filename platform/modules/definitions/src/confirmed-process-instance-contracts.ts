@@ -101,10 +101,13 @@ export type DirectProcessInstanceDispatchResult =
       evidence: string;
     }>;
 
-/** `start` sends the start; a refusal is one the engine would meet again, so the start is never sent. */
+/**
+ * `start` does nothing but send the start. `undecided` names what the deployment, and not the start, keeps back, so the row
+ * stays `reserved`; the other refusals are ones the engine would meet again, so the start is never sent.
+ */
 export type DirectProcessInstanceReadiness =
   | Readonly<{ status: "ready"; start: () => Promise<DirectProcessInstanceDispatchResult> }>
-  | Readonly<{ status: "rejected" | "integrityFailure"; evidence: string }>;
+  | Readonly<{ status: "undecided" | "rejected" | "integrityFailure"; evidence: string }>;
 
 /** Product 1 start/describe capability over one already persisted exact intent. */
 export interface DirectProcessInstanceHost {

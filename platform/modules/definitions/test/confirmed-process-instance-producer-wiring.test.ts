@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  DefinitionStartReadinessStatus,
   DefinitionStartStatus as EngineDefinitionStartStatus,
 } from "@bpmn-lean/platform-engine-gateway";
 import {
@@ -68,20 +69,22 @@ test("direct start suppresses success when recording the exact identity fails", 
         },
         deployment: testDeployment,
       }),
-      definitionVersionDeployment: async () => testDeployment,
-      startPreparedDefinitionVersion: async (request) => {
-        hostStarts += 1;
-        return {
-          status: EngineDefinitionStartStatus.Started,
-          source: structuredClone(definition.source),
-          definition: {
-          sourceOverlay: null,
-            processId: definition.processId,
-            semanticProfile: definition.semanticProfile,
-          },
-          processInstanceId: request.processInstanceId,
-        };
-      },
+      readyDefinitionVersionStart: async (request) => ({
+        status: DefinitionStartReadinessStatus.Ready,
+        send: async () => {
+          hostStarts += 1;
+          return {
+            status: EngineDefinitionStartStatus.Started,
+            source: structuredClone(definition.source),
+            definition: {
+            sourceOverlay: null,
+              processId: definition.processId,
+              semanticProfile: definition.semanticProfile,
+            },
+            processInstanceId: request.processInstanceId,
+          };
+        },
+      }),
       describeDefinitionVersionStart: async () => ({
         status: "matching" as DefinitionStartDescriptionResult["status"],
       }),
@@ -202,10 +205,12 @@ test("non-confirmed producer states never record an instance", async () => {
         },
         failure: { code: "rejected", evidence: "not started" },
       }),
-      definitionVersionDeployment: async () => testDeployment,
-      startPreparedDefinitionVersion: async () => {
-        throw new Error("rejected preparation must not start");
-      },
+      readyDefinitionVersionStart: async () => ({
+        status: DefinitionStartReadinessStatus.Ready,
+        send: async () => {
+          throw new Error("rejected preparation must not start");
+        },
+      }),
       describeDefinitionVersionStart: async () => {
         throw new Error("rejected preparation must not describe");
       },
@@ -290,10 +295,12 @@ test("non-confirmed producer states never record an instance", async () => {
         status: "admitted",
         intent: { protocol: "intent-v1", intentSha256: "8".repeat(64) },
       }),
-      deployment: async () => testDeployment,
-      start: async () => {
-        throw new Error("possibly delivered");
-      },
+      ready: async () => ({
+        status: "ready",
+        send: async () => {
+          throw new Error("possibly delivered");
+        },
+      }),
       describe: async () => ({ status: "missing" }),
     },
     identities: publicationIdentities(),
@@ -313,8 +320,10 @@ test("non-confirmed producer states never record an instance", async () => {
           status: "admitted",
           intent: { protocol: "intent-v1", intentSha256: "8".repeat(64) },
         }),
-        deployment: async () => testDeployment,
-        start: async () => ({ status: "rejected", evidence: "not accepted" }),
+        ready: async () => ({
+          status: "ready",
+          send: async () => ({ status: "rejected", evidence: "not accepted" }),
+        }),
         describe: async () => ({ status: "divergent" }),
       },
       identities: publicationIdentities(),
@@ -564,11 +573,13 @@ function messageHost(onStart: () => void): MessageStartPublicationHost {
       status: "admitted",
       intent: { protocol: "intent-v1", intentSha256: "9".repeat(64) },
     }),
-    deployment: async () => testDeployment,
-    start: async () => {
-      onStart();
-      return { status: "started" };
-    },
+    ready: async () => ({
+      status: "ready",
+      send: async () => {
+        onStart();
+        return { status: "started" };
+      },
+    }),
     describe: async () => ({ status: "matching" }),
   };
 }

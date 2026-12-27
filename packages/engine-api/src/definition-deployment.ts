@@ -6,7 +6,7 @@
  * the first, once that one is recorded, also to an engine that compiles the version to another program since: the version
  * keeps the program it registered, and a fresh start is refused (`engineProgramChangedCode`).
  */
-import { ReadRefusalCode, assembleProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
+import { assembleProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
 import { admit, decodeProgram } from "@bpmn-lean/kernel";
 import {
   CapacityBound,
@@ -39,7 +39,9 @@ import {
   atVersion,
   compileProgram,
   readDefinition,
+  readingLimitCodes,
   rejected,
+  storedCompilationFailure,
   type CompiledDefinition,
   type EngineDefinitionCompilationRequest,
   type EngineDefinitionCompilationResult,
@@ -270,25 +272,7 @@ export async function engineDeploymentScope(host: EngineHost, definition: Engine
   return "code" in deployment ? deployment : deploymentScope(host, deployment);
 }
 
-/**
- * The deployment a fresh start of the stored version runs under, compiled and compared with the registered program
- * before its caller stores the start. A direct start's preparation answers the same.
- */
-export async function engineStartDeployment(request: EngineDeploymentRequest): Promise<EngineDeploymentScope | EngineFailure> {
-  const { host } = request;
-  const compiled = await compileStored(request);
-  if ("status" in compiled) return compiled.failure;
-  const deployment = await registeredDeployment(host, compiled);
-  return "code" in deployment ? deployment : deploymentScope(host, deployment);
-}
-
 type Failed = Extract<EngineDeploymentResult, { readonly failure: EngineFailure }>;
-
-/**
- * The reader's refusals that this engine's limits cause: its byte limit, and its deadline, which a slow moment passes and
- * whose code the parser's other failures share. The version was read under the limits it was deployed with.
- */
-const readingLimitCodes: ReadonlySet<string> = new Set([ReadRefusalCode.SourceTooLarge, ReadRefusalCode.ParserFailure]);
 
 async function compileStored(request: EngineDeploymentRequest): Promise<CompiledDefinition | Failed> {
   if (!(request.bytes instanceof Uint8Array)) throw new TypeError("bytes must be a Uint8Array");
@@ -302,9 +286,8 @@ async function compileStored(request: EngineDeploymentRequest): Promise<Compiled
     limits: { maxBytes: request.limits.maxBytes, parserDeadlineMs: request.limits.parserDeadlineMs },
   });
   if (!("program" in read)) {
-    const { code, evidence } = read.diagnostics[0];
-    return readingLimitCodes.has(code) ? { status: EngineDeploymentStatus.Undecided, failure: { code, evidence } }
-      : integrityFailure(EngineDeploymentIntegrityCode.CompilationRejected, evidence);
+    const failure = storedCompilationFailure(read, EngineDeploymentIntegrityCode.CompilationRejected);
+    return { status: readingLimitCodes.has(failure.code) ? EngineDeploymentStatus.Undecided : EngineDeploymentStatus.IntegrityFailure, failure };
   }
   const compiled = atVersion(read, version);
   const { source, definition } = compiled.compilation;

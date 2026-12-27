@@ -32,7 +32,6 @@ import type {
 } from "@bpmn-lean/platform-definitions";
 
 import { ByteKeyedPostgresql } from "./support/byte-keyed-postgresql.ts";
-import { testDeployment } from "./support/direct-start-host.ts";
 
 const mark = "\uFEFF";
 /** Each beside `x`, which is what is left of the first when a decoder takes U+FEFF for a byte order mark. */
@@ -272,12 +271,14 @@ function readerDependencies(started: string[], sent: () => Promise<void> = async
     },
     host: {
       prepare: async () => ({ status: "admitted" as const, intent: { protocol: "message-start-v1", intentSha256: "1".repeat(64) } }),
-      deployment: async () => testDeployment,
-      start: async ({ workflowId }: Readonly<{ workflowId: string }>) => {
-        started.push(workflowId);
-        await sent();
-        return { status: "started" as const };
-      },
+      ready: async ({ workflowId }: Readonly<{ workflowId: string }>) => ({
+        status: "ready" as const,
+        send: async () => {
+          started.push(workflowId);
+          await sent();
+          return { status: "started" as const };
+        },
+      }),
       describe: async () => ({ status: "missing" as const }),
     },
   };

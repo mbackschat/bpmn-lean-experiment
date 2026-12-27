@@ -1,15 +1,15 @@
 import {
+  DefinitionStartReadinessStatus,
   DefinitionStartStatus as EngineDefinitionStartStatus,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
-  DefinitionDeploymentScope,
-  DefinitionStartIntent,
+  DefinitionStartReadiness,
   DefinitionStartPreparationResult,
   DefinitionStartResult as EngineDefinitionStartResult,
-  DefinitionVersionStartDescriptionRequest,
   DefinitionVersionStartRequest,
   DefinitionVersionStarter,
 } from "@bpmn-lean/platform-engine-gateway";
+import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 import {
   decodeCanonicalDefinitionVersionStartCommand,
   serializeDefinitionVersionStartCommand,
@@ -41,6 +41,7 @@ import {
 import type {
   DirectProcessInstanceDispatchResult,
   DirectProcessInstanceHost,
+  DirectProcessInstanceReadiness,
 } from "./confirmed-process-instance-contracts.js";
 import type {
   ConfirmedProcessInstancePublicationService,
@@ -119,6 +120,28 @@ export class DefinitionStartService {
 
     switch (prepared.status) {
       case EngineDefinitionStartStatus.Admitted: {
+        // A stored start may be sent once only, so one that cannot be sent now is not stored.
+        const readiness = await this.#starter.readyDefinitionVersionStart({
+          ...request,
+          initialVariables: decodeCanonicalDefinitionVersionStartCommand(startCommandBytes).initialVariables,
+          expectedIntent: prepared.intent,
+          deployment: prepared.deployment,
+        });
+        switch (readiness.status) {
+          case DefinitionStartReadinessStatus.Ready:
+            break;
+          case DefinitionStartReadinessStatus.Undecided:
+          case DefinitionStartReadinessStatus.Rejected:
+            return {
+              status: DefinitionVersionStartStatus.Rejected,
+              definition: cloneDefinitionMetadata(definition),
+              failure: { ...readiness.failure },
+            };
+          case DefinitionStartReadinessStatus.IntegrityFailure:
+            throw new DefinitionStartIntegrityError(selectedReference);
+          default:
+            return assertNever(readiness);
+        }
         const instance = {
           processInstanceId,
           definition: toPublicDefinition(definition),
@@ -135,18 +158,10 @@ export class DefinitionStartService {
               intent: prepared.intent,
               startCommandBytes: Uint8Array.from(startCommandBytes),
             },
-            withDispatchFailure(this.#directHost(
-              {
-                ...request,
-                initialVariables: decodeCanonicalDefinitionVersionStartCommand(
-                  startCommandBytes,
-                ).initialVariables,
-              },
-              prepared.intent,
-              definition,
-              selectedReference,
-              prepared.deployment,
-            ), (error) => {
+            withDispatchFailure({
+              ready: async () => directReadiness(readiness, processInstanceId, definition, selectedReference),
+              describe: this.#describe,
+            }, (error) => {
               dispatchFailure = error;
             }),
           );
@@ -180,9 +195,9 @@ export class DefinitionStartService {
     }
   }
 
-  /** Dispatches safe reserved starts and describes only already-dispatched starts. */
-  async reconcileAll(): Promise<void> {
-    await this.#confirmedInstances.reconcileDirect(this.directStartRecoveryHost());
+  /** Dispatches safe reserved starts and describes only already-dispatched starts; one that stays open is reported. */
+  async reconcileAll(options: StartRecoveryOptions): Promise<void> {
+    await this.#confirmedInstances.reconcileDirect(this.directStartRecoveryHost(), options);
     await this.#confirmedInstances.reconcileDeliveries();
   }
 
@@ -196,7 +211,7 @@ export class DefinitionStartService {
 
   /**
    * Supplies composition with the same artifact-validating, content-bound recovery host. The retained intent travels to
-   * the engine unchanged: the engine owns the intent's protocol, refuses to dispatch an intent it does not compute and
+   * the engine unchanged: the engine owns the intent's protocol, makes no start ready whose intent it does not compute and
    * matches a description only against the intent its chain retains, so this module names no protocol of its own.
    */
   directStartRecoveryHost(): DirectProcessInstanceHost {
@@ -229,7 +244,7 @@ export class DefinitionStartService {
           return { status: "integrityFailure", evidence: error.message };
         }
         const { bytes, sourceOverlay } = retained;
-        const request = {
+        const readiness = await this.#starter.readyDefinitionVersionStart({
           bytes,
           ...(sourceOverlay === null ? {} : { sourceOverlay }),
           sourceId: definition.source.id,
@@ -239,51 +254,40 @@ export class DefinitionStartService {
           version: definition.version,
           processInstanceId: reservation.instance.processInstanceId,
           initialVariables,
-        } satisfies DefinitionVersionStartRequest;
-        const deployment = await this.#starter.definitionVersionDeployment(request);
-        if (deployment === null) {
-          return { status: "rejected", evidence: "the engine holds no registration of the reserved start's version" };
-        }
-        return await this.#directHost(
-          request,
-          { ...reservation.intent },
-          definition,
-          reference,
-          deployment,
-        ).ready(reservation);
-      },
-      describe: async (reservation) => {
-        const result = await this.#starter.describeDefinitionVersionStart({
-          processInstanceId: reservation.instance.processInstanceId,
           expectedIntent: { ...reservation.intent },
+          deployment: null,
         });
-        return { status: result.status };
+        return directReadiness(readiness, reservation.instance.processInstanceId, definition, reference);
       },
+      describe: this.#describe,
     };
   }
 
-  #directHost(
-    request: DefinitionVersionStartRequest,
-    expectedIntent: DefinitionStartIntent,
-    definition: DefinitionMetadata,
-    reference: DefinitionReference,
-    deployment: DefinitionDeploymentScope,
-  ): DirectProcessInstanceHost {
-    const start = async (): Promise<DirectProcessInstanceDispatchResult> => {
-      const result = await this.#starter.startPreparedDefinitionVersion({
-        ...request,
-        bytes: Uint8Array.from(request.bytes),
-        ...(request.sourceOverlay === undefined || request.sourceOverlay === null ? {} : { sourceOverlay: { ...request.sourceOverlay, bytes: Uint8Array.from(request.sourceOverlay.bytes) } }),
-        expectedIntent: { ...expectedIntent },
-        deployment,
-      });
+  readonly #describe: DirectProcessInstanceHost["describe"] = async (reservation) => {
+    const result = await this.#starter.describeDefinitionVersionStart({
+      processInstanceId: reservation.instance.processInstanceId,
+      expectedIntent: { ...reservation.intent },
+    });
+    return { status: result.status };
+  };
+}
+
+/** The engine's readiness as the start's lifecycle reads it: a start that answers for another version or instance is not this one. */
+function directReadiness(
+  readiness: DefinitionStartReadiness,
+  processInstanceId: string,
+  definition: DefinitionMetadata,
+  reference: DefinitionReference,
+): DirectProcessInstanceReadiness {
+  if (readiness.status !== DefinitionStartReadinessStatus.Ready) {
+    return { status: readiness.status, evidence: readiness.failure.evidence };
+  }
+  return {
+    status: "ready",
+    start: async (): Promise<DirectProcessInstanceDispatchResult> => {
+      const result = await readiness.send();
       try {
-        requireExactDefinitionBinding(
-          result,
-          request.processInstanceId,
-          definition,
-          reference,
-        );
+        requireExactDefinitionBinding(result, processInstanceId, definition, reference);
       } catch (error: unknown) {
         if (error instanceof DefinitionStartIntegrityError) {
           return {
@@ -302,21 +306,8 @@ export class DefinitionStartService {
         default:
           return assertNever(result);
       }
-    };
-    return {
-      ready: async () => ({ status: "ready", start }),
-      describe: async () => {
-        const descriptionRequest = {
-          processInstanceId: request.processInstanceId,
-          expectedIntent: { ...expectedIntent },
-        } satisfies DefinitionVersionStartDescriptionRequest;
-        const result = await this.#starter.describeDefinitionVersionStart(
-          descriptionRequest,
-        );
-        return { status: result.status };
-      },
-    };
-  }
+    },
+  };
 }
 
 function toDefinitionMetadata(

@@ -323,7 +323,14 @@ async function createLocalPlatformServer(
       maxSourceBytes: snapshot.maxSourceBytes,
       generationDeadlineMs: presentationGenerationDeadlineMs,
     });
-    await startService.reconcileAll();
+    await startService.reconcileAll({
+      reportFailure: (error) => reportInternalFailure({
+        route: "directStartRecovery",
+        method: "START",
+        path: "/api/v1/definitions",
+        error,
+      }),
+    });
     const scheduleService = new DefinitionScheduleService({
       artifacts,
       definitions: repository,

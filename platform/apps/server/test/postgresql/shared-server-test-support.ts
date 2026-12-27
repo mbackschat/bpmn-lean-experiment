@@ -7,6 +7,7 @@ import {
   DefinitionRegistrationStatus,
   DefinitionScheduleHostPhase,
   DefinitionStartDescriptionStatus,
+  DefinitionStartReadinessStatus,
   DefinitionStartStatus,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
@@ -138,31 +139,33 @@ export function createCrossReplicaEngineRuntime(
         intent: directIntent,
         deployment: { population: "test-population", deploymentId: 1, deploymentRequestId: "test-registration", programSha256: "0".repeat(64) },
       }),
-      definitionVersionDeployment: async () => ({ population: "test-population", deploymentId: 1, deploymentRequestId: "test-registration", programSha256: "0".repeat(64) }),
-      startPreparedDefinitionVersion: async (request: Readonly<{
+      readyDefinitionVersionStart: async (request: Readonly<{
         bytes: Uint8Array;
         sourceId: string;
         semanticProfile: string;
         processInstanceId: string;
         expectedIntent: typeof directIntent;
-      }>) => {
-        source("direct-start", request);
-        assert.deepEqual(request.expectedIntent, directIntent);
-        evidence.tasks.set(
-          request.processInstanceId,
-          sharedWorkTask(request.processInstanceId),
-        );
-        return {
-          status: DefinitionStartStatus.Started,
-          source: sourceIdentity(evidence, request.sourceId),
-          definition: {
-            processId: sharedDefinitionProcessId,
-            semanticProfile: request.semanticProfile,
-            sourceOverlay: null,
-          },
-          processInstanceId: request.processInstanceId,
-        };
-      },
+      }>) => ({
+        status: DefinitionStartReadinessStatus.Ready,
+        send: async () => {
+          source("direct-start", request);
+          assert.deepEqual(request.expectedIntent, directIntent);
+          evidence.tasks.set(
+            request.processInstanceId,
+            sharedWorkTask(request.processInstanceId),
+          );
+          return {
+            status: DefinitionStartStatus.Started,
+            source: sourceIdentity(evidence, request.sourceId),
+            definition: {
+              processId: sharedDefinitionProcessId,
+              semanticProfile: request.semanticProfile,
+              sourceOverlay: null,
+            },
+            processInstanceId: request.processInstanceId,
+          };
+        },
+      }),
       describeDefinitionVersionStart: async () => ({
         status: DefinitionStartDescriptionStatus.Matching,
       }),
@@ -215,14 +218,16 @@ export function createCrossReplicaEngineRuntime(
         source("message-prepare", request);
         return { status: "admitted", intent: messageIntent };
       },
-      deployment: async () => ({ population: "test-population", deploymentId: 1, deploymentRequestId: "test-registration", programSha256: "0".repeat(64) }),
-      start: async (request: SourceBoundRequest & Readonly<{
+      ready: async (request: SourceBoundRequest & Readonly<{
         expectedIntent: typeof messageIntent;
-      }>) => {
-        source("message-start", request);
-        assert.deepEqual(request.expectedIntent, messageIntent);
-        return { status: "started" };
-      },
+      }>) => ({
+        status: "ready",
+        send: async () => {
+          source("message-start", request);
+          assert.deepEqual(request.expectedIntent, messageIntent);
+          return { status: "started" };
+        },
+      }),
       describe: async () => ({ status: "matching" }),
     },
     processWork: {

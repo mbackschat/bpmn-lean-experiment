@@ -25,8 +25,8 @@ import {
   type JsonValue,
 } from "./common.js";
 import type { CompiledDefinition } from "./definition.js";
-import { engineHostRefusal } from "./definition.js";
-import { engineDeploymentScope, programChanged, programSha256, scopeIssuedBy, type EngineDeploymentScope } from "./definition-deployment.js";
+import { engineHostRefusal, engineHostRefusalCodes, engineRequestLoopCode, readingLimitCodes } from "./definition.js";
+import { engineDefinitionNotDeployedCode, engineDeploymentScope, programChanged, programSha256, scopeIssuedBy, type EngineDeploymentScope } from "./definition-deployment.js";
 import { engineDeploymentRequestId, engineHostConfig, engineProcessWorkflowId, type EngineHost } from "./host.js";
 
 export type PreparedStart = Readonly<{
@@ -131,22 +131,49 @@ export enum StartDispatchKind {
   IntegrityFailure = "integrityFailure",
 }
 
-export type StartDispatch =
-  | Readonly<{ kind: StartDispatchKind.Started }>
-  | Readonly<{ kind: StartDispatchKind.Rejected | StartDispatchKind.IntegrityFailure; failure: EngineFailure }>;
+export type StartRefusal = Readonly<{ kind: StartDispatchKind.Rejected | StartDispatchKind.IntegrityFailure; failure: EngineFailure }>;
+
+export type StartDispatch = Readonly<{ kind: StartDispatchKind.Started }> | StartRefusal;
+
+export enum EngineStartReadinessStatus {
+  Ready = "ready",
+  /** What this deployment serves, reads or finds registered keeps the start back, and nothing about the version or the request does. */
+  Undecided = "undecided",
+  Rejected = "rejected",
+  IntegrityFailure = "integrityFailure",
+}
 
 /**
- * Starts the prepared chain under `deployment`, the one its definition version registered, so the population's commands
- * reach its waits; a deployment of another version, one not read from this host, or a program other than the registered one
- * is refused and nothing is sent. The start is the first request made of the host: a caller that sends a stored start once
- * only cannot tell a reading that failed here from a lost start, so it reads the deployment beforehand. A Workflow ID already
+ * What a stored start came to before anything of it was sent. A caller sends a stored start once only, and cannot tell a
+ * failure of that sending from a lost start; so everything that can fail without having sent it is answered here, and
+ * `send` does nothing but send. An `undecided` start may be asked for again for as long as its caller likes: other
+ * settings of the deployment, a longer deadline or the registration's arrival make it ready. The other refusals no later
+ * asking lifts, except one of an engine that compiles the version to its registered program again.
+ */
+export type EngineStartReadiness<Answer> =
+  | Readonly<{ status: EngineStartReadinessStatus.Ready; send: () => Promise<Answer> }>
+  | Readonly<{ status: Exclude<EngineStartReadinessStatus, EngineStartReadinessStatus.Ready>; failure: EngineFailure }>;
+
+const undecidedStartCodes: ReadonlySet<string> =
+  new Set([...Object.values(engineHostRefusalCodes), engineRequestLoopCode, ...readingLimitCodes, engineDefinitionNotDeployedCode]);
+
+/** The one place that tells which refusals of a stored start end it. */
+export function unreadyStart(kind: "rejected" | "integrityFailure", failure: EngineFailure): EngineStartReadiness<never> {
+  if (undecidedStartCodes.has(failure.code)) return { status: EngineStartReadinessStatus.Undecided, failure };
+  return { status: kind === "rejected" ? EngineStartReadinessStatus.Rejected : EngineStartReadinessStatus.IntegrityFailure, failure };
+}
+
+/**
+ * The prepared start under `deployment`, the one its definition version registered, so the population's commands reach its
+ * waits; a deployment of another version, one not read from this host, or a program other than the registered one is
+ * refused. `send` makes the start its first request of the host. A Workflow ID already
  * taken by a chain with the same intent is this start, retried, answering that start's own verdict; with another intent it
  * is a different start holding the address. A start the kernel did not commit is rejected with the kernel's code. A retry
  * racing a start that is not confirmed yet throws, as a lost response does, for a later description to settle; so does one
  * whose taken address shows no chain, since evidence that is missing says nothing about who holds it.
  */
-export async function dispatchStart(host: EngineHost, prepared: PreparedStart, deployment: EngineDeploymentScope):
-  Promise<StartDispatch> {
+export function sendableStart(host: EngineHost, prepared: PreparedStart, deployment: EngineDeploymentScope):
+  StartRefusal | Readonly<{ send: () => Promise<StartDispatch> }> {
   if (!scopeIssuedBy(host, deployment) ||
       deployment.deploymentRequestId !== engineDeploymentRequestId(prepared.compiled.compilation.definition)) {
     return {
@@ -158,7 +185,11 @@ export async function dispatchStart(host: EngineHost, prepared: PreparedStart, d
     };
   }
   const changed = programChanged(deployment, prepared.programSha256);
-  if (changed !== null) return { kind: StartDispatchKind.Rejected, failure: changed };
+  return changed === null ? { send: async () => await sendStart(host, prepared, deployment) }
+    : { kind: StartDispatchKind.Rejected, failure: changed };
+}
+
+async function sendStart(host: EngineHost, prepared: PreparedStart, deployment: EngineDeploymentScope): Promise<StartDispatch> {
   const result = await host.processes.start({
     workflowId: prepared.workflowId,
     program: prepared.compiled.program,

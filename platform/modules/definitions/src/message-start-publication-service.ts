@@ -1,11 +1,12 @@
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
 import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type {
   MessageStartPublication,
   PutMessageStartPublicationRequest,
 } from "@bpmn-lean/platform-contracts";
-import type { DefinitionDeploymentScope, DefinitionStartDeploymentRefusal } from "@bpmn-lean/platform-engine-gateway";
+import { definitionProgramChangedCode, definitionUnregisteredCode } from "@bpmn-lean/platform-engine-gateway";
 
 import type {
   DefinitionMessageStartCapability,
@@ -25,6 +26,7 @@ import {
 import type {
   MessageStartPublicationHostRequest,
   MessageStartPublicationIntent,
+  MessageStartPublicationReadiness,
   MessageStartPublicationRecord,
   MessageStartPublicationServiceDependencies,
   PutMessageStartPublicationResult,
@@ -53,10 +55,13 @@ type PreparedStart = Readonly<{
   intent: MessageStartPublicationIntent;
 }>;
 
+type ReadyStart = Extract<MessageStartPublicationReadiness, Readonly<{ status: "ready" }>>;
+
 /** What the request that reserves a publication has just read, so that its dispatch does not read it again. */
-type FreshReading = PreparedStart & Readonly<{
+type FreshReading = Readonly<{
   definition: DefinitionMetadata;
-  deployment: DefinitionDeploymentScope;
+  intent: MessageStartPublicationIntent;
+  readiness: ReadyStart;
 }>;
 
 /** Coordinates exact-target durable Message Start publication and recovery. */
@@ -87,8 +92,8 @@ export class MessageStartPublicationService {
         : new MessageStartPublicationIntegrityError(prepared.evidence);
     }
     // A stored publication may be dispatched once only, so one the engine would refuse for now is not stored.
-    const deployment = await this.#dependencies.host.deployment(prepared.request);
-    if ("refused" in deployment) throw deploymentRefusal(deployment);
+    const readiness = await this.#dependencies.host.ready({ ...prepared.request, expectedIntent: { ...prepared.intent } });
+    if (readiness.status !== "ready") throw unreadyPublication(readiness);
     const reservation = await this.#dependencies.publications.reserve({
       publicationId,
       definition: cloneDefinitionMetadata(definition),
@@ -98,7 +103,7 @@ export class MessageStartPublicationService {
     });
     return {
       created: reservation.inserted,
-      publication: await this.#answer(reservation.record, request, { ...prepared, definition, deployment }),
+      publication: await this.#answer(reservation.record, request, { definition, intent: prepared.intent, readiness }),
     };
   }
 
@@ -120,7 +125,7 @@ export class MessageStartPublicationService {
     );
   }
 
-  /** Re-reads one exact publication identity before performing any host work. */
+  /** Re-reads one exact publication identity before performing any host work; a start that still cannot be sent throws. */
   async reconcilePublication(publicationId: string): Promise<void> {
     requirePublicationId(publicationId);
     const current = await this.#dependencies.publications.get(publicationId);
@@ -131,7 +136,10 @@ export class MessageStartPublicationService {
         await this.#dependencies.confirmedInstances.isConfirmed(current.identity.processInstanceId)
       )
     ) {
-      await this.#settle(current);
+      const settled = await this.#settle(current);
+      if (settled.state === MessageStartPublicationState.Reserved) {
+        throw new DiagnosedFailure(FailureDiagnosis.EngineStartUndecided);
+      }
     }
   }
 
@@ -152,9 +160,8 @@ export class MessageStartPublicationService {
   }
 
   async #prepare(
-    target: Pick<MessageStartPublicationRecord, "definition" | "messageStart" | "identity">,
+    { definition, messageStart, identity }: Pick<MessageStartPublicationRecord, "definition" | "messageStart" | "identity">,
   ): Promise<PreparedStart | Readonly<{ refused: "rejected" | "integrityFailure"; evidence: string }>> {
-    const { definition, messageStart, identity } = target;
     const { bytes, sourceOverlay } = await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, definition);
     const request = () => messageStartPublicationHostRequest(bytes, definition, messageStart, identity, sourceOverlay);
     const preparation = await this.#dependencies.host.prepare(request());
@@ -168,6 +175,13 @@ export class MessageStartPublicationService {
       default:
         return assertNever(preparation);
     }
+  }
+
+  async #hostRequest(
+    { definition, messageStart, identity }: Pick<MessageStartPublicationRecord, "definition" | "messageStart" | "identity">,
+  ): Promise<MessageStartPublicationHostRequest> {
+    const { bytes, sourceOverlay } = await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, definition);
+    return messageStartPublicationHostRequest(bytes, definition, messageStart, identity, sourceOverlay);
   }
 
   async #loadDefinition(
@@ -256,34 +270,24 @@ export class MessageStartPublicationService {
     }
   }
 
-  /** Sends a reserved start, which only here depends on what the engine compiles the version to now. */
+  /**
+   * Sends a reserved start, which only here depends on what the engine compiles the version to now. A start the
+   * deployment keeps back is not sent, so its row stays `reserved` and the next request or recovery asks again.
+   */
   async #send(
     record: MessageStartPublicationRecord,
     fresh: FreshReading | null,
   ): Promise<MessageStartPublicationRecord | null> {
-    const prepared = fresh ?? await this.#prepare(record);
-    if ("refused" in prepared) return await this.#invalidate(record, prepared.evidence);
-    if (
-      record.intent.protocol !== prepared.intent.protocol ||
-      record.intent.intentSha256 !== prepared.intent.intentSha256
-    ) {
-      return await this.#invalidate(record, "the engine prepares another start than the reserved one");
-    }
-    const deployment = fresh?.deployment ?? await this.#dependencies.host.deployment(prepared.request);
-    if ("refused" in deployment) {
-      // The registration may still arrive, and nothing was sent.
-      if (deployment.refused === "unregistered") throw new MessageStartPublicationDeliveryUnavailableError();
-      return await this.#invalidate(record, deployment.evidence);
-    }
+    const readiness = fresh !== null && sameIntent(fresh.intent, record.intent)
+      ? fresh.readiness
+      : await this.#dependencies.host.ready({ ...await this.#hostRequest(record), expectedIntent: { ...record.intent } });
+    if (readiness.status === "undecided") return record;
+    if (readiness.status !== "ready") return await this.#invalidate(record, readiness.failure.evidence);
     const starting = await this.#move(record, MessageStartPublicationState.Starting);
     if (starting === null) return null;
     let result;
     try {
-      result = await this.#dependencies.host.start({
-        ...prepared.request,
-        expectedIntent: { ...starting.intent },
-        deployment,
-      });
+      result = await readiness.send();
     } catch {
       return await this.#observe(starting);
     }
@@ -411,16 +415,22 @@ export class MessageStartPublicationService {
   }
 }
 
-/** The refusal of a new publication, thrown before it is stored. */
-function deploymentRefusal(refusal: DefinitionStartDeploymentRefusal): Error {
-  switch (refusal.refused) {
-    case "unregistered":
+/** The refusal of a new publication, thrown before it is stored, as a refused preparation is. */
+function unreadyPublication({ status, failure }: Exclude<MessageStartPublicationReadiness, ReadyStart>): Error {
+  switch (failure.code) {
+    case definitionUnregisteredCode:
       return new MessageStartPublicationUnregisteredError();
-    case "programChanged":
+    case definitionProgramChangedCode:
       return new MessageStartPublicationProgramChangedError();
-    case "integrityFailure":
-      return new MessageStartPublicationIntegrityError(refusal.evidence);
+    default:
+      return status === "integrityFailure"
+        ? new MessageStartPublicationIntegrityError(failure.evidence)
+        : new MessageStartPublicationValidationError(failure.evidence);
   }
+}
+
+function sameIntent(left: MessageStartPublicationIntent, right: MessageStartPublicationIntent): boolean {
+  return left.protocol === right.protocol && left.intentSha256 === right.intentSha256;
 }
 
 function requireIntent(intent: MessageStartPublicationIntent): void {

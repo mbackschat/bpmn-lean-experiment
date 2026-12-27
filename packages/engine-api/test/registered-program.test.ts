@@ -24,7 +24,6 @@ import {
   engineDefinitionMessageStartWorkflowId,
   engineDeploymentRequestId,
   engineDeploymentScope,
-  engineStartDeployment,
   inspectBpmnDefinitionSchedule,
   listEngineTimerStartOccurrences,
   pauseBpmnDefinitionSchedule,
@@ -172,7 +171,6 @@ test("a start runs the request it was called with, whatever becomes of the calle
     Object.assign(input, { version: 2, host: other, deployment: null, expectedByteLength: 0, expectedStarts: [], fromEpochMs: -1, limit: 0 });
     return await answer;
   };
-  assert.deepEqual(await changing(engineStartDeployment, first), await engineStartDeployment(first));
   assert.deepEqual(await changing(registerEngineDeployment, first), await registerEngineDeployment(first));
   const prepared = await changing(prepareBpmnDefinitionVersionStart, first);
   assert.deepEqual(prepared, await admitted(first));
