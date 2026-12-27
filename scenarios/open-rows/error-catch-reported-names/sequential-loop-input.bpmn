@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_SequentialLoopInput"
+  targetNamespace="urn:bpmn-lean:scenarios:error-catch-reported-names:sequential-loop-input">
+  <bpmn:error id="Error_ChargeFailed" name="Charge failed" errorCode="CHARGE_FAILED" />
+  <bpmn:process id="Process_SequentialLoopInput" name="A failure in a sequential loop with an input parameter of the code variable's name" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Ordered" />
+    <bpmn:serviceTask
+      id="ServiceTask_Charge"
+      name="Charge one instalment"
+      implementation="urn:bpmn-lean:effect:probe-v1"
+      camunda:delegateExpression="${bpmnLeanEffectHandler}">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="failCode">inner</camunda:inputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:multiInstanceLoopCharacteristics isSequential="true" camunda:asyncBefore="true">
+        <bpmn:loopCardinality xsi:type="bpmn:tFormalExpression">2</bpmn:loopCardinality>
+      </bpmn:multiInstanceLoopCharacteristics>
+    </bpmn:serviceTask>
+    <bpmn:boundaryEvent id="Boundary_ChargeFailed" attachedToRef="ServiceTask_Charge" cancelActivity="true">
+      <bpmn:errorEventDefinition
+        id="ErrorEventDefinition_ChargeFailed"
+        errorRef="Error_ChargeFailed"
+        camunda:errorCodeVariable="failCode"
+        camunda:errorMessageVariable="failMessage" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="UserTask_Recover" name="Recover the order" />
+    <bpmn:endEvent id="EndEvent_Charged" />
+    <bpmn:endEvent id="EndEvent_Recovered" />
+    <bpmn:sequenceFlow id="Flow_Ordered_Charge" sourceRef="StartEvent_Ordered" targetRef="ServiceTask_Charge" />
+    <bpmn:sequenceFlow id="Flow_Charge_Charged" sourceRef="ServiceTask_Charge" targetRef="EndEvent_Charged" />
+    <bpmn:sequenceFlow id="Flow_ChargeFailed_Recover" sourceRef="Boundary_ChargeFailed" targetRef="UserTask_Recover" />
+    <bpmn:sequenceFlow id="Flow_Recover_Recovered" sourceRef="UserTask_Recover" targetRef="EndEvent_Recovered" />
+  </bpmn:process>
+</bpmn:definitions>
