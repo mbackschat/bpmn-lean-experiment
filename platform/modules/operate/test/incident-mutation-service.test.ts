@@ -22,7 +22,7 @@ import { decodeIncidentActionResult } from "@bpmn-lean/platform-contracts";
 
 for (const actionIndex of [0, 1] as const) {
   for (const matches of [true, false]) {
-    for (const status of ["failed", "terminated"] as const) test(`recovers late ${status} closure for action ${actionIndex} with matching identity ${matches}`, async () => {
+    for (const status of ["failed", "terminated"] as const) test(`ends an uncertain sending as unknown at a late ${status} closure for action ${actionIndex} with matching identity ${matches}`, async () => {
       await withStore(async ({ processRepository, actionRepository, databaseFile }) => {
         const published = incidentPublication("instance", true);
         const interaction = published.interactions[actionIndex]!;
@@ -49,8 +49,7 @@ for (const actionIndex of [0, 1] as const) {
           assert.equal(result.kind, "result");
           if (result.kind !== "result") assert.fail("expected retained action result");
           const expected = matches ? {
-            state: "rejected", actionId: "late-action", interaction,
-            engineResult: { kind: "processClosed", status },
+            state: "outcomeUnknown", actionId: "late-action", interaction,
           } : { state: "indeterminate", actionId: "late-action", interaction };
           assert.deepEqual(result.result, expected);
           assert.deepEqual((await reopened.get("late-action"))?.result, expected);
@@ -279,6 +278,65 @@ test("converges response loss and restart and coalesces one in-process same-acti
   });
 });
 
+const refusals = [
+  ["a refused command", (commandId: string) => ({ kind: "semantic", commandId, outcome: "rejected", code: "incident-generation-stale" })],
+  ["a closed instance", (commandId: string) => ({ kind: "processClosed", commandId, receipt: { processInstanceId: "instance", status: "completed" } })],
+] as const;
+
+for (const [what, refusal] of refusals) {
+  test(`${what} is final for a first sending, two requests at once included, and tells nothing of an earlier uncertain one`, async () => {
+    await withStore(async ({ processRepository, actionRepository }) => {
+      const published = incidentPublication("instance", true);
+      await processRepository.recordConfirmed(publication("instance"));
+      const answers = new Map<string, readonly ("lost" | "refused")[]>([["first", ["refused"]], ["again", ["lost", "refused"]]]);
+      const asked = new Map<string, number>();
+      const gateway = gatewayFor([published], async ({ stimulus: { commandId } }) => {
+        const call = asked.get(commandId) ?? 0;
+        asked.set(commandId, call + 1);
+        await new Promise((resolve) => setImmediate(resolve));
+        if (answers.get(commandId)![call] === "lost") throw new Error("the answer was lost");
+        return refusal(commandId);
+      });
+      const mutations = service(processRepository, actionRepository, gateway);
+      const send = async (actionId: string) => {
+        const answered = await mutations.submitAuthorized({ actorId: "operator" }, actionId, published.interactions[0]);
+        return answered.kind === "result" ? answered.result.state : answered.kind;
+      };
+      assert.deepEqual(await Promise.all([send("first"), send("first")]), ["rejected", "rejected"]);
+      assert.equal(asked.get("first"), 1);
+      assert.equal(await send("again"), "indeterminate");
+      assert.deepEqual(await Promise.all([send("again"), send("again")]), ["outcomeUnknown", "outcomeUnknown"]);
+      assert.equal(await send("again"), "outcomeUnknown");
+      assert.equal(asked.get("again"), 2, "a final outcome is not asked for again");
+    });
+  });
+
+  test(`${what} tells nothing of a sending under way when the server ended`, async () => {
+    await withStore(async ({ processRepository, actionRepository, databaseFile }) => {
+      const published = incidentPublication("instance", true);
+      await processRepository.recordConfirmed(publication("instance"));
+      const sent = Promise.withResolvers<void>();
+      const ended = service(processRepository, actionRepository, gatewayFor([published], () => {
+        sent.resolve();
+        return new Promise(() => undefined);
+      }));
+      void ended.submitAuthorized({ actorId: "operator" }, "interrupted", published.interactions[0]);
+      await sent.promise;
+      const reopened = new SqliteIncidentActionRepository(databaseFile);
+      try {
+        assert.equal((await reopened.get("interrupted"))?.state, "submitting");
+        const restarted = service(processRepository, reopened, gatewayFor([], async ({ stimulus }) => refusal(stimulus.commandId)));
+        assert.deepEqual(await restarted.reconcileRetained("interrupted"), {
+          kind: "result",
+          result: { state: "outcomeUnknown", actionId: "interrupted", interaction: published.interactions[0] },
+        });
+      } finally {
+        reopened.close();
+      }
+    });
+  });
+}
+
 test("maps only exact committed semantic results to committed and every uncertainty to indeterminate", async () => {
   await withStore(async ({ processRepository, actionRepository }) => {
     const published = incidentPublication("instance", false);
@@ -338,6 +396,7 @@ function service(
     committed: "2026-08-14T00:00:00.002Z",
     rejected: "2026-08-14T00:00:00.003Z",
     indeterminate: "2026-08-14T00:00:00.004Z",
+    outcomeUnknown: "2026-08-14T00:00:00.005Z",
   } as const;
   return new IncidentMutationService({
     aggregation: new IncidentAggregationService({ repository: processRepository, gateway }),

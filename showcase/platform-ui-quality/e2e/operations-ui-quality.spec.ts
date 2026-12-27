@@ -254,6 +254,21 @@ test("response-loss Retry keeps exact public bytes and private facts absent", as
   })).toEqual([]);
 });
 
+test("a Retry nobody can tell the outcome of any more ends as unknown and leaves the step open to a new one", async ({ page }) => {
+  const capture = await openIncident(page, { actions: FixtureIncidentActionState.OutcomeUnknown });
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await page.getByRole("button", { name: "Submit Retry again" }).click();
+  const actionId = decodeURIComponent(new URL(capture.actions[0]!.url).pathname.split("/").at(-1)!);
+  const unknown = page.getByRole("status").filter({
+    hasText: `The outcome of Retry action ${actionId} on generation 1 is unknown. The engine's answer was lost and is no longer held, so the action may have taken effect. Look at the step's current state. This incident is still current.`,
+  });
+  await expect(unknown).toBeFocused();
+  await expect(page.getByRole("button", { name: "Submit Retry again" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Back to incidents" })).toBeEnabled();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect.poll(() => new Set(capture.actions.map(({ url }) => url)).size).toBe(2);
+});
+
 test("top history filtering and paging preserve incident context @responsive", async ({ page }) => {
   await openOperations(page, { audit: FixtureIncidentAuditState.Loading });
   await page.getByRole("tab", { name: "Action history" }).click();

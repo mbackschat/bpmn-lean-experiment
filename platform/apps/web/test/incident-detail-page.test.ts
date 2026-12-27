@@ -32,7 +32,7 @@ function incidentOf(generation: number): PublicIncident {
 
 type Notice = NonNullable<IncidentDetailPageProps["actionNotice"]>;
 const notices: readonly Notice[] = ([
-  "committed", "indeterminate", "rejectedCurrent", "rejectedNoLongerCurrent", "pending", "refused", "transportFailure", "verificationUnavailable",
+  "committed", "indeterminate", "rejectedCurrent", "rejectedNoLongerCurrent", "outcomeUnknown", "outcomeUnknownNoLongerCurrent", "pending", "refused", "transportFailure", "verificationUnavailable",
 ] as const).map((view) => ({
   message: `The action is ${view}.`,
   view,
@@ -59,6 +59,13 @@ test("an uncertain action closes the way back and can be submitted again on ever
       assert.doesNotMatch(html, />(?:Retry|Cancel Process)<\/button>/u);
     }
   }
+});
+
+test("a repair whose outcome is unknown leaves the step's own actions open while its incident is current", () => {
+  const unknown = (view: "outcomeUnknown" | "outcomeUnknownNoLongerCurrent"): string =>
+    render({ actionNotice: { message: "The outcome is unknown.", view, retryable: false, checking: false } });
+  assert.match(unknown("outcomeUnknown"), />Retry<\/button>/u);
+  assert.doesNotMatch(unknown("outcomeUnknownNoLongerCurrent"), />(?:Retry|Cancel Process)<\/button>/u);
 });
 
 test("the old interactions are withheld while the incident is being read again", () => {

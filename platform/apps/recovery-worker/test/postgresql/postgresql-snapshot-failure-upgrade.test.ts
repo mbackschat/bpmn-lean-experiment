@@ -170,7 +170,7 @@ if (baseUrl === undefined) {
     await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases WHERE state = 'leased'" });
 
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
-    assert.deepEqual(await epoch(), [{ epoch: 22 }]);
+    assert.deepEqual(await epoch(), [{ epoch: 23 }]);
     assert.deepEqual(await leases(snapshotFamilies), []);
     const setAside = snapshotFamilies.map((family) => `${family}.before-epoch-22`);
     const diagnoses = failedBefore.map((row) => ({ ...row, family: `${String(row.family)}.before-epoch-22` }));

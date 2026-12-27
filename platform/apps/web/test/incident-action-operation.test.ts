@@ -15,10 +15,12 @@ import type {
 import {
   IncidentActionOperation,
   IncidentActionView,
+  auditedIncidentOutcomeLabel,
   endedIncidentActionNotices,
   incidentActionView,
   refusedIncidentActionMessage,
   retainedIncidentActionLabel,
+  unknownIncidentActionMessage,
 } from "../src/incident-action-operation.ts";
 import { IncidentOperationsApiClient, IncidentOperationsApiError } from "../src/incident-operations-api.ts";
 
@@ -85,6 +87,25 @@ test("clears only terminal actions and never presents processClosed rejection as
   assert.deepEqual(await operation.submit(), rejected);
   assert.equal(operation.hasRetainedAction, false);
   assert.equal(incidentActionView(rejected, true), IncidentActionView.RejectedNoLongerCurrent);
+});
+
+test("an action whose outcome nobody can tell any more ends as neither rejected nor successful, and leaves room for another", async () => {
+  const unknown = { state: "outcomeUnknown", actionId: "repair-2", interaction: { kind: "retryIncident", incidentId: { ...incidentId, generation: 2 } } } as const;
+  const operation = new IncidentActionOperation({ submitAction: async () => unknown });
+  operation.begin(unknown.actionId, unknown.interaction);
+  assert.deepEqual(await operation.submit(), unknown);
+  assert.equal(operation.hasRetainedAction, false);
+  assert.deepEqual([true, false].map((published) => incidentActionView(unknown, published)),
+    [IncidentActionView.OutcomeUnknown, IncidentActionView.OutcomeUnknownNoLongerCurrent]);
+  assert.equal(
+    unknownIncidentActionMessage(unknown),
+    "The outcome of Retry action repair-2 on generation 2 is unknown. The engine's answer was lost and is no longer held, so the action may have taken effect. Look at the step's current state.",
+  );
+  assert.equal(
+    auditedIncidentOutcomeLabel("outcomeUnknown"),
+    "outcomeUnknown. The engine's answer was lost and is no longer held, so the action may have taken effect. Look at the step's current state.",
+  );
+  assert.equal(auditedIncidentOutcomeLabel("rejected"), "rejected");
 });
 
 test("names exact resubmission from the retained interaction rather than semantic Retry availability", () => {

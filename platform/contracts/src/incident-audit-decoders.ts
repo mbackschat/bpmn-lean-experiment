@@ -233,6 +233,7 @@ function decodeIncidentAuditOutcome(
     case "committed":
     case "rejected":
     case "indeterminate":
+    case "outcomeUnknown":
       return value;
     default:
       throw new TypeError(`${label} is not public`);

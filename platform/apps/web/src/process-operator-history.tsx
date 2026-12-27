@@ -14,6 +14,7 @@ import {
 } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
+import { auditedIncidentOutcomeLabel } from "./incident-action-operation.ts";
 import { LatestRequest } from "./latest-request.ts";
 import {
   downloadOperatorAudit,
@@ -260,7 +261,7 @@ const incidentColumns: readonly DataTableColumn<IncidentAuditEvent>[] = [{
   id: "outcome",
   header: "Outcome",
   responsiveLabel: "Outcome",
-  cell: (event) => event.outcome,
+  cell: (event) => auditedIncidentOutcomeLabel(event.outcome),
 }];
 
 function occurrenceLabel(value: WorkAuditEvent["taskId"]): string {

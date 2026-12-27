@@ -21,6 +21,7 @@ import {
   incidentActionView,
   refusedIncidentActionMessage,
   retainedIncidentActionLabel,
+  unknownIncidentActionMessage,
 } from "./incident-action-operation.ts";
 import type { EndedIncidentActionNotice, IncidentActionRefusal } from "./incident-action-operation.ts";
 import { incidentDetailPresentation } from "./incident-workspace-presentation.ts";
@@ -136,6 +137,11 @@ export function IncidentDetailWorkspace({
         onRetentionChange(false);
         setRetainedKind(null);
         await handleRejection(result);
+        return;
+      case "outcomeUnknown":
+        onRetentionChange(false);
+        setRetainedKind(null);
+        await showCurrentIncident(unknownIncidentActionMessage(result), incidentActionView(result, true));
         return;
       case "refused":
         onRetentionChange(false);
@@ -423,14 +429,18 @@ function endedActionView(
     case "current":
       return view;
     case "over":
-      return IncidentActionView.RejectedNoLongerCurrent;
+      return view === IncidentActionView.OutcomeUnknown
+        ? IncidentActionView.OutcomeUnknownNoLongerCurrent
+        : IncidentActionView.RejectedNoLongerCurrent;
     case "unavailable":
       return "verificationUnavailable";
   }
 }
 
 function isNoLongerCurrent(notice: ActionNotice | null): boolean {
-  return notice?.view === IncidentActionView.RejectedNoLongerCurrent || notice?.view === "verificationUnavailable";
+  return notice?.view === IncidentActionView.RejectedNoLongerCurrent ||
+    notice?.view === IncidentActionView.OutcomeUnknownNoLongerCurrent ||
+    notice?.view === "verificationUnavailable";
 }
 
 function operationNeedsRetry(notice: ActionNotice | null): boolean {
@@ -442,6 +452,8 @@ function noticeClass(notice: ActionNotice): string {
     case IncidentActionView.Committed:
       return styles.success!;
     case IncidentActionView.Indeterminate:
+    case IncidentActionView.OutcomeUnknown:
+    case IncidentActionView.OutcomeUnknownNoLongerCurrent:
     case "pending":
     case "transportFailure":
       return styles.warning!;

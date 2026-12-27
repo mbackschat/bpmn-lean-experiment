@@ -62,7 +62,7 @@ const tableSql = `
     ),
     action_id TEXT NOT NULL,
     outcome TEXT NOT NULL CHECK (
-      outcome IN ('reserved', 'committed', 'rejected', 'indeterminate')
+      outcome IN ('reserved', 'committed', 'rejected', 'indeterminate', 'outcomeUnknown')
     ),
     event_json TEXT NOT NULL CHECK (length(event_json) > 0),
     UNIQUE (action_id, outcome)

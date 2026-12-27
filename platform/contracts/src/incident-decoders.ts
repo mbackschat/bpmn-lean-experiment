@@ -257,6 +257,7 @@ export function decodeIncidentActionResult(value: unknown): IncidentActionResult
   switch (state) {
     case "committed":
     case "indeterminate":
+    case "outcomeUnknown":
       requireExactKeys(value, "incident action result", [
         "actionId",
         "interaction",
