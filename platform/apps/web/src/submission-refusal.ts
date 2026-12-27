@@ -10,18 +10,34 @@ const refusalStatus: Partial<Record<PublicApiErrorCatalogCode, number>> = {
   unsupportedMediaType: 415,
   formValueIncompatible: 422,
   formValidationFailed: 422,
+  incidentSnapshotUnavailable: 503,
+  workSnapshotUnavailable: 503,
 };
 
 /**
- * Whether an error answer proves that the server neither sent an action nor ever will.
+ * Whether an error answer proves that this submission sent nothing new, now or later, so that its action may be released.
  *
- * Only the first submission of an action ID can be refused: the answer to a repeat says nothing about an earlier
- * submission, which may still be on its way, or stored and no longer matched by the state the server judged now.
- * A completion refused with 409 may have been reserved, but it lost its claim before it was sent and stays unsent.
+ * It does not say that nothing is stored under the action ID: 403, 404 and 409 can name an ID that another request bound,
+ * and a completion refused with 409 may be reserved, but lost its claim before it was sent. The two 503 answers say that
+ * the snapshot could not be read which the server needs before it reserves.
+ *
+ * Only a first submission can be refused. The answer to a repeat says nothing about the earlier submission, which may
+ * still be on its way, or stored and no longer matched by the state the server judged now.
  */
 export function refusesSubmission(
   error: Readonly<{ status: number; code: PublicApiErrorCatalogCode }>,
   submittedBefore: boolean,
 ): boolean {
   return !submittedBefore && refusalStatus[error.code] === error.status;
+}
+
+const inFlight = new WeakMap<object, Promise<unknown>>();
+
+/** Sends an action once at a time: whoever submits it meanwhile gets the same answer, so no late one undoes another. */
+export function submitOnce<Result>(action: object, send: () => Promise<Result>): Promise<Result> {
+  const running = inFlight.get(action);
+  if (running !== undefined) return running as Promise<Result>;
+  const submission = send().finally(() => { inFlight.delete(action); });
+  inFlight.set(action, submission);
+  return submission;
 }

@@ -9,7 +9,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import { structuredWorkCompletionRequestSchemaVersion } from "@bpmn-lean/platform-contracts";
 
-import { refusesSubmission } from "./submission-refusal.ts";
+import { refusesSubmission, submitOnce } from "./submission-refusal.ts";
 import { WorkApiError } from "./work-tasks-api.ts";
 
 export const WorkCompletionViewKind = {
@@ -30,6 +30,8 @@ export type WorkCompletionView =
   | Readonly<{
       kind: typeof WorkCompletionViewKind.NotAccepted;
       message: string;
+      /** Whether the same form may be submitted again, as a new action. */
+      submitAgain: boolean;
     }>
   | Readonly<{
       kind: typeof WorkCompletionViewKind.ValidationFailed;
@@ -136,7 +138,7 @@ export function submitRetainedCompletionOperation(
   api: CompletionApi,
   operation: RetainedCompletionOperation,
 ): Promise<WorkCompletionResult> {
-  return api.complete(operation.actionId, operation.request);
+  return submitOnce(operation, () => api.complete(operation.actionId, operation.request));
 }
 
 /** Resolves only terminal results; indeterminate keeps the exact operation retryable. */
@@ -183,7 +185,7 @@ export function resolveCompletionError(
     closeDetail: false,
     view: error.code === "formValidationFailed"
       ? { kind: WorkCompletionViewKind.ValidationFailed, issues: error.issues }
-      : { kind: WorkCompletionViewKind.NotAccepted, message: completionRefusalMessage(error) },
+      : { kind: WorkCompletionViewKind.NotAccepted, message: completionRefusalMessage(error), submitAgain: error.status === 503 },
   };
 }
 
@@ -198,6 +200,8 @@ function completionRefusalMessage(error: WorkApiError): string {
       return "Completion was not accepted because the task claim is no longer current.";
     case 422:
       return "Completion was not accepted because the form value is no longer compatible.";
+    case 503:
+      return "Completion was not accepted because the current tasks cannot be read completely now. Nothing was sent; try again in a moment.";
     default:
       return "Completion was not accepted by the Work API.";
   }

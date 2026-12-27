@@ -185,7 +185,7 @@ export function WorkTaskForm({
     const blocked = pending ||
       completionView.kind === WorkCompletionViewKind.TransportFailed ||
       completionView.kind === WorkCompletionViewKind.Indeterminate ||
-      completionView.kind === WorkCompletionViewKind.NotAccepted;
+      refusedForGood(completionView);
     return (
       <>
         <CompletionState view={completionView} onRetry={onRetry} />
@@ -214,7 +214,7 @@ export function WorkTaskForm({
   const retryable =
     completionView.kind === WorkCompletionViewKind.TransportFailed ||
     completionView.kind === WorkCompletionViewKind.Indeterminate;
-  const refused = completionView.kind === WorkCompletionViewKind.NotAccepted;
+  const refused = refusedForGood(completionView);
   function submit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -258,6 +258,10 @@ export function WorkTaskForm({
       </form>
     </>
   );
+}
+
+function refusedForGood(view: WorkCompletionView): boolean {
+  return view.kind === WorkCompletionViewKind.NotAccepted && !view.submitAgain;
 }
 
 function CompletionState({

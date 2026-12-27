@@ -4,11 +4,12 @@ import {
 import type {
   IncidentActionRequest,
   IncidentActionResult,
+  PublicIncident,
 } from "@bpmn-lean/platform-contracts";
 
 import { IncidentOperationsApiError } from "./incident-operations-api.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
-import { refusesSubmission } from "./submission-refusal.ts";
+import { refusesSubmission, submitOnce } from "./submission-refusal.ts";
 
 export const IncidentActionView = {
   Committed: "committed",
@@ -25,7 +26,7 @@ type IncidentActionRetained = Readonly<{
   interaction: IncidentActionRequest;
 }>;
 
-/** The server's answer that it neither stored nor sent anything for this action. */
+/** The server's answer that this submission sent nothing. */
 export type IncidentActionRefusal = IncidentActionRetained & Readonly<{
   state: "refused";
   code: IncidentOperationsApiError["code"];
@@ -61,6 +62,10 @@ export class IncidentActionOperation {
   async submit(): Promise<IncidentActionResult | IncidentActionRefusal> {
     const retained = this.#retained;
     if (retained === null) throw new Error("No incident action is pending");
+    return submitOnce(retained, () => this.#send(retained));
+  }
+
+  async #send(retained: IncidentActionRetained): Promise<IncidentActionResult | IncidentActionRefusal> {
     const submittedBefore = this.#submittedBefore;
     this.#submittedBefore = true;
     let result: IncidentActionResult;
@@ -85,7 +90,7 @@ export class IncidentActionOperation {
 }
 
 export function refusedIncidentActionMessage(refusal: IncidentActionRefusal): string {
-  return `${incidentActionLabel(refusal.interaction.kind)} was refused and nothing was sent to the Process. ${refusal.reason} ${refusalAdvice(refusal.code)}`;
+  return `${incidentActionLabel(refusal.interaction.kind)} was refused, and this submission sent nothing to the Process. ${refusal.reason} ${refusalAdvice(refusal.code)}`;
 }
 
 function refusalAdvice(code: IncidentActionRefusal["code"]): string {
@@ -94,9 +99,33 @@ function refusalAdvice(code: IncidentActionRefusal["code"]): string {
       return "The incident may have changed: check its current details before you choose an action again.";
     case "forbidden":
       return "Ask someone who may operate this incident.";
+    case "incidentSnapshotUnavailable":
+      return "The incidents cannot be read completely now: try again in a moment.";
     default:
       return "Reload the page before you choose an action again.";
   }
+}
+
+export type EndedIncidentActionNotice = Readonly<{ message: string }> & (
+  | Readonly<{ currentness: "checking" | "unavailable" }>
+  | Readonly<{ currentness: "current"; incident: PublicIncident }>
+);
+
+/** Tells at once how an action ended, and again when the incident has been read afresh or could not be. */
+export async function* endedIncidentActionNotices(
+  ended: string,
+  readIncident: () => Promise<PublicIncident>,
+): AsyncGenerator<EndedIncidentActionNotice, void, void> {
+  yield { message: `${ended} Checking whether this incident is still current.`, currentness: "checking" };
+  let incident: PublicIncident;
+  try {
+    incident = await readIncident();
+  } catch (cause: unknown) {
+    const reason = cause instanceof Error ? cause.message : "Unknown incident operation failure";
+    yield { message: `${ended} The current incident could not be confirmed. ${reason}`, currentness: "unavailable" };
+    return;
+  }
+  yield { message: `${ended} This incident is still current.`, currentness: "current", incident };
 }
 
 export function incidentActionLabel(kind: IncidentActionRequest["kind"]): string {

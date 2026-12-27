@@ -37,7 +37,7 @@ const answers = {
   conflict: { status: 409, firstSubmission: "notAccepted" },
   formValueIncompatible: { status: 422, firstSubmission: "notAccepted" },
   formValidationFailed: { status: 422, firstSubmission: "validationFailed" },
-  workSnapshotUnavailable: { status: 503, firstSubmission: "transportFailed" },
+  workSnapshotUnavailable: { status: 503, firstSubmission: "notAccepted" },
   internalFailure: { status: 500, firstSubmission: "transportFailed" },
 } as const satisfies Record<WorkApiErrorCode, Readonly<{
   status: number;
@@ -53,6 +53,9 @@ for (const code of WorkApiErrorCodes) {
     assert.equal(view.kind, firstSubmission);
     assert.equal(operation === null, firstSubmission !== "transportFailed");
     assert.equal(closeDetail, false);
+    if (view.kind === "notAccepted") {
+      assert.equal(view.submitAgain, code === "workSnapshotUnavailable");
+    }
   });
 
   for (const [name, uncertain] of [
@@ -84,6 +87,14 @@ for (const [name, answer] of [
     assert.notEqual(operation, null);
   });
 }
+
+test("a second submission while the first is on its way shares its answer", async () => {
+  const { settle, sent } = answering(errorAnswer(409, "conflict"), completion(202, "indeterminate"));
+  const operation = begin();
+  const [first, second] = await Promise.all([settle(operation), settle(operation)]);
+  assert.deepEqual([first.view.kind, second.view.kind], ["notAccepted", "notAccepted"]);
+  assert.equal(sent.length, 1);
+});
 
 type Answer = "lost" | Readonly<{ status: number; body: unknown }>;
 

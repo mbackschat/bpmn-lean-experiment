@@ -9,11 +9,13 @@ import type {
   IncidentActionApiErrorCode,
   IncidentActionRequest,
   IncidentActionResult,
+  PublicIncident,
 } from "@bpmn-lean/platform-contracts";
 
 import {
   IncidentActionOperation,
   IncidentActionView,
+  endedIncidentActionNotices,
   incidentActionView,
   refusedIncidentActionMessage,
   retainedIncidentActionLabel,
@@ -100,7 +102,7 @@ const answers = {
   payloadTooLarge: { status: 413, firstSubmission: "refused" },
   conflict: { status: 409, firstSubmission: "refused" },
   forbidden: { status: 403, firstSubmission: "refused" },
-  incidentSnapshotUnavailable: { status: 503, firstSubmission: "uncertain" },
+  incidentSnapshotUnavailable: { status: 503, firstSubmission: "refused" },
   internalFailure: { status: 500, firstSubmission: "uncertain" },
 } as const satisfies Record<
   IncidentActionApiErrorCode,
@@ -174,6 +176,48 @@ test("an action begun after a refusal is a first submission of its own", async (
   assert.deepEqual(sent.map(({ actionId }) => actionId), ["action-1", "action-2"]);
 });
 
+test("a second submission while the first is on its way shares its answer", async () => {
+  const { operation, sent } = answering(
+    errorAnswer(409, "conflict"),
+    { status: 202, body: { state: "indeterminate", actionId: "action-1", interaction: cancel } },
+  );
+  operation.begin("action-1", cancel);
+  const [first, second] = await Promise.all([operation.submit(), operation.submit()]);
+  assert.deepEqual([first.state, second.state], ["refused", "refused"]);
+  assert.equal(sent.length, 1);
+  assert.equal(operation.hasRetainedAction, false);
+});
+
+test("an ended action is told before the incident has been read afresh", async () => {
+  const incident = { incident: { id: incidentId } } as unknown as PublicIncident;
+  const { promise, resolve } = Promise.withResolvers<PublicIncident>();
+  let reads = 0;
+  const notices = endedIncidentActionNotices(
+    "Retry was refused.",
+    () => { reads += 1; return promise; },
+  );
+  assert.deepEqual((await notices.next()).value, {
+    message: "Retry was refused. Checking whether this incident is still current.",
+    currentness: "checking",
+  });
+  assert.equal(reads, 0);
+  const read = notices.next();
+  resolve(incident);
+  assert.deepEqual((await read).value, {
+    message: "Retry was refused. This incident is still current.",
+    currentness: "current",
+    incident,
+  });
+  assert.equal((await notices.next()).done, true);
+
+  const unread = endedIncidentActionNotices("Retry was refused.", async () => { throw new Error("gone"); });
+  await unread.next();
+  assert.deepEqual((await unread.next()).value, {
+    message: "Retry was refused. The current incident could not be confirmed. gone",
+    currentness: "unavailable",
+  });
+});
+
 test("a refusal says that nothing was sent, why, and what the operator can do", () => {
   const message = (code: IncidentActionApiErrorCode) => refusedIncidentActionMessage({
     state: "refused",
@@ -184,15 +228,19 @@ test("a refusal says that nothing was sent, why, and what the operator can do", 
   });
   assert.equal(
     message("conflict"),
-    "Cancel Process was refused and nothing was sent to the Process. The server's reason. The incident may have changed: check its current details before you choose an action again.",
+    "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason. The incident may have changed: check its current details before you choose an action again.",
   );
   assert.equal(
     message("forbidden"),
-    "Cancel Process was refused and nothing was sent to the Process. The server's reason. Ask someone who may operate this incident.",
+    "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason. Ask someone who may operate this incident.",
+  );
+  assert.equal(
+    message("incidentSnapshotUnavailable"),
+    "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason. The incidents cannot be read completely now: try again in a moment.",
   );
   assert.equal(
     message("invalidRequest"),
-    "Cancel Process was refused and nothing was sent to the Process. The server's reason. Reload the page before you choose an action again.",
+    "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason. Reload the page before you choose an action again.",
   );
 });
 

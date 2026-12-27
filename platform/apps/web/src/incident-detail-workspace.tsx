@@ -15,6 +15,7 @@ import {
 import {
   IncidentActionOperation,
   IncidentActionView,
+  endedIncidentActionNotices,
   incidentActionLabel,
   incidentActionView,
   refusedIncidentActionMessage,
@@ -158,21 +159,14 @@ export function IncidentDetailWorkspace({
     );
   }
 
-  /** Shows an ended action beside the incident as it is published now, or without it when that cannot be read. */
+  /** Shows an ended action at once; `busy` withholds new actions until the incident has been read afresh. */
   async function showCurrentIncident(ended: string, view: ActionNotice["view"]): Promise<void> {
-    try {
-      const refreshed = await api.getIncident(current.incident.id);
-      setCurrent(refreshed);
+    for await (const notice of endedIncidentActionNotices(ended, () => api.getIncident(current.incident.id))) {
+      if (notice.currentness === "current") setCurrent(notice.incident);
       setActionNotice({
-        message: `${ended} This incident is still current.`,
+        message: notice.message,
         retryable: false,
-        view,
-      });
-    } catch (cause: unknown) {
-      setActionNotice({
-        message: `${ended} The current incident could not be confirmed. ${errorMessage(cause)}`,
-        retryable: false,
-        view: "verificationUnavailable",
+        view: notice.currentness === "unavailable" ? "verificationUnavailable" : view,
       });
     }
   }
