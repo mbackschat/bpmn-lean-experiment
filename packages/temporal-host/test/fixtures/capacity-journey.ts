@@ -281,7 +281,7 @@ export async function continuationCase(): Promise<Readonly<{
 
 /**
  * The largest knob whose last input `commits`: one character more is one carried byte more, so its successor carries
- * exactly the continuation bound, the input ledger's reserve (`input-ledger.ts`) counted.
+ * exactly the continuation bound, the reserves of the input ledger (`input-ledger.ts`) and of a halt (`chain-candidate.ts`) counted.
  */
 export async function continuationKnob(commits: (knob: number) => Promise<boolean>, above = 15_500): Promise<number> {
   let low = 0;

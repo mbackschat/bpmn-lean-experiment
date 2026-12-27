@@ -104,7 +104,13 @@ type MatchedRoute =
       request: NonNullable<ReturnType<typeof matchWorkAuditPath>>;
     }>;
 
-/** Strict Fetch-compatible boundary for current Work, mutations, and self-audit. */
+/**
+ * Strict Fetch-compatible boundary for current Work, mutations, and self-audit.
+ *
+ * Only matching the route and reading the request blame the caller, and reading says so with a `WorkHttpRequestError`.
+ * Whatever else the work throws is the platform's own failure, a `TypeError` too: the gateway and the stored-value
+ * decoders throw one for a fact they cannot present.
+ */
 export class WorkHttpRoutes {
   constructor(private readonly options: WorkHttpRoutesOptions) {}
 
@@ -125,23 +131,27 @@ export class WorkHttpRoutes {
       if (error instanceof WorkHttpRequestError) {
         return errorResponse(error.status, error.code, error.message);
       }
-      if (error instanceof TypeError) {
-        return invalidRequest();
+      if (error instanceof WorkSnapshotUnavailableError) {
+        if (error.cause !== undefined) this.#report(request, error);
+        return snapshotUnavailable();
       }
-      if (error instanceof WorkSnapshotUnavailableError) return snapshotUnavailable();
       if (error instanceof WorkAuditForbiddenError) return forbidden();
       return this.#internalFailure(request, error);
     }
   }
 
   #internalFailure(request: Request, error: unknown): Response {
+    this.#report(request, error);
+    return internalFailure();
+  }
+
+  #report(request: Request, error: unknown): void {
     reportInternalFailure(
       this.options.reportInternalFailure,
       "WorkHttpRoutes",
       request,
       error,
     );
-    return internalFailure();
   }
 
   async #dispatch(route: MatchedRoute, request: Request): Promise<Response> {
@@ -296,7 +306,9 @@ async function readBody(request: Request, limit: number): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
   let length = 0;
   while (true) {
-    const next = await reader.read();
+    const next = await reader.read().catch((error: unknown) => {
+      throw error instanceof TypeError ? invalidTransport() : error;
+    });
     if (next.done) break;
     if (next.value.byteLength > limit - length) {
       await reader.cancel().catch(() => undefined);

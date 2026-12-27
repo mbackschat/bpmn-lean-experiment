@@ -36,6 +36,7 @@ export {
   ResultKind,
   RunKind,
   Scheduling,
+  owedSignals,
   rejectionType,
   snapshotView,
   startNotCommitted,

@@ -59,7 +59,7 @@ test("a chain that could not take the Update at that moment is a not-taken error
   }) } }) as unknown as Client;
   const codes = Object.values(CapacityBound).map(capacityCode);
   const thrown: string[] = [];
-  for (const code of [...codes, "host-halted", "unknown-user-task"]) {
+  for (const code of [...codes, "unknown-user-task"]) {
     const client = new ProcessClient(refusing(code), "queue");
     for (const submit of ["command", "deliver", "timerFire", "effectResult"] as const) {
       const answer = await client[submit]("W", stimulus).catch((error: unknown) => error);
@@ -69,5 +69,5 @@ test("a chain that could not take the Update at that moment is a not-taken error
       } else assert.deepEqual(answer, { outcome: "rejected", code, revision: null });
     }
   }
-  assert.deepEqual(thrown, ["host.capacity.updates", "host.capacity.updatesInFlight"]);
+  assert.deepEqual(thrown, ["host.capacity.history", "host.capacity.updates", "host.capacity.updatesInFlight"]);
 });

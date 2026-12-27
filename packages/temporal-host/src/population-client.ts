@@ -56,7 +56,7 @@ import {
 } from "./population-contract.js";
 import type { JsonValue } from "./port.js";
 import { nextRunCode } from "./population.js";
-import { keyShardOf } from "./population-keys.js";
+import { keyShardOf, type DeploymentRequestRecord } from "./population-keys.js";
 import { runHistoryEvents, type RunHistoryEvent } from "./run-history.js";
 import type { PopulationHost } from "./process-port.js";
 import {
@@ -198,15 +198,11 @@ export class PopulationClient implements PopulationHost {
     }));
   }
 
-  /**
-   * The answer a deployment request received, which its key shard records, `null` when it was never registered or its
-   * shard never started.
-   */
-  async deployment(deploymentRequestId: string): Promise<DeploymentAnswer | null> {
+  /** What a deployment request's key shard records of it, `null` when it was never registered or its shard never started. */
+  async deployment(deploymentRequestId: string): Promise<DeploymentRequestRecord | null> {
     try {
-      const read = await this.client.workflow.getHandle(keyShardWorkflowId(this.population, keyShardOf("request", deploymentRequestId)))
+      return await this.client.workflow.getHandle(keyShardWorkflowId(this.population, keyShardOf("request", deploymentRequestId)))
         .query(keyShardRequestQuery, deploymentRequestId);
-      return read?.answer ?? null;
     } catch (error) {
       if (error instanceof WorkflowNotFoundError) return null;
       throw error;

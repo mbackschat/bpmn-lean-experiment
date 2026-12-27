@@ -61,6 +61,14 @@ export interface ExecutionPublicationGateway {
   observe(request: PublicationObservationRequest): Promise<unknown>;
 }
 
+/** The caller's `afterRevision` starts no retained batch: the only range failure of a page read that is the caller's. */
+export class ExecutionPublicationCursorError extends RangeError {
+  constructor() {
+    super("afterRevision must name a retained batch boundary");
+    this.name = "ExecutionPublicationCursorError";
+  }
+}
+
 export class ExecutionPublicationIntegrityError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);

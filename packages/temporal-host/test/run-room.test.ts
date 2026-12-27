@@ -1,0 +1,210 @@
+/**
+ * What a Run of a process chain takes from callers once its Event History fills (`capacity.ts`, `historyFence`). Temporal
+ * ends a Run whose history passes its limit, and an Activity that never answers holds the drain, so callers are turned
+ * away at the cut, to send their input again, while everything else goes on. The compiled Workflow and client run on the
+ * real kernel over the stand-in for Temporal (`temporal-stand-in.ts`), which counts the history and enforces no limit on it.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { CommandResult, HostSnapshot } from "../src/host-contract.ts";
+import type { EmitRequest } from "../src/population-contract.ts";
+import type { JsonValue } from "../src/port.ts";
+import type { RunProcessArgs } from "../src/protocol.ts";
+import { boundarySequenceThrowing } from "./fixtures/boundary-sequence.ts";
+import { flows, model, service, user } from "./fixtures/service-tasks.ts";
+import { TemporalStandIn, inOrder, type Run } from "./temporal-stand-in.ts";
+
+const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
+const { createRunProcess } = await load("workflow-host") as typeof import("../src/workflow-host.ts");
+const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
+const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
+const { inputUpdateId } = await load("population-address") as typeof import("../src/population-address.ts");
+const { ProcessClient } = await load("client") as typeof import("../src/client.ts");
+const { NotTakenError } = await load("not-taken") as typeof import("../src/not-taken.ts");
+const { chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
+
+const MiB = 1_048_576;
+/** The marks at which callers are turned away. */
+const cut = { bytes: 16 * MiB, events: 16_000 };
+const turnedAway = "host.capacity.history";
+
+const occurrence = (elementId: string) => ({ processInstanceId: "I", elementId, activation: 1 });
+const completing = (elementId: string): JsonValue =>
+  ({ kind: "command", commandId: `complete-${elementId}`, occurrence: occurrence(elementId), action: { kind: "completeUserTask", values: [] } });
+/** About 60 KB of a command for `U` that the kernel answers `unsupported`, so that it commits nothing. */
+const refused = (index: number): JsonValue => ({ kind: "command", commandId: `refused-${String(index)}`, occurrence: occurrence("U"),
+  action: { kind: "setVariables", local: true, values: ["a", "b", "c", "d"].map((name) =>
+    ({ name, value: { kind: "stringList", value: Array.from({ length: 15 }, () => "x".repeat(1_000)) } })) } });
+
+/** The chain of `program`, whose effects answer only when the test says so and whose Signals the ingress defers. */
+async function open(program: JsonValue, population = false) {
+  const asked: { readonly key: string; readonly answer: () => void }[] = [];
+  const settings = { suggests: false };
+  /** What the Runs find used as they begin, by their place in the chain. */
+  const begins = new Map<number, { readonly bytes: number; readonly events: number }>();
+  const temporal: TemporalStandIn = new TemporalStandIn({
+    workflows: { runProcess: createRunProcess(kernelPort, populationPort) },
+    activities: {
+      executeEffect: ({ key }: { readonly key: string }) => new Promise((resolve) => {
+        asked.push({ key, answer: () => { resolve({ kind: "success", outputs: [] }); } });
+      }),
+      registerPopulation: async () => null,
+      emitPopulation: async (_request: EmitRequest) => ({ kind: "deferred", run: "X" }),
+    },
+    scheduler: { ...inOrder, suggests: () => settings.suggests, pick: (moves) => {
+      const run = temporal.run("W");
+      const begin = run === undefined || run.begun ? undefined : begins.get(run.ordinal);
+      if (run !== undefined && begin !== undefined) fill(run, begin);
+      return inOrder.pick(moves);
+    } },
+  });
+  temporal.begin("runProcess", { workflowId: "W", args: [{
+    kind: "start", program, config: { scheduling: "durable", effectStartToCloseMs: 60_000, historyEventBudget: null },
+    population: population ? { population: "P", deploymentId: 1 } : null,
+    start: { kind: "start", commandId: "start", instanceId: "I", variables: [] },
+  } as unknown as RunProcessArgs] }, null);
+  const quiet = async (): Promise<void> => { await temporal.settle(undefined, { patient: false }); };
+  await quiet();
+  const client = new ProcessClient(temporal.client(), "q");
+  const run = (): Run => {
+    const current = temporal.run("W")!;
+    assert.equal(current.taskFailure, null, "no Workflow Task fails");
+    return current;
+  };
+  return {
+    temporal, asked, settings, begins, quiet, run,
+    /** Sends a command under the name of its content, as the engine API does; `null` while it waits. */
+    send: async (stimulus: JsonValue): Promise<CommandResult | Error | null> => {
+      let answered: CommandResult | Error | null = null;
+      void temporal.as("a client", () => client.command("W", stimulus, inputUpdateId("command", stimulus)))
+        .then((result) => { answered = result; }, (error: unknown) => { answered = error as Error; });
+      await quiet();
+      return answered;
+    },
+    snapshot: (): HostSnapshot => JSON.parse((temporal.peek("W", "hostView", 0) as { readonly text: string }).text) as HostSnapshot,
+  };
+}
+type Chain = Awaited<ReturnType<typeof open>>;
+
+/** Has `run` hold what a test says of its history. */
+function fill(run: Run, { bytes, events }: { readonly bytes: number; readonly events: number }): void {
+  run.info.historySize = bytes;
+  run.info.historyLength = events;
+}
+const isTurnedAway = (answer: unknown): boolean => answer instanceof NotTakenError && answer.code === turnedAway;
+const outcome = (answer: CommandResult | Error | null): string | null => answer === null || answer instanceof Error ? null : answer.outcome;
+
+/** The User Task `B`, then `U` beside the Service Task `S`. */
+const beside = (): Promise<JsonValue> => model(user("B"), user("U"), service("S"),
+  '<bpmn:parallelGateway id="Split"/><bpmn:parallelGateway id="Join"/>',
+  flows(["Start", "B"], ["B", "Split"], ["Split", "U"], ["Split", "S"], ["U", "Join"], ["S", "Join"], ["Join", "End"]));
+const alone = (): Promise<JsonValue> => model(user("U"), flows(["Start", "U"], ["U", "End"]));
+
+/** An instance in its second Run, which `B`'s completion led to, and whose Activity for `S` does not answer. */
+async function hanging(): Promise<Chain & { readonly first: CommandResult | Error | null }> {
+  const chain = await open(await beside());
+  chain.settings.suggests = true;
+  const first = await chain.send(completing("B"));
+  assert.equal(outcome(first), "committed");
+  chain.settings.suggests = false;
+  assert.deepEqual([chain.run().ordinal, chain.asked.length], [2, 1], "the next Run began the work");
+  return { ...chain, first };
+}
+
+test("commands that commit nothing alone take a chain from Run to Run, each within its rollover trigger", async () => {
+  const chain = await open(await alone());
+  for (let sent = 1; sent <= 150; sent += 1) assert.equal(outcome(await chain.send(refused(sent))), "unsupported");
+  const runs = chain.temporal.executions.get("W")!;
+  assert.equal(runs.length, 3);
+  assert.ok(runs.every(({ info }) => info.historySize < chainCapacity.historyBytes));
+});
+
+test("an Activity that never answers holds its Run, which turns callers away at the cut and goes on once it answers", async () => {
+  const chain = await hanging();
+  let sent = 0;
+  let answer: CommandResult | Error | null = null;
+  do answer = await chain.send(refused(sent += 1)); while (outcome(answer) === "unsupported" && sent < 400);
+  assert.ok(isTurnedAway(answer), `the answer to command ${String(sent)}: ${String(answer)}`);
+  const { info } = chain.run();
+  assert.ok(info.historySize >= cut.bytes && info.historySize < cut.bytes + 2 * chainCapacity.stimulusBytes, String(info.historySize));
+
+  assert.ok(isTurnedAway(await chain.send(completing("U"))), "one that would commit is turned away as well");
+  assert.deepEqual([chain.run().ordinal, chain.run().status, chain.asked.length], [2, "RUNNING", 1], "the Activity is neither withdrawn nor asked again");
+  const { view, halt } = chain.snapshot();
+  assert.deepEqual([view?.status, halt, view?.openWaits.map(({ id }) => id.elementId).sort()], ["running", null, ["S", "U"]], "the open work is there to see");
+
+  chain.asked[0]!.answer();
+  await chain.quiet();
+  assert.equal(chain.run().ordinal, 3);
+  assert.equal(outcome(await chain.send(completing("U"))), "committed", "sent again, it is taken");
+  assert.deepEqual(chain.run().closed, { value: { kind: "ended", status: "completed", revision: chain.snapshot().revision } });
+});
+
+for (const [mark, used] of [["bytes", { bytes: cut.bytes, events: 100 }], ["events", { bytes: MiB, events: cut.events }]] as const) {
+  test(`past the cut in ${mark} an input the chain remembers still gets its first answer, and a new one is turned away`, async () => {
+    const chain = await hanging();
+    assert.equal(outcome(await chain.send(refused(1))), "unsupported");
+    fill(chain.run(), used);
+    assert.ok(isTurnedAway(await chain.send(refused(2))));
+    assert.deepEqual(await chain.send(completing("B")), chain.first);
+    assert.ok(isTurnedAway(await chain.send(refused(2))), "the repeat opens nothing");
+    assert.equal(chain.run().ordinal, 2);
+  });
+}
+
+test("a Run whose history jumps past the cut stands there while it only refuses, and continues as new for the next Update it accepts", async () => {
+  // No input the tests know makes this jump; that none can is not shown (`capacity.ts`, `callerHistoryBytes`).
+  const chain = await open(await alone());
+  assert.equal(outcome(await chain.send(refused(1))), "unsupported");
+  fill(chain.run(), cut);
+  for (const index of [2, 3, 4]) assert.ok(isTurnedAway(await chain.send(refused(index))));
+  await chain.temporal.settle();
+  assert.deepEqual([chain.run().ordinal, chain.run().status], [1, "RUNNING"], "no refused call wakes the Run, and no time does");
+  void chain.temporal.as("a client", () => chain.temporal.client().workflow.getHandle("W").executeUpdate("settle", { args: [] }));
+  await chain.quiet();
+  assert.equal(chain.run().ordinal, 2);
+  assert.equal(outcome(await chain.send(refused(2))), "unsupported", "sent again, it is taken");
+});
+
+test("a Run takes its first input whatever its history holds, and continues as new once for it", async () => {
+  for (const used of [cut, { bytes: cut.bytes - 1, events: cut.events - 1 }]) {
+    const chain = await open(await alone());
+    chain.begins.set(2, used);
+    chain.settings.suggests = true;
+    assert.equal(outcome(await chain.send(refused(1))), "unsupported");
+    chain.settings.suggests = false;
+    await chain.quiet();
+    assert.equal(chain.run().ordinal, 2, "a Run past the cut from its beginning waits for something to take");
+    assert.equal(outcome(await chain.send(refused(2))), "unsupported", "its first input is taken");
+    await chain.quiet();
+    assert.equal(outcome(await chain.send(refused(3))), "unsupported", "so is the next one");
+    assert.equal(chain.run().ordinal, 3);
+  }
+});
+
+test("a Run whose first input comes beside an Activity that never answers takes that one alone past the cut", async () => {
+  const chain = await open(await beside());
+  chain.begins.set(2, cut);
+  chain.settings.suggests = true;
+  assert.equal(outcome(await chain.send(completing("B"))), "committed");
+  chain.settings.suggests = false;
+  assert.equal(outcome(await chain.send(refused(1))), "unsupported");
+  assert.ok(isTurnedAway(await chain.send(refused(2))));
+  assert.deepEqual([chain.run().ordinal, chain.asked.length], [2, 1]);
+});
+
+test("an ended instance past the cut calls itself closed, answers what it remembers and still continues as new", async () => {
+  const chain = await open(await boundarySequenceThrowing("Z", ["B", []]), true);
+  const first = await chain.send(completing("B"));
+  assert.deepEqual([outcome(first), chain.snapshot().view?.status, chain.snapshot().owed?.signals], ["committed", "completed", 1]);
+  fill(chain.run(), cut);
+  assert.deepEqual(await chain.send(completing("U")), { outcome: "rejected", code: "workflow-closed", revision: null });
+  void chain.temporal.as("the ingress", () => chain.temporal.client().workflow.getHandle("W").executeUpdate("emitWake", { args: [{ run: "X", revisions: [] }] }));
+  await chain.quiet();
+  assert.equal(chain.run().ordinal, 2, "what the ingress sends wakes the closing Run");
+  fill(chain.run(), cut);
+  assert.deepEqual(await chain.send(completing("U")), { outcome: "rejected", code: "workflow-closed", revision: null });
+  assert.deepEqual(await chain.send(completing("B")), first);
+  assert.equal(chain.run().ordinal, 3);
+});

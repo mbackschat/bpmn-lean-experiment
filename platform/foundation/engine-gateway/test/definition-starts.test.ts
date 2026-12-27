@@ -20,10 +20,11 @@ import {
   messageStartPublicationWorkflowId,
   type DefinitionMessageStartRequest,
   type DefinitionScheduleHostRequest,
+  type GatewayContext,
 } from "@bpmn-lean/platform-engine-gateway";
 import type { MemoryEngineHost } from "@bpmn-lean/engine-api/testing";
 
-import { limits, profileRelations, register, scenarioBytes, sha256, standardProfile, testContext, testHost } from "./support.ts";
+import { changedRelations, limits, profileRelations, register, scenarioBytes, sha256, standardProfile, testContext, testHost } from "./support.ts";
 
 async function stored(host: MemoryEngineHost, path: string) {
   const bytes = await scenarioBytes(path);
@@ -68,7 +69,7 @@ test("a Message start is prepared, started at most once, and described as matchi
   assert.equal(prepared.status, DefinitionMessageStartStatus.Admitted);
   if (prepared.status !== DefinitionMessageStartStatus.Admitted) return;
   const deployment = await gateway.deployment(request);
-  if (deployment === null) throw new Error("not registered");
+  if ("refused" in deployment) throw new Error(deployment.evidence);
   const dispatch = { ...request, expectedIntent: prepared.intent, deployment };
   assert.deepEqual(await gateway.start(dispatch), { status: DefinitionMessageStartStatus.Started });
   assert.deepEqual(await gateway.start(dispatch), { status: DefinitionMessageStartStatus.Started });
@@ -76,14 +77,18 @@ test("a Message start is prepared, started at most once, and described as matchi
     { status: DefinitionMessageStartDescriptionStatus.Matching });
 });
 
-test("a stored version has a deployment only at the host whose population holds it", async () => {
+test("a stored version has a deployment only at the host whose population holds the program it compiles to", async () => {
   const host = testHost();
   const request = await messageStart(host);
-  assert.deepEqual(await new BpmnDefinitionMessageStartGateway(testContext(host)).deployment(request),
-    { population: host.population.population, deploymentId: 1 });
-  assert.equal(await new BpmnDefinitionMessageStartGateway(testContext(testHost())).deployment(request), null);
-  const later = { ...request, definition: { ...request.definition, version: 2 } };
-  assert.equal(await new BpmnDefinitionMessageStartGateway(testContext(host)).deployment(later), null);
+  const answer = async (context: GatewayContext, asked = request) => {
+    const deployment = await new BpmnDefinitionMessageStartGateway(context).deployment(asked);
+    return "refused" in deployment ? deployment.refused : deployment.deploymentId;
+  };
+  assert.equal(await answer(testContext(host)), 1);
+  assert.equal(await answer(testContext(testHost())), "unregistered");
+  assert.equal(await answer(testContext(host), { ...request, definition: { ...request.definition, version: 2 } }), "unregistered");
+  assert.equal(await answer(testContext(host, changedRelations)), "programChanged");
+  assert.equal(await answer(testContext(host), { ...request, bytes: new Uint8Array() }), "integrityFailure");
 });
 
 test("a stored definition whose capabilities differ from its bytes is an integrity failure", async () => {

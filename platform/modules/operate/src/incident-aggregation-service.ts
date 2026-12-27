@@ -97,7 +97,10 @@ export class IncidentAggregationService {
           "indeterminate",
         );
         incomplete = true;
-        firstCause ??= error;
+        firstCause ??= new Error(
+          `Process instance ${registration.instance.processInstanceId} has incidents that cannot be read`,
+          { cause: error },
+        );
       }
     }
     if (incidents.length > this.#maxIncidents || incomplete) {

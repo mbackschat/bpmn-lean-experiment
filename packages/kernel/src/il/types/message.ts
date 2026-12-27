@@ -102,6 +102,13 @@ export interface ItemDecl {
 export interface EffectBinding { readonly protocol: string; readonly operation: string; }
 
 /**
+ * The neutral protocol of a Script Task's effect
+ * ([script semantics](../../../../../docs/kernel/semantics/SCRIPT-SEMANTICS-SPEC.md), item 3). It stands with the data
+ * because a host reads it too: a script is evaluated, never handed to an effect handler.
+ */
+export const scriptProtocol = "urn:bpmn-lean:effect-protocol:script-v1";
+
+/**
  * A `camunda:field` CIB injects into the delegate a `camunda:class` or `camunda:delegateExpression` names
  * (`BpmnParse.java:2612-2700`): its `name` and the text of its `stringValue` or `expression`, each read from the
  * attribute or else from the child element of that name.

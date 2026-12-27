@@ -1,7 +1,7 @@
 /**
  * Hosted witnesses of the capacity table (PC-QUALIFY-10), run in hosted CI only: a real Continue-As-New carrying exactly
  * the most an admission lets it carry and the candidate one byte past it refused before Event History; the rollover at the server's
- * history-size suggestion; the 128th Run and the refused 129th; one byte pair through an Update validator; one byte
+ * history-size suggestion; one byte pair through an Update validator; one byte
  * pair of effect results returned by a real Activity, whose refusal halts the chain; an effect Activity of an instance
  * whose identity exceeds Temporal's identifier limit; the
  * realistic sixteen-body parallel Multi-Instance journey on durable scheduling with its sixteen effects as concurrent
@@ -49,6 +49,10 @@ const { emptyIngress } = await import(new URL("../dist/population.js", import.me
 const { answerReserve, restingIngressBytes } = await import(new URL("../dist/population-carry.js", import.meta.url).href) as
   typeof import("../src/population-carry.ts");
 
+const { haltReserveBytes } = await import(new URL("../dist/chain-candidate.js", import.meta.url).href) as
+  typeof import("../src/chain-candidate.ts");
+const { inputUpdateId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
+  typeof import("../src/population-address.ts");
 const { inputLedgerReserveBytes } = await import(new URL("../dist/input-ledger.js", import.meta.url).href) as
   typeof import("../src/input-ledger.ts");
 
@@ -119,7 +123,7 @@ async function committed(id: string, stimuli: readonly JsonValue[]): Promise<voi
   }
 }
 
-test("continuation: a Run continues as new carrying exactly 448 KiB less the room kept for its input ledger, and the candidate one byte more is refused", async () => {
+test("continuation: a Run continues as new carrying exactly 448 KiB less the room kept for its input ledger and a halt, and the candidate one byte more is refused", async () => {
   const { program, inputs, last } = await fx.continuationCase();
   // A one-Event budget rolls the chain over after every commit, so the fitting candidate is carried at once. The
   // configuration travels in the carried argument, so the memory host measures under the same one.
@@ -139,7 +143,7 @@ test("continuation: a Run continues as new carrying exactly 448 KiB less the roo
   const chain = await until("the Run after the exact fit", () => chainHistories(environment.client, fits), (runs) => runs.length >= inputs.length + 2);
   assert.equal(chain.length, inputs.length + 2);
   // The inputs were sent without the name the engine API gives them, so the ledger is empty.
-  assert.equal(carriedBytes(chain[1]), chainCapacity.continuationBytes - inputLedgerReserveBytes);
+  assert.equal(carriedBytes(chain[1]), chainCapacity.continuationBytes - inputLedgerReserveBytes - haltReserveBytes);
   await replayClosedRuns(fits, chain.slice(1));
   assert.ok((await client.hostView(fits)).view?.openWaits.some((wait) => wait.id.elementId === "Send"));
 
@@ -176,19 +180,6 @@ test("Event History bytes: a Run continues as new in the first Workflow Task the
   // own trigger.
   assert.ok(Number(tasks[suggested]?.historySizeBytes) < chainCapacity.historyBytes,
     `suggested below 8 MiB (${String(tasks[suggested]?.historySizeBytes)})`);
-});
-
-test("Run count: the 128th Run commits its input, and a chain needing a 129th halts with host.capacity.runs", async () => {
-  const program = await fx.cibProgram(fx.armingModel("timer"));
-  const id = workflowId("runs");
-  await client.start({ workflowId: id, program, config: external(1), start: { kind: "start", commandId: "s", instanceId: fx.instanceId, variables: [] } });
-  // Run 1 commits the start; Runs 2 to 128 each commit one completion of *Arm*.
-  await committed(id, Array.from({ length: 127 }, (_, index) => fx.completeTask(`arm-${String(index + 1)}`, "Arm", index + 1)));
-  const result = await client.result(id);
-  assert.deepEqual(result.kind === ResultKind.Halted ? [result.halt.outcome, result.halt.code] : result,
-    ["unsupported", "host.capacity.runs"]);
-  assert.equal((await client.hostView(id)).view?.openWaits.filter((wait) => wait.deadlineMs !== undefined).length, 127,
-    "the 128th Run's commit stands");
 });
 
 test("effect result on durable scheduling: an Activity's result of exactly 64 KiB commits, one byte more halts the chain with its code", async () => {
@@ -373,6 +364,46 @@ test("start barrier: a start whose Signal the full ingress defers answers after 
   // Temporal keeps the outcome of an accepted Update under its ID, so a refusal after acceptance would answer this too.
   const repeated = await within("the same command again", behind());
   assert.ok("resolution" in repeated, JSON.stringify(repeated));
+});
+
+// The ingress accepts a hand-off by reference and reads its Signals from the chain (`ended-debt.test.ts` decides the orders).
+test("ended debt: an instance that ends while its hand-off is deferred continues as new, is closed to its callers, and closes once its Signal was delivered", async () => {
+  const population = `capacity-ended-debt-${randomUUID()}`;
+  const config = external(1);
+  const chains = { emitter: workflowId("ended-thrower"), receiver: workflowId("ended-collector") };
+  const programs = await fx.handoffPrograms();
+  const ending = workflowId("ended-late-thrower");
+  const lateStart = (host: ProcessHost, deploymentId: number) => host.start({ workflowId: ending, program: programs.thrower, config,
+    population: { population, deploymentId },
+    start: { kind: "start", commandId: `start-${"x".repeat(20_000)}`, instanceId: "Thrower_2", variables: [] } });
+  const bound = await handoffBound(population, config, chains, "thrower", (memory) => lateStart(memory, 1), "collector");
+  const ingress = new PopulationClient(environment.client, taskQueue, population, config, null, bound);
+  assert.ok(await fx.handoffPopulation(client, ingress, config, chains, "thrower", "collector"));
+  assert.equal((await within("the late start", lateStart(client, 1))).outcome, "committed");
+  const completing = (commandId: string): JsonValue => ({ kind: "command", commandId,
+    occurrence: { processInstanceId: "Thrower_2", elementId: "Held", activation: 1 }, action: { kind: "completeUserTask", values: [] } });
+  const first = completing("end");
+  const ended = await within("the completion", client.command(ending, first, inputUpdateId("command", first)));
+  assert.equal(ended.outcome, "committed", JSON.stringify(ended));
+  // The completion's Run is due at once, so a later Run of the ended instance answers from here on.
+  await until("the ended instance's next Run", () => chainHistories(environment.client, ending), (runs) => runs.length >= 3);
+  const snapshot = await client.hostView(ending);
+  assert.deepEqual([snapshot.view?.status, snapshot.halt, snapshot.owed?.signals], ["completed", null, 1]);
+  assert.equal((await client.describe(ending))?.running, true, "its Workflow keeps the payload");
+  assert.deepEqual(await client.command(ending, completing("late")), { outcome: "rejected", code: "workflow-closed", revision: null });
+  assert.deepEqual(await within("the completion again", client.command(ending, first, inputUpdateId("command", first))), ended);
+  const caught = async () => (await client.hostView(chains.receiver)).view?.openWaits.map((wait) => [wait.id.elementId, wait.id.activation]);
+  assert.deepEqual(await caught(), [["Catch", 2]], "the collector caught the first instance's Signal alone");
+  await fx.freeHandoffRoom(ingress);
+  const result = await within("the chain's end", client.result(ending));
+  assert.deepEqual(result, { kind: ResultKind.Ended, status: "completed", revision: ended.revision });
+  assert.equal((await client.hostView(ending)).owed, null);
+  // The settlement follows the delivery, so the ended instance's Signal is there once its Workflow closed.
+  assert.deepEqual(await caught(), [["Catch", 3]], "the ended instance's Signal reached the collector, once");
+  const delivered = scheduled(await chainHistories(environment.client, populationIngressWorkflowId(population)), "deliverPopulation");
+  assert.deepEqual(delivered.map((request) => [request.workflowId, [chains.emitter, ending].find((thrower) => request.deliveryId.includes(`"${thrower}"`))]),
+    [[chains.receiver, chains.emitter], [chains.receiver, ending]], "a delivery's identifier names the chain that threw");
+  await replayClosedRuns(ending, (await chainHistories(environment.client, ending)).slice(1));
 });
 
 // Another Update accepted by a Run that is ending keeps it open, so callers who never pause would keep it from ending.

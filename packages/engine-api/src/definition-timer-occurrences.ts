@@ -6,7 +6,6 @@
  * API only reads them, and every request recompiles the stored bytes and checks the selected Timer start first.
  */
 import { decodeProgram, deploymentSummary, timerInstanceId, timerOccurrences } from "@bpmn-lean/kernel";
-import type { DeploymentAnswer } from "@bpmn-lean/temporal-host/host";
 
 import {
   requireWireString,
@@ -20,7 +19,7 @@ import {
 } from "./common.js";
 import type { EngineStartCapability, EngineTimerSchedule } from "./definition-capabilities.js";
 import { atVersion, compileProgram, engineHostRefusal, type CompiledDefinition } from "./definition.js";
-import { engineDefinitionNotDeployedCode, engineDeployment } from "./definition-deployment.js";
+import { engineDeployment, registeredDeployment, type EngineRegisteredDeployment } from "./definition-deployment.js";
 import type { EngineHost } from "./host.js";
 
 /** An instant no occurrence of the selected Timer start is due at (the kernel's `timerStart` refusal). */
@@ -88,7 +87,7 @@ export type EngineTimerStartOccurrencesResult =
 export type PreparedTimerStart = Readonly<{
   compiled: CompiledDefinition;
   population: string;
-  deployment: Extract<DeploymentAnswer, { readonly deploymentId: number }>;
+  deployment: EngineRegisteredDeployment;
   startEventId: string;
   /** The occurrences due at or after `fromMs`, at most `limit` of them. */
   occurrences: (fromMs: number, limit: number) => readonly EngineTimerStartOccurrence[];
@@ -96,6 +95,16 @@ export type PreparedTimerStart = Readonly<{
 
 /** Why a Timer start cannot be prepared; each caller reports it under its own status. */
 export type TimerStartRefusal = Readonly<{ refusal: "rejected" | "integrityFailure"; failure: EngineFailure }>;
+
+/**
+ * What a prepared Timer start is for. A `Fresh` listing or creation needs the compiled program to be the registered one.
+ * A `Stored` Schedule fires the registered program whatever the engine compiles now, so reading and pausing it must stay
+ * possible after a change, and its comparison with the stored Schedule reports the drift.
+ */
+export enum TimerStartUse {
+  Fresh = "fresh",
+  Stored = "stored",
+}
 
 /** The occurrences of the selected Timer start due at or after `fromEpochMs`, in due order. */
 export async function listEngineTimerStartOccurrences(
@@ -107,7 +116,7 @@ export async function listEngineTimerStartOccurrences(
   if (!Number.isSafeInteger(request.limit) || request.limit <= 0 || request.limit > engineTimerOccurrenceListLimit) {
     throw new RangeError(`limit must be an integer from 1 to ${String(engineTimerOccurrenceListLimit)}`);
   }
-  const prepared = await prepareTimerStart(request);
+  const prepared = await prepareTimerStart(request, TimerStartUse.Fresh);
   if ("refusal" in prepared) {
     return {
       status: prepared.refusal === "rejected"
@@ -132,7 +141,8 @@ export function occurrenceAt(prepared: PreparedTimerStart, dueAtEpochMs: number)
  * Recompiles the stored version and checks its identity and its selected Timer start, then reads the deployment its
  * registration answered: an unregistered version is `definition-not-deployed`.
  */
-export async function prepareTimerStart(request: EngineTimerStartDefinitionRequest): Promise<PreparedTimerStart | TimerStartRefusal> {
+export async function prepareTimerStart(request: EngineTimerStartDefinitionRequest, use: TimerStartUse):
+  Promise<PreparedTimerStart | TimerStartRefusal> {
   if (!(request.bytes instanceof Uint8Array)) throw new TypeError("bytes must be a Uint8Array");
   const sourceId = requireWireString(request.sourceId, "sourceId");
   const expectedSha256 = requireWireString(request.expectedSha256, "expectedSha256");
@@ -162,10 +172,10 @@ export async function prepareTimerStart(request: EngineTimerStartDefinitionReque
   if (refusal !== null) {
     return rejected({ code: refusal, evidence: `The deployment does not serve what the definition requires (${refusal}).` });
   }
-  const deployment = await engineDeployment(request.host, definition);
-  if (deployment === null) {
-    return rejected({ code: engineDefinitionNotDeployedCode, evidence: "No population registration holds the definition version." });
-  }
+  const deployment = use === TimerStartUse.Fresh
+    ? await registeredDeployment(request.host, compiled)
+    : await engineDeployment(request.host, definition);
+  if ("code" in deployment) return rejected(deployment);
   const program = decodeProgram(compiled.program);
   if (!program.ok) throw new TypeError(`a compiled program decodes: ${program.refusal}`);
   // The summary the population keeps of the registered deployment, whose deploy time is the occurrences' origin.

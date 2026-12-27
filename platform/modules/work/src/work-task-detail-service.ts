@@ -219,8 +219,8 @@ function decodeVariable(value: unknown, expectedName: string): PublicFormValue {
     const decoded = decodePublicFormValue(rawValue, "Work task detail input variable value");
     if (decoded.kind === "absent") throw new TypeError("engine variable cannot be absent");
     return decoded;
-  } catch {
-    throw new WorkSnapshotUnavailableError();
+  } catch (error: unknown) {
+    throw new WorkSnapshotUnavailableError(error);
   }
 }
 

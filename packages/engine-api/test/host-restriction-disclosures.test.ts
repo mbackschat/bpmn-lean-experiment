@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import { engineCrossDeploymentCallCode, engineHostRefusalCodes } from "@bpmn-lean/engine-api";
+import { engineCrossDeploymentCallCode, engineHostRefusalCodes, engineProgramChangedCode } from "@bpmn-lean/engine-api";
 import {
   CapacityBound, Refuser, capacityCode, chainCapacity, configurationConflictCode, deploymentRequestConflictCode, endsByItself,
   historyBudget, keyShardCapacity, populationCapacity, registryCapacity,
@@ -145,10 +145,12 @@ test("every disclosed limit equals the host's capacity table", () => {
     assert.equal(limit.value, table[limit.capacity], `${code}: ${limit.table}.${limit.capacity}`);
   }
   // A refused bound's code names its key: `program` reads `programBytes`, `updates` reads `updatesPerRun`.
+  // `history` reads the callers' mark, since `historyBytes` is the rollover trigger, which refuses nothing.
   for (const bound of Object.values(CapacityBound)) {
     const limit = hostRestrictions.find(({ code }) => code === capacityCode(bound))?.limit;
     assert.ok(limit !== null && limit !== undefined, `${bound} must state its limit`);
-    assert.ok(limit.table === HostLimitTable.Chain && [bound, `${bound}Bytes`, `${bound}PerRun`].includes(limit.capacity),
+    const keys: readonly string[] = bound === CapacityBound.History ? ["callerHistoryBytes"] : [bound, `${bound}Bytes`, `${bound}PerRun`];
+    assert.ok(limit.table === HostLimitTable.Chain && keys.includes(limit.capacity),
       `${bound} must not read ${limit.table}.${limit.capacity}`);
   }
 });
@@ -170,7 +172,7 @@ test("every row has a kind, every restriction names its issue, and no other kind
     if (tracking !== undefined) assert.equal(issue, tracking.issue, code);
   }
   const codesOf = (kind: HostRestrictionKind) => hostRestrictions.filter((row) => row.kind === kind).map(({ code }) => code).sort();
-  assert.deepEqual(codesOf(HostRestrictionKind.CallerError), [configurationConflictCode, deploymentRequestConflictCode,
+  assert.deepEqual(codesOf(HostRestrictionKind.CallerError), [configurationConflictCode, deploymentRequestConflictCode, engineProgramChangedCode,
     "host.population.instanceIdentityInUse"].sort());
   assert.deepEqual(codesOf(HostRestrictionKind.Configuration), Object.values(engineHostRefusalCodes).sort());
 });

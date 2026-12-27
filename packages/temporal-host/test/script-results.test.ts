@@ -6,9 +6,10 @@
  * (CIB-OP-0016), as the cibseven profiles do.
  */
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
+import { assembleProgram, kernelProfileOptions, readKernelProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
 
 const { withScriptResults } = await import(new URL("../dist/script-results.js", import.meta.url).href) as
   typeof import("../src/script-results.ts");
@@ -58,4 +59,40 @@ test("a run that opens no Script keeps its inputs", async () => {
   const json = await program(`<bpmn:startEvent id="S"/><bpmn:userTask id="W"/><bpmn:endEvent id="E"/>${flow("f1", "S", "W")}${flow("f2", "W", "E")}`);
   const scenario = { stimuli: [start, { kind: "command", commandId: "done", occurrence: at("W"), action: { kind: "completeUserTask", values: [] } }] };
   assert.deepEqual(withScriptResults(json, scenario as never, options), scenario);
+});
+
+// SCRIPT-SEMANTICS-SPEC item 3: one author's identifier names a Script Task in the caller and in each version of the
+// called definition the program carries, and the definition the wait runs in tells them apart, also inside a Sub-Process.
+test("a Script Task runs its own source in the root and in each called version that uses its identifier", async () => {
+  const { bpmn } = JSON.parse(await readFile(new URL("../../../profiles/cibseven-2.2.0/profile.json", import.meta.url), "utf8")) as
+    { readonly bpmn: { readonly relationships: Parameters<typeof kernelProfileOptions>[0] } };
+  const process = async (attributes: string, body: string): Promise<KernelJson> => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:t">
+  <bpmn:process ${attributes} isExecutable="true" camunda:historyTimeToLive="P1D">${body}</bpmn:process>
+</bpmn:definitions>`;
+    const read = await readKernelProgram({
+      bytes: new TextEncoder().encode(xml), overlay: null, profile: "cibseven-2.2.0", limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
+    }, kernelProfileOptions(bpmn.relationships));
+    return read.kind === "read" ? JSON.parse(JSON.stringify(read.program)) as KernelJson : assert.fail(read.code);
+  };
+  const own = (source: string) => `<bpmn:startEvent id="S"/>${script("T", source, "r")}<bpmn:endEvent id="E"/>${flow("f1", "S", "T")}${flow("f2", "T", "E")}`;
+  const call = (id: string, tag: string) =>
+    `<bpmn:callActivity id="${id}" calledElement="Callee" camunda:calledElementBinding="versionTag" camunda:calledElementVersionTag="${tag}"/>`;
+  const callee = (tag: string, body: string) => process(`id="Callee" camunda:versionTag="${tag}"`, body);
+  const programs = [
+    await callee("one", own("1")),
+    await callee("two", `<bpmn:startEvent id="S0"/><bpmn:subProcess id="Sub">${own("2")}</bpmn:subProcess><bpmn:endEvent id="E0"/>
+      ${flow("g1", "S0", "Sub")}${flow("g2", "Sub", "E0")}`),
+    await process('id="P"', `<bpmn:startEvent id="S"/>${call("One", "one")}${call("Two", "two")}${script("T", "0", "r")}<bpmn:endEvent id="E"/>
+      ${flow("f1", "S", "One")}${flow("f2", "One", "Two")}${flow("f3", "Two", "T")}${flow("f4", "T", "E")}`),
+  ];
+  const assembled = assembleProgram(programs.map((program, index) => ({ deploymentId: index + 1, program })), 3);
+  const { stimuli } = withScriptResults(JSON.parse(JSON.stringify(assembled)) as never, { stimuli: [start] } as never, options) as
+    { stimuli: { occurrence: { processInstanceId: string }; outcome: { outputs: { value: unknown }[] } }[] };
+  assert.deepEqual(stimuli.slice(1).map(({ occurrence, outcome }) => [occurrence.processInstanceId, outcome.outputs[0]?.value]), [
+    ["call:1:I:3:One:1", { kind: "integer", value: 1 }],
+    ["call:1:I:3:Two:1", { kind: "integer", value: 2 }],
+    ["I", { kind: "integer", value: 0 }],
+  ]);
 });

@@ -104,19 +104,24 @@ export class OperatorAuditExportHttpRoutes {
             `attachment; filename="${operatorAuditExportFilename(processInstanceId)}"`,
         },
       });
-    } catch {
+    } catch (error: unknown) {
+      this.#report(request, error);
       return operatorAuditUnavailable();
     }
   }
 
   #internalFailure(request: Request, error: unknown): Response {
+    this.#report(request, error);
+    return internalFailure();
+  }
+
+  #report(request: Request, error: unknown): void {
     reportInternalFailure(
       this.options.reportInternalFailure,
       "OperatorAuditExportHttpRoutes",
       request,
       error,
     );
-    return internalFailure();
   }
 }
 

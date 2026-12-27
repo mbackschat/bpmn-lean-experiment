@@ -129,6 +129,7 @@ export class IncidentHttpRoutes {
         return errorResponse(error.status, error.code, error.message);
       }
       if (error instanceof IncidentSnapshotUnavailableError) {
+        if (error.cause !== undefined) this.#report(request, error);
         return snapshotUnavailable();
       }
       return this.#internalFailure(request, error);
@@ -136,13 +137,17 @@ export class IncidentHttpRoutes {
   }
 
   #internalFailure(request: Request, error: unknown): Response {
+    this.#report(request, error);
+    return internalFailure();
+  }
+
+  #report(request: Request, error: unknown): void {
     reportInternalFailure(
       this.options.reportInternalFailure,
       "IncidentHttpRoutes",
       request,
       error,
     );
-    return internalFailure();
   }
 
   async #dispatch(

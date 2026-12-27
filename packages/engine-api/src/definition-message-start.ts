@@ -70,7 +70,7 @@ export type EngineDefinitionMessageStartPreparationRequest = Readonly<{
 
 export type EngineDefinitionMessageStartRequest = EngineDefinitionMessageStartPreparationRequest & Readonly<{
   expectedIntent: EngineIntent;
-  /** The registered deployment of the definition version, as `engineDeploymentScope` answered it. */
+  /** The registered deployment of the definition version, as `engineStartDeployment` answered it. */
   deployment: EngineDeploymentScope;
 }>;
 

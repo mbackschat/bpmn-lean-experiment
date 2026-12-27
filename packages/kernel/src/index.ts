@@ -52,7 +52,7 @@ export { definitionCapabilities, hostRequirements, hostView, nameWithinBound, re
 export {
   ElementTag, EventRoleTag, GatewayKindTag, MappingDialect, MultiInstanceMode, Placement, ScopeKindTag, ThrowTag,
   TimerScheduleTag, TriggerTag, UnlistedThrow, UnlistedTrigger, WorkTag, allVariables, assertNever, compareStrings, copiedMappings, elementActivity, elementEnvelope, elementHeader, elementScope, programBoundary,
-  programElement, programFramesElement, programTarget, utf8ByteSize,
+  programElement, programFramesElement, programProcessOf, programTarget, scriptProtocol, utf8ByteSize,
 } from "./il/types.js";
 export type {
   Element, Envelope, EventPayload, GatewayKind, Header, Mapping, MultiInstance, Program, ScopeKind, Subscription, Throw,

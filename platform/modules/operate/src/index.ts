@@ -3,6 +3,7 @@ export {
   ProcessInstanceStoredValueError,
 } from "./contracts.js";
 export {
+  ExecutionPublicationCursorError,
   ExecutionPublicationIntegrityError,
   ExecutionPublicationProjectionStatus,
   ExecutionPublicationStoredValueError,

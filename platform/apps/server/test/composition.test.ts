@@ -289,6 +289,59 @@ test("reports an unexpected request failure through the composed reporter while 
   }
 });
 
+test("reports a task Product 2 cannot present as its own failure, never as the caller's", async () => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-unpresentable-task-"));
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const reports: InternalFailureReport[] = [];
+  const base = platformConfig(origin, port, dataDirectory);
+  const profile = JSON.parse(await readFile(profilePath, "utf8")) as Readonly<{ id: string; bpmn: Readonly<{ relationships: string[] }> }>;
+  const runtime = await createPlatformServer(
+    { ...base, engineDeployment: { ...base.engineDeployment, profiles: { [profile.id]: profile.bpmn.relationships } } },
+    {
+      engineHostRuntime: createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic" }),
+      reportInternalFailure: (report) => reports.push(report),
+    },
+  );
+  try {
+    await runtime.listen();
+    const deploy = await fetch(`${origin}/api/v1/definitions?sourceId=assigned.bpmn&semanticProfile=${profile.id}`, {
+      method: "POST",
+      headers: { "content-type": "application/bpmn+xml" },
+      body: `<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="Assigned" targetNamespace="urn:test:assigned">
+        <bpmn:process id="Assigned_Process" isExecutable="true">
+          <bpmn:startEvent id="Start"/><bpmn:userTask id="Review" name="Review" camunda:assignee="mary"/><bpmn:endEvent id="End"/>
+          <bpmn:sequenceFlow id="In" sourceRef="Start" targetRef="Review"/><bpmn:sequenceFlow id="Out" sourceRef="Review" targetRef="End"/>
+        </bpmn:process>
+      </bpmn:definitions>`,
+      signal: AbortSignal.timeout(2_000),
+    });
+    assert.equal(deploy.status, 201, await deploy.clone().text());
+    const start = await fetch(`${origin}${definitionVersionStartPath("Assigned_Process", 1)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ initialVariables: [] }),
+      signal: AbortSignal.timeout(2_000),
+    });
+    assert.equal(start.status, 201, await start.clone().text());
+    assert.equal(reports.length, 0);
+
+    const response = await fetch(`${origin}${workTasksPath()}`, { signal: AbortSignal.timeout(2_000) });
+
+    assert.equal(response.status, 500);
+    assert.deepEqual(await response.json(), {
+      error: { code: "internalFailure", message: "The Work request could not be completed." },
+    });
+    assert.deepEqual(reports.map(({ route, method, path }) => [route, method, path]), [["WorkHttpRoutes", "GET", workTasksPath()]]);
+    const { error } = reports[0]!;
+    assert.ok(error instanceof Error && error.cause instanceof TypeError);
+    assert.match(error.cause.message, /Review carries an assignee/u);
+  } finally {
+    await runtime.close();
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
 test("publishes a Message start to a deployed version on the in-process engine host", async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-message-start-"));
   const port = await allocatePort();

@@ -59,7 +59,7 @@ export {
 } from "./types/reference.js";
 export { assertNever };
 export type { Connector, CorrelationCriterion, DataStoreRef, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, ItemRef, MessageTrigger } from "./types/message.js";
-export { CycleDialect, itemRefEquals, type TimerSchedule, TimerScheduleTag, type TimerTrigger } from "./types/message.js";
+export { CycleDialect, itemRefEquals, scriptProtocol, type TimerSchedule, TimerScheduleTag, type TimerTrigger } from "./types/message.js";
 export {
   JobDefinitionKind, JobSubject, type JobDefinitionKey, type JobPriorityOverride,
 } from "./types/jobs.js";

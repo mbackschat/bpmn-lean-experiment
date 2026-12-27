@@ -2,7 +2,7 @@ import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type {
   PutMessageStartPublicationRequest,
 } from "@bpmn-lean/platform-contracts";
-import type { DefinitionDeploymentScope } from "@bpmn-lean/platform-engine-gateway";
+import type { DefinitionDeploymentScope, DefinitionStartDeploymentRefusal } from "@bpmn-lean/platform-engine-gateway";
 
 import {
 } from "./contracts.js";
@@ -20,6 +20,7 @@ import {
   MessageStartPublicationIntegrityError,
   MessageStartPublicationNotFoundError,
   MessageStartPublicationState,
+  MessageStartPublicationProgramChangedError,
   MessageStartPublicationUnregisteredError,
   MessageStartPublicationValidationError,
 } from "./message-start-publication-contracts.js";
@@ -75,7 +76,7 @@ export class MessageStartPublicationService {
     const prepared = await this.#prepare(publicationId, request, previous);
     // A stored publication may be dispatched once only, so one the engine would refuse for now is not stored.
     const deployment = previous === null ? await this.#dependencies.host.deployment(prepared.request) : null;
-    if (previous === null && deployment === null) throw new MessageStartPublicationUnregisteredError();
+    if (deployment !== null && "refused" in deployment) throw deploymentRefusal(deployment);
     const reservation = previous === null
       ? await this.#dependencies.publications.reserve({
           publicationId,
@@ -304,9 +305,7 @@ export class MessageStartPublicationService {
     switch (record.state) {
       case MessageStartPublicationState.Reserved: {
         const deployment = known ?? await this.#dependencies.host.deployment(request);
-        if (deployment === null) {
-          return await this.#failIntegrity(record, "the engine holds no registration of the publication's version");
-        }
+        if ("refused" in deployment) return await this.#failIntegrity(record, deployment.evidence);
         const starting = await this.#dependencies.publications.compareAndSet(
           record.publicationId,
           MessageStartPublicationState.Reserved,
@@ -534,6 +533,18 @@ export class MessageStartPublicationService {
     return new MessageStartPublicationIntegrityError(
       "Message Start publication has a durable integrity failure",
     );
+  }
+}
+
+/** The refusal of a new publication, thrown before it is stored. */
+function deploymentRefusal(refusal: DefinitionStartDeploymentRefusal): Error {
+  switch (refusal.refused) {
+    case "unregistered":
+      return new MessageStartPublicationUnregisteredError();
+    case "programChanged":
+      return new MessageStartPublicationProgramChangedError();
+    case "integrityFailure":
+      return new MessageStartPublicationIntegrityError(refusal.evidence);
   }
 }
 

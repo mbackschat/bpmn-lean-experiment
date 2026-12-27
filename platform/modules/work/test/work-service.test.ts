@@ -50,6 +50,21 @@ test("fails the complete snapshot when any current host is unavailable", async (
   await assert.rejects(service.listTasks(), WorkSnapshotUnavailableError);
 });
 
+test("names the instance whose tasks could not be read and keeps the cause", async () => {
+  const unnamed = openTask("Review", "reviewers", 1);
+  const service = createService({
+    "host-a": { status: "open", openUserTasks: [] },
+    "host-b": { status: "open", openUserTasks: [{ ...unnamed, id: { ...unnamed.id, elementId: "" } }] },
+  });
+
+  await assert.rejects(service.listTasks(), (error: unknown) => {
+    assert.ok(error instanceof Error && !(error instanceof WorkSnapshotUnavailableError));
+    assert.match(error.message, /host-b/u);
+    assert.ok(error.cause instanceof TypeError);
+    return true;
+  });
+});
+
 test("projects actor-visible tasks only after exact system aggregation", async () => {
   const service = createService({
     "host-a": {

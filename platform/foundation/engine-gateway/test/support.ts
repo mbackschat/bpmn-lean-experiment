@@ -30,6 +30,9 @@ const catalog: ReadonlyMap<string, readonly string[]> = new Map([
 
 export const profileRelations: ProfileRelations = (profileId) => catalog.get(profileId) ?? null;
 
+/** A later catalog under the same profile identities, as an engine update brings, which compiles to another program. */
+export const changedRelations: ProfileRelations = (profileId) => profileId === standardProfile ? ["CIB-OP-0016"] : profileRelations(profileId);
+
 export async function scenarioBytes(relativePath: string): Promise<Uint8Array> {
   return new Uint8Array(await readFile(new URL(`../../../../scenarios/${relativePath}`, import.meta.url)));
 }
@@ -43,8 +46,8 @@ export function testHost(): MemoryEngineHost {
   return createMemoryEngineHost({ taskQueue: "gateway-test", now: () => 1_000 });
 }
 
-export function testContext(host: MemoryEngineHost): GatewayContext {
-  return gatewayContext(limits, host, profileRelations);
+export function testContext(host: MemoryEngineHost, relations = profileRelations): GatewayContext {
+  return gatewayContext(limits, host, relations);
 }
 
 /** Registers a stored definition version with the engine, as Product 2 does when it deploys the version. */

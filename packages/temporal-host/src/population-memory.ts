@@ -34,7 +34,7 @@ import {
 import { keyedLookup, keyedRegistration, registryShardOf } from "./population-address.js";
 import {
   askByShard, emptyKeyShard, keyShardCapacity, keyShardOf, keyShardRead, keyShardRequest, keyShardRoom, keyShardWrite, noRecords,
-  registrationReads, withRecords, writesByShard, type KeyShardState, type RecordSpread, type RegistryAsk, type RegistryRecords,
+  registrationReads, withRecords, writesByShard, type DeploymentRequestRecord, type KeyShardState, type RecordSpread, type RegistryAsk, type RegistryRecords,
 } from "./population-keys.js";
 import { populationResult, takeAnswer, type CommandRecord } from "./population-record.js";
 import {
@@ -133,7 +133,7 @@ export class MemoryPopulation<P, S, M> {
     const keysRefusal = measured === null ? null : writesByShard(measured, this.keySpread)
       .map(([keyShard, part]) => keyShardRoom(this.keyShards[keyShard]!, part)).find((room) => room !== null) ?? null;
     const evaluated = registerDeployment(this.port, this.frame, this.ingress, records, deploymentRequestId, digest, candidate, atMs);
-    const registered = requestAnswered(this.ingress, digest, evaluated, this.requestRecord(deploymentRequestId), keysRefusal);
+    const registered = requestAnswered(this.ingress, digest, evaluated, this.requested(deploymentRequestId), keysRefusal);
     this.ingress = registered.state;
     for (const [keyShard, part] of registered.writes === null ? [] : writesByShard(registered.writes, this.keySpread)) {
       const [next, refused] = keyShardWrite(this.keyShards[keyShard]!, part);
@@ -169,12 +169,8 @@ export class MemoryPopulation<P, S, M> {
     return this.ingress.queue.length + (this.ingress.current === null ? 0 : 1) + this.waiting.length;
   }
 
-  /** The answer a deployment request received, which its key shard records; `null` for a request never registered. */
-  requested(deploymentRequestId: string): DeploymentAnswer | null {
-    return this.requestRecord(deploymentRequestId)?.answer ?? null;
-  }
-
-  private requestRecord(deploymentRequestId: string) {
+  /** What a deployment request's key shard records of it; `null` for a request never registered. */
+  requested(deploymentRequestId: string): DeploymentRequestRecord | null {
     return keyShardRequest(this.keyShards[this.keySpread("request", deploymentRequestId)]!, deploymentRequestId);
   }
 

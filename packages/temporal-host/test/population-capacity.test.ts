@@ -213,7 +213,9 @@ test("the 4,097th deployment of a population is refused with the deployment coun
   }
   assert.ok(carry.admittedAtRest(frame, memory.ingress) !== null, "the ingress has room left");
   assert.deepEqual(memory.deploy("over", "d", programs[0]!, populationCapacity.deployments), { refused: population.deploymentCapacityCode });
-  assert.deepEqual(memory.requested("r0"), { deploymentId: 1, versions: [["Orders", 1]], deployedAtMs: 0 }, "the first request answers again");
+  assert.deepEqual(memory.requested("r0"), {
+    deploymentRequestId: "r0", digest: "d", answer: { deploymentId: 1, versions: [["Orders", 1]], deployedAtMs: 0 },
+  }, "the first request answers again, with the digest it registered");
 });
 
 /**
@@ -354,8 +356,8 @@ test("4,096 deployments at every key, name and identifier bound reach the deploy
   assert.deepEqual(memory.deploy(request(-1), digest, widest(-1), 0), { refused: population.deploymentCapacityCode });
   const fullest = Math.max(...memory.keyShards.map((shard) => shard.bytes));
   assert.ok(fullest <= keys.keyShardCapacity.bytes, `the fullest key shard holds ${String(fullest)} bytes`);
-  const first = memory.requested(request(0));
-  assert.ok(first !== null && "deploymentId" in first && first.deploymentId === 1, "the first request's record answers it again");
+  const first = memory.requested(request(0))?.answer;
+  assert.ok(first !== undefined && "deploymentId" in first && first.deploymentId === 1, "the first request's record answers it again");
 });
 
 /** A process of key `id` an hourly cycle starts at a start event of 255 characters, the longest the witness names. */

@@ -133,6 +133,59 @@ test("reports the caught error, route, method and pathname without the query for
   }
 });
 
+test("answers a type error of the work as an internal failure and only one of the request as the caller's", async () => {
+  const failure = new TypeError("User Task Review carries an assignee, which the Work contract cannot present");
+  const fail = async () => { throw failure; };
+  const json = (method: string, body: unknown) => ({
+    method,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const completion = {
+    taskId,
+    expectedClaimGeneration: 1,
+    submittedValues: [{ key: "approved", value: { kind: "boolean", value: true } }],
+  };
+  const cases = [
+    { overrides: { listTasks: fail }, request: new Request("http://platform.test/api/v1/work-tasks") },
+    { overrides: { getTaskDetail: fail }, request: new Request(taskUrl()) },
+    {
+      overrides: { claimTask: fail },
+      request: new Request(`${taskUrl()}/claim`, json("PUT", { actionId: "claim-1", expectedGeneration: 0 })),
+    },
+    {
+      overrides: { completeTask: fail },
+      request: new Request("http://platform.test/api/v1/work-task-completions/complete-1", json("PUT", completion)),
+    },
+    { overrides: {}, reconcileAll: fail, request: new Request("http://platform.test/api/v1/work-tasks") },
+  ];
+  for (const { overrides, reconcileAll, request } of cases) {
+    const recorded = recordingInternalFailures();
+    const response = await createRoutes(overrides, reconcileAll, recorded.reporter).handle(request);
+    assert.equal(response?.status, 500, request.url);
+    assert.deepEqual(recorded.reports.map(({ error }) => error), [failure], request.url);
+  }
+
+  const broken = new Request(`${taskUrl()}/claim`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: new ReadableStream({ pull: (controller) => { controller.error(new TypeError("terminated")); } }),
+    duplex: "half",
+  } as RequestInit);
+  assert.equal((await createRoutes({}).handle(broken))?.status, 400);
+});
+
+test("reports an unavailable snapshot only when a caught failure caused it", async () => {
+  const caused = new WorkSnapshotUnavailableError(new TypeError("stored snapshot is not canonical"));
+  for (const [failure, reported] of [[new WorkSnapshotUnavailableError(), []], [caused, [caused]]] as const) {
+    const recorded = recordingInternalFailures();
+    const routes = createRoutes({ listTasks: async () => { throw failure; } }, undefined, recorded.reporter);
+    const response = await routes.handle(new Request("http://platform.test/api/v1/work-tasks"));
+    assert.equal(response?.status, 503);
+    assert.deepEqual(recorded.reports.map(({ error }) => error), reported);
+  }
+});
+
 test("decodes claim JSON within the byte limit and maps the exact result status", async () => {
   let request: unknown;
   const routes = createRoutes({

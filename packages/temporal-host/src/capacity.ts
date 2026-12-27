@@ -17,6 +17,15 @@ export const chainCapacity = {
   /** Event History length at which a Run continues as new, unless the program's own budget is lower. */
   historyEvents: 8_000,
   historyBytes: 8 * MiB,
+  /**
+   * The Event History at which a Run takes no new input of a caller, below the 50 MiB and 51,200 Events at which Temporal
+   * ends it (`limit.historySize.error`, `limit.historyCount.error`). Twice the triggers above, so that the main loop
+   * usually meets a trigger first, on an input still taken: a refused Update wakes no condition (SDK 1.27.0,
+   * `worker-interface.ts`). No bound of what a Run writes between two looks of the loop shows that it always does, so
+   * this is no reserve and no promise of a next Run (`historyFence`).
+   */
+  callerHistoryEvents: 16_000,
+  callerHistoryBytes: 16 * MiB,
   /** Canonical bytes of the publication batches one Run retains. */
   retainedPublicationBytes: 2 * MiB,
   updatesPerRun: 1_500,
@@ -47,7 +56,6 @@ export const chainCapacity = {
   effectFailureBytes: 16 * KiB,
   /** The whole Continue-As-New argument of a process chain or of the population ingress. */
   continuationBytes: 448 * KiB,
-  runs: 128,
 } as const;
 
 /** The refused bounds; each value is its refusal code's last segment. */
@@ -64,7 +72,7 @@ export enum CapacityBound {
   EffectResult = "effectResult",
   EffectFailure = "effectFailure",
   Continuation = "continuation",
-  Runs = "runs",
+  History = "history",
   Updates = "updates",
   UpdatesInFlight = "updatesInFlight",
 }
@@ -83,10 +91,11 @@ export enum Refuser {
 
 /**
  * Whose refusal under a bound time alone ends, `null` where only another request, or none, would be taken: a chain's
- * Update fence opens as its Updates answer and its Run continues as new. The continuation bound differs by refuser. A
- * chain refuses a step whose own result is too large, which every repeat meets again; an ingress refuses for the room
- * its queue, ledger or rollover takes at that moment, since what it always holds leaves room for the largest request
- * (`population-capacity.test.ts`). `endsByItself` (`not-taken.ts`) reads this table with the population's own codes.
+ * fences open as its Updates answer and its Run continues as new, which waits for the Activities in flight. The
+ * continuation bound differs by refuser. A chain refuses a step whose own result is too large, which every repeat meets
+ * again; an ingress refuses for the room its queue, ledger or rollover takes at that moment, since what it always holds
+ * leaves room for the largest request (`population-capacity.test.ts`). `endsByItself` (`not-taken.ts`) reads this table
+ * with the population's own codes.
  */
 export const passingRefuser: Readonly<Record<CapacityBound, Refuser | null>> = {
   [CapacityBound.Program]: null,
@@ -101,7 +110,7 @@ export const passingRefuser: Readonly<Record<CapacityBound, Refuser | null>> = {
   [CapacityBound.EffectResult]: null,
   [CapacityBound.EffectFailure]: null,
   [CapacityBound.Continuation]: Refuser.Ingress,
-  [CapacityBound.Runs]: null,
+  [CapacityBound.History]: Refuser.Chain,
   [CapacityBound.Updates]: Refuser.Chain,
   [CapacityBound.UpdatesInFlight]: Refuser.Chain,
 };
@@ -168,28 +177,36 @@ export interface RunUsage {
   readonly retainedPublicationBytes: number;
 }
 
+/** Whether the Run's Event History leaves no more room for a caller's input. */
+function historySpent(usage: Pick<RunUsage, "historyEvents" | "historyBytes">): boolean {
+  return usage.historyEvents >= chainCapacity.callerHistoryEvents || usage.historyBytes >= chainCapacity.callerHistoryBytes;
+}
+
 /**
  * Whether the Run should continue as new: the SDK suggests it, or Event History reaches `eventBudget` (the program's
- * budget, never above `historyEvents` unless a test overrides it) or `historyBytes`, or the Run accepted `updatesPerRun`
- * Updates, or a further batch of up to `publicationBatchBytes` could take the retained publication past its bound.
+ * budget, never above `historyEvents` unless a test overrides it) or `historyBytes`, or the mark at which callers are
+ * turned away, or the Run accepted `updatesPerRun` Updates, or a further batch of up to `publicationBatchBytes` could
+ * take the retained publication past its bound.
  * Detection follows an activation, so a Run may overshoot a trigger by the work it drains before it rolls over.
  */
 export function rolloverDue(usage: RunUsage, eventBudget: number): boolean {
   return usage.continueAsNewSuggested ||
     usage.historyEvents >= eventBudget ||
     usage.historyBytes >= chainCapacity.historyBytes ||
+    historySpent(usage) ||
     usage.updates >= chainCapacity.updatesPerRun ||
     usage.retainedPublicationBytes + chainCapacity.publicationBatchBytes > chainCapacity.retainedPublicationBytes;
 }
 
 /**
- * Whether a chain's Run continues as new: a trigger fired (`rolloverDue`) after the Run committed an input, so a budget
- * below a fresh Run's own history cannot chain Runs that make no progress; or it accepted `updatesPerRun` Updates, which
- * a fresh Run never has, so the settlements and wakes a Run receives without committing never take it to Temporal's
- * per-execution Update limit.
+ * Whether a chain's Run continues as new: a trigger fired (`rolloverDue`) after the Run took something from outside.
+ * `taken` counts the start it committed, the Updates it accepted and the arrivals it handled, whatever came of them,
+ * since each fills its history. A fresh Run has taken nothing, so a trigger it meets at once, such as a budget below its
+ * own history, cannot chain Runs without end: nothing bounds how many Runs a chain has. What a Run does by itself is not
+ * counted, an offer to the ingress included, since every Run offers what it carries again.
  */
-export function chainRolloverDue(commits: number, usage: RunUsage, eventBudget: number): boolean {
-  return (commits > 0 || usage.updates >= chainCapacity.updatesPerRun) && rolloverDue(usage, eventBudget);
+export function chainRolloverDue(taken: number, usage: RunUsage, eventBudget: number): boolean {
+  return taken > 0 && rolloverDue(usage, eventBudget);
 }
 
 /** The event budget of a program whose own budget is `derived`: the table's trigger caps it unless a test overrides it. */
@@ -207,9 +224,15 @@ export function updateFence(accepted: number, inFlight: number): CapacityBound |
   return null;
 }
 
-/** The ordinal of the Run after `run`, or `null` when the chain would need a Run beyond its bound. */
-export function successorRun(run: number): number | null {
-  return run + 1 > chainCapacity.runs ? null : run + 1;
+/**
+ * The refusal of a caller's new input before Temporal accepts it, once the Run's Event History is spent. `usage` is what the
+ * last activation began with, so the Updates of one activation may pass the mark together. A Run that took nothing yet
+ * refuses nothing, or a chain whose Runs begin past the mark would take no input ever again. Only the refusal is enforced.
+ * The Run is due to continue as new wherever this refuses (`chainRolloverDue`), but a refusal does not wake its main loop,
+ * so a Run that jumped past the mark stands there until something it accepts, or an arrival, does.
+ */
+export function historyFence(taken: number, usage: Pick<RunUsage, "historyEvents" | "historyBytes">): CapacityBound | null {
+  return taken > 0 && historySpent(usage) ? CapacityBound.History : null;
 }
 
 /**
@@ -241,6 +264,19 @@ function escaped(text: string, at: number): readonly [number, number] {
   return [utf8Bytes(text[at] ?? ""), 1];
 }
 
+/** The longest prefix of `text` in whole code points that takes at most `bytes` inside a JSON string. */
+export function textWithin(text: string, bytes: number): string {
+  let room = bytes;
+  let end = 0;
+  while (end < text.length) {
+    const [taken, units] = escaped(text, end);
+    if (taken > room) break;
+    room -= taken;
+    end += units;
+  }
+  return text.slice(0, end);
+}
+
 /** A 32-bit FNV-1a digest of `text`'s code units: it tells two answers apart for a reader, never for security. */
 function digestOf(text: string): string {
   let hash = 0x811c9dc5;
@@ -258,15 +294,7 @@ function digestOf(text: string): string {
 export function textPage(value: unknown, from: number): TextPage {
   const whole = canonicalJson(value) ?? "null";
   const page = { length: whole.length, digest: digestOf(whole), from, text: "" };
-  let budget = chainCapacity.queryBytes - canonicalBytes(page);
-  let end = Math.max(0, Math.min(from, whole.length));
-  while (end < whole.length) {
-    const [bytes, units] = escaped(whole, end);
-    if (bytes > budget) break;
-    budget -= bytes;
-    end += units;
-  }
-  return { ...page, text: whole.slice(from, end) };
+  return { ...page, text: textWithin(whole.slice(from), chainCapacity.queryBytes - canonicalBytes(page)) };
 }
 
 /**

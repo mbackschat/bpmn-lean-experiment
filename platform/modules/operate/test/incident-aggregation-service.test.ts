@@ -46,6 +46,32 @@ test("fails the complete aggregate, retains indeterminate classification, and la
   });
 });
 
+test("names the first instance that failed to be read and keeps its cause", async () => {
+  await withRepository(async (repository) => {
+    for (const id of ["first", "second", "third"]) await repository.recordConfirmed(publication(id));
+    const failures = new Map([["second", new TypeError("no effect")], ["third", new TypeError("later")]]);
+    const service = new IncidentAggregationService({
+      repository,
+      gateway: {
+        observeIncidents: async ({ hostingProcessInstanceId }) => {
+          const failure = failures.get(hostingProcessInstanceId);
+          if (failure !== undefined) throw failure;
+          return { status: "observed", incidents: [] };
+        },
+      },
+    });
+
+    await assert.rejects(service.currentSnapshot(), (error: unknown) => {
+      assert.ok(error instanceof IncidentSnapshotUnavailableError);
+      assert.ok(error.cause instanceof Error);
+      const [, name] = /^Process instance (first|second|third) /u.exec(error.cause.message) ?? [];
+      assert.ok(name !== undefined);
+      assert.equal(error.cause.cause, failures.get(name));
+      return true;
+    });
+  });
+});
+
 test("sorts by exact scalar identity and enforces both positive ceilings", async () => {
   await withRepository(async (repository) => {
     await repository.recordConfirmed(publication("\u{1f300}"));
