@@ -9,7 +9,7 @@ import { test } from "node:test";
 import type { JsonValue } from "@bpmn-lean/temporal-host/host";
 
 import { boundarySequence, boundarySequenceThrowing, wireProgram } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
-import { commandIdOf, following, nothing, operationsOf, run, type Json, type Operation, type Outcome, type Workload } from "./host-interleavings.ts";
+import { commandIdOf, following, nothing, operationsOf, run, type Json, type Operation, type Outcome, type Plan, type Workload } from "./host-interleavings.ts";
 import { known } from "./interleaving-known.ts";
 import { Kernel, Verdict, judge } from "./interleaving-oracle.ts";
 import { complete, ownWorkload, publish, start } from "./interleaving-workloads.ts";
@@ -58,10 +58,18 @@ const verdictOf = (workload: Workload, outcome: Outcome): string => {
 const passes = (workload: Workload, outcome: Outcome, verdict: Verdict): void => assert.ok(verdictOf(workload, outcome).startsWith(`${verdict}: `), verdictOf(workload, outcome));
 const fails = (workload: Workload, outcome: Outcome): void => passes(workload, outcome, Verdict.Unexplained);
 
+/** The run in which every decision of `plan` was made. */
+async function planned(workload: Workload, plan: Plan): Promise<Outcome> {
+  const { scheduler, unmet } = following(plan);
+  const outcome = await run(workload, scheduler);
+  assert.deepEqual(unmet(), []);
+  return outcome;
+}
+
 /** The known run `id`, as the host makes it. */
 async function hosted(id: string, verdict: Verdict): Promise<readonly [Workload, Outcome]> {
   const { workload, plan } = await known.find((entry) => entry.id === id)!.shows.failing!();
-  const outcome = await run(workload, following(plan));
+  const outcome = await planned(workload, plan);
   passes(workload, outcome, verdict);
   return [workload, outcome];
 }
@@ -102,7 +110,7 @@ test("a command's two possible snapshots are told apart by the receivers they le
   // Found before Five waits again, the command goes to Two, which has moved on; after Two moved on, it goes to Five.
   const workload = ownWorkload("snapshots", messages, [start("moving", "Five"), start("moving", "Two"), complete("moving", "Five", "H1"),
     complete("moving", "Five", "H2"), complete("moving", "Two", "H1"), publish("send")], 3, 6, { callers: [0, 0, 0, 0, 0, 1], registry: { shards: 1, pageEntries: 1 } });
-  passes(workload, await run(workload, following({ ...nothing, ranks: [["deliverPopulation of Ingress", 0.14]] })), Verdict.ReceiverGone);
+  passes(workload, await planned(workload, { ...nothing, ranks: [["registerPopulation of Process Five #3", 0.5], ["deliverPopulation of Ingress", 0.14]] }), Verdict.ReceiverGone);
 });
 
 test("a refusal is excused as told early only before a population command, while an input to the instance is unanswered", async () => {
