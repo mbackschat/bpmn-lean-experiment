@@ -24,6 +24,12 @@ import type {
   StoredIncidentAuditEvent,
 } from "./incident-audit-contracts.js";
 import {
+  contradictsFiltersSql,
+  hostingProcessInstanceFilter,
+  incidentAuditFilters,
+  selectsByFiltersSql,
+} from "./audit-filter.js";
+import {
   decodeAuditInteger,
   decodeAuditText,
   encodeAuditText,
@@ -57,6 +63,7 @@ type ReadRow = IncidentRow & Readonly<{
   sink_first: unknown;
   sink_last: unknown;
   exact_coverage: unknown;
+  filter_contradicted: unknown;
   event_count?: unknown;
   stored_bytes?: unknown;
 }>;
@@ -160,24 +167,19 @@ export class PostgresqlIncidentAuditRepository implements IncidentAuditRepositor
     query: IncidentAuditRepositoryQuery,
   ): Promise<ReadonlyArray<StoredIncidentAuditEvent>> {
     requireQuery(query);
+    const incidentId = query.incidentId === undefined
+      ? undefined
+      : decodePublicEffectIncidentId(query.incidentId, "incident audit query incidentId");
+    const filters = incidentAuditFilters({ ...query, ...(incidentId === undefined ? {} : { incidentId }) });
     const values: unknown[] = [];
-    const predicates: string[] = [];
-    addTextFilter(predicates, values, "actor_id", query.actorId);
-    addTextFilter(predicates, values, "hosting_process_instance_id", query.hostingProcessInstanceId);
-    if (query.incidentId !== undefined) {
-      const incidentId = decodePublicEffectIncidentId(query.incidentId, "incident audit query incidentId");
-      addTextFilter(predicates, values, "incident_process_instance_id", incidentId.effectId.processInstanceId);
-      addTextFilter(predicates, values, "incident_element_id", incidentId.effectId.elementId);
-      addScalarFilter(predicates, values, "incident_activation", incidentId.effectId.activation);
-      addScalarFilter(predicates, values, "incident_generation", incidentId.generation);
-    }
-    addScalarFilter(predicates, values, "action_kind", query.actionKind);
-    addScalarFilter(predicates, values, "ordinal", query.afterOrdinal, ">");
-    values.push(query.limit);
-    const where = predicates.length === 0 ? "true" : combinePredicates(predicates);
+    const parameter = numbered(values);
+    const selects = selectsByFiltersSql(filters, parameter);
+    const contradicts = contradictsFiltersSql(filters, parameter, "strpos");
+    const after = parameter(query.afterOrdinal ?? 0, "ordinal");
+    const limit = parameter(query.limit, "limit");
     const result = await this.#database.query<ReadRow>({
       text: `${coverageSql}
-        SELECT status.*, selected.*
+        SELECT status.*, ${contradictedSql(contradicts)}, selected.*
         FROM status
         LEFT JOIN LATERAL (
           SELECT ordinal AS order_ordinal, ordinal::text AS ordinal, event_id, actor_id,
@@ -186,15 +188,16 @@ export class PostgresqlIncidentAuditRepository implements IncidentAuditRepositor
             incident_generation::text AS incident_generation, action_kind,
             action_id, outcome, event_json
           FROM bpmn_platform.audit_incident_events
-          WHERE ${where}
+          WHERE ${selects} AND ordinal > ${after}
           ORDER BY audit_incident_events.ordinal ASC
-          LIMIT $${values.length}
+          LIMIT ${limit}
         ) selected ON true
         ORDER BY selected.order_ordinal ASC NULLS LAST
       `,
       values,
     });
     requireAvailable(result.rows);
+    requireFilterAgreement(result.rows);
     return result.rows[0]?.ordinal === null ? [] : result.rows.map(decodeRow);
   }
 
@@ -204,6 +207,8 @@ export class PostgresqlIncidentAuditRepository implements IncidentAuditRepositor
   ): Promise<AuditStreamSnapshot<IncidentAuditEvent>> {
     const host = encodeAuditText(hostingProcessInstanceId, "hostingProcessInstanceId");
     requireAuditLimits(limits);
+    const values: unknown[] = [host];
+    const contradicts = contradictsFiltersSql([hostingProcessInstanceFilter(hostingProcessInstanceId)], numbered(values), "strpos");
     const result = await this.#database.query<ReadRow>({
       text: `${coverageSql}, host_status AS (
           SELECT COUNT(*)::text AS event_count,
@@ -211,7 +216,7 @@ export class PostgresqlIncidentAuditRepository implements IncidentAuditRepositor
           FROM bpmn_platform.audit_incident_events
           WHERE hosting_process_instance_id = $1
         )
-        SELECT status.*, host_status.*, selected.*
+        SELECT status.*, host_status.*, ${contradictedSql(contradicts)}, selected.*
         FROM status CROSS JOIN host_status
         LEFT JOIN LATERAL (
           SELECT ordinal AS order_ordinal, ordinal::text AS ordinal, event_id, actor_id,
@@ -225,9 +230,10 @@ export class PostgresqlIncidentAuditRepository implements IncidentAuditRepositor
         ) selected ON true
         ORDER BY selected.order_ordinal ASC NULLS LAST
       `,
-      values: [host],
+      values,
     });
     requireAvailable(result.rows);
+    requireFilterAgreement(result.rows);
     const first = result.rows[0];
     if (first === undefined) throw new IncidentAuditStreamUnavailableError();
     const eventCount = decodeAuditInteger(first.event_count, "incident audit event count");
@@ -383,15 +389,6 @@ function exactPrefix(
       requireAuditOrdinal(last, "incident audit last ordinal") === head;
 }
 
-function addTextFilter(
-  predicates: string[], values: unknown[], column: string, value?: string,
-): void {
-  if (value !== undefined) {
-    values.push(encodeAuditText(value, column));
-    predicates.push(`${column} = $${values.length}`);
-  }
-}
-
 function requireQuery(query: IncidentAuditRepositoryQuery): void {
   requireAuditOrdinal(query.limit, "incident audit limit");
   if (query.afterOrdinal !== undefined) {
@@ -407,23 +404,23 @@ function requireQuery(query: IncidentAuditRepositoryQuery): void {
   }
 }
 
-function addScalarFilter(
-  predicates: string[], values: unknown[], column: string,
-  value: string | number | undefined, operator = "=",
-): void {
-  if (value !== undefined) {
-    values.push(value);
-    predicates.push(`${column} ${operator} $${values.length}`);
+/** Whether a stored event contradicts, about a filter of this read, the columns by which the read selects. */
+function contradictedSql(contradicts: string): string {
+  return `EXISTS (SELECT 1 FROM bpmn_platform.audit_incident_events WHERE ${contradicts}) AS filter_contradicted`;
+}
+
+function requireFilterAgreement(rows: readonly ReadRow[]): void {
+  if (rows[0]?.filter_contradicted !== false) {
+    throw new IncidentAuditStoredValueError(new TypeError("stored incident audit columns disagree with event JSON"));
   }
 }
 
-function combinePredicates(predicates: readonly string[]): string {
-  return predicates.reduce(
-    (combined, predicate) => combined.length === 0
-      ? predicate
-      : `${combined} AND ${predicate}`,
-    "",
-  );
+/** Identity columns are bytea; the action kind is text, and so is what is searched for in the event. */
+function numbered(values: unknown[]): (value: string | number, column: string | null) => string {
+  return (value, column) => {
+    values.push(typeof value === "string" && column !== null && column !== "action_kind" ? encodeAuditText(value, column) : value);
+    return `$${values.length}`;
+  };
 }
 
 function requireString(value: unknown, label: string): string {

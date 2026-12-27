@@ -23,6 +23,12 @@ import type {
   AuditStreamSnapshot,
 } from "./bounded-audit-snapshot.js";
 import {
+  contradictsFiltersSql,
+  hostingProcessInstanceFilter,
+  selectsByFiltersSql,
+  workAuditFilters,
+} from "./audit-filter.js";
+import {
   decodeAuditInteger,
   decodeAuditText,
   encodeAuditText,
@@ -55,6 +61,7 @@ type ReadRow = AuditRow & Readonly<{
   sink_first: unknown;
   sink_last: unknown;
   exact_coverage: unknown;
+  filter_contradicted: unknown;
   event_count?: unknown;
   stored_bytes?: unknown;
 }>;
@@ -148,16 +155,16 @@ export class PostgresqlAuditRepository implements AuditRepository {
 
   async search(query: AuditRepositoryQuery): Promise<ReadonlyArray<StoredAuditEvent>> {
     requireQuery(query);
-    const values: unknown[] = [encodeAuditText(query.actorId, "actorId")];
-    const predicates = ["actor_id = $1"];
-    addTextFilter(predicates, values, "task_process_instance_id", query.taskProcessInstanceId);
-    addTextFilter(predicates, values, "hosting_process_instance_id", query.hostingProcessInstanceId);
-    addScalarFilter(predicates, values, "action_kind", query.actionKind);
-    addScalarFilter(predicates, values, "ordinal", query.afterOrdinal, ">");
-    values.push(query.limit);
+    const filters = workAuditFilters(query);
+    const values: unknown[] = [];
+    const parameter = numbered(values);
+    const selects = selectsByFiltersSql(filters, parameter);
+    const contradicts = contradictsFiltersSql(filters, parameter, "strpos");
+    const after = parameter(query.afterOrdinal ?? 0, "ordinal");
+    const limit = parameter(query.limit, "limit");
     const result = await this.#database.query<ReadRow>({
       text: `${coverageSql}
-        SELECT status.*, selected.*
+        SELECT status.*, ${contradictedSql(contradicts)}, selected.*
         FROM status
         LEFT JOIN LATERAL (
           SELECT ordinal AS order_ordinal, ordinal::text AS ordinal, event_id, actor_id,
@@ -165,15 +172,16 @@ export class PostgresqlAuditRepository implements AuditRepository {
             task_element_id, task_activation::text AS task_activation,
             action_kind, action_id, action_outcome, event_json
           FROM bpmn_platform.audit_work_events
-          WHERE ${combinePredicates(predicates)}
+          WHERE ${selects} AND ordinal > ${after}
           ORDER BY audit_work_events.ordinal ASC
-          LIMIT $${values.length}
+          LIMIT ${limit}
         ) selected ON true
         ORDER BY selected.order_ordinal ASC NULLS LAST
       `,
       values,
     });
     requireAvailable(result.rows);
+    requireFilterAgreement(result.rows);
     return result.rows[0]?.ordinal === null ? [] : result.rows.map(decodeRow);
   }
 
@@ -183,6 +191,8 @@ export class PostgresqlAuditRepository implements AuditRepository {
   ): Promise<AuditStreamSnapshot<WorkAuditEvent>> {
     const host = encodeAuditText(hostingProcessInstanceId, "hostingProcessInstanceId");
     requireAuditLimits(limits);
+    const values: unknown[] = [host];
+    const contradicts = contradictsFiltersSql([hostingProcessInstanceFilter(hostingProcessInstanceId)], numbered(values), "strpos");
     const result = await this.#database.query<ReadRow>({
       text: `${coverageSql}, host_status AS (
           SELECT COUNT(*)::text AS event_count,
@@ -190,7 +200,7 @@ export class PostgresqlAuditRepository implements AuditRepository {
           FROM bpmn_platform.audit_work_events
           WHERE hosting_process_instance_id = $1
         )
-        SELECT status.*, host_status.*, selected.*
+        SELECT status.*, host_status.*, ${contradictedSql(contradicts)}, selected.*
         FROM status CROSS JOIN host_status
         LEFT JOIN LATERAL (
           SELECT ordinal AS order_ordinal, ordinal::text AS ordinal, event_id, actor_id,
@@ -203,9 +213,10 @@ export class PostgresqlAuditRepository implements AuditRepository {
         ) selected ON true
         ORDER BY selected.order_ordinal ASC NULLS LAST
       `,
-      values: [host],
+      values,
     });
     requireAvailable(result.rows);
+    requireFilterAgreement(result.rows);
     const first = result.rows[0];
     if (first === undefined) throw new AuditStreamUnavailableError();
     const eventCount = decodeAuditInteger(first.event_count, "Work audit event count");
@@ -376,32 +387,23 @@ function requireQuery(query: AuditRepositoryQuery): void {
   }
 }
 
-function addTextFilter(
-  predicates: string[], values: unknown[], column: string, value?: string,
-): void {
-  if (value !== undefined) {
-    values.push(encodeAuditText(value, column));
-    predicates.push(`${column} = $${values.length}`);
+/** Whether a stored event contradicts, about a filter of this read, the columns by which the read selects. */
+function contradictedSql(contradicts: string): string {
+  return `EXISTS (SELECT 1 FROM bpmn_platform.audit_work_events WHERE ${contradicts}) AS filter_contradicted`;
+}
+
+function requireFilterAgreement(rows: readonly ReadRow[]): void {
+  if (rows[0]?.filter_contradicted !== false) {
+    throw new AuditStoredValueError(new TypeError("stored Work audit columns disagree with event JSON"));
   }
 }
 
-function addScalarFilter(
-  predicates: string[], values: unknown[], column: string,
-  value: string | number | undefined, operator = "=",
-): void {
-  if (value !== undefined) {
-    values.push(value);
-    predicates.push(`${column} ${operator} $${values.length}`);
-  }
-}
-
-function combinePredicates(predicates: readonly string[]): string {
-  return predicates.reduce(
-    (combined, predicate) => combined.length === 0
-      ? predicate
-      : `${combined} AND ${predicate}`,
-    "",
-  );
+/** Identity columns are bytea; the action kind is text, and so is what is searched for in the event. */
+function numbered(values: unknown[]): (value: string | number, column: string | null) => string {
+  return (value, column) => {
+    values.push(typeof value === "string" && column !== null && column !== "action_kind" ? encodeAuditText(value, column) : value);
+    return `$${values.length}`;
+  };
 }
 
 function requireString(value: unknown, label: string): string {

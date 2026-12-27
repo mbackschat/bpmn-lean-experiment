@@ -9,6 +9,7 @@ import type { WorkAuditEvent } from "@bpmn-lean/platform-contracts";
 import {
   AuditEventIntegrityError,
   AuditSearchService,
+  AuditStoredValueError,
   SqliteAuditRepository,
 } from "@bpmn-lean/platform-audit";
 
@@ -198,6 +199,44 @@ test("fails closed when redundant filter columns disagree with stored JSON", asy
     reopened.close();
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("reports a filter column that contradicts its event before the filter can hide the row", async () => {
+  const contradictions = [
+    ["actor_id", "another", {}],
+    ["hosting_process_instance_id", "another", { hostingProcessInstanceId: "host-1" }],
+    ["task_process_instance_id", "another", { taskProcessInstanceId: "task-process-1" }],
+    ["action_kind", "release", { actionKind: "claim" }],
+  ] as const;
+  for (const [column, value, filter] of contradictions) {
+    const directory = mkdtempSync(join(tmpdir(), "bpmn-audit-"));
+    const databaseFile = join(directory, "audit.sqlite");
+    try {
+      const repository = new SqliteAuditRepository(databaseFile);
+      await repository.record({ ordinal: 1, event: event() });
+      await repository.record({ ordinal: 2, event: event({ eventId: "event-2", action: { kind: "claim", actionId: "action-2", outcome: "claimed" } }) });
+      repository.close();
+      const { DatabaseSync } = requireSqlite();
+      const database = new DatabaseSync(databaseFile);
+      database.prepare(`UPDATE work_audit_events SET ${column} = ? WHERE ordinal = 1`).run(value);
+      database.close();
+      const reopened = new SqliteAuditRepository(databaseFile);
+      try {
+        for (const page of [{}, { afterOrdinal: 1 }]) {
+          await assert.rejects(reopened.search({ actorId: "demo-user", ...filter, ...page, limit: 50 }), AuditStoredValueError, column);
+        }
+        await assert.rejects(
+          reopened.snapshotHostingProcessInstance("host-1", { maxEvents: 10, maxStoredBytes: 10_000 }),
+          AuditStoredValueError,
+          `${column}, export`,
+        );
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   }
 });
 

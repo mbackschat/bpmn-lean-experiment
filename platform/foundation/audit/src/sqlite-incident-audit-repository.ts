@@ -13,6 +13,13 @@ import {
   IncidentAuditStoredValueError,
 } from "./incident-audit-contracts.js";
 import {
+  contradictsFiltersSql,
+  hostingProcessInstanceFilter,
+  incidentAuditFilters,
+  selectsByFiltersSql,
+} from "./audit-filter.js";
+import type { AuditFilter } from "./audit-filter.js";
+import {
   readBoundedAuditSnapshot,
 } from "./bounded-audit-snapshot.js";
 import type {
@@ -163,44 +170,22 @@ export class SqliteIncidentAuditRepository implements IncidentAuditRepository {
     this.#database.exec("BEGIN DEFERRED");
     try {
       requireCompleteStream(this.#database);
+      const incidentId = query.incidentId === undefined ? undefined : decodePublicEffectIncidentId(
+        query.incidentId,
+        "incident audit repository query.incidentId",
+      );
+      const filters = incidentAuditFilters({ ...query, ...(incidentId === undefined ? {} : { incidentId }) });
+      requireFilterAgreement(this.#database, filters);
       const parameters: SQLInputValue[] = [];
-      const predicates: string[] = [];
-      addOptionalFilter(predicates, parameters, "actor_id", query.actorId);
-      addOptionalFilter(
-        predicates,
-        parameters,
-        "hosting_process_instance_id",
-        query.hostingProcessInstanceId,
-      );
-      if (query.incidentId !== undefined) {
-        const incidentId = decodePublicEffectIncidentId(
-          query.incidentId,
-          "incident audit repository query.incidentId",
-        );
-        addFilter(predicates, parameters, "incident_process_instance_id", incidentId.effectId.processInstanceId);
-        addFilter(predicates, parameters, "incident_element_id", incidentId.effectId.elementId);
-        addFilter(predicates, parameters, "incident_activation", incidentId.effectId.activation);
-        addFilter(predicates, parameters, "incident_generation", incidentId.generation);
-      }
-      addOptionalFilter(predicates, parameters, "action_kind", query.actionKind);
-      if (query.afterOrdinal !== undefined) {
-        addFilter(predicates, parameters, "ordinal", query.afterOrdinal, ">");
-      }
-      parameters.push(query.limit);
-      const combinedPredicates = predicates.reduce(
-        (sql, predicate) => sql.length === 0 ? predicate : `${sql} AND ${predicate}`,
-        "",
-      );
-      const where = combinedPredicates.length === 0
-        ? ""
-        : `WHERE ${combinedPredicates}`;
+      const selects = selectsByFiltersSql(filters, positional(parameters));
+      parameters.push(query.afterOrdinal ?? 0, query.limit);
       const rows = this.#database.prepare(`
       SELECT ordinal, event_id, actor_id, hosting_process_instance_id,
         incident_process_instance_id, incident_element_id,
         incident_activation, incident_generation, action_kind,
         action_id, outcome, event_json
       FROM incident_audit_events
-      ${where}
+      WHERE ${selects} AND ordinal > ?
       ORDER BY ordinal ASC
       LIMIT ?
       `).all(...parameters).map(decodeRow);
@@ -221,6 +206,7 @@ export class SqliteIncidentAuditRepository implements IncidentAuditRepository {
       hostingProcessInstanceId,
       limits,
       {
+        requireFilterAgreement: () => requireFilterAgreement(this.#database, [hostingProcessInstanceFilter(hostingProcessInstanceId)]),
         headSql: `
           SELECT COUNT(*) AS event_count,
             COALESCE(SUM(length(CAST(event_json AS BLOB))), 0) AS stored_bytes,
@@ -411,24 +397,19 @@ function decodeRow(row: Record<string, SQLOutputValue>): StoredIncidentAuditEven
   }
 }
 
-function addOptionalFilter(
-  predicates: string[],
-  parameters: SQLInputValue[],
-  column: string,
-  value: string | undefined,
-): void {
-  if (value !== undefined) addFilter(predicates, parameters, column, value);
+function requireFilterAgreement(database: DatabaseSync, filters: readonly AuditFilter[]): void {
+  const parameters: SQLInputValue[] = [];
+  const contradicts = contradictsFiltersSql(filters, positional(parameters), "instr");
+  if (database.prepare(`SELECT 1 FROM incident_audit_events WHERE ${contradicts} LIMIT 1`).get(...parameters) !== undefined) {
+    throw new IncidentAuditStoredValueError(new TypeError("stored incident audit filters disagree with event JSON"));
+  }
 }
 
-function addFilter(
-  predicates: string[],
-  parameters: SQLInputValue[],
-  column: string,
-  value: SQLInputValue,
-  operator = "=",
-): void {
-  predicates.push(`${column} ${operator} ?`);
-  parameters.push(value);
+function positional(parameters: SQLInputValue[]): (value: string | number) => string {
+  return (value) => {
+    parameters.push(value);
+    return "?";
+  };
 }
 
 function requireQuery(query: IncidentAuditRepositoryQuery): void {

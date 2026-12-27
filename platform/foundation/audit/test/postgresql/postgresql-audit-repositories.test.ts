@@ -4,6 +4,8 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  AuditStoredValueError,
+  IncidentAuditStoredValueError,
   PostgresqlAuditRepository,
   PostgresqlIncidentAuditRepository,
 } from "@bpmn-lean/platform-audit";
@@ -364,6 +366,62 @@ if (baseUrl === undefined) {
       assert.deepEqual((await runtime.query({ text: "SELECT 1 AS alive" })).rows, [{ alive: 1 }]);
     } finally {
       await harness.dispose();
+    }
+  });
+
+  test("a filter column that contradicts its event is reported before the filter can hide the row", async () => {
+    const { incidentId } = incidentItem(1).event;
+    const another = Buffer.from("another");
+    const incidentFilters = [
+      ["actor_id", another, { actorId: "operator" }],
+      ["hosting_process_instance_id", another, { hostingProcessInstanceId: "host" }],
+      ["incident_process_instance_id", another, { incidentId }],
+      ["incident_element_id", another, { incidentId }],
+      ["incident_activation", 7, { incidentId }],
+      ["incident_generation", 7, { incidentId }],
+      ["action_kind", "cancelIncidentProcess", { actionKind: "retryIncident" }],
+    ] as const;
+    const workFilters = [
+      ["actor_id", another, {}],
+      ["hosting_process_instance_id", another, { hostingProcessInstanceId: "host" }],
+      ["task_process_instance_id", another, { taskProcessInstanceId: "task-1" }],
+      ["action_kind", "release", { actionKind: "claim" }],
+    ] as const;
+    const pages = [{ limit: 10 }, { afterOrdinal: 1, limit: 10 }];
+    const limits = { maxEvents: 10, maxStoredBytes: 100_000 };
+    const damaged = async (
+      table: string,
+      column: string,
+      value: Buffer | number | string,
+      error: typeof AuditStoredValueError | typeof IncidentAuditStoredValueError,
+      reads: (harness: AuditRepositoryHarness) => readonly (() => Promise<unknown>)[],
+    ): Promise<void> => {
+      const harness = await createHarness(runtime);
+      try {
+        for (const ordinal of [1, 2]) {
+          await harness.publishWork(workItem(ordinal));
+          await harness.work.record(workItem(ordinal));
+          await harness.publishIncident(incidentItem(ordinal));
+          await harness.incident.record(incidentItem(ordinal));
+        }
+        for (const read of reads(harness)) await read();
+        await runtime.query({ text: `UPDATE bpmn_platform.${table} SET ${column} = $1 WHERE ordinal = 1`, values: [value] });
+        for (const [index, read] of reads(harness).entries()) await assert.rejects(read(), error, `${table}.${column}, read ${index}`);
+      } finally {
+        await harness.dispose();
+      }
+    };
+    for (const [column, value, filter] of incidentFilters) {
+      await damaged("audit_incident_events", column, value, IncidentAuditStoredValueError, ({ incident }) => [
+        ...pages.map((page) => () => incident.search({ ...filter, ...page })),
+        () => incident.snapshotHostingProcessInstance("host", limits),
+      ]);
+    }
+    for (const [column, value, filter] of workFilters) {
+      await damaged("audit_work_events", column, value, AuditStoredValueError, ({ work }) => [
+        ...pages.map((page) => () => work.search({ actorId: "actor", ...filter, ...page })),
+        () => work.snapshotHostingProcessInstance("host", limits),
+      ]);
     }
   });
 

@@ -23,6 +23,8 @@ type StoredEvent<Event extends Readonly<{ eventId: string }>> = Readonly<{
 }>;
 
 type AuditSnapshotQueries<Event extends Readonly<{ eventId: string }>> = Readonly<{
+  /** Throws where a stored event names another hosting instance than the column by which the snapshot selects. */
+  requireFilterAgreement: () => void;
   headSql: string;
   rowsSql: string;
   decodeRow: (row: Record<string, SQLOutputValue>) => StoredEvent<Event>;
@@ -56,6 +58,7 @@ export function readBoundedAuditSnapshot<
         throw new TypeError("audit stream is not a complete prefix");
       }
     }
+    queries.requireFilterAgreement();
     const eventCount = requireNonnegativeSafeInteger(
       head.event_count,
       "audit snapshot event count",
