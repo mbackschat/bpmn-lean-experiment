@@ -6,15 +6,18 @@
  * carries no revision, as a refused Update never enters history), queries, populations run by the same driver as the
  * population ingress Workflow (`population-memory.ts`) over the host's own chains, and the retained description. It
  * judges every candidate against the same capacity bounds (`chain-candidate.ts`) and halts a chain as the Workflow does
- * when a registration is refused or a host arrival whose wait is open does not commit. An arrival names no run of its work, as a
- * host that runs none has none under way: it is taken for the run now open, so the late answer of an earlier run, which the
- * Workflow drops, cannot be told here. A population runs its driver at the host clock as soon as a command or
+ * when a registration is refused or a host arrival whose wait is open does not commit. A host arrival is built as the
+ * Workflow builds it (`arrivalInput`), so it commits or halts under the host's own command identifier. An arrival names no
+ * run of its work, as a host that runs none has none under way: it is taken for the run now open, so the late answer of an
+ * earlier run, which the Workflow drops, cannot be told here. A population runs its driver at the host clock as soon as a command or
  * a chain's committed input gives it work, so a thrown Signal reaches its receivers before the input's caller resumes,
  * unless the ingress deferred its hand-off: the chain then carries it, as the Workflow does, and it is delivered once a
  * later input frees room. The caller resumes without waiting for that acceptance, where the Workflow's Update waits. It
  * drives no timers or Activities; a test that needs them uses the hosted witnesses. It has no Runs and answers every call
  * before the next, so it never refuses one for the Updates or the Event History of a Run (`host.capacity.updates`,
- * `host.capacity.updatesInFlight`, `host.capacity.history`). A continuation drops the answers of refused
+ * `host.capacity.updatesInFlight`, `host.capacity.history`). Nor does it join a repeat that a Run of Temporal joins by its
+ * Update ID alone: it remembers a committed input only under a name made of its content (`inputUpdateId`), and judges one
+ * sent again under any other ID as a new input. A continuation drops the answers of refused
  * deliveries it has no room for; this host never continues, so once a chain answered more than the ledger's 1,024
  * deliveries, most of them refusals, it can hold fewer committed ones than the Workflow and take a larger input.
  */
@@ -34,7 +37,7 @@ import {
   workflowUnknown,
 } from "./host-contract.js";
 import {
-  ArrivalKind, applyInput, arrivalCommandId, arrivalInstant, awaited, clockStimulus, decodeRouted, effectKey, hostFailureHalt, hostInstant, hostOwnsLogicalTime, hostScheduled, hostScheduledInput, readOrRefusal,
+  ArrivalKind, applyInput, arrivalCommandId, arrivalInput, awaited, clockStimulus, decodeRouted, effectKey, hostFailureHalt, hostInstant, hostOwnsLogicalTime, hostScheduled, hostScheduledInput, readOrRefusal,
   timerKey, type InputArrival, type ReadOrRefused,
 } from "./host-machine.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
@@ -61,7 +64,7 @@ import { registeredDeploymentIds } from "./population-registration.js";
 
 export { MemoryPopulation, heldChains, type PopulationChain, type PopulationChains } from "./population-memory.js";
 export { populationPort } from "./population-port.js";
-import { Route, type DecodedStimulus, type HostView, type JsonValue, type KernelPort, type OccurrenceId, type PopulationPort } from "./port.js";
+import { Route, type DecodedStimulus, type HostView, type JsonValue, type KernelPort, type OccurrenceId, type PopulationPort, type WaitView } from "./port.js";
 import { initialCursor, openLog, readPage, type PublicationLog, type PublicationPage } from "./publication.js";
 import { ChainState, populationStartMemo, type PopulationHost, type ProcessDescription, type ProcessHost, type StartRequest } from "./process-port.js";
 
@@ -101,11 +104,13 @@ export interface MemoryProcessHostOptions {
 /** A `ProcessHost` whose test can also deliver what the Workflow itself would: a due timer or an effect's result. */
 export interface MemoryProcessHost extends ProcessHost {
   /**
-   * Applies a `timerFire` or `effectResult` stimulus as the host's own arrival, at the host clock under durable scheduling:
-   * the Timer due at its `logicalTimeMs`, or the run of the effect that is open now. One whose wait is gone is answered
-   * unread and changes nothing; any other that does not commit halts the instance, an outcome the kernel cannot read
-   * included. The stimulus around the outcome is the test's own, so one the codec cannot read throws. On Temporal only a
-   * chain under durable scheduling has such arrivals; a caller that owns the schedule submits `timerFire` and `effectResult`.
+   * What the host's own work brings, at the host clock: of a `timerFire` stimulus the Timer of `occurrence` due at
+   * `logicalTimeMs`, of an `effectResult` the `outcome` of the run of `occurrence` that is open now. Nothing else of the
+   * stimulus is read, its command identifier included, since the host names its arrivals itself (`arrivalCommandId`). One
+   * whose wait is gone is answered unread and changes nothing; any other that does not commit halts the instance, an
+   * outcome the kernel cannot read included. A stimulus that names no such work, or states a time of its own, is the
+   * test's mistake and throws, as does any for a chain under external scheduling, which has no such arrivals: its caller
+   * submits `timerFire` and `effectResult`.
    */
   arrive(workflowId: string, stimulus: JsonValue): Promise<CommandResult>;
   /** A caller's Timer firing, as `ProcessClient.timerFire`: accepted only by a chain started with `Scheduling.External`. */
@@ -125,8 +130,8 @@ export class UnknownWorkflow extends Error {
 class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   readonly #chains = new Map<string, Chain<P, S>>();
   /**
-   * The memo of each start that left no chain here, whose program the codec could not read or which the population made
-   * and nothing committed: its Workflow ID stays taken, as a closed Run holds it.
+   * The memo of each start that left no chain here, whose program the codec could not read or admission refused, or which
+   * the population made and nothing committed: its Workflow ID stays taken, as a closed Run holds it.
    */
   readonly #unstarted = new Map<string, Chain<P, S>["memo"]>();
   readonly #populations = new Map<string, HeldPopulation<P, S, M>>();
@@ -147,6 +152,12 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       return { outcome: "unsupported", code: received.refused, revision: null };
     }
     const program = received.read;
+    const refusal = this.port.admit(program);
+    // As a Run whose program is refused, the ID stays taken and nothing answers for an instance under it.
+    if (refusal !== null) {
+      this.#unstarted.set(request.workflowId, request.memo ?? null);
+      return { outcome: "unsupported", code: refusal, revision: null };
+    }
     const chain: Chain<P, S> = {
       program,
       programBytes: canonicalBytes(request.program),
@@ -160,8 +171,6 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       carry: noCarry,
     };
     this.#chains.set(request.workflowId, chain);
-    const refusal = this.port.admit(program);
-    if (refusal !== null) return { outcome: "unsupported", code: refusal, revision: null };
     const oversized = startBound(this.#frame(chain), request.start);
     if (oversized !== null) return { outcome: "rejected", code: capacityCode(oversized), revision: null };
     const started = this.#apply(request.workflowId, chain, request.start, Route.Start);
@@ -188,31 +197,35 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     const chain = this.#chains.get(workflowId);
     if (chain === undefined) return { outcome: "rejected", code: workflowUnknown, revision: null };
     if (chain.instance === null || !this.#open(workflowId, chain)) return { outcome: "rejected", code: workflowClosed, revision: null };
-    const arrival = arrivalOf(chain.instance.view, stimulus);
-    const wait = arrival.key === null ? null : awaited(chain.instance.view, { kind: arrival.kind, key: arrival.key });
+    if (chain.config.scheduling !== Scheduling.Durable) throw new TypeError("only a chain under durable scheduling has host arrivals");
+    const { state, view } = chain.instance;
+    const { kind, key, wait, outcome } = arrivalOf(view, stimulus);
     // Told before the outcome is read, as the Workflow drops such an arrival unread; the kernel names it by the same codes.
-    if (arrival.key === null || wait === null) {
-      return { outcome: "rejected", code: arrival.kind === ArrivalKind.Timer ? "unknown-timer" : "unknown-effect", revision: null };
+    if (wait === null) {
+      return { outcome: "rejected", code: kind === ArrivalKind.Timer ? "unknown-timer" : "unknown-effect", revision: null };
     }
     const halted = (halt: Halt): CommandResult => {
       chain.halt = halt;
+      const scope = chain.population;
+      if (scope !== null) {
+        const population = this.#population(scope.population, chain.config).driver;
+        population.withdraw(workflowId, scope.deploymentId, state);
+        population.run(this.now());
+      }
       return { outcome: halt.outcome, code: halt.code, revision: chain.log.cursor.revision };
     };
-    const commandId = arrivalCommandId({ key: arrival.key });
-    let readable = arrival.stimulus;
-    if (arrival.kind === ArrivalKind.Effect) {
-      const outcome = readable["outcome"] ?? null;
+    const commandId = arrivalCommandId({ key });
+    let arrival: InputArrival;
+    if (kind === ArrivalKind.Timer) arrival = { kind, key, timer: wait.id, deadlineMs: wait.deadlineMs! };
+    else {
       if (canonicalBytes(outcome) > chainCapacity.effectResultBytes) {
         return halted({ commandId, outcome: "unsupported", code: capacityCode(CapacityBound.EffectResult) });
       }
       const answer = readEffectResult(outcome);
-      if ("refusal" in answer) return halted(hostFailureHalt(arrival.key, `${malformedEffectResult}: ${answer.refusal}`));
-      readable = { ...readable, outcome: answer.result as unknown as JsonValue };
+      if ("refusal" in answer) return halted(hostFailureHalt(key, `${malformedEffectResult}: ${answer.refusal}`));
+      arrival = { kind, key, effect: wait.id, result: answer.result };
     }
-    const decoded = this.#decoded(chain, readable, arrival.kind === ArrivalKind.Timer ? Route.TimerFire : Route.EffectResult,
-      (nowMs) => arrivalInstant(arrival.kind, wait, nowMs));
-    if ("refused" in decoded) throw new TypeError(decoded.refused);
-    const judged = this.#take(workflowId, chain, decoded.read);
+    const judged = this.#take(workflowId, chain, { commandId, input: arrivalInput(this.port, arrival, wait, hostInstant(this.port, state, this.now())) });
     return judged.committed ? { outcome: "committed", code: null, revision: judged.log.cursor.revision }
       : halted({ commandId, outcome: judged.outcome, code: judged.code });
   }
@@ -415,6 +428,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         const chain = this.#chain(workflowId);
         chain.carry = withDelivery(chain.carry, deliveryId, outcome);
       },
+      instant: (state, atMs) => hostInstant(this.port, state, atMs),
     };
   }
 
@@ -429,7 +443,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       return { outcome: "rejected", code: capacityCode(CapacityBound.Stimulus), revision: null };
     }
     const result = this.#apply(workflowId, chain, stimulus, route);
-    if (result.outcome === "committed") chain.inputs = remembered(chain.inputs, updateId, chain.log.cursor.revision);
+    // The answer's revision: what the input threw may have come back to the chain and committed more by now.
+    if (result.revision !== null && result.outcome === "committed") chain.inputs = remembered(chain.inputs, updateId, result.revision);
     return result;
   }
 
@@ -439,10 +454,10 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     chain.carry = judged.carry;
   }
 
-  /** `stimulus` as the input `route` takes, under durable scheduling at the host's instant or what `at` makes of it. */
-  #decoded(chain: Chain<P, S>, stimulus: JsonValue, route: Route, at: (nowMs: number) => number = (nowMs) => nowMs): ReadOrRefused<DecodedStimulus<I>> {
+  /** `stimulus` as the input `route` takes, under durable scheduling at the host's instant. */
+  #decoded(chain: Chain<P, S>, stimulus: JsonValue, route: Route): ReadOrRefused<DecodedStimulus<I>> {
     const clocked = chain.config.scheduling === Scheduling.Durable
-      ? clockStimulus(stimulus, at(hostInstant(this.port, chain.instance?.state ?? null, this.now())))
+      ? clockStimulus(stimulus, hostInstant(this.port, chain.instance?.state ?? null, this.now()))
       : stimulus;
     return clocked === null ? { refused: hostOwnsLogicalTime } : decodeRouted(this.port, route, clocked);
   }
@@ -474,21 +489,25 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   }
 }
 
-/** A host arrival's stimulus and the key of its work, `null` when `view` has no open run of the effect it names. */
+/** The work a host arrival's `stimulus` names: its key, its wait in `view`, `null` once that is gone, and the outcome of an effect. */
 function arrivalOf(view: HostView, stimulus: JsonValue): {
-  readonly kind: InputArrival["kind"]; readonly key: string | null; readonly stimulus: Readonly<Record<string, JsonValue>>;
-} {
+  readonly kind: InputArrival["kind"]; readonly key: string; readonly wait: WaitView; readonly outcome: JsonValue;
+} | { readonly kind: InputArrival["kind"]; readonly key: null; readonly wait: null; readonly outcome: null } {
   const members = stimulus !== null && typeof stimulus === "object" && !Array.isArray(stimulus) ? stimulus as Readonly<Record<string, JsonValue>> : {};
-  const { kind, occurrence, logicalTimeMs } = members;
+  const { kind, occurrence, logicalTimeMs, outcome } = members;
   if (kind !== Route.TimerFire && kind !== Route.EffectResult) throw new TypeError(`a ${JSON.stringify(kind)} stimulus is no host arrival`);
   if (occurrence === null || typeof occurrence !== "object") throw new TypeError("a host arrival names the occurrence of its work");
+  if ("at" in members) throw new TypeError(hostOwnsLogicalTime);
   const id = occurrence as unknown as OccurrenceId;
   if (kind === Route.TimerFire) {
     if (typeof logicalTimeMs !== "number") throw new TypeError("a Timer's arrival names the time it was due");
-    return { kind: ArrivalKind.Timer, key: timerKey(id, logicalTimeMs), stimulus: members };
+    const key = timerKey(id, logicalTimeMs);
+    const wait = awaited(view, { kind: ArrivalKind.Timer, key });
+    return wait === null ? { kind: ArrivalKind.Timer, key: null, wait, outcome: null } : { kind: ArrivalKind.Timer, key, wait, outcome: null };
   }
   const run = view.openWaits.find((wait) => wait.effect !== undefined && effectKey(wait.id, 0, null) === effectKey(id, 0, null));
-  return { kind: ArrivalKind.Effect, key: run?.effect === undefined ? null : effectKey(id, run.effect.failures, run.effect.retries), stimulus: members };
+  return run?.effect === undefined ? { kind: ArrivalKind.Effect, key: null, wait: null, outcome: null }
+    : { kind: ArrivalKind.Effect, key: effectKey(run.id, run.effect.failures, run.effect.retries), wait: run, outcome: outcome ?? null };
 }
 
 /** A `ProcessHost` bound to the TypeScript kernel. */

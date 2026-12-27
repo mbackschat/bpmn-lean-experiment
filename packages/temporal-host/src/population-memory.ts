@@ -4,8 +4,8 @@
  * refinement test against the kernel's population runner use it; the Workflows answer the same actions over Temporal.
  * The chains live in the caller's store (`PopulationChains`), so a host that keeps its own chains shares them.
  *
- * Every receiver steps at the time the caller runs the driver at, the host's choice of receiver time
- * ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)). Its registry shards and
+ * Every receiver steps at the time the caller runs the driver at, or at the later one its holder makes of it (`instant`),
+ * the host's choice of receiver time ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)). Its registry shards and
  * deployment summaries are held here as the shard and deployment Workflows hold them.
  */
 import { InputOrigin, type PopulationOrigin } from "./chain-candidate.js";
@@ -70,6 +70,8 @@ export interface PopulationChains<P, S> {
   unstarted(workflowId: string, deploymentId: number, instanceId: string): void;
   /** Notes that the delivery `deliveryId` to the chain was answered with `outcome`, which committed nothing. */
   answered(workflowId: string, deliveryId: string, outcome: ReachOutcome): void;
+  /** The logical time of a delivery to a chain at `state` when the driver runs at `atMs`. */
+  instant(state: S, atMs: number): number;
 }
 
 /**
@@ -87,6 +89,7 @@ export function heldChains<P, S>(chains: Map<string, PopulationChain<P, S>>): Po
     refused: () => null,
     unstarted: () => undefined,
     answered: () => undefined,
+    instant: (_, atMs) => atMs,
   };
 }
 
@@ -277,17 +280,24 @@ export class MemoryPopulation<P, S, M> {
   }
 
   private settle(workflowId: string, deploymentId: number, program: P, state: S): void {
-    const revision = (this.revisions.get(workflowId) ?? 0) + 1;
-    this.revisions.set(workflowId, revision);
     const view = this.hostView(program, state);
-    const addresses = view.status === running ? view.addresses ?? [] : [];
-    const registration = keyedRegistration({ workflowId, processInstanceId: this.port.instanceIdOf(state), deploymentId, revision, addresses });
-    const verdict = this.register(registration);
+    const verdict = this.registerChain(workflowId, deploymentId, state, view.status === running ? view.addresses ?? [] : []);
     // As on Temporal, a refused chain halts after that commit and keeps no wait the population could reach.
     if (verdict.kind === "refused") {
-      this.register({ ...registration, addresses: [] });
+      this.withdraw(workflowId, deploymentId, state);
       this.halts.set(workflowId, verdict.code);
     }
+  }
+
+  /** Takes a halted chain's addresses out of the registry: no command reaches it any more. */
+  withdraw(workflowId: string, deploymentId: number, state: S): void {
+    this.registerChain(workflowId, deploymentId, state, []);
+  }
+
+  private registerChain(workflowId: string, deploymentId: number, state: S, addresses: NonNullable<HostView["addresses"]>): RegistrationVerdict {
+    const revision = (this.revisions.get(workflowId) ?? 0) + 1;
+    this.revisions.set(workflowId, revision);
+    return this.register(keyedRegistration({ workflowId, processInstanceId: this.port.instanceIdOf(state), deploymentId, revision, addresses }));
   }
 
   /** A chain's registration as the ingress's handler applies it in the chain's shard. */
@@ -410,7 +420,7 @@ export class MemoryPopulation<P, S, M> {
         const { deploymentId, program, state } = chain;
         const origin = { kind: InputOrigin.Delivery, deliveryId } as const;
         const outcome = this.chains.refused(workflowId, deploymentId, program, origin, delivery) ?? (() => {
-          const step = port.populationReach(program, state, delivery, atMs);
+          const step = port.populationReach(program, state, delivery, this.chains.instant(state, atMs));
           return step.kind === "skipped" ? step : this.reached(workflowId, deliveryId, origin, deploymentId, program, step);
         })();
         if (outcome.kind !== "committed") this.chains.answered(workflowId, deliveryId, outcome);

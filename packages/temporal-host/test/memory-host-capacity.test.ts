@@ -440,24 +440,44 @@ test("an emitter whose deferred hand-offs fill its continuation row has its next
     "the settled hand-offs left the emitter's row");
 });
 
-/** The hand-off witness's population under emitter program `emitter`, its ingress's continuation bound lowered to `bound`. */
-async function handoffSetup(emitter: "emitter" | "watcher" | "ticker", bound: number) {
+type Emitter = "emitter" | "watcher" | "ticker" | "arriving";
+
+/**
+ * The instance identity of the ticker whose own Timer the host fires: every hand-off of such an arrival names it several
+ * times, which is the pressure a caller's start can put on the emitter's row.
+ */
+const longIdentity = "I".repeat(2_000);
+
+/**
+ * The hand-off witness's population under `emitter`, its ingress's continuation bound lowered to `bound`: `ticker` takes
+ * its firings from a caller, `arriving` is the same program on durable scheduling, whose firings the host itself makes.
+ */
+async function handoffSetup(emitter: Emitter, bound: number) {
   const host = fresh(bound);
-  const population = host.population("P", external);
-  const set = await fx.handoffPopulation(host, population, external, { emitter: workflowId, receiver: "R" }, emitter);
+  const config = emitter === "arriving" ? durable : external;
+  const population = host.population("P", config);
+  const chains = { emitter: workflowId, receiver: "R" };
+  const set = emitter === "arriving"
+    ? await fx.handoffPopulation(host, population, config, chains, "ticker", "receiver", longIdentity)
+    : await fx.handoffPopulation(host, population, config, chains, emitter);
   return { host, population, set };
 }
 
-/** The emitter's first 20 KB hand-off: a completion, or for the ticker, a host arrival. */
-function handOff(host: MemoryProcessHost, emitter: "emitter" | "watcher" | "ticker") {
-  return emitter === "ticker" ? host.arrive(workflowId, fx.tickerFiring(1, 20_000)) : host.command(workflowId, fx.emitterCompletion(1, 20_000));
+/** The emitter's `activation`th hand-off: a completion, a caller's firing of its Timer or the host's own, the first two with a 20 KB identifier. */
+function handOff(host: MemoryProcessHost, emitter: Emitter, activation = 1) {
+  switch (emitter) {
+    case "emitter":
+    case "watcher": return host.command(workflowId, fx.emitterCompletion(activation, 20_000));
+    case "ticker": return host.timerFire(workflowId, fx.submittedFiring(activation, 20_000));
+    case "arriving": return host.arrive(workflowId, fx.tickerFiring(activation, longIdentity, 5_000));
+  }
 }
 
 /**
- * `handoffGap` bytes below the lowest continuation bound at which `emitter`'s first 20 KB hand-off is accepted: under it
+ * `handoffGap` bytes below the lowest continuation bound at which `emitter`'s first hand-off is accepted: under it
  * that hand-off waits until the freeable deployments free room.
  */
-async function handoffBound(emitter: "emitter" | "watcher" | "ticker"): Promise<number> {
+async function handoffBound(emitter: Emitter): Promise<number> {
   return await fx.handoffBound(async (candidate) => {
     const { host, population, set } = await handoffSetup(emitter, candidate);
     if (!set) return false;
@@ -467,10 +487,19 @@ async function handoffBound(emitter: "emitter" | "watcher" | "ticker"): Promise<
 }
 
 /** The hand-off witness's population under emitter program `emitter`, below its hand-off's bound (`handoffBound`). */
-async function handoffHost(emitter: "watcher" | "ticker") {
+async function handoffHost(emitter: Emitter) {
   const setup = await handoffSetup(emitter, await handoffBound(emitter));
   assert.ok(setup.set, "the witness is set up below the bound");
   return setup;
+}
+
+/** Hands Signals off until one is refused: the refusal, and how many the emitter holds. */
+async function handOffUntilRefused(host: MemoryProcessHost, emitter: Emitter, most: number) {
+  for (let held = 0; held < most; held += 1) {
+    const result = await handOff(host, emitter, held + 1);
+    if (result.outcome !== "committed") return { held, refused: result };
+  }
+  return assert.fail(`${String(most)} hand-offs were taken`);
 }
 
 test("behind a deferred hand-off a population command is refused as waiting on the drain, and an input that throws no Signal still commits", async () => {
@@ -488,24 +517,28 @@ test("behind a deferred hand-off a population command is refused as waiting on t
   assert.ok((await host.hostView("R")).view?.openWaits.some((wait) => wait.id.elementId === "Hold"), "the hand-off reached the receiver");
 });
 
-test("a host arrival whose Signal throw the deferred hand-offs leave no room for halts the emitter at its own row", async () => {
-  const { host } = await handoffHost("ticker");
+test("a caller's Timer firing whose Signal throw the deferred hand-offs leave no room for is refused, and taken once room appears", async () => {
+  const { host, population } = await handoffHost("ticker");
   // The emitter's own row bounds what it holds to about 22 hand-offs of 20 KB; 30 only stops a run that never refuses.
-  let held = 0;
-  let refused = null;
-  while (refused === null && held < 30) {
-    const result = await host.arrive(workflowId, fx.tickerFiring(held + 1, 20_000));
-    if (result.outcome === "committed") held += 1;
-    else refused = result;
-  }
-  assert.equal(refused?.outcome, "unsupported");
-  assert.equal(refused?.code, "host.capacity.continuation");
+  const { held, refused } = await handOffUntilRefused(host, "ticker", 30);
+  assert.deepEqual(refused, { outcome: "rejected", code: "host.capacity.continuation", revision: null });
+  assert.ok(held > 10, `the emitter held ${String(held)} deferred hand-offs`);
+  assert.equal((await host.hostView(workflowId)).halt, null);
+  await fx.freeHandoffRoom(population);
+  assert.equal((await handOff(host, "ticker", held + 1)).outcome, "committed", "the settled hand-offs left the emitter's row");
+});
+
+test("the host's own Timer firing whose Signal throw the deferred hand-offs leave no room for halts the emitter at its own row", async () => {
+  const { host } = await handoffHost("arriving");
+  const { held, refused } = await handOffUntilRefused(host, "arriving", 400);
+  assert.deepEqual([refused.outcome, refused.code], ["unsupported", "host.capacity.continuation"]);
   assert.ok(held > 10, `the emitter held ${String(held)} deferred hand-offs`);
   const halted = await host.hostView(workflowId);
-  assert.equal(halted.halt?.code, "host.capacity.continuation", "the arrival halted the emitter");
+  assert.deepEqual(halted.halt, { commandId: `host:timer:${JSON.stringify([longIdentity, "Tick", held + 1, 5_000 + (held + 1) * 1_000])}`,
+    outcome: "unsupported", code: "host.capacity.continuation" }, "the arrival halted the emitter");
   assert.equal(halted.owed?.signals, held, "it owes every Signal the ingress deferred");
   assert.equal((await host.describe(workflowId))?.chain, ChainState.Running, "its chain runs on for them");
-  assert.equal((await host.arrive(workflowId, fx.tickerFiring(held + 1, 1))).code, "workflow-closed", "and takes no input");
+  assert.equal((await handOff(host, "arriving", held + 1)).code, "workflow-closed", "and takes no input");
   assert.ok((await host.hostView("R")).view?.openWaits.some((wait) => wait.id.elementId === "Catch"), "no hand-off was delivered");
 });
 
