@@ -14,7 +14,7 @@ registerHooks({resolve(s,c,next){
   s=swap(s,'state = stepped.value;\n        log = runRecord(log, ran);','state = stepped.value;\n        globalThis.stepped(before_, next, slot, ran, state);\n        log = runRecord(log, ran);');
   s=swap(s,'let log = runRecord(emptyRunLog, unit);','globalThis.opened(opening, state, unit); let log = runRecord(emptyRunLog, unit);');
  }
- if(url===dist+'admission/flow/concurrency.js')s=swap(String(r.source),'checkedWalk } from "./check.js";','checkedWalk as checkedWalk_ } from "./check.js";\nconst checkedWalk = (r, p, w, b) => ({ ...checkedWalk_(r, p, w, b), walk: w });')+'\nexport {stoppingAt, holding, heldWalk, pathBeside, joinBetween, continuation, conflict, takenBy, startedBy, joinHolders, againstHolders, pathOf, pairConflict, parallelJoin, inclusiveJoin};';
+ if(url===dist+'admission/flow/concurrency.js')s=swap(String(r.source),'checkedWalk } from "./check.js";','checkedWalk as checkedWalk_ } from "./check.js";\nconst checkedWalk = (r, p, w, b) => ({ ...checkedWalk_(r, p, w, b), walk: w });')+'\nexport {stoppingAt, holding, heldWalk, pathBeside, joinBetween, continuation, conflict, takenBy, startedBy, joinHolders, againstHolders, pathOf, pairConflict, parallelJoin, inclusiveJoin, resumption, armedOn, begunInside, contested};';
  if(url===dist+'admission-registry.js')s=String(r.source)+'\nexport {reading as readingOf};';
  return s===undefined?r:{...r,source:s};
 }});
