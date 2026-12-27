@@ -76,7 +76,7 @@ export function decodeEngineDeployment(value: unknown): EngineDeployment {
   for (const [index, [profileId, relations]] of Object.entries(profiles).entries()) {
     const member: DeploymentProfile = `profile ${index + 1} of engine deployment.profiles`;
     if (!isIdentifier(profileId)) throw new EngineDeploymentError(member, "must have a nonempty well-formed identifier");
-    if (!Array.isArray(relations) || !relations.every(isIdentifier)) {
+    if (!Array.isArray(relations) || !Array.from(relations).every(isIdentifier)) {
       throw new EngineDeploymentError(member, "must be an array of nonempty well-formed relation identifiers");
     }
     if (new Set(relations).size !== relations.length) throw new EngineDeploymentError(member, "must not repeat a relation");

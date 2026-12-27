@@ -59,6 +59,7 @@ test("every member is exact: no unknown, missing or loosely typed field is defau
     { ...deployment, profiles: { standard: ["CIB-OP-0009", "CIB-OP-0009"] } },
     { ...deployment, profiles: { standard: [""] } },
     { ...deployment, profiles: { standard: "CIB-OP-0009" } },
+    { ...deployment, profiles: { standard: new Array(1) } },
     { ...deployment, servedRequirements: { ...served, timers: "yes" } },
     { ...deployment, servedRequirements: { ...served, compensation: true } },
     { ...deployment, servedRequirements: { timers: true } },
