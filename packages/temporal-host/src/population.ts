@@ -19,7 +19,7 @@ import { leastRefusal } from "@bpmn-lean/kernel";
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
-import { IngressCapacityExceeded, admittedAtRest, answerReserve, fittedAtRest, ingressContinuationCode, type IngressFrame } from "./population-carry.js";
+import { IngressCapacityExceeded, admittedAtRest, answerReserve, committedEntry, fittedAtRest, ingressContinuationCode, type IngressFrame } from "./population-carry.js";
 import { entryBytes, fanningOut, recorded, roomFor, spent, stoppable, type AnswerBytes } from "./population-answer.js";
 import { noRecords, registryWrites, type DeploymentRequestRecord, type KeyWrites, type RegistryAsk, type RegistryRecords } from "./population-keys.js";
 import { firstHeld, firstSettled, lookedUpRecord, repeated, type CommandRecord, type SettledCommand, type Unrecorded } from "./population-record.js";
@@ -1170,8 +1170,11 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
       if (machine === null) return rejected(port, state, "discovery-order-mismatch");
       if (snapshot.length > capacity) return rejected(port, state, fanOutCapacityCode);
       const fanning = fanningOut(port, current, machine, capacity, { kind: "fanOut", prefix: [] });
-      if (!stoppable(port, state, fanning, limit)) return rejected(port, state, fanOutCapacityCode);
-      return withPhase(withSignalSummaries(state, given), fanning, { routes });
+      const begun = withPhase(withSignalSummaries(state, given), fanning, { routes });
+      // All of its receivers or none: a caller told of the refusal can act on it, one told of a part cannot undo it. The
+      // room is for receivers that commit: what one throws, or that it fails with a longer entry, is known only once reached.
+      const entries = snapshot.map((receiver) => committedEntry(port, inFlight(begun), receiver));
+      return stoppable(port, state, fanning, entries, limit) ? begun : rejected(port, state, fanOutCapacityCode);
     }
     case "conditionsScan": {
       if (given.kind !== "conditionalStarts" || current.command === null) break;
@@ -1183,7 +1186,8 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
       if (machine === null) return rejected(port, state, "discovery-order-mismatch");
       if (starts.length > capacity) return rejected(port, state, fanOutCapacityCode);
       const fanning = fanningOut(port, current, machine, capacity, { kind: "fanOut", prefix: [] });
-      if (!stoppable(port, state, fanning, limit)) return rejected(port, state, fanOutCapacityCode);
+      // Which of its predicates hold is known only once each start is asked, so only the first one's room is.
+      if (!stoppable(port, state, fanning, [], limit)) return rejected(port, state, fanOutCapacityCode);
       return withPhase(withSummaries(state, given.starts.map((start) => [start.deploymentId, start.summary] as const)), fanning);
     }
     case "timerDeployment": {

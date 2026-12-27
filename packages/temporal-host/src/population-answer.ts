@@ -4,7 +4,7 @@
  * reached, so a fan-out stops by its answer's bytes as it stops at the receiver cap and every answer fits the Query
  * bound within the ingress's answer reserve (`answerReserve`).
  */
-import { canonicalBytes } from "./capacity.js";
+import { canonicalBytes, chainCapacity } from "./capacity.js";
 import type { Finish, InFlight, IngressState, Phase } from "./population.js";
 import type { JsonValue, PopulationPort, ResolutionParts, Wire } from "./port.js";
 
@@ -82,10 +82,17 @@ export function roomFor<P, S, M>(port: PopulationPort<P, S, M>, state: IngressSt
   return withEntry(withEntry(phase.answer, bytes), stopRoom(port, state)).growth <= limit;
 }
 
-/** Whether a fan-out just begun could stop at its first receiver within `limit`; one that could not is refused before any. */
-export function stoppable<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, phase: Phase<M>, limit: number): boolean {
+/**
+ * Whether a fan-out just begun could record `entries` and still stop within `limit`; one that could not is refused before
+ * its first receiver. The stop's room is that of the widest identifier a program may hold, since a deployment registered
+ * while the fan-out runs widens the one `roomFor` keeps.
+ */
+export function stoppable<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, phase: Phase<M>, entries: readonly Wire[],
+  limit: number): boolean {
   if (phase.kind !== "fanOut") return true;
-  return withEntry(phase.answer, stopRoom(port, state)).growth <= limit;
+  const identifierBytes = Math.max(state.identifierBytes, chainCapacity.elementIdentifierBytes + canonicalBytes(""));
+  const recorded = entries.reduce((bytes, entry) => withEntry(bytes, entryBytes(port, entry)), phase.answer);
+  return withEntry(recorded, stopRoom(port, { ...state, identifierBytes })).growth <= limit;
 }
 
 /** The fan-out with no receiver left to spend, so it stops at the receiver it was about to reach, recording `code`. */

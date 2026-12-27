@@ -248,7 +248,7 @@ export function besideFanOutBytes<M>(frame: IngressFrame, state: IngressState<M>
 }
 
 /** What the fan-out records once `receiver` committed; every started identity the population derives is as long. */
-function committedEntry<P, S, M>(port: PopulationPort<P, S, M>, current: InFlight<M>, receiver: Wire): Wire {
+export function committedEntry<P, S, M>(port: PopulationPort<P, S, M>, current: InFlight<M>, receiver: Wire): Wire {
   const view = port.receiverView(receiver);
   if (view.kind === "occurrence") return port.deliveredEntry(port.receiverTarget(receiver));
   const summary = current.summaries.find(([held]) => held === view.deploymentId)?.[1];
