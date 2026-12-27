@@ -153,9 +153,12 @@ const rows: readonly Row[] = [
   { name: "a text that is no number fails before a long right operand is counted", build: (t) => t.bin("add", t.str("bad"), t.str(longOne)), expect: { failure: "juel.error" } },
   { name: "a long text that is no number fails as a Double", build: (t) => t.bin("add", t.str(`${longOne}x`), t.int("1")), expect: { failure: "juel.error" } },
   { name: "both operands are evaluated before a long text is counted", build: (t) => t.bin("add", t.str(longOne), t.id("missing")), expect: { failure: "unknown-variable" } },
-  { name: "the same beside a Decimal: a long left operand", build: (t) => t.bin("add", t.bin("add", t.id("price"), t.str(longOne)), t.str("bad")), expect: tooManyDigits },
-  { name: "the same beside a Decimal: a long right operand after one that is no number", build: (t) => t.bin("add", t.bin("add", t.id("price"), t.str("bad")), t.str(longOne)), expect: { failure: "juel.error" } },
-  { name: "the same beside a Decimal: an unknown right operand", build: (t) => t.bin("add", t.bin("mul", t.id("price"), t.int("1")), t.id("missing")), expect: { failure: "unknown-variable" } },
+  // With a Decimal on one side only the other operand is converted from a text, so no order of two conversions shows.
+  { name: "a long text left of a Decimal is refused", build: (t) => t.bin("add", t.str(longOne), t.id("price")), expect: tooManyDigits },
+  { name: "a text that is no number fails left of a Decimal", build: (t) => t.bin("add", t.str("bad"), t.id("price")), expect: { failure: "juel.error" } },
+  { name: "a sum with a Decimal that is refused ends the outer one before its right operand is read", build: (t) => t.bin("add", t.bin("add", t.id("price"), t.str(longOne)), t.id("missing")), expect: tooManyDigits },
+  { name: "a sum with a Decimal that fails ends the outer one before its long right operand is read", build: (t) => t.bin("add", t.bin("add", t.id("price"), t.str("bad")), t.str(longOne)), expect: { failure: "juel.error" } },
+  { name: "an unknown right operand of a Decimal fails", build: (t) => t.bin("add", t.id("price"), t.id("missing")), expect: { failure: "unknown-variable" } },
   { name: "an exponent of 4,096 zeros has no digits of a Double's number", build: (t) => t.bin("add", t.str(`1.0e${"0".repeat(4096)}`), t.int("1")), expect: { unsupported: "juel.double" } },
   { name: "an exponent of 20,000 digits is read as a Double", build: (t) => t.bin("add", t.str(`1.0e-${"9".repeat(20_000)}`), t.int("1")), expect: { unsupported: "juel.double" } },
   // Relational and equality (BooleanOperations; EL §1.8)
