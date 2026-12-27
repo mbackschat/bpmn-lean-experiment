@@ -315,7 +315,7 @@ No Activity, Signal, Timer, Child Workflow, Search Attribute, cancellation mecha
 |---|---|
 | Catalog source and binding | exact-source positive fixture; canonical byte oracle; Documentation text-format, child-content, and whitespace separators; unknown key, duplicate ID, wrong digest, wrong element ID, unknown extension, and ordering mutations |
 | BPMN and assignment boundary | exact standard User Task lifecycle regression; rendering-present versus rendering-absent executable-program equality; unsupported-rendering deployment control; exact `CIB-EXT-0011` assignment-only projection; CIB formData refusal; full data-family remains rejected rather than silently approximated |
-| Generic values and merge | descriptive Lean theorems, independently authored TypeScript tests, strict schema/canonical-JSON mutations for negative, negative-zero, unsafe, reordered, repeated, and oversized values, and old-profile refusal |
+| Generic values and merge | descriptive Lean theorems, independently authored TypeScript tests, strict schema/canonical-JSON mutations for negative-zero, unsafe, reordered, repeated, and oversized values, and old-profile refusal |
 | Product 2 validation and computation | Zod contract tests, independent server tests proving zero engine calls on rejection, action/list and every value/binding/patch/command ceiling mutation, and public-error privacy |
 | Temporal refinement | exact mixed-value live Workflow witness, Worker replacement, duplicate and conflict recovery, history, replay, and payload ceilings |
 | Product journey | 1280 and 1600 Chromium paths for all actions, dynamic reason input, keyboard behavior, validation focus, History, and Work audit |

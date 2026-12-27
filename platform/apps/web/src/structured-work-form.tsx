@@ -360,7 +360,7 @@ function normalizeDraftField(
         ? acceptedField(raw)
         : invalidField(FormValidationIssueCode.WrongValueKind);
     case "integer": {
-      const value = parseNonnegativeInteger(raw);
+      const value = parseSafeInteger(raw);
       if (value === undefined) return invalidField(FormValidationIssueCode.WrongValueKind);
       return value < field.minimum || value > field.maximum
         ? invalidField(FormValidationIssueCode.ValueOutOfRange)
@@ -433,11 +433,11 @@ function invalidField(code: FormValidationIssueCode): NormalizedField {
   return Object.freeze({ kind: "rejected", code });
 }
 
-function parseNonnegativeInteger(value: unknown): number | undefined {
+function parseSafeInteger(value: unknown): number | undefined {
   if (typeof value === "number") {
-    return Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0) ? value : undefined;
+    return Number.isSafeInteger(value) && !Object.is(value, -0) ? value : undefined;
   }
-  if (typeof value !== "string" || !/^(?:0|[1-9][0-9]*)$/u.test(value)) return undefined;
+  if (typeof value !== "string" || !/^(?:0|-?[1-9][0-9]*)$/u.test(value)) return undefined;
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) ? parsed : undefined;
 }

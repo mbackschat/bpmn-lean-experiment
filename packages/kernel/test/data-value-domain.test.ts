@@ -5,7 +5,7 @@
  * unchanged (`value-outside-domain`), never truncated or partly written. The bounds are project policy, not CIB limits
  * (the portable-values contract's "Finite limits"): at most four container levels counting the root container, 32
  * members per container, 256 value nodes and 16,384 canonical JSON bytes per root value, Strings and Map keys of at most
- * 1,024 UTF-8 bytes, Integers in `0..2^53-1` and canonical Decimals; each is accepted at its limit and refused one over
+ * 1,024 UTF-8 bytes, Integers in `-(2^53-1)..2^53-1` and canonical Decimals; each is accepted at its limit and refused one over
  * it. Map keys in strictly increasing order are the wire's: the codecs refuse any other order as `codec.bindingOrder`
  * (#152, `codec-refusals.test.ts`), so no input reaches the kernel's domain check with one. The legacy `stringList` is admitted only as a whole variable value.
  *
@@ -131,6 +131,20 @@ test("an Integer is in the domain from −(2^53 − 1) to 2^53 − 1 at any dept
   for (const refused of [int(-9007199254740992), classed(-2147483649, "integer"), classed(-32769, "short")]) {
     assert.ok(!stimulusFromJson({ commandId: "c", ...startWith(refused) }).ok, JSON.stringify(refused));
   }
+});
+
+test("a completion, a variable update, an effect result and a Message Start's payload each write a negative Integer as they carry it", () => {
+  const written = (outcome: Outcome, name: string): unknown =>
+    outcome.ok ? new Map(new Map(variablesOf(outcome.value.variables)).get(rootScope)).get(name) : outcome;
+  const minusThree = { tag: "int", value: -3 };
+  assert.deepEqual(written(run(userTask(), startWith(int(1)), completeWith(["v", int(-3)])), "v"), minusThree);
+  const setVariables = { kind: "command", occurrence: at, action: { kind: "setVariables", values: [{ name: "v", value: int(-3) }] } };
+  assert.deepEqual(written(run(userTask(), startWith(int(1)), setVariables), "v"), minusThree);
+  const result = { kind: "effectResult", occurrence: at, outcome: { kind: "success", outputs: [{ name: "r", value: int(-3) }] } };
+  assert.deepEqual(written(run(serviceTask(), startWith(int(1)), result), "result"), minusThree);
+  const messageStart = wired({ ...replace(base(), "S", start("S", message(), [mapping("received", variable("payload"))])), variables: ["received"] });
+  const startCarrying = { kind: "start", instanceId: "I", variables: [], trigger: { kind: "message", channel: { kind: "unspecifiedMessage" }, payload: int(-3) } };
+  assert.deepEqual(written(run(messageStart, startCarrying), "received"), minusThree);
 });
 
 test("a negative Integer takes its minus sign's byte in the canonical size", () => {
