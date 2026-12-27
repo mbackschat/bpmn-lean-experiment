@@ -479,6 +479,9 @@ function refusingAfter(commits: number) {
         chains.set(workflowId, chain);
         return null;
       },
+      refused: () => null,
+      unstarted: () => undefined,
+      answered: () => undefined,
     };
   };
 }

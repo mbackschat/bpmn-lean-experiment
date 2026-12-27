@@ -8,6 +8,7 @@
  * ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)). Its registry shards and
  * deployment summaries are held here as the shard and deployment Workflows hold them.
  */
+import { InputOrigin, type PopulationOrigin } from "./chain-candidate.js";
 import {
   admitWaiting,
   addressKeyRoom,
@@ -60,7 +61,13 @@ export interface PopulationChains<P, S> {
   /** Whether a start used the Workflow ID, one that committed nothing or belongs to no population included. */
   taken(workflowId: string): boolean;
   get(workflowId: string): PopulationChain<P, S> | undefined;
-  set(workflowId: string, chain: PopulationChain<P, S>, commandId: string): string | null;
+  set(workflowId: string, chain: PopulationChain<P, S>, commandId: string, origin: PopulationOrigin): string | null;
+  /** The answer of an `input` of `origin` over a bound of the holder, which the kernel then never sees; `null` for none. */
+  refused(deploymentId: number, program: P, origin: PopulationOrigin, input: Wire): ReachOutcome | null;
+  /** Notes that a population start of the Workflow ID committed nothing, which uses the ID all the same. */
+  unstarted(workflowId: string, deploymentId: number, instanceId: string): void;
+  /** Notes that the delivery `deliveryId` to the chain was answered with `outcome`, which committed nothing. */
+  answered(workflowId: string, deliveryId: string, outcome: ReachOutcome): void;
 }
 
 /**
@@ -75,6 +82,9 @@ export function heldChains<P, S>(chains: Map<string, PopulationChain<P, S>>): Po
       chains.set(workflowId, chain);
       return null;
     },
+    refused: () => null,
+    unstarted: () => undefined,
+    answered: () => undefined,
   };
 }
 
@@ -294,14 +304,14 @@ export class MemoryPopulation<P, S, M> {
     return program;
   }
 
-  private reached(workflowId: string, commandId: string, deploymentId: number, program: P,
+  private reached(workflowId: string, commandId: string, origin: PopulationOrigin, deploymentId: number, program: P,
     outcome: ReturnType<PopulationPort<P, S, M>["populationStart"]>): ReachOutcome {
     switch (outcome.kind) {
       case "passed":
       case "failed":
         return outcome;
       case "committed": {
-        const refused = this.chains.set(workflowId, { deploymentId, program, state: outcome.state }, commandId);
+        const refused = this.chains.set(workflowId, { deploymentId, program, state: outcome.state }, commandId, origin);
         if (refused !== null) return { kind: "failed", failure: this.port.capacityFailure(refused) };
         this.settle(workflowId, deploymentId, program, outcome.state);
         return { kind: "committed", instanceId: this.port.instanceIdOf(outcome.state), intents: this.port.intentsOf(program, outcome.state) };
@@ -379,12 +389,15 @@ export class MemoryPopulation<P, S, M> {
       case "deliver": {
         const chain = this.chains.get(action.workflowId);
         if (chain === undefined) return { kind: "reached", outcome: { kind: "gone" } };
-        const outcome = port.populationReach(chain.program, chain.state, action.delivery, atMs);
-        return {
-          kind: "reached",
-          outcome: outcome.kind === "skipped" ? outcome
-            : this.reached(action.workflowId, action.deliveryId, chain.deploymentId, chain.program, outcome),
-        };
+        const { workflowId, deliveryId, delivery } = action;
+        const { deploymentId, program, state } = chain;
+        const origin = { kind: InputOrigin.Delivery, deliveryId } as const;
+        const outcome = this.chains.refused(deploymentId, program, origin, delivery) ?? (() => {
+          const step = port.populationReach(program, state, delivery, atMs);
+          return step.kind === "skipped" ? step : this.reached(workflowId, deliveryId, origin, deploymentId, program, step);
+        })();
+        if (outcome.kind !== "committed") this.chains.answered(workflowId, deliveryId, outcome);
+        return { kind: "reached", outcome };
       }
       case "start": {
         const program = this.deployment(action.deploymentId);
@@ -392,9 +405,11 @@ export class MemoryPopulation<P, S, M> {
         const recorded = this.starts.get(workflowId);
         if (recorded !== undefined) return { kind: "reached", outcome: recorded };
         if (this.chains.taken(workflowId)) return { kind: "reached", outcome: { kind: "identityInUse" } };
-        const started = port.populationStart(program, action.request, atMs);
-        const outcome = this.reached(workflowId, `population:${workflowId}`, action.deploymentId, program, started);
+        const origin = { kind: InputOrigin.PopulationStart } as const;
+        const outcome = this.chains.refused(action.deploymentId, program, origin, action.request)
+          ?? this.reached(workflowId, `population:${workflowId}`, origin, action.deploymentId, program, port.populationStart(program, action.request, atMs));
         this.starts.set(workflowId, outcome);
+        if (outcome.kind !== "committed") this.chains.unstarted(workflowId, action.deploymentId, action.instanceId);
         return { kind: "reached", outcome };
       }
     }
