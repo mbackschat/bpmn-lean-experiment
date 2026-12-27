@@ -1,0 +1,74 @@
+diff --git a/packages/temporal-host/src/population-activities.ts b/packages/temporal-host/src/population-activities.ts
+index d884c4db4..05c3b1e04 100644
+--- a/packages/temporal-host/src/population-activities.ts
++++ b/packages/temporal-host/src/population-activities.ts
+@@ -67,7 +67,6 @@ import {
+   populationMessageQuery,
+   populationRegisterUpdate,
+   populationSignalQuery,
+-  populationDeliveryOutcomeQuery,
+   populationStartOutcomeQuery,
+   populationStartedUpdate,
+   registryIdentityLookupQuery,
+@@ -295,16 +294,9 @@ export function createPopulationActivities(): PopulationActivities {
+     deliverPopulation: async (request) => {
+       const { client } = Context.current();
+       const delivery = { deliveryId: request.deliveryId, delivery: request.delivery };
+-      const handle = client.workflow.getHandle(request.workflowId);
+-      const outcome = await unlessGone(() => handle
++      const outcome = await unlessGone(() => client.workflow.getHandle(request.workflowId)
+         .executeUpdate(populationDeliverUpdate, { args: [delivery], updateId: deliveryUpdateId(request.deliveryId) }));
+-      if (outcome !== null) return outcome;
+-      // Temporal answers a repeated Update of a closed chain only from the Run that took it (Server 1.31.2,
+-      // `service/history/api/updateworkflow/api.go` 118-125; Verify 52050907871); a chain that continued as new since
+-      // holds the outcome in the ledger it carried.
+-      const recorded = await unlessGone(async () =>
+-        await readPages((from) => handle.query(populationDeliveryOutcomeQuery, request.deliveryId, from)) as ReachOutcome | null);
+-      return recorded ?? { kind: "gone" };
++      return outcome ?? { kind: "gone" };
+     },
+     startPopulation: async (request) => {
+       const { client, info } = Context.current();
+diff --git a/packages/temporal-host/src/protocol.ts b/packages/temporal-host/src/protocol.ts
+index 4240e3815..3b7dd4743 100644
+--- a/packages/temporal-host/src/protocol.ts
++++ b/packages/temporal-host/src/protocol.ts
+@@ -125,8 +125,6 @@ export const emitWakeUpdate = defineUpdate<void, [EmitWake]>("emitWake");
+ export const populationStartedUpdate = defineUpdate<PopulationStartAnswer>("populationStart");
+ /** The chain's population start outcome, a `ReachOutcome`, `null` for a chain no population start made. */
+ export const populationStartOutcomeQuery = defineQuery<TextPage, [from: number]>("populationStartOutcome");
+-/** The outcome the chain's delivery ledger holds for a delivery, a `ReachOutcome`, `null` for one it never applied. */
+-export const populationDeliveryOutcomeQuery = defineQuery<TextPage, [deliveryId: string, from: number]>("populationDeliveryOutcome");
+ 
+ export interface HostActivities extends PopulationActivities {
+   readonly executeEffect: (request: EffectRequest) => Promise<EffectResult>;
+diff --git a/packages/temporal-host/src/workflow-host.ts b/packages/temporal-host/src/workflow-host.ts
+index eb39191ac..aa2a3d4f6 100644
+--- a/packages/temporal-host/src/workflow-host.ts
++++ b/packages/temporal-host/src/workflow-host.ts
+@@ -124,7 +124,6 @@ import {
+   populationDeliverUpdate,
+   populationMessageQuery,
+   populationSignalQuery,
+-  populationDeliveryOutcomeQuery,
+   populationStartOutcomeQuery,
+   populationStartedUpdate,
+   observationQuery,
+@@ -277,8 +276,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
+   setHandler(pendingIntentsQuery, (commandId, from) =>
+     textPage(emits.find((emit) => emit.commandId === commandId)?.held ?? null, from));
+   setHandler(populationStartOutcomeQuery, (from) => textPage(startOutcome, from));
+-  const delivered = (deliveryId: string): ReachOutcome | undefined => deliveries.find(([held]) => held === deliveryId)?.[1];
+-  setHandler(populationDeliveryOutcomeQuery, (deliveryId, from) => textPage(delivered(deliveryId) ?? null, from));
+   /** Every Update this Run accepted, which the table bounds per Run, and the caller inputs running now, `settle` included. */
+   let accepted = 0;
+   let inFlight = 0;
+@@ -376,7 +373,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
+   const derivedRefusal = (bound: CapacityBound, stimulus: JsonValue, limit: number): ReachOutcome | null =>
+     canonicalBytes(stimulus) > limit ? { kind: "failed", failure: populationPort.capacityFailure(capacityCode(bound)) } : null;
+   setHandler(populationDeliverUpdate, counted(async ({ deliveryId, delivery }: PopulationDelivery) => {
+-    const known = delivered(deliveryId);
++    const known = deliveries.find(([held]) => held === deliveryId)?.[1];
+     if (known !== undefined) return known;
+     if (instance === null || halt !== null) return { kind: "skipped" } as const;
+     const outcome = derivedRefusal(CapacityBound.Stimulus, delivery, chainCapacity.stimulusBytes) ?? (() => {
