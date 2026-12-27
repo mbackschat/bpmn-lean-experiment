@@ -65,7 +65,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [current, 1-issuer, 2-registry-page, 3-registration, 4-repeated-delivery, 6-places]
+        variant: [current, 1-issuer, 2-registry-page, 3-registration, 4-repeated-delivery, 6-places, before-3-registration]
     steps:
       - name: Record the job's start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -100,7 +100,14 @@ jobs:
 
       - name: Take the cure back
         if: matrix.variant != 'current'
-        run: git apply "probe/reverts/${{ matrix.variant }}.patch"
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: git apply "probe/reverts/${VARIANT#before-}.patch"
+
+      # The search as it was at 72ae498f9, with every seed and phase in the log: which of them never ends.
+      - name: Take the bounds back
+        if: matrix.variant == 'before-3-registration'
+        run: git apply probe/before.patch
 
       - name: Build the host and what the test reads
         run: ./scripts/pnpm.sh run build:verification-typescript
@@ -112,6 +119,7 @@ jobs:
       # Red for a variant whose cure was taken back, green for the current code; the counts are in the log either way.
       - name: Search 3,000 seeds
         if: always()
+        timeout-minutes: 12
         env:
           BPMN_INTERLEAVING_SEEDS: 1-3000
         run: node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 packages/differential/test/host-interleavings.test.ts
