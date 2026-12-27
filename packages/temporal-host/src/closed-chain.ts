@@ -1,12 +1,13 @@
 /**
- * What a chain that closed had committed. A Query tells it, as the last Run's handlers replay it, unless that Run closed
- * before it completed a Workflow Task, as one terminated right after a Continue-As-New: such a Run answers no Query, for
- * good (Server 1.31.2, `service/history/api/queryworkflow/api.go` 115-119), and whoever repeats the Query waits without
- * end. That Run took nothing, so what it was handed is all the chain holds, and its first Event keeps that for as long as
- * Temporal retains the Run. The Run before it would answer the same by a Query, but only through a Worker, and Temporal
- * may remove it earlier, since the retention period of each Run begins as it closes.
+ * What a chain that closed had committed. A Query tells it, as the last Run's handlers replay it, but not of every chain:
+ * the server refuses the Query of a Run that closed before it completed a Workflow Task, and of one whose Workflow Task had
+ * failed until its third attempt, for good (Server 1.31.2, `service/history/api/queryworkflow/api.go` 115-145); and the
+ * Query of a chain no Worker can replay any more fails each time, with the code of a Query nobody registered
+ * (`service/matching/matching_engine.go` 1126-1127). Whoever repeats such a Query waits without end. What an operator
+ * terminates is just such a chain, so the server's own records are asked then, which take no Worker: the argument the last
+ * Run was handed, which holds all that earlier Runs committed, and what that Run answered each Update.
  */
-import { isGrpcServiceError, type Client, type QueryRejectedError } from "@temporalio/client";
+import { WorkflowNotFoundError, WorkflowUpdateFailedError, type Client, type QueryRejectedError } from "@temporalio/client";
 
 import type { RunProcessArgs } from "./host-contract.js";
 import { runHistoryEvents, workflowInput, type RunHistoryEvent } from "./run-history.js";
@@ -30,44 +31,68 @@ export const closedForGood: Readonly<Record<ChainStatus, boolean>> = {
   8: false, // PAUSED
 };
 
-/** gRPC's FAILED_PRECONDITION ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)). */
-const grpcFailedPrecondition = 9;
+/** What a closed Run did with an Update. */
+export type Taken =
+  /** It never accepted it, and now never will. */
+  | { readonly kind: "never" }
+  | { readonly kind: "answered"; readonly answer: unknown }
+  /** It accepted it, so its handler ran and may have committed, but no answer was recorded. */
+  | { readonly kind: "unanswered" };
 
-/** Whether the server refused a Query for the state of its Run; the client wraps the service's failure as a cause of its own. */
-function refusedForItsRun(error: unknown): boolean {
-  for (let cause: unknown = error; cause instanceof Error; cause = cause.cause) {
-    if (isGrpcServiceError(cause) && cause.code === grpcFailedPrecondition) return true;
-  }
-  return false;
+/** The last Run of a chain that closed for good, by the server's records alone. */
+export interface ClosedRun {
+  /** What it was handed. Its first Event keeps that for as long as Temporal retains the Run. */
+  readonly args: RunProcessArgs;
+  /** Whether it completed a Workflow Task; one that did not took nothing. */
+  readonly tasked: boolean;
+  readonly taken: (updateId: string) => Promise<Taken>;
 }
 
 /**
- * What `ask` reads of the chain `workflowId` by a Query, or `handed` finds in the argument of its last Run when that Run
- * closed before it completed a Workflow Task. The server refuses other Queries with the same code, as those of a Run whose
- * Workflow Task keeps failing, so the Run's own history decides; any other Run's refusal is thrown.
+ * What `ask` reads of the chain `workflowId` by a Query. When that fails and the chain closed for good, what `recorded`
+ * finds in the server's records of its last Run, unless that is `undefined`: then only a replay could tell, and the
+ * Query's failure is thrown. The failure itself says nothing of the chain, whatever it is, since a Worker's own defect or
+ * a lost connection fails a Query as well.
  */
-export async function committedBy<T>(client: Client, workflowId: string, ask: () => Promise<T>, handed: (args: RunProcessArgs) => T): Promise<T> {
+export async function committedBy<T>(client: Client, workflowId: string, ask: () => Promise<T>,
+  recorded: (run: ClosedRun) => Promise<T | undefined>): Promise<T> {
   try {
     return await ask();
   } catch (error) {
-    if (!refusedForItsRun(error)) throw error;
-    const args = await handedToUntaskedRun(client, workflowId);
-    if (args === null) throw error;
-    return handed(args);
+    const run = await lastRunClosed(client, workflowId);
+    const found = run === null ? undefined : await recorded(run);
+    if (found === undefined) throw error;
+    return found;
   }
 }
 
-/** The argument of the chain's last Run when it closed for good before it completed a Workflow Task, else `null`. */
-async function handedToUntaskedRun(client: Client, workflowId: string): Promise<RunProcessArgs | null> {
+/** The chain's last Run when it closed for good, else `null`. */
+async function lastRunClosed(client: Client, workflowId: string): Promise<ClosedRun | null> {
   // One Run is judged and read: a Reset may give the chain another meanwhile, whose argument says nothing of what it took.
   const { runId, status } = await client.workflow.getHandle(workflowId).describe();
   if (!closedForGood[status.code]) return null;
   let started: RunHistoryEvent | undefined;
+  let tasked = false;
   for await (const event of runHistoryEvents(client, workflowId, runId)) {
-    if (event.workflowTaskCompletedEventAttributes != null) return null;
     started ??= event;
+    tasked = event.workflowTaskCompletedEventAttributes != null;
+    if (tasked) break;
   }
   const args = await workflowInput<RunProcessArgs>(client, workflowId, started);
   if (args === undefined) throw new TypeError(`the Run ${runId} of ${workflowId} holds no argument`);
-  return args;
+  return { args, tasked, taken: async (updateId) => tasked ? takenBy(client, workflowId, runId, updateId) : { kind: "never" } };
+}
+
+/**
+ * What the closed Run `runId` did with the Update `updateId`. The server finds an Update a closed Run accepted, and no other
+ * (Server 1.31.2, `service/history/api/pollupdate/api.go`, `update/registry.go` 205-220 and 455-481).
+ */
+async function takenBy(client: Client, workflowId: string, runId: string, updateId: string): Promise<Taken> {
+  try {
+    return { kind: "answered", answer: await client.workflow.getHandle(workflowId, runId).getUpdateHandle(updateId).result() };
+  } catch (error) {
+    if (error instanceof WorkflowNotFoundError) return { kind: "never" };
+    if (error instanceof WorkflowUpdateFailedError) return { kind: "unanswered" };
+    throw error;
+  }
 }

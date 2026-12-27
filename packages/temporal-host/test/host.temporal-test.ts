@@ -16,7 +16,7 @@ import { after, before, test } from "node:test";
 import { assembleProgram, kernelProfileOptions, readKernelProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
 import { admit, decodeProgram, runScenario as runKernelScenario, startedInstanceId, timerInstanceId } from "@bpmn-lean/kernel";
 import { Context } from "@temporalio/activity";
-import { ApplicationFailure, ServiceError, WorkflowUpdateFailedError, isGrpcServiceError, type WorkflowHandle } from "@temporalio/client";
+import { ApplicationFailure, QueryNotRegisteredError, ServiceError, WorkflowUpdateFailedError, isGrpcServiceError, type WorkflowHandle } from "@temporalio/client";
 import { MockActivityEnvironment, type TestWorkflowEnvironment } from "@temporalio/testing";
 import { Worker } from "@temporalio/worker";
 
@@ -54,6 +54,8 @@ const taskQueue = "bpmn-lean-temporal-host-test";
 const deadlineMs = 20_000;
 /** gRPC's FAILED_PRECONDITION. */
 const failedPrecondition = 9;
+/** `temporal.api.enums.v1.WorkflowTaskFailedCause`, what a Worker reports whose code does not replay a history. */
+const nonDeterministicError = 24;
 
 /** JSON serialization erases what a wire value cannot carry, as every Temporal payload does. */
 const wire = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value)) as JsonValue;
@@ -483,6 +485,68 @@ test("closed scan: an input sent again is told the first answer once its chain r
   assert.deepEqual(await processes.command(id, input, name), first);
   assert.equal((await processes.command(id, completeTask("complete-2", "T2", 1), "other")).code, "workflow-closed");
 });
+
+/** Fails `times` Workflow Tasks of `queue`, whose Worker is gone, as one that cannot run their chain does. */
+async function failTasks(queue: string, times: number): Promise<void> {
+  const { options: { namespace }, workflowService } = environment.client;
+  const identity = "a Worker that cannot run the chain";
+  for (let failed = 0; failed < times; failed += 1) {
+    const { taskToken } = await workflowService.pollWorkflowTaskQueue({ namespace, taskQueue: { name: queue }, identity });
+    await workflowService.respondWorkflowTaskFailed({ namespace, taskToken, identity, cause: nonDeterministicError });
+  }
+}
+
+/** A Worker of `queue` that can read no payload, so every activation of a chain fails, a Query's replay included. */
+const brokenWorkerOf = async (queue: string): Promise<Worker> => Worker.create({
+  connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(),
+  dataConverter: { payloadCodecs: [{ encode: async (payloads) => payloads, decode: async () => { throw new Error("no payload can be read"); } }] },
+});
+
+/** How an operator comes to terminate a chain that no Worker can run any more, and what a Query of it fails with from then on. */
+const unreadable = [
+  ["whose Workflow Task failed three times", async (chain: WorkflowHandle, queue: string) => {
+    // An attempt that fails on the sticky queue of the Worker that is gone is not counted.
+    await environment.client.workflowService.resetStickyTaskQueue({ namespace: environment.client.options.namespace, execution: { workflowId: chain.workflowId } });
+    await chain.signal("anything");
+    await failTasks(queue, 3);
+    await chain.terminate("its Worker cannot run it");
+  }, (work: () => Promise<void>, _queue: string) => work(),
+  (error: unknown) => error instanceof ServiceError && isGrpcServiceError(error.cause) && error.cause.code === failedPrecondition],
+  ["whose replay fails", async (chain: WorkflowHandle) => { await chain.terminate("its Worker cannot run it"); },
+    async (work: () => Promise<void>, queue: string) => (await brokenWorkerOf(queue)).runUntil(work),
+    (error: unknown) => error instanceof QueryNotRegisteredError],
+] as const;
+
+// The Query's failure tells nothing of the chain; the argument of its last Run and the Updates that Run took do.
+for (const [how, close, serving, refusal] of unreadable) {
+  test(`closed scan: a delivery sent again to a terminated chain ${how} is told what an earlier Run did, and one it never took that it is gone`, async () => {
+    const queue = `${taskQueue}-unreadable-${randomUUID()}`;
+    const program = await scenarioProgram("scenarios/open-rows/signal-broadcast-population/cascade-relay.bpmn");
+    const id = workflowId("unreadable");
+    const chain = environment.client.workflow.getHandle(id);
+    const processes = new ProcessClient(environment.client, queue);
+    const deliver = (deliveryId: string) => new MockActivityEnvironment(undefined, { client: environment.client }).run(createPopulationActivities().deliverPopulation, {
+      workflowId: id, deliveryId,
+      delivery: { signal: { address: { tag: "named", name: "signal-one" }, variables: [], issuer: null,
+        target: { processInstanceId: instanceId, element: "CatchRelaySignalOne", activation: 1 } } },
+    });
+    const lost = await (await workerOf(queue)).runUntil(async () => {
+      assert.equal((await processes.start({ workflowId: id, program, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: 5 },
+        start: { kind: "start", commandId: "start", instanceId, variables: [] } })).outcome, "committed");
+      const answer = await deliver("taken");
+      await until("a Run that did not take the delivery and completed a Workflow Task", async () =>
+        await acceptedByLastRun(id, deliveryUpdateId("taken")) === 0 && await firstTaskOf(chain) !== undefined, (reached) => reached);
+      return answer;
+    });
+    assert.ok(lost.kind === "committed" && lost.intents.length === 1, JSON.stringify(lost));
+    await close(chain, queue);
+    await serving(async () => {
+      await assert.rejects(processes.hostView(id), refusal);
+      assert.deepEqual(await deliver("taken"), lost);
+      assert.deepEqual(await deliver("another"), { kind: "gone" });
+    }, queue);
+  });
+}
 
 /** How often the current Run of `id` accepted the Update `updateId`. */
 const acceptedByLastRun = async (id: string, updateId: string): Promise<number> => (await environment.client.workflow.getHandle(id).fetchHistory()).events

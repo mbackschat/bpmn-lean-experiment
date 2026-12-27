@@ -117,7 +117,14 @@ export async function submitUpdate(
 function recordedAnswerOf(client: Client, workflowId: string, updateId: string): Promise<CommandResult | null> {
   const handle = client.workflow.getHandle<ProcessWorkflow>(workflowId);
   return committedBy(client, workflowId, async () => await readPages((from) => handle.query(recordedAnswerQuery, updateId, from)) as CommandResult | null,
-    (args) => args.kind === RunKind.Continue ? answeredInput(args.carry.inputs, updateId) : null);
+    async ({ args, taken }) => {
+      const last = await taken(updateId);
+      switch (last.kind) {
+        case "answered": return last.answer as CommandResult;
+        case "unanswered": return undefined;
+        case "never": return args.kind === RunKind.Continue ? answeredInput(args.carry.inputs, updateId) : null;
+      }
+    });
 }
 
 /**

@@ -7,7 +7,7 @@ import { test } from "node:test";
 
 import { CancelledFailure } from "@temporalio/activity";
 import {
-  ApplicationFailure, QueryRejectedError, ServiceError, WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError, WorkflowUpdateFailedError,
+  ApplicationFailure, QueryNotRegisteredError, QueryRejectedError, ServiceError, WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError, WorkflowUpdateFailedError,
   defaultPayloadConverter, type Client,
 } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
@@ -149,24 +149,31 @@ type Status = keyof typeof statusCodes;
  * A closed chain as Temporal answers for it: an Update by its ID only when the last Run took it (Server 1.31.2,
  * `service/history/api/updateworkflow/api.go` 118-125), with the failure the Run left it when that is an error, any other
  * as not found, and Queries from the last Run's state, whose delivery ledger crossed every Continue-As-New. `null` is a
- * chain whose history Temporal no longer retains.
+ * chain whose history Temporal no longer retains. Its last Run is its first, and completed a Workflow Task.
  */
 function closedChain(chain: { readonly lastRun: ReadonlyMap<string, unknown>; readonly ledger: ReadonlyMap<string, unknown> } | null,
   status: Status = "TERMINATED"): Client {
   const notFound = () => Promise.reject(new WorkflowNotFoundError("workflow execution already completed", "chain", undefined));
+  const taken = (updateId: string) => {
+    const answered = chain?.lastRun.get(updateId);
+    if (answered instanceof Error) return Promise.reject(answered);
+    return answered === undefined ? notFound() : Promise.resolve(answered);
+  };
   const handle = {
-    executeUpdate: (_update: unknown, options: { readonly updateId: string }) => {
-      const answered = chain?.lastRun.get(options.updateId);
-      if (answered instanceof Error) return Promise.reject(answered);
-      return answered === undefined ? notFound() : Promise.resolve(answered);
-    },
-    describe: () => Promise.resolve({ status: { name: status, code: statusCodes[status] } }),
+    executeUpdate: (_update: unknown, options: { readonly updateId: string }) => taken(options.updateId),
+    getUpdateHandle: (updateId: string) => ({ result: () => taken(updateId) }),
+    describe: () => chain === null ? notFound() : Promise.resolve({ runId: "last", status: { name: status, code: statusCodes[status] } }),
     query: (_query: unknown, deliveryId: string, from: number) =>
       chain === null ? notFound() : Promise.resolve(textPage(chain.ledger.get(deliveryId) ?? null, from)),
   };
   return { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
+    options: { namespace: "default", loadedDataConverter: { payloadConverter: defaultPayloadConverter, payloadCodecs: [] } },
+    workflowService: { getWorkflowExecutionHistory: async () => ({ history: { events: [startedWith({ kind: "start" }), completed] }, nextPageToken: null }) },
     workflow: { getHandle: () => handle } } as unknown as Client;
 }
+
+const startedWith = (args: unknown) => ({ workflowExecutionStartedEventAttributes: { input: { payloads: [defaultPayloadConverter.toPayload(args)] } } });
+const completed = { workflowTaskCompletedEventAttributes: {} };
 
 // An Activity whose answer was lost runs again with the same request; a chain that closed meanwhile must not turn its
 // committed delivery into `gone`, which drops the Signals the delivery threw.
@@ -214,45 +221,82 @@ test("a delivery whose closed receiver cannot be read is no verdict", async () =
   await assert.rejects(deliveredAfter(unfinished, { get: () => { throw unread; } } as unknown as ReadonlyMap<string, unknown>, "TERMINATED"), unread);
 });
 
-// The server refuses a Query as FAILED_PRECONDITION for a Run that closed before it completed a Workflow Task, and for one
-// whose Workflow Task keeps failing (Server 1.31.2, `service/history/api/queryworkflow/api.go` 115-145). The first did
-// nothing; the second may have committed, so what it was handed is no answer for it.
-test("a chain whose Query the server refuses is read from its last Run's argument only when that Run closed and did nothing", async () => {
-  const committed = { kind: "committed", instanceId: "Relay_1", intents: [] };
-  const held = { instanceId: "Relay_1", intents: [{ address: "signal-two" }] };
-  const handed = { kind: "continue", carry: { deliveries: [["delivery", committed]], startOutcome: committed, inputs: [], emits: [{ revision: 1, held }] } };
-  const refused = new ServiceError("Failed to query Workflow",
-    { cause: Object.assign(new Error("not ready"), { code: 9, details: "not ready", metadata: {} }) });
-  const started = { workflowExecutionStartedEventAttributes: { input: { payloads: [defaultPayloadConverter.toPayload(handed)] } } };
-  const completed = { workflowTaskCompletedEventAttributes: {} };
-  const read: string[] = [];
-  const refusing = (status: Status, pages: readonly (readonly object[])[]) => ({
-    withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
-    options: { namespace: "default", loadedDataConverter: { payloadConverter: defaultPayloadConverter, payloadCodecs: [] } },
-    workflow: {
-      getHandle: () => ({
-        query: async ({ name }: { readonly name: string }) => name === "program" ? {} : Promise.reject(refused),
-        executeUpdate: () => Promise.reject(new WorkflowNotFoundError("closed", "chain", undefined)),
-        describe: async () => ({ runId: "last", status: { name: status, code: statusCodes[status] } }),
-      }),
-      executeUpdateWithStart: () => Promise.reject(new WorkflowExecutionAlreadyStartedError("started", "chain", "")),
-    },
-    workflowService: {
-      getWorkflowExecutionHistory: async ({ execution, nextPageToken }: { readonly execution: { readonly runId: string }; readonly nextPageToken: Uint8Array | null }) => {
-        read.push(execution.runId);
-        const page = nextPageToken?.[0] ?? 0;
-        return { history: { events: pages[page] }, nextPageToken: page + 1 < pages.length ? Uint8Array.of(page + 1) : null };
+const never = new WorkflowNotFoundError("update not found", "chain", "last");
+const [committed, answered] = [{ kind: "committed", instanceId: "Relay_1", intents: [] }, { kind: "committed", instanceId: "Relay_2", intents: [] }];
+const held = { instanceId: "Relay_1", intents: [{ address: "signal-two" }] };
+const handed = { kind: "continue", cursor: { revision: 1 },
+  carry: { deliveries: [["delivery", committed]], startOutcome: committed, inputs: [], emits: [{ revision: 1, held }] } };
+const bare = { ...handed, carry: { deliveries: [], startOutcome: null, inputs: [], emits: [] } };
+const [byCaller, byPopulation] = [{ kind: "start" }, { kind: "populationStart" }];
+/** The answer of a read whose Query fails and whose chain's records do not tell it: the Query's failure. */
+const unknown = Symbol("unknown");
+
+/**
+ * What each read of a chain that closed finds without a Query, by the argument of its last Run and what that Run did with the
+ * Update the read asks for: nothing before it completed a Workflow Task (`null`), else its answer or the error of the read.
+ */
+const recorded: readonly (readonly ["deliverPopulation" | "startPopulation" | "readPopulationIntents", object, unknown, unknown])[] = [
+  ["deliverPopulation", handed, null, committed], ["deliverPopulation", handed, never, committed],
+  ["deliverPopulation", handed, answered, answered], ["deliverPopulation", handed, unfinished, unknown], ["deliverPopulation", handed, cancelled, unknown],
+  ["deliverPopulation", bare, never, { kind: "gone" }], ["deliverPopulation", byCaller, null, { kind: "gone" }],
+  ["deliverPopulation", byCaller, never, { kind: "gone" }], ["deliverPopulation", byPopulation, never, { kind: "gone" }],
+  ["startPopulation", handed, null, committed], ["startPopulation", handed, never, committed], ["startPopulation", handed, unfinished, committed],
+  ["startPopulation", bare, never, { kind: "identityInUse" }], ["startPopulation", byCaller, never, { kind: "identityInUse" }],
+  ["startPopulation", byPopulation, null, { kind: "skipped" }], ["startPopulation", byPopulation, answered, answered],
+  ["startPopulation", byPopulation, unfinished, unknown], ["startPopulation", byPopulation, never, unknown],
+  ["readPopulationIntents", handed, null, held], ["readPopulationIntents", handed, never, held], ["readPopulationIntents", handed, "settled", null],
+  ["readPopulationIntents", bare, never, null], ["readPopulationIntents", { ...bare, cursor: { revision: 0 } }, never, unknown],
+  ["readPopulationIntents", { ...bare, cursor: { revision: 0 } }, null, null], ["readPopulationIntents", byCaller, null, null],
+  ["readPopulationIntents", byCaller, never, unknown], ["readPopulationIntents", byPopulation, never, unknown],
+];
+
+/** The failures of a Query: refused by the server, failed by the replay (`_queryWorkflowHandler`), and that of the reader itself. */
+const failures = [
+  new ServiceError("Failed to query Workflow", { cause: Object.assign(new Error("not ready"), { code: 9, details: "not ready", metadata: {} }) }),
+  new QueryNotRegisteredError("the replay failed", 3),
+  new Error("no Worker answers the Query"),
+];
+
+test("a chain that answers no Query is read from what the server recorded of its last Run, once that Run closed, or not at all", async () => {
+  const read: (string | undefined)[] = [];
+  for (const failure of failures) {
+    const chain = (status: Status, events: readonly object[], last: () => Promise<unknown>) => ({
+      withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
+      options: { namespace: "default", loadedDataConverter: { payloadConverter: defaultPayloadConverter, payloadCodecs: [] } },
+      workflow: {
+        getHandle: (_workflowId: string, runId?: string) => ({
+          query: async ({ name }: { readonly name: string }) => name === "program" ? {} : Promise.reject(failure),
+          executeUpdate: () => Promise.reject(new WorkflowNotFoundError("closed", "chain", undefined)),
+          getUpdateHandle: () => ({ result: () => { read.push(runId); return last(); } }),
+          describe: async () => ({ runId: "last", status: { name: status, code: statusCodes[status] } }),
+        }),
+        executeUpdateWithStart: () => Promise.reject(new WorkflowExecutionAlreadyStartedError("started", "chain", "")),
       },
-    },
-  }) as unknown as Client;
-  const answers = [["deliverPopulation", committed], ["startPopulation", committed], ["readPopulationIntents", held]] as const;
-  for (const [name, answer] of answers) {
-    const run = (client: Client) => new MockActivityEnvironment(undefined, { client })
-      .run(createPopulationActivities()[name] as (request: unknown) => Promise<unknown>, requests[name]);
-    for (const status of ["FAILED", "CANCELLED", "TERMINATED", "TIMED_OUT"] as const) assert.deepEqual(await run(refusing(status, [[started], [{}]])), answer);
-    await assert.rejects(run(refusing("TERMINATED", [[started], [completed]])), refused, "a Run that completed a Workflow Task");
-    for (const status of ["RUNNING", "CONTINUED_AS_NEW", "PAUSED", "UNKNOWN"] as const) await assert.rejects(run(refusing(status, [[started]])), refused, status);
-    await assert.rejects(run(refusing("TERMINATED", [[{ workflowExecutionStartedEventAttributes: {} }]])), TypeError, "a Run without an argument");
+      workflowService: {
+        getWorkflowExecutionHistory: async ({ execution, nextPageToken }: { readonly execution: { readonly runId: string }; readonly nextPageToken: Uint8Array | null }) => {
+          read.push(execution.runId);
+          const page = nextPageToken?.[0] ?? 0;
+          return { history: { events: [events[page]] }, nextPageToken: page + 1 < events.length ? Uint8Array.of(page + 1) : null };
+        },
+      },
+    }) as unknown as Client;
+    for (const [name, args, last, answer] of recorded) {
+      const run = (client: Client) => new MockActivityEnvironment(undefined, { client })
+        .run(createPopulationActivities()[name] as (request: unknown) => Promise<unknown>, requests[name]);
+      const events = [startedWith(args), ...last === null ? [{}] : [{}, completed]];
+      const took = () => last === null ? assert.fail("a Run that completed no Workflow Task took nothing") : last instanceof Error ? Promise.reject(last) : Promise.resolve(last);
+      const label = JSON.stringify([name, args, String(last)]);
+      for (const status of ["COMPLETED", "FAILED", "CANCELLED", "TERMINATED", "TIMED_OUT"] as const) {
+        if (answer === unknown) await assert.rejects(run(chain(status, events, took)), failure, label);
+        else assert.deepEqual(await run(chain(status, events, took)), answer, label);
+      }
+      for (const status of ["RUNNING", "CONTINUED_AS_NEW", "PAUSED", "UNKNOWN"] as const) await assert.rejects(run(chain(status, events, took)), failure, status);
+      if (last !== null && !(name === "startPopulation" && args !== byPopulation)) {
+        const lost = new ServiceError("the outcome could not be read");
+        await assert.rejects(run(chain("TERMINATED", events, () => Promise.reject(lost))), lost, "the reader's own failure");
+      }
+      await assert.rejects(run(chain("TERMINATED", [{ workflowExecutionStartedEventAttributes: {} }], took)), TypeError, "a Run without an argument");
+    }
   }
   assert.deepEqual(new Set(read), new Set(["last"]), "the Run that was described");
 });

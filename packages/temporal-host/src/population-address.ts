@@ -81,6 +81,17 @@ export function deliveryUpdateId(deliveryId: string): string {
 }
 
 /**
+ * The Update ID of a population start, the same at every attempt: a Run holds one instance and so one start's answer, which a
+ * repeat is given again, and whoever reads a closed chain finds it by this name (`closed-chain.ts`).
+ */
+export const startUpdateId = "population-start";
+
+/** The Update ID by which the ingress tells a chain that the Signals of its commit at `revision` are dealt with. */
+export function settledUpdateId(revision: number): string {
+  return `settled:${String(revision)}`;
+}
+
+/**
  * An emit offer's Update ID. Temporal answers a repeated Update ID with its first result within a Run, so an offer made
  * after Run `handedBack` handed the emit back carries that Run in its ID: were that Run still continuing as new, it would
  * otherwise answer its own stale deferral instead of rejecting the offer to the next Run.
