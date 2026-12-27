@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import {
   ConfirmedProcessInstancePublicationService,
   ConfirmedProcessInstanceState,
   InMemoryConfirmedProcessInstanceRepository,
+  SqliteConfirmedProcessInstanceRepository,
 } from "@bpmn-lean/platform-definitions";
 import type {
   ConfirmedProcessInstancePublication,
@@ -252,7 +257,7 @@ test("startup reconciliation describes direct uncertain state without dispatch",
     work: { recordConfirmedProcessInstance: async () => undefined },
   });
 
-  await service.reconcileDirect({
+  await service.reconcileAll({
     ready: readyStart(async () => {
       starts += 1;
       return { status: "started" };
@@ -271,6 +276,45 @@ test("startup reconciliation describes direct uncertain state without dispatch",
     operatePending: false,
     workPending: false,
   });
+});
+
+test("startup reconciliation reports a pending delivery that cannot be read once and delivers its sibling", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-unreadable-delivery-"));
+  const databaseFile = join(root, "definitions.sqlite");
+  const repository = new SqliteConfirmedProcessInstanceRepository(databaseFile);
+  const database = new DatabaseSync(databaseFile);
+  const delivered: string[] = [];
+  let refuses = false;
+  const subscriber = {
+    recordConfirmedProcessInstance: async ({ instance }: ConfirmedProcessInstancePublication) => {
+      if (refuses) throw new Error("the subscriber refused");
+      delivered.push(instance.processInstanceId);
+    },
+  };
+  const service = new ConfirmedProcessInstancePublicationService({ repository, operate: subscriber, work: subscriber });
+  const host = { ready: () => assert.fail("nothing is sent"), describe: () => assert.fail("nothing is described") };
+  const reported: unknown[] = [];
+  const recover = () => service.reconcileAll(host, { reportFailure: (error) => reported.push(error) });
+  try {
+    for (const processInstanceId of ["a", "b"]) {
+      await repository.confirm({ ...publication, instance: { ...publication.instance, processInstanceId } });
+    }
+    database.exec("UPDATE confirmed_process_instances SET public_instance_json = '{}' WHERE process_instance_id = 'a'");
+
+    refuses = true;
+    await assert.rejects(recover(), /the subscriber refused/u);
+    refuses = false;
+    reported.length = 0;
+    await recover();
+
+    assert.deepEqual(reported.map((error) => (error as Error).name), ["ConfirmedProcessInstanceStoredValueError"]);
+    assert.deepEqual(delivered, ["b", "b"]);
+    assert.equal((await repository.get("b"))?.workPending, false);
+  } finally {
+    database.close();
+    repository.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("definitive direct-start success converges after recovery marks the dispatch indeterminate", async () => {

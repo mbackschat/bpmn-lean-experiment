@@ -197,8 +197,7 @@ export class DefinitionStartService {
 
   /** Dispatches safe reserved starts and describes only already-dispatched starts; one that stays open is reported. */
   async reconcileAll(options: StartRecoveryOptions): Promise<void> {
-    await this.#confirmedInstances.reconcileDirect(this.directStartRecoveryHost(), options);
-    await this.#confirmedInstances.reconcileDeliveries();
+    await this.#confirmedInstances.reconcileAll(this.directStartRecoveryHost(), options);
   }
 
   /** Reconciles one exact durable direct-start identity. */

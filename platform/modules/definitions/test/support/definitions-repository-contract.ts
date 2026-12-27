@@ -279,9 +279,7 @@ export function registerDefinitionsRepositoryContract(
         await confirmed.confirm(confirmedPublication(processInstanceId));
       }
       assert.deepEqual(
-        (await confirmed.listForReconciliation()).map(
-          ({ instance }) => instance.processInstanceId,
-        ),
+        await confirmed.listForReconciliation((error) => { throw error; }),
         ["A", "confirmed-instance", "\ue000", "😀"],
       );
       assert.deepEqual(

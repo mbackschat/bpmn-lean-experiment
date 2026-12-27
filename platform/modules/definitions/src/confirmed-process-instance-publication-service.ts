@@ -142,15 +142,12 @@ export class ConfirmedProcessInstancePublicationService {
     }
   }
 
-  async reconcileDeliveries(): Promise<void> {
-    for (const record of await this.#repository.listForReconciliation()) {
-      await this.reconcileDelivery(record.instance.processInstanceId);
-    }
-  }
-
   /** Re-reads and delivers one exact confirmed registration when still pending. */
   async reconcileDelivery(processInstanceId: string): Promise<void> {
-    const current = await this.#repository.get(processInstanceId);
+    await this.#deliverPending(await this.#repository.get(processInstanceId));
+  }
+
+  async #deliverPending(current: ConfirmedProcessInstanceRecord | null): Promise<void> {
     if (
       current?.state === ConfirmedProcessInstanceState.Confirmed &&
       (current.operatePending || current.workPending)
@@ -166,16 +163,32 @@ export class ConfirmedProcessInstancePublicationService {
   }
 
   /**
-   * Recovers every open direct start of a local platform once, at its start, within a bounded wait: a reserved row is
-   * dispatched once and an already dispatched one only described. A row that cannot be recovered is reported and stays as
-   * it is stored, and the platform starts.
+   * Recovers every open row of a local platform once, at its start. The direct starts come first, within a bounded wait: a
+   * reserved one is dispatched once and an already dispatched one only described. One that cannot be recovered is
+   * reported and stays as it is stored. Then each confirmed row is delivered to the subscribers that still miss it, and a
+   * subscriber that refuses it fails the start. A row that cannot be read is reported once and holds up no other.
    */
-  async reconcileDirect(host: DirectProcessInstanceHost, options: StartRecoveryOptions): Promise<void> {
-    await recoverAtStart(
-      await this.#repository.listForReconciliation(),
-      (initial) => this.reconcileDirectProcessInstance(initial.instance.processInstanceId, host),
-      options,
-    );
+  async reconcileAll(host: DirectProcessInstanceHost, options: StartRecoveryOptions): Promise<void> {
+    const processInstanceIds = await this.#repository.listForReconciliation(options.reportFailure);
+    const reported = new Set<string>();
+    await recoverAtStart(processInstanceIds, async (processInstanceId) => {
+      try {
+        await this.reconcileDirectProcessInstance(processInstanceId, host);
+      } catch (error: unknown) {
+        reported.add(processInstanceId);
+        throw error;
+      }
+    }, options);
+    for (const processInstanceId of processInstanceIds) {
+      let current: ConfirmedProcessInstanceRecord | null;
+      try {
+        current = await this.#repository.get(processInstanceId);
+      } catch (error: unknown) {
+        if (!reported.has(processInstanceId)) options.reportFailure(error);
+        continue;
+      }
+      await this.#deliverPending(current);
+    }
   }
 
   /**

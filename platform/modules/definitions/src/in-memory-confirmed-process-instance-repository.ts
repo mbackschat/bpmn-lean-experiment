@@ -58,7 +58,7 @@ export class InMemoryConfirmedProcessInstanceRepository
     return record === undefined ? null : snapshotRecord(record);
   }
 
-  async listForReconciliation(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>> {
+  async listForReconciliation(): Promise<ReadonlyArray<string>> {
     return [...this.#records.values()]
       .filter((record) =>
         record.state === ConfirmedProcessInstanceState.Reserved ||
@@ -72,7 +72,7 @@ export class InMemoryConfirmedProcessInstanceRepository
         const rightId = right.instance.processInstanceId;
         return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
       })
-      .map(snapshotRecord);
+      .map(({ instance }) => instance.processInstanceId);
   }
 
   async listConfirmed(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>> {

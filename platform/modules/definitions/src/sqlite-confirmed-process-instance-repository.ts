@@ -1,6 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 
+import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
+
 import {
   ConfirmedProcessInstanceIntegrityError,
   ConfirmedProcessInstanceState,
@@ -100,13 +102,13 @@ export class SqliteConfirmedProcessInstanceRepository
     return row === undefined ? null : requireOwnInstance(processInstanceId, decodeRow(row));
   }
 
-  async listForReconciliation(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>> {
-    return this.#database.prepare(`
-      SELECT * FROM confirmed_process_instances
+  async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>> {
+    return readableItems(this.#database.prepare(`
+      SELECT process_instance_id FROM confirmed_process_instances
       WHERE state IN ('reserved', 'starting', 'indeterminate')
         OR (state = 'confirmed' AND (operate_pending = 1 OR work_pending = 1))
       ORDER BY process_instance_id COLLATE BINARY ASC
-    `).all().map(decodeRow);
+    `).all(), (row) => requireStringField(row, "process_instance_id"), reportUnreadable);
   }
 
   async listConfirmed(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>> {

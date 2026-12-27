@@ -60,7 +60,7 @@ test("persists one exact confirmed publication and independent delivery acknowle
       afterOperate,
     );
     const fullyAcknowledged = await reopened.acknowledge(await judgedIn("confirmed", reopened.get(publication.instance.processInstanceId)), "work");
-    assert.deepEqual(await reopened.listForReconciliation(), []);
+    assert.deepEqual(await reopened.listForReconciliation((error) => { throw error; }), []);
     assert.deepEqual(await reopened.listConfirmed(), [fullyAcknowledged]);
     const equivalent = await reopened.confirm(structuredClone(publication));
     assert.equal(equivalent.inserted, false);
@@ -95,7 +95,7 @@ test("serializes the closed direct-start state graph and refuses stale transitio
     repository.close();
 
     const reopened = new SqliteConfirmedProcessInstanceRepository(databaseFile);
-    assert.deepEqual(await reopened.listForReconciliation(), [reservation.record]);
+    assert.deepEqual(await reopened.listForReconciliation((error) => { throw error; }), [publication.instance.processInstanceId]);
 
     const starting = await reopened.compareAndSetState(
       await judgedIn(ConfirmedProcessInstanceState.Reserved, reopened.get(publication.instance.processInstanceId)),
@@ -122,7 +122,7 @@ test("serializes the closed direct-start state graph and refuses stale transitio
     );
     assert.equal(confirmed?.operatePending, true);
     assert.equal(confirmed?.workPending, true);
-    assert.deepEqual(await reopened.listForReconciliation(), [confirmed]);
+    assert.deepEqual(await reopened.listForReconciliation((error) => { throw error; }), [publication.instance.processInstanceId]);
     assert.deepEqual(await reopened.listConfirmed(), [confirmed]);
     reopened.close();
   } finally {

@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import {
@@ -572,6 +573,85 @@ test("a server starts after the engine compiles a scheduled version otherwise, a
     const cancelled = await request("GET", schedule);
     assert.deepEqual([cancelled.status, cancelled.body.status], [200, "cancelled"]);
     assert.equal(reports.length, 2);
+  } finally {
+    await runtime.close();
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
+test("one stored direct start that cannot be read is reported once, and every other open row is recovered", async () => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-unreadable-start-"));
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const reports: InternalFailureReport[] = [];
+  const overrides = {
+    engineHostRuntime: createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic", now: () => Date.now() + 3_600_000 }),
+    reportInternalFailure: (report: InternalFailureReport) => { reports.push(report); },
+  };
+  const request = async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(`${origin}${path}`, {
+      method,
+      headers: { accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(2_000),
+    });
+    const answer = await response.json() as Record<string, any>;
+    assert.ok(response.ok, `${method} ${path}: ${JSON.stringify(answer)}`);
+    return answer;
+  };
+  const deploy = async (source: URL) => {
+    const response = await fetch(`${origin}/api/v1/definitions?sourceId=source.bpmn&semanticProfile=cibseven-2.2.0`, {
+      method: "POST",
+      headers: { "content-type": "application/bpmn+xml" },
+      body: await readFile(source),
+      signal: AbortSignal.timeout(2_000),
+    });
+    assert.equal(response.status, 201, await response.clone().text());
+    return (await response.json() as Record<string, any>).definition;
+  };
+  let runtime = await createPlatformServer(platformConfig(origin, port, dataDirectory), overrides);
+  try {
+    await runtime.listen();
+    const { processId } = await deploy(metadataSourcePath);
+    const started: string[] = [];
+    for (let start = 0; start < 3; start += 1) {
+      started.push((await request("POST", definitionVersionStartPath(processId, 1), { initialVariables: [] })).instance.processInstanceId);
+    }
+    const [unreadable = "", reserved = "", undelivered = ""] = started.toSorted();
+    const timer = await deploy(timerStartSourcePath);
+    const { occurrences } = await request("GET", definitionScheduleOccurrencesPath(timer.processId, 1));
+    await request("PUT", definitionSchedulePath(timer.processId, 1, "one"), { dueAt: occurrences[0].dueAt });
+    const message = await deploy(messageStartSourcePath);
+    await request("PUT", messageStartPublicationPath("one"), {
+      definition: { processId: message.processId, version: 1 },
+      messageStart: message.startCapabilities.messageStarts[0],
+    });
+    await runtime.close();
+
+    const database = new DatabaseSync(join(dataDirectory, "definitions.sqlite"));
+    const stored = (processInstanceId: string) =>
+      ({ ...database.prepare("SELECT * FROM confirmed_process_instances WHERE process_instance_id = ?").get(processInstanceId) });
+    try {
+      database.prepare("UPDATE confirmed_process_instances SET state = 'reserved' WHERE process_instance_id IN (?, ?)").run(unreadable, reserved);
+      database.prepare("UPDATE confirmed_process_instances SET direct_intent_json = '{}' WHERE process_instance_id = ?").run(unreadable);
+      database.prepare("UPDATE confirmed_process_instances SET operate_pending = 1, work_pending = 1 WHERE process_instance_id = ?").run(undelivered);
+      database.exec("UPDATE definition_schedules SET state = 'creatingHost'; UPDATE message_start_publications SET state = 'reserved'");
+      const damaged = stored(unreadable);
+
+      runtime = await createPlatformServer(platformConfig(origin, port, dataDirectory), overrides);
+      await runtime.listen();
+      assert.deepEqual(reports.map(({ route, error }) => [route, (error as Error).name]),
+        [["directStartRecovery", "ConfirmedProcessInstanceStoredValueError"]]);
+      assert.deepEqual(stored(unreadable), damaged);
+      for (const recovered of [reserved, undelivered]) {
+        const { state, operate_pending: operate, work_pending: work } = stored(recovered);
+        assert.deepEqual([state, operate, work], ["confirmed", 0, 0]);
+      }
+      assert.equal(database.prepare("SELECT state FROM definition_schedules").get()?.state, "scheduled");
+      assert.equal(database.prepare("SELECT state FROM message_start_publications").get()?.state, "accepted");
+    } finally {
+      database.close();
+    }
   } finally {
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });

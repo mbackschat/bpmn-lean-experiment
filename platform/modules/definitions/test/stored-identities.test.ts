@@ -219,12 +219,15 @@ test("a start of the local platform reports each open row whose identity cannot 
   const databaseFile = join(root, "definitions.sqlite");
   const publications = new SqliteMessageStartPublicationRepository(databaseFile);
   const schedules = new SqliteDefinitionScheduleRepository(databaseFile);
+  const instances = new SqliteConfirmedProcessInstanceRepository(databaseFile);
   const database = new DatabaseSync(databaseFile);
   try {
     for (const id of ["a", "b"]) {
       await publications.reserve(publication(id));
       await schedules.reserve(schedule(id));
+      await instances.reserveDirect(instance(id));
     }
+    database.exec("UPDATE confirmed_process_instances SET process_instance_id = '' WHERE process_instance_id = 'a'");
     database.exec("UPDATE message_start_publications SET publication_id = '' WHERE publication_id = 'a'");
     database.exec("UPDATE definition_schedules SET schedule_id = '' WHERE schedule_id = 'a'");
 
@@ -236,29 +239,40 @@ test("a start of the local platform reports each open row whose identity cannot 
     reported.length = 0;
     assert.deepEqual(await schedules.listForReconciliation((error) => reported.push(error)), [scheduleReference("b")]);
     assert.match(String(reported), /^TypeError: SQLite schedule row has invalid schedule_id$/u);
+
+    reported.length = 0;
+    assert.deepEqual(await instances.listForReconciliation((error) => reported.push(error)), ["b"]);
+    assert.match(String(reported), /^TypeError: process_instance_id must be nonempty well-formed Unicode$/u);
   } finally {
     database.close();
     publications.close();
     schedules.close();
+    instances.close();
     await rm(root, { recursive: true, force: true });
   }
 });
 
 test("the shared store reports each open row whose identity cannot be read and lists its sibling", async () => {
   const stored = new ByteKeyedPostgresql();
-  const { publications, schedules } = overPostgresql(stored.runtime);
+  const { publications, schedules, instances } = overPostgresql(stored.runtime);
   for (const id of ["a", "b"]) {
     await publications.reserve(publication(id));
     await schedules.reserve(schedule(id));
+    await instances.reserveDirect(instance(id));
   }
-  for (const [table, column] of [["message_start_publications", "publication_id"], ["definition_schedules", "schedule_id"]] as const) {
+  for (const [table, column] of [
+    ["message_start_publications", "publication_id"],
+    ["definition_schedules", "schedule_id"],
+    ["confirmed_process_instances", "process_instance_id"],
+  ] as const) {
     stored.rows(table)[0]![column] = Uint8Array.of(0xff);
   }
   const reported: unknown[] = [];
   const report = (error: unknown) => reported.push(error);
   assert.deepEqual(await publications.listForReconciliation(report), ["b"]);
   assert.deepEqual(await schedules.listForReconciliation(report), [scheduleReference("b")]);
-  assert.equal(reported.length, 2);
+  assert.deepEqual(await instances.listForReconciliation(report), ["b"]);
+  assert.equal(reported.length, 3);
 });
 
 for (const state of ["starting", "indeterminate"]) {

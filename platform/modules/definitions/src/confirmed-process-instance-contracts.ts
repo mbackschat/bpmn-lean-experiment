@@ -57,7 +57,12 @@ export interface ConfirmedProcessInstanceRepository {
     reservation: DirectProcessInstanceReservation,
   ): Promise<ConfirmedProcessInstanceReservationResult>;
   get(processInstanceId: string): Promise<ConfirmedProcessInstanceRecord | null>;
-  listForReconciliation(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>>;
+  /**
+   * The rows a recovery has work for, by identity alone, so that one that does not decode is found and reported by itself;
+   * an identity that itself cannot be read goes to `reportUnreadable`.
+   */
+  listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>>;
+  /** Every confirmed row, decoded: one that cannot be read refuses the whole list. */
   listConfirmed(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>>;
   /** Moves the row only while it is exactly `judged`, whose every field its caller may have relied on; `null` when it is another. */
   compareAndSetState(

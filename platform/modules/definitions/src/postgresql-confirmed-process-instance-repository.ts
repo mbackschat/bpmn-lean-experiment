@@ -1,5 +1,6 @@
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import type { PostgresqlRow, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   ConfirmedProcessInstanceIntegrityError,
@@ -78,16 +79,16 @@ export class PostgresqlConfirmedProcessInstanceRepository
     return await getRecord(this.#runtime, processInstanceId);
   }
 
-  async listForReconciliation(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>> {
+  async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>> {
     const result = await this.#runtime.query({
       text: `
-        SELECT * FROM bpmn_platform.confirmed_process_instances
+        SELECT process_instance_id FROM bpmn_platform.confirmed_process_instances
         WHERE state IN ('reserved', 'starting', 'indeterminate')
           OR (state = 'confirmed' AND (operate_pending OR work_pending))
         ORDER BY process_instance_id ASC
       `,
     });
-    return result.rows.map(decodeRow);
+    return readableItems(result.rows, (row) => requireNonemptyByteText(row, "process_instance_id"), reportUnreadable);
   }
 
   async listConfirmed(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>> {
