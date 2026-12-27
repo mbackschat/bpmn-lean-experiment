@@ -80,7 +80,7 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   registerPopulation: { population: longest, registration: { workflowId: "chain", processInstanceId: longest, deploymentId: 1, revision: 1,
     addresses: { strings: [], body: [] } }, reach: longest },
   refuseRegistration: { workflowId: "chain", refusal: { revision: 1, code: "host.population.registryShardFull" } },
-  emitPopulation: { population: longest, reference: { workflowId: "chain", revision: 1, commandId: longest, count: 1, digest: "" }, handedBack: null } as never,
+  emitPopulation: { population: longest, reference: { workflowId: "chain", revision: 1, commandId: longest, count: 1, digest: "" }, handedBack: null, told: null } as never,
   wakePopulationEmit: { workflowId: "chain", wake: { run: "run", revisions: [1] } },
   startDeployment: { population: longest, deploymentId: 1, program: {}, summary: null },
   fireTimerStart: { population: longest, config: {}, deploymentId: 1, startEvent: longest, dueMs: 0, commandId: longest } as never,

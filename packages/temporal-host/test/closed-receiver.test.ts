@@ -329,9 +329,10 @@ test("a receiver no Worker can run, terminated after it committed a delivery and
   assert.deepEqual(reached(await answer(publish("second", "Z"))), ["committed", "L", undefined]);
 });
 
-test("the Signals the last Run threw are told by a replay alone, and never as none", async () => {
+/** Closes the chain of `R`, which no Worker can replay, while the ingress reads the Signals its commit owes. */
+async function closedOwing() {
   const world = await hosted();
-  const { temporal, deliver, publish, answer, holds } = world;
+  const { temporal, deliver, answer, holds } = world;
   const query = `pendingIntents? ${chainOf("R")}`;
   holds(({ label }) => label === query);
   assert.equal((await answer(deliver("R", "First", "N"))).outcome, "committed");
@@ -339,6 +340,19 @@ test("the Signals the last Run threw are told by a replay alone, and never as no
   temporal.breaks(chainOf("R"));
   temporal.terminate(chainOf("R"));
   holds(() => false);
+  return world;
+}
+
+test("the Signals the last Run threw are told by its first offer of them when no Worker can replay it", async () => {
+  const { publish, answer } = await closedOwing();
+  assert.deepEqual(reached(await answer(publish("later", "Z"))), ["committed", "L", undefined]);
+});
+
+test("Signals the ingress was offered and no record holds are told by a replay alone, and never as none", async () => {
+  const world = await closedOwing();
+  const { temporal, publish, answer } = world;
+  const { scheduled } = temporal.run(chainOf("R"))!;
+  scheduled.splice(0, scheduled.length, ...scheduled.filter(([name]) => name !== "emitPopulation"));
   const later = publish("later", "Z");
   await unanswered(world, later);
   temporal.mends(chainOf("R"));

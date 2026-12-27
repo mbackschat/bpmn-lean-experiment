@@ -188,6 +188,8 @@ export interface Run {
   /** How often the Workflow Task under way made it wait. */
   waits: number;
   begun: boolean;
+  /** The Activities it scheduled, in order, each with its arguments. */
+  readonly scheduled: (readonly [string, readonly unknown[]])[];
   /** Whether it completed a Workflow Task. */
   tasked: boolean;
   checks: boolean;
@@ -419,16 +421,25 @@ export class TemporalStandIn {
       startUpdateWithStart: startUpdate,
       executeUpdateWithStart: async (definition: Definition, options: UpdateWithStart) => (await startUpdate(definition, options)).result(),
     }, (query) => this.queried(query));
+    interface HistoryRequest { readonly execution: { readonly workflowId: string; readonly runId: string | null }; readonly nextPageToken: Uint8Array | null }
+    const payloads = (values: readonly unknown[]) => ({ payloads: values.map((value) => defaultPayloadConverter.toPayload(value)) });
+    /** The Events of a Run that a reader of its history looks for, in order. */
+    const eventsOf = ({ workflowId, runId }: HistoryRequest["execution"]): readonly object[] => {
+      const run = runId === null ? this.run(workflowId) : this.executions.get(workflowId)?.find(({ info }) => info.runId === runId);
+      if (run === undefined) throw Object.assign(new Error("workflow not found"), { code: grpc.notFound, details: "workflow not found", metadata: {} });
+      const started = { workflowExecutionStartedEventAttributes: { input: payloads([run.args]) } };
+      return run.tasked ? [started, { workflowTaskCompletedEventAttributes: {} },
+        ...run.scheduled.map(([name, args]) => ({ activityTaskScheduledEventAttributes: { activityType: { name }, input: payloads(args) } }))] : [started];
+    };
     // The service itself throws the call's own error, which the SDK's handles turn into theirs.
     const workflowService = {
-      getWorkflowExecutionHistory: ({ execution: { workflowId, runId } }: { readonly execution: { readonly workflowId: string; readonly runId: string | null } }) =>
-        this.exchange(`history of ${this.name(workflowId)}`, () => {
-          const run = runId === null ? this.run(workflowId) : this.executions.get(workflowId)?.find(({ info }) => info.runId === runId);
-          if (run === undefined) throw Object.assign(new Error("workflow not found"), { code: grpc.notFound, details: "workflow not found", metadata: {} });
-          const started = { workflowExecutionStartedEventAttributes: { input: { payloads: [defaultPayloadConverter.toPayload(run.args)] } } };
-          const events = run.tasked ? [started, { workflowTaskCompletedEventAttributes: {} }] : [started];
-          return { outcome: { history: { events }, nextPageToken: null } };
-        }),
+      getWorkflowExecutionHistory: ({ execution }: HistoryRequest) => this.exchange(`history of ${this.name(execution.workflowId)}`, () =>
+        ({ outcome: { history: { events: eventsOf(execution) }, nextPageToken: null } })),
+      getWorkflowExecutionHistoryReverse: ({ execution, nextPageToken }: HistoryRequest) => this.exchange(`history of ${this.name(execution.workflowId)} from its end`, () => {
+        const events = eventsOf(execution).toReversed();
+        const from = nextPageToken?.[0] ?? 0;
+        return { outcome: { history: { events: events.slice(from, from + 1) }, nextPageToken: from + 1 < events.length ? Uint8Array.of(from + 1) : null } };
+      }),
     };
     return {
       workflow, workflowService, withAbortSignal: (_signal: AbortSignal, call: () => Promise<unknown>) => call(),
@@ -603,7 +614,7 @@ export class TemporalStandIn {
       info: { workflowId, runId, firstExecutionRunId: first ?? runId, historyLength: 3, historySize: 1_000, continueAsNewSuggested: false },
       type, args: copy(args), memo, requestId, ordinal: runs.length + 1, status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
       conditions: new Set(), cancels: new Set(), updates: new Map(), jobs: [], buffered: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
-      begun: false, tasked: false, checks: false, now: this.read(),
+      begun: false, scheduled: [], tasked: false, checks: false, now: this.read(),
     };
     runs.push(run);
     this.schedule(run);
@@ -810,14 +821,17 @@ export class TemporalStandIn {
     const activity = this.options.activities[name] as Handler | undefined;
     if (activity === undefined) throw new Error(`no Activity ${name}`);
     record(run, 1, sizeOf(args));
+    run.scheduled.push([name, copy(args)]);
     const arrives = (settled: () => void, answer?: unknown): void => {
       record(run, 2, sizeOf(answer));
       if (run.status === "RUNNING") this.enqueue(run, { update: false, apply: settled });
     };
+    let heartbeatDetails: unknown;
     for (let attempt = 1; ; attempt += 1) {
       const answered = await acting.run({ temporal: this, run: null, actor: label, scope: null }, async (): Promise<Settled | null> => {
         await new Promise<void>((begin) => { this.move(label, `${label} begins`, () => { begin(); }); });
-        const environment = new MockActivityEnvironment({ taskQueue: "q", attempt, startToCloseTimeoutMs, workflowExecution: { workflowId: run.info.workflowId, runId: run.info.runId } }, { client: this.client(), logger: silent });
+        const environment = new MockActivityEnvironment({ taskQueue: "q", attempt, startToCloseTimeoutMs, heartbeatDetails, workflowExecution: { workflowId: run.info.workflowId, runId: run.info.runId } }, { client: this.client(), logger: silent });
+        environment.on("heartbeat", (details: unknown) => { heartbeatDetails = copy(details); });
         const settled = await environment.run(activity as (...given: unknown[]) => Promise<unknown>, ...copy(args)).then(
           (value: unknown) => ({ value: copy(value) }), (error: unknown) => ({ error }));
         return new Promise((arrive) => {

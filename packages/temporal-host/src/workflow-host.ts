@@ -519,6 +519,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return told(startOutcome, reach);
   }));
 
+  /** The revision up to which an offer of this Run or the argument it was handed tells the Signals; offers go in commit order. */
+  let toldUpTo = log.cursor.revision;
+
   /** The Run's result when its start committed nothing, once every handler, a waiting `settle` included, finished. */
   const startFailed = async (outcome: string, code: string): Promise<ProcessResult> => {
     notStarted = true;
@@ -641,11 +644,13 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       }
     }
     for (const emit of dueOffers(held.emits, offers)) {
-      const verdict = await populationActivities().emitPopulation({
+      const offer = populationActivities().emitPopulation({
         population: scope.population,
         reference: { workflowId: workflowInfo().workflowId, revision: emit.revision, commandId: emit.commandId, count: emit.held.intents.length, digest: "" },
-        handedBack: offers.handedBack,
+        handedBack: offers.handedBack, told: emit.revision > toldUpTo ? emit.held : null,
       });
+      toldUpTo = Math.max(toldUpTo, emit.revision);
+      const verdict = await offer;
       const answered = offered(held.emits, offers, emit.revision, verdict);
       held = { ...held, emits: answered.emits };
       offers = answered.offers;

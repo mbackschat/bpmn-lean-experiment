@@ -5,12 +5,14 @@
  * Query of a chain no Worker can replay any more fails each time, with the code of a Query nobody registered
  * (`service/matching/matching_engine.go` 1126-1127). Whoever repeats such a Query waits without end. What an operator
  * terminates is just such a chain, so the server's own records are asked then, which take no Worker: the argument the last
- * Run was handed, which holds all that earlier Runs committed, and what that Run answered each Update.
+ * Run was handed, which holds all that earlier Runs committed, what that Run answered each Update, and what it asked of its
+ * Activities.
  */
 import { WorkflowNotFoundError, WorkflowUpdateFailedError, type Client, type QueryRejectedError } from "@temporalio/client";
 
 import type { RunProcessArgs } from "./host-contract.js";
-import { runHistoryEvents, workflowInput, type RunHistoryEvent } from "./run-history.js";
+import type { PopulationActivities } from "./population-contract.js";
+import { activityRequest, runHistoryBackwards, runHistoryEvents, workflowInput, type ReadPlaces, type RunHistoryEvent } from "./run-history.js";
 
 /** `temporal.api.enums.v1.WorkflowExecutionStatus`, whose names the SDK's client does not export. */
 type ChainStatus = QueryRejectedError["status"];
@@ -46,6 +48,11 @@ export interface ClosedRun {
   /** Whether it completed a Workflow Task; one that did not took nothing. */
   readonly tasked: boolean;
   readonly taken: (updateId: string) => Promise<Taken>;
+  /**
+   * The last request of the Activity `name` it scheduled that is `wanted`, `undefined` for none. What is asked for stands
+   * near the Run's end as a rule, so its history is read from there.
+   */
+  readonly requested: <T>(name: keyof PopulationActivities, wanted: (request: T) => boolean, places: ReadPlaces) => Promise<T | undefined>;
 }
 
 /**
@@ -81,7 +88,22 @@ async function lastRunClosed(client: Client, workflowId: string): Promise<Closed
   }
   const args = await workflowInput<RunProcessArgs>(client, workflowId, started);
   if (args === undefined) throw new TypeError(`the Run ${runId} of ${workflowId} holds no argument`);
-  return { args, tasked, taken: async (updateId) => tasked ? takenBy(client, workflowId, runId, updateId) : { kind: "never" } };
+  return {
+    args, tasked,
+    taken: async (updateId) => tasked ? takenBy(client, workflowId, runId, updateId) : { kind: "never" },
+    requested: async (name, wanted, places) => tasked ? requestedBy(client, workflowId, runId, name, wanted, places) : undefined,
+  };
+}
+
+/** What `ClosedRun.requested` finds in the Run `runId`. */
+async function requestedBy<T>(client: Client, workflowId: string, runId: string, name: keyof PopulationActivities, wanted: (request: T) => boolean,
+  places: ReadPlaces): Promise<T | undefined> {
+  for await (const event of runHistoryBackwards(client, workflowId, runId, places)) {
+    if (event.activityTaskScheduledEventAttributes?.activityType?.name !== name) continue;
+    const request = await activityRequest<T>(client, workflowId, event);
+    if (request !== undefined && wanted(request)) return request;
+  }
+  return undefined;
 }
 
 /**

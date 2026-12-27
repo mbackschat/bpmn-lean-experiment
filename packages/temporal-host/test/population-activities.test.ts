@@ -50,7 +50,7 @@ const requests: { readonly [Name in keyof PopulationActivities]: Parameters<Popu
   registerPopulation: { population: "p", registration: { workflowId: "chain", processInstanceId: "i", deploymentId: 1, revision: 1,
     addresses: { strings: [], body: [] } }, reach: "present" },
   refuseRegistration: { workflowId: "chain", refusal: { revision: 1, code: "host.population.registryShardFull" } },
-  emitPopulation: { population: "p", reference: {}, handedBack: null } as never,
+  emitPopulation: { population: "p", reference: {}, handedBack: null, told: null } as never,
   wakePopulationEmit: { workflowId: "chain", wake: { run: "run", revisions: [1] } },
   startDeployment: { population: "p", deploymentId: 1, program: {}, summary: null },
   fireTimerStart: { population: "p", config: {}, deploymentId: 1, startEvent: "Start", dueMs: 0, commandId: "firing" } as never,
@@ -317,6 +317,10 @@ test("a chain that answers no Query is read from what the server recorded of its
           const page = nextPageToken?.[0] ?? 0;
           return { history: { events: [events[page]] }, nextPageToken: page + 1 < events.length ? Uint8Array.of(page + 1) : null };
         },
+        getWorkflowExecutionHistoryReverse: async ({ execution }: { readonly execution: { readonly runId: string } }) => {
+          read.push(execution.runId);
+          return { history: { events: events.toReversed() }, nextPageToken: null };
+        },
       },
     }) as unknown as Client;
     for (const [name, args, last, answer] of recorded) {
@@ -340,6 +344,45 @@ test("a chain that answers no Query is read from what the server recorded of its
     }
   }
   assert.deepEqual(new Set(read), new Set(["last"]), "the Run that was described");
+});
+
+test("the Signals of a last Run's commit are read from their first offer backwards, and a repeated attempt goes on where the last one stood", async () => {
+  const scheduled = (name: string, request: unknown) =>
+    ({ activityTaskScheduledEventAttributes: { activityType: { name }, input: { payloads: [defaultPayloadConverter.toPayload(request)] } } });
+  const offer = (revision: number, told: unknown) => scheduled("emitPopulation", { population: "p", reference: { revision }, handedBack: null, told });
+  const events = [startedWith(byCaller), completed, offer(1, held), offer(2, { ...held, intents: [] }), scheduled("registerPopulation", { reference: { revision: 1 }, told: held }), offer(1, null), {}, {}];
+  const pages: number[] = [];
+  const page = (all: readonly object[], token: Uint8Array | null, note: (from: number) => void) => {
+    const from = token?.[0] ?? 0;
+    note(from);
+    return { history: { events: all.slice(from, from + 1) }, nextPageToken: from + 1 < all.length ? Uint8Array.of(from + 1) : new Uint8Array() };
+  };
+  type Asked = { readonly nextPageToken: Uint8Array | null };
+  const attempt = async (heartbeatDetails: unknown, until = Infinity) => {
+    pages.length = 0;
+    const client = closedChain({ lastRun: new Map(), ledger: { get: () => { throw failures[0]!; } } as unknown as ReadonlyMap<string, unknown> });
+    Object.assign(client.workflowService, {
+      getWorkflowExecutionHistory: async ({ nextPageToken }: Asked) => page(events, nextPageToken, () => undefined),
+      getWorkflowExecutionHistoryReverse: async ({ nextPageToken }: Asked) => page(events.toReversed(), nextPageToken, (from) => { pages.push(from); }),
+    });
+    const environment = new MockActivityEnvironment({ heartbeatDetails }, { client });
+    const places: unknown[] = [];
+    environment.on("heartbeat", (place: unknown) => {
+      places.push(place);
+      if (places.length === until) environment.cancel();
+    });
+    const answer = environment.run(createPopulationActivities().readPopulationIntents, requests.readPopulationIntents);
+    return { answer: await answer.catch((error: unknown) => error), places, pages: [...pages] };
+  };
+  const whole = await attempt(undefined);
+  assert.deepEqual([whole.answer, whole.pages], [held, [0, 1, 2, 3, 4, 5]]);
+  const cut = await attempt(undefined, 3);
+  assert.ok(cut.answer instanceof CancelledFailure);
+  const left = defaultPayloadConverter.fromPayload(defaultPayloadConverter.toPayload(cut.places.at(-1))) as { readonly runId: string };
+  assert.deepEqual(cut.pages, [0, 1, 2], "a cancelled attempt asks no more");
+  const next = await attempt(left);
+  assert.deepEqual([next.answer, next.pages], [held, [3, 4, 5]]);
+  assert.deepEqual((await attempt({ ...left, runId: "another" })).pages, whole.pages, "a place in another Run says nothing");
 });
 
 test("a last Run that Temporal removes while it is read is no evidence that it took nothing", async () => {

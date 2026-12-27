@@ -387,6 +387,30 @@ test("callers woken by one job of an activation wait on when its next job opens 
   await answersOnlyOnceRegistered(opening);
 });
 
+test("the first offer of Signals in the Run that threw them holds them, and no later offer or Run repeats them", async () => {
+  const run = hold(startOf(await boundarySequenceThrowing("Z", ["B", []], ["U", []], ["H1", []], ["H2", ["M"]])));
+  await run.settle();
+  run.named(completing("B"));
+  await run.settle();
+  const offer = () => {
+    const [activity] = run.activities;
+    assert.equal(activity?.name, "emitPopulation");
+    return activity.request as import("../src/population-contract.ts").EmitRequest;
+  };
+  const first = offer();
+  assert.equal(first.told?.intents.length, first.reference.count);
+  run.activities[0]!.answer({ kind: "deferred", run: "X" });
+  await run.settle();
+  run.update("emitWake", { run: "X", revisions: [first.reference.revision] });
+  await run.settle();
+  assert.deepEqual([offer().reference, offer().told], [first.reference, null], "offered again");
+  run.run.info.continueAsNewSuggested = true;
+  run.activities[0]!.answer({ kind: "deferred", run: "Y" });
+  await run.settle();
+  assert.equal(run.continued()?.kind, "continue");
+  assert.deepEqual([offer().reference, offer().told], [first.reference, null], "the next Run was handed them");
+});
+
 test("an input sent again to the next Run waits like the first, and is answered so though the chain halted", async () => {
   const run = hold(startOf(await boundarySequenceThrowing("Z", ["B", []], ["U", []], ["H1", []], ["H2", ["M"]])));
   await run.settle();

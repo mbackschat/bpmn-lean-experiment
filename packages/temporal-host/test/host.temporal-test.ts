@@ -16,7 +16,7 @@ import { after, before, test } from "node:test";
 import { assembleProgram, kernelProfileOptions, readKernelProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
 import { admit, decodeProgram, runScenario as runKernelScenario, startedInstanceId, timerInstanceId } from "@bpmn-lean/kernel";
 import { Context } from "@temporalio/activity";
-import { ApplicationFailure, QueryNotRegisteredError, ServiceError, WorkflowNotFoundError, WorkflowUpdateFailedError, WorkflowUpdateStage, isGrpcServiceError, type WorkflowHandle } from "@temporalio/client";
+import { ApplicationFailure, Client, QueryNotRegisteredError, ServiceError, WorkflowNotFoundError, WorkflowUpdateFailedError, WorkflowUpdateStage, isGrpcServiceError, type WorkflowHandle } from "@temporalio/client";
 import { MockActivityEnvironment, type TestWorkflowEnvironment } from "@temporalio/testing";
 import { Worker } from "@temporalio/worker";
 
@@ -659,6 +659,33 @@ for (const [how, close, serving, refusal] of unreadable) {
     }, queue);
   });
 }
+
+// The server gives a history from its end by a call of its own, here over a Worker's connection as the Activity makes it.
+test("closed scan: the Signals of a terminated chain whose replay fails are read from the offer its last Run made of them", async () => {
+  const queue = `${taskQueue}-offered-${randomUUID()}`;
+  const id = workflowId("offered");
+  const activities = { ...createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 }),
+    registerPopulation: async () => ({ kind: "current" }), emitPopulation: async () => ({ kind: "accepted" }) };
+  const worker = await Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(), activities });
+  const processes = new ProcessClient(environment.client, queue);
+  const workersClient = new Client({ connection: environment.nativeConnection, namespace: environment.client.options.namespace });
+  const owed = (revision: number) => new MockActivityEnvironment(undefined, { client: workersClient }).run(createPopulationActivities().readPopulationIntents, { workflowId: id, revision });
+  const { revision, held } = await worker.runUntil(async () => {
+    assert.equal((await processes.start({ workflowId: id, program: closing.receiver, config: { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null },
+      population: { population: "nobody", deploymentId: 1 }, start: { kind: "start", commandId: "start", instanceId, variables: [] } })).outcome, "committed");
+    const { outcome, revision } = await processes.deliver(id, { kind: "deliver", commandId: "deliver-first",
+      occurrence: { processInstanceId: instanceId, elementId: "First", activation: 1 },
+      trigger: { kind: "message", channel: { kind: "directMessage", messageId: "N" } } });
+    if (outcome !== "committed" || revision === null) throw new Error(outcome);
+    return { revision, held: await owed(revision) };
+  });
+  assert.equal(held?.intents.length, 1);
+  await environment.client.workflow.getHandle(id).terminate("its Worker cannot run it");
+  await (await brokenWorkerOf(queue)).runUntil(async () => {
+    await assert.rejects(processes.hostView(id), QueryNotRegisteredError);
+    assert.deepEqual(await owed(revision), held);
+  });
+});
 
 /** How often the current Run of `id` accepted the Update `updateId`. */
 const acceptedByLastRun = async (id: string, updateId: string): Promise<number> => (await environment.client.workflow.getHandle(id).fetchHistory()).events

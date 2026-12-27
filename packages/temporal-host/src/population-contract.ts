@@ -277,6 +277,11 @@ export interface EmitRequest {
   readonly population: string;
   readonly reference: EmitReference;
   readonly handedBack: string | null;
+  /**
+   * The Signals themselves in the first offer that the Run which committed them makes, so that its history holds them once
+   * no Worker can replay it (`intentsRecorded`); `null` in every other. The ingress is sent the reference alone.
+   */
+  readonly told: HeldIntents | null;
 }
 
 /**

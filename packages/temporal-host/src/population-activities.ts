@@ -46,6 +46,7 @@ import {
   registryShardWorkflowType,
   type CommandRecordArgs,
   type DeploymentArgs,
+  type EmitRequest,
   type HeldIntents,
   type KeyShardArgs,
   type PopulationActivities,
@@ -70,6 +71,7 @@ import { readPages } from "./capacity.js";
 import { answerIn } from "./chain-candidate.js";
 import type { JsonValue, ReachOutcome } from "./port.js";
 import { populationStartMemo } from "./process-port.js";
+import type { ReadPlaces } from "./run-history.js";
 import {
   deploymentConditionalStartsQuery,
   deploymentMessageStartsQuery,
@@ -385,12 +387,29 @@ async function startRecorded({ args, tasked, taken }: ClosedRun): Promise<ReachO
   }
 }
 
-/** The Signals the chain owes for its commit at `revision`, `null` for none. A commit of the last Run left them in its state alone. */
-async function intentsRecorded({ args, tasked, taken }: ClosedRun, revision: number): Promise<HeldIntents | null | undefined> {
+/**
+ * The Signals the chain owes for its commit at `revision`, `null` for none. The ingress knows of them by an offer alone, and
+ * the first offer of a commit of the last Run holds them.
+ */
+async function intentsRecorded({ args, tasked, taken, requested }: ClosedRun, revision: number): Promise<HeldIntents | null | undefined> {
   if ((await taken(settledUpdateId(revision))).kind !== "never") return null;
-  if (args.kind !== RunKind.Continue) return tasked ? undefined : null;
-  const emit = args.carry.emits.find((owed) => owed.revision === revision);
-  return emit !== undefined ? emit.held : tasked && revision > args.cursor.revision ? undefined : null;
+  if (args.kind === RunKind.Continue) {
+    const emit = args.carry.emits.find((owed) => owed.revision === revision);
+    if (emit !== undefined) return emit.held;
+    if (revision <= args.cursor.revision) return null;
+  }
+  if (!tasked) return null;
+  const offer = await requested<EmitRequest>("emitPopulation", ({ reference, told }) => reference.revision === revision && told !== null, heartbeats());
+  return offer?.told ?? undefined;
+}
+
+/** The places an Activity's attempts leave for the next one in their heartbeats, which the server keeps. */
+function heartbeats(): ReadPlaces {
+  const context = Context.current();
+  return { left: context.info.heartbeatDetails, leave: (place) => {
+    context.heartbeat(place);
+    unlessCancelled();
+  } };
 }
 
 /** What the closed chain `workflowId` tells of its population start, `null` when none made it. */
