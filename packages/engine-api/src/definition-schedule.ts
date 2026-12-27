@@ -3,14 +3,17 @@
  * start of a registered definition version through the population, whose kernel decides whether it starts an instance
  * ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)). The occurrence is named by its
  * due instant, which must be one of the kernel's occurrences counted from the deployment's deploy time
- * (`timer-occurrence-unknown`). Every operation recompiles the stored bytes and checks the selected Timer start, so the
- * stored Schedule is compared with what the definition produces now; its memo carries the firing's intent.
+ * (`timer-occurrence-unknown`). Creating a Schedule afresh recompiles the stored bytes and needs the compiled program to
+ * be the registered one. A Schedule once reserved fires the registered program whatever the engine compiles later, so
+ * recovering, reading and pausing it compile nothing: they compare the stored Schedule with the version's registration,
+ * whose program digest its memo's intent carries.
  *
  * A Schedule whose action ran reports the firing's verdict: the instance it started under the kernel-derived identity,
  * or the kernel's refusal (a redeploy supersedes the deployment, `timer-start-superseded`; another firing consumed the
  * occurrence, `timer-start-occurrence-consumed`). From the action's start until the firing answers, the Schedule is
  * `firing`.
  */
+import { timerInstanceId } from "@bpmn-lean/kernel";
 import {
   SchedulePhase,
   ScheduleCreation,
@@ -23,10 +26,18 @@ import {
   type TimerFiringArgs,
 } from "@bpmn-lean/temporal-host/host";
 
-import { member, requireWireString, sha256Hex, type EngineFailure, type JsonValue } from "./common.js";
+import {
+  member,
+  requireWireString,
+  sha256Hex,
+  type EngineDefinitionIdentity,
+  type EngineFailure,
+  type EngineSourceOverlayIdentity,
+  type JsonValue,
+} from "./common.js";
+import { engineDeployment, type EngineRegisteredDeployment } from "./definition-deployment.js";
 import {
   EngineDefinitionScheduleIntegrityCode,
-  TimerStartUse,
   occurrenceAt,
   prepareTimerStart,
   type EngineTimerStartDefinitionRequest,
@@ -55,6 +66,25 @@ export type EngineDefinitionScheduleBindingRequest = EngineTimerStartDefinitionR
   dueAtEpochMs: number;
 }>;
 
+/** A Schedule already reserved, named by what the platform stored of it: its version, start event and due instant. */
+export type EngineStoredDefinitionScheduleRequest = Readonly<{
+  host: EngineHost;
+  expectedProcessId: string;
+  /** The deployed version the platform stored the definition under. */
+  version: number;
+  expectedSha256: string;
+  profile: Readonly<{ id: string }>;
+  sourceOverlay?: EngineSourceOverlayIdentity | null;
+  timerStart: Readonly<{ startEventId: string }>;
+  scheduleId: string;
+  dueAtEpochMs: number;
+}>;
+
+export type EngineReservedDefinitionScheduleRequest = EngineStoredDefinitionScheduleRequest & Readonly<{
+  /** The instance identity the reservation holds, as `listEngineTimerStartOccurrences` reported it. */
+  processInstanceId: string;
+}>;
+
 export type EngineDefinitionScheduleResult =
   | Readonly<{ status: EngineDefinitionScheduleStatus.Pending | EngineDefinitionScheduleStatus.Firing; paused: boolean }>
   | Readonly<{
@@ -77,34 +107,63 @@ export type EngineDefinitionScheduleAddressRequest = Readonly<{ host: EngineHost
 export async function createBpmnDefinitionSchedule(
   request: EngineDefinitionScheduleBindingRequest,
 ): Promise<EngineDefinitionScheduleResult> {
-  const prepared = await prepare(request, TimerStartUse.Fresh);
-  if ("status" in prepared) return prepared;
-  const created = await request.host.schedules.create({
-    scheduleId: prepared.expected.scheduleId,
-    firing: prepared.firing,
-    memo: prepared.expected.memo,
-  });
-  switch (created) {
-    case ScheduleCreation.Created:
-    case ScheduleCreation.AlreadyExists:
-      return inspect(request.host, prepared, false);
+  const { host } = request;
+  const scheduleId = requireWireString(request.scheduleId, "scheduleId");
+  const dueAtEpochMs = requireInstant(request.dueAtEpochMs);
+  const prepared = await prepareTimerStart(request);
+  if ("refusal" in prepared) return refused(prepared);
+  const occurrence = occurrenceAt(prepared, dueAtEpochMs);
+  if ("code" in occurrence) return { status: EngineDefinitionScheduleStatus.Rejected, failure: occurrence };
+  return createOrCompare(host, expectSchedule(
+    host, scheduleId, prepared.compiled.compilation.definition, prepared.deployment, prepared.startEventId, dueAtEpochMs));
+}
+
+/**
+ * Creates the Schedule a reservation was made for, or finds it already created, after an interruption between the two.
+ * It computes no occurrence: a reservation holds the instance identity of an occurrence the registered program listed,
+ * so a due instant, start event or registration that does not give this identity is not the reserved one, and nothing is
+ * created.
+ */
+export async function recoverBpmnDefinitionSchedule(
+  request: EngineReservedDefinitionScheduleRequest,
+): Promise<EngineDefinitionScheduleResult> {
+  const { host } = request;
+  const processInstanceId = requireWireString(request.processInstanceId, "processInstanceId");
+  const reserved = await storedSchedule(request);
+  if ("status" in reserved) return reserved;
+  const { deploymentId, startEvent, dueMs } = reserved.firing;
+  if (timerInstanceId(deploymentId, startEvent, dueMs) !== processInstanceId) {
+    return integrityFailure(EngineDefinitionScheduleIntegrityCode.OccurrenceDrift,
+      "The reserved instance identity is not the one the version's registration gives the start event and due instant, so " +
+      "no Schedule was created for it. One created earlier was left as it is and can still fire.");
   }
+  return createOrCompare(host, reserved);
 }
 
 export async function inspectBpmnDefinitionSchedule(
-  request: EngineDefinitionScheduleBindingRequest,
+  request: EngineStoredDefinitionScheduleRequest,
 ): Promise<EngineDefinitionScheduleResult> {
-  const prepared = await prepare(request, TimerStartUse.Stored);
-  return "status" in prepared ? prepared : inspect(request.host, prepared, false);
+  const { host } = request;
+  const stored = await storedSchedule(request);
+  return "status" in stored ? stored : inspect(host, stored, false);
 }
 
+/** Pauses the Schedule once its immutable part is the expected one, so that no other Schedule is ever paused. */
 export async function pauseBpmnDefinitionSchedule(
-  request: EngineDefinitionScheduleBindingRequest,
+  request: EngineStoredDefinitionScheduleRequest,
 ): Promise<EngineDefinitionScheduleResult> {
-  const prepared = await prepare(request, TimerStartUse.Stored);
-  if ("status" in prepared) return prepared;
-  await request.host.schedules.pause(prepared.expected.scheduleId);
-  return inspect(request.host, prepared, true);
+  const { host } = request;
+  const stored = await storedSchedule(request);
+  if ("status" in stored) return stored;
+  const found = await host.schedules.describe(stored.expected.scheduleId);
+  if (found === null) return scheduleMissing();
+  const assessment = assessSchedule(found, stored.expected);
+  if (assessment.phase === SchedulePhase.Drift) {
+    return integrityFailure(EngineDefinitionScheduleIntegrityCode.ScheduleDrift,
+      `${assessment.evidence} The Schedule was not paused and can still fire.`);
+  }
+  await host.schedules.pause(stored.expected.scheduleId);
+  return inspect(host, stored, true);
 }
 
 export function deleteBpmnDefinitionSchedule(request: EngineDefinitionScheduleAddressRequest): Promise<void> {
@@ -113,31 +172,52 @@ export function deleteBpmnDefinitionSchedule(request: EngineDefinitionScheduleAd
 
 type PreparedSchedule = Readonly<{ firing: TimerFiringArgs; expected: ExpectedSchedule }>;
 
-async function prepare(request: EngineDefinitionScheduleBindingRequest, use: TimerStartUse):
+/** The Schedule the version's registration and the stored occurrence determine, whatever the stored bytes compile to now. */
+async function storedSchedule(request: EngineStoredDefinitionScheduleRequest):
   Promise<PreparedSchedule | EngineDefinitionScheduleResult> {
+  const { host } = request;
   const scheduleId = requireWireString(request.scheduleId, "scheduleId");
-  const dueAtEpochMs = request.dueAtEpochMs;
-  if (!Number.isSafeInteger(dueAtEpochMs) || dueAtEpochMs < 0) throw new RangeError("dueAtEpochMs must be a non-negative safe integer");
-  const prepared = await prepareTimerStart(request, use);
-  if ("refusal" in prepared) return refused(prepared);
-  const occurrence = occurrenceAt(prepared, dueAtEpochMs);
-  if ("code" in occurrence) return { status: EngineDefinitionScheduleStatus.Rejected, failure: occurrence };
+  const dueAtEpochMs = requireInstant(request.dueAtEpochMs);
+  const startEventId = requireWireString(request.timerStart.startEventId, "timerStart.startEventId");
+  const overlay = request.sourceOverlay ?? null;
+  const definition: EngineDefinitionIdentity = {
+    ref: {
+      definitionKey: requireWireString(request.expectedProcessId, "expectedProcessId"),
+      version: request.version,
+      sha256: requireWireString(request.expectedSha256, "expectedSha256"),
+    },
+    profile: requireWireString(request.profile.id, "profile.id"),
+    sourceOverlay: overlay === null ? null : { id: overlay.id, sha256: overlay.sha256 },
+  };
+  const deployment = await engineDeployment(host, definition);
+  if ("code" in deployment) {
+    return { status: EngineDefinitionScheduleStatus.Rejected, failure: {
+      code: deployment.code,
+      evidence: "No population registration holds the Schedule's definition version, so there is nothing to compare the " +
+        "Schedule with. It was left as it is and can still fire.",
+    } };
+  }
+  return expectSchedule(host, scheduleId, definition, deployment, startEventId, dueAtEpochMs);
+}
+
+/** The one Schedule that fires the occurrence of `startEventId` due at `dueAtEpochMs` under `deployment`. */
+function expectSchedule(host: EngineHost, scheduleId: string, definition: EngineDefinitionIdentity,
+  deployment: EngineRegisteredDeployment, startEventId: string, dueAtEpochMs: number): PreparedSchedule {
   const firing: TimerFiringArgs = {
-    population: prepared.population,
-    config: engineHostConfig(request.host),
-    deploymentId: prepared.deployment.deploymentId,
-    startEvent: prepared.startEventId,
+    population: host.population.population,
+    config: engineHostConfig(host),
+    deploymentId: deployment.deploymentId,
+    startEvent: startEventId,
     dueMs: dueAtEpochMs,
   };
   const workflowIdBase = timerFiringWorkflowId(firing.population, firing.deploymentId, firing.startEvent, firing.dueMs);
-  const definition = prepared.compiled.compilation.definition;
   const content = {
     protocol: engineTimerStartProtocol,
     workflowIdBase,
     workflowType: timerFiringWorkflowType,
-    taskQueue: request.host.taskQueue,
+    taskQueue: host.taskQueue,
     definition,
-    programSha256: sha256Hex(canonicalJson(prepared.compiled.program)),
+    programSha256: deployment.programSha256,
     firing,
   };
   return {
@@ -146,7 +226,7 @@ async function prepare(request: EngineDefinitionScheduleBindingRequest, use: Tim
       scheduleId,
       dueAtEpochMs,
       workflowIdBase,
-      taskQueue: request.host.taskQueue,
+      taskQueue: host.taskQueue,
       memo: {
         intent: { protocol: engineTimerStartProtocol, intentSha256: sha256Hex(canonicalJson(content)) },
         definition: definition as unknown as JsonValue,
@@ -155,11 +235,27 @@ async function prepare(request: EngineDefinitionScheduleBindingRequest, use: Tim
   };
 }
 
+function requireInstant(dueAtEpochMs: number): number {
+  if (!Number.isSafeInteger(dueAtEpochMs) || dueAtEpochMs < 0) throw new RangeError("dueAtEpochMs must be a non-negative safe integer");
+  return dueAtEpochMs;
+}
+
+async function createOrCompare(host: EngineHost, prepared: PreparedSchedule): Promise<EngineDefinitionScheduleResult> {
+  const created = await host.schedules.create({
+    scheduleId: prepared.expected.scheduleId,
+    firing: prepared.firing,
+    memo: prepared.expected.memo,
+  });
+  switch (created) {
+    case ScheduleCreation.Created:
+    case ScheduleCreation.AlreadyExists:
+      return inspect(host, prepared, false);
+  }
+}
+
 async function inspect(host: EngineHost, prepared: PreparedSchedule, expectedPaused: boolean): Promise<EngineDefinitionScheduleResult> {
   const stored = await host.schedules.describe(prepared.expected.scheduleId);
-  if (stored === null) {
-    return integrityFailure(EngineDefinitionScheduleIntegrityCode.ScheduleMissing, "No Temporal Schedule holds the identifier.");
-  }
+  if (stored === null) return scheduleMissing();
   const assessment = assessSchedule(stored, prepared.expected);
   switch (assessment.phase) {
     case SchedulePhase.Drift:
@@ -241,6 +337,10 @@ function refused(prepared: TimerStartRefusal): EngineDefinitionScheduleResult {
     status: prepared.refusal === "rejected" ? EngineDefinitionScheduleStatus.Rejected : EngineDefinitionScheduleStatus.IntegrityFailure,
     failure: prepared.failure,
   };
+}
+
+function scheduleMissing(): EngineDefinitionScheduleResult {
+  return integrityFailure(EngineDefinitionScheduleIntegrityCode.ScheduleMissing, "No Temporal Schedule holds the identifier.");
 }
 
 function integrityFailure(code: EngineDefinitionScheduleIntegrityCode, evidence: string): EngineDefinitionScheduleResult {

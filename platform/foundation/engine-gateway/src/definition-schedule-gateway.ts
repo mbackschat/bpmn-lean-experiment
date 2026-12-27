@@ -1,21 +1,23 @@
 /**
  * Product 2's representation-free Timer start Schedule host: a Schedule fires one occurrence of a stored version's
  * Timer start, named by its canonical UTC due instant, which must be one of the engine's occurrences
- * (`timer-occurrence-unknown`); the instance it starts takes the engine's identity, which `occurrences` reports.
+ * (`timer-occurrence-unknown`); the instance it starts takes the engine's identity, which `occurrences` reports. Only
+ * `occurrences`, which every reservation is made from, compiles the stored bytes; the operations on a reserved Schedule
+ * go by the version's registration, so they stay possible after the engine compiles the bytes otherwise.
  */
 import {
   EngineDefinitionCompilationStatus,
   EngineDefinitionScheduleStatus,
   EngineTimerStartOccurrencesStatus,
   compileBpmnDefinition,
-  createBpmnDefinitionSchedule,
   deleteBpmnDefinitionSchedule,
   inspectBpmnDefinitionSchedule,
   listEngineTimerStartOccurrences,
   pauseBpmnDefinitionSchedule,
+  recoverBpmnDefinitionSchedule,
   serializeEngineProcessLocator,
-  type EngineDefinitionScheduleBindingRequest,
   type EngineDefinitionScheduleResult,
+  type EngineReservedDefinitionScheduleRequest,
   type EngineSourceOverlayIdentity,
   type EngineSourceOverlaySelection,
   type EngineTimerStartDefinitionRequest,
@@ -104,13 +106,14 @@ export type DefinitionScheduleHostResult =
 export interface DefinitionScheduleHost {
   validateDefinition(request: DefinitionScheduleValidationRequest): Promise<DefinitionScheduleValidationResult>;
   occurrences(request: DefinitionTimerOccurrencesRequest): Promise<DefinitionTimerOccurrencesResult>;
+  /** Creates the Schedule of a reserved occurrence, or finds it already created. */
   createOrCompare(request: DefinitionScheduleHostRequest): Promise<DefinitionScheduleHostResult>;
   inspect(request: DefinitionScheduleHostRequest): Promise<DefinitionScheduleHostResult>;
   pause(request: DefinitionScheduleHostRequest): Promise<DefinitionScheduleHostResult>;
   delete(request: DefinitionScheduleHostRequest): Promise<void>;
 }
 
-type ScheduleOperation = (request: EngineDefinitionScheduleBindingRequest) => Promise<EngineDefinitionScheduleResult>;
+type ScheduleOperation = (request: EngineReservedDefinitionScheduleRequest) => Promise<EngineDefinitionScheduleResult>;
 
 export class BpmnDefinitionScheduleGateway implements DefinitionScheduleHost {
   readonly #context: GatewayContext;
@@ -168,7 +171,7 @@ export class BpmnDefinitionScheduleGateway implements DefinitionScheduleHost {
   }
 
   createOrCompare(request: DefinitionScheduleHostRequest): Promise<DefinitionScheduleHostResult> {
-    return this.#bound(request, createBpmnDefinitionSchedule);
+    return this.#bound(request, recoverBpmnDefinitionSchedule);
   }
 
   inspect(request: DefinitionScheduleHostRequest): Promise<DefinitionScheduleHostResult> {
@@ -185,9 +188,19 @@ export class BpmnDefinitionScheduleGateway implements DefinitionScheduleHost {
 
   async #bound(request: DefinitionScheduleHostRequest, operation: ScheduleOperation): Promise<DefinitionScheduleHostResult> {
     const dueAtEpochMs = parseUtcInstant(request.dueAt, "dueAt");
-    const selected = await this.#selected(request);
-    if ("evidence" in selected) return { phase: DefinitionScheduleHostPhase.IntegrityFailure, evidence: selected.evidence };
-    const result = mapHostResult(await operation({ ...selected, scheduleId: request.hostScheduleId, dueAtEpochMs }));
+    const { definition } = request;
+    const result = mapHostResult(await operation({
+      host: this.#context.host,
+      expectedProcessId: definition.processId,
+      version: definition.version,
+      expectedSha256: definition.source.sha256,
+      profile: { id: definition.semanticProfile },
+      sourceOverlay: request.sourceOverlay ?? null,
+      timerStart: { startEventId: request.timerStart.startEventId },
+      scheduleId: request.hostScheduleId,
+      dueAtEpochMs,
+      processInstanceId: request.processInstanceId,
+    }));
     if (result.phase === DefinitionScheduleHostPhase.Started && result.processInstanceId !== request.processInstanceId) {
       return {
         phase: DefinitionScheduleHostPhase.IntegrityFailure,

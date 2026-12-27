@@ -1,3 +1,6 @@
+import { recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
+import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
+
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type {
@@ -79,13 +82,14 @@ export class DefinitionScheduleService {
     }
 
     const loaded = await this.#loadDefinition(reference);
+    if (previous !== null) {
+      // A reserved row keeps the occurrence it was made for, whatever the engine compiles the document to now.
+      requireSameScheduleIntent(previous, loaded.definition, previous.timerStart, dueAt);
+      const record = await this.#reconcile(previous, loaded.bytes);
+      return { created: false, schedule: projectDefinitionSchedule(record) };
+    }
     const timerStart = await this.#validateDefinition(loaded);
     const current = await this.#dependencies.schedules.get(reference);
-    if (previous !== null && current === null) {
-      throw new DefinitionScheduleIntegrityError(
-        "reserved schedule disappeared during definition validation",
-      );
-    }
     if (current !== null) {
       requireSameScheduleIntent(current, loaded.definition, timerStart, dueAt);
     } else if (Date.parse(dueAt) <= this.#dependencies.now()) {
@@ -179,10 +183,16 @@ export class DefinitionScheduleService {
     }
   }
 
-  async reconcileAll(): Promise<void> {
-    for (const candidate of await this.#dependencies.schedules.listForReconciliation()) {
-      await this.reconcileSchedule(candidate.reference);
-    }
+  /**
+   * Recovers every open Schedule of a local platform once, at its start, within a bounded wait. A row that cannot be
+   * recovered is reported and stays as it is stored, and the platform starts.
+   */
+  async reconcileAll(options: StartRecoveryOptions): Promise<void> {
+    await recoverAtStart(
+      await this.#dependencies.schedules.listForReconciliation(),
+      (candidate) => this.reconcileSchedule(candidate.reference),
+      options,
+    );
   }
 
   /** Re-reads one exact Schedule identity before performing any host work. */

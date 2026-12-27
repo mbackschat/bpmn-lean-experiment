@@ -195,8 +195,9 @@ export function programSha256(compiled: CompiledDefinition): string {
 export function programChanged(registered: Readonly<{ programSha256: string }>, compiledSha256: string): EngineFailure | null {
   return registered.programSha256 === compiledSha256 ? null : {
     code: engineProgramChangedCode,
-    evidence: "The engine now compiles the definition version to another program than the registered one, so nothing " +
-      "started. Deploy the document again and start the new version.",
+    evidence: "The engine now compiles the definition version to another program than the registered one, so it refused " +
+      "this request. Deploy the document again and start the new version. What the version started or scheduled before " +
+      "keeps running the registered program.",
   };
 }
 

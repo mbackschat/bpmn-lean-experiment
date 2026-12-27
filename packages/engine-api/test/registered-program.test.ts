@@ -29,6 +29,7 @@ import {
   prepareBpmnDefinitionMessageStart,
   prepareBpmnDefinitionVersionStart,
   publishEngineMessage,
+  recoverBpmnDefinitionSchedule,
   registerEngineDeployment,
   startBpmnDefinitionMessageStart,
   startBpmnDefinitionVersion,
@@ -166,20 +167,76 @@ test("a Timer start computed from another program lists no occurrence and create
   assert.deepEqual(host.schedules.created, []);
 });
 
-test("a Schedule created before the change is still read and stopped", async () => {
-  const host = testHost();
+/** The one occurrence of the scenario's Timer start, reserved as Schedule `s` before the engine changes. */
+async function reserved(host: EngineHost) {
   const model = await deployed(await stored(host, "timer-start-event/process.bpmn"));
   const [start] = model.expectedStarts;
   if (start?.schedule == null) throw new Error("no Timer start");
-  const schedule = {
-    ...model, timerStart: { startEventId: start.startEventId, schedule: start.schedule }, scheduleId: "s", dueAtEpochMs: 2_000 };
-  assert.equal((await createBpmnDefinitionSchedule(schedule)).status, EngineDefinitionScheduleStatus.Pending);
-  const changed = { ...schedule, profile: changedProfile };
-  for (const read of [await inspectBpmnDefinitionSchedule(changed), await pauseBpmnDefinitionSchedule(changed)]) {
-    assert.equal(read.status === EngineDefinitionScheduleStatus.IntegrityFailure && read.failure.code,
-      EngineDefinitionScheduleIntegrityCode.ScheduleDrift);
+  return {
+    ...model, timerStart: { startEventId: start.startEventId, schedule: start.schedule }, scheduleId: "s", dueAtEpochMs: 2_000,
+    processInstanceId: "timer:1:1:15:TimerStart_PT1S:2000",
+  };
+}
+
+const pending = (paused: boolean) => ({ status: EngineDefinitionScheduleStatus.Pending, paused });
+/** What an engine that no longer reads the document, or reads no Timer start in it, has to go on. */
+const withoutTimer = { expectedStarts: [], bytes: new Uint8Array() };
+
+test("a Schedule created before the change is still read, recovered and paused", async () => {
+  const host = testHost();
+  const schedule = await reserved(host);
+  assert.deepEqual(await createBpmnDefinitionSchedule(schedule), pending(false));
+  const changed = { ...schedule, ...withoutTimer, profile: changedProfile };
+  assert.deepEqual(await inspectBpmnDefinitionSchedule(changed), pending(false));
+  assert.deepEqual(await recoverBpmnDefinitionSchedule(changed), pending(false));
+  assert.equal(host.schedules.created.length, 1);
+  assert.deepEqual(await pauseBpmnDefinitionSchedule(changed), pending(true));
+});
+
+test("a reserved Schedule the host never got is created as it would have been before the change", async () => {
+  const [before, after] = [testHost(), testHost()];
+  await createBpmnDefinitionSchedule(await reserved(before));
+  assert.deepEqual(await recoverBpmnDefinitionSchedule({ ...await reserved(after), ...withoutTimer, profile: changedProfile }), pending(false));
+  assert.deepEqual(after.schedules.created, before.schedules.created);
+});
+
+test("a reservation its registration does not explain creates nothing and says so", async () => {
+  const host = testHost();
+  const schedule = await reserved(host);
+  for (const [other, code] of [
+    [{ dueAtEpochMs: 3_000 }, EngineDefinitionScheduleIntegrityCode.OccurrenceDrift],
+    [{ timerStart: { startEventId: "Other" } }, EngineDefinitionScheduleIntegrityCode.OccurrenceDrift],
+    [{ version: 2 }, "definition-not-deployed"],
+  ] as const) {
+    const answer = await recoverBpmnDefinitionSchedule({ ...schedule, ...other });
+    assert.equal("failure" in answer && answer.failure.code, code);
   }
-  assert.equal((await host.schedules.describe("s"))?.paused, true);
+  assert.deepEqual(host.schedules.created, []);
+});
+
+test("a stored Schedule that is not the reserved one is drift, and stopping it leaves it running", async () => {
+  const host = testHost();
+  const schedule = await reserved(host);
+  await createBpmnDefinitionSchedule(schedule);
+  const asCreated = host.schedules.stored;
+  for (const drift of [{ memo: { intent: "other" } }, { taskQueue: "other" }, { startAtEpochMs: 9_000 }, { workflowId: "other" }]) {
+    host.schedules.stored = (created) => ({ ...asCreated(created) ?? assert.fail("no Schedule"), ...drift });
+    for (const operation of [inspectBpmnDefinitionSchedule, recoverBpmnDefinitionSchedule, pauseBpmnDefinitionSchedule]) {
+      const answer = await operation({ ...schedule, profile: changedProfile });
+      assert.equal("failure" in answer && answer.failure.code, EngineDefinitionScheduleIntegrityCode.ScheduleDrift);
+      if (operation === pauseBpmnDefinitionSchedule) assert.match("failure" in answer ? answer.failure.evidence : "", /can still fire/u);
+    }
+  }
+  assert.equal((await host.schedules.describe("s"))?.paused, false);
+});
+
+test("the refusal of a changed program claims nothing about what the version started or scheduled before", async () => {
+  const host = testHost();
+  const schedule = await reserved(host);
+  await createBpmnDefinitionSchedule(schedule);
+  const refused = await createBpmnDefinitionSchedule({ ...schedule, profile: changedProfile });
+  assert.equal(refused.status === EngineDefinitionScheduleStatus.Rejected && refused.failure.code, programChanged);
+  assert.doesNotMatch("failure" in refused ? refused.failure.evidence : "", /nothing started/u);
 });
 
 test("a published Message starts the registered program, whatever the engine compiles now", async () => {

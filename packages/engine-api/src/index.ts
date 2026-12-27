@@ -140,9 +140,12 @@ export {
   engineTimerStartProtocol,
   inspectBpmnDefinitionSchedule,
   pauseBpmnDefinitionSchedule,
+  recoverBpmnDefinitionSchedule,
   type EngineDefinitionScheduleAddressRequest,
   type EngineDefinitionScheduleBindingRequest,
   type EngineDefinitionScheduleResult,
+  type EngineReservedDefinitionScheduleRequest,
+  type EngineStoredDefinitionScheduleRequest,
 } from "./definition-schedule.js";
 export {
   EngineDefinitionScheduleIntegrityCode,

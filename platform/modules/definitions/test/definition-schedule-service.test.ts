@@ -64,7 +64,7 @@ test("restart resumes durable cancelling after a crash following pause", async (
   );
 
   const restarted = fixture.restartedService();
-  await restarted.reconcileAll();
+  await restarted.reconcileAll({ reportFailure: assert.ifError });
   const recovered = await restarted.get(reference());
   assert.equal(recovered?.status, DefinitionScheduleState.Cancelled);
   assert.equal(fixture.host.pauseCalls.length, 2);
@@ -116,7 +116,7 @@ test("restart completes terminal cleanup after a successful delete response is l
   );
   assert.equal((await fixture.schedules.get(reference()))?.cleanupComplete, false);
 
-  await fixture.restartedService().reconcileAll();
+  await fixture.restartedService().reconcileAll({ reportFailure: assert.ifError });
 
   assert.equal((await fixture.schedules.get(reference()))?.cleanupComplete, true);
   assert.equal(fixture.host.deleteCalls.length, 2);
@@ -269,7 +269,7 @@ test("an unanswered firing keeps the schedule scheduled, and a cancellation it w
     processInstanceId: instanceId,
     processLocator: "bpmn-process-work-v1:opaque-fired",
   });
-  await fixture.restartedService().reconcileAll();
+  await fixture.restartedService().reconcileAll({ reportFailure: assert.ifError });
   assert.equal((await fixture.schedules.get(reference()))?.state, DefinitionScheduleState.Started);
 });
 

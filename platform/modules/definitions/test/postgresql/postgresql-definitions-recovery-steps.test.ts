@@ -55,6 +55,7 @@ import {
   subscriber,
 } from "./support/definitions-recovery-step-fixture.ts";
 import { overlayBytes, overlayIdentity, registerRetainedOverlayRecoveryContract } from "../support/definitions-repository-contract.ts";
+import { registerScheduleEngineChangeContract } from "../support/definition-schedule-engine-change-contract.ts";
 import { readyStart, testDeployment } from "../support/direct-start-host.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -281,6 +282,30 @@ if (baseUrl === undefined) {
     assert.equal(deleteCalls, 1);
     assert.equal((await schedules.get(record.reference))?.cleanupComplete, true);
     assert.equal(await confirmed.get(record.identity.processInstanceId), null);
+  });
+
+  registerScheduleEngineChangeContract("the shared platform", async (metadata, bytes) => {
+    await resetDatabase(runtime);
+    await artifacts.put({ sha256: metadata.source.sha256, bytes });
+    const definitions = new PostgresqlDefinitionRepository(runtime);
+    const definition = await definitions.allocateNext(metadata);
+    const schedules = new PostgresqlDefinitionScheduleRepository(runtime);
+    return {
+      definition, definitions, artifacts, schedules,
+      recover: async (_service, host) => {
+        const recovery = new PostgresqlDefinitionScheduleRecoveryStep({ runtime, artifacts, host });
+        const [row] = await schedules.listForDefinition(definition);
+        assert.ok(row !== undefined);
+        // Each step settles one transition; no row of the contract needs more than these.
+        for (let step = 0; step < 4; step += 1) {
+          const prepared = await recovery.prepare(scheduleKey(row));
+          if (prepared.kind !== PostgresqlDefinitionsRecoveryStepKind.Complete) return [prepared];
+          await apply(runtime, prepared);
+        }
+        return [];
+      },
+      close: async () => undefined,
+    };
   });
 
   async function retainedSchedule(operation: "createOrCompare" | "inspect") {

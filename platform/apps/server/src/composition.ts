@@ -325,7 +325,14 @@ async function createLocalPlatformServer(
       confirmedInstances,
       locators: engineRuntime.processWork,
     });
-    await scheduleService.reconcileAll();
+    await scheduleService.reconcileAll({
+      reportFailure: (error) => reportInternalFailure({
+        route: "definitionScheduleRecovery",
+        method: "START",
+        path: "/api/v1/definitions",
+        error,
+      }),
+    });
     const publicationService = new MessageStartPublicationService({
       artifacts,
       definitions: repository,

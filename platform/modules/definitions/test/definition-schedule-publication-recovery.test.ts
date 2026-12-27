@@ -74,7 +74,7 @@ test("restart republishes a stored started Schedule after confirmation persisten
         locators: {
           canonicalLocator: () => "unused-canonical",
         },
-      }).reconcileAll();
+      }).reconcileAll({ reportFailure: assert.ifError });
       assert.deepEqual(confirmedPublications, [record.identity.processInstanceId]);
     } finally {
       reopened.close();

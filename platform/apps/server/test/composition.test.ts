@@ -14,6 +14,8 @@ import {
   decodeWorkAuditPage,
   decodeWorkTaskSnapshot,
   DefinitionDeployStatus,
+  definitionScheduleOccurrencesPath,
+  definitionSchedulePath,
   definitionVersionStartPath,
   messageStartPublicationPath,
   workAuditPath,
@@ -32,6 +34,7 @@ import {
 } from "@bpmn-lean/platform-work";
 
 const messageStartSourcePath = new URL("../../../../scenarios/message-start-event/process.bpmn", import.meta.url);
+const timerStartSourcePath = new URL("../../../../scenarios/timer-start-event/process.bpmn", import.meta.url);
 const profilePath = new URL("../../../../profiles/cibseven-2.2.0/profile.json", import.meta.url);
 const metadataSourcePath = new URL(
   "../../../../scenarios/user-task-assignment-form-metadata/process.bpmn",
@@ -453,6 +456,70 @@ test("a restarted server decides a completion whose answer was lost before anyon
       body: { state: "committed", actionId: "complete-1", taskId: open.task.id },
     });
     assert.equal(sent.length, 2);
+  } finally {
+    await runtime.close();
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
+test("a server starts after the engine compiles a scheduled version otherwise, and reports a Schedule it cannot recover", async () => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-schedule-recovery-"));
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
+  // The engine deploys an hour ahead of the server's clock, so the occurrence stays in the future.
+  const memory = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic", now: () => Date.now() + 3_600_000 });
+  let drifted = false;
+  const engineHostRuntime = { ...memory, host: { ...memory.host, schedules: {
+    ...memory.host.schedules,
+    describe: async (scheduleId: string) => {
+      const stored = await memory.host.schedules.describe(scheduleId);
+      return stored !== null && drifted ? { ...stored, taskQueue: "another" } : stored;
+    },
+  } } };
+  const request = async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(`${origin}${path}`, {
+      method,
+      headers: { accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(2_000),
+    });
+    return { status: response.status, body: await response.json() as Record<string, unknown> };
+  };
+  const reports: InternalFailureReport[] = [];
+  const overrides = { engineHostRuntime, reportInternalFailure: (report: InternalFailureReport) => { reports.push(report); } };
+  const config = platformConfig(origin, port, dataDirectory);
+  const changed = { ...config, engineDeployment: { ...config.engineDeployment, profiles: { "cibseven-2.2.0": ["CIB-OP-0016"] } } };
+  let runtime = await createPlatformServer(config, overrides);
+  try {
+    await runtime.listen();
+    const deploy = await fetch(`${origin}/api/v1/definitions?sourceId=timer.bpmn&semanticProfile=cibseven-2.2.0`, {
+      method: "POST",
+      headers: { "content-type": "application/bpmn+xml" },
+      body: await readFile(timerStartSourcePath),
+      signal: AbortSignal.timeout(2_000),
+    });
+    assert.equal(deploy.status, 201, await deploy.clone().text());
+    const { definition } = await deploy.json() as Readonly<{ definition: Readonly<{ processId: string }> }>;
+    const { processId } = definition;
+    const schedule = definitionSchedulePath(processId, 1, "one");
+    const { occurrences } = (await request("GET", definitionScheduleOccurrencesPath(processId, 1))).body as { occurrences: { dueAt: string }[] };
+    const created = await request("PUT", schedule, { dueAt: occurrences[0]?.dueAt });
+    assert.deepEqual([created.status, created.body.status], [201, "scheduled"], JSON.stringify(created.body));
+    await runtime.close();
+
+    drifted = true;
+    runtime = await createPlatformServer(changed, overrides);
+    await runtime.listen();
+    assert.deepEqual(reports.map((report) => [report.route, report.method]), [["definitionScheduleRecovery", "START"]]);
+    assert.equal((await request("DELETE", schedule)).status, 500);
+    await runtime.close();
+
+    drifted = false;
+    runtime = await createPlatformServer(changed, overrides);
+    await runtime.listen();
+    const cancelled = await request("GET", schedule);
+    assert.deepEqual([cancelled.status, cancelled.body.status], [200, "cancelled"]);
+    assert.equal(reports.length, 2);
   } finally {
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });

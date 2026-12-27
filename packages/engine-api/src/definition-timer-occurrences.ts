@@ -19,7 +19,7 @@ import {
 } from "./common.js";
 import type { EngineStartCapability, EngineTimerSchedule } from "./definition-capabilities.js";
 import { atVersion, compileProgram, engineHostRefusal, type CompiledDefinition } from "./definition.js";
-import { engineDeployment, registeredDeployment, type EngineRegisteredDeployment } from "./definition-deployment.js";
+import { registeredDeployment, type EngineRegisteredDeployment } from "./definition-deployment.js";
 import type { EngineHost } from "./host.js";
 
 /** An instant no occurrence of the selected Timer start is due at (the kernel's `timerStart` refusal). */
@@ -31,6 +31,8 @@ export enum EngineDefinitionScheduleIntegrityCode {
   CompilationRejected = "definitionCompilationRejected",
   IdentityDrift = "definitionIdentityDrift",
   CapabilityDrift = "definitionStartCapabilityDrift",
+  /** A reservation's instance identity is not the one its registration gives the start event and due instant. */
+  OccurrenceDrift = "timerOccurrenceDrift",
   ScheduleDrift = "temporalScheduleDrift",
   InvalidSchedulePhase = "temporalSchedulePhaseInvalid",
   ScheduleMissing = "temporalScheduleMissing",
@@ -96,16 +98,6 @@ export type PreparedTimerStart = Readonly<{
 /** Why a Timer start cannot be prepared; each caller reports it under its own status. */
 export type TimerStartRefusal = Readonly<{ refusal: "rejected" | "integrityFailure"; failure: EngineFailure }>;
 
-/**
- * What a prepared Timer start is for. A `Fresh` listing or creation needs the compiled program to be the registered one.
- * A `Stored` Schedule fires the registered program whatever the engine compiles now, so reading and pausing it must stay
- * possible after a change, and its comparison with the stored Schedule reports the drift.
- */
-export enum TimerStartUse {
-  Fresh = "fresh",
-  Stored = "stored",
-}
-
 /** The occurrences of the selected Timer start due at or after `fromEpochMs`, in due order. */
 export async function listEngineTimerStartOccurrences(
   request: EngineTimerStartOccurrencesRequest,
@@ -116,7 +108,7 @@ export async function listEngineTimerStartOccurrences(
   if (!Number.isSafeInteger(request.limit) || request.limit <= 0 || request.limit > engineTimerOccurrenceListLimit) {
     throw new RangeError(`limit must be an integer from 1 to ${String(engineTimerOccurrenceListLimit)}`);
   }
-  const prepared = await prepareTimerStart(request, TimerStartUse.Fresh);
+  const prepared = await prepareTimerStart(request);
   if ("refusal" in prepared) {
     return {
       status: prepared.refusal === "rejected"
@@ -139,9 +131,10 @@ export function occurrenceAt(prepared: PreparedTimerStart, dueAtEpochMs: number)
 
 /**
  * Recompiles the stored version and checks its identity and its selected Timer start, then reads the deployment its
- * registration answered: an unregistered version is `definition-not-deployed`.
+ * registration answered: an unregistered version is `definition-not-deployed`, and one whose registered program is
+ * another than the compiled one is `host.deployment.programChanged`.
  */
-export async function prepareTimerStart(request: EngineTimerStartDefinitionRequest, use: TimerStartUse):
+export async function prepareTimerStart(request: EngineTimerStartDefinitionRequest):
   Promise<PreparedTimerStart | TimerStartRefusal> {
   if (!(request.bytes instanceof Uint8Array)) throw new TypeError("bytes must be a Uint8Array");
   const sourceId = requireWireString(request.sourceId, "sourceId");
@@ -172,9 +165,7 @@ export async function prepareTimerStart(request: EngineTimerStartDefinitionReque
   if (refusal !== null) {
     return rejected({ code: refusal, evidence: `The deployment does not serve what the definition requires (${refusal}).` });
   }
-  const deployment = use === TimerStartUse.Fresh
-    ? await registeredDeployment(request.host, compiled)
-    : await engineDeployment(request.host, definition);
+  const deployment = await registeredDeployment(request.host, compiled);
   if ("code" in deployment) return rejected(deployment);
   const program = decodeProgram(compiled.program);
   if (!program.ok) throw new TypeError(`a compiled program decodes: ${program.refusal}`);
