@@ -21,11 +21,11 @@ const failingVerdicts: ReadonlySet<Verdict> = new Set([Verdict.Unexplained, Verd
 
 const chosen = process.env["BPMN_INTERLEAVING_SEEDS"];
 const [first, last] = seedsOf(chosen ?? "1-300");
-/** The seeds of a push whose run needs an excuse, each looked at and its verdict found right; one that needs none any more fails. */
-const excused: ReadonlyMap<number, Verdict> = new Map([
-  // In each a receiver took its caller's input after the scan had found it and before its delivery came.
-  [257, Verdict.ReceiverGone], [280, Verdict.ReceiverGone],
-]);
+/**
+ * The seeds of a push whose run needs an excuse, each looked at and its verdict found right; one that needs none any more
+ * fails. None does now; `interleaving-known.ts` and `interleaving-oracle.test.ts` hold orders that do.
+ */
+const excused: ReadonlyMap<number, Verdict> = new Map();
 
 for (const { id, what, shows } of known) {
   test(`known ${id}: ${what}`, async () => {
