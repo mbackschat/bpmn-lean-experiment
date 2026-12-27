@@ -6,7 +6,10 @@
  * driver of `population.ts` from its main loop, one action at a time, each through one Activity. Its handlers change
  * only ingress state and never wait on a chain or on the main loop, except a command's handler, which waits for its own
  * answer; so the only wait edges run from a chain to an ingress handler and from the main loop to a chain's population
- * handler or wake handler, and the wait graph is acyclic. A chain's registration waits on its registry shard's Update,
+ * handler or wake handler, and the wait graph is acyclic. An Update also waits for a place, since Temporal refuses an
+ * execution's eleventh unfinished one until another finishes: so at most `populationCapacity.commandsWaiting` command
+ * handlers wait, every further one answers `pending` in the Workflow Task that queued its command, and the other places
+ * are held only by Updates that end without the main loop. A chain's registration waits on its registry shard's Update,
  * which waits on nothing, and near the population's count on the registrations already at their shards. A deployment's
  * registration is serialized with every other: it reads the key and name records it registers over from the key shards
  * and its request's record from its shard, takes the next ordinal, starts the deployment's Workflow, only then becomes
@@ -21,10 +24,12 @@
  * as transport does and its retry reaches the next Run. The capacity wait itself is never a retry and holds no Update: a
  * deferred emit waits at the ingress, or in its chain until the hand-back's wake.
  *
- * When its history suggests Continue-As-New the ingress releases every waiting command handler with `pending` (the
- * caller reads the answer from `populationResult`), waits for the handlers to finish and carries its state, the item in
- * flight included: it may continue between two receivers of one fan-out. Its argument stays within the continuation
- * bound: a deployment, registration, command or Timer start that would carry it past is refused with
+ * When its history suggests Continue-As-New the ingress releases every waiting command handler with `pending`, waits
+ * for the handlers to finish and carries its state, the item in flight included: it may continue between two receivers
+ * of one fan-out. The caller of a `pending` command reads the answer from `populationResult`, which finds it as long as
+ * the Run that settled it lasts, whatever the ledger yields; the Run carries such an answer into the next, and one that
+ * has no room for it ends only once it was readable for `populationCapacity.answerUnreadMs`. Its argument stays within
+ * the continuation bound: a deployment, registration, command or Timer start that would carry it past is refused with
  * `host.capacity.continuation`, an emit is deferred, the ledger yields its oldest answers first, and an item in flight
  * beyond the bound defers the rollover until it settles. Once the rollover measured the whole carry, the machine in flight
  * included, a command or deployment it takes must keep that whole carry within the bound (`rollingAdmits`).
@@ -41,6 +46,7 @@ import {
   continueAsNew,
   proxyActivities,
   setHandler,
+  sleep,
   workflowInfo,
 } from "@temporalio/workflow";
 
@@ -93,9 +99,11 @@ import {
   fittedIngress,
   ingressContinuationCode,
   loweredContinuation,
-  releaseHandlers,
   resumedState,
   rollingAdmits,
+  unreadUntil,
+  withUnread,
+  withoutAnswers,
 } from "./population-carry.js";
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
@@ -251,7 +259,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       activities.wakePopulationEmit({ workflowId, wake: { run: workflowInfo().runId, commandIds } })));
   };
 
-  setHandler(populationResultQuery, (commandId) => populationResult(state, commandId));
+  setHandler(populationResultQuery, (commandId, digest) => populationResult(state, commandId, digest));
   setHandler(populationDeploymentsQuery, () => registeredDeploymentIds(state));
   setHandler(populationBacklogQuery, () => state.queue.length + (state.current === null ? 0 : 1) + waiting.length);
   /** Whether the ingress may take `candidate` now: while it continues as new, only if it can still carry it whole. */
@@ -361,6 +369,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     },
   });
 
+  /** The command handlers waiting for their answers, each holding one of the execution's places for Updates. */
+  let commandsWaiting = 0;
   setHandler(populationCommandUpdate, async (request) => {
     const enqueued = enqueueCommand(frame, state, request.commandId, request.kind, request.command, request.digest, waiting);
     if ("refused" in enqueued) throw rejection(enqueued.refused);
@@ -368,7 +378,13 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     if (!admits(enqueued.state)) throw rejection(ingressContinuationCode);
     const { ticket } = enqueued;
     state = enqueued.state;
-    await condition(() => rolling || state.answers.some(([held]) => held === ticket));
+    if (commandsWaiting >= populationCapacity.commandsWaiting) return { kind: "pending" };
+    commandsWaiting += 1;
+    try {
+      await condition(() => rolling || state.answers.some(([held]) => held === ticket));
+    } finally {
+      commandsWaiting -= 1;
+    }
     const taken = takeAnswer(state, ticket);
     if (taken === null) return { kind: "pending" };
     state = taken[0];
@@ -419,6 +435,12 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   };
   /** A scan asked for more room than this Run's history leaves (`budgetedScan`); its action runs again in the next Run. */
   let scanRollover = false;
+  /** When this Run settled each answer no Update has returned, by ticket; a carried one counts from the Run's start. */
+  const settledAt = new Map<number, number>();
+  const stampSettled = (): void => {
+    for (const [ticket] of state.answers) if (!settledAt.has(ticket)) settledAt.set(ticket, Date.now());
+  };
+  stampSettled();
   for (;;) {
     // An item in flight that the ingress could not carry holds the rollover until it settles; with none, nothing left
     // could shrink the state, which admission should have made impossible, so the ingress fails closed.
@@ -426,17 +448,25 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       rolling = true;
       // Hands the waiting emits back before the Run ends; no emit is deferred again while it rolls (the validator).
       await handBack();
-      await registering;
-      await condition(allHandlersFinished);
-      const fitted = fittedIngress(port, frame, releaseHandlers(state));
-      if (fitted === null) throw ApplicationFailure.create({ message: ingressContinuationCode, nonRetryable: true });
-      // The released handlers' commands answer through the ledger, which `populationResult` reads.
-      return continueAsNew<(next: PopulationIngressArgs) => Promise<void>>({
-        ...args, continuationBytes: loweredContinuation(frame), historyBytes: loweredHistory(frame.historyBytes), carried: carriedState(port, fitted),
-      });
+      for (;;) {
+        await registering;
+        await condition(allHandlersFinished);
+        const fitted = fittedIngress(port, frame, withUnread(state, settledAt, Date.now() - populationCapacity.answerUnreadMs));
+        if (fitted === null) throw ApplicationFailure.create({ message: ingressContinuationCode, nonRetryable: true });
+        const staysMs = unreadUntil(fitted, settledAt, populationCapacity.answerUnreadMs) - Date.now();
+        if (staysMs <= 0) {
+          return continueAsNew<(next: PopulationIngressArgs) => Promise<void>>({
+            ...args, continuationBytes: loweredContinuation(frame), historyBytes: loweredHistory(frame.historyBytes),
+            carried: carriedState(port, withoutAnswers(fitted)),
+          });
+        }
+        // Nothing settles while the Run is ending, so it stays at most `answerUnreadMs`; a handler may start meanwhile.
+        await sleep(staysMs);
+      }
     }
     const [next, action] = closed(() => advance(port, frame, state, Date.now()));
     state = next;
+    stampSettled();
     admitNow();
     if (action === null) {
       await condition(() => state.queue.length > 0 || rolloverDue());
@@ -451,6 +481,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       continue;
     }
     state = closed(() => answer(port, frame, state, answered, populationCapacity.receivers));
+    stampSettled();
     admitNow();
     acted = true;
   }

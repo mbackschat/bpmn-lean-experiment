@@ -46,6 +46,19 @@ export const populationCapacity = {
   deployments: 4_096,
   ledger: 1_024,
   queue: 256,
+  /**
+   * The commands whose Update waits for its answer at once; every further one answers `pending` as soon as it is queued,
+   * and its client reads the answer from `populationResult`. Temporal holds at most ten unfinished Updates in one
+   * Workflow execution and refuses the next, and a waiting command ends only with the fan-outs before it, each of which
+   * may wait for a chain's registration at this ingress; so waiting commands leave six of the ten to the Updates that
+   * wait on no fan-out. Four, a choice and not a measurement, spares the few callers of an ordinary population the poll.
+   */
+  commandsWaiting: 4,
+  /**
+   * How long an answer no Update returned stays readable at least, though the ledger yields it and the Run ends
+   * (`unreadUntil`): six times the longest pause between two of its client's reads (`PopulationClient`).
+   */
+  answerUnreadMs: 30_000,
   timerOccurrences: 4_096,
   /**
    * The UTF-8 bytes of a deployment request's identifier and digest, of each process key and of each root Message start
@@ -155,12 +168,9 @@ export interface EmitReference {
   readonly digest: string;
 }
 
-/**
- * `ticket` numbers accepted items, so each Update waits for its own answer; it is `null` once no Update waits, for an
- * emit always and for a command whose Update the ingress released when it continued as new.
- */
+/** `ticket` numbers accepted commands, so each Update that waits finds its own answer; an emit has none. */
 export type Queued =
-  | { readonly kind: "command"; readonly ticket: number | null; readonly commandId: string; readonly commandKind: string; readonly command: JsonValue;
+  | { readonly kind: "command"; readonly ticket: number; readonly commandId: string; readonly commandKind: string; readonly command: JsonValue;
       readonly digest: string }
   | { readonly kind: "emit"; readonly ticket: null; readonly reference: EmitReference };
 
@@ -176,8 +186,15 @@ export interface CommandAnswer {
   readonly chain: string | null;
 }
 
+export interface SettledCommand {
+  readonly kind: "command";
+  readonly commandId: string;
+  readonly digest: string;
+  readonly answer: CommandAnswer;
+}
+
 export type Settled =
-  | { readonly kind: "command"; readonly commandId: string; readonly digest: string; readonly answer: CommandAnswer }
+  | SettledCommand
   | { readonly kind: "emit"; readonly workflowId: string; readonly commandId: string; readonly entries: JsonValue };
 
 /** The occurrence a Timer start firing consumes once its instance starts: `start` is `startEvent`'s ledger position. */
@@ -271,10 +288,12 @@ export interface IngressState<M> {
   readonly timers: TimerLedger;
   readonly tickets: number;
   /**
-   * Answers not yet read by the Update that waits for them, by ticket. Only a waiting Update's item has a ticket, so
-   * there are never more than the queue's capacity and the item in flight.
+   * The commands this Run settled whose Update has not returned the answer, by ticket: a waiting Update takes its own,
+   * and those of the Updates that answered `pending` stay for the Run, since their clients read them by a Query, which
+   * leaves no trace. A Run holds no more of them than its own Event History brought it, and begins with its carried
+   * ledger's commands (`resumedState`). Never carried, so no bound measures them.
    */
-  readonly answers: readonly (readonly [number, JsonValue])[];
+  readonly answers: readonly (readonly [number, SettledCommand])[];
   readonly current: InFlight<M> | null;
 }
 
@@ -670,20 +689,29 @@ export function configurationConflict(held: HostConfig, requested: HostConfig): 
 export function takeAnswer<M>(state: IngressState<M>, ticket: number): readonly [IngressState<M>, JsonValue] | null {
   const found = state.answers.find(([held]) => held === ticket);
   if (found === undefined) return null;
-  return [{ ...state, answers: state.answers.filter(([held]) => held !== ticket) }, found[1]];
+  return [{ ...state, answers: state.answers.filter(([held]) => held !== ticket) }, found[1].answer as unknown as JsonValue];
 }
 
-/** The recorded answer of a command, `pending` while it is queued or in flight, `unknown` otherwise. */
-export function populationResult<M>(state: IngressState<M>, commandId: string): JsonValue {
-  const settled = state.ledger.find((entry) => entry.kind === "command" && entry.commandId === commandId);
-  if (settled !== undefined && settled.kind === "command") return { kind: "settled", answer: settled.answer as unknown as JsonValue };
+/**
+ * The recorded answer of a command, `pending` while it is queued or in flight, `unknown` otherwise. With `digest` only
+ * the command of that content is meant: a repeat of its identifier with other content is another command, whose answer
+ * is its own rejection; without, the first the ingress still holds of that identifier.
+ */
+export function populationResult<M>(state: IngressState<M>, commandId: string, digest: string | null = null): JsonValue {
+  const meant = (held: { readonly commandId: string; readonly digest: string }): boolean =>
+    held.commandId === commandId && (digest === null || held.digest === digest);
+  const settled = [...state.answers.map(([, entry]) => entry), ...state.ledger]
+    .flatMap((entry) => entry.kind === "command" && meant(entry) ? [entry.answer] : [])
+    .reduce<CommandAnswer | null>((first, held) => first === null || held.ordinal < first.ordinal ? held : first, null);
+  if (settled !== null) return { kind: "settled", answer: settled as unknown as JsonValue };
   const waiting = [...state.queue, ...(state.current === null ? [] : [state.current.item])];
-  return waiting.some((item) => item.kind === "command" && item.commandId === commandId) ? { kind: "pending" } : { kind: "unknown" };
+  return waiting.some((item) => item.kind === "command" && meant(item)) ? { kind: "pending" } : { kind: "unknown" };
 }
 
-/** Settle the item in flight; a command's Update waits for `answer` under its ticket, an emit's never does. */
-function settle<M>(state: IngressState<M>, entry: Settled, ticket: number | null, answer: JsonValue): IngressState<M> {
-  const answers = ticket === null ? state.answers : [...state.answers, [ticket, answer] as const];
+/** Settle the item in flight as `entry`; a command's is also kept under its ticket until its Update returns it. */
+function settle<M>(state: IngressState<M>, entry: Settled): IngressState<M> {
+  const item = inFlight(state).item;
+  const answers = item.kind === "command" && entry.kind === "command" ? [...state.answers, [item.ticket, entry] as const] : state.answers;
   return { ...state, current: null, ledger: [...state.ledger, entry].slice(-populationCapacity.ledger), answers };
 }
 
@@ -740,8 +768,7 @@ function resolve<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>,
   const answer: CommandAnswer = {
     commandId: current.view.commandId, ordinal: current.ordinal, atMs: current.atMs, resolution: port.renderResolution(parts), chain,
   };
-  return settle(state, { kind: "command", commandId: answer.commandId, digest: current.item.digest, answer }, current.item.ticket,
-    answer as unknown as JsonValue);
+  return settle(state, { kind: "command", commandId: answer.commandId, digest: current.item.digest, answer });
 }
 
 function rejected<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, code: string): IngressState<M> {
@@ -785,7 +812,7 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
     // A repeated command answers its recorded resolution and changes nothing (population contract §7).
     if (recorded.digest !== item.digest) return rejected(port, started, "command-content-mismatch");
     const answer = { ...recorded.answer, ordinal, atMs };
-    return settle(started, { kind: "command", commandId: view.commandId, digest: item.digest, answer }, item.ticket, answer as unknown as JsonValue);
+    return settle(started, { kind: "command", commandId: view.commandId, digest: item.digest, answer });
   }
   switch (view.kind) {
     case "publish": {
@@ -1072,7 +1099,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
     case "settleEmit": {
       if (given.kind !== "settled" || current.item.kind !== "emit") break;
       const { workflowId, commandId } = current.item.reference;
-      return settle(state, { kind: "emit", workflowId, commandId, entries: phase.entries }, null, phase.entries);
+      return settle(state, { kind: "emit", workflowId, commandId, entries: phase.entries });
     }
     case "messageScan": {
       if (given.kind !== "messageScan" || view?.kind !== "publish") break;

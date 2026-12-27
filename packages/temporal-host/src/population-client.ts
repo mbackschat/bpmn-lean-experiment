@@ -3,13 +3,18 @@
  * each by Update-with-Start, so the first call starts the ingress and every later one reaches the running one. Every
  * call names the chain configuration it expects, and an ingress running with another refuses it
  * (`host.population.configurationConflict`). A refusal before acceptance is answered as `{ refused }`. A command answered
- * `pending` (the ingress continued as new before it settled) is read back from `populationResult`.
+ * `pending`, since the ingress lets only a few Updates wait for their answers, is read back from `populationResult`.
+ *
+ * The server's refusal of an Update past the ingress's unfinished ones is no such answer but transport's, which the SDK's
+ * client retries (RESOURCE_EXHAUSTED, ten attempts over about forty seconds) before it throws; a call that threw may be
+ * made again, since a command's Update ID and a deployment's request identifier name it.
  */
 import {
   ApplicationFailure,
   WithStartWorkflowOperation,
   WorkflowNotFoundError,
   WorkflowUpdateFailedError,
+  isGrpcServiceError,
   type Client,
 } from "@temporalio/client";
 
@@ -60,11 +65,33 @@ async function refusing<T>(call: () => Promise<T>): Promise<T | PopulationRefusa
   }
 }
 
+/**
+ * The longest pause between two reads of a pending command's answer: once at it, the 256 commands a queue holds ask for
+ * fewer than a hundred Queries a second together, and an answer stays readable for six such pauses at least
+ * (`populationCapacity.answerUnreadMs`).
+ */
+const longestPollMs = 5_000;
+
+/** gRPC's RESOURCE_EXHAUSTED ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)). */
+const grpcResourceExhausted = 8;
+
+/**
+ * Whether the server only had no room for a Query: it buffers one for a Workflow whose task is under way and refuses the
+ * next (`history.maxBufferedQueryCount`, Temporal Server 1.31.2). It says nothing of the command, so its client asks again.
+ */
+function queryRefused(error: unknown): boolean {
+  for (let cause: unknown = error; cause instanceof Error; cause = cause.cause) {
+    if (isGrpcServiceError(cause) && cause.code === grpcResourceExhausted) return true;
+  }
+  return false;
+}
+
 export class PopulationClient implements PopulationHost {
   /**
    * `config` is the configuration of the chains the ingress starts for the population's receivers; `rolloverEvents`
    * forces the ingress to continue as new, `continuationBytes` lowers its continuation bound and `historyBytes` its
-   * Event History byte budget, for tests.
+   * Event History byte budget, for tests; `pollMs` is the pause before the second read of a pending answer, each later
+   * one half as long again up to `longestPollMs`, so a poll adds at most about half of what the command took.
    */
   constructor(
     private readonly client: Client,
@@ -126,18 +153,27 @@ export class PopulationClient implements PopulationHost {
     }));
     if ("refused" in outcome) return outcome;
     if (outcome.kind === "answered") return outcome.answer;
-    for (;;) {
-      const recorded = await this.result(command.commandId);
+    for (let pauseMs = this.pollMs; ; pauseMs = Math.min(longestPollMs, pauseMs * 1.5)) {
+      const recorded = await this.recorded(request.commandId, request.digest).catch((error: unknown): PopulationResult => {
+        if (queryRefused(error)) return { kind: "pending" };
+        throw error;
+      });
       if (recorded.kind === "settled") return recorded.answer;
       if (recorded.kind === "unknown") throw new Error(`population command ${command.commandId} left the ledger unread`);
-      await new Promise((resolve) => setTimeout(resolve, this.pollMs));
+      // The commands of one burst turn pending together, so each spreads its reads over the second half of its pause.
+      await new Promise((resolve) => setTimeout(resolve, pauseMs * (1 + Math.random()) / 2));
     }
   }
 
   /** Before the first call no ingress runs, so it recorded no command, as `deployment` reads it. */
-  async result(commandId: string): Promise<PopulationResult> {
+  result(commandId: string): Promise<PopulationResult> {
+    return this.recorded(commandId, null);
+  }
+
+  /** The result of the command `commandId`, with `digest` of the one with that content only (`populationResult`). */
+  private async recorded(commandId: string, digest: string | null): Promise<PopulationResult> {
     try {
-      return await this.ingress().query(populationResultQuery, commandId) as PopulationResult;
+      return await this.ingress().query(populationResultQuery, commandId, digest) as PopulationResult;
     } catch (error) {
       if (error instanceof WorkflowNotFoundError) return { kind: "unknown" };
       throw error;

@@ -18,7 +18,8 @@ const { populationPort } = await load("population-port") as typeof import("../sr
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
 const { emptyShard, distinctAddresses, shardLookupAll, shardRegister } = await load("population-registry") as typeof import("../src/population-registry.ts");
 const { keyedLookup, keyedRegistration } = await load("population-address") as typeof import("../src/population-address.ts");
-const { registrationCapacityCode } = await load("population") as typeof import("../src/population.ts");
+const { emptyIngress, populationCapacity, registrationCapacityCode } = await load("population") as typeof import("../src/population.ts");
+const { answerReserve, restingIngressBytes } = await load("population-carry") as typeof import("../src/population-carry.ts");
 const { packMessageScan, packReceivers } = await load("population-scan") as typeof import("../src/population-scan.ts");
 const { noRecords } = await load("population-keys") as typeof import("../src/population-keys.ts");
 const { Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
@@ -27,8 +28,11 @@ type Contract = import("../src/population-contract.ts").PopulationActivities;
 const config = { scheduling: Scheduling.Durable, effectStartToCloseMs: 10_000, historyEventBudget: null };
 const deadlineMs = 5_000;
 
-/** An ingress with `published` orders waiting for their Messages and `recalled` for the Signal, all registered. */
-async function ingress(published: number, recalled: number) {
+/**
+ * An ingress, its continuation bound lowered to `continuationBytes`, with `published` orders waiting for their Messages and
+ * `recalled` for the Signal, all registered (`orderInstances`).
+ */
+async function ingress(published: number, recalled = 0, continuationBytes: number | null = null) {
   const deployments = new Map(await Promise.all(Object.values(Order).map(async (order, index) => {
     const json = await orderProgram(order);
     return [order, { deploymentId: index + 1, json, program: kernelPort.decodeProgram(json) }] as const;
@@ -50,6 +54,8 @@ async function ingress(published: number, recalled: number) {
       addresses: view.status === "running" ? distinctAddresses(view.addresses ?? []) : [] });
     assert.equal(await runtime.retried("register", [registration]), null);
   };
+  /** What a delivery waits for before it registers, so a test holds a fan-out under way. */
+  const gate = { opened: Promise.resolve() };
   const activities: Partial<Contract> = {
     readDeploymentRequest: async () => null,
     readKeyShard: async () => noRecords,
@@ -76,6 +82,7 @@ async function ingress(published: number, recalled: number) {
       const step = populationPort.populationReach(reached.program, reached.state, delivery, Date.now());
       if (step.kind !== "committed") throw new Error(`the delivery ${step.kind}`);
       chains.set(workflowId, { ...reached, state: step.state });
+      await gate.opened;
       // The registration barrier of `populationDeliver` (`workflow-host.ts`).
       await register(workflowId);
       return { kind: "committed", instanceId: workflowId, intents: [] };
@@ -83,7 +90,7 @@ async function ingress(published: number, recalled: number) {
   };
   const runtime = new WorkflowRuntime(activities as unknown as ConstructorParameters<typeof WorkflowRuntime>[0]);
   runtime.start(createRunPopulationIngress(kernelPort, populationPort), {
-    population: "P", config, rolloverEvents: null, continuationBytes: null, historyBytes: null, carried: null,
+    population: "P", config, rolloverEvents: null, continuationBytes, historyBytes: null, carried: null,
   });
   const client = () => new PopulationClient(runtime.client(), "queue", "P", config);
   for (const [order, { deploymentId, json }] of deployments) {
@@ -91,7 +98,15 @@ async function ingress(published: number, recalled: number) {
     assert.equal("deploymentId" in deployed ? deployed.deploymentId : deployed.refused, deploymentId);
   }
   await Promise.all([...chains.keys()].map(register));
-  return { runtime, client, registered: () => shard.registrations.length };
+  /** Holds every delivery until the function it returns is called. */
+  const hold = (): (() => void) => {
+    let open = (): void => undefined;
+    gate.opened = new Promise((resolve) => {
+      open = resolve;
+    });
+    return open;
+  };
+  return { runtime, client, hold, register, registered: () => shard.registrations.length, program: deployments.get(Order.GoesOn)!.json };
 }
 
 /** How many of `answers` settled within the deadline, and what they settled to; a hang ends the wait, not the test. */
@@ -126,3 +141,130 @@ for (const commands of [serverPlaces, 3 * serverPlaces]) {
     }
   });
 }
+
+/** Waits until `holds`, within the deadline. */
+async function until(label: string, holds: () => boolean | Promise<boolean>): Promise<void> {
+  const stop = Date.now() + deadlineMs;
+  while (!await holds()) {
+    if (Date.now() > stop) throw new Error(`${label} not reached within ${String(deadlineMs)} ms`);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+}
+
+test("while a fan-out is under way its queue holds four places, so registrations and deployments go on", async () => {
+  const commands = 2 * serverPlaces;
+  const { runtime, client, hold, register, program } = await ingress(commands);
+  try {
+    const open = hold();
+    const instances = orderInstances(commands, 0).map(({ instanceId }) => instanceId);
+    const answers = instances.map((_, order) => client().command("publish", orderPublication(order)));
+    await until("the queue", async () => await client().backlog() === commands);
+    await until("the burst's Workflow Tasks", () => runtime.unfinished.length <= populationCapacity.commandsWaiting);
+    assert.deepEqual(runtime.unfinished, Array.from({ length: populationCapacity.commandsWaiting }, () => "command"));
+    // Neither waits for the fan-out, whatever number of each arrives at once.
+    const deployed = await settledWithin(Array.from({ length: commands }, (_, index) =>
+      client().registerDeployment({ deploymentRequestId: `d${String(index)}`, digest: "d", program })));
+    assert.equal(deployed.length, commands);
+    assert.equal((await settledWithin(Array.from({ length: commands }, (_, order) => register(instances[order]!)))).length, commands);
+    open();
+    assert.deepEqual((await settledWithin(answers)).map(inAWord), answers.map(() => "committed"));
+  } finally {
+    runtime.close();
+  }
+});
+
+test("a pending command's client reads its own answer, never that of its identifier with other content", async () => {
+  const { runtime, client, hold } = await ingress(serverPlaces);
+  try {
+    const open = hold();
+    const before = Array.from({ length: populationCapacity.commandsWaiting }, (_, order) => client().command("publish", orderPublication(order)));
+    await until("the waiting commands", () => runtime.unfinished.length === before.length);
+    const first = client().command("publish", orderPublication(8, "same"));
+    await until("the queue", async () => await client().backlog() === before.length + 1);
+    const other = client().command("publish", orderPublication(9, "same"));
+    await until("the queue", async () => await client().backlog() === before.length + 2);
+    // The same command again finds the recorded outcome of its Update, `pending`, and reads the same answer.
+    const again = client().command("publish", orderPublication(8, "same"));
+    open();
+    await Promise.all(before);
+    const [answered, mismatched, repeated] = await Promise.all([first, other, again]);
+    assert.equal(inAWord(answered), "committed");
+    assert.deepEqual("refused" in mismatched ? mismatched : mismatched.resolution, { kind: "rejected", code: "command-content-mismatch" });
+    assert.deepEqual(repeated, answered);
+  } finally {
+    runtime.close();
+  }
+});
+
+test("the queue crosses a Continue-As-New, and every client reads its answer from the next Run", async () => {
+  const { runtime, client, hold } = await ingress(serverPlaces);
+  try {
+    const open = hold();
+    const answers = Array.from({ length: serverPlaces }, (_, order) => client().command("publish", orderPublication(order)));
+    await until("the queue", async () => await client().backlog() === serverPlaces);
+    runtime.suggested = true;
+    open();
+    assert.deepEqual((await settledWithin(answers)).map(inAWord), answers.map(() => "committed"));
+    assert.ok(runtime.runs > 1);
+  } finally {
+    runtime.close();
+  }
+});
+
+test("an answer no Update returned stays readable though the ledger yields it, and crosses a Continue-As-New", async () => {
+  const pending = 2;
+  const queued = populationCapacity.commandsWaiting + pending;
+  const later = 12;
+  const frame = { population: "P", config, rolloverEvents: null, continuationBytes: 0, historyBytes: 0, queryBytes: 196_608 };
+  // Room for the queue and the few answers beside it; the ledger entries of all the commands take more.
+  const bound = restingIngressBytes(frame, emptyIngress) + answerReserve(frame) + 4_000;
+  const { runtime, client, hold } = await ingress(queued + later, 0, bound);
+  try {
+    const open = hold();
+    const answers = Array.from({ length: queued }, (_, order) => client().command("publish", orderPublication(order)));
+    await until("the queue", async () => await client().backlog() === queued);
+    open();
+    await Promise.all(answers);
+    for (let order = queued; order < queued + later; order += 1) {
+      assert.equal(inAWord(await client().command("publish", orderPublication(order))), "committed");
+    }
+    const read = async () => Promise.all(answers.map(async (_, order) => (await client().result(`confirm-${String(order)}`)).kind));
+    // The commands whose Updates returned their answers are in the ledger only, which yielded them.
+    assert.deepEqual((await read()).sort(), [...Array.from({ length: pending }, () => "settled"),
+      ...Array.from({ length: populationCapacity.commandsWaiting }, () => "unknown")]);
+    runtime.suggested = true;
+    await until("the next Run", () => runtime.runs === 2);
+    assert.equal((await read()).filter((kind) => kind === "settled").length, pending);
+  } finally {
+    runtime.close();
+  }
+});
+
+test("a Run stays while an answer no Update returned is young and larger than the next Run could carry", async () => {
+  const waiting = populationCapacity.commandsWaiting;
+  const { runtime, client, hold } = await ingress(3 * (waiting + 2));
+  try {
+    const long: string[] = [];
+    // Each round leaves two answers whose ledger entries hold a 45,000-byte identifier twice: 540,000 bytes in all.
+    for (let first = 0; first < 3 * (waiting + 2); first += waiting + 2) {
+      const open = hold();
+      const short = Array.from({ length: waiting }, (_, index) => client().command("publish", orderPublication(first + index)));
+      await until("the waiting commands", () => runtime.unfinished.length === waiting);
+      const pending = [waiting, waiting + 1].map((index) => {
+        const commandId = `${String(first + index)}${"i".repeat(45_000)}`;
+        long.push(commandId);
+        return client().command("publish", orderPublication(first + index, commandId));
+      });
+      await until("the queue", async () => await client().backlog() === waiting + 2);
+      open();
+      assert.deepEqual((await Promise.all([...short, ...pending])).map(inAWord), Array.from({ length: waiting + 2 }, () => "committed"));
+    }
+    runtime.suggested = true;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(runtime.failure, null);
+    assert.equal(runtime.runs, 1);
+    for (const commandId of long) assert.equal((await client().result(commandId)).kind, "settled");
+  } finally {
+    runtime.close();
+  }
+});

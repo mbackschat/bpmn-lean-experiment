@@ -1,13 +1,14 @@
 /**
  * What the population ingress carries across Continue-As-New, and its measure against the continuation bound
  * ([capacity table](../../../docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#workflow-chain-capacity)): the carried state with
- * its in-flight fan-out machine in wire form, its waiting handlers released, and the ledger eviction that keeps it
- * within the bound. The driver (`population.ts`) measures the state at rest; only a Continue-As-New encodes the machine.
+ * its in-flight fan-out machine in wire form, the ledger eviction that keeps it within the bound, and what a Run owes the
+ * answers no Update returned. The driver (`population.ts`) measures the state at rest; only a Continue-As-New encodes the
+ * machine.
  */
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, objectBytes } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
 import { loweredHistory } from "./population-history.js";
-import type { IngressState, Phase, Queued } from "./population.js";
+import type { IngressState, Phase, Settled } from "./population.js";
 import type { PopulationPort, Wire } from "./port.js";
 import { registryCapacity } from "./population-registry.js";
 
@@ -20,27 +21,45 @@ export function carriedState<P, S, M>(port: PopulationPort<P, S, M>, state: Ingr
     : { ...state.current, phase: machinePhase(state.current.phase, (machine) => port.machineWire(machine)) } };
 }
 
-/** A carried state with its in-flight fan-out machine as the binding's value again. */
+/**
+ * A carried state with its in-flight fan-out machine as the binding's value again. The commands its ledger carries are
+ * held for the Run as well, under a ticket no command has: the Run before may have answered some `pending`, whose
+ * clients still read them once this Run's admissions made the ledger yield them.
+ */
 export function resumedState<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<Wire>): IngressState<M> {
-  return { ...state, current: state.current === null ? null : { ...state.current, phase: machinePhase(state.current.phase, port.machineOf) } };
+  const answers = state.ledger.flatMap((entry) => entry.kind === "command" ? [[0, entry] as const] : []);
+  return { ...state, answers, current: state.current === null ? null : { ...state.current, phase: machinePhase(state.current.phase, port.machineOf) } };
 }
 
 function machinePhase<A, B>(phase: Phase<A>, convert: (machine: A) => B): Phase<B> {
   return phase.kind === "fanOut" ? { ...phase, machine: convert(phase.machine) } : phase;
 }
 
+/** `state` as it is carried, without the answers this Run holds beside its ledger. */
+export function withoutAnswers<M>(state: IngressState<M>): IngressState<M> {
+  return { ...state, answers: [] };
+}
+
 /**
- * `state` once no Update waits for its items any more, when the ingress continues as new: their answers stay readable
- * in the ledger only.
+ * `state` as a Run continuing as new carries it: the answers no Update returned that settled after `sinceMs` are back in
+ * the ledger, which yielded them to admissions keeping room for an answer in flight, room a Continue-As-New does not
+ * need. `settledAt` tells when each settled, by ticket.
  */
-export function releaseHandlers<M>(state: IngressState<M>): IngressState<M> {
-  const released = (item: Queued): Queued => item.kind === "command" ? { ...item, ticket: null } : item;
-  return {
-    ...state,
-    answers: [],
-    queue: state.queue.map(released),
-    current: state.current === null ? null : { ...state.current, item: released(state.current.item) },
-  };
+export function withUnread<M>(state: IngressState<M>, settledAt: ReadonlyMap<number, number>, sinceMs: number): IngressState<M> {
+  const held = new Set<Settled>(state.ledger);
+  const yielded = state.answers.flatMap(([ticket, entry]) => held.has(entry) || (settledAt.get(ticket) ?? 0) <= sinceMs ? [] : [entry]);
+  return yielded.length === 0 ? state : { ...state, ledger: [...yielded, ...state.ledger] };
+}
+
+/**
+ * The instant until which a Run continuing as new with `fitted` must stay, so that every answer no Update returned was
+ * readable for `unreadMs`, or 0 when the carried ledger holds all that are younger. Only answers the carry has no room for
+ * ever hold a Run.
+ */
+export function unreadUntil<M>(fitted: IngressState<M>, settledAt: ReadonlyMap<number, number>, unreadMs: number): number {
+  const carried = new Set<Settled>(fitted.ledger);
+  return fitted.answers.reduce((until, [ticket, entry]) =>
+    carried.has(entry) ? until : Math.max(until, (settledAt.get(ticket) ?? 0) + unreadMs), 0);
 }
 
 /**
@@ -107,11 +126,11 @@ function argumentBytes(frame: IngressFrame, carriedBytes: number): number {
 }
 
 /**
- * The canonical bytes of the Continue-As-New argument that would carry `state`, its waiting handlers released. It
+ * The canonical bytes of the Continue-As-New argument that would carry `state`. It
  * encodes the in-flight fan-out machine, so only a Continue-As-New measures it, never a driver step (`IngressState`).
  */
 export function ingressContinuationBytes<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>): number {
-  return argumentBytes(frame, canonicalBytes(carriedState(port, releaseHandlers(state))));
+  return argumentBytes(frame, canonicalBytes(carriedState(port, withoutAnswers(state))));
 }
 
 /**
@@ -127,9 +146,8 @@ export function ingressContinuationBytes<P, S, M>(port: PopulationPort<P, S, M>,
  * and likewise the digit growth of a deployment ordinal a refused started deployment consumes (`startedDeployment`).
  */
 export function restingIngressBytes<M>(frame: IngressFrame, state: IngressState<M>): number {
-  const released = releaseHandlers(state);
-  const queue = released.current === null ? released.queue : [released.current.item, ...released.queue];
-  return argumentBytes(frame, canonicalBytes({ ...released, queue, current: null, registered: registeredAtMost }));
+  const queue = state.current === null ? state.queue : [state.current.item, ...state.queue];
+  return argumentBytes(frame, canonicalBytes({ ...withoutAnswers(state), queue, current: null, registered: registeredAtMost }));
 }
 
 /**
@@ -156,7 +174,7 @@ export function rollingAdmits<P, S, M>(port: PopulationPort<P, S, M>, frame: Ing
 /**
  * `state` at rest with the oldest ledger entries evicted until the ingress could carry it across Continue-As-New, or
  * `null` when it could not without evicting one of its `kept` newest entries. The ledger only remembers settled answers,
- * so it yields first, as it does to its count; an answer just settled is kept, since a released command reads it there.
+ * so it yields first, as it does to its count; an answer just settled is kept.
  */
 export function fittedAtRest<M>(frame: IngressFrame, state: IngressState<M>, kept = 0): IngressState<M> | null {
   return evicted(state, restingIngressBytes(frame, state) - frame.continuationBytes, kept);
