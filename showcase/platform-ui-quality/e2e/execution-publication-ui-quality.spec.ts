@@ -41,19 +41,19 @@ test("exact Process-instance selection opens only fresh execution detail and ret
 });
 
 test("a returned Process instance takes focus though its publication arrives before the next frame", async ({ page }) => {
-  // Every frame waits longer than the fixtures' answers, as one does for a server that answers within a few milliseconds.
-  await page.addInitScript(() => {
-    window.requestAnimationFrame = (callback) => window.setTimeout(() => { callback(performance.now()); }, 300);
-    window.cancelAnimationFrame = (handle) => { window.clearTimeout(handle); };
-  });
-  await openExecutionDetail(page);
-  const primary = page.getByRole("navigation", { name: "Primary navigation" });
-  await primary.getByRole("link", { name: "About", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "About", level: 1 })).toBeFocused();
-  await primary.getByRole("link", { name: "Operations", exact: true }).click();
+  const releaseFrame = await returnBeforeTheNextFrame(page);
+  await releaseFrame();
   await expect(page.getByRole("heading", {
     name: `Process instance ${executionPublicationLabels.processInstanceId}`,
   })).toBeFocused();
+});
+
+test("a returned Process instance leaves focus where the reader put it before the next frame", async ({ page }) => {
+  const releaseFrame = await returnBeforeTheNextFrame(page);
+  const chosen = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: "Work", exact: true });
+  await chosen.focus();
+  await releaseFrame();
+  await expect(chosen).toBeFocused();
 });
 
 test("Alpha shows only committed sequential Multi-Instance progress @responsive", async ({ page }) => {
@@ -278,6 +278,34 @@ async function openExecutionDetail(
   await processSelection(page).click();
   await expect(page.locator('[data-ui="process-execution-detail"]')).toBeVisible();
   return capture;
+}
+
+/**
+ * Leaves an open Process instance and returns to it, its publication being shown while the page still waits for its next
+ * frame, as with a server that answers within a few milliseconds. Answers how that frame is let through.
+ */
+async function returnBeforeTheNextFrame(page: import("@playwright/test").Page): Promise<() => Promise<void>> {
+  await page.addInitScript(() => {
+    const nextFrame = window.requestAnimationFrame.bind(window);
+    let held: FrameRequestCallback[] | null = null;
+    window.requestAnimationFrame = (callback) => held === null ? nextFrame(callback) : -held.push(callback);
+    Object.assign(window, {
+      holdFrame: () => { held = []; },
+      releaseFrame: () => {
+        const callbacks = held ?? [];
+        held = null;
+        for (const callback of callbacks) callback(performance.now());
+      },
+    });
+  });
+  await openExecutionDetail(page);
+  const primary = page.getByRole("navigation", { name: "Primary navigation" });
+  await primary.getByRole("link", { name: "About", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "About", level: 1 })).toBeFocused();
+  await page.evaluate("window.holdFrame()");
+  await primary.getByRole("link", { name: "Operations", exact: true }).click();
+  await expect(page.locator('[data-ui="process-execution-detail"]')).toContainText("Head revision");
+  return async () => { await page.evaluate("window.releaseFrame()"); };
 }
 
 function processSelection(page: import("@playwright/test").Page) {
