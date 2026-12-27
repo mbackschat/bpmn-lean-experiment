@@ -100,6 +100,22 @@ test("a member whose key cannot name a lease takes its turn under a key of its o
   for (const key of first) assert.ok(key.byteLength <= recoveryBounds.itemKeyBytes);
 });
 
+test("a stored key that looks like the key of a row without one takes its turn under a key of its own", async () => {
+  const { database, session } = open();
+  const long = new Uint8Array(recoveryBounds.itemKeyBytes + 1).fill(0x61);
+  const insert = database.prepare("INSERT INTO items VALUES (?, 'open')");
+  insert.run(long);
+  const [stand] = await new RecoveryCandidatePager().page(session, items, 1);
+  assert(stand !== undefined && isUnrecoverableKey(stand));
+  insertItem(database, "ok");
+  insert.run(stand);
+
+  const page = await new RecoveryCandidatePager().page(session, items, 3);
+  assert.deepEqual(page.map(isUnrecoverableKey), [true, false, true]);
+  assert.deepEqual(page[0], stand, "the long key keeps the stand-in it had before");
+  assert.equal(new Set(page.map((key) => Buffer.from(key).toString("hex"))).size, 3);
+});
+
 test("a recovery loop takes its candidates from the shared pager alone", () => {
   const list: RecoveryLoopOptions["listCandidateKeys"] = async (): Promise<RecoveryCandidatePage> =>
     await new RecoveryCandidatePager().singleton(open().session, Buffer.from("k"), "SELECT 1");

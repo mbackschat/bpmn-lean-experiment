@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   ConfirmedProcessInstancePublicationService,
@@ -579,12 +580,11 @@ class MemoryScheduleRepository implements DefinitionScheduleRepository {
   }
 
   async compareAndSet(
-    selected: DefinitionScheduleReference,
-    expected: DefinitionScheduleRecord["state"],
+    judged: DefinitionScheduleRecord,
     transition: DefinitionScheduleTransition,
   ): Promise<DefinitionScheduleRecord | null> {
     if (
-      expected === DefinitionScheduleState.Creating &&
+      judged.state === DefinitionScheduleState.Creating &&
       transition.state === DefinitionScheduleState.CreatingHost &&
       this.beforeFirstCreatingHost !== null
     ) {
@@ -592,12 +592,11 @@ class MemoryScheduleRepository implements DefinitionScheduleRepository {
       this.beforeFirstCreatingHost = null;
       await hook();
     }
-    const key = scheduleKey(selected);
-    const current = this.records.get(key);
-    if (current === undefined || current.state !== expected) {
+    const key = scheduleKey(judged.reference);
+    if (!isDeepStrictEqual(this.records.get(key), judged)) {
       return null;
     }
-    const next = { ...current, ...transition };
+    const next = { ...judged, ...transition };
     this.records.set(key, next);
     return structuredClone(next);
   }
@@ -624,16 +623,6 @@ class MemoryScheduleRepository implements DefinitionScheduleRepository {
       default:
         return structuredClone(current);
     }
-  }
-
-  async markCleanupComplete(
-    selected: DefinitionScheduleReference,
-    expected: DefinitionScheduleRecord["state"],
-  ): Promise<DefinitionScheduleRecord | null> {
-    return await this.compareAndSet(selected, expected, {
-      state: expected,
-      cleanupComplete: true,
-    });
   }
 
   private replace(

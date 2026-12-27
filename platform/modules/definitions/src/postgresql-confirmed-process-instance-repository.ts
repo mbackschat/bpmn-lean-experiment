@@ -1,5 +1,5 @@
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import type { PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlRow, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
 import {
   ConfirmedProcessInstanceIntegrityError,
@@ -24,8 +24,10 @@ import {
   requireDirectEvidencePair,
   requireOwnInstance,
   requireState,
+  sameConfirmedRecord,
   sameIntent,
   samePublication,
+  sameStart,
   sameStartCommandBytes,
   snapshotConfirmedPublication,
   snapshotDirectIntent,
@@ -73,14 +75,7 @@ export class PostgresqlConfirmedProcessInstanceRepository
   async get(
     processInstanceId: string,
   ): Promise<ConfirmedProcessInstanceRecord | null> {
-    const result = await this.#runtime.query({
-      text: `
-        SELECT * FROM bpmn_platform.confirmed_process_instances
-        WHERE process_instance_id = $1
-      `,
-      values: [encodePostgresqlText(processInstanceId)],
-    });
-    return decodeOptionalRow(processInstanceId, result.rows[0]);
+    return await getRecord(this.#runtime, processInstanceId);
   }
 
   async listForReconciliation(): Promise<ReadonlyArray<ConfirmedProcessInstanceRecord>> {
@@ -107,47 +102,49 @@ export class PostgresqlConfirmedProcessInstanceRepository
   }
 
   async compareAndSetState(
-    processInstanceId: string,
-    expected: ConfirmedProcessInstanceState,
+    judged: ConfirmedProcessInstanceRecord,
     next: ConfirmedProcessInstanceState,
   ): Promise<ConfirmedProcessInstanceRecord | null> {
-    requireAllowedTransition(expected, next);
-    const result = await this.#runtime.query({
-      text: `
-        UPDATE bpmn_platform.confirmed_process_instances
-        SET state = $1,
-          operate_pending = ($1 = 'confirmed'),
-          work_pending = ($1 = 'confirmed')
-        WHERE process_instance_id = $2 AND state = $3
-        RETURNING *
-      `,
-      values: [next, encodePostgresqlText(processInstanceId), expected],
+    requireAllowedTransition(judged.state, next);
+    const { processInstanceId } = judged.instance;
+    return await this.#runtime.transaction(async (session) => {
+      const current = await getRecord(session, processInstanceId, true);
+      if (current === null || !sameConfirmedRecord(current, judged)) return null;
+      const result = await session.query({
+        text: `
+          UPDATE bpmn_platform.confirmed_process_instances
+          SET state = $1,
+            operate_pending = ($1 = 'confirmed'),
+            work_pending = ($1 = 'confirmed')
+          WHERE process_instance_id = $2
+          RETURNING *
+        `,
+        values: [next, encodePostgresqlText(processInstanceId)],
+      });
+      return decodeOptionalRow(processInstanceId, result.rows[0]);
     });
-    return decodeOptionalRow(processInstanceId, result.rows[0]);
   }
 
   async acknowledge(
-    processInstanceId: string,
+    delivered: ConfirmedProcessInstanceRecord,
     subscriber: ConfirmedProcessInstanceSubscriber,
   ): Promise<ConfirmedProcessInstanceRecord | null> {
     const column = subscriber === "operate" ? "operate_pending" : "work_pending";
-    const result = await this.#runtime.query({
-      text: `
-        WITH updated AS (
+    const { processInstanceId } = delivered.instance;
+    return await this.#runtime.transaction(async (session) => {
+      const current = await getRecord(session, processInstanceId, true);
+      if (current?.state !== ConfirmedProcessInstanceState.Confirmed || !sameStart(current, delivered)) return null;
+      const result = await session.query({
+        text: `
           UPDATE bpmn_platform.confirmed_process_instances
-          SET ${column} = false
-          WHERE process_instance_id = $1 AND state = 'confirmed'
+          SET ${column} = $1
+          WHERE process_instance_id = $2
           RETURNING *
-        )
-        SELECT * FROM updated
-        UNION ALL
-        SELECT * FROM bpmn_platform.confirmed_process_instances
-        WHERE process_instance_id = $1 AND NOT EXISTS (SELECT 1 FROM updated)
-        LIMIT 1
-      `,
-      values: [encodePostgresqlText(processInstanceId)],
+        `,
+        values: [false, encodePostgresqlText(processInstanceId)],
+      });
+      return decodeOptionalRow(processInstanceId, result.rows[0]);
     });
-    return decodeOptionalRow(processInstanceId, result.rows[0]);
   }
 
   async #insert(
@@ -209,6 +206,21 @@ export class PostgresqlConfirmedProcessInstanceRepository
       return { inserted: false, record: existing };
     });
   }
+}
+
+async function getRecord(
+  session: Pick<PostgresqlSession, "query">,
+  processInstanceId: string,
+  lock: boolean = false,
+): Promise<ConfirmedProcessInstanceRecord | null> {
+  const result = await session.query({
+    text: `
+      SELECT * FROM bpmn_platform.confirmed_process_instances
+      WHERE process_instance_id = $1${lock ? " FOR UPDATE" : ""}
+    `,
+    values: [encodePostgresqlText(processInstanceId)],
+  });
+  return decodeOptionalRow(processInstanceId, result.rows[0]);
 }
 
 function decodeOptionalRow(

@@ -45,8 +45,8 @@ export type EngineChangeScheduleStore = Readonly<{
   definitions: DefinitionRepository;
   artifacts: ExactArtifactStore;
   schedules: DefinitionScheduleRepository;
-  /** Recovers every open row once and returns what it reported as failed. */
-  recover: (service: DefinitionScheduleService, host: DefinitionScheduleHost) => Promise<readonly unknown[]>;
+  /** Recovers every open row once, a worker in at most `steps` steps, and returns what it reported as failed. */
+  recover: (service: DefinitionScheduleService, host: DefinitionScheduleHost, steps?: number) => Promise<readonly unknown[]>;
   close: () => Promise<void>;
 }>;
 
@@ -56,11 +56,12 @@ export async function recoverScheduleThroughWorker(
   artifacts: ExactArtifactStore,
   host: DefinitionScheduleHost,
   reference: DefinitionScheduleReference,
+  /** Each step settles one transition; no row of the contracts needs more than these. */
+  steps = 4,
 ): Promise<readonly unknown[]> {
   const recovery = new PostgresqlDefinitionScheduleRecoveryStep({ runtime, artifacts, host });
   const key = encodeDefinitionsRecoveryCandidateKey({ family: DefinitionsRecoveryFamily.Schedule, reference });
-  // Each step settles one transition; no row of the contracts needs more than these.
-  for (let step = 0; step < 4; step += 1) {
+  for (let step = 0; step < steps; step += 1) {
     const prepared = await recovery.prepare(key);
     if (prepared.kind !== PostgresqlDefinitionsRecoveryStepKind.Complete) return [prepared];
     await runtime.transaction(prepared.apply);

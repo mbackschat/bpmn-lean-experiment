@@ -115,17 +115,13 @@ export interface DefinitionScheduleRepository {
    * itself cannot be read goes to `reportUnreadable`.
    */
   listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<DefinitionScheduleReference>>;
+  /** Changes the row only while it is exactly `judged`, whose every field its caller may have relied on; `null` when it is another. */
   compareAndSet(
-    reference: DefinitionScheduleReference,
-    expected: DefinitionScheduleState,
+    judged: DefinitionScheduleRecord,
     transition: DefinitionScheduleTransition,
   ): Promise<DefinitionScheduleRecord | null>;
   requestCancellation(
     reference: DefinitionScheduleReference,
-  ): Promise<DefinitionScheduleRecord | null>;
-  markCleanupComplete(
-    reference: DefinitionScheduleReference,
-    expected: DefinitionScheduleState,
   ): Promise<DefinitionScheduleRecord | null>;
 }
 

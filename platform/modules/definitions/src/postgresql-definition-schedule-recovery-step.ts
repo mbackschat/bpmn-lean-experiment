@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { DefinitionArtifactIntegrityError } from "./contracts.js";
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
@@ -15,6 +17,7 @@ import type {
   DefinitionScheduleRecord,
   DefinitionScheduleTransition,
 } from "./definition-schedule-contracts.js";
+import { isTerminalSchedule } from "./definition-schedule-values.js";
 import { toPublicDefinition } from "./definition-public-values.js";
 import {
   decodeDefinitionsRecoveryCandidateKey,
@@ -114,17 +117,18 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
     if (isFailure(request)) return request;
     const [answer] = await Promise.allSettled([this.#options.host[operation](request)]);
     const current = await readDefinitionScheduleRecoveryRecord(this.#options.runtime, record.reference, false);
-    if (current?.cleanupComplete === true) {
-      // Nobody is left to remove a Schedule this call created, answered or not, and Temporal keeps a paused one for good.
+    if (current !== null && isTerminalSchedule(current.state)) {
+      // The row was perhaps cleaned up before this call created a Schedule, answered or not, whether that is recorded yet or
+      // not; nobody else would remove it, and Temporal keeps a paused one for good.
       try {
         await this.#options.host.delete(request);
       } catch {
         return retryHostUnavailable();
       }
     }
-    // A failure is recorded for good, unlike a change, which its fence compares with the row: a request may have moved the
-    // row on during the call, and the answer then says nothing against it.
-    if (current?.state !== record.state) return completeWithoutDatabaseChange();
+    // A failure is recorded for good, unlike a change, which its fence compares with the row: the row may be another since
+    // the call, and the answer then says nothing against it.
+    if (!isDeepStrictEqual(current, record)) return completeWithoutDatabaseChange();
     return answer.status === "rejected" ? retryHostUnavailable() : applyHostResult(record, answer.value, expectPaused);
   }
 

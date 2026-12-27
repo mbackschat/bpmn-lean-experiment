@@ -1,5 +1,7 @@
+import { isDeepStrictEqual } from "node:util";
+
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import type { PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlRow, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
 
 import type {
@@ -92,15 +94,7 @@ export class PostgresqlMessageStartPublicationRepository
   }
 
   async get(publicationId: string): Promise<MessageStartPublicationRecord | null> {
-    const result = await this.#runtime.query({
-      text: `
-        SELECT * FROM bpmn_platform.message_start_publications
-        WHERE publication_id = $1
-      `,
-      values: [encodePostgresqlText(publicationId)],
-    });
-    const row = result.rows[0];
-    return row === undefined ? null : requireOwnPublication(publicationId, decodeRecord(row));
+    return await getRecord(this.#runtime, publicationId);
   }
 
   async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>> {
@@ -115,23 +109,41 @@ export class PostgresqlMessageStartPublicationRepository
   }
 
   async compareAndSet(
-    publicationId: string,
-    expected: MessageStartPublicationState,
+    judged: MessageStartPublicationRecord,
     next: MessageStartPublicationState,
   ): Promise<MessageStartPublicationRecord | null> {
-    requireLegalTransition(expected, next);
-    const result = await this.#runtime.query({
-      text: `
-        UPDATE bpmn_platform.message_start_publications
-        SET state = $1
-        WHERE publication_id = $2 AND state = $3
-        RETURNING *
-      `,
-      values: [next, encodePostgresqlText(publicationId), expected],
+    requireLegalTransition(judged.state, next);
+    return await this.#runtime.transaction(async (session) => {
+      if (!isDeepStrictEqual(await getRecord(session, judged.publicationId, true), judged)) return null;
+      const result = await session.query({
+        text: `
+          UPDATE bpmn_platform.message_start_publications
+          SET state = $1
+          WHERE publication_id = $2
+          RETURNING *
+        `,
+        values: [next, encodePostgresqlText(judged.publicationId)],
+      });
+      const row = result.rows[0];
+      return row === undefined ? null : requireOwnPublication(judged.publicationId, decodeRecord(row));
     });
-    const row = result.rows[0];
-    return row === undefined ? null : requireOwnPublication(publicationId, decodeRecord(row));
   }
+}
+
+async function getRecord(
+  session: Pick<PostgresqlSession, "query">,
+  publicationId: string,
+  lock: boolean = false,
+): Promise<MessageStartPublicationRecord | null> {
+  const result = await session.query({
+    text: `
+      SELECT * FROM bpmn_platform.message_start_publications
+      WHERE publication_id = $1${lock ? " FOR UPDATE" : ""}
+    `,
+    values: [encodePostgresqlText(publicationId)],
+  });
+  const row = result.rows[0];
+  return row === undefined ? null : requireOwnPublication(publicationId, decodeRecord(row));
 }
 
 function snapshotRecord(

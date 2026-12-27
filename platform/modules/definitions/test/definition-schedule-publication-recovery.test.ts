@@ -17,6 +17,7 @@ import type {
   ExactArtifactStore,
   NewDefinitionScheduleRecord,
 } from "@bpmn-lean/platform-definitions";
+import { judgedIn } from "./support/judged-row.ts";
 
 test("restart republishes a stored started Schedule after confirmation persistence failed", async () => {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-schedule-publication-recovery-"));
@@ -27,21 +28,16 @@ test("restart republishes a stored started Schedule after confirmation persisten
   try {
     await initial.reserve(record);
     await initial.compareAndSet(
-      record.reference,
-      DefinitionScheduleState.Creating,
+      await judgedIn(DefinitionScheduleState.Creating, initial.get(record.reference)),
       { state: DefinitionScheduleState.CreatingHost },
     );
     await initial.compareAndSet(
-      record.reference,
-      DefinitionScheduleState.CreatingHost,
-      {
-        state: DefinitionScheduleState.Started,
-        processLocator: "bpmn-process-work-v1:execution-workflow",
-      },
+      await judgedIn(DefinitionScheduleState.CreatingHost, initial.get(record.reference)),
+      { state: DefinitionScheduleState.Started, processLocator: "bpmn-process-work-v1:execution-workflow" },
     );
-    await initial.markCleanupComplete(
-      record.reference,
-      DefinitionScheduleState.Started,
+    await initial.compareAndSet(
+      await judgedIn(DefinitionScheduleState.Started, initial.get(record.reference)),
+      { state: DefinitionScheduleState.Started, cleanupComplete: true },
     );
     initial.close();
 

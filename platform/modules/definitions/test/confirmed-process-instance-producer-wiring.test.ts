@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   DefinitionStartReadinessStatus,
@@ -413,14 +414,13 @@ class MemoryScheduleRepository implements DefinitionScheduleRepository {
     return this.record === null ? [] : [{ ...this.record.reference }];
   }
   async compareAndSet(
-    _reference: DefinitionScheduleReference,
-    expected: DefinitionScheduleState,
+    judged: DefinitionScheduleRecord,
     transition: DefinitionScheduleTransition,
   ): Promise<DefinitionScheduleRecord | null> {
-    if (this.record === null || this.record.state !== expected) {
+    if (!isDeepStrictEqual(this.record, judged)) {
       return null;
     }
-    this.record = { ...this.record, ...transition };
+    this.record = { ...judged, ...transition };
     return structuredClone(this.record);
   }
   async requestCancellation(_reference: DefinitionScheduleReference) {
@@ -445,15 +445,6 @@ class MemoryScheduleRepository implements DefinitionScheduleRepository {
         break;
     }
     return structuredClone(this.record);
-  }
-  async markCleanupComplete(
-    reference: DefinitionScheduleReference,
-    expected: DefinitionScheduleState,
-  ) {
-    return await this.compareAndSet(reference, expected, {
-      state: expected,
-      cleanupComplete: true,
-    });
   }
 }
 
@@ -481,14 +472,13 @@ class MemoryPublicationRepository implements MessageStartPublicationRepository {
     return this.record === null ? [] : [this.record.publicationId];
   }
   async compareAndSet(
-    _publicationId: string,
-    expected: MessageStartPublicationState,
+    judged: MessageStartPublicationRecord,
     next: MessageStartPublicationState,
   ): Promise<MessageStartPublicationRecord | null> {
-    if (this.record === null || this.record.state !== expected) {
+    if (!isDeepStrictEqual(this.record, judged)) {
       return null;
     }
-    this.record = { ...this.record, state: next };
+    this.record = { ...judged, state: next };
     return structuredClone(this.record);
   }
 }

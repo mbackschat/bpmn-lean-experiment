@@ -14,6 +14,7 @@ import {
   usingFixture,
   type DefinitionsRepositoryContractFactory,
 } from "./definitions-repository-contract.ts";
+import { judgedIn } from "./judged-row.ts";
 
 /** The Definition Schedule repository contract every storage adapter satisfies. */
 export function registerDefinitionScheduleRepositoryContract(
@@ -48,13 +49,11 @@ export function registerDefinitionScheduleRepositoryContract(
       await schedules.reserve(schedule(definition, "race", 4));
       const scheduleRace = await Promise.all([
         schedules.compareAndSet(
-          scheduleReference(definition, "race"),
-          DefinitionScheduleState.Creating,
+          await judgedIn(DefinitionScheduleState.Creating, schedules.get(scheduleReference(definition, "race"))),
           { state: DefinitionScheduleState.CreatingHost },
         ),
         schedules.compareAndSet(
-          scheduleReference(definition, "race"),
-          DefinitionScheduleState.Creating,
+          await judgedIn(DefinitionScheduleState.Creating, schedules.get(scheduleReference(definition, "race"))),
           { state: DefinitionScheduleState.CreatingHost },
         ),
       ]);
@@ -62,12 +61,8 @@ export function registerDefinitionScheduleRepositoryContract(
       await schedules.reserve(schedule(definition, "illegal", 5));
       await assert.rejects(
         schedules.compareAndSet(
-          scheduleReference(definition, "illegal"),
-          DefinitionScheduleState.Creating,
-          {
-            state: DefinitionScheduleState.Started,
-            processLocator: "bpmn-process-work-v1:execution",
-          },
+          await judgedIn(DefinitionScheduleState.Creating, schedules.get(scheduleReference(definition, "illegal"))),
+          { state: DefinitionScheduleState.Started, processLocator: "bpmn-process-work-v1:execution" },
         ),
         /illegal schedule transition/u,
       );
@@ -76,8 +71,7 @@ export function registerDefinitionScheduleRepositoryContract(
         DefinitionScheduleState.Creating,
       );
       const creatingHost = await schedules.compareAndSet(
-        { processId: definition.processId, version: definition.version, scheduleId: "A" },
-        DefinitionScheduleState.Creating,
+        await judgedIn(DefinitionScheduleState.Creating, schedules.get({ processId: definition.processId, version: definition.version, scheduleId: "A" })),
         { state: DefinitionScheduleState.CreatingHost },
       );
       assert.equal(creatingHost?.state, DefinitionScheduleState.CreatingHost);
@@ -88,30 +82,23 @@ export function registerDefinitionScheduleRepositoryContract(
       assert.equal(cancelling?.cancellationOrigin, DefinitionScheduleState.CreatingHost);
       assert.equal(
         await schedules.compareAndSet(
-          { processId: definition.processId, version: definition.version, scheduleId: "A" },
-          DefinitionScheduleState.CreatingHost,
+          await judgedIn(DefinitionScheduleState.CreatingHost, schedules.get({ processId: definition.processId, version: definition.version, scheduleId: "A" })),
           { state: DefinitionScheduleState.Scheduled },
         ),
         null,
       );
       const cancelled = await schedules.compareAndSet(
-        scheduleReference(definition, "A"),
-        DefinitionScheduleState.Cancelling,
+        await judgedIn(DefinitionScheduleState.Cancelling, schedules.get(scheduleReference(definition, "A"))),
         { state: DefinitionScheduleState.Cancelled },
       );
       assert.equal(cancelled?.cleanupComplete, false);
-      const cleaned = await schedules.markCleanupComplete(
-        scheduleReference(definition, "A"),
-        DefinitionScheduleState.Cancelled,
+      const cleaned = await schedules.compareAndSet(
+        await judgedIn(DefinitionScheduleState.Cancelled, schedules.get(scheduleReference(definition, "A"))),
+        { state: DefinitionScheduleState.Cancelled, cleanupComplete: true },
       );
       assert.equal(cleaned?.cleanupComplete, true);
-      assert.deepEqual(
-        await schedules.markCleanupComplete(
-          scheduleReference(definition, "A"),
-          DefinitionScheduleState.Cancelled,
-        ),
-        cleaned,
-      );
+      assert(cancelled !== null);
+      assert.equal(await schedules.compareAndSet(cancelled, { state: DefinitionScheduleState.Cancelled, cleanupComplete: true }), null);
     });
   });
 
@@ -121,35 +108,38 @@ export function registerDefinitionScheduleRepositoryContract(
       const record = schedule(definition, "refused", 1);
       await schedules.reserve(record);
       await assert.rejects(
-        schedules.compareAndSet(record.reference, DefinitionScheduleState.Creating, {
-          state: DefinitionScheduleState.Refused,
-          refusalCode: "occurrence-refused",
-        }),
+        schedules.compareAndSet(
+          await judgedIn(DefinitionScheduleState.Creating, schedules.get(record.reference)),
+          { state: DefinitionScheduleState.Refused, refusalCode: "occurrence-refused" },
+        ),
         /illegal schedule transition/u,
       );
-      await schedules.compareAndSet(record.reference, DefinitionScheduleState.Creating, {
-        state: DefinitionScheduleState.CreatingHost,
-      });
-      await schedules.compareAndSet(record.reference, DefinitionScheduleState.CreatingHost, {
-        state: DefinitionScheduleState.Scheduled,
-      });
+      await schedules.compareAndSet(
+        await judgedIn(DefinitionScheduleState.Creating, schedules.get(record.reference)),
+        { state: DefinitionScheduleState.CreatingHost },
+      );
+      await schedules.compareAndSet(
+        await judgedIn(DefinitionScheduleState.CreatingHost, schedules.get(record.reference)),
+        { state: DefinitionScheduleState.Scheduled },
+      );
       await assert.rejects(
-        schedules.compareAndSet(record.reference, DefinitionScheduleState.Scheduled, {
-          state: DefinitionScheduleState.Refused,
-        }),
+        schedules.compareAndSet(
+          await judgedIn(DefinitionScheduleState.Scheduled, schedules.get(record.reference)),
+          { state: DefinitionScheduleState.Refused },
+        ),
         TypeError,
       );
       await assert.rejects(
-        schedules.compareAndSet(record.reference, DefinitionScheduleState.Scheduled, {
-          state: DefinitionScheduleState.Missed,
-          refusalCode: "occurrence-refused",
-        }),
+        schedules.compareAndSet(
+          await judgedIn(DefinitionScheduleState.Scheduled, schedules.get(record.reference)),
+          { state: DefinitionScheduleState.Missed, refusalCode: "occurrence-refused" },
+        ),
         TypeError,
       );
-      const refused = await schedules.compareAndSet(record.reference, DefinitionScheduleState.Scheduled, {
-        state: DefinitionScheduleState.Refused,
-        refusalCode: "occurrence-refused",
-      });
+      const refused = await schedules.compareAndSet(
+        await judgedIn(DefinitionScheduleState.Scheduled, schedules.get(record.reference)),
+        { state: DefinitionScheduleState.Refused, refusalCode: "occurrence-refused" },
+      );
       assert.deepEqual(refused, {
         ...record,
         state: DefinitionScheduleState.Refused,
@@ -163,14 +153,18 @@ export function registerDefinitionScheduleRepositoryContract(
         ["refused"],
       );
       await assert.rejects(
-        schedules.compareAndSet(record.reference, DefinitionScheduleState.Refused, {
-          state: DefinitionScheduleState.Cancelled,
-        }),
+        schedules.compareAndSet(
+          await judgedIn(DefinitionScheduleState.Refused, schedules.get(record.reference)),
+          { state: DefinitionScheduleState.Cancelled },
+        ),
         /illegal schedule transition/u,
       );
       const unchanged = await schedules.requestCancellation(record.reference);
       assert.equal(unchanged?.state, DefinitionScheduleState.Refused);
-      const cleaned = await schedules.markCleanupComplete(record.reference, DefinitionScheduleState.Refused);
+      const cleaned = await schedules.compareAndSet(
+        await judgedIn(DefinitionScheduleState.Refused, schedules.get(record.reference)),
+        { state: DefinitionScheduleState.Refused, cleanupComplete: true },
+      );
       assert.deepEqual(cleaned, { ...refused, cleanupComplete: true });
       assert.deepEqual(await schedules.listForReconciliation((error) => { throw error; }), []);
       assert.deepEqual(await schedules.get(record.reference), cleaned);

@@ -22,6 +22,14 @@ import type {
   DefinitionScheduleReference,
 } from "./definition-schedule-contracts.js";
 
+/** Whether the row has its outcome, so that nothing but the removal of its host Schedule is left to do. */
+export function isTerminalSchedule(state: DefinitionScheduleState): boolean {
+  return state === DefinitionScheduleState.Started ||
+    state === DefinitionScheduleState.Refused ||
+    state === DefinitionScheduleState.Missed ||
+    state === DefinitionScheduleState.Cancelled;
+}
+
 export function requireSameScheduleIntent(
   record: DefinitionScheduleRecord,
   definition: DefinitionMetadata,

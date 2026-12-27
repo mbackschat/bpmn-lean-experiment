@@ -14,6 +14,7 @@ import type {
   MessageStartPublicationRecord,
   NewMessageStartPublicationRecord,
 } from "@bpmn-lean/platform-definitions";
+import { judgedIn } from "./support/judged-row.ts";
 
 test("round-trips an immutable exact-definition publication snapshot", async () => {
   await withRepository(async (repository) => {
@@ -67,48 +68,42 @@ test("persists the closed lifecycle and refuses stale or dispatch-restoring CAS"
     await repository.reserve(record("lifecycle", 1));
     assert.equal(
       await repository.compareAndSet(
-        "lifecycle",
-        MessageStartPublicationState.Starting,
+        await judgedIn(MessageStartPublicationState.Starting, repository.get("lifecycle")),
         MessageStartPublicationState.Accepted,
       ),
       null,
     );
     assert.equal(
       (await repository.compareAndSet(
-        "lifecycle",
-        MessageStartPublicationState.Reserved,
+        await judgedIn(MessageStartPublicationState.Reserved, repository.get("lifecycle")),
         MessageStartPublicationState.Starting,
       ))?.state,
       MessageStartPublicationState.Starting,
     );
     assert.equal(
       (await repository.compareAndSet(
-        "lifecycle",
-        MessageStartPublicationState.Starting,
+        await judgedIn(MessageStartPublicationState.Starting, repository.get("lifecycle")),
         MessageStartPublicationState.Indeterminate,
       ))?.state,
       MessageStartPublicationState.Indeterminate,
     );
     await assert.rejects(
       repository.compareAndSet(
-        "lifecycle",
-        MessageStartPublicationState.Indeterminate,
+        await judgedIn(MessageStartPublicationState.Indeterminate, repository.get("lifecycle")),
         MessageStartPublicationState.Reserved,
       ),
       /illegal Message Start publication transition/u,
     );
     assert.equal(
       (await repository.compareAndSet(
-        "lifecycle",
-        MessageStartPublicationState.Indeterminate,
+        await judgedIn(MessageStartPublicationState.Indeterminate, repository.get("lifecycle")),
         MessageStartPublicationState.Accepted,
       ))?.state,
       MessageStartPublicationState.Accepted,
     );
     assert.equal(
       (await repository.compareAndSet(
-        "lifecycle",
-        MessageStartPublicationState.Accepted,
+        await judgedIn(MessageStartPublicationState.Accepted, repository.get("lifecycle")),
         MessageStartPublicationState.IntegrityFailure,
       ))?.state,
       MessageStartPublicationState.IntegrityFailure,
@@ -144,19 +139,16 @@ test("reopen preserves starting and indeterminate rows without making them dispa
     const first = new SqliteMessageStartPublicationRepository(databaseFile);
     await first.reserve(record("starting", 1));
     await first.compareAndSet(
-      "starting",
-      MessageStartPublicationState.Reserved,
+      await judgedIn(MessageStartPublicationState.Reserved, first.get("starting")),
       MessageStartPublicationState.Starting,
     );
     await first.reserve(record("indeterminate", 2));
     await first.compareAndSet(
-      "indeterminate",
-      MessageStartPublicationState.Reserved,
+      await judgedIn(MessageStartPublicationState.Reserved, first.get("indeterminate")),
       MessageStartPublicationState.Starting,
     );
     await first.compareAndSet(
-      "indeterminate",
-      MessageStartPublicationState.Starting,
+      await judgedIn(MessageStartPublicationState.Starting, first.get("indeterminate")),
       MessageStartPublicationState.Indeterminate,
     );
     first.close();
@@ -175,8 +167,7 @@ test("reopen preserves starting and indeterminate rows without making them dispa
       );
       assert.equal(
         await reopened.compareAndSet(
-          "starting",
-          MessageStartPublicationState.Reserved,
+          await judgedIn(MessageStartPublicationState.Reserved, reopened.get("starting")),
           MessageStartPublicationState.Starting,
         ),
         null,

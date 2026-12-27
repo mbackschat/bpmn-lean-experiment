@@ -4,6 +4,7 @@ import type { DefinitionMetadata, DefinitionScheduleReference, DefinitionSchedul
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { registerScheduleCancellationContract } from "./support/definition-schedule-cancellation-contract.ts";
+import { judgedIn } from "./support/judged-row.ts";
 import { recoverScheduleThroughWorker } from "./support/definition-schedule-engine-change-contract.ts";
 import type { EngineChangeScheduleStore } from "./support/definition-schedule-engine-change-contract.ts";
 
@@ -34,9 +35,9 @@ registerScheduleCancellationContract("the local platform", open(() => async (ser
 }));
 
 registerScheduleCancellationContract("the shared worker over a local row", open(({ schedules, artifacts, definition }) =>
-  async (_service, host) => {
+  async (_service, host, steps) => {
     const reference = { processId: definition.processId, version: definition.version, scheduleId: "s" };
-    return await recoverScheduleThroughWorker(rowRuntime(schedules, reference), artifacts, host, reference);
+    return await recoverScheduleThroughWorker(rowRuntime(schedules, reference), artifacts, host, reference, steps);
   }));
 
 /** The PostgreSQL runtime of the worker's step: its queries about one schedule go to the local store, and the instance it confirms is kept here. */
@@ -49,7 +50,7 @@ function rowRuntime(schedules: EngineChangeScheduleStore["schedules"], reference
       if (/^\s*UPDATE bpmn_platform\.definition_schedules/u.test(text)) {
         const [state, cleanupComplete, cancellationOrigin, locator, refusalCode] =
           values as readonly [DefinitionScheduleState, boolean, "creatingHost" | "scheduled" | null, Buffer | null, string | null];
-        const updated = await schedules.compareAndSet(reference, values[8] as DefinitionScheduleState,
+        const updated = await schedules.compareAndSet(await judgedIn(values[8] as DefinitionScheduleState, schedules.get(reference)),
           { state, cleanupComplete, cancellationOrigin, processLocator: locator?.toString("utf8") ?? null, refusalCode });
         return updated === null ? rows() : { rowCount: 1, rows: [] };
       }

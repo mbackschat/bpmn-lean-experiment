@@ -11,6 +11,7 @@ import {
   ConfirmedProcessInstanceStoredValueError,
   SqliteConfirmedProcessInstanceRepository,
 } from "@bpmn-lean/platform-definitions";
+import { judgedIn } from "./support/judged-row.ts";
 
 const publication = {
   instance: {
@@ -46,7 +47,7 @@ test("persists one exact confirmed publication and independent delivery acknowle
     assert.equal(reserved.record.workPending, true);
 
     const afterOperate = await repository.acknowledge(
-      publication.instance.processInstanceId,
+      await judgedIn("confirmed", repository.get(publication.instance.processInstanceId)),
       "operate",
     );
     assert.equal(afterOperate?.operatePending, false);
@@ -58,10 +59,7 @@ test("persists one exact confirmed publication and independent delivery acknowle
       await reopened.get(publication.instance.processInstanceId),
       afterOperate,
     );
-    const fullyAcknowledged = await reopened.acknowledge(
-      publication.instance.processInstanceId,
-      "work",
-    );
+    const fullyAcknowledged = await reopened.acknowledge(await judgedIn("confirmed", reopened.get(publication.instance.processInstanceId)), "work");
     assert.deepEqual(await reopened.listForReconciliation(), []);
     assert.deepEqual(await reopened.listConfirmed(), [fullyAcknowledged]);
     const equivalent = await reopened.confirm(structuredClone(publication));
@@ -100,30 +98,26 @@ test("serializes the closed direct-start state graph and refuses stale transitio
     assert.deepEqual(await reopened.listForReconciliation(), [reservation.record]);
 
     const starting = await reopened.compareAndSetState(
-      publication.instance.processInstanceId,
-      ConfirmedProcessInstanceState.Reserved,
+      await judgedIn(ConfirmedProcessInstanceState.Reserved, reopened.get(publication.instance.processInstanceId)),
       ConfirmedProcessInstanceState.Starting,
     );
     assert.equal(starting?.state, ConfirmedProcessInstanceState.Starting);
     assert.deepEqual(await reopened.listConfirmed(), []);
     assert.equal(
       await reopened.compareAndSetState(
-        publication.instance.processInstanceId,
-        ConfirmedProcessInstanceState.Reserved,
+        await judgedIn(ConfirmedProcessInstanceState.Reserved, reopened.get(publication.instance.processInstanceId)),
         ConfirmedProcessInstanceState.Starting,
       ),
       null,
     );
     const indeterminate = await reopened.compareAndSetState(
-      publication.instance.processInstanceId,
-      ConfirmedProcessInstanceState.Starting,
+      await judgedIn(ConfirmedProcessInstanceState.Starting, reopened.get(publication.instance.processInstanceId)),
       ConfirmedProcessInstanceState.Indeterminate,
     );
     assert.equal(indeterminate?.state, ConfirmedProcessInstanceState.Indeterminate);
     assert.deepEqual(await reopened.listConfirmed(), []);
     const confirmed = await reopened.compareAndSetState(
-      publication.instance.processInstanceId,
-      ConfirmedProcessInstanceState.Indeterminate,
+      await judgedIn(ConfirmedProcessInstanceState.Indeterminate, reopened.get(publication.instance.processInstanceId)),
       ConfirmedProcessInstanceState.Confirmed,
     );
     assert.equal(confirmed?.operatePending, true);
