@@ -48,6 +48,7 @@ export function intClassInRange(carrier: IntClass, value: number): boolean {
  * whose type it keeps, beside the untyped `null` of every other source. No expression observes the type; every typed
  * null is outside the admitted value domain until Product 2's forms deliver one.
  */
+// guard-exception(3): the type a typed null keeps, which no expression reads, not a copy of JUEL's `JVal`.
 export enum NullTypeTag {
   Untyped = "untyped",
   Boolean = "boolean",
@@ -97,6 +98,21 @@ export type KnownIntClass = Exclude<IntClass, IntClass.Unknown>;
 /** A null's type other than `Untyped`, the form a value stores (`nullValue`). */
 export type KnownNullType = Exclude<NullType, { readonly tag: NullTypeTag.Untyped }>;
 
+declare const keptDoubleBrand: unique symbol;
+
+/** Lean's `KeptDouble`: the bits of a Java `double` a value may hold, which `keptDouble` alone makes. */
+export type KeptDouble = bigint & { readonly [keptDoubleBrand]: true };
+
+/**
+ * Lean's `KeptDouble.of?`: `bits` as a value may hold them, `null` for `-0.0`, which CIB keeps until its transaction ends
+ * and its database then stores as `0.0`, and for a NaN other than Java's canonical one. A number outside 64 bits, which
+ * Lean's `UInt64` cannot be, is no Double either.
+ */
+export function keptDouble(bits: bigint): KeptDouble | null {
+  const kept = bits >= 0n && bits < 1n << 64n && bits !== 0x8000000000000000n && ((bits & 0x7fffffffffffffffn) <= 0x7ff0000000000000n || bits === 0x7ff8000000000000n);
+  return kept ? bits as KeptDouble : null;
+}
+
 /**
  * Lean's `Value`, with one difference of representation: an Integer's `Unknown` class and a null's `Untyped` type are the
  * absent field, so the host's encoded state, which writes this object as it is (`kernel-port.ts`, `encodeState`), spends no
@@ -110,7 +126,7 @@ export type Value =
   | { readonly tag: ValueTag.Int; readonly value: number; readonly carrier?: KnownIntClass }
   | { readonly tag: ValueTag.Decimal; readonly coefficient: bigint; readonly scale: number }
   /** A Java `double` by its IEEE 754 binary64 bits, an unsigned 64-bit integer, so equality and the wire stay exact. */
-  | { readonly tag: ValueTag.Double; readonly bits: bigint }
+  | { readonly tag: ValueTag.Double; readonly bits: KeptDouble }
   /** A Java `Date` by its milliseconds since the Unix epoch, UTC: a Java `long`, so a signed decimal string on the wire. */
   | { readonly tag: ValueTag.Date; readonly epochMs: bigint }
   | { readonly tag: ValueTag.String; readonly value: string }

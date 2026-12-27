@@ -100,6 +100,10 @@ def priorityField (value : Value) : Except Failure (Option Int) :=
   let within (n : Int) : Except Failure (Option Int) :=
     -- dynamic-only(extension CIB-LIM-0093): CIB's `intValue` keeps the low 32 bits, a wrapped priority the kernel does not publish
     if withinJavaInt n then .ok (some n) else .error (.unsupported "task-priority-range")
+  let fixed (coefficient : Int) (scale : Nat) : Except Failure (Option Int) :=
+    -- dynamic-only(extension CIB-LIM-0093): CIB's `BigDecimal.intValue` and `Double.intValue` truncate a fraction
+    if coefficient % 10 ^ scale != 0 then .error (.unsupported "task-priority-fraction")
+    else within (coefficient / 10 ^ scale)
   do match ← value.asNumber with
   | .text text =>
     -- dynamic-only(extension CIB-LIM-0093): `Integer.parseInt` reads Unicode digits the kernel does not decide
@@ -110,10 +114,12 @@ def priorityField (value : Value) : Except Failure (Option Int) :=
       | none, some _ => .error (.unsupported "task-priority-sign")
       | none, none => .error (.rolledBack "task-priority-text")
   | .integer n => within n
-  | .fixed coefficient scale =>
-    -- dynamic-only(extension CIB-LIM-0093): CIB's `BigDecimal.intValue` truncates a fraction
-    if coefficient % 10 ^ scale != 0 then .error (.unsupported "task-priority-fraction")
-    else within (coefficient / 10 ^ scale)
+  | .fixed coefficient scale => fixed coefficient scale
+  | .double bits =>
+    match Double.decimalOfDouble? bits with
+    | some (coefficient, scale) => fixed coefficient scale.toNat
+    -- dynamic-only(extension CIB-LIM-0093): CIB's `Double.intValue` makes 0 of a NaN and an `int`'s bound of an infinity
+    | none => .error (.unsupported "task-priority-range")
   -- dynamic-only(extension CIB-LIM-0093): CIB keeps its own default priority, which the kernel does not publish
   | .null => .error (.unsupported "task-priority-default")
   | .other => .error (.rolledBack "task-priority-type")

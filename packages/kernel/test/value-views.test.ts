@@ -1,7 +1,7 @@
 /**
  * What each site that reads a value's kind answers for every kind (EXPRESSION-SEMANTICS-SPEC, "Results at a site";
- * `Kernel/State/Views.lean`): the value the site takes, or its own failure. A Double and a Date, which admission refuses
- * at every source (`value.double`, `value.date`), end each site `value-kind`; the runs step past that refusal. Each run
+ * `Kernel/State/Views.lean`): the value the site takes, or its own failure. A Date, which admission refuses at every
+ * source (`value.date`), ends each site `value-kind`, and the runs step past that refusal. Each run
  * is replayed against the Lean kernel through lean-paired.ts. A text or number past the evaluator's capacity ends every site
  * `unsupported`, whatever the site makes of a failed evaluation.
  */
@@ -81,9 +81,9 @@ const taskField = (name: string, options: Json = {}) => (value: Json): unknown =
 const candidate = (entry: (value: Json) => Json) => (value: Json): unknown =>
   answer(underCib(task(activity("T", userWork({ candidateUsers: [computed(entry(value))] })))(base())), [begin], field("candidateUsers"));
 
-/** `refused` for every kind but those of `taken`; a Double and a Date are `value-kind`. */
+/** `refused` for every kind but those of `taken`; a Date is `value-kind`. */
 const answers = (refused: string, taken: Partial<Record<Kind, unknown>>): Record<Kind, unknown> => Object.fromEntries(kinds.map((kind) =>
-  [kind, kind in taken ? taken[kind] : kind === "double" || kind === "date" ? "unsupported value-kind" : refused])) as Record<Kind, unknown>;
+  [kind, kind in taken ? taken[kind] : kind === "date" ? "unsupported value-kind" : refused])) as Record<Kind, unknown>;
 
 /** The worker's report on the external task `T`, whose one error definition reads the value and raises an Error none catches. */
 const reported = (value: Json): unknown => answer(
@@ -118,7 +118,7 @@ const readers: readonly Reader[] = [
   { site: "a loop count under the integer reading", run: (value) => answer(counting(value, "integer"), [begin], opened),
     answers: answers("rolledBack multiInstance.notANumber", { integer: ["T", "T"] }) },
   { site: "a loop count under the javaInt reading", run: (value) => answer(counting(value, "javaInt"), [begin], opened),
-    answers: answers("rolledBack multiInstance.notANumber", { integer: ["T", "T"], decimal: ["T", "T"], string: ["T", "T"] }) },
+    answers: answers("rolledBack multiInstance.notANumber", { integer: ["T", "T"], decimal: ["T", "T"], double: ["T", "T"], string: ["T", "T"] }) },
   { site: "a loop's completion condition", run: stopped, answers: notBoolean("rolledBack multiInstance.completionNotBoolean", []) },
   { site: "a JUEL read of a variable", run: ({ literal }) => {
     const { value } = literal as { value: Json };
@@ -126,9 +126,9 @@ const readers: readonly Reader[] = [
     return "value" in read ? read.value : read;
   }, answers: {
     ...Object.fromEntries(kinds.map((kind) => [kind, valueOf(kind, "2")])) as Record<Kind, unknown>, stringList: valueOf("list", "2"),
-    double: { unsupported: "value-kind" }, date: { unsupported: "value-kind" }, opaque: { unsupported: "value-opaque" },
+    date: { unsupported: "value-kind" }, opaque: { unsupported: "value-opaque" },
   } },
-  { site: "an external task's error definition", run: reported, answers: answers("", Object.fromEntries(kinds.filter((kind) => kind !== "double" && kind !== "date")
+  { site: "an external task's error definition", run: reported, answers: answers("", Object.fromEntries(kinds.filter((kind) => kind !== "date")
     .map((kind) => [kind, kind === "boolean" ? [] : ["T"]]))) },
   { site: "a User Task's name", run: taskField("name"), answers: answers("rolledBack task-name-type", { string: "2", null: null }) },
   { site: "a User Task's description", run: taskField("description", { taskDescription: "published" }),
@@ -138,7 +138,7 @@ const readers: readonly Reader[] = [
   { site: "a User Task's follow-up date", lexeme: instant, run: taskField("followUpDate"),
     answers: answers("rolledBack task-date-type", { string: instant, null: null }) },
   { site: "a User Task's priority", run: taskField("priority"),
-    answers: answers("rolledBack task-priority-type", { integer: 2, decimal: 2, string: 2, null: "unsupported task-priority-default" }) },
+    answers: answers("rolledBack task-priority-type", { integer: 2, decimal: 2, double: 2, string: 2, null: "unsupported task-priority-default" }) },
   { site: "a candidate entry", run: candidate((value) => value), answers: answers("rolledBack task-candidate-type", { string: ["2"], stringList: ["2"], list: ["2"] }) },
   { site: "a candidate Collection's member", run: candidate(({ literal }) => literalValue({ kind: "list", value: [(literal as { value: Json }).value] })),
     answers: answers("rolledBack task-candidate-type", { string: ["2"], null: "unsupported task-candidate-null" }) },
@@ -152,6 +152,58 @@ for (const { site, lexeme = "2", run, answers: expected } of readers) {
     assert.deepEqual(JSON.parse(JSON.stringify(found)), expected);
   });
 }
+
+const doubleValue = (value: number): Json => {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, value);
+  return literalValue({ kind: "double", bits: String(view.getBigUint64(0)) });
+};
+/** `text + 0`, `'0.0' / 0`, `'±1.0' / 0` or `-'0.0'`, each a Double. */
+const computedDouble = (value: number): Json => {
+  const over = (text: string, op: string): Json =>
+    juel({ stringLiteral: { value: text } }, { integer: { digits: "0" } }, { binary: { payload: { op, left: 0, right: 1 } } });
+  if (Object.is(value, -0)) return juel({ stringLiteral: { value: "0.0" } }, { unary: { op: "neg", operand: 0 } });
+  if (Number.isNaN(value)) return over("0.0", "div");
+  if (!Number.isFinite(value)) return over(value > 0 ? "1.0" : "-1.0", "div");
+  return over(`${value}.0`.replace(/(\..*)\.0$/, "$1"), "add");
+};
+
+/** The count of a loop over a Double, as CIB's `Double.intValue` gives it or as the kernel refuses it (CIB-LIM-0010). */
+const doubleCounts: readonly (readonly [number, unknown])[] = [
+  [3, ["T", "T", "T"]], [0, []], [2.5, "unsupported multiInstance.fractionalCount"], [-0.5, "unsupported multiInstance.fractionalCount"],
+  [-1, "multiInstance.negativeCount"], [3e9, "unsupported multiInstance.countRange"], [-3e9, "unsupported multiInstance.countRange"],
+  [20001, "unsupported multiInstance.countCapacity"], [3000000000.5, "unsupported multiInstance.fractionalCount"],
+  [Number.NaN, "unsupported juel.resultOutsideDomain"], [Infinity, "unsupported juel.resultOutsideDomain"],
+  [-Infinity, "unsupported juel.resultOutsideDomain"],
+];
+for (const [policy, placed] of [["rollback", "rolledBack"], ["hold", "semanticFailure"]] as const) {
+  const counted = (value: Json, rule: string): unknown =>
+    answer(underCib(counting(value, rule), { multiInstanceInputFailure: policy }), [begin], opened);
+  const place = (expected: unknown): unknown =>
+    typeof expected === "string" && !expected.includes(" ") ? `${placed} ${expected}` : expected;
+  test(`a loop counts a Double alike as a literal and as a result, under ${policy}`, () => {
+    for (const [value, expected] of doubleCounts) {
+      assert.deepEqual(counted(doubleValue(value), "javaInt"), place(expected), `the literal ${value}`);
+      assert.deepEqual(counted(computedDouble(value), "javaInt"), place(expected), `the result ${value}`);
+    }
+    assert.deepEqual(counted(computedDouble(-0), "javaInt"), [], "a negative zero counts none");
+  });
+  test(`the integer reading counts no Double, under ${policy}`, () => {
+    for (const value of [3, 2.5, -1, 3e9]) {
+      for (const source of [doubleValue(value), computedDouble(value)]) {
+        assert.equal(counted(source, "integer"), `${placed} multiInstance.notANumber`, String(value));
+      }
+    }
+    assert.equal(counted(doubleValue(Number.NaN), "integer"), "unsupported juel.resultOutsideDomain");
+  });
+}
+
+test("a Double priority is a whole number within int", () => {
+  const priority = (value: number): unknown => taskField("priority")(doubleValue(value));
+  assert.deepEqual([-7, 0, 2147483647].map(priority), [-7, 0, 2147483647]);
+  assert.deepEqual([2.5, -0.5].map(priority), Array(2).fill("unsupported task-priority-fraction"));
+  assert.deepEqual([2147483648, -2147483649, Number.NaN, Infinity].map(priority), Array(4).fill("unsupported task-priority-range"));
+});
 
 /** `x.replace('', x)` of a text `x` of 33,824 units, itself computed: a text past the evaluator's capacity (CIB-LIM-0209). */
 const tooLong = ((): Json => {

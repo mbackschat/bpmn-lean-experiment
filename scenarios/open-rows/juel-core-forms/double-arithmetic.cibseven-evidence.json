@@ -1,0 +1,301 @@
+{
+  "kind": "cibSevenScenarioEvidence",
+  "scenario": {
+    "id": "juel-core-forms-double-arithmetic",
+    "sha256": "e7a8e8f1e3c08049248bb10e4a6d4588eeaa3d8ac7bd8978b6f2b806164accf1"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "f8d21e999bb7e0df3a8d3cee3fb6066b7f4bb9925a4f7c9132a1f4cc3264c44c"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "producerObservations": {
+    "stateQueries": [
+      {
+        "afterCommandId": "start",
+        "processInstanceCount": 1,
+        "engineClockTimeMs": 0,
+        "variables": [
+          {
+            "name": "n",
+            "value": {
+              "kind": "integer",
+              "value": 4
+            }
+          },
+          {
+            "name": "nothing",
+            "value": {
+              "kind": "null"
+            }
+          }
+        ]
+      }
+    ],
+    "taskQueries": [
+      {
+        "afterCommandId": "start",
+        "tasks": [
+          {
+            "elementId": "UserTask_Observe",
+            "name": "Observe the results as text"
+          }
+        ]
+      }
+    ],
+    "timerJobs": [
+      {
+        "afterCommandId": "start",
+        "jobs": []
+      }
+    ],
+    "historicProcessStates": [
+      {
+        "afterCommandId": "start",
+        "state": "ACTIVE"
+      }
+    ]
+  },
+  "projection": {
+    "id": "canonical-scenario-result"
+  },
+  "result": {
+    "outcome": {
+      "kind": "semantic",
+      "outcome": "committed"
+    },
+    "trace": [
+      {
+        "kind": "deployment",
+        "outcome": "committed"
+      },
+      {
+        "kind": "command",
+        "commandId": "start",
+        "outcome": "committed"
+      },
+      {
+        "kind": "state",
+        "instanceId": "Run_1",
+        "status": "running",
+        "logicalTimeMs": 0,
+        "variables": [
+          {
+            "name": "n",
+            "value": {
+              "kind": "integer",
+              "value": 4
+            }
+          },
+          {
+            "name": "nothing",
+            "value": {
+              "kind": "null"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Run_1",
+              "elementId": "UserTask_Observe",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Observe the results as text",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": [
+                {
+                  "name": "beyondSafeTimesOne",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=9.007199254740992E15"
+                  }
+                },
+                {
+                  "name": "differenceOfEquals",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=0.0"
+                  }
+                },
+                {
+                  "name": "doublePlusInteger",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=2.5"
+                  }
+                },
+                {
+                  "name": "emptyTextQuotient",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=0.0"
+                  }
+                },
+                {
+                  "name": "exactQuotient",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=2.0"
+                  }
+                },
+                {
+                  "name": "integerRemainder",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=2.0"
+                  }
+                },
+                {
+                  "name": "integerTimesOne",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=4.0"
+                  }
+                },
+                {
+                  "name": "minusOneByZero",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=-Infinity"
+                  }
+                },
+                {
+                  "name": "negatedDouble",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=-1.5"
+                  }
+                },
+                {
+                  "name": "negatedText",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=-1.5"
+                  }
+                },
+                {
+                  "name": "negativeRemainder",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=-1.5"
+                  }
+                },
+                {
+                  "name": "negativeZeroPlusZero",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=0.0"
+                  }
+                },
+                {
+                  "name": "nullByNull",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=0"
+                  }
+                },
+                {
+                  "name": "nullPlusDouble",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=1.5"
+                  }
+                },
+                {
+                  "name": "nullQuotient",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=0.0"
+                  }
+                },
+                {
+                  "name": "oneByZero",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=Infinity"
+                  }
+                },
+                {
+                  "name": "remainder",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=1.5"
+                  }
+                },
+                {
+                  "name": "remainderByZero",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=NaN"
+                  }
+                },
+                {
+                  "name": "sumOfTenths",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=0.30000000000000004"
+                  }
+                },
+                {
+                  "name": "textPlusInteger",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=2.5"
+                  }
+                },
+                {
+                  "name": "textQuotient",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=3.5"
+                  }
+                },
+                {
+                  "name": "zeroByZero",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=NaN"
+                  }
+                },
+                {
+                  "name": "zeroMinusZero",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=0.0"
+                  }
+                },
+                {
+                  "name": "zeroTimesMinusOne",
+                  "value": {
+                    "kind": "string",
+                    "value": "v=-0.0"
+                  }
+                }
+              ]
+            },
+            "input": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -2,7 +2,7 @@
 
 Answer-free schedules for [PC-AUTO-05](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list) and [PC-AUTO-06](../../../docs/PRACTICAL-CIB7-COVERAGE-TARGET.md#delivery-task-list): the Script Task with `scriptFormat="javascript"` under the [owner decision](../../../docs/kernel/ARCHITECTURE-SPEC.md#owner-decisions-on-the-path) (a read-only context, no host objects, the result recorded like an effect result), the data transformations it must support and the nearest forbidden accesses. The [work semantics](../../../docs/kernel/semantics/WORK-SEMANTICS-SPEC.md#script-and-business-rule-tasks) own the meaning; the retained CIB Seven `2.2.0` answer is the target. The profile is `cibseven-2.2.0` with no source overlay.
 
-A Script Task here carries its script in the model and writes its value to a `camunda:resultVariable`; no schedule supplies a script result. A script reads Process variables by bare name, never through `execution`, except in the probe that does. Every script that returns a number returns an integer, so the retained runner's variable projection can carry it. The numeric inputs are Strings that a script parses.
+A Script Task here carries its script in the model and writes its value to a `camunda:resultVariable`; no schedule supplies a script result. A script reads Process variables by bare name, never through `execution`, except in the probe that does. Every script that returns a number returns an integer, except in the two models about number types. The numeric inputs are Strings that a script parses.
 
 [script-probes.bpmn](script-probes.bpmn) holds one JavaScript Script Task per probe behind an Exclusive Gateway whose JUEL conditions test the start variable `probe`; all branches merge into the User Task *Inspect result*. The JUEL probe has a model of its own, [script-other-language.bpmn](script-other-language.bpmn), since a refused language refuses the whole model and would hide every other probe. Every schedule of these two models starts the Process with `price = "6"`, `quantity = "7"`, `firstName = "ada"`, `lastName = "lovelace"` and its probe, and has no other stimulus.
 
@@ -22,6 +22,13 @@ A Script Task here carries its script in the model and writes its value to a `ca
 | Schedule | Case it separates |
 |---|---|
 | [negative-result](negative-result.scenario.json) | The difference of two parsed Strings and a literal, −5, stored in `balance` as an Integer. |
+
+[script-number-types.bpmn](script-number-types.bpmn) holds seven Script Tasks, one after the other in a Sub-Process, whose numbers pass through a fraction. The task *Inspect results* shows each result as text (`4` or `4.0`), whether a List of Integers contains it, and the text of its product with `1.0`, because an Integer and a Double of one number differ there. No two scripts have the same source, for the reason given above.
+
+| Schedule | Case it separates |
+|---|---|
+| [number-types](number-types.scenario.json) | The Java type CIB stores for `6 / 2`, `7 / 2`, `Math.round(2.5)`, a choice between two whole numbers by a Double, a Double times two, and `0.5` times 8 and times 7. |
+| [number-types-agreeing](number-types-agreeing.scenario.json) | [script-number-types-agreeing.bpmn](script-number-types-agreeing.bpmn): the same kinds of script with other numbers, without the texts of the two results whose Java type the kernel does not keep. Predicted CIB answer: `8 / 2`, `Math.round(3.5)` and the choice are Integers, `9 / 2` and `0.5` times 9 are Doubles, and every product with `1.0` is one. |
 
 Two models place a Script Task in a scope, one each, so that a refusal of one context hides nothing of the other. In [scoped-script-subprocess.bpmn](scoped-script-subprocess.bpmn) *Apply discount* runs in the Sub-Process *Pricing*, which declares the local `lineTotal` from the String `price`, parses it in the script and copies the result out as `total`. In [scoped-script-body.bpmn](scoped-script-body.bpmn) *Label each body* is a sequential Multi-Instance body with a cardinality of two, whose script reads the body's `loopCounter`. Both start with `price = "100"` and wait in the User Task *Inspect result*.
 

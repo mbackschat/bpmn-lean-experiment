@@ -175,6 +175,12 @@ private theorem valueBytes_some : ∀ {value : Value} {bytes : Nat}, valueBytes 
     rw [Laws.Data.toString_nat_bytes, stringBytes_eq, Laws.Data.textBytes_int]
     unfold Laws.Data.jsonBytes
     congr 2
+  | .double value, _, made => by
+    simp only [valueBytes, Option.some.injEq] at made
+    subst made
+    rw [Laws.Data.toString_nat_bytes]
+    unfold Laws.Data.jsonBytes
+    congr 2
   | .string text, _, made => by
     simp only [valueBytes, Option.some.injEq] at made
     subst made
@@ -274,6 +280,9 @@ private theorem domainNodes_some {bounds : Bounds} : ∀ {depth : Nat} {value : 
     · simp only [Option.some.injEq] at made
       exact ⟨.decimal depth coefficient scale (canonicalDecimal_sound ‹_›), by rw [← made]; rfl⟩
     · cases made
+  | depth, .double value, _, made => by
+    simp only [domainNodes, Option.some.injEq] at made
+    exact ⟨.double depth value, by rw [← made]; rfl⟩
   | depth, .string text, _, made => by
     simp only [domainNodes] at made
     split at made

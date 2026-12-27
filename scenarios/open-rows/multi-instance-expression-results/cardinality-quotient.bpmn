@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_MiResultsCardinalityQuotient" targetNamespace="urn:bpmn-lean:scenarios:multi-instance-expression-results:cardinality-quotient">
+  <process id="Process_MiResultsCardinalityQuotient" name="Notify as often as a quotient says" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Notify" sourceRef="StartEvent_Start" targetRef="UserTask_Notify" />
+    <userTask id="UserTask_Notify" name="Notify recipient">
+      <multiInstanceLoopCharacteristics isSequential="false">
+        <loopCardinality>${count / divisor}</loopCardinality>
+      </multiInstanceLoopCharacteristics>
+    </userTask>
+    <sequenceFlow id="Flow_Notify_Close" sourceRef="UserTask_Notify" targetRef="UserTask_Close" />
+    <userTask id="UserTask_Close" name="Close notification run" />
+    <sequenceFlow id="Flow_Close_Done" sourceRef="UserTask_Close" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

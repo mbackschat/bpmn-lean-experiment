@@ -179,10 +179,10 @@ export const rows: readonly Row[] = [
     control: underJuel(userTaskMapping(admittedJuel)),
   },
   {
-    code: "value.double",
-    description: "a literal Double inside a List",
-    mutate: userTaskMapping(literalValue({ kind: "list", value: [{ kind: "double", bits: "4607182418800017408" }] })),
-    control: userTaskMapping(literalValue({ kind: "list", value: [{ kind: "decimal", coefficient: "1", scale: 0 }] })),
+    code: "value.date",
+    description: "a literal Date inside a List",
+    mutate: userTaskMapping(literalValue({ kind: "list", value: [{ kind: "date", epochMs: "0" }] })),
+    control: userTaskMapping(literalValue({ kind: "list", value: [{ kind: "double", bits: "4607182418800017408" }] })),
   },
   {
     code: "value.opaque",
@@ -198,15 +198,15 @@ export const rows: readonly Row[] = [
   },
   {
     code: "expression.juel.floatLiteral",
-    description: "a floating literal",
-    mutate: juelInput({ float: { lexeme: "1.5" } }),
-    control: juelInput(one),
+    description: "a floating literal of more than 4,096 digits",
+    mutate: juelInput({ float: { lexeme: `1.${"0".repeat(4096)}` } }),
+    control: juelInput({ float: { lexeme: `1.${"0".repeat(4095)}` } }),
   },
   {
-    code: "expression.juel.division",
-    description: "a division",
-    mutate: juelInput(a, one, { binary: { payload: { op: "div", left: 0, right: 1 } } }),
-    control: juelInput(a, one, { binary: { payload: { op: "mod", left: 0, right: 1 } } }),
+    code: "expression.juel.malformed",
+    description: "a floating lexeme Java does not read",
+    mutate: juelInput({ float: { lexeme: "1.5x" } }),
+    control: juelInput(a, { float: { lexeme: "1.5" } }, { binary: { payload: { op: "div", left: 0, right: 1 } } }),
   },
   {
     code: "expression.juel.depth",
@@ -229,9 +229,9 @@ export const rows: readonly Row[] = [
   },
   {
     // The first refused node decides before the depth does.
-    code: "expression.juel.division",
-    description: "a division above a sum too deep",
-    mutate: juelInput(...sumOf(5000), { binary: { payload: { op: "div", left: 0, right: 1 } } }),
+    code: "expression.juel.function",
+    description: "a function call above a sum too deep",
+    mutate: juelInput(...sumOf(5000), { function: { payload: { qualifier: null, name: "now", args: [] } } }),
   },
   {
     code: "expression.juel.function",

@@ -44,7 +44,7 @@ def IntClass.inRange (carrier : IntClass) (value : Int) : Bool :=
 `null` of every other source. No expression, comparison or condition observes the type, which Java's `null` does not
 carry; only a stored value's type does. Every typed null is outside the admitted value domain until Product 2's forms
 deliver one. -/
-inductive NullType where
+inductive NullType where -- guard-exception(3): the type a typed null keeps, which no expression reads, not a copy of JUEL's `JVal`.
   | untyped
   | boolean
   | int (carrier : IntClass)
@@ -87,6 +87,21 @@ structure OpaqueValue where
   size : Nat
   deriving DecidableEq, Repr, Inhabited
 
+/-- Whether a Java `double` of these IEEE 754 binary64 bits may be a value: every one but `-0.0`, which CIB keeps until
+its transaction ends and its database then stores as `0.0`, and a NaN other than Java's canonical one. -/
+def keptBits (bits : UInt64) : Bool :=
+  bits != 0x8000000000000000 && (bits &&& 0x7fffffffffffffff ≤ 0x7ff0000000000000 || bits == 0x7ff8000000000000)
+
+/-- The bits of a Java `double` a value may hold (`keptBits`), so that no other can be stored, sent or published. -/
+structure KeptDouble where
+  bits : UInt64
+  kept : keptBits bits = true
+  deriving Repr, DecidableEq
+
+/-- The one maker of a kept double: `none` for `-0.0` and for a NaN other than Java's canonical one. -/
+def KeptDouble.of? (bits : UInt64) : Option KeptDouble :=
+  if kept : keptBits bits = true then some ⟨bits, kept⟩ else none
+
 /-- A typed data value, as the scenario contract's `variableValue` carries it. -/
 -- guard-exception(9): OD2 (4), owner-approved 2026-11-17: the bounded value tree, nesting through `list` and `map` only.
 inductive Value where -- guard-exception(3): the portable value vocabulary JUEL's `JVal` is built on (its List and Map carry these values), not a copy of it.
@@ -94,8 +109,8 @@ inductive Value where -- guard-exception(3): the portable value vocabulary JUEL'
   | bool (value : Bool)
   | int (value : Int) (carrier : IntClass)
   | decimal (coefficient : Int) (scale : Nat)
-  /-- A Java `double` by its IEEE 754 binary64 bits, so equality and the wire stay exact (NaN and `-0.0` included). -/
-  | double (bits : UInt64)
+  /-- A Java `double` by its IEEE 754 binary64 bits, so equality and the wire stay exact. -/
+  | double (value : KeptDouble)
   /-- A Java `Date` by its milliseconds since the Unix epoch, UTC: a Java `long`, so a signed decimal string on the wire. -/
   | date (epochMs : Int)
   | string (value : String)

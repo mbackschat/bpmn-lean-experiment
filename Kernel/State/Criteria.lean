@@ -22,7 +22,8 @@ def targetsRepeat (criteria : List CorrelationMatch) : Bool :=
 /-- Whether CIB's variable query can compare a criterion's value: it refuses a value whose serializer is no primitive
 type ("Object values cannot be used to query", `SingleQueryVariableValueCondition.java:83-85`), a File and a Bytes
 value by name (`:76-81`), and the runner hands a Decimal, a String list, a list and a map over as `BigDecimal`,
-`ArrayList` and `LinkedHashMap` (CIB-CFG-0009). -/
+`ArrayList` and `LinkedHashMap` (CIB-CFG-0009). A Double is primitive there: the kernel refuses one because no retained
+answer shows how the database compares it (CIB-LIM-0014). -/
 def queryable : Value → Bool
   | .null _ | .bool _ | .int _ _ | .string _ => true
   | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ | .opaque _ => false

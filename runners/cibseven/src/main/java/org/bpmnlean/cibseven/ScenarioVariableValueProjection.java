@@ -11,6 +11,7 @@ import java.util.regex.Pattern;
 import org.bpmnlean.cibseven.CibStateQueryEvidence.ProcessVariableSnapshot;
 import org.bpmnlean.cibseven.ScenarioProtocol.BooleanValue;
 import org.bpmnlean.cibseven.ScenarioProtocol.DecimalValue;
+import org.bpmnlean.cibseven.ScenarioProtocol.DoubleValue;
 import org.bpmnlean.cibseven.ScenarioProtocol.IntegerCarrier;
 import org.bpmnlean.cibseven.ScenarioProtocol.IntegerValue;
 import org.bpmnlean.cibseven.ScenarioProtocol.ListValue;
@@ -60,6 +61,26 @@ final class ScenarioVariableValueProjection {
     requireCanonicalDecimal(unscaled, scale);
   }
 
+  /** A Double's canonical bit text, whatever the bits: the kernel's codec, not the wire, excludes negative zero. */
+  static void requireDouble(String bits) {
+    if (bits == null || !bits.equals(doubleBits(Double.longBitsToDouble(parseBits(bits))))) {
+      throw new IllegalArgumentException("double bits are not the canonical text of a Java double");
+    }
+  }
+
+  private static long parseBits(String bits) {
+    try {
+      return Long.parseUnsignedLong(bits);
+    } catch (NumberFormatException exception) {
+      throw new IllegalArgumentException("double bits are not an unsigned 64-bit integer", exception);
+    }
+  }
+
+  /** `doubleToLongBits` gives every NaN the one pattern the kernel's values hold. */
+  private static String doubleBits(double value) {
+    return Long.toUnsignedString(Double.doubleToLongBits(value));
+  }
+
   static List<String> requireStringList(List<String> value) {
     if (value == null || value.size() > MAX_LIST_ITEMS) {
       throw new IllegalArgumentException("stringList has at most 32 members");
@@ -96,6 +117,7 @@ final class ScenarioVariableValueProjection {
       case ListValue ignored -> requireStructuredShape(value);
       case MapValue ignored -> requireStructuredShape(value);
       case DecimalValue ignored -> {}
+      case DoubleValue ignored -> {}
       case StringValue ignored -> {}
       case BooleanValue ignored -> {}
       case NullValue ignored -> {}
@@ -132,6 +154,7 @@ final class ScenarioVariableValueProjection {
       // order, and every nested Integer as its named class through the IntegerValue arm.
       case DecimalValue decimalValue ->
           BigDecimal.valueOf(Long.parseLong(decimalValue.coefficient()), decimalValue.scale());
+      case DoubleValue doubleValue -> Double.valueOf(Double.longBitsToDouble(parseBits(doubleValue.bits())));
       case ListValue listValue -> {
         var items = new ArrayList<Object>(listValue.value().size());
         listValue.value().forEach(item -> items.add(toEngineValue(item)));
@@ -181,6 +204,7 @@ final class ScenarioVariableValueProjection {
       case Integer integerValue -> new IntegerValue(integerValue.longValue());
       case Short shortValue -> new IntegerValue(shortValue.longValue());
       case BigDecimal decimalValue -> projectDecimal(decimalValue);
+      case Double doubleValue -> new DoubleValue(doubleBits(doubleValue));
       case List<?> list when root && list.stream().allMatch(String.class::isInstance) ->
           new StringListValue(requireHostStringList(list));
       case List<?> list -> new ListValue(list.stream().map(item -> projectHost(item, false)).toList());
@@ -249,6 +273,7 @@ final class ScenarioVariableValueProjection {
           "a legacy stringList is never nested in a structured value");
       case IntegerValue ignored -> {}
       case DecimalValue ignored -> {}
+      case DoubleValue ignored -> {}
       case BooleanValue ignored -> {}
       case NullValue ignored -> {}
     }
@@ -303,6 +328,7 @@ final class ScenarioVariableValueProjection {
       case NullValue ignored -> Map.of("kind", "null");
       case DecimalValue decimalValue -> Map.of(
           "kind", "decimal", "coefficient", decimalValue.coefficient(), "scale", decimalValue.scale());
+      case DoubleValue doubleValue -> Map.of("kind", "double", "bits", doubleValue.bits());
       case ListValue listValue -> wireValueShape(
           "list", listValue.value().stream().map(ScenarioVariableValueProjection::wireValueShape).toList());
       case MapValue mapValue -> wireValueShape("map", mapValue.value().stream()

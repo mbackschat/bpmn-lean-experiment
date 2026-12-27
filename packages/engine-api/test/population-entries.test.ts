@@ -245,6 +245,33 @@ test("a sending the population did not take is refused by its code, and an outco
   }
 });
 
+test("a number no value can hold refuses a command to several receivers before any is reached, and the corrected one takes the identifier", async () => {
+  const host = await hosting(till, shiftStarts, largeOrder, routed);
+  await start(host, till, "a-waits");
+  await start(host, till, "b-waits");
+  const negativeZero = [{ name: "amount", value: { kind: "double", bits: "9223372036854775808" } as unknown as EngineValue }];
+  const refused = async (sent: Promise<EnginePopulationCommandAnswer>): Promise<void> => {
+    const answer = await sent;
+    assert.match(answer.status === EnginePopulationCommandStatus.Refused ? answer.failure.code : answer.status,
+      /^malformed-command: .*codec\.valueOutsideDomain: .*cannot be represented; sending it again fails again/u);
+  };
+  const result = (commandId: string) => observeEnginePopulationResult({ host, commandId });
+  const unknown = { status: EnginePopulationResultStatus.Unknown };
+  // Many receivers, none, and Conditional starts that hold and do not hold.
+  await refused(broadcastEngineSignal(shiftClosed(host, { variables: negativeZero })));
+  await refused(broadcastEngineSignal(shiftClosed(host, { commandId: "to-nobody", signal: { kind: "name", name: "unheard" }, variables: negativeZero })));
+  await refused(evaluateEngineStartConditions(evaluation(host, { variables: negativeZero })));
+  assert.deepEqual([await result("broadcast-1"), await result("to-nobody"), await result("evaluation-1")], [unknown, unknown, unknown]);
+  assert.deepEqual([await tasksOf(host, "a-waits"), await tasksOf(host, "b-waits")], [[], []]);
+  assert.equal(told(await broadcastEngineSignal(shiftClosed(host))).length, 3);
+  assert.equal(told(await evaluateEngineStartConditions(evaluation(host))).length, 2);
+  // Under an identifier with a result the refusal names none, and the result stays.
+  const settled = await result("broadcast-1");
+  assert.equal(settled.status, EnginePopulationResultStatus.Settled);
+  await refused(broadcastEngineSignal(shiftClosed(host, { variables: negativeZero })));
+  assert.deepEqual(await result("broadcast-1"), settled);
+});
+
 test("a value nested deeper than the kernel decodes is refused before anything is sent, and leaves the identifier free", async () => {
   const host = await hosting(largeOrder);
   const deep = [{ name: "amount", value: Array.from({ length: 5_000 }).reduce<EngineValue>((inner) => ({ kind: "list", value: [inner] }), { kind: "null" }) }];

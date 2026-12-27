@@ -29,7 +29,7 @@
  * admission refusal, the published entry (`index.ts`) leaves it out: the package's test-only `./testing` export, this
  * module, offers it to the unit tests' pairing helper (`packages/kernel/test/lean-paired.ts`).
  */
-import { assertNever, compareStrings, defaultBounds, mergeSort, type DefinitionRef, type Program, type TimerRecurrence } from "./il/types.js";
+import { assertNever, compareStrings, defaultBounds, mergeSort, signedDigits, type DefinitionRef, type Program, type TimerRecurrence } from "./il/types.js";
 import {
   bindingsFromJson, bindingsToJson, decodeExpression, decodeProgram, encodeExpression, encodeProgram, parseStrict, valueCodec,
   type JsonValue,
@@ -89,6 +89,10 @@ import {
   type View,
   type WaitAddress,
 } from "./host.js";
+import {
+  addDoubles, decimalOfDouble, divideDoubles, doubleOfDecimal, doubleOfText, multiplyDoubles, negateDouble, orderDoubles, remainderDoubles,
+  subtractDoubles, textOfDouble, wholeOfDouble,
+} from "./il/double.js";
 import { ResolvedTag, cron, periodMs, type Resolved } from "./il/timer.js";
 import { runStimuli as runInstances } from "./population.js";
 import { onTimeRefusal, timerOccurrences } from "./population/timers.js";
@@ -1063,6 +1067,48 @@ function readsAnswer(program: Program): JsonValue {
     ({ run: named(footprint(program, element).reads), held: named(heldReads(element)) }));
 }
 
+/**
+ * One rule of `il/double.ts` over operands written as text: a double as the unsigned decimal number of its bits, a
+ * `BigDecimal` as its coefficient and its scale. The answer is text too, a `BigDecimal` a pair of them, `null` where Java
+ * throws `NumberFormatException`.
+ */
+function doubleAnswer(batchCase: unknown): JsonValue {
+  const operation = requiredString(batchCase, "operation", "batch");
+  const operands = field(batchCase, "operands", "batch");
+  if (!Array.isArray(operands) || !operands.every((operand) => typeof operand === "string")) throw new Error("double-operands: no texts");
+  const [first = "", second = ""] = operands;
+  const number = (text: string): bigint => {
+    const value = signedDigits(text);
+    if (value === null) throw new Error(`decimal-operand: ${text}`);
+    return value;
+  };
+  const bits = (text: string): bigint => {
+    const value = /^[0-9]+$/u.test(text) ? BigInt(text) : null;
+    if (value === null || BigInt.asUintN(64, value) !== value) throw new Error(`double-operand: ${text}`);
+    return value;
+  };
+  const answers: Readonly<Record<string, readonly [operands: number, answer: () => string | readonly string[] | null]>> = {
+    add: [2, () => addDoubles(bits(first), bits(second)).toString()],
+    subtract: [2, () => subtractDoubles(bits(first), bits(second)).toString()],
+    multiply: [2, () => multiplyDoubles(bits(first), bits(second)).toString()],
+    divide: [2, () => divideDoubles(bits(first), bits(second)).toString()],
+    remainder: [2, () => remainderDoubles(bits(first), bits(second)).toString()],
+    negate: [1, () => negateDouble(bits(first)).toString()],
+    order: [2, () => {
+      const order = orderDoubles(bits(first), bits(second));
+      return order === null ? "unordered" : order < 0 ? "less" : order > 0 ? "greater" : "equal";
+    }],
+    read: [1, () => doubleOfText(first)?.toString() ?? null],
+    write: [1, () => textOfDouble(bits(first))],
+    ofDecimal: [2, () => doubleOfDecimal(number(first), number(second)).toString()],
+    toDecimal: [1, () => decimalOfDouble(bits(first))?.map(String) ?? null],
+    whole: [2, () => wholeOfDouble(bits(first), number(second)).toString()],
+  };
+  const rule = Object.hasOwn(answers, operation) ? answers[operation] : undefined;
+  if (rule === undefined || rule[0] !== operands.length) throw new Error(`double-operation-unknown: ${operation}`);
+  return rule[1]();
+}
+
 /** The batch entries, each a mode of this runner over one case's inline documents. */
 const batchEntries: Readonly<Record<string, (batchCase: unknown) => JsonValue>> = {
   hostView: (batchCase) => hostViewRun(programFromJson(field(batchCase, "program", "batch"), "batch"),
@@ -1081,6 +1127,7 @@ const batchEntries: Readonly<Record<string, (batchCase: unknown) => JsonValue>> 
     return { refusal: decoded.ok ? null : decoded.refusal };
   },
   evaluate: evaluationAnswer,
+  double: doubleAnswer,
   reads: (batchCase) => readsAnswer(programFromJson(field(batchCase, "program", "batch"), "batch")),
   fixture: (batchCase) => runFixture(field(batchCase, "fixture", "batch")) as JsonValue,
 };

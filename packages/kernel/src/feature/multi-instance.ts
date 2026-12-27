@@ -90,7 +90,7 @@ import {
 } from "../state.js";
 import {
   EvaluationTag, InstanceCompletion, collectionItems, ctxPositionLe, evalContext, hold, jobPriority, leaveScope, type Ctx,
-  NumberViewTag, asBool, asNumber,
+  NumberViewTag, asBool, asNumber, decimalOfDouble,
 } from "../hooks.js";
 import { opening, sequential } from "./multi-instance/opening.js";
 
@@ -407,6 +407,21 @@ function counted(rule: MultiInstanceCount, count: bigint): Result<number> {
   return count < 0n ? semanticFailure(SemanticCause.Model, "multiInstance.negativeCount") : committed(Number(count));
 }
 
+/** An exact Decimal as a count. */
+function fixedCount(rule: MultiInstanceCount, coefficient: bigint, scale: number): Result<number> {
+  const unit = 10n ** BigInt(scale);
+  // dynamic-only(extension CIB-LIM-0010): CIB's `BigDecimal.intValue` and `Double.intValue` truncate a fraction.
+  if (coefficient % unit !== 0n) return failed(FailureTag.Unsupported, "multiInstance.fractionalCount");
+  return counted(rule, coefficient / unit);
+}
+
+/** A Double, which `count` reads as its exact Decimal. */
+function exactCount(bits: bigint, count: (coefficient: bigint, scale: number) => Result<number>): Result<number> {
+  const exact = decimalOfDouble(bits);
+  // dynamic-only(capacity CIB-LIM-0010): as for a result no value domain takes; CIB's `Double.intValue` makes 0 of a NaN and an `int`'s bound of an infinity.
+  return exact === null ? failed(FailureTag.Unsupported, "juel.resultOutsideDomain") : count(exact[0], Number(exact[1]));
+}
+
 /** `Integer.parseInt` over ASCII text: an optional sign and at least one digit, within `int`. */
 function parsedCount(rule: MultiInstanceCount, text: string): Result<number> {
   // dynamic-only(extension CIB-LIM-0010): `Integer.parseInt` reads Unicode digits the kernel does not model.
@@ -419,7 +434,7 @@ function parsedCount(rule: MultiInstanceCount, text: string): Result<number> {
  * The instances a cardinality value counts (EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", Results); a value the
  * rule refuses is a `semanticFailure` with the rule's code, which `entryInput` places. Under `integer` only an Integer
  * counts (BPMN 2.0.2 Table 10.29); under `javaInt` CIB's `resolveLoopCardinality` also parses text and takes an
- * integral Decimal, at Java's `int` width (CIB-EXT-0033, `MultiInstanceActivityBehavior:145-155`).
+ * integral Decimal or Double, at Java's `int` width (CIB-EXT-0033, `MultiInstanceActivityBehavior:145-155`).
  */
 function countOf(rule: MultiInstanceCount, value: Value): Result<number> {
   const number = asNumber(value);
@@ -431,6 +446,8 @@ function countOf(rule: MultiInstanceCount, value: Value): Result<number> {
       switch (view.tag) {
         case NumberViewTag.Integer:
           return counted(rule, view.value);
+        case NumberViewTag.Double:
+          return exactCount(view.bits, () => notANumber);
         case NumberViewTag.Fixed:
         case NumberViewTag.Text:
         case NumberViewTag.Null:
@@ -442,12 +459,10 @@ function countOf(rule: MultiInstanceCount, value: Value): Result<number> {
       switch (view.tag) {
         case NumberViewTag.Integer:
           return counted(rule, view.value);
-        case NumberViewTag.Fixed: {
-          const unit = 10n ** BigInt(view.scale);
-          // dynamic-only(extension CIB-LIM-0010): CIB's `BigDecimal.intValue` truncates a fraction.
-          if (view.coefficient % unit !== 0n) return failed(FailureTag.Unsupported, "multiInstance.fractionalCount");
-          return counted(rule, view.coefficient / unit);
-        }
+        case NumberViewTag.Fixed:
+          return fixedCount(rule, view.coefficient, view.scale);
+        case NumberViewTag.Double:
+          return exactCount(view.bits, (coefficient, scale) => fixedCount(rule, coefficient, scale));
         case NumberViewTag.Text:
           return parsedCount(rule, view.value);
         case NumberViewTag.Null:

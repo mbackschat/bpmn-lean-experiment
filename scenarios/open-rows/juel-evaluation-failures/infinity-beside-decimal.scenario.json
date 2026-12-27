@@ -1,0 +1,92 @@
+{
+  "kind": "scenario",
+  "id": "juel-evaluation-failures-infinity-beside-decimal",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "juel-evaluation-failures-double-probes",
+    "relativePath": "scenarios/open-rows/juel-evaluation-failures/double-probes.bpmn",
+    "sha256": "1c525cadaa4abc0f3df43127bf07299b4299d61a367239771e86094961757a4d",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Run_1",
+      "variables": [
+        {
+          "name": "flag",
+          "value": {
+            "kind": "boolean",
+            "value": true
+          }
+        },
+        {
+          "name": "price",
+          "value": {
+            "kind": "decimal",
+            "coefficient": "15",
+            "scale": 1
+          }
+        },
+        {
+          "name": "probe",
+          "value": {
+            "kind": "string",
+            "value": "infinity-beside-decimal"
+          }
+        },
+        {
+          "name": "word",
+          "value": {
+            "kind": "string",
+            "value": "abc"
+          }
+        },
+        {
+          "name": "words",
+          "value": {
+            "kind": "list",
+            "value": [
+              {
+                "kind": "string",
+                "value": "a"
+              },
+              {
+                "kind": "string",
+                "value": "b"
+              },
+              {
+                "kind": "string",
+                "value": "c"
+              }
+            ]
+          }
+        },
+        {
+          "name": "zero",
+          "value": {
+            "kind": "integer",
+            "value": 0
+          }
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3",
+      "BPMN 2.0.2 Clause 10.4.2",
+      "BPMN 2.0.2 §10.5.1"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "juel/src/main/java/org/cibseven/bpm/impl/juel/NumberOperations.java",
+      "juel/src/main/java/org/cibseven/bpm/impl/juel/BooleanOperations.java",
+      "juel/src/main/java/org/cibseven/bpm/impl/juel/TypeConverterImpl.java",
+      "juel/src/main/java/org/cibseven/bpm/impl/juel/AstProperty.java",
+      "juel/src/main/java/org/cibseven/bpm/impl/juel/AstMethod.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/mapping/InputParameter.java"
+    ]
+  }
+}

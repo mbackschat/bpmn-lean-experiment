@@ -208,7 +208,7 @@ def written (ctx : Ctx) (loop : MultiInstance) (strings : Bool) (outputs : List 
 /-- The instances a cardinality value counts (EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", Results); a value the
 rule refuses is a `semanticFailure` with the rule's code, which `entryInput` places. Under `integer` only an Integer
 counts (BPMN 2.0.2 Table 10.29); under `javaInt` CIB's `resolveLoopCardinality` also parses text and takes an integral
-Decimal, at Java's `int` width (CIB-EXT-0033, `MultiInstanceActivityBehavior:145-155`). -/
+Decimal or Double, at Java's `int` width (CIB-EXT-0033, `MultiInstanceActivityBehavior:145-155`). -/
 def countOf (rule : MultiInstanceCount) (value : Value) : Except Failure Nat :=
   let counted (count : Int) : Except Failure Nat :=
     -- dynamic-only(extension CIB-LIM-0010): CIB's `intValue` would keep the low 32 bits.
@@ -216,15 +216,23 @@ def countOf (rule : MultiInstanceCount) (value : Value) : Except Failure Nat :=
     else if count < 0 then .error (.semanticFailure .model "multiInstance.negativeCount")
     else .ok count.toNat
   let notANumber : Except Failure Nat := .error (.semanticFailure .model "multiInstance.notANumber")
+  let fixed (coefficient : Int) (scale : Nat) : Except Failure Nat :=
+    -- dynamic-only(extension CIB-LIM-0010): CIB's `BigDecimal.intValue` and `Double.intValue` truncate a fraction.
+    if coefficient % 10 ^ scale != 0 then .error (.unsupported "multiInstance.fractionalCount")
+    else counted (coefficient / 10 ^ scale)
+  let exact (bits : UInt64) (count : Int → Nat → Except Failure Nat) : Except Failure Nat :=
+    match Double.decimalOfDouble? bits with
+    | some (coefficient, scale) => count coefficient scale.toNat
+    -- dynamic-only(capacity CIB-LIM-0010): as for a result no value domain takes; CIB's `Double.intValue` makes 0 of a NaN and an `int`'s bound of an infinity.
+    | none => .error (.unsupported "juel.resultOutsideDomain")
   -- Every form is named under each rule, so a new one decides how it counts (KD7, `docs/REWRITE-2-PROPOSAL.md`).
   do match rule, ← value.asNumber with
     | .integer, .integer count => counted count
+    | .integer, .double bits => exact bits fun _ _ => notANumber
     | .integer, .fixed _ _ | .integer, .text _ | .integer, .null | .integer, .other => notANumber
     | .javaInt, .integer count => counted count
-    | .javaInt, .fixed coefficient scale =>
-      -- dynamic-only(extension CIB-LIM-0010): CIB's `BigDecimal.intValue` truncates a fraction.
-      if coefficient % 10 ^ scale != 0 then .error (.unsupported "multiInstance.fractionalCount")
-      else counted (coefficient / 10 ^ scale)
+    | .javaInt, .fixed coefficient scale => fixed coefficient scale
+    | .javaInt, .double bits => exact bits fixed
     | .javaInt, .text text =>
       -- dynamic-only(extension CIB-LIM-0010): `Integer.parseInt` reads Unicode digits the kernel does not model.
       if !isAscii text then .error (.unsupported "juel.nonAsciiText")

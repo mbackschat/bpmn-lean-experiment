@@ -2,21 +2,26 @@
  * Data: Java's carriers for portable values and the EL coercions between them (`TypeConverterImpl`, EL §1.18), for
  * the Core JUEL evaluator; transcribed from `Kernel/Feature/Data/Juel/Coercion.lean`.
  */
-import { IntClass, ValueTag, assertNever, carrierOf, intValue, isAscii, parseJavaLong, untypedNull, utf8ByteSize, type Bounds, type Value } from "../../../il/types.js";
-import { canonicalDecimal, portableInteger } from "../../../hooks.js";
+import { IntClass, ValueTag, assertNever, carrierOf, decimalNumeral, intValue, isAscii, keptDouble, parseJavaLong, untypedNull, utf8ByteSize, type Bounds, type Value } from "../../../il/types.js";
+import {
+  canonicalDecimal, decimalBound, decimalOfDouble, digitCount, doubleNumeral, doubleOfDecimal, finiteDouble, nearestDouble, portableInteger,
+  textOfDouble, wholeOfDouble,
+} from "../../../hooks.js";
 
 export enum JValTag {
   Null = "null",
   Bool = "bool",
   Int = "int",
   Decimal = "decimal",
+  Double = "double",
   String = "string",
   List = "list",
   Map = "map",
 }
 
 /**
- * A value during evaluation: a portable value with Java's class of an Integer (`IntClass`), a Decimal at any scale.
+ * A value during evaluation: a portable value with Java's class of an Integer (`IntClass`), a Decimal at any scale, a
+ * Double of any bits, `-0.0` included, which no portable value has.
  * Java's `null` carries no type, so a typed null evaluates as `null`.
  */
 export type JVal =
@@ -24,6 +29,7 @@ export type JVal =
   | { readonly tag: JValTag.Bool; readonly value: boolean }
   | { readonly tag: JValTag.Int; readonly value: bigint; readonly carrier: IntClass }
   | { readonly tag: JValTag.Decimal; readonly coefficient: bigint; readonly scale: bigint }
+  | { readonly tag: JValTag.Double; readonly bits: bigint }
   | { readonly tag: JValTag.String; readonly value: string }
   | { readonly tag: JValTag.List; readonly items: readonly Value[] }
   | { readonly tag: JValTag.Map; readonly entries: readonly (readonly [string, Value])[] };
@@ -44,9 +50,8 @@ export const nullValue: JVal = { tag: JValTag.Null };
 export const bool = (value: boolean): JVal => ({ tag: JValTag.Bool, value });
 export const long = (value: bigint): JVal => ({ tag: JValTag.Int, value: BigInt.asIntN(64, value), carrier: IntClass.Long });
 export const integer = (value: number): JVal => ({ tag: JValTag.Int, value: BigInt(value), carrier: IntClass.Integer });
+export const double = (bits: bigint): JVal => ({ tag: JValTag.Double, bits });
 export const text = (value: string): JVal => ({ tag: JValTag.String, value });
-/** A Decimal read from a text of more digits, or at a scale beyond this, is a kernel limit: exact arithmetic on it is unbounded work. */
-const decimalBound = 4096n;
 
 /**
  * The portable value of a result, or `null` outside the domain (DATA-SEMANTICS-SPEC "Values"). An Integer keeps the
@@ -67,6 +72,11 @@ export function portable(bounds: Bounds, value: JVal): Value | null {
       return canonicalDecimal(value.coefficient, value.scale)
         ? { tag: ValueTag.Decimal, coefficient: value.coefficient, scale: Number(value.scale) }
         : null;
+    case JValTag.Double: {
+      // `-0.0` alone has no kept form here, as every computed NaN is Java's canonical one (CIB-LIM-0014).
+      const bits = keptDouble(value.bits);
+      return bits === null ? null : { tag: ValueTag.Double, bits };
+    }
     case JValTag.String:
       return utf8ByteSize(value.value) <= bounds.textBytes ? { tag: ValueTag.String, value: value.value } : null;
     case JValTag.List:
@@ -93,8 +103,9 @@ export function fromValue(value: Value): Eval<JVal> {
     case ValueTag.Decimal:
       return ok({ tag: JValTag.Decimal, coefficient: value.coefficient, scale: BigInt(value.scale) });
     case ValueTag.Double:
+      return ok(double(value.bits));
     case ValueTag.Date:
-      // dynamic-only(mechanism PLAN:A3): admission refuses every Double and Date source (`value.double`, `value.date`)
+      // dynamic-only(mechanism PLAN:A3): admission refuses every Date source (`value.date`)
       return unsupported("value-kind");
     case ValueTag.String:
       return ok(text(value.value));
@@ -138,7 +149,8 @@ export function holdsOpaque(value: Value): boolean {
 /**
  * A result as the Multi-Instance count and collection sites read it, before the domain predicate: any Integer within
  * ±(2^53−1), of the class it evaluated to as `portable` keeps it, and a Decimal at any scale, a negative one rescaled
- * to 0.
+ * to 0. A Double is its exact Decimal: a count reads the same number, negative zero as 0, and no Decimal is a collection
+ * either. An infinity or a NaN has none.
  */
 export function siteValue(value: JVal): Value | null {
   switch (value.tag) {
@@ -152,6 +164,10 @@ export function siteValue(value: JVal): Value | null {
       return value.scale < 0n
         ? { tag: ValueTag.Decimal, coefficient: value.coefficient * 10n ** -value.scale, scale: 0 }
         : { tag: ValueTag.Decimal, coefficient: value.coefficient, scale: Number(value.scale) };
+    case JValTag.Double: {
+      const exact = decimalOfDouble(value.bits);
+      return exact === null ? null : { tag: ValueTag.Decimal, coefficient: exact[0], scale: Number(exact[1]) };
+    }
     case JValTag.String:
       return { tag: ValueTag.String, value: value.value };
     case JValTag.List:
@@ -161,6 +177,16 @@ export function siteValue(value: JVal): Value | null {
   }
   return assertNever(value);
 }
+
+/**
+ * `Number.intValue` of a Double whose whole part is an `int`, `null` for every other: Java makes 0 of a NaN and an
+ * `int`'s bound of a number beyond it, so the index or argument would be another number than the model computed.
+ */
+export function intOfDouble(bits: bigint): number | null {
+  const whole = wholeOfDouble(bits, 2n ** 63n);
+  return finiteDouble(bits) && BigInt.asIntN(32, whole) === whole ? Number(whole) : null;
+}
+
 function isBlank(value: JVal): boolean {
   switch (value.tag) {
     case JValTag.Null:
@@ -170,6 +196,7 @@ function isBlank(value: JVal): boolean {
     case JValTag.Bool:
     case JValTag.Int:
     case JValTag.Decimal:
+    case JValTag.Double:
     case JValTag.List:
     case JValTag.Map:
       return false;
@@ -187,6 +214,7 @@ export function toBool(value: JVal): Eval<boolean> {
     case JValTag.Null:
     case JValTag.Int:
     case JValTag.Decimal:
+    case JValTag.Double:
     case JValTag.List:
     case JValTag.Map:
       return fail(elError);
@@ -201,6 +229,8 @@ export function toLong(value: JVal): Eval<bigint> {
       return ok(value.value);
     case JValTag.Decimal:
       return ok(BigInt.asIntN(64, truncated(value.coefficient, value.scale)));
+    case JValTag.Double:
+      return ok(wholeOfDouble(value.bits, 2n ** 63n));
     case JValTag.String: {
       // dynamic-only(extension CIB-LIM-0010): `Long.valueOf` reads Unicode digits the kernel does not model.
       if (!isAscii(value.value)) return unsupported("juel.nonAsciiText");
@@ -229,8 +259,10 @@ export function toDecimal(value: JVal): Eval<Decimal> {
     case JValTag.Decimal:
       return ok([value.coefficient, value.scale]);
     case JValTag.Int:
-      // dynamic-only(mechanism PLAN:A3): `new BigDecimal(double)` first rounds an Integer beyond 2^53 to a double.
-      return value.value <= 2n ** 53n && value.value >= -(2n ** 53n) ? ok([value.value, 0n]) : unsupported("juel.double");
+      // `new BigDecimal(value.doubleValue())` rounds an Integer beyond 2^53 first (`TypeConverterImpl.java:69-71`).
+      return exactDecimal(doubleOfDecimal(value.value, 0n));
+    case JValTag.Double:
+      return exactDecimal(value.bits);
     case JValTag.String: {
       // dynamic-only(extension CIB-LIM-0010): `new BigDecimal(String)` reads Unicode digits the kernel does not model.
       if (!isAscii(value.value)) return unsupported("juel.nonAsciiText");
@@ -245,57 +277,50 @@ export function toDecimal(value: JVal): Eval<Decimal> {
   return assertNever(value);
 }
 
+/** `new BigDecimal(double)`; an infinity or a NaN is a `NumberFormatException`. */
+function exactDecimal(bits: bigint): Eval<Decimal> {
+  const exact = decimalOfDouble(bits);
+  return exact === null ? fail(elError) : ok(exact);
+}
+
 /** `new BigDecimal(String)`: sign, digits with at most one point and at least one digit, an optional exponent. */
 function decimalText(source: string): Eval<Decimal> {
-  const match = /^([+-]?)([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/u.exec(source);
-  if (match === null) return fail(elError);
-  const [, sign = "", whole = "", fraction = "", exponent = "0"] = match;
-  const digits = whole.length + fraction.length;
-  if (digits === 0) return fail(elError);
+  const numeral = decimalNumeral(source.replace(/^[+-]/u, ""));
+  if (numeral === null) return fail(elError);
+  const [digits, exponent] = numeral;
   // dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them.
-  if (digits > decimalBound) return unsupported("juel.decimalRange");
-  // More than ten significant digits are outside Java's scale whatever the fraction, so no such exponent is converted.
-  if (exponent.replace(/^[+-]?0*/u, "").length > 10) return fail(elError);
-  const scale = BigInt(fraction.length) - BigInt(exponent);
+  if (digits.length > decimalBound) return unsupported("juel.decimalRange");
+  const scale = -exponent;
   if (scale < -2147483648n || scale > 2147483647n) return fail(elError);
   // dynamic-only(capacity CIB-LIM-0010): a scale this large is exact in Java but unbounded work here.
   if (scale > decimalBound || scale < -decimalBound) return unsupported("juel.decimalRange");
-  const coefficient = BigInt(whole + fraction);
-  return ok([sign === "-" ? -coefficient : coefficient, scale]);
+  const magnitude = BigInt(digits);
+  return ok([source.startsWith("-") ? -magnitude : magnitude, scale]);
 }
 
-/**
- * `Double.valueOf` acceptance after `String.trim`; the Double itself is never built. The pattern splits a run of digits
- * at one place only: with the point optional between two runs, 100,000 digits before another letter took 17 s to refuse
- * (Node 26.14, 2026-12-27).
- */
-function doubleText(source: string): boolean {
-  const trimmed = javaTrim(source);
-  return /^[+-]?(?:NaN|Infinity|(?:(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|0[xX](?:[0-9a-fA-F]+\.?|[0-9a-fA-F]*\.[0-9a-fA-F]+)[pP][+-]?[0-9]+)[fFdD]?)$/u
-    .test(trimmed);
-}
-
-function convertsToDouble(value: JVal): boolean {
-  if (isBlank(value)) return true;
+/** The bits of `value` as a Double (`TypeConverterImpl.coerceToDouble`). */
+export function toDouble(value: JVal): Eval<bigint> {
+  if (isBlank(value)) return ok(0n);
   switch (value.tag) {
     case JValTag.Int:
+      return ok(doubleOfDecimal(value.value, 0n));
     case JValTag.Decimal:
-      return true;
-    case JValTag.String:
-      return doubleText(value.value);
+      return ok(doubleOfDecimal(value.coefficient, value.scale));
+    case JValTag.Double:
+      return ok(value.bits);
+    case JValTag.String: {
+      const numeral = doubleNumeral(value.value);
+      if (numeral === null) return fail(elError);
+      // dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them.
+      return digitCount(numeral) > decimalBound ? unsupported("juel.decimalRange") : ok(nearestDouble(numeral));
+    }
     case JValTag.Null:
     case JValTag.Bool:
     case JValTag.List:
     case JValTag.Map:
-      return false;
+      return fail(elError);
   }
   return assertNever(value);
-}
-
-/** A rule whose result is a Double: either conversion fails as Java's does, or the Double is a kernel limit. */
-export function double(left: JVal, right: JVal): Eval<JVal> {
-  // dynamic-only(mechanism PLAN:A3): whether an operand converts to a Double depends on the run's data.
-  return convertsToDouble(left) && convertsToDouble(right) ? unsupported("juel.double") : fail(elError);
 }
 
 export function toText(value: JVal): Eval<string> {
@@ -308,6 +333,8 @@ export function toText(value: JVal): Eval<string> {
       return ok(value.value.toString());
     case JValTag.Decimal:
       return ok(decimalString(value.coefficient, value.scale));
+    case JValTag.Double:
+      return ok(textOfDouble(value.bits));
     case JValTag.String:
       return ok(value.value);
     case JValTag.List:
@@ -343,20 +370,12 @@ export function dotEe(value: JVal): boolean {
     case JValTag.Bool:
     case JValTag.Int:
     case JValTag.Decimal:
+    case JValTag.Double:
     case JValTag.List:
     case JValTag.Map:
       return false;
   }
   return assertNever(value);
-}
-
-/** Java `String.trim`: strip characters up to U+0020 at both ends. */
-export function javaTrim(value: string): string {
-  let start = 0;
-  let end = value.length;
-  while (start < end && value.charCodeAt(start) <= 0x20) start += 1;
-  while (end > start && value.charCodeAt(end - 1) <= 0x20) end -= 1;
-  return value.slice(start, end);
 }
 
 // UTF-16
@@ -470,6 +489,7 @@ export function isNull(value: JVal): boolean {
     case JValTag.Bool:
     case JValTag.Int:
     case JValTag.Decimal:
+    case JValTag.Double:
     case JValTag.String:
     case JValTag.List:
     case JValTag.Map:
@@ -486,6 +506,7 @@ export function isList(value: JVal): boolean {
     case JValTag.Bool:
     case JValTag.Int:
     case JValTag.Decimal:
+    case JValTag.Double:
     case JValTag.String:
     case JValTag.Map:
       return false;
@@ -501,6 +522,7 @@ export function isMap(value: JVal): boolean {
     case JValTag.Bool:
     case JValTag.Int:
     case JValTag.Decimal:
+    case JValTag.Double:
     case JValTag.String:
     case JValTag.List:
       return false;
@@ -509,8 +531,8 @@ export function isMap(value: JVal): boolean {
 }
 
 /**
- * What decides `NumberOperations.add`, `sub`, `mul` and `mod`: a BigDecimal, then a String in floating notation (a
- * Double, `isDotEe`), then a Long; two nulls make 0.
+ * What decides `NumberOperations.add`, `sub`, `mul`, `div` and `mod`: a BigDecimal, then a Double or a String in floating
+ * notation (`isDotEe`), then a Long; two nulls make 0.
  */
 export enum NumberClass {
   Absent = "absent",
@@ -539,6 +561,8 @@ export function numberClass(value: JVal): NumberClass {
       return NumberClass.Absent;
     case JValTag.Decimal:
       return NumberClass.BigDecimal;
+    case JValTag.Double:
+      return NumberClass.Double;
     case JValTag.String:
       return dotEe(value) ? NumberClass.Double : NumberClass.Long;
     case JValTag.Bool:
@@ -555,11 +579,12 @@ export enum OrderClassTag {
   Boolean = "boolean",
   Text = "text",
   Long = "long",
+  Double = "double",
   BigDecimal = "bigDecimal",
 }
 
 /**
- * What decides `BooleanOperations.lt0`: a BigDecimal, then a Long, then a String; two Booleans compare, and anything
+ * What decides `BooleanOperations.lt0`: a BigDecimal, then a Double, then a Long, then a String; two Booleans compare, and anything
  * else is no `Comparable`.
  */
 export type OrderClass =
@@ -567,6 +592,7 @@ export type OrderClass =
   | { readonly tag: OrderClassTag.Boolean; readonly value: boolean }
   | { readonly tag: OrderClassTag.Text }
   | { readonly tag: OrderClassTag.Long }
+  | { readonly tag: OrderClassTag.Double }
   | { readonly tag: OrderClassTag.BigDecimal };
 
 export function orderRank(value: OrderClass): number {
@@ -579,8 +605,10 @@ export function orderRank(value: OrderClass): number {
       return 2;
     case OrderClassTag.Long:
       return 3;
-    case OrderClassTag.BigDecimal:
+    case OrderClassTag.Double:
       return 4;
+    case OrderClassTag.BigDecimal:
+      return 5;
   }
   return assertNever(value);
 }
@@ -589,6 +617,8 @@ export function orderClass(value: JVal): OrderClass {
   switch (value.tag) {
     case JValTag.Decimal:
       return { tag: OrderClassTag.BigDecimal };
+    case JValTag.Double:
+      return { tag: OrderClassTag.Double };
     case JValTag.Int:
       return { tag: OrderClassTag.Long };
     case JValTag.String:
@@ -608,19 +638,21 @@ export enum EqualClassTag {
   Text = "text",
   Boolean = "boolean",
   Long = "long",
+  Double = "double",
   BigDecimal = "bigDecimal",
   Absent = "absent",
 }
 
 /**
- * What decides `BooleanOperations.eq`: a null, then a BigDecimal, a Long, a Boolean and a String; two collections are
- * compared by `equals`, which reads the right one as the context value it is.
+ * What decides `BooleanOperations.eq`: a null, then a BigDecimal, a Double, a Long, a Boolean and a String; two
+ * collections are compared by `equals`, which reads the right one as the context value it is.
  */
 export type EqualClass =
   | { readonly tag: EqualClassTag.Collection; readonly value: Value }
   | { readonly tag: EqualClassTag.Text }
   | { readonly tag: EqualClassTag.Boolean }
   | { readonly tag: EqualClassTag.Long }
+  | { readonly tag: EqualClassTag.Double }
   | { readonly tag: EqualClassTag.BigDecimal }
   | { readonly tag: EqualClassTag.Absent };
 
@@ -634,10 +666,12 @@ export function equalRank(value: EqualClass): number {
       return 2;
     case EqualClassTag.Long:
       return 3;
-    case EqualClassTag.BigDecimal:
+    case EqualClassTag.Double:
       return 4;
-    case EqualClassTag.Absent:
+    case EqualClassTag.BigDecimal:
       return 5;
+    case EqualClassTag.Absent:
+      return 6;
   }
   return assertNever(value);
 }
@@ -648,6 +682,8 @@ export function equalClass(value: JVal): EqualClass {
       return { tag: EqualClassTag.Absent };
     case JValTag.Decimal:
       return { tag: EqualClassTag.BigDecimal };
+    case JValTag.Double:
+      return { tag: EqualClassTag.Double };
     case JValTag.Int:
       return { tag: EqualClassTag.Long };
     case JValTag.Bool:
