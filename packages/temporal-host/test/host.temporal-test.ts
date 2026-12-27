@@ -18,7 +18,7 @@ import { admit, decodeProgram, runScenario as runKernelScenario, startedInstance
 import { Context } from "@temporalio/activity";
 import { ApplicationFailure, Client, QueryNotRegisteredError, ServiceError, WorkflowNotFoundError, WorkflowUpdateFailedError, WorkflowUpdateStage, isGrpcServiceError, type WorkflowHandle } from "@temporalio/client";
 import { MockActivityEnvironment, type TestWorkflowEnvironment } from "@temporalio/testing";
-import { Worker } from "@temporalio/worker";
+import { NativeConnection, Worker } from "@temporalio/worker";
 
 import {
   PageKind,
@@ -52,6 +52,8 @@ const { deliveryUpdateId, deploymentWorkflowId } = await import(new URL("../dist
 const { deliverUpdate, emitSettledUpdate, populationDeliverUpdate, settleUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
 
 const { handlerQueue } = await import(new URL("../dist/handler-queue.js", import.meta.url).href) as typeof import("../src/handler-queue.ts");
+const { openWorker } = await import(new URL("../dist/sdk-worker.js", import.meta.url).href) as typeof import("../src/sdk-worker.ts");
+const { openWorkers } = await import(new URL("../dist/worker-group.js", import.meta.url).href) as typeof import("../src/worker-group.ts");
 const { populationPort } = await import(new URL("../dist/population-port.js", import.meta.url).href) as typeof import("../src/population-port.ts");
 
 const projectRoot = new URL("../../../", import.meta.url);
@@ -64,6 +66,9 @@ const refusedQuery = (error: unknown, details: string): boolean =>
   error instanceof ServiceError && isGrpcServiceError(error.cause) && error.cause.code === failedPrecondition && error.cause.details === details;
 /** `temporal.api.enums.v1.WorkflowTaskFailedCause`, what a Worker reports whose code does not replay a history. */
 const nonDeterministicError = 24;
+/** `temporal.api.enums.v1.TaskQueueType`. */
+const workflowTasks = 1;
+const activityTasks = 2;
 /** `temporal.api.enums.v1.PendingActivityState`, an Activity no Worker has taken. */
 const pendingScheduled = 1;
 
@@ -400,6 +405,29 @@ test("handler queues: an effect waits without an attempt while no Worker serves 
   const queues = (await environment.client.workflow.getHandle(first).fetchHistory()).events?.flatMap((event) =>
     event.activityTaskScheduledEventAttributes?.taskQueue?.name ?? []);
   assert.deepEqual([...queues ?? []].sort(), [handlerQueue(queue, probe), handlerQueue(queue, shipping)].sort());
+});
+
+test("Workers opened beside one that cannot be are ended without a poll, so that their connection closes", async () => {
+  const connection = await NativeConnection.connect({ address: environment.address });
+  const queues = ["engine", "handler"].map((part) => `${taskQueue}-unrun-${part}-${randomUUID()}`);
+  const activities = { probe: async () => undefined };
+  const [engine, handler] = [
+    { connection, taskQueue: queues[0]!, activities, workflowBundle: await loadWorkflowBundle() },
+    { connection, taskQueue: queues[1]!, activities },
+  ];
+  const single = await openWorker(engine);
+  await assert.rejects(connection.close(), /hold a reference/u, "a Worker that never ran holds its connection");
+  await single.discard();
+  const reason = new Error("one Worker cannot be opened");
+  await assert.rejects(openWorkers([() => openWorker(engine), () => Promise.reject(reason), () => openWorker(handler)]), (error) => error === reason);
+  await connection.close();
+  const { workflowService, options: { namespace } } = environment.client;
+  for (const name of queues) {
+    for (const taskQueueType of [workflowTasks, activityTasks]) {
+      const { pollers } = await workflowService.describeTaskQueue({ namespace, taskQueue: { name }, taskQueueType });
+      assert.deepEqual(pollers, [], `${name} was never polled`);
+    }
+  }
 });
 
 // The ingress repeats a delivery whose answer it never received with the same request, so running the Activity twice and

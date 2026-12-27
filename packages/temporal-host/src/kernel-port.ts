@@ -34,7 +34,6 @@ import {
   observationJson,
   programProcessOf,
   runStep,
-  scriptProtocol,
   type EffectOutcome,
   type Input,
   type TimerFiring,
@@ -161,19 +160,23 @@ function scriptWork(work: Work): Extract<Work, { tag: WorkTag.Script }>["payload
 /**
  * The Script Task a wait's effect belongs to, found by the element's published identity: its author's identifier and
  * the called definition it runs in, which tells apart two versions of one called definition that a program carries;
- * `null` for any other effect. A script effect that names no Script Task, or more than one, is a host fault: taken for
- * another effect, its Script Task would be handed to an effect handler.
+ * `null` for another element's effect. The element decides and not the effect's protocol, since a binding gives a Service
+ * Task any protocol it likes. An effect of no element, or of more than one Script Task, is a host fault: taken for
+ * a handler's, a Script Task would be handed to an effect handler.
  */
 function scriptOf(program: Program, wait: WaitView): ScriptSource | null {
-  if (wait.effect?.protocol !== scriptProtocol) return null;
+  if (wait.effect === undefined) return null;
   const definition = canonicalJson(wait.definition ?? null);
-  const scripts = program.elements.flatMap((element): ScriptSource[] => {
-    const activity = elementActivity(element);
+  const elements = program.elements.filter((element) => {
     const header = elementHeader(element);
-    if (activity === null || header.origin.sourceId !== wait.id.elementId) return [];
+    if (header.origin.sourceId !== wait.id.elementId) return false;
     const process = programProcessOf(program, header);
-    if (canonicalJson(process === null ? null : { ...process.definition }) !== definition) return [];
-    const script = scriptWork(activity[1].work);
+    return canonicalJson(process === null ? null : { ...process.definition }) === definition;
+  });
+  if (elements.length === 0) throw new TypeError(`no element is published as ${wait.id.elementId}`);
+  const scripts = elements.flatMap((element): ScriptSource[] => {
+    const activity = elementActivity(element);
+    const script = activity === null ? null : scriptWork(activity[1].work);
     if (script === null) return [];
     const { format, source, resultVariable } = script;
     // Admission refuses a Script Task without an inline source (`work.script.source`, `work.script.resource`) or a
@@ -182,11 +185,8 @@ function scriptOf(program: Program, wait: WaitView): ScriptSource | null {
     if (format === null) throw new TypeError(`the Script Task published as ${wait.id.elementId} has no scriptFormat`);
     return [{ format, source, resultVariable }];
   });
-  const [script] = scripts;
-  if (script === undefined || scripts.length > 1) {
-    throw new TypeError(`${String(scripts.length)} Script Tasks are published as ${wait.id.elementId}`);
-  }
-  return script;
+  if (scripts.length > 1) throw new TypeError(`${String(scripts.length)} Script Tasks are published as ${wait.id.elementId}`);
+  return scripts[0] ?? null;
 }
 
 /**

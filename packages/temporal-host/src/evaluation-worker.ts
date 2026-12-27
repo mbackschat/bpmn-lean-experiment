@@ -13,6 +13,7 @@ import { NativeConnection } from "@temporalio/worker";
 
 import { configuredEffectHandlers } from "./configured-effects.js";
 import { loadEvaluationWorkerConfig, type EvaluationWorkerConfig } from "./evaluation-worker-config.js";
+import { combined } from "./worker-group.js";
 import { createHostWorker } from "./worker.js";
 
 /** gRPC status codes of the Temporal frontend's answers (https://grpc.github.io/grpc/core/md_doc_statuscodes.html). */
@@ -181,8 +182,9 @@ async function connectWorker(config: EvaluationWorkerConfig): Promise<Evaluation
       })()),
     };
   } catch (error) {
-    await connection.close().catch(() => undefined);
-    throw error;
+    const failures: [unknown, ...unknown[]] = [error];
+    await connection.close().catch((left: unknown) => { failures.push(left); });
+    throw combined(failures);
   }
 }
 
