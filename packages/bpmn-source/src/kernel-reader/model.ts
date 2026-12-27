@@ -50,6 +50,16 @@ export class ReadRefusal extends Error {
   }
 }
 
+/**
+ * Something an accepted source holds that the program does not carry and its author must be told. `element` is the id of
+ * the BPMN element concerned and `detail` the id of what the notice is about. A notice refuses nothing.
+ */
+export type ReaderNotice = Readonly<{
+  code: "reader.dataArrowIgnored";
+  element: string;
+  detail: string;
+}>;
+
 /** One closed view of a BPMN flow element's `$type`, so that dispatch is an exhaustive switch. */
 export enum FlowElementKind {
   StartEvent = "startEvent",

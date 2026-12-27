@@ -19,6 +19,7 @@ import type {
   DefinitionListResponse,
   DefinitionVersionListResponse,
   DeployedDefinitionVersion,
+  DeploymentNotice,
   PublicApiErrorCatalogCode,
   PublicApiErrorResponse,
   RejectedDefinitionResult,
@@ -30,13 +31,14 @@ export function decodeDefinitionDeployResult(value: unknown): DefinitionDeployRe
   const status = readOwn(value, "status");
   switch (status) {
     case DefinitionDeployStatus.Deployed:
-      requireExactKeys(value, "deployment result", ["definition", "status"]);
+      requireExactKeys(value, "deployment result", ["definition", "notices", "status"]);
       return {
         status,
         definition: decodeDeployedDefinitionVersion(
           readOwn(value, "definition"),
           "definition",
         ),
+        notices: decodeNotices(readOwn(value, "notices")),
       };
     case DefinitionDeployStatus.Rejected:
       return decodeRejectedDefinition(value);
@@ -162,6 +164,23 @@ function decodeDefinitionArray(
   return value.map((definition, index) =>
     decodeDeployedDefinitionVersion(definition, `${label}[${index}]`)
   );
+}
+
+function decodeNotices(value: unknown): ReadonlyArray<DeploymentNotice> {
+  if (!Array.isArray(value)) {
+    throw new TypeError("notices must be an array");
+  }
+  return value.map((notice: unknown, index) => decodeNotice(notice, `notices[${index}]`));
+}
+
+function decodeNotice(value: unknown, label: string): DeploymentNotice {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["code", "detail", "element"]);
+  return {
+    code: requireNonemptyString(readOwn(value, "code"), `${label}.code`),
+    element: requireNonemptyString(readOwn(value, "element"), `${label}.element`),
+    detail: requireNonemptyString(readOwn(value, "detail"), `${label}.detail`),
+  };
 }
 
 function decodeDiagnostic(value: unknown, label: string): AdmissionDiagnostic {

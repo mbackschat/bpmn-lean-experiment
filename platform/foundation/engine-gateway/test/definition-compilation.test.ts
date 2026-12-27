@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { EngineDefinitionCompilationStatus, compileBpmnDefinition } from "@bpmn-lean/engine-api";
 import {
   BpmnEngineGateway,
   DefinitionCompilationStatus,
@@ -9,6 +10,9 @@ import {
 } from "@bpmn-lean/platform-engine-gateway";
 
 import { limits, profileRelations, register, scenarioBytes, sha256, standardProfile, testHost } from "./support.ts";
+
+const { platformCompilationResult } = await import(new URL("../dist/definition-compilation-result.js", import.meta.url).href) as
+  typeof import("../src/definition-compilation-result.ts");
 
 function gateway(): BpmnEngineGateway {
   return new BpmnEngineGateway({ ...limits, host: testHost(), profileRelations });
@@ -30,6 +34,7 @@ test("an accepted Message start definition carries Product 2's identity and its 
     decodedAs: "UTF-8",
   });
   assert.deepEqual(result.diagnostics, []);
+  assert.deepEqual(result.notices, []);
   assert.equal(result.definition.semanticProfile, standardProfile);
   assert.equal(result.definition.sourceOverlay, null);
   assert.deepEqual(result.startCapabilities.messageStarts, [{
@@ -42,6 +47,26 @@ test("an accepted Message start definition carries Product 2's identity and its 
     },
   }]);
   assert.deepEqual(result.startCapabilities.timerStarts, []);
+});
+
+test("an accepted compilation carries the engine's notices, in order and unchanged", async () => {
+  const compiled = await compileBpmnDefinition({
+    bytes: await scenarioBytes("user-task-preserved-notation/process.bpmn"),
+    sourceId: "approval",
+    profile: { id: standardProfile, relations: [] },
+    limits: { maxBytes: limits.maxSourceBytes, parserDeadlineMs: limits.parserDeadlineMs },
+  });
+  assert.equal(compiled.status, EngineDefinitionCompilationStatus.Accepted);
+  if (compiled.status !== EngineDefinitionCompilationStatus.Accepted) return;
+  // The reader cannot yet produce a notice, so two are stated on the engine's answer.
+  const notices = [
+    { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataInputAssociation_1" },
+    { code: "reader.futureNotice", element: "Task_Review", detail: "Flow_1" },
+  ];
+  const result = platformCompilationResult({ ...compiled, notices });
+  assert.equal(result.status, DefinitionCompilationStatus.Accepted);
+  if (result.status !== DefinitionCompilationStatus.Accepted) return;
+  assert.deepEqual(result.notices, notices);
 });
 
 test("a Timer start is published with the delay the kernel resolves from its schedule", async () => {

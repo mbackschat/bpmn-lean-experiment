@@ -200,6 +200,7 @@ function acceptedCompiler(): DefinitionCompiler & DefinitionVersionRegistrar {
           decodedAs: "UTF-8",
         },
         diagnostics: [],
+        notices: [],
         definition: {
         sourceOverlay: null,
           processId: catalog.processId,

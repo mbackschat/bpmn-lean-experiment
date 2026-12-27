@@ -68,9 +68,21 @@ export type DeployedDefinitionVersion = Readonly<{
   sourceOverlay: PublicSourceOverlayIdentity | null;
 }>;
 
+/**
+ * Something the engine accepted but does not execute, which the author is told in the answer to the deployment and
+ * nowhere else. `element` is the BPMN element id and `detail` the id of what the notice is about; a client must take a
+ * `code` it does not know.
+ */
+export type DeploymentNotice = Readonly<{
+  code: string;
+  element: string;
+  detail: string;
+}>;
+
 export type DeployedDefinitionResult = Readonly<{
   status: typeof DefinitionDeployStatus.Deployed;
   definition: DeployedDefinitionVersion;
+  notices: readonly DeploymentNotice[];
 }>;
 
 export type RejectedDefinitionResult = Readonly<{

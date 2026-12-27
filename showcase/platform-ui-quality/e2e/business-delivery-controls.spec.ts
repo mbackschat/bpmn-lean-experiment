@@ -98,7 +98,7 @@ test("source overlay validation and failed deployment retain the complete draft 
       await pending.promise;
       await route.fulfill({ status: 503, json: { error: { code: "internalFailure", message: "Overlay deployment unavailable. Try again." } } });
     } else {
-      await route.fulfill({ status: 201, json: { status: "deployed", definition } });
+      await route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [] } });
     }
   });
   await openDefinitions(page);

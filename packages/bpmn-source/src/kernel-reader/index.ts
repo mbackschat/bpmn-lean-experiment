@@ -32,7 +32,7 @@ import {
   targetNamespaceOf,
   text,
 } from "./model.js";
-import type { Built, ModelNode, ReadContext } from "./model.js";
+import type { Built, ModelNode, ReadContext, ReaderNotice } from "./model.js";
 import { requireClassified } from "./containment.js";
 import { childIds, readScope } from "./scopes.js";
 import { parseKernelSource } from "./source.js";
@@ -47,11 +47,12 @@ import { readScriptResources } from "./script-resource.js";
 export { defaultKernelProfileOptions, kernelProfileOptions } from "./wire.js";
 export type { KernelJson, KernelProfileOptions } from "./wire.js";
 export { ReadRefusalCode } from "./model.js";
+export type { ReaderNotice } from "./model.js";
 export { declaredSourceEncoding, ParserWarningException } from "./source.js";
 export type { KernelSource } from "./source.js";
 
 export type KernelRead =
-  | Readonly<{ kind: "read"; program: KernelJson }>
+  | Readonly<{ kind: "read"; program: KernelJson; notices: readonly ReaderNotice[] }>
   | Readonly<{ kind: "refused"; code: ReadRefusalCode; element: string | null; evidence: string }>;
 
 type Scan = Readonly<{
@@ -393,7 +394,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       // No deployment carries an override: CIB sets one only through its job-definition API (CIB-LIM-0173).
       jobPriorityOverrides: [],
     };
-    return { kind: "read", program };
+    return { kind: "read", program, notices: [] };
   } catch (error: unknown) {
     if (error instanceof ReadRefusal) return { kind: "refused", code: error.code, element: error.element, evidence: error.evidence };
     throw error;

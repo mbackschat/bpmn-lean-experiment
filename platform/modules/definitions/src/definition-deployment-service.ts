@@ -23,6 +23,7 @@ import type {
   DefinitionEngineRegistration,
   DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
+  DefinitionNotice,
   DefinitionReference,
   DefinitionRepository,
   ExactArtifactStore,
@@ -145,6 +146,7 @@ export class DefinitionDeploymentService {
           status: DefinitionDeploymentStatus.Deployed,
           source,
           diagnostics: [],
+          notices: compilation.notices.map(cloneNotice),
           definition: cloneDefinitionMetadata(definition),
         };
       }
@@ -286,6 +288,10 @@ function catalogRejection(
       evidence,
     },
   };
+}
+
+function cloneNotice({ code, element, detail }: DefinitionNotice): DefinitionNotice {
+  return { code, element, detail };
 }
 
 function cloneDiagnostic(diagnostic: DefinitionDiagnostic): DefinitionDiagnostic {

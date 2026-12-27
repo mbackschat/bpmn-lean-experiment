@@ -36,7 +36,7 @@ test("prepares only curated sources, sequentially, through public deployment", a
     assert.equal(url.searchParams.get("sourceId"), model.sourcePath.split("/").at(-1));
     deployed.push(model.id);
     active = false;
-    return Response.json({ status: DefinitionDeployStatus.Deployed, definition: definition(model) }, { status: 201 });
+    return Response.json({ status: DefinitionDeployStatus.Deployed, definition: definition(model), notices: [] }, { status: 201 });
   });
   assert.deepEqual(deployed, curated.map(({ id }) => id));
 });
@@ -59,7 +59,7 @@ for (const mismatch of ["source", "profile"] as const) {
       const expected = definition(curated[0]!);
       return Response.json({ status: DefinitionDeployStatus.Deployed, definition: mismatch === "source"
         ? { ...expected, source: { ...expected.source, sha256: "f".repeat(64) } }
-        : { ...expected, semanticProfile: "another-profile" } }, { status: 201 });
+        : { ...expected, semanticProfile: "another-profile" }, notices: [] }, { status: 201 });
     }), /different source, overlay, or profile/u);
   });
 }
@@ -74,7 +74,7 @@ for (const sourceOverlay of [
     await assert.rejects(prepareRcShowcases("http://localhost:3000", entries, async () => {
       const model = curated[attempts++]!;
       return Response.json({ status: DefinitionDeployStatus.Deployed,
-        definition: { ...definition(model), sourceOverlay } }, { status: 201 });
+        definition: { ...definition(model), sourceOverlay }, notices: [] }, { status: 201 });
     }), /different source, overlay, or profile/u);
     assert.equal(attempts, 1);
   });

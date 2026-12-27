@@ -47,6 +47,12 @@ const element = (p: Json, id: string): Json => {
   return found;
 };
 
+test("an accepted read always holds its notices, an empty list when there is none", async () => {
+  const result = await read(model(`<bpmn:startEvent id="S"/><bpmn:endEvent id="E"/><bpmn:sequenceFlow id="f" sourceRef="S" targetRef="E"/>`));
+  assert.equal(result.kind, "read", JSON.stringify(result));
+  assert.deepEqual((result as Extract<KernelRead, { kind: "read" }>).notices, []);
+});
+
 // BPMN 2.0.2 §10.9 (`BPMN-2.0.2.md:9254`): an executable Process reads an absent `isImmediate` as true; a false one is
 // carried for admission to refuse under every profile (`flow.notImmediate`, CIB-LIM-0073).
 test("a Sequence Flow's isImmediate is carried, an absent one as true", async () => {

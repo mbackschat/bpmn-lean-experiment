@@ -94,6 +94,7 @@ export function createCrossReplicaEngineRuntime(
         status: DefinitionCompilationStatus.Accepted,
         source: source("compile", request),
         diagnostics: [],
+        notices: [],
         definition: {
           processId: sharedDefinitionProcessId,
           semanticProfile: request.semanticProfile,

@@ -53,6 +53,7 @@ class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
         decodedAs: "UTF-8",
       },
       diagnostics: [],
+      notices: [],
       definition: { sourceOverlay: null, processId: request.sourceId.split(":")[0]!, semanticProfile: request.semanticProfile },
       startCapabilities: { messageStarts: [], timerStarts: [] },
     };
