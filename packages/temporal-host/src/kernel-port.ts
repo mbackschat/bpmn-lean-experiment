@@ -105,9 +105,6 @@ function inNameOrder(outputs: unknown): unknown {
     ? outputs.toSorted((left, right) => compareStrings(left.name, right.name)) : outputs;
 }
 
-/** The failure of an effect whose handler's answer the kernel cannot read (`readEffectResult`), in front of the reason. */
-export const malformedEffectResult = "malformed-effect-result";
-
 /**
  * The effect result of `answer`, a handler's answer as JSON carries it, or why the kernel cannot read it. The Activity
  * reads it, since a decoder that throws in the Workflow stops the whole instance. The kernel takes outputs in name order

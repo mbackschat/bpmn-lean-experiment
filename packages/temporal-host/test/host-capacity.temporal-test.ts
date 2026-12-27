@@ -58,6 +58,8 @@ const { haltReserveBytes } = await import(new URL("../dist/chain-candidate.js", 
   typeof import("../src/chain-candidate.ts");
 const { inputUpdateId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
+const { holdReserveBytes } = await import(new URL("../dist/held-steps.js", import.meta.url).href) as
+  typeof import("../src/held-steps.ts");
 const { inputLedgerReserveBytes } = await import(new URL("../dist/input-ledger.js", import.meta.url).href) as
   typeof import("../src/input-ledger.ts");
 
@@ -140,7 +142,7 @@ async function committed(id: string, stimuli: readonly JsonValue[]): Promise<voi
   }
 }
 
-test("continuation: a Run continues as new carrying exactly 448 KiB less the room kept for its input ledger and a halt, and the candidate one byte more is refused", async () => {
+test("continuation: a Run continues as new carrying exactly 448 KiB less the room kept for its input ledger, its held steps and a halt, and the candidate one byte more is refused", async () => {
   const { program, inputs, last } = await fx.continuationCase();
   // A one-Event budget rolls the chain over after every commit, so the fitting candidate is carried at once. The
   // configuration travels in the carried argument, so the memory host measures under the same one.
@@ -160,7 +162,8 @@ test("continuation: a Run continues as new carrying exactly 448 KiB less the roo
   const chain = await until("the Run after the exact fit", () => chainHistories(environment.client, fits), (runs) => runs.length >= inputs.length + 2);
   assert.equal(chain.length, inputs.length + 2);
   // The inputs were sent without the name the engine API gives them, so the ledger is empty.
-  assert.equal(carriedBytes(chain[1]), chainCapacity.continuationBytes - inputLedgerReserveBytes - haltReserveBytes);
+  const holdFrame = holdReserveBytes(0) - canonicalBytes({ issued: 0, keys: "00000000", open: [] });
+  assert.equal(carriedBytes(chain[1]), chainCapacity.continuationBytes - inputLedgerReserveBytes - haltReserveBytes - holdFrame);
   await replayClosedRuns(fits, chain.slice(1));
   assert.ok((await client.hostView(fits)).view?.openWaits.some((wait) => wait.id.elementId === "Send"));
 
@@ -199,7 +202,7 @@ test("Event History bytes: a Run continues as new in the first Workflow Task the
     `suggested below 8 MiB (${String(tasks[suggested]?.historySizeBytes)})`);
 });
 
-test("effect result on durable scheduling: an Activity's result of exactly 64 KiB commits, one byte more halts the chain with its code", async () => {
+test("effect result on durable scheduling: an Activity's result of exactly 64 KiB commits, one byte more holds its step", async () => {
   const program = await fx.cibProgram(fx.sizingModel(1, ["extra"], 0));
   const run = async (extra: number) => {
     const id = workflowId(`effect-result-${String(extra)}`);
@@ -212,9 +215,8 @@ test("effect result on durable scheduling: an Activity's result of exactly 64 Ki
   await until("the fitting result's commit", () => client.hostView(fits),
     (snapshot) => snapshot.view?.openWaits.some((wait) => wait.id.elementId === "Final") === true);
   const over = await run(1);
-  const result = await client.result(over);
-  assert.deepEqual(result.kind === ResultKind.Halted ? [result.halt.outcome, result.halt.code] : result,
-    ["unsupported", "host.capacity.effectResult"]);
+  const { holds, halt } = await until("the hold", () => client.hostView(over), (snapshot) => snapshot.holds.length > 0);
+  assert.deepEqual([holds.map(({ number, reason, received }) => [number, reason, received]), halt], [[[1, "answerTooLarge", "answer"]], null]);
   assert.ok((await client.hostView(over)).view?.openWaits.every((wait) => wait.id.elementId !== "Final"), "the result was never applied");
 });
 

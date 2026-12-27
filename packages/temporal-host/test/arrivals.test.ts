@@ -294,13 +294,13 @@ test("a Timer that fires while the clock has not reached its deadline still fire
   assert.deepEqual(run.waits(), ["V"]);
 });
 
-test("a result the kernel rejects while its wait is open halts the instance with the kernel's code, never silently", async () => {
+test("a result the kernel rejects while its wait is open holds its step, never silently, and calls its handler no more", async () => {
   // The value domain takes Strings of up to 1,024 bytes (`Bounds.textBytes`).
   const tooLong = { kind: "success", outputs: [text("report", "x".repeat(2_000))] } as unknown as EffectResult;
   const run = await chain(await model(service("S"), user("V"), flows(["Start", "S"], ["S", "V"], ["V", "End"])), () => tooLong);
-  const result = run.result();
-  assert.ok(result?.kind === "halted", `the instance stands at ${run.waits().join()}`);
-  assert.deepEqual([result.halt.commandId, result.halt.outcome, result.halt.code], [`host:effect:${JSON.stringify(["W", "S", 1, 0, null])}`, "rejected", "value-outside-domain"]);
+  await run.pass(hour);
+  assert.deepEqual([run.result(), run.waits(), run.begun.length, run.snapshot()!.halt], [null, ["S"], 1, null]);
+  assert.deepEqual(run.snapshot()!.holds.map(({ reason, received }) => [reason, received]), [["answerRefused", "answer"]]);
 });
 
 /** `S`, under a deadline of a minute that leads to `Late`. */
@@ -370,29 +370,6 @@ test("a Timer whose failed runs opened its incident is no arrival's wait, so the
   const completed = run.complete("U");
   await run.quiet();
   assert.deepEqual([completed.answer?.outcome, run.snapshot()!.halt], ["committed", null]);
-});
-
-test("a handler's result the kernel cannot read ends its Activity for good, and the instance halts with the reason", async () => {
-  const run = await chain(await model(service("S"), user("V"), flows(["Start", "S"], ["S", "V"], ["V", "End"])), () => unreadable);
-  const result = run.result();
-  assert.ok(result?.kind === "halted");
-  assert.equal(result.halt.outcome, "hostFailure");
-  assert.match(result.halt.code, /^malformed-effect-result: /u);
-});
-
-test("the memory host halts as the Workflow does on an answer of a handler", async () => {
-  const program = await model(service("S"), user("V"), flows(["Start", "S"], ["S", "V"], ["V", "End"]));
-  const outside = { kind: "success", outputs: [text("report", "x".repeat(2_000))] } as unknown as EffectResult;
-  const oversized = { kind: "success", outputs: [text("report", "x".repeat(70_000))] } as unknown as EffectResult;
-  for (const answer of [unreadable, outside, oversized]) {
-    const result = (await chain(program, () => answer)).result();
-    assert.ok(result?.kind === "halted");
-    const host = createMemoryProcessHost({ taskQueue: "q", now: () => 0 });
-    await host.start({ workflowId: "W", program, config: { scheduling: "durable" as HostConfig["scheduling"], effectStartToCloseMs: minute, historyEventBudget: null },
-      start: { kind: "start", commandId: "start", instanceId: "W", variables: [] } });
-    await host.arrive("W", { kind: "effectResult", commandId: "answer", occurrence: { processInstanceId: "W", elementId: "S", activation: 1 }, outcome: answer as unknown as JsonValue });
-    assert.deepEqual((await host.hostView("W")).halt, result.halt);
-  }
 });
 
 const readableAnswers = { "a success": success, "a business failure without a message": { kind: "businessFailure", code: "x", message: null, outputs: [] } as unknown as EffectResult };
@@ -526,18 +503,15 @@ test("jobs queued together with one due time run in the order they were queued",
   assert.deepEqual(page.execution.map(({ commandId }) => /^host:timer:\["W","(\w)"/u.exec(commandId)?.[1]).filter((id) => id !== undefined), ["C", "A", "B"]);
 });
 
-test("under a profile without incidents a job whose run fails halts the instance, as a Timer whose firing fails does", async () => {
+test("under a profile without incidents a job whose run fails is held, as a Timer whose firing fails is", async () => {
   const failing = failingJob(null, readyPresent);
   const program = (parts: string): Promise<JsonValue> => wireProgram("message", [], parts, null, { profile: "bpmn-2.0.2" });
   const job = await chain(await program(`${failing}${flows(["Start", "Check"])}`), () => success);
   const fired = await chain(await program(`<bpmn:intermediateCatchEvent id="Wait">${timer("PT1S")}</bpmn:intermediateCatchEvent>${
     failing.replace(' camunda:asyncBefore="true"', "")}${flows(["Start", "Wait"], ["Wait", "Check"])}`), () => success);
-  const halts = [];
   for (const run of [job, fired]) {
     await run.pass(minute);
-    const result = run.result();
-    assert.ok(result?.kind === "halted", `the instance stands at ${run.waits().join()}`);
-    halts.push([result.halt.outcome, result.halt.code]);
+    assert.deepEqual([run.result(), run.snapshot()!.halt, run.temporal.sleeping("W")], [null, null, 0]);
+    assert.deepEqual(run.snapshot()!.holds.map(({ reason, received }) => [reason, received]), [["stepFailed", "none"]]);
   }
-  assert.deepEqual(halts[0], halts[1]);
 });

@@ -22,7 +22,7 @@ import {
   type WaitView,
 } from "./port.js";
 import { failureProjection } from "./capacity.js";
-import { Scheduling, type Halt } from "./host-contract.js";
+import { Scheduling, type Halt, type HeldStep } from "./host-contract.js";
 
 /** One effect Activity's request; `key` names the attempt within its chain, from which the Activity makes the handler's idempotency key. */
 export interface EffectRequest {
@@ -114,6 +114,20 @@ export function hostWork({ id, ends }: Pick<WaitView, "id" | "ends">): HostWork 
   return assertNever(ends);
 }
 
+/** The Activity that does one run of an effect: its handler's, or the engine's own evaluation of its Script. */
+export type EffectRun =
+  | { readonly activity: "executeEffect"; readonly request: EffectRequest }
+  | { readonly activity: "evaluateScript"; readonly request: ScriptRequest };
+
+/** The run that `work` of `wait` asks for, whenever it is due. */
+export function effectRun(wait: WaitView, { key, effect }: Extract<HostWork, { readonly kind: WorkKind.Effect }>,
+  scriptOf: (wait: WaitView) => ScriptSource | null): EffectRun {
+  const script = scriptOf(wait);
+  if (script !== null) return { activity: "evaluateScript", request: { key, occurrence: wait.id, script, context: effect.arguments } };
+  const { protocol, operation, failures } = effect;
+  return { activity: "executeEffect", request: { key, occurrence: wait.id, protocol, operation, arguments: effect.arguments, failures } };
+}
+
 /**
  * The work `view` needs at `nowMs` beyond `live`, and the live work it no longer has. An effect whose run is due later is
  * no Activity yet but a timer, so it neither holds a draining Run nor crosses into the next, which plans it again from the
@@ -133,18 +147,14 @@ export function planHost(
   const effects: EffectRequest[] = [];
   const scripts: ScriptRequest[] = [];
   const moved: DueRun[] = [];
-  const planEffect = (wait: WaitView, { key, dueMs, effect }: Extract<HostWork, { readonly kind: WorkKind.Effect }>): void => {
-    if (dueMs !== null && dueMs > nowMs && !live.effects.has(key)) {
-      moved.push({ key, dueMs });
+  const planEffect = (wait: WaitView, work: Extract<HostWork, { readonly kind: WorkKind.Effect }>): void => {
+    if (work.dueMs !== null && work.dueMs > nowMs && !live.effects.has(work.key)) {
+      moved.push({ key: work.key, dueMs: work.dueMs });
       return;
     }
-    const script = scriptOf(wait);
-    if (script === null) {
-      const { protocol, operation, failures } = effect;
-      effects.push({ key, occurrence: wait.id, protocol, operation, arguments: effect.arguments, failures });
-    } else {
-      scripts.push({ key, occurrence: wait.id, script, context: effect.arguments });
-    }
+    const run = effectRun(wait, work, scriptOf);
+    if (run.activity === "executeEffect") effects.push(run.request);
+    else scripts.push(run.request);
   };
   for (const wait of view.openWaits) {
     const work = hostWork(wait);
@@ -238,13 +248,13 @@ export enum ArrivalKind {
 }
 
 /**
- * What the host's own work brought, waiting for its turn: a due timer, an Activity's business result, or the halt that an
- * Activity's failure for good leaves, for which the kernel has no input.
+ * What the host's own work brought, waiting for its turn: a due timer, an Activity's business result, or an Activity's
+ * failure for good, for which the kernel has no input, so its step is held for `cause`.
  */
 export type Arrival =
   | { readonly kind: ArrivalKind.Timer; readonly key: string; readonly timer: OccurrenceId; readonly deadlineMs: number }
   | { readonly kind: ArrivalKind.Effect; readonly key: string; readonly effect: OccurrenceId; readonly result: EffectResult }
-  | { readonly kind: ArrivalKind.EffectFailure; readonly key: string; readonly halt: Halt };
+  | { readonly kind: ArrivalKind.EffectFailure; readonly key: string; readonly cause: Pick<HeldStep, "reason" | "received"> };
 
 /** An arrival the kernel has an input for. */
 export type InputArrival = Exclude<Arrival, { readonly kind: ArrivalKind.EffectFailure }>;
@@ -310,6 +320,14 @@ export function arrivalCommandId(arrival: Pick<Arrival, "key">): string {
 /** The halt that the work `key` leaves when it failed for good, as `message` says: a failure of the host, which the kernel never saw. */
 export function hostFailureHalt(key: string, message: string): Halt {
   return { commandId: arrivalCommandId({ key }), outcome: "hostFailure", code: failureProjection(message) };
+}
+
+/**
+ * Whether a Run told to continue as new may do so: no Activity is under way, one that a release started included, since the
+ * next Run hears no answer of it, no arrival waits for its turn, and the instance goes on.
+ */
+export function mayRoll({ activities, arrivals, over }: { readonly activities: number; readonly arrivals: number; readonly over: boolean }): boolean {
+  return activities === 0 && arrivals === 0 && !over;
 }
 
 /** Temporal's default Event History warn limit (`limit.historyCount.warn`); the server suggests Continue-As-New earlier, at 4,096 Events or 4 MiB by default. */

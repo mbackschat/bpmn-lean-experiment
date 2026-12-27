@@ -80,6 +80,7 @@ export enum CapacityBound {
   EffectResult = "effectResult",
   EffectFailure = "effectFailure",
   Continuation = "continuation",
+  Holds = "holds",
   History = "history",
   Updates = "updates",
   UpdatesInFlight = "updatesInFlight",
@@ -119,6 +120,7 @@ export const passingRefuser: Readonly<Record<CapacityBound, Refuser | null>> = {
   [CapacityBound.EffectResult]: null,
   [CapacityBound.EffectFailure]: null,
   [CapacityBound.Continuation]: Refuser.Ingress,
+  [CapacityBound.Holds]: null,
   [CapacityBound.History]: Refuser.Chain,
   [CapacityBound.Updates]: Refuser.Chain,
   [CapacityBound.UpdatesInFlight]: Refuser.Chain,
@@ -289,8 +291,8 @@ export function textWithin(text: string, bytes: number): string {
   return text.slice(0, end);
 }
 
-/** A 32-bit FNV-1a digest of `text`'s code units: it tells two answers apart for a reader, never for security. */
-function digestOf(text: string): string {
+/** A 32-bit FNV-1a digest of `text`'s code units: it tells two texts apart that no one forges, never for security. */
+export function digestOf(text: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i += 1) {
     hash ^= text.charCodeAt(i);

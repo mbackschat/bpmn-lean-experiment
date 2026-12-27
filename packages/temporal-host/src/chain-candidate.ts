@@ -6,9 +6,10 @@
  * candidate commits is composed here alone (`carryAfter`) and comes with the verdict, so a host holds what was judged.
  */
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, chainRefusal, objectBytes, textWithin } from "./capacity.js";
-import { RunKind, Scheduling, type CommandResult, type Halt, type HostConfig } from "./host-contract.js";
+import { RunKind, Scheduling, type CarriedHolds, type CommandResult, type Halt, type HostConfig } from "./host-contract.js";
 import { handlerKeyRefusal } from "./handler-queue.js";
 import { planHost } from "./host-machine.js";
+import { holdReserveBytes } from "./held-steps.js";
 import { answeredInput, carriedInputs, inputLedgerReserveBytes, type RecordedInput } from "./input-ledger.js";
 import type { PopulationCarry, PopulationScope } from "./population-contract.js";
 import { distinctAddresses } from "./population-registry.js";
@@ -72,9 +73,9 @@ export function capacityRefusal(bound: CapacityBound): Judged<never> {
   return { committed: false, rejected: false, outcome: "unsupported", code: capacityCode(bound), capacity: true };
 }
 
-/** The bytes of the Continue-As-New argument that would carry a state of `stateBytes` with `cursor` and `carry`, and no halt. */
+/** The bytes of the Continue-As-New argument that would carry a state of `stateBytes` with `cursor`, `carry` and holds of `holdBytes`, and no halt. */
 export function continuationBytes<P, S, I>(frame: ChainFrame<P, S, I>, stateBytes: number, cursor: PublicationCursor,
-  carry: PopulationCarry): number {
+  carry: PopulationCarry, holdBytes: number): number {
   return objectBytes({
     kind: canonicalBytes(RunKind.Continue),
     program: frame.programBytes,
@@ -82,6 +83,7 @@ export function continuationBytes<P, S, I>(frame: ChainFrame<P, S, I>, stateByte
     population: canonicalBytes(frame.population),
     state: stateBytes,
     cursor: canonicalBytes(cursor),
+    holds: holdBytes,
     carry: canonicalBytes(carry),
     halt: canonicalBytes(null),
   });
@@ -172,11 +174,11 @@ function haltWithin(halt: Halt, room: number): Halt {
  * so an argument that does not is a defect: it fails the Workflow Task, which keeps the instance.
  */
 export function successorCarry<P, S, I>(frame: ChainFrame<P, S, I>, stateBytes: number, cursor: PublicationCursor,
-  carry: Omit<PopulationCarry, "inputs">, halt: Halt | null, inputs: readonly RecordedInput[]):
+  carry: Omit<PopulationCarry, "inputs">, holds: CarriedHolds, halt: Halt | null, inputs: readonly RecordedInput[]):
   { readonly carry: PopulationCarry; readonly halt: Halt | null } {
   const judged = judgedPart(carry);
   const noHalt = canonicalBytes(null);
-  let room = chainCapacity.continuationBytes - (continuationBytes(frame, stateBytes, cursor, judged) - noHalt);
+  let room = chainCapacity.continuationBytes - (continuationBytes(frame, stateBytes, cursor, judged, canonicalBytes(holds)) - noHalt);
   const carriedHalt = halt === null ? null : haltWithin(halt, Math.max(haltReserveBytes + noHalt, room - inputLedgerReserveBytes));
   room -= canonicalBytes(carriedHalt);
   if (room < 0) throw new TypeError("the chain owes more than a Continue-As-New argument holds");
@@ -195,7 +197,8 @@ export function successorCarry<P, S, I>(frame: ChainFrame<P, S, I>, stateBytes: 
  * The committed `state` of input `commandId` of `origin`, whose host view is `view`, judged against every chain bound by
  * what the chain, which holds `held`, would then carry beside the state. The input ledger is left out: it counts at a
  * constant width, so no input is refused for what the chain remembers (`input-ledger.ts`), and so does the halt that may
- * follow (`haltReserveBytes`). Activities and Timers count only under durable scheduling, the only one that starts them.
+ * follow (`haltReserveBytes`). The frame of the holds
+ * counts at its widest (`holdReserveBytes`). Activities and Timers count only under durable scheduling, the only one that starts them.
  * The caller passes the view it took when the step committed (`applyInput`): a view renders the whole input's journal, and
  * taking it again here was a long closure's second largest host cost (`automatic-loop-tail-at-closure-bound`, 2026-11-29).
  */
@@ -216,7 +219,8 @@ export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: Publica
     activityRequestBytes: plan === null ? [] : [...plan.startEffects, ...plan.evaluateScripts].map(canonicalBytes),
     unservableHandlers: (plan?.startEffects ?? []).filter((request) => handlerKeyRefusal(request) !== null).length,
     timers: plan?.armTimers.length ?? 0,
-    continuationBytes: continuationBytes(frame, stateBytes, next.cursor, judgedPart({ ...carry, registeredAddresses })) +
+    continuationBytes: continuationBytes(frame, stateBytes, next.cursor, judgedPart({ ...carry, registeredAddresses }),
+      holdReserveBytes(0)) +
       inputLedgerReserveBytes + haltReserveBytes,
   });
   return refused === null ? { committed: true, state, view, log: next, carry } : capacityRefusal(refused);
