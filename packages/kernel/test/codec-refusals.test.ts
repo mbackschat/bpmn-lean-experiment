@@ -13,6 +13,7 @@ import { decodeProgram, parseStrict, stimulusFromJson } from "./lean-paired.ts";
 
 import { activity, base, replace, userWork } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
+import { decision, lit, output, resource, rule, ruleProgram, table } from "./decision-support.ts";
 
 const code = (refusal: string): string => refusal.split(":")[0] ?? refusal;
 const stimulusCode = (json: Json): string => {
@@ -30,6 +31,11 @@ const deliver = (over: Json): Json => ({ kind: "deliver", commandId: "c", occurr
 const message = (channel: unknown): Json => deliver({ trigger: { kind: "message", channel } });
 const operation = { kind: "operationMessage", messageId: "M", interfaceId: "I", interfaceOperationId: "O" };
 const binding = (name: string, value: Json = { kind: "null" }): Json => ({ name, value });
+/** A Date, a Decimal and a Double, the values whose number the wire spells as text, each spelled `text`. */
+const numberTexts = (text: string): readonly Json[] => [
+  binding("Date", { kind: "date", epochMs: text }), binding("Decimal", { kind: "decimal", coefficient: text, scale: 0 }),
+  binding("Double", { kind: "double", bits: text }),
+];
 const mapOf = (...names: readonly string[]): Json => ({ kind: "map", value: names.map((name) => binding(name)) });
 
 const stimuli: ReadonlyArray<readonly [string, Json, string]> = [
@@ -64,6 +70,12 @@ const stimuli: ReadonlyArray<readonly [string, Json, string]> = [
   ["a Decimal coefficient that is no String", start({ variables: [{ name: "x", value: { kind: "decimal", coefficient: 5, scale: 0 } }] }), "codec.malformed"],
   ["a Decimal coefficient that is no integer", start({ variables: [{ name: "x", value: { kind: "decimal", coefficient: "x", scale: 0 } }] }),
     "codec.malformed"],
+  // Two spellings of one value would give one document two digests, so a number text has the contract's one spelling.
+  ["each number text in its one spelling", start({ variables: numberTexts("7") }), "accepted"],
+  ["each number text at zero", start({ variables: numberTexts("0") }), "accepted"],
+  ["a negative Date and Decimal", start({ variables: numberTexts("-7").slice(0, 2) }), "accepted"],
+  ...["007", "-0", "-07", "1_0", "+7", "", "-"].flatMap((spelled) => numberTexts(spelled).map((variable): readonly [string, Json, string] =>
+    [`a ${String(variable["name"])} spelled ${JSON.stringify(spelled)}`, start({ variables: [variable] }), "codec.malformed"])),
   ["an Integer of each Java class", start({ variables: ["integer", "long", "short"].map((carrier) =>
     binding(carrier, { kind: "integer", value: 7, carrier })) }), "accepted"],
   ["an Integer carrier named unknown, which is spelled by absence", start({ variables: [binding("x", { kind: "integer", value: 7, carrier: "unknown" })] }),
@@ -103,11 +115,17 @@ for (const [description, stimulus, expected] of stimuli) {
 const formFields = (fields: unknown): Json => replace(base(), "T", activity("T", userWork({ form: { key: null, fields, ref: null } })));
 const elements = (element: unknown): Json => ({ ...base(), elements: [element] });
 
+const decisionNumber = (coefficient: string): Json =>
+  ruleProgram({}, [resource([decision("d", table("unique", [], [output("o")], [rule("r", [], [lit.num(coefficient)])]))])]);
+
 const programs: ReadonlyArray<readonly [string, Json, string]> = [
   ["a form field that is no pair", formFields([["key"]]), "codec.malformed"],
   ["a form field whose key is no String", formFields([[1, "string"]]), "codec.malformed"],
   ["an element without a constructor tag", elements(5), "codec.malformed"],
   ["an element of an unknown constructor", elements({ bogus: {} }), "codec.malformed"],
+  ["a decision's number in its one spelling", decisionNumber("7"), "accepted"],
+  ...["007", "-0", "1_0"].map((spelled): readonly [string, Json, string] =>
+    [`a decision's number spelled ${JSON.stringify(spelled)}`, decisionNumber(spelled), "codec.malformed"]),
   ["an element whose payload is no object", elements({ activity: 5 }), "codec.malformed"],
 ];
 

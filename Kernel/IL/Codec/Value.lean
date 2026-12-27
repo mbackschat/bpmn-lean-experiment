@@ -112,6 +112,12 @@ def canonicalEntries {α : Type} (entries : List (String × α)) : Except String
   if namesAscend (entries.map (·.1)) then pure entries
   else throw s!"{bindingOrder}: a name-value list repeats a name or breaks canonical order"
 
+/-- The Int a wire text spells in its one spelling, the contract's pattern `^(0|-?[1-9][0-9]*)$`, as `toString` writes it.
+`String.toInt?` alone also reads `007`, `-0` and `1_0`, and two spellings of one value would give one document two
+digests. -/
+def canonicalInt? (text : String) : Option Int :=
+  text.toInt?.filter fun value => toString value == text
+
 partial def valueFromJson (json : Json) : Except String Value := do
   match ← json.getObjValAs? String "kind" with
   | "null" => .null <$> nullTypeOf json
@@ -122,18 +128,18 @@ partial def valueFromJson (json : Json) : Except String Value := do
     if carrier.inRange value then pure (.int value carrier) else throw s!"integer {value} outside its carrier's range"
   | "decimal" =>
     let coefficient ← json.getObjValAs? String "coefficient"
-    match coefficient.toInt? with
+    match canonicalInt? coefficient with
     | some value => .decimal value <$> json.getObjValAs? Nat "scale"
     | none => throw s!"invalid decimal coefficient {coefficient}"
   | "double" =>
     let bits ← json.getObjValAs? String "bits"
-    match bits.toInt? with
+    match canonicalInt? bits with
     | some value => if 0 ≤ value && value < 2 ^ 64 then pure (.double value.toNat.toUInt64) else
         throw s!"invalid double bits {bits}"
     | none => throw s!"invalid double bits {bits}"
   | "date" =>
     let epochMs ← json.getObjValAs? String "epochMs"
-    match epochMs.toInt? with
+    match canonicalInt? epochMs with
     | some value => if -2 ^ 63 ≤ value && value < 2 ^ 63 then pure (.date value) else throw s!"invalid date {epochMs}"
     | none => throw s!"invalid date {epochMs}"
   | "string" => .string <$> json.getObjValAs? String "value"
