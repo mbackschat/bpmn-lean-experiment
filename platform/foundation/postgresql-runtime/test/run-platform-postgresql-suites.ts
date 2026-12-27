@@ -41,12 +41,26 @@ export async function runPlatformPostgresqlSuites(
     if (!/^18[0-9]{4}$/u.test(version.rows[0]?.server_version_num ?? "")) {
       throw new TypeError("the platform PostgreSQL suites require PostgreSQL 18");
     }
-    for (const [index, suite] of platformPostgresqlSuites.entries()) {
-      await runIsolatedSuite(admin, baseUrl, suite, index, environment);
-    }
+    await runEverySuite(platformPostgresqlSuites, (suite, index) => runIsolatedSuite(admin, baseUrl, suite, index, environment));
   } finally {
     await admin.end();
   }
+}
+
+/** Runs the suites one after another, also behind a failed one, so that one hosted run reports every failure. */
+export async function runEverySuite<Suite>(
+  suites: readonly Suite[],
+  run: (suite: Suite, index: number) => Promise<void>,
+): Promise<void> {
+  const failures: string[] = [];
+  for (const [index, suite] of suites.entries()) {
+    try {
+      await run(suite, index);
+    } catch (error: unknown) {
+      failures.push(error instanceof Error ? error.message : String(error));
+    }
+  }
+  if (failures.length > 0) throw new Error(failures.join("\n"));
 }
 
 async function runIsolatedSuite(

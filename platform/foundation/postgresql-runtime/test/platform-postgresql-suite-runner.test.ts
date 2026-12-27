@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   platformPostgresqlSuites,
   platformPostgresqlSuiteTimeoutMs,
+  runEverySuite,
 } from "./run-platform-postgresql-suites.ts";
 
 test("isolates all ten reuse-only PostgreSQL package suites behind one bounded driver", () => {
@@ -24,4 +25,14 @@ test("isolates all ten reuse-only PostgreSQL package suites behind one bounded d
     ],
   );
   assert.equal(new Set(platformPostgresqlSuites.map(({ label }) => label)).size, 10);
+});
+
+test("runs every suite behind a failed one and then fails with all of their reasons", async () => {
+  const ran: string[] = [];
+  await assert.rejects(runEverySuite(["first", "second", "third"], async (suite) => {
+    ran.push(suite);
+    if (suite !== "second") throw new Error(`${suite} failed`);
+  }), /^Error: first failed\nthird failed$/u);
+  assert.deepEqual(ran, ["first", "second", "third"]);
+  await runEverySuite(["first"], async () => undefined);
 });
