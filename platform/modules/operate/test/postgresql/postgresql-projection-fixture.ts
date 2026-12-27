@@ -4,6 +4,8 @@ import type { ExecutionPublicationPage, FlowNodeOccurrencePage } from "@bpmn-lea
 import {
   PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeOccurrenceRecoveryStep,
+  readPostgresqlOccurrenceSnapshot,
+  readStoredExecutionPublication,
 } from "@bpmn-lean/platform-operate";
 import type {
   ExecutionPublicationProjectionImage,
@@ -11,9 +13,6 @@ import type {
   OperateProcessRegistration,
 } from "@bpmn-lean/platform-operate";
 import type { PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-
-import { readStoredExecutionPublication } from "../../dist/execution-publication-storage.js";
-import { readPostgresqlOccurrenceSnapshot } from "../../dist/flow-node-occurrence-storage.js";
 
 /** Recovery is the only writer of the two PostgreSQL projections, so the tests seed them through its steps. */
 export type PreparedApply = (session: PostgresqlSession) => Promise<void>;

@@ -27,6 +27,8 @@ export type {
   ExecutionPublicationReconciliationServiceOptions,
 } from "./execution-publication-reconciliation-service.js";
 export { SqliteExecutionPublicationRepository } from "./sqlite-execution-publication-repository.js";
+export { readStoredExecutionPublication } from "./execution-publication-storage.js";
+export { readPostgresqlOccurrenceSnapshot } from "./flow-node-occurrence-storage.js";
 export {
   PostgresqlExecutionProjectionReader,
 } from "./postgresql-execution-projection-reader.js";
