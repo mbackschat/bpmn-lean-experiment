@@ -19,6 +19,7 @@ import { OperateIncidentIntegrityError } from "./incident-contracts.js";
 import type { IncidentAggregationService } from "./incident-aggregation-service.js";
 import type { IncidentActionAuditOutboxService } from "./incident-audit-outbox-service.js";
 import {
+  isAuditableIncident,
   requireNonemptyString,
   sameJson,
   snapshotAuditEvent,
@@ -95,6 +96,7 @@ export class IncidentMutationService {
       }
       return this.#requestedResult(retained);
     }
+    if (!isAuditableIncident(interaction.incidentId)) return { kind: "conflict" };
 
     const snapshot = await this.#options.aggregation.currentSnapshot();
     const matches = snapshot.incidents.flatMap((current) =>

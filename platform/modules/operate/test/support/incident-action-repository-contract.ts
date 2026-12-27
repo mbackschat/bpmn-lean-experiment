@@ -179,6 +179,28 @@ export function registerIncidentActionRepositoryContract(
     }
   });
 
+  test(`${label} reserves nothing for an incident generation the audit cannot record`, async () => {
+    const fixture = await create();
+    try {
+      await fixture.processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+      const first = incidentBinding("second-generation");
+      const id = { ...first.incident.id, generation: 2 };
+      const binding: IncidentActionBinding = {
+        ...first,
+        incident: { ...first.incident, id },
+        interaction: { kind: "retryIncident", incidentId: id },
+      };
+      assert.deepEqual(
+        await fixture.incidents.reserve(binding, incidentAudit(binding, "reserved")),
+        { kind: "conflict" },
+      );
+      assert.equal(await fixture.incidents.get(binding.actionId), null);
+      assert.deepEqual(await fixture.incidents.listUndeliveredAuditEvents(), []);
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
   test(`${label} rolls back a gap between action and audit publication`, async () => {
     const fixture = await create();
     try {
