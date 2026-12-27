@@ -349,12 +349,19 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     textPage(instance === null ? null : port.observation(program, instance.state), from));
   setHandler(stateQuery, (from) => textPage(instance === null ? null : port.encodeState(instance.state), from));
   /**
-   * Whether the barrier held once since the start committed (`HostSnapshot.startAnswered`). A Run continues as new only
-   * where nothing is owed, so every later one begins with it.
+   * Whether the barrier held once since the start committed (`HostSnapshot.startAnswered`), which nothing takes back. A Run
+   * continues as new only where nothing is owed, so every later one begins with it. A Query only reads it, since what a
+   * Query finds out no replay knows. The SDK evaluates a waiting condition after every activation that may have changed
+   * something (`tryUnblockConditionsAndMicrotasks`), so the one below sees each way to the barrier without naming it where it is made: the start's
+   * commit when it owes nothing, the registry's acknowledgement of the addresses due or of their removal, the ingress's
+   * answer to the last offer, and the settlement of that emit while its offer is still out (`emitSettledUpdate`).
    */
   let startAnswered = args.kind === RunKind.Continue;
+  const confirmStart = (): void => { startAnswered = true; };
+  // A cancelled Run ends as its main loop does; what it confirmed before stands.
+  if (!startAnswered) condition(() => instance !== null && !answerOwed()).then(confirmStart, () => undefined);
   setHandler(hostViewQuery, (from) => textPage({
-    firstRunId: workflowInfo().firstExecutionRunId, startAnswered: instance !== null && (startAnswered || !answerOwed()),
+    firstRunId: workflowInfo().firstExecutionRunId, startAnswered,
     revision: log.cursor.revision, view: instance === null ? null : snapshotView(instance.view), halt,
     owed: over() ? owedSignals(held.emits) : null,
   } satisfies HostSnapshot, from));
@@ -414,7 +421,10 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   setHandler(settleUpdate, fenced(async () => {
     await condition(() => instance !== null || notStarted);
     if (instance === null) throw rejection(startNotCommitted);
-    return answeredOnce(answerOwed, () => log.cursor.revision);
+    return answeredOnce(answerOwed, () => {
+      confirmStart();
+      return log.cursor.revision;
+    });
   }), { validator: fence });
 
   /** One input through the kernel, judged against the chain's bounds; nothing is committed. */
@@ -591,7 +601,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       held = { ...held, emits: answered.emits };
       offers = answered.offers;
     }
-    startAnswered ||= !answerOwed();
   };
   const timers = new Map<string, CancellationScope>();
   const effects = new Map<string, CancellationScope>();

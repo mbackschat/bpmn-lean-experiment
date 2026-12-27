@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ApplicationFailure, WorkflowUpdateFailedError, type Client } from "@temporalio/client";
+import { ApplicationFailure, WorkflowNotFoundError, WorkflowUpdateFailedError, type Client } from "@temporalio/client";
 
 const { ProcessClient } = await import(new URL("../dist/client.js", import.meta.url).href) as typeof import("../src/client.ts");
 const { textPage } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
@@ -20,22 +20,32 @@ const committedView = { status: "running", openWaits: [], addresses: [] };
 
 /**
  * A Temporal client over one chain whose start committed (`view`, `null` when it did not) and was answered for unless
- * `startAnswered` is false; its `settle` Update answers with `settle`, sent with the start or after it alike.
+ * `startAnswered` is false; its `settle` Update answers with `settle`, sent with the start or after it alike. The start
+ * began the Run `R`, or `null` when its client was not told; `held` is the first Run that holds the Workflow ID since.
  */
-function chainClient(view: object | null, settle: () => Promise<number>, { result = null as unknown, startAnswered = view !== null, queries = [] as number[] } = {}): Client {
-  const handle = {
+function chainClient(view: object | null, settle: () => Promise<number>, { result = null as unknown, startAnswered = view !== null, queries = [] as number[], began = "R" as string | null, held = "R" } = {}): Client {
+  /** What answers for the Run `runId`, the Workflow ID's current one without. */
+  const handle = (runId: string = held) => ({
     query: async (_query: unknown, from: number) => {
+      if (runId !== held) throw new WorkflowNotFoundError("workflow not found", "W", runId);
       queries.push(from);
-      return textPage({ revision: 1, view, halt: null, owed: null, firstRunId: "R", startAnswered }, from);
+      return textPage({ revision: 1, view, halt: null, owed: null, firstRunId: held, startAnswered }, from);
     },
     executeUpdate: () => settle(),
-    result: async () => result,
-  };
+    result: async () => {
+      if (runId !== held) throw new WorkflowNotFoundError("workflow not found", "W", runId);
+      return result;
+    },
+  });
   return {
     workflow: {
-      start: async () => handle,
-      getHandle: () => handle,
-      executeUpdateWithStart: () => settle(),
+      start: async () => handle(),
+      getHandle: (_workflowId: string, runId?: string) => handle(runId),
+      executeUpdateWithStart: (_update: unknown, { startWorkflowOperation }: { startWorkflowOperation: { workflowHandle: () => Promise<unknown> } }) => {
+        // As the SDK's client resolves it, by the response that names the Run or by the failure without one.
+        startWorkflowOperation.workflowHandle = () => began === null ? Promise.reject(new Error("no response")) : Promise.resolve({ firstExecutionRunId: began });
+        return settle();
+      },
     },
   } as unknown as Client;
 }
@@ -58,6 +68,17 @@ test("a committed start whose settle Update fails is committed if its chain answ
   const start = (startAnswered: boolean) => new ProcessClient(chainClient(committedView, refused, { startAnswered }), "queue").start(request);
   assert.deepEqual(await start(true), { outcome: "committed", code: null, revision: 1 });
   await assert.rejects(start(false), (error: Error) => /not confirmed/u.test(error.message) && error.cause instanceof WorkflowUpdateFailedError);
+});
+
+test("a start whose settle Update fails is answered by the Run it began alone, never by another that holds its Workflow ID since", async () => {
+  const failure = (message: string) => new WorkflowUpdateFailedError("Workflow Update failed", ApplicationFailure.create({ message, type: rejectionType, nonRetryable: true }));
+  const refusal = { kind: ResultKind.NotStarted, outcome: "rejected", code: "of another start" };
+  for (const [view, message] of [[committedView, "host.capacity.updatesInFlight"], [null, "host.capacity.updatesInFlight"], [null, "start-not-committed"]] as const) {
+    for (const [began, held] of [["R", "another"], [null, "R"]] as const) {
+      const client = chainClient(view, () => Promise.reject(failure(message)), { result: refusal, began, held });
+      await assert.rejects(new ProcessClient(client, "queue").start(request), began === null ? /its Run is not known/u : WorkflowNotFoundError);
+    }
+  }
 });
 
 test("a start that did not commit answers the chain's own verdict without a Query", async () => {

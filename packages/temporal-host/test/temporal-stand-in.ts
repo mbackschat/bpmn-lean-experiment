@@ -317,10 +317,10 @@ export class TemporalStandIn {
 
   /** A client of this server. A call is a request and an answer, each a move of the acting client or Activity attempt. */
   client(): Client {
-    const handle = (workflowId: string) => ({
+    const handle = (workflowId: string, runId?: string) => ({
       workflowId,
       query: (definition: Named, ...args: unknown[]) => this.exchange(`${nameOf(definition)}? ${this.name(workflowId)}`, async () => {
-        const run = this.known(workflowId);
+        const run = this.known(workflowId, runId);
         if (run.status === "RUNNING" && (run.jobs.length > 0 || !run.begun)) await this.activate(run);
         const handler = run.handlers.get(nameOf(definition));
         if (handler === undefined) throw new Error(`${run.type} has no ${nameOf(definition)} handler`);
@@ -337,7 +337,7 @@ export class TemporalStandIn {
       }),
       result: async () => {
         for (;;) {
-          const closed = await this.exchange(`result ${this.name(workflowId)}`, () => ({ outcome: this.known(workflowId).closed }));
+          const closed = await this.exchange(`result ${this.name(workflowId)}`, () => ({ outcome: this.known(workflowId, runId).closed }));
           if (closed !== null) {
             if ("error" in closed) throw closed.error;
             return copy(closed.value);
@@ -354,12 +354,17 @@ export class TemporalStandIn {
       }),
       executeUpdateWithStart: (definition: Definition, { args = [], updateId = this.fresh("update"), startWorkflowOperation }: Readonly<{
         args?: readonly unknown[]; updateId?: string;
-        startWorkflowOperation: Readonly<{ workflowTypeOrFunc: string; options: Readonly<Record<string, unknown>> }>;
+        startWorkflowOperation: { readonly workflowTypeOrFunc: string; readonly options: Readonly<Record<string, unknown>>; workflowHandle: () => Promise<unknown> };
       }>) => {
         const { workflowTypeOrFunc: type, options } = startWorkflowOperation;
         const requestId = this.fresh("request");
-        return this.exchange(`${definition.name} ${this.begun(type, options)}`, () =>
-          ({ outcome: this.admit(this.begin(type, options, updateId, requestId), definition.name, args, updateId) }));
+        // The SDK's operation tells the Run once a response named it (`_updateWithStartHandler`).
+        startWorkflowOperation.workflowHandle = () => Promise.reject(new Error("no response named the Run"));
+        return this.exchange(`${definition.name} ${this.begun(type, options)}`, () => {
+          const run = this.begin(type, options, updateId, requestId);
+          startWorkflowOperation.workflowHandle = async () => ({ workflowId: run.info.workflowId, firstExecutionRunId: run.info.firstExecutionRunId });
+          return { outcome: this.admit(run, definition.name, args, updateId) };
+        });
       },
     };
     // The service itself throws the call's own error, which the SDK's handles turn into theirs.
@@ -477,8 +482,9 @@ export class TemporalStandIn {
     return new Promise((again) => { this.after(Math.min(5_000, initialMs * 1.7 ** attempt), actor, `${actor} waited`, again); });
   }
 
-  private known(workflowId: string): Run {
-    const run = this.run(workflowId);
+  /** The current Run of `workflowId`, or the one `runId` names. */
+  private known(workflowId: string, runId?: string): Run {
+    const run = runId === undefined ? this.run(workflowId) : this.executions.get(workflowId)?.find(({ info }) => info.runId === runId);
     if (run === undefined) throw new WorkflowNotFoundError("workflow not found", workflowId, undefined);
     return run;
   }

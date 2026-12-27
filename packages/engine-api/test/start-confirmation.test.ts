@@ -32,8 +32,8 @@ import { cibProfile, deployed, limits, servesEverything, sha256 } from "./suppor
 const workflows = { ...await import("@bpmn-lean/temporal-host/workflow") } as unknown as ConstructorParameters<typeof TemporalStandIn>[0]["workflows"];
 const { ProcessClient } = await import("@bpmn-lean/temporal-host/client");
 
-/** What the instance meets: a wait for a Signal; a Signal it throws before a task; its end; or three tasks, of which the first and the last can be interrupted by a Signal. */
-type First = "waits" | "throws" | "ends" | "steps";
+/** What the instance meets: a wait for a Signal; a Signal it throws before a task; its end; three tasks, of which the first and the last can be interrupted by a Signal; or a Signal it throws before two such tasks. */
+type First = "waits" | "throws" | "ends" | "steps" | "throwsAndSteps";
 type Kind = "direct" | "Message";
 const kinds: readonly Kind[] = ["direct", "Message"];
 const profile = await cibProfile();
@@ -45,6 +45,9 @@ function model(first: First): Uint8Array {
   const body = first === "waits" ? `<bpmn:intermediateCatchEvent id="First">${signal("First")}</bpmn:intermediateCatchEvent><bpmn:userTask id="Task"/><bpmn:endEvent id="End"/>${flow("First", "Task")}${flow("Task", "End")}`
     : first === "throws" ? `<bpmn:intermediateThrowEvent id="First">${signal("First")}</bpmn:intermediateThrowEvent><bpmn:userTask id="Task"/><bpmn:endEvent id="End"/>${flow("First", "Task")}${flow("Task", "End")}`
     : first === "ends" ? `<bpmn:endEvent id="First"/>`
+    : first === "throwsAndSteps" ? `<bpmn:intermediateThrowEvent id="First">${signal("First")}</bpmn:intermediateThrowEvent><bpmn:userTask id="Second"/><bpmn:userTask id="Third"/>
+      <bpmn:boundaryEvent id="OnThird" attachedToRef="Third">${signal("OnThird")}</bpmn:boundaryEvent><bpmn:endEvent id="AfterThird"/><bpmn:endEvent id="End"/>
+      ${flow("First", "Second")}${flow("Second", "Third")}${flow("Third", "End")}${flow("OnThird", "AfterThird")}`
     : `${["First", "Second", "Third"].map((id) => `<bpmn:userTask id="${id}"/>${id === "Second" ? "" : `<bpmn:boundaryEvent id="On${id}" attachedToRef="${id}">${signal(`On${id}`)}</bpmn:boundaryEvent><bpmn:endEvent id="After${id}"/>${flow(`On${id}`, `After${id}`)}`}`).join("")}
       <bpmn:endEvent id="End"/>${flow("First", "Second")}${flow("Second", "Third")}${flow("Third", "End")}`;
   return new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?><bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
@@ -119,7 +122,13 @@ async function starting(kind: Kind, first: First, held: "registerPopulation" | "
     /** Completes `elementId` and answers once nothing moves any more. */
     complete: async (elementId: string): Promise<void> => {
       void temporal.as("a user", () => processes.command(workflowId, { kind: "command", commandId: `complete-${elementId}`,
-        occurrence: { processInstanceId: "I", elementId, activation: 1 }, action: { kind: "completeUserTask", values: [] } }));
+        occurrence: { processInstanceId: "I", elementId, activation: 1 }, action: { kind: "completeUserTask", values: [] } })).catch(() => undefined);
+      await temporal.settle();
+    },
+    /** The ingress tells the instance that the Signals of its start were delivered. */
+    settleSignals: async (): Promise<void> => {
+      const { revision } = JSON.parse((temporal.peek(workflowId, "hostView", 0) as { text: string }).text) as { revision: number };
+      void temporal.as("the ingress", () => temporal.client().workflow.getHandle(workflowId).executeUpdate("emitSettled", { args: [revision] }));
       await temporal.settle();
     },
     holdRegistrations: (): void => { holding = "registerPopulation"; },
@@ -178,6 +187,20 @@ for (const kind of kinds) {
     await start.complete("Third");
     assert.deepEqual([start.temporal.run(start.workflowId)!.ordinal, start.held(), await start.described()], [2, 1, EngineStartDescriptionStatus.Matching]);
   });
+
+  for (const terminated of [false, true]) {
+    test(`a ${kind} start confirmed by its Signals' delivery, their offer unanswered yet, stays confirmed ${terminated ? "once its Workflow is terminated" : "through the next step"}`, async () => {
+      const start = await starting(kind, "throwsAndSteps", "emitPopulation");
+      const sent = await start.dispatched();
+      assert.deepEqual([sent.answer, await start.described()], ["waiting", EngineStartDescriptionStatus.Pending]);
+      await start.settleSignals();
+      assert.equal(sent.answer, EngineDefinitionStartStatus.Started);
+      await start.complete("Second");
+      assert.equal(start.held(), 1, "the offer has no answer and nothing registers the next wait");
+      if (terminated) start.temporal.terminate(start.workflowId);
+      assert.equal(await start.described(), EngineStartDescriptionStatus.Matching);
+    });
+  }
 
   test(`asking for a ${kind} start again and again writes nothing to its Workflow`, async () => {
     const start = await starting(kind, "waits", "registerPopulation");
