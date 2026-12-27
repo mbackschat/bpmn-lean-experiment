@@ -3,7 +3,7 @@
  * (`temporal-stand-in.ts`). A wait for a retry's due time is no work under way, so a Run that must continue as new does
  * not wait for it, and the retry runs once, at the time first set. The host's instant is never before the state's logical
  * time, whatever clock a Run is served by; and an arrival is dropped only when its wait is gone, any other the kernel
- * refuses halting the instance where everyone sees it.
+ * refuses halting the instance where everyone sees it. A handler's answer the kernel cannot read ends in its Activity.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -232,4 +232,13 @@ test("a Timer whose failed runs opened its incident is no arrival's wait, so the
   const completed = run.complete("U");
   await run.quiet();
   assert.deepEqual([completed.answer?.outcome, run.snapshot()!.halt], ["committed", null]);
+});
+
+test("a handler's result the kernel cannot read ends its Activity for good, and the instance halts with the reason", async () => {
+  const twice = { kind: "success", outputs: [text("a", "1"), text("a", "2")] } as unknown as EffectResult;
+  const run = await chain(await model(service("S"), user("V"), flows(["Start", "S"], ["S", "V"], ["V", "End"])), () => twice);
+  const result = run.result();
+  assert.ok(result?.kind === "halted");
+  assert.equal(result.halt.outcome, "hostFailure");
+  assert.match(result.halt.code, /^malformed-effect-result: /u);
 });

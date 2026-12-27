@@ -48,6 +48,29 @@ test("an effect result over its bound halts the chain unsupported with the bound
     { commandId: "host:effect-key", outcome: "unsupported", code: "host.capacity.effectResult" });
 });
 
+test("an answer the kernel cannot read fails the Activity for good with the reason, and one it can read returns", async () => {
+  const output = (name: string) => ({ name, value: { kind: "string", value: "v" } });
+  const success = (...names: readonly string[]) => ({ kind: "success", outputs: names.map(output) });
+  const failure = { kind: "businessFailure", code: "E", message: null, outputs: [] };
+  const unordered = "effect outputs: codec.bindingOrder: a name-value list repeats a name or breaks canonical order";
+  const malformed: readonly (readonly [unknown, string])[] = [
+    [undefined, "it is no JSON value"], [{ kind: "success", outputs: [1n] }, "it is no JSON value"],
+    [null, "it names no known kind of result"], [{ kind: "done", outputs: [] }, "it names no known kind of result"],
+    [success("a", "a"), unordered], [success("b", "a"), unordered],
+    [{ ...failure, code: 7 }, "code is not text"], [{ ...failure, message: 7 }, "message is not text"], [{ kind: "unsupported" }, "code is not text"],
+  ];
+  for (const [answer, reason] of malformed) {
+    await assert.rejects(answering(answer as JsonValue).executeEffect(request), (error: unknown) => {
+      assert.ok(error instanceof ApplicationFailure);
+      assert.deepEqual([error.message, error.nonRetryable], [`malformed-effect-result: ${reason}`, true]);
+      return true;
+    });
+  }
+  for (const answer of [success("a", "b"), failure, { kind: "businessFailure", code: "E", outputs: [] }, { kind: "technicalFailure" }, { kind: "unsupported", code: "x" }]) {
+    assert.deepEqual(await answering(answer as JsonValue).executeEffect(request), answer);
+  }
+});
+
 test("any other non-retryable Activity refusal halts as a host failure carrying the refusal's own message", () => {
   const refusal = ApplicationFailure.nonRetryable("Script format groovy is not run by this host", "UnsupportedScriptFormat");
   assert.deepEqual(effectFailureHalt(request.key, delivered(refusal)),

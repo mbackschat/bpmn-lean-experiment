@@ -174,7 +174,8 @@ function rejection(code: string): ApplicationFailure {
  * The halt a non-retryable effect Activity failure leaves. Temporal hands the Workflow an `ActivityFailure` whose
  * message is the server's "Activity task failed" and whose cause is the Activity's own refusal, so the refusal is read
  * from the cause. An effect result over its bound halts as the arrival loop and the memory host halt it, `unsupported`
- * with the bound's code; any other refusal (a Script language admission should have refused) is a host failure.
+ * with the bound's code; any other refusal (a Script language admission should have refused, a
+ * result the kernel cannot read) is a host failure.
  */
 export function effectFailureHalt(key: string, error: unknown): Halt {
   const refusal = error instanceof ActivityFailure && error.cause !== undefined ? error.cause : error;

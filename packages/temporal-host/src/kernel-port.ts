@@ -87,6 +87,27 @@ function route(input: Input): Route {
   return assertNever(input);
 }
 
+/** A handler's field, whose declared type nothing held it to. */
+function textField(value: unknown, field: string): string {
+  if (typeof value !== "string") throw new TypeError(`${field} is not text`);
+  return value;
+}
+
+/**
+ * Why the kernel cannot read `result`, a handler's answer as JSON carries it; `null` when it can. The Activity asks, since
+ * a decoder that throws in the Workflow stops the whole instance.
+ */
+export function effectResultRefusal(result: unknown): string | null {
+  const kind = typeof result === "object" && result !== null && "kind" in result ? result.kind : null;
+  if (!Object.values<unknown>(EffectResultKind).includes(kind)) return "it names no known kind of result";
+  try {
+    effectOutcome(result as EffectResult);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
 function effectOutcome(result: EffectResult): EffectOutcome {
   switch (result.kind) {
     case EffectResultKind.Success:
@@ -94,11 +115,12 @@ function effectOutcome(result: EffectResult): EffectOutcome {
       // would carry them is PLAN:H3's.
       return { tag: EffectOutcomeTag.Success, outputs: bindings(result.outputs), locals: [], operations: [] };
     case EffectResultKind.BusinessFailure:
-      return { tag: EffectOutcomeTag.BusinessFailure, code: result.code, message: result.message, outputs: bindings(result.outputs) };
+      return { tag: EffectOutcomeTag.BusinessFailure, code: textField(result.code, "code"),
+        message: result.message == null ? null : textField(result.message, "message"), outputs: bindings(result.outputs) };
     case EffectResultKind.TechnicalFailure:
       return { tag: EffectOutcomeTag.TechnicalFailure, message: null, worker: null, cause: { tag: FailureCauseTag.Reported } };
     case EffectResultKind.Unsupported:
-      return { tag: EffectOutcomeTag.Unsupported, code: result.code };
+      return { tag: EffectOutcomeTag.Unsupported, code: textField(result.code, "code") };
   }
   return assertNever(result);
 }
