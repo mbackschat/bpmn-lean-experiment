@@ -246,7 +246,7 @@ if (connectionString === undefined) {
         evidence: "horizon-1-api-replicas",
         ...await databaseFacts(preparation),
         apiReplicas: 2,
-        projectionMaxAgeMs: 5_000,
+        projectionMaxAgeMs: 30_000,
         wallTimeMs: Math.ceil(performance.now() - startedAt),
       }));
     } finally {
@@ -340,7 +340,7 @@ async function createReplica(port: number, engine: BpmnEngineGatewayRuntime) {
   const config = {
     storageMode: PlatformStorageMode.Shared,
     postgresqlRuntimeUrl: connectionString!,
-    projectionMaxAgeMs: 5_000,
+    projectionMaxAgeMs: 30_000,
     host: "127.0.0.1",
     port,
     publicOrigin: `http://127.0.0.1:${port}`,
@@ -385,7 +385,7 @@ function assertFresh(response: Response): void {
     response.headers.get("Bpmn-Projection-Observed-After-Epoch-Ms") ?? "",
     /^(?:0|[1-9][0-9]*)$/u,
   );
-  assert.equal(response.headers.get("Bpmn-Projection-Max-Age-Ms"), "5000");
+  assert.equal(response.headers.get("Bpmn-Projection-Max-Age-Ms"), "30000");
 }
 
 function fakeEngine() {

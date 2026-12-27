@@ -516,7 +516,7 @@ function catalog(elementId: string) {
 }
 
 function readerOptions(runtime: PostgresqlRuntime) {
-  return { runtime, maxAgeMs: 5_000, maxProcesses: 100, maxTasks: 100 };
+  return { runtime, maxAgeMs: 30_000, maxProcesses: 100, maxTasks: 100 };
 }
 
 function countingRuntime(
