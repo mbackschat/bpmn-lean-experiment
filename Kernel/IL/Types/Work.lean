@@ -351,7 +351,7 @@ def Work.standsAsJob (work : Work) : Bool := !work.isService && !(work.reader?.a
 
 /-- Whether CIB parses an Activity as a scope for its work alone, a loop's inner Activity included: a DMN Business Rule
 Task (`BpmnParse.java:2360`), an external task (`:2556`), a Receive Task with a `messageRef` (`:2755`) and a User Task with
-a timeout listener (`:3105`) or a property (`:4246`). -/
+a timeout listener (`:3105`) or a property (`:4247`). -/
 def Work.scopeInLoop (work : Work) : Bool :=
   (work.reader?.any Sum.isRight) || work.isExternalTask ||
     (work.receive?.any (·.message.messageRef.isSome)) ||

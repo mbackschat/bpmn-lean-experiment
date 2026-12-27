@@ -447,7 +447,7 @@ export function workStandsAsJob(work: Work): boolean {
 /**
  * Whether CIB parses an Activity as a scope for its work alone, a loop's inner Activity included: a DMN Business Rule Task
  * (`BpmnParse.java:2360`), an external task (`:2556`), a Receive Task with a `messageRef` (`:2755`) and a User Task with a
- * timeout listener (`:3105`) or a property (`:4246`).
+ * timeout listener (`:3105`) or a property (`:4247`).
  */
 export function workScopeInLoop(work: Work): boolean {
   const user = workUser(work);
