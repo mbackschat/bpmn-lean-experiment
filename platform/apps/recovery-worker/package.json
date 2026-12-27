@@ -29,6 +29,7 @@
     "@bpmn-lean/platform-audit": "workspace:*",
     "@bpmn-lean/platform-definitions": "workspace:*",
     "@bpmn-lean/platform-engine-gateway": "workspace:*",
+    "@bpmn-lean/platform-failure-log": "workspace:*",
     "@bpmn-lean/platform-operate": "workspace:*",
     "@bpmn-lean/platform-postgresql-runtime": "workspace:*",
     "@bpmn-lean/platform-recovery-runtime": "workspace:*",

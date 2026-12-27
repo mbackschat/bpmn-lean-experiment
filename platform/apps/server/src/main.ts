@@ -1,10 +1,11 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { writeFailureLine, writeToStderr } from "@bpmn-lean/platform-failure-log";
+
 import { createPlatformServer } from "./composition.js";
 import { readPlatformServerConfig } from "./config.js";
 import { PlatformConfigurationError } from "./configuration-error.js";
-import { writeFailureLine, writeToStderr } from "./internal-failure-stderr-reporter.js";
 import { closeAfterFailure } from "./runtime.js";
 
 export type PlatformServerLifecycle = Readonly<{

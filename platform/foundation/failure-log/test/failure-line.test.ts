@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+/** `pnpm deploy` puts this package below the application's node_modules, and the application's own files outside of it. */
+test("a deployed application's line names its own files and those of its dependencies, and nothing outside", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "failure-log-")));
+  try {
+    const modules = join(root, "app/node_modules/.pnpm/failure-log/node_modules/@bpmn-lean");
+    const installed = join(modules, "platform-failure-log");
+    await cp(fileURLToPath(new URL("../dist", import.meta.url)), join(installed, "dist"), { recursive: true });
+    await writeFile(join(installed, "package.json"), '{"type":"module"}');
+    await mkdir(join(modules, "platform-contracts"), { recursive: true });
+    await writeFile(join(modules, "platform-contracts/package.json"), '{"type":"module","exports":"./index.js"}');
+    await writeFile(join(modules, "platform-contracts/index.js"), "export class DiagnosedFailure extends Error {}\nexport const FailureDiagnosis = {};\n");
+    const thrower = "export const fail = () => new Error('stored value');\n";
+    await mkdir(join(root, "app/dist"));
+    await writeFile(join(root, "app/package.json"), '{"type":"module"}');
+    await writeFile(join(root, "app/dist/main.js"), thrower);
+    await writeFile(join(root, "outside.mjs"), thrower);
+    const load = async (path: string) => await import(pathToFileURL(join(root, path)).href) as Readonly<{ fail(): Error }>;
+    const { writeFailureLine } = await import(pathToFileURL(join(installed, "dist/index.js")).href) as typeof import("@bpmn-lean/platform-failure-log");
+
+    const lines: string[] = [];
+    for (const path of ["app/dist/main.js", "outside.mjs"]) {
+      writeFailureLine({ event: "test" }, (await load(path)).fail(), (line) => { lines.push(line); });
+    }
+    const stacks = lines.map((line) => (JSON.parse(line) as { error: { stack: readonly string[] } }).error.stack);
+    assert.deepEqual(stacks[0]?.map((site) => site.replace(/:\d+:\d+$/u, "")), [pathToFileURL(join(root, "app/dist/main.js")).href]);
+    assert.deepEqual(stacks[1], []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

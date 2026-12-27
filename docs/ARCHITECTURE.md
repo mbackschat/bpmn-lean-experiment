@@ -125,6 +125,7 @@ Foundation packages provide reusable infrastructure mechanisms and must not beco
 | `postgresql-runtime` | Product 2-only bounded pools, `READ COMMITTED` transaction and dedicated-session mechanics, database-clock access, the exact decoding of text stored as bytes, and checksum-bound forward migration execution; no business schema or repository meaning |
 | `recovery-runtime` | Product 2-only database-clock leases, token-fenced intermediate and final database applies, bounded polling mechanics, and the one candidate pager every recovery family uses, which gives each member of a population its turn; no candidate identity, business recovery decision, gateway, or application lifecycle |
 | `projection-runtime` | Generic cursoring, ordering, deduplication, reconciliation, and rebuild mechanics; no domain projection |
+| `failure-log` | The operator log's line about a failure for the server and the recovery worker: the one list of what it may tell of an error, and the limit on repeated ones; no decision about the failure |
 | `identity-policy` | Pluggable identity and platform authorization mechanisms |
 | `audit` | Platform-owned actor, policy, and wall-clock audit facts, kept distinct from BPMN semantic history |
 | `bpmn-definition-projection` | Product 2-only definition projection with one private parser graph: generated DI with killable layout, exact coverage validation, and closed provenance, plus an exact-source-bound closed Human Task catalog |

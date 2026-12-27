@@ -300,6 +300,9 @@ importers:
       '@bpmn-lean/platform-engine-gateway':
         specifier: workspace:*
         version: link:../../foundation/engine-gateway
+      '@bpmn-lean/platform-failure-log':
+        specifier: workspace:*
+        version: link:../../foundation/failure-log
       '@bpmn-lean/platform-operate':
         specifier: workspace:*
         version: link:../../modules/operate
@@ -333,6 +336,9 @@ importers:
       '@bpmn-lean/platform-engine-gateway':
         specifier: workspace:*
         version: link:../../foundation/engine-gateway
+      '@bpmn-lean/platform-failure-log':
+        specifier: workspace:*
+        version: link:../../foundation/failure-log
       '@bpmn-lean/platform-identity-policy':
         specifier: workspace:*
         version: link:../../foundation/identity-policy
@@ -427,6 +433,12 @@ importers:
       '@bpmn-lean/engine-api':
         specifier: workspace:*
         version: link:../../../packages/engine-api
+      '@bpmn-lean/platform-contracts':
+        specifier: workspace:*
+        version: link:../../contracts
+
+  platform/foundation/failure-log:
+    dependencies:
       '@bpmn-lean/platform-contracts':
         specifier: workspace:*
         version: link:../../contracts
