@@ -57,15 +57,36 @@ concurrency:
   group: product-2-showcase-quality-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# Branch `probe/scan-cost-2` only, never merged: this job replaces the showcase jobs to measure a correlated publication
+# (probe/scan-cost-2.ts, whose `jobs` says what each entry does).
 jobs:
-  showcase-quality:
-    name: showcase type compatibility
+  scan-cost:
+    name: scan cost ${{ matrix.job }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          - 1-large
+          - 300-large
+          - 300-small-10
+          - 300-small-100
+          - 300-small-500
+          - 3000-large
+          - 3000-large-raised
+          - 3000-small
+          - 3000-hot
+          - 3000-unset
+          - 3000-changes
+          - 3000-openings
+          - 3000-both
+          - 3000-small-changes
+          - 3000-race
+          - 8192-large
+          - 8192-large-raised
+          - 8192-small
     steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,24 +115,23 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify Product 2 showcase types
-        if: github.event_name != 'workflow_dispatch' || !inputs.rc_shutdown
-        run: ./scripts/pnpm.sh run test:pre-push:showcase
+      - name: Require clean committed HEAD
+        run: node scripts/clean-committed-head.ts
 
-      - name: Qualify RC showcase shutdown
-        if: github.event_name == 'workflow_dispatch' && inputs.rc_shutdown
-        run: |
-          node scripts/clean-committed-head.ts
-          ./scripts/pnpm.sh run test:feedback-policy
-          ./scripts/pnpm.sh run build:release-product2
-          ./scripts/pnpm.sh --filter './showcase/**' --if-present run type-test
-          node --test showcase/mue-preview-alpha/test/rc-showcase-shutdown.integration-test.ts
+      - name: Build the host and the source reader
+        run: ./scripts/pnpm.sh run build:temporal-host
 
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
+      # Through the wrapper, as the hosted Temporal tests run: the same Node heap setting and memory brake.
+      - name: Measure
         env:
-          LIMIT_MINUTES: 10
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          PROBE_JOB: ${{ matrix.job }}
+        run: ./scripts/pnpm.sh exec node probe/scan-cost-2.ts
+
+      - name: Keep every single time
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scan-cost-${{ matrix.job }}
+          path: probe-results/
+          if-no-files-found: warn
+          retention-days: 30
