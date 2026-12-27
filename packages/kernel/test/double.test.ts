@@ -91,6 +91,20 @@ test("the operators give this platform's IEEE 754 results", () => {
   }
 });
 
+test("a double is cut to a whole number as longValue and intValue cut it", () => {
+  const cases: ReadonlyArray<readonly [number, string, string]> = [
+    [2.9, "2", "2"], [-0.9, "0", "0"], [-2.9, "-2", "-2"], [-0, "0", "0"], [5e-324, "0", "0"], [Number.NaN, "0", "0"],
+    [2147483646.9, "2147483646", "2147483646"], [2147483648, "2147483647", "2147483648"], [-2147483649, "-2147483648", "-2147483649"],
+    [9007199254740992, "2147483647", "9007199254740992"], [9223372036854775807, "2147483647", "9223372036854775807"],
+    [-9223372036854775808, "-2147483648", "-9223372036854775808"], [-1e300, "-2147483648", "-9223372036854775808"],
+    [Infinity, "2147483647", "9223372036854775807"], [-Infinity, "-2147483648", "-9223372036854775808"],
+  ];
+  for (const [value, int, long] of cases) {
+    assert.equal(double("whole", [bitsOf(value), String(2n ** 31n)]), int, String(value));
+    assert.equal(double("whole", [bitsOf(value), String(2n ** 63n)]), long, String(value));
+  }
+});
+
 test("a number of 100 to 5000 digits is read as this platform reads it", () => {
   for (const length of [100, 767, 1_100, 3_500, 5_000]) {
     const digits = Array.from({ length }, (_, index) => String((index * index * 7 + index + 3) % 10)).join("");

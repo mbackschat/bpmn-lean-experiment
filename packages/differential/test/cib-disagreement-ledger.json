@@ -2019,13 +2019,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/juel-core-table/decimal-plus-large-integer.cibseven-evidence.json",
-    "firstDifference": "trace[1].outcome",
-    "owners": [
-      "CIB-LIM-0010"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/juel-core-table/decimal-plus-non-ascii-text.cibseven-evidence.json",
     "firstDifference": "trace[1].outcome",
     "owners": [
@@ -2160,13 +2153,6 @@
   },
   {
     "evidence": "scenarios/open-rows/juel-core-table/substring-text-argument.cibseven-evidence.json",
-    "firstDifference": "trace[1].outcome",
-    "owners": [
-      "CIB-LIM-0010"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/juel-core-table/text-double-operand.cibseven-evidence.json",
     "firstDifference": "trace[1].outcome",
     "owners": [
       "CIB-LIM-0010"

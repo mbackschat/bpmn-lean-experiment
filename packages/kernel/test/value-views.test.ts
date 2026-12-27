@@ -126,7 +126,7 @@ const readers: readonly Reader[] = [
     return "value" in read ? read.value : read;
   }, answers: {
     ...Object.fromEntries(kinds.map((kind) => [kind, valueOf(kind, "2")])) as Record<Kind, unknown>, stringList: valueOf("list", "2"),
-    double: { unsupported: "value-kind" }, date: { unsupported: "value-kind" }, opaque: { unsupported: "value-opaque" },
+    double: { unsupported: "juel.resultOutsideDomain" }, date: { unsupported: "value-kind" }, opaque: { unsupported: "value-opaque" },
   } },
   { site: "an external task's error definition", run: reported, answers: answers("", Object.fromEntries(kinds.filter((kind) => kind !== "double" && kind !== "date")
     .map((kind) => [kind, kind === "boolean" ? [] : ["T"]]))) },

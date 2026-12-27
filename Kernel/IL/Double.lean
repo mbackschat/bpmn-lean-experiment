@@ -184,6 +184,16 @@ def decimalOfDouble? (bits : UInt64) : Option (Int × Int) :=
     let coefficient : Int := significand * 5 ^ scale
     some (if value.negative then -coefficient else coefficient, scale)
 
+/-- The double as a whole number of a signed Java type whose least value is `-bound`, as `longValue` (`2^63`) and
+`intValue` (`2^31`) give it: cut toward zero and held at the type's bounds, a NaN 0. -/
+def wholeOfDouble (bits : UInt64) (bound : Nat) : Int :=
+  match decode bits with
+  | .nan => 0
+  | .infinite negative => if negative then -(bound : Int) else (bound : Int) - 1
+  | .finite value =>
+    let magnitude := raised value.significand value.exponent / raised 1 (-value.exponent)
+    if value.negative then -((min magnitude bound : Nat) : Int) else ((min magnitude (bound - 1) : Nat) : Int)
+
 /-! ## `Double.valueOf(String)` -/
 
 def isHex (char : Char) : Bool := char.isDigit || ('a' ≤ char && char ≤ 'f') || ('A' ≤ char && char ≤ 'F')

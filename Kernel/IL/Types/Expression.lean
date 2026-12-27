@@ -44,7 +44,7 @@ def IntClass.inRange (carrier : IntClass) (value : Int) : Bool :=
 `null` of every other source. No expression, comparison or condition observes the type, which Java's `null` does not
 carry; only a stored value's type does. Every typed null is outside the admitted value domain until Product 2's forms
 deliver one. -/
-inductive NullType where
+inductive NullType where -- guard-exception(3): the type a typed null keeps, which no expression reads, not a copy of JUEL's `JVal`.
   | untyped
   | boolean
   | int (carrier : IntClass)
