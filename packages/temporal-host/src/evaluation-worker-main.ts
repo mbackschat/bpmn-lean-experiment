@@ -9,5 +9,6 @@ try {
 } catch (error) {
   // The message names a variable or an address, never a configured value, so it is safe to print.
   process.stderr.write(`Evaluation BPMN Worker failed: ${error instanceof Error ? error.message : String(error)}\n`);
-  process.exitCode = 1;
+  // A failed Worker may never end (TD-009, `docs/TEMPORAL-DEFECTS-LEDGER.md`), and its native part keeps the process alive.
+  process.exit(1);
 }

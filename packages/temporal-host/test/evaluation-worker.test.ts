@@ -4,8 +4,10 @@
  * own `bpmn-worker` environment is the oracle for the shipped configuration.
  */
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 const { ConfiguredResultKind, configuredEffectHandlers, decodeConfiguredEffects, parseConfiguredEffects } = await import(
   new URL("../dist/configured-effects.js", import.meta.url).href
@@ -253,6 +255,16 @@ test("a poller failure is reported after the Worker closes down", async () => {
     (error) => error === failure,
   );
   assert.deepEqual(log, ["connect", "health 8080", "health closed", "shutdown"]);
+});
+
+test("the process of a Worker that failed ends, though something of the SDK still keeps it alive", async () => {
+  const kept = "data:text/javascript,setInterval(() => undefined, 1_000)";
+  const main = fileURLToPath(new URL("../dist/evaluation-worker-main.js", import.meta.url));
+  const ended = await new Promise<{ readonly code: unknown; readonly stderr: string }>((resolve) => {
+    execFile(process.execPath, ["--import", kept, main], { env: {}, timeout: 10_000 }, (error, _stdout, stderr) => { resolve({ code: error?.code, stderr }); });
+  });
+  assert.equal(ended.code, 1);
+  assert.match(ended.stderr, /^Evaluation BPMN Worker failed: /u);
 });
 
 test("a health endpoint that cannot start still shuts the runtime down", async () => {

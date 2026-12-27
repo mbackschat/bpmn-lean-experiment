@@ -1,6 +1,6 @@
 /**
- * Several Workers of one process that serve together or not at all. It knows Temporal's Workers only by the three
- * methods below, so its rules are tested without a server.
+ * Several Workers of one process that serve together or not at all. It knows Temporal's Workers only by the methods
+ * below, so its rules are tested without a server.
  */
 
 /** What the group uses of the SDK's `Worker`, as of 1.27.0: `run` is `RUNNING` before it returns, and `shutdown` throws outside it. */
@@ -14,6 +14,8 @@ export interface GroupedWorker {
 export interface OpenedWorker extends GroupedWorker {
   /** Ends a Worker that never ran, without a poll, so that its connection can be closed. */
   discard(): Promise<void>;
+  /** Calls `tell` once the Worker is `FAILED`, in that same turn: its `run` may stay pending from then on (`sdk-worker.ts`). */
+  onFailed(tell: () => void): void;
 }
 
 /** The SDK's `State`, which `sdk-worker.ts` holds this against where it extends the SDK's Worker. */
@@ -56,10 +58,14 @@ export async function openWorkers(openings: readonly (() => Promise<OpenedWorker
   throw combined(failures as [unknown, ...unknown[]]);
 }
 
+/** How long a failed Worker's `run` may take to tell the reason, which it does at once where it does at all (SDK 1.27.0, measured on 2026-12-27 for a failure beside an open poll). */
+const reasonMs = 1_000;
+
 /**
  * `workers` as one. `run` starts all of them and settles when the last has stopped, with the first failure and any later
- * ones (`combined`); one that ends for whatever reason stops the others, so a process never goes on serving a part of its
- * work, and discards those that did not start yet.
+ * ones (`combined`); one that ends or fails for whatever reason stops the others, so a process never goes on serving a
+ * part of its work, and discards those that did not start yet. A failed one counts as stopped though its own `run` never
+ * settles; it then still holds its connection, which cannot be closed.
  * `shutdown` stops them all and may be called again; as with one Worker, calling it before `run` is an error.
  * `getState` is `RUNNING` only while each of them runs.
  */
@@ -80,15 +86,28 @@ export function workerGroup(workers: readonly OpenedWorker[]): GroupedWorker {
       stop();
     },
     run: async () => {
-      const failures: unknown[] = [];
-      await Promise.all(workers.map((worker) => attempt(async () => {
+      // In the order in which the Workers failed: a reason that comes later takes the place its Worker already has.
+      const failures = new Map<OpenedWorker, unknown>();
+      await Promise.all(workers.map(async (worker) => {
+        let waiting: ReturnType<typeof setTimeout> | undefined;
         try {
-          await (over ? worker.discard() : worker.run());
+          if (over) return await worker.discard();
+          const givenUp = new Promise<void>((resolve) => {
+            worker.onFailed(() => {
+              failures.set(worker, new Error("a Worker failed and its run did not end; the Worker's log entry \"Worker failed\" names the reason"));
+              waiting = setTimeout(resolve, reasonMs);
+              stop();
+            });
+          });
+          await Promise.race([worker.run(), givenUp]);
+        } catch (error) {
+          failures.set(worker, error);
         } finally {
+          clearTimeout(waiting);
           stop();
         }
-      }, failures)));
-      if (failures.length > 0) throw combined(failures as [unknown, ...unknown[]]);
+      }));
+      if (failures.size > 0) throw combined([...failures.values()] as [unknown, ...unknown[]]);
     },
   };
 }

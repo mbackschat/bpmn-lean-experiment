@@ -14,10 +14,15 @@ class Standing implements OpenedWorker {
   discards = 0;
   /** What `discard` fails with. */
   stuck: Error | null = null;
+  private readonly told: (() => void)[] = [];
   private settle: { resolve: () => void; reject: (error: Error) => void } | undefined;
 
   getState(): WorkerState {
     return this.state;
+  }
+
+  onFailed(tell: () => void): void {
+    this.told.push(tell);
   }
 
   async discard(): Promise<void> {
@@ -45,8 +50,19 @@ class Standing implements OpenedWorker {
     this.settle?.resolve();
   }
 
-  fails(message: string): void {
+  /** Fails as the SDK's does while a poll is still to be answered: its `run` stays pending. */
+  failsWithoutEnd(): void {
     this.state = "FAILED";
+    for (const tell of this.told) tell();
+  }
+
+  fails(message: string): void {
+    this.failsWithoutEnd();
+    this.ends(message);
+  }
+
+  /** The run of a failed Worker ends after all. */
+  ends(message: string): void {
     this.settle?.reject(new Error(message));
   }
 }
@@ -86,6 +102,52 @@ test("a Worker that fails stops the others, whose work ends first, and the group
   workers[0].fails("lost it too");
   workers[2].drained();
   await assert.rejects(running, /lost its server/u);
+});
+
+test("a Worker that fails while its run stays pending stops the others at once, and the group fails without that run", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const workers = three();
+  const running = workerGroup(workers).run();
+  let settled = false;
+  running.catch(() => { settled = true; });
+  workers[1].failsWithoutEnd();
+  assert.deepEqual([workers[0].stops, workers[2].stops], [1, 1]);
+  workers[0].fails("lost it too");
+  await turn();
+  context.mock.timers.tick(1_000);
+  await turn();
+  assert.equal(settled, false, "one Worker still has work under way");
+  workers[2].drained();
+  await assert.rejects(running, (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.match(error.message, /its run did not end.*; then: lost it too/u, "the first to fail is the cause, though its run tells nothing");
+    return true;
+  });
+});
+
+test("a group of one fails though the run of its Worker stays pending", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const [worker] = three();
+  const running = workerGroup([worker]).run();
+  running.catch(() => undefined);
+  worker.failsWithoutEnd();
+  await turn();
+  context.mock.timers.tick(1_000);
+  await assert.rejects(Promise.race([running, turn()]), /its run did not end/u);
+});
+
+test("a failed Worker whose run still ends gives its own reason, and no timer outlives the group", async () => {
+  const timers = (): number => process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
+  const before = timers();
+  const [failing, other] = three();
+  const running = workerGroup([failing, other]).run();
+  running.catch(() => undefined);
+  failing.failsWithoutEnd();
+  other.drained();
+  await turn();
+  failing.ends("lost its server");
+  await assert.rejects(running, /^Error: lost its server$/u);
+  assert.equal(timers(), before);
 });
 
 test("a Worker that stops by itself stops the others", async () => {
