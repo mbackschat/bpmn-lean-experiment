@@ -410,7 +410,7 @@ test("an inbox whose only open task cannot be shown says so with step and reason
 
   assert.doesNotMatch(html, /No current tasks/u);
   assert.match(html, /Open tasks that cannot be shown here/u);
-  assert.match(html, /Review_Process.*host-1.*Approve.*It is assigned to one person/su);
+  assert.match(html, /Review_Process.*host-1.*Approve.*in called instance.*called-1.*It is assigned to one person/su);
   assert.equal(html.match(/It is assigned to one person/gu)?.length, 2);
 });
 

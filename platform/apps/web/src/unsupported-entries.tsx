@@ -19,7 +19,7 @@ const taskReasons: Readonly<Record<UnsupportedTaskReason, string>> = {
 
 const incidentReasons: Readonly<Record<UnsupportedIncidentReason, string>> = {
   [UnsupportedIncidentReason.CalledProcess]: "It is in a called Process",
-  [UnsupportedIncidentReason.EffectArguments]: "Its Service Task has input values",
+  [UnsupportedIncidentReason.EffectArguments]: "Its effect has input values",
   [UnsupportedIncidentReason.Job]: "An asynchronous step failed",
   [UnsupportedIncidentReason.OccurrenceRole]: "It belongs to a Multi-Instance Activity as a whole",
   [UnsupportedIncidentReason.Timer]: "A Timer failed",
@@ -48,7 +48,13 @@ function UnsupportedEntries<Reason extends string>({ entries, reasons, heading }
     id: "hostingInstance", header: "Hosting Process instance", responsiveLabel: "Hosting Process instance",
     cell: ({ notice }) => <code>{notice.hostingInstance.processInstanceId}</code>,
   }, {
-    id: "element", header: "Step", responsiveLabel: "Step", cell: ({ notice }) => <code>{notice.entry.elementId}</code>,
+    id: "element", header: "Step", responsiveLabel: "Step",
+    cell: ({ notice: { hostingInstance, entry } }) => (
+      <>
+        <code>{entry.elementId}</code>
+        {entry.processInstanceId === hostingInstance.processInstanceId ? null : <> in called instance <code>{entry.processInstanceId}</code></>}
+      </>
+    ),
   }, {
     id: "reason", header: "Reason", responsiveLabel: "Reason", cardWidth: DataTableCardWidth.Full,
     cell: ({ notice }) => reasons[notice.entry.reason],
