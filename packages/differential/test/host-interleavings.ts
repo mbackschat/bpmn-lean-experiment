@@ -3,7 +3,7 @@
  * clients over the stand-in for Temporal, every step of the scenario sent by a client of its own, a group of them at once.
  * What happens is judged by `interleaving-oracle.ts`. Nothing here knows a command kind, a wait kind, an Activity or an
  * Update: a step is a population command, a deployment or an instance input, and an instance input goes to the client
- * method its `Route` names, so what a population scenario can say takes part once a scenario says it.
+ * method of its kind, so what a population scenario can say takes part once a scenario says it.
  */
 import { createHash } from "node:crypto";
 
@@ -12,16 +12,10 @@ import { registryCapacity, type JsonValue } from "@bpmn-lean/temporal-host/host"
 import { TemporalStandIn, type Move, type Scheduler } from "../../temporal-host/test/temporal-stand-in.ts";
 import type { PopulationScenarioDocument } from "./scenario-discovery.ts";
 
-// The compiled modules load after the stand-in, whose hook gives them its `@temporalio/workflow`.
-export const load = (name: string): Promise<unknown> => import(new URL(`../../temporal-host/dist/${name}.js`, import.meta.url).href);
-export const workflows = await load("workflows") as Readonly<Record<string, (args: never) => Promise<unknown>>>;
-export const { createHostActivities } = await load("activities") as typeof import("../../temporal-host/src/activities.ts");
-export const { ProcessClient } = await load("client") as typeof import("../../temporal-host/src/client.ts");
-const { PopulationClient } = await load("population-client") as typeof import("../../temporal-host/src/population-client.ts");
-const { populationIngressWorkflowId, processInstanceWorkflowId } =
-  await load("population-address") as typeof import("../../temporal-host/src/population-address.ts");
-const { kernelPort } = await load("kernel-port") as typeof import("../../temporal-host/src/kernel-port.ts");
-const { workflowClosed, workflowType, workflowUnknown } = await load("host-contract") as typeof import("../../temporal-host/src/host-contract.ts");
+// The host loads after the stand-in, whose hook gives its compiled modules their `@temporalio/workflow`.
+export const workflows = { ...await import("@bpmn-lean/temporal-host/workflow") } as unknown as Readonly<Record<string, (args: never) => Promise<unknown>>>;
+export const { createHostActivities } = await import("@bpmn-lean/temporal-host/worker");
+export const { ProcessClient, PopulationClient, processInstanceWorkflowId } = await import("@bpmn-lean/temporal-host/client");
 
 // Two registry shards whose lookups answer one chain a page: the shards and pages a large population has, in a small one.
 Object.assign(registryCapacity, { shards: 2, pageEntries: 1 });
@@ -110,7 +104,7 @@ export function operationsOf({ document }: Workload): readonly Pick<Operation, "
 
 /** A code of the host's own, which no kernel answer carries. */
 const hostRefusal = (code: unknown): string | null => typeof code === "string" &&
-  (code.startsWith("host.") || code.startsWith("host-") || [workflowUnknown, "workflow-already-started"].includes(code)) ? code : null;
+  (code.startsWith("host.") || code.startsWith("host-") || ["workflow-unknown", "workflow-already-started"].includes(code)) ? code : null;
 
 const population = "P";
 const config = { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null } as ConstructorParameters<typeof PopulationClient>[3];
@@ -156,12 +150,12 @@ export async function run(workload: Workload, scheduler: Scheduler): Promise<Out
     if (deploymentId === 0) return { ordinal: null, refusal: "host-definition-not-deployed", value: null };
     const stimulus = { ...stimulusOf(step), at: step["at"] } as JsonValue;
     const workflowId = processInstanceWorkflowId(population, step["instanceId"] as string);
-    const route = kernelPort.route(kernelPort.decodeStimulus(stimulus).input);
-    const answer = route === "start"
+    const kind = stimulusOf(step)["kind"] as "start" | "command" | "deliver" | "timerFire" | "effectResult";
+    const answer = kind === "start"
       ? await processes.start({ workflowId, program: workload.sources[deploymentId - 1] as JsonValue, config,
         population: { population, deploymentId }, start: stimulus })
-      : await processes[route](workflowId, stimulus);
-    return { ordinal: null, refusal: answer.code === workflowClosed ? answer.code : hostRefusal(answer.code),
+      : await processes[kind](workflowId, stimulus);
+    return { ordinal: null, refusal: answer.code === "workflow-closed" ? answer.code : hostRefusal(answer.code),
       value: answer.code === null ? { outcome: answer.outcome } : { outcome: answer.outcome, code: answer.code } };
   };
 
@@ -195,7 +189,7 @@ export async function run(workload: Workload, scheduler: Scheduler): Promise<Out
     const held = temporal.peek(workflowId, "pendingIntents", commandIdOf(step), 0) as { readonly text: string } | undefined;
     if (held === undefined || held.text === "null") return false;
     // A closed chain is told of no settlement any more.
-    return temporal.run(workflowId)?.status === "RUNNING" || temporal.peek(populationIngressWorkflowId(population), "populationBacklog") !== 0;
+    return temporal.run(workflowId)?.status === "RUNNING" || workflowsOf(temporal, "runPopulationIngress").some((id) => temporal.peek(id, "populationBacklog") !== 0);
   };
   const settled = (operation: Operation): boolean => {
     if (operation.answer === null) return false;
@@ -226,9 +220,13 @@ export async function run(workload: Workload, scheduler: Scheduler): Promise<Out
   return { operations, stuck: failing?.trim() ?? stuck, history: temporal.history, states: statesOf(temporal) };
 }
 
+/** The identifiers of the Workflows of `type`. */
+const workflowsOf = (temporal: TemporalStandIn, type: string): readonly string[] =>
+  [...temporal.executions.keys()].filter((workflowId) => temporal.run(workflowId)?.type === type);
+
 /** The state observation of every instance the population holds, by identity. */
 function statesOf(temporal: TemporalStandIn): readonly JsonValue[] {
-  return [...temporal.executions.keys()].filter((workflowId) => temporal.run(workflowId)?.type === workflowType).flatMap((workflowId) => {
+  return workflowsOf(temporal, "runProcess").flatMap((workflowId) => {
     let text = "";
     for (;;) {
       const page = temporal.peek(workflowId, "observation", text.length) as { readonly length: number; readonly text: string } | undefined;
