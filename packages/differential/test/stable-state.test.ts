@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { classifyFinalState, FinalState, unnamedFirings, unstablePopulationStates, type HostViewJson } from "./stable-state.ts";
+import { classifyFinalState, FinalState, undeclaredWaits, unnamedFirings, unstablePopulationStates, type HostViewJson } from "./stable-state.ts";
 
 const occurrence = (elementId: string, role = "element", processInstanceId = "I") => ({ processInstanceId, elementId, activation: 1, role });
 const started = (elementId: string, sourceType: string, role = "element", instance = "I") =>
@@ -51,6 +51,19 @@ test("a wait only a firing ends names when it is due, whatever its kind; one tha
   assert.deepEqual(unnamedFirings([view([], "running", [timer, wait("Job", "timerFire", { deadlineMs: 0 }, "job"), wait("Task", "command")])]), []);
   assert.deepEqual(unnamedFirings([view([], "running", [timer]), view([], "running", [wait("Job", "timerFire", {}, "job")]), view([], "completed")]),
     ["Job (job) names no due time"]);
+});
+
+test("a wait for a time needs the program to ask for timers, and any wait to declare that it can hold one", () => {
+  const wait = (elementId: string, rest: object, role?: string) => ({ id: { ...occurrence(elementId), role }, ...rest });
+  const job = wait("Job", { input: "timerFire", deadlineMs: 0 }, "job");
+  const effect = (dueMs: number | null) => wait("Effect", { input: "effectResult", effect: { dueMs } });
+  const undeclared = (timers: boolean, maxConcurrentWaits: number | null, ...openWaits: unknown[]) =>
+    undeclaredWaits({ hostRequirements: { timers, maxConcurrentWaits }, hostViews: [view([], "running", openWaits)] });
+  assert.deepEqual(undeclared(true, null, job, effect(1_000)), []);
+  assert.deepEqual(undeclared(false, null, effect(null)), []);
+  assert.deepEqual(undeclared(false, null, job, effect(1_000)),
+    ["Job (job)", "Effect (element)"].map((name) => `${name} waits for a time, and the program asks for no timers`));
+  assert.deepEqual(undeclared(false, 0, effect(null)), ["Effect (element) is open, and the program declares no wait"]);
 });
 
 test("a population state that runs with no open wait is unstable", () => {

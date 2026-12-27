@@ -109,7 +109,26 @@ export function unnamedFirings(views: ReadonlyArray<Readonly<{ openWaits: Readon
   return [...new Set(views.flatMap(({ openWaits }) => (openWaits as ReadonlyArray<FiredWait>).flatMap(({ id, input, deadlineMs }) =>
     input === "timerFire" && !Number.isSafeInteger(deadlineMs) ? [`${id.elementId} (${id.role ?? "element"}) names no due time`] : [])))];
 }
-type FiredWait = Readonly<{ id: Readonly<{ elementId: string; role?: string }>; input?: string; deadlineMs?: number }>;
+type FiredWait = Readonly<{ id: Readonly<{ elementId: string; role?: string }>; input?: string; deadlineMs?: number; effect?: Readonly<{ dueMs?: number | null }> }>;
+
+/**
+ * The waits of `run` its program did not declare to its host (`hostRequirements`), each by its element and role: a deployment
+ * that serves no timers starts a program that asks for none, and its instance would then wait for a firing that never comes.
+ * It holds of a wait only a `timerFire` input ends, of an effect whose next run is due at a time, and of any wait at all in a
+ * program that declares it can hold none.
+ */
+export function undeclaredWaits({ hostRequirements: { timers, maxConcurrentWaits }, hostViews }: Readonly<{
+  hostRequirements: Readonly<{ timers: boolean; maxConcurrentWaits: number | null }>;
+  hostViews: ReadonlyArray<Readonly<{ openWaits: ReadonlyArray<unknown> }>>;
+}>): readonly string[] {
+  return [...new Set(hostViews.flatMap(({ openWaits }) => (openWaits as ReadonlyArray<FiredWait>).flatMap(({ id, input, effect }) => {
+    const wait = `${id.elementId} (${id.role ?? "element"})`;
+    return [
+      ...(!timers && (input === "timerFire" || typeof effect?.dueMs === "number") ? [`${wait} waits for a time, and the program asks for no timers`] : []),
+      ...(maxConcurrentWaits === 0 ? [`${wait} is open, and the program declares no wait`] : []),
+    ];
+  })))];
+}
 
 /** A population's process states, each of which ends or waits: the population result carries no journal to classify a leftover by. */
 export function unstablePopulationStates(processStates: ReadonlyArray<unknown>): readonly string[] {

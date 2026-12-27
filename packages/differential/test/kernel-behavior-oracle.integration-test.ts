@@ -56,7 +56,7 @@ import {
 import { projectRoot, scriptTimeoutMs } from "./pipeline-target-support.ts";
 import { populationStepDigests } from "./population-digest.ts";
 import { populationPrograms } from "./population-programs.ts";
-import { classifyFinalState, FinalState, unnamedFirings, unstablePopulationStates, type HostViewJson } from "./stable-state.ts";
+import { classifyFinalState, FinalState, undeclaredWaits, unnamedFirings, unstablePopulationStates, type HostViewJson } from "./stable-state.ts";
 import { DiscoveredKind, discoverScenarios, kernelProgramFor, scenarioKernelInput } from "./scenario-discovery.ts";
 import type { CanonicalResult, DiscoveredScenario, ScenarioDocument } from "./scenario-discovery.ts";
 
@@ -86,6 +86,7 @@ const label = (scenario: DiscoveredScenario): string => `${scenario.document.id}
 /** A `--host-view` run: its `result` is the plain run's, so the host view costs one process, not a second one. */
 type HostViewRun = Readonly<{
   result: CanonicalResult;
+  hostRequirements: Readonly<{ timers: boolean; maxConcurrentWaits: number | null }>;
   hostViews: ReadonlyArray<Readonly<{
     openWaits: ReadonlyArray<Readonly<{ id: Readonly<{ role?: string }>; input?: string }>>;
     addresses?: ReadonlyArray<Readonly<{ message?: unknown; signal?: unknown }>>;
@@ -165,7 +166,7 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
             });
             if (final.kind === FinalState.Unstable) unstable.push(`${label(scenario)}: ${final.reason}`);
             if (final.kind === FinalState.Leftover) leftovers += 1;
-            unstable.push(...[lean, hosted].flatMap(({ hostViews }) => unnamedFirings(hostViews)).map((why) => `${label(scenario)}: ${why}`));
+            unstable.push(...[lean, hosted].flatMap((run) => [...unnamedFirings(run.hostViews), ...undeclaredWaits(run)]).map((why) => `${label(scenario)}: ${why}`));
             firedJobs += lean.hostViews.flatMap(({ openWaits }) => openWaits).filter(({ id, input }) => id.role === "job" && input === "timerFire").length;
             const difference = compared(label(scenario), lean, hosted);
             if (difference !== null) kernelDisagreements.push(difference);
