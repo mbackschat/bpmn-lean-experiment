@@ -38,6 +38,7 @@ const allowed = [
   "git status --short",
   "nice -n 10 ./scripts/lake.sh build Kernel.Step.Stale",
   "./scripts/lake.sh env lean -R /x /x/A.lean",
+  "lake build --no-build Kernel.A Kernel.B Kernel.C Kernel.D",
   "node --test-concurrency=1 --import ./scripts/deep-assert-budget.ts --test packages/kernel/test/state.test.ts",
   "nice -n 15 timeout 120 node --test --test-concurrency=1 a.test.ts b.test.ts > $LOGS/x.log 2>&1; echo $?",
   "node --test --test-concurrency=2 a.test.ts 2>$LOGS/e >>$LOGS/o",
@@ -104,5 +105,46 @@ test("inside Node, a chain of TypeScript package builds ends at the fourth packa
     assert.equal(compile("--project", "b"), 0);
   } finally {
     rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+/**
+ * A limit that is only checked when a turn ends, and in a folder named after the session, stayed silent while the
+ * scratchpad grew to 27 GB elsewhere (2026-12-27).
+ */
+test("a session whose scratchpad is over its limit may only clean up", () => {
+  const cleaning = [
+    "rm -rf /private/tmp/claude-501/s/1/scratchpad/n3", "du -sm /private/tmp/claude-501/s/1/scratchpad/* | sort -rn | head -5",
+    "cd /x && git status --short; git push -q /x/archive.git HEAD:refs/heads/a", "find /x -name '*.olean' -delete", "ls -la /x",
+  ];
+  const growing = [
+    "cp -c -R a b", "git clone -q a b", "node x.mjs", "rm -rf a && cp -R c d", "tar xzf a.tgz", "du -sm a; ./scripts/lake.sh build Kernel.State.Map",
+    "find /x -exec cp {} /y \\;", "ls $(cp -R a b)",
+  ];
+  const refusals = (megabytes: number) => JSON.parse(spawnSync("python3", ["-I", guard, "room", String(megabytes)], {
+    encoding: "utf8", input: JSON.stringify([...cleaning, ...growing]), env: { ...process.env, SCRATCHPAD_LIMIT_MB: "4768" },
+  }).stdout) as readonly (string | null)[];
+  assert.deepEqual(refusals(4_768).filter((why) => why !== null), []);
+  const over = refusals(4_769);
+  assert.deepEqual(cleaning.filter((_, position) => over[position] !== null), []);
+  assert.deepEqual(growing.filter((_, position) => over[cleaning.length + position] === null), []);
+});
+
+test("the guard measures the scratchpad the session was told to use, wherever that is", () => {
+  const folder = mkdtempSync(join(tmpdir(), "run-guard-pad-"));
+  try {
+    const transcript = join(folder, "session.jsonl");
+    const pad = (path: string) => JSON.stringify({ content: `x\n - Scratchpad directory: ${path} \u2014 always use it for temporary files` });
+    const user = process.getuid?.();
+    const found = () => spawnSync("python3", ["-I", guard, "scratchpad", transcript], { encoding: "utf8" }).stdout.trim();
+    writeFileSync(transcript, `${pad(`/private/tmp/claude-${user}/-Users-x/f16a2c8e-e55c-4d44-817d-84a29ecc5102/scratchpad`)}\n`);
+    assert.equal(found(), `/private/tmp/claude-${user}/-Users-x/f16a2c8e-e55c-4d44-817d-84a29ecc5102/scratchpad`);
+    writeFileSync(transcript, `${pad("/private/tmp/claude-1/-x/a/scratchpad")}\n${pad(`/private/tmp/claude-${user}/s/905839234664/scratchpad`)}\n${pad("/Users/x")}\n`
+      + `${JSON.stringify({ output: `  26 Scratchpad directory: /private/tmp/claude-${user}/s/722503148246/scratchpad` })}\n`);
+    assert.equal(found(), `/private/tmp/claude-${user}/s/905839234664/scratchpad`);
+    writeFileSync(transcript, "{}\n");
+    assert.equal(found(), "");
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
   }
 });
