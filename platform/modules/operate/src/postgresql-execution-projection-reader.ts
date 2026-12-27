@@ -54,8 +54,9 @@ export type PostgresqlExecutionProjectionReaderOptions = Readonly<{
  * `page` and `export` return `NotFound` only when the exact registered instance is absent.
  * Everything else that cannot be served fails closed as `Unavailable`. It carries no cause where a later observation ends
  * it: a projection that is absent, behind, too old, or without the stamp of a whole observation, which rows older than the
- * stamps lack (migration 0009). It carries one where nothing does: a stored gap, a row no writer leaves, a lost batch, or
- * drift between redundant values. An `ExecutionPublicationCursorError` blames the caller, so it needs a cursor past the
+ * stamps lack (migration 0009). It carries one where nothing does: a stored gap, a row no writer leaves, a lost batch or
+ * record, or drift between redundant values. That is judged first, so it is reported also while the projection is not
+ * current. An `ExecutionPublicationCursorError` blames the caller, so it needs a cursor past the
  * head or a whole retained batch around it. PostgreSQL query failures propagate as infrastructure failures. Successful
  * values are detached. Terminal aligned projections use the statement clock and need no stamp, because no later producer
  * observation is required; recovery observes every other instance again (`postgresql-operate-recovery-candidates.ts`).
@@ -251,6 +252,9 @@ function decodeRead(
     producerHeadRevision: first.occurrence_producer_head_revision,
     observedAtEpochMs: first.occurrence_observed_at_epoch_ms,
   }, true);
+  // So are the batches: damage to what the statement selected lasts, however old the projection or behind it is.
+  const { batches, throughRevision, refusesCursor } = decodeSelection(
+    rows, identity, request, exported, first.head_revision === null ? 0 : nonnegative(first.head_revision, "execution head"));
   if (execution === null) throw new ProjectionNotCurrentError("the instance has no execution projection to read");
   if (occurrence === null) throw new ProjectionNotCurrentError("the instance has no occurrence projection to read");
   if (exactText(first.occurrence_identity_json, "occurrence identity") !== occurrenceIdentityText(identity)) {
@@ -275,22 +279,7 @@ function decodeRead(
   if (terminal && nonnegative(first.occurrence_open_count, "open occurrence count") !== 0) {
     throw new ProjectionNotCurrentError("terminal occurrence projection retains an open occurrence");
   }
-  if (request.afterRevision > headRevision) throw new ExecutionPublicationCursorError();
-  const selected = rows.filter((row) => row.lies_around === false);
-  if (
-    request.afterRevision !== headRevision &&
-    !selected.some((row) =>
-      nonnegative(row.from_revision, "batch cursor") === request.afterRevision)
-  ) {
-    if (liesInRetainedBatch(rows.filter((row) => row.lies_around === true), identity, request.afterRevision, headRevision)) throw new ExecutionPublicationCursorError();
-    // Batches cover every revision below the head, so a cursor that starts none and lies in none shows a lost batch.
-    throw new TypeError("a retained execution batch is missing");
-  }
-  const batches = decodeBatches(selected);
-  const throughRevision = batches.at(-1)?.throughRevision ?? request.afterRevision;
-  if (!exported && throughRevision !== headRevision && batches.length !== (request.limit ?? defaultPageLimit)) {
-    throw new TypeError("the retained execution batches end before the head");
-  }
+  if (refusesCursor) throw new ExecutionPublicationCursorError();
   const value = exported
     ? decodeExecutionPublicationExport({
         format: executionPublicationExportFormat,
@@ -317,6 +306,37 @@ function decodeRead(
       },
     },
   };
+}
+
+/**
+ * The retained batches that answer the request, or that its cursor starts none of them, which a projection that is not
+ * current cannot blame on the caller. Batches cover every revision up to the head, so what they leave out is lost.
+ */
+function decodeSelection(
+  rows: readonly ExecutionReadRow[],
+  identity: PublicationIdentity,
+  { afterRevision, limit }: ExecutionPublicationRequest,
+  exported: boolean,
+  headRevision: number,
+): Readonly<{ batches: readonly CommittedTransitionBatch[]; throughRevision: number; refusesCursor: boolean }> {
+  const batches = decodeBatches(rows.filter((row) => row.lies_around === false));
+  const refused = { batches: [], throughRevision: afterRevision, refusesCursor: true };
+  if (afterRevision > headRevision) return refused;
+  if (
+    afterRevision < headRevision && batches[0]?.fromRevision !== afterRevision &&
+    liesInRetainedBatch(rows.filter((row) => row.lies_around === true), identity, afterRevision, headRevision)
+  ) {
+    return refused;
+  }
+  let throughRevision = afterRevision;
+  for (const batch of batches) {
+    if (batch.fromRevision !== throughRevision) throw new TypeError("a retained execution batch is missing");
+    ({ throughRevision } = batch);
+  }
+  if (throughRevision !== headRevision && (exported || throughRevision > headRevision || batches.length !== (limit ?? defaultPageLimit))) {
+    throw new TypeError("the retained execution batches do not end at the head");
+  }
+  return { batches, throughRevision, refusesCursor: false };
 }
 
 function decodeExactRegistration(row: ExecutionReadRow, populationHead: number) {

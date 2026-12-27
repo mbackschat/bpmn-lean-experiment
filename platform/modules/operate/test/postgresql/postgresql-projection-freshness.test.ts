@@ -327,6 +327,9 @@ if (baseUrl === undefined) {
     await runtime.query({ text: "DELETE FROM bpmn_platform.operate_execution_publication_records WHERE revision = 1" });
     const lost = await page();
     assert.ok(lost.kind === PostgresqlProjectionReadKind.Unavailable && lost.cause instanceof TypeError);
+    await clearStamps(runtime);
+    const unstamped = await new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 60_000 }).export(exact.instance.processInstanceId);
+    assert.ok(unstamped.kind === PostgresqlProjectionReadKind.Unavailable && unstamped.cause instanceof TypeError, "reported without the stamps too");
   });
 
   test("a retained state below the producer's head is corruption for the reader as for recovery", async () => {

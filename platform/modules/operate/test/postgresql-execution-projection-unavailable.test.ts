@@ -183,8 +183,11 @@ test("reports a gap and a projection that no writer leaves", async () => {
 
 test("stays quiet about a projection that is only not current", async () => {
   const absent = (prefix: string): Row => Object.fromEntries(Object.keys(context).filter((name) => name.startsWith(prefix)).map((name) => [name, null]));
+  const noExecution = { status: null, identity_json: null, head_revision: null, producer_head_revision: null, ...behind };
+  for (const cursor of ["/export", "?afterRevision=0", "?afterRevision=2"]) {
+    assert.deepEqual(await answer(rowsOf([], noExecution), `${path}${cursor}`), [503, 0], `no execution yet, ${cursor}`);
+  }
   for (const ordinary of [
-    { status: null, identity_json: null, head_revision: null, producer_head_revision: null, ...behind },
     { ...absent("occurrence_"), occurrence_open_count: "0" },
     { status: "unavailable" },
     { occurrence_status: "unavailable" },
@@ -202,6 +205,31 @@ test("stays quiet about a projection that is only not current", async () => {
     { observation: "closed", current_process_status: "completed", current_json: canonical({ ...secondPage().current, state: { ...secondPage().current!.state, status: "completed", openWaits: [] } }) },
   ]) {
     assert.deepEqual(await answer(rowsOf([first!, second!], ordinary), `${path}/export`), [503, 0], JSON.stringify(ordinary));
+  }
+});
+
+test("reports damaged batches and records of a projection that is not current, and blames no caller for its cursor", async () => {
+  for (const [name, notCurrent] of Object.entries<Row>({
+    "no stamp": { last_complete_observed_at_epoch_ms: null },
+    "too old": { now_epoch_ms: "9000" },
+    "no occurrences yet": { occurrence_status: null },
+    "marked unavailable": { status: "unavailable" },
+    "its producer is ahead": { producer_head_revision: "4", ...behind },
+    "its state is not read yet": behind,
+  })) {
+    const whole = rowsOf([first!, second!], notCurrent);
+    const target = `${path}?afterRevision=0`;
+    assert.deepEqual(await answer(whole, `${path}/export`), [503, 0], name);
+    assert.deepEqual(await answer(whole, target), [503, 0], name);
+    assert.deepEqual(await answer(whole.slice(1), `${path}/export`), [503, 1], `${name}: the first record is lost`);
+    assert.deepEqual(await answer(whole.slice(1), target), [503, 1], `${name}: the first record is lost`);
+    assert.deepEqual(await answer(rowsOf([first!], notCurrent), `${path}/export`), [503, 1], `${name}: the last batch is lost`);
+    assert.deepEqual(await answer(rowsOf([second!], notCurrent), target), [503, 1], `${name}: the first batch is lost`);
+    assert.deepEqual(await answer(rowsOf([first!], notCurrent), `${target}&limit=1`), [503, 0], `${name}: a page its limit ends`);
+    const inside = around(first!, notCurrent, [second!], notCurrent);
+    assert.deepEqual(await answer(inside, `${path}?afterRevision=1`), [503, 0], `${name}: a cursor inside a batch`);
+    assert.deepEqual(await answer(inside.slice(1), `${path}?afterRevision=1`), [503, 1], `${name}: a lost record around the cursor`);
+    assert.deepEqual(await answer(rowsOf([], notCurrent), `${path}?afterRevision=4`), [503, 0], `${name}: a cursor past the head`);
   }
 });
 
