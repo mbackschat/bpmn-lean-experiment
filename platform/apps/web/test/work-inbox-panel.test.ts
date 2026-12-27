@@ -23,7 +23,7 @@ import type {
   WorkCompletionView,
   WorkInboxPanelProps,
 } from "../src/work-inbox-panel.tsx";
-import { TaskDetailCurrentness } from "../src/work-completion-operation.ts";
+import { TaskDetailCurrentness } from "../src/task-detail-reading.ts";
 import type { WorkTaskDetailWorkspaceProps, WorkTaskFormProps } from "../src/work-task-detail-workspace.tsx";
 import type { WorkTaskPageProps } from "../src/work-task-page.tsx";
 

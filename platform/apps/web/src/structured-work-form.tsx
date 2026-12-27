@@ -52,15 +52,16 @@ export function StructuredWorkForm({
     [form, selectedActionId],
   );
 
+  // A disabled input takes no focus, so the first issue gets it when the form opens again.
   useEffect(() => {
     const firstIssue = effectiveIssues[0];
-    if (firstIssue === undefined) return;
+    if (firstIssue === undefined || isDisabled) return;
     const target = issueTargetElement(firstIssue, targetRefs.current, actionTargetRef.current, formTargetRef.current);
     const focusTarget = target?.matches("input, textarea, button, [tabindex]")
       ? target
       : target?.querySelector<HTMLElement>("input, textarea, button, [tabindex]");
     focusTarget?.focus();
-  }, [effectiveIssues]);
+  }, [effectiveIssues, isDisabled]);
 
   const setValue = (key: string, value: unknown): void => {
     setDraft((current) => Object.freeze({ ...current, [key]: structuredClone(value) }));

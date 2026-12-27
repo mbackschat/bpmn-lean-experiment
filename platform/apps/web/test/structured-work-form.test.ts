@@ -157,6 +157,19 @@ test("renders every field kind and ordered action without leaking server details
   assert.doesNotMatch(html, /zod|stack|workflow|task queue|event history/iu);
 });
 
+test("keeps the server's field issues in sight while the form waits for the task to be read again", () => {
+  const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, {
+    form,
+    isDisabled: true,
+    issues: [{ code: "requiredFieldMissing", target: { kind: "field", key: "requestReference" } }],
+    onSubmit: () => undefined,
+  }));
+  assert.match(html, /role="alert"[^>]*><p>Check the highlighted form input\.<\/p>/u);
+  assert.match(html, /aria-invalid="true"/u);
+  const buttons = html.match(/<button\b[^>]*>/gu) ?? [];
+  assert.ok(buttons.length > 0 && buttons.every((button) => button.includes(' disabled=""')));
+});
+
 for (const key of ["notifySubmitter", "resolutionReason"] as const) {
   test(`makes the complete form unavailable for incompatible ${key}, including a hidden field`, () => {
     const incompatible: PublicStructuredTaskFormV1 = {
