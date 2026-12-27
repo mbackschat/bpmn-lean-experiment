@@ -1,0 +1,315 @@
+/**
+ * A population command sent again gets its first answer, and no instance changes, however many other commands the ingress
+ * settled since and however often it continued as new: its first answer is recorded in a Workflow of its own before the
+ * ingress settles it (`population-record.ts`). The memory population runs at the real bounds; the compiled Workflows,
+ * Activities and clients run on the stand-in for Temporal (`temporal-stand-in.ts`), their ingress's ledger kept so small
+ * that a few commands and one rollover make it forget.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { HostConfig } from "../src/host-contract.ts";
+import type { CommandAnswer, PopulationRefusal, PopulationResult } from "../src/population-contract.ts";
+import type { SettledCommand, Unrecorded } from "../src/population-record.ts";
+import type { JsonValue, PopulationPort } from "../src/port.ts";
+import { boundarySequence, startedBy } from "./fixtures/boundary-sequence.ts";
+import { TemporalStandIn, inOrder, type Scheduler } from "./temporal-stand-in.ts";
+
+const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
+const workflows = { ...await load("workflows") as object } as ConstructorParameters<typeof TemporalStandIn>[0]["workflows"];
+const { createHostActivities } = await load("activities") as typeof import("../src/activities.ts");
+const { ProcessClient, PopulationClient } = await load("client") as typeof import("../src/client.ts");
+const { createMemoryProcessHost } = await load("memory-host") as typeof import("../src/memory-host.ts");
+const { populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
+const { answerReserve, fittedIngress, ingressContinuationBytes, restingIngressBytes } = await load("population-carry") as typeof import("../src/population-carry.ts");
+const driver = await load("population") as typeof import("../src/population.ts");
+const { emptyIngress, populationCapacity } = driver;
+const { historyBudget } = await load("population-history") as typeof import("../src/population-history.ts");
+const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
+const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
+const { MemoryPopulation, heldChains } = await load("population-memory") as typeof import("../src/population-memory.ts");
+const { registryCapacity } = await load("population-registry") as typeof import("../src/population-registry.ts");
+const { canonicalBytes, chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
+// A scan reads every registry shard, one after another; one is enough for a few instances.
+Object.assign(registryCapacity, { shards: 1 });
+
+const config: HostConfig = { scheduling: "external" as HostConfig["scheduling"], effectStartToCloseMs: 60_000, historyEventBudget: null };
+const ingressId = populationIngressWorkflowId("P");
+
+type Command = JsonValue & { readonly commandId: string };
+const publication = (commandId: string, name = "M", mode = "executionsOnly"): Command =>
+  ({ commandId, address: { name }, criteria: [], variables: [], mode });
+const starting = (instanceId: string): JsonValue => ({ kind: "start", commandId: "start", instanceId, variables: [] });
+const completing = (instanceId: string, elementId: string): JsonValue => ({ kind: "command", commandId: `complete ${elementId}`,
+  occurrence: { processInstanceId: instanceId, elementId, activation: 1 }, action: { kind: "completeUserTask", values: [] } });
+const mismatch = { kind: "rejected", code: "command-content-mismatch" };
+
+const settledAs = (answer: CommandAnswer | PopulationRefusal): CommandAnswer => "refused" in answer ? assert.fail(answer.refused) : answer;
+const resolutionOf = (answer: CommandAnswer | PopulationRefusal): JsonValue => settledAs(answer).resolution;
+/** The instance a delivery reached. */
+const targetOf = (answer: CommandAnswer | PopulationRefusal): unknown =>
+  (resolutionOf(answer) as { readonly target?: { readonly processInstanceId: string } }).target?.processInstanceId;
+
+/** A Process that waits for the event `M` at its task `H1` and for nothing at `H2`. */
+const waits = (event: "message" | "signal") => boundarySequence(event, true, ["H1", ["M"]], ["H2", []]);
+
+/** The memory host's population with two deployments: it answers `publish`ed Messages, and `others` reach nobody. */
+async function memory() {
+  const host = createMemoryProcessHost({ taskQueue: "q", now: () => 0 });
+  const population = host.population("P", config);
+  const program = await waits("message");
+  assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "r", digest: "d", program }));
+  let sent = 0;
+  return {
+    population, publish: (commandId: string, name?: string) => population.command("publish", publication(commandId, name)),
+    start: (instanceId: string) => host.start({ workflowId: instanceId, program, config, population: { population: "P", deploymentId: 1 }, start: starting(instanceId) }),
+    others: async (count: number) => {
+      for (const last = sent + count; sent < last; sent += 1) {
+        assert.deepEqual(resolutionOf(await population.command("publish", publication(`${String(sent).padStart(8, "0")}-0000-4000-8000-000000000000`, "nobody"))),
+          { kind: "noMatch" });
+      }
+    },
+  };
+}
+
+test("a publication sent again after 900 others is answered as the first time and reaches nobody else", async () => {
+  const { publish, start, others, population } = await memory();
+  await start("One");
+  const first = await publish("m1");
+  assert.equal(targetOf(first), "One");
+  await start("Two");
+  await others(900);
+  assert.deepEqual(await population.result("m1"), { kind: "settled", answer: first });
+  assert.deepEqual(resolutionOf(await publish("m1")), resolutionOf(first));
+});
+
+test("a command is not told that it conflicts with itself after a refusal of its identifier with other content", async () => {
+  const { publish, start, others, population } = await memory();
+  await start("One");
+  const first = await publish("m1");
+  await others(600);
+  assert.deepEqual(resolutionOf(await publish("m1", "other")), mismatch);
+  await others(600);
+  assert.deepEqual(await population.result("m1"), { kind: "settled", answer: first }, "the identifier belongs to the first command");
+  assert.deepEqual(resolutionOf(await publish("m1")), resolutionOf(first));
+  assert.deepEqual(resolutionOf(await publish("m1", "other")), mismatch);
+});
+
+/** Room beside the answer in flight for the queue and the last command or two. */
+const smallLedger = restingIngressBytes({ population: "P", config, rolloverEvents: null, continuationBytes: 0, historyBytes: 0,
+  queryBytes: chainCapacity.queryBytes }, emptyIngress) + answerReserve({ queryBytes: chainCapacity.queryBytes } as never) + 1_200;
+
+/** The host over the stand-in, `scheduler` deciding what is lost and which Workflow Task tells its Run to continue as new. */
+function hosted(scheduler: Partial<Scheduler> = {}) {
+  const temporal = new TemporalStandIn({ workflows, scheduler: { ...inOrder, ...scheduler },
+    nameOf: (type) => type === "runPopulationIngress" ? "Ingress" : type === "runCommandRecord" ? "CommandRecord" : null,
+    activities: { ...createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 }) } });
+  const processes = new ProcessClient(temporal.client(), "q");
+  const population = new PopulationClient(temporal.client(), "q", "P", config, null, smallLedger);
+  /** What `call` answers, everything it set going over. */
+  const answered = async <T>(call: () => Promise<T>): Promise<T> => {
+    let settled: { readonly value: T } | { readonly error: unknown } | undefined;
+    void temporal.as("a client", call).then((value) => { settled = { value }; }, (error: unknown) => { settled = { error }; });
+    await temporal.settle();
+    if (settled === undefined) return assert.fail(`no answer: ${temporal.history.slice(-3).join("; ")}`);
+    if ("error" in settled) throw settled.error;
+    return settled.value;
+  };
+  const command = (kind: string, content: Command) => answered(() => population.command(kind, content));
+  const run = () => temporal.run(ingressId)!;
+  const held = (commandId: string) => temporal.peek(ingressId, "populationResult", commandId, null) as PopulationResult;
+  let sent = 0;
+  const other = () => command("publish", publication(`other ${String(sent += 1)}`, "nobody"));
+  const programs = new Map<number, JsonValue>();
+  return {
+    temporal, run, command, population, processes, answered,
+    /** Lets the ingress forget `commandId`: others settle, and it continues as new until neither its ledger nor its Run holds it. */
+    forget: async (commandId: string) => {
+      for (let round = 0; held(commandId).kind !== "unknown"; round += 1) {
+        assert.ok(round < 5, `the ingress still holds ${commandId}`);
+        for (let index = 0; index < 4; index += 1) await other();
+        // An answer read by a Query alone is carried on while it is young.
+        temporal.now += populationCapacity.answerUnreadMs;
+        const { ordinal } = run();
+        run().info.continueAsNewSuggested = true;
+        await other();
+        assert.ok(run().ordinal > ordinal);
+      }
+    },
+    deploy: async (program: JsonValue) => {
+      const deployed = await answered(() => population.registerDeployment({ deploymentRequestId: `r${String(programs.size)}`, digest: "d", program }));
+      if ("refused" in deployed) return assert.fail(deployed.refused);
+      programs.set(deployed.deploymentId, program);
+      return deployed;
+    },
+    start: async (instanceId: string, deploymentId = 1) => assert.equal((await answered(() => processes.start({ workflowId: instanceId,
+      program: programs.get(deploymentId)!, config, population: { population: "P", deploymentId }, start: starting(instanceId) }))).outcome, "committed"),
+    complete: async (instanceId: string, elementId: string) =>
+      assert.equal((await answered(() => processes.command(instanceId, completing(instanceId, elementId)))).outcome, "committed"),
+    /** How many instances run or ran. */
+    instances: () => [...temporal.executions.values()].filter(([first]) => first!.type === "runProcess").length,
+    /** Whether `instanceId` has left the task its event interrupts. */
+    reached: (instanceId: string) => (temporal.peek(instanceId, "hostView", 0) as { readonly text: string }).text.includes("OnH1M"),
+  };
+}
+
+test("a publication delivered first starts no instance when sent again once only a Message start is left", async () => {
+  const { deploy, start, command, forget, instances } = hosted();
+  await deploy(await waits("message"));
+  await deploy(await startedBy("message", "M"));
+  await start("One");
+  const first = await command("publish", publication("m1", "M", "any"));
+  assert.equal(targetOf(first), "One");
+  await forget("m1");
+  assert.deepEqual(resolutionOf(await command("publish", publication("m1", "M", "any"))), resolutionOf(first));
+  assert.equal(instances(), 1);
+});
+
+test("a broadcast sent again after a new wait opened reaches nobody", async () => {
+  const { deploy, start, command, forget, reached } = hosted();
+  await deploy(await waits("signal"));
+  await start("One");
+  const broadcast = { commandId: "b1", address: { name: "M" }, variables: [] };
+  const first = await command("broadcast", broadcast);
+  assert.ok(reached("One"));
+  await start("Two");
+  await forget("b1");
+  assert.deepEqual(resolutionOf(await command("broadcast", broadcast)), resolutionOf(first));
+  assert.ok(!reached("Two"));
+});
+
+test("a publication that started an instance starts none from a later deployment when sent again", async () => {
+  const { deploy, command, forget, instances } = hosted();
+  const program = await startedBy("message", "M");
+  await deploy(program);
+  const first = await command("publish", publication("m1", "M", "any"));
+  assert.equal(instances(), 1);
+  assert.equal((await deploy(program)).deploymentId, 2);
+  await forget("m1");
+  assert.deepEqual(resolutionOf(await command("publish", publication("m1", "M", "any"))), resolutionOf(first));
+  assert.equal(instances(), 1);
+});
+
+test("a Timer firing whose answer was lost is told of the instance it started, not that its occurrence is consumed", async () => {
+  const { temporal, deploy, forget, instances, command } = hosted();
+  const { deployedAtMs } = await deploy(await startedBy("timer", "T"));
+  temporal.now = deployedAtMs + 1_000;
+  const occurrence = { deploymentId: 1, startEvent: "Start", dueMs: deployedAtMs + 1_000 };
+  const first = await command("timerStart", { commandId: "firing", ...occurrence });
+  assert.equal(instances(), 1);
+  await forget("firing");
+  const firing = temporal.begin("runTimerStartFiring", { workflowId: "firing", args: [{ population: "P", config, ...occurrence }] }, null);
+  await temporal.settle(() => firing.status !== "RUNNING");
+  const { value } = firing.closed as { readonly value: CommandAnswer };
+  assert.deepEqual(value.resolution, resolutionOf(first));
+  assert.equal(instances(), 1);
+});
+
+test("a command that matched nothing matches nothing when sent again, and its identifier with other content is refused", async () => {
+  const { deploy, start, command, forget, reached } = hosted();
+  await deploy(await waits("message"));
+  assert.deepEqual(resolutionOf(await command("publish", publication("m1"))), { kind: "noMatch" });
+  await start("One");
+  await forget("m1");
+  assert.deepEqual(resolutionOf(await command("publish", publication("m1", "M", "any"))), mismatch);
+  assert.deepEqual(resolutionOf(await command("publish", publication("m1"))), { kind: "noMatch" });
+  assert.ok(!reached("One"));
+});
+
+/**
+ * What goes wrong while a command is under way: the answer that is lost, once, or the answer after which the next
+ * Workflow Task tells the ingress's Run to end, `""` for the task that takes the command; `name` is the Message's.
+ */
+const faults: readonly (Readonly<{ what: string; name: string } & ({ loses: string } | { endsAfter: string })>)[] = [
+  { what: "the look's answer is lost", name: "M", loses: "readCommandRecord of Ingress" },
+  { what: "the write's answer is lost", name: "M", loses: "writeCommandRecord of Ingress" },
+  { what: "the answer to the start of the record's Workflow is lost", name: "M", loses: "start CommandRecord" },
+  { what: "the Run ends before the look", name: "M", endsAfter: "" },
+  { what: "the Run ends after the look", name: "M", endsAfter: "readCommandRecord of Ingress" },
+  { what: "the Run ends between the delivery and the write", name: "M", endsAfter: "deliverPopulation of Ingress" },
+  { what: "the Run ends with the answer still to be written", name: "nobody", endsAfter: "scanPopulation of Ingress" },
+  { what: "the Run ends after the write", name: "M", endsAfter: "writeCommandRecord of Ingress" },
+];
+
+for (const fault of faults) {
+  test(`a publication has one effect and one answer though ${fault.what}`, async () => {
+    let since: number | null = null;
+    let struck = 0;
+    const strikes = (label: string | null): boolean => {
+      if (since === null || struck > 0) return false;
+      const wanted = `answer of ${"loses" in fault ? fault.loses : fault.endsAfter}`;
+      const strike = label === null ? wanted === "answer of " || temporal.history.slice(since).some((past) => past.startsWith(wanted)) : label.startsWith(wanted);
+      if (strike) struck += 1;
+      return strike;
+    };
+    const { temporal, run, deploy, start, command, forget, reached } = hosted({
+      loses: ({ label }) => "loses" in fault && strikes(label),
+      suggests: ({ label }) => "endsAfter" in fault && label.startsWith("task Ingress") && strikes(null),
+    });
+    await deploy(await waits("message"));
+    await start("One");
+    since = temporal.history.length;
+    const first = await command("publish", publication("m1", fault.name));
+    assert.deepEqual([struck, run().ordinal], [1, "endsAfter" in fault ? 2 : 1]);
+    assert.equal(targetOf(first), fault.name === "M" ? "One" : undefined);
+    assert.equal(reached("One"), fault.name === "M");
+    await start("Two");
+    await forget("m1");
+    assert.deepEqual(resolutionOf(await command("publish", publication("m1", fault.name))), resolutionOf(first));
+    assert.ok(!reached("Two"));
+  });
+}
+
+test("other content stays refused while the ingress holds the first answer, though its record is gone", async () => {
+  const population = new MemoryPopulation(populationPort, kernelPort.hostView, populationCapacity.receivers, heldChains(new Map()), {
+    population: "P", config, rolloverEvents: null, continuationBytes: chainCapacity.continuationBytes, historyBytes: historyBudget.bytes, queryBytes: chainCapacity.queryBytes });
+  const send = (name: string): JsonValue => {
+    const answered = population.command("m1", "publish", { kind: "publish", ...publication("m1", name) as object } as JsonValue, name, 0);
+    return "refused" in answered ? assert.fail(answered.refused) : (answered.answer as { readonly resolution: JsonValue }).resolution;
+  };
+  assert.deepEqual(send("M"), { kind: "noMatch" });
+  assert.deepEqual([...population.records.keys()], ["m1"]);
+  population.records.clear();
+  assert.deepEqual(send("other"), mismatch);
+  assert.deepEqual(send("M"), { kind: "noMatch" });
+  assert.equal(population.records.size, 0, "neither is a first answer");
+});
+
+test("the widest answer waits for its record beside all the ingress admits, and settles within the continuation bound", () => {
+  const frame = { population: "P", config, rolloverEvents: null, continuationBytes: chainCapacity.continuationBytes, historyBytes: historyBudget.bytes, queryBytes: chainCapacity.queryBytes };
+  const digest = "d".repeat(64);
+  const answer = (pad: number) => ({ commandId: "c", ordinal: 1, atMs: 1, resolution: { kind: "unsupported", code: "x".repeat(pad) }, chain: null });
+  const widest = answer(chainCapacity.queryBytes - canonicalBytes({ kind: "settled", answer: answer(0) }));
+  const port = { decodeCommand: () => ({ view: { kind: "publish", commandId: "c", definition: null }, command: "publish" }), publicationRefusal: () => widest.resolution,
+    renderResolution: (parts: JsonValue) => parts, emptyRegistry: null } as unknown as PopulationPort<never, never, never>;
+  type State = import("../src/population.ts").IngressState<never>;
+  const queued = (state: State, commandId: string, pad: number) => driver.enqueueCommand(frame, state, commandId, "publish", { pad: "p".repeat(pad) }, digest, []);
+  // The counts of its 256 registry shards at their widest, as the at-rest measure holds room for them.
+  const widestCount = { count: registryCapacity.registrations, keys: Number.MAX_SAFE_INTEGER, version: Number.MAX_SAFE_INTEGER };
+  let state: State = { ...emptyIngress, registered: Array.from({ length: 256 }, () => widestCount) };
+  for (let pad = 60_000, index = 0; pad >= 1;) {
+    const next = queued(state, index === 0 ? "c" : `q${String(index)}`, pad);
+    if ("state" in next) [state, index] = [next.state, index + 1];
+    else pad = Math.floor(pad / 2);
+  }
+  const [looking, look] = driver.advance(port, frame, state, 1);
+  assert.deepEqual(look, { kind: "readRecord", commandId: "c" });
+  const [writing, write] = driver.advance(port, frame, driver.answer(port, frame, looking, { kind: "record", record: null }, 1), 1);
+  assert.deepEqual(write, { kind: "writeRecord", record: { digest, answer: widest } });
+  assert.equal(restingIngressBytes(frame, writing), restingIngressBytes(frame, looking), "what an admission measures is the same in either step");
+  const over = ingressContinuationBytes(port, frame, writing) - frame.continuationBytes;
+  assert.ok(over > 0 && over < 256, `the whole passes the bound by ${String(over)} bytes, so its rollover waits for the write`);
+  assert.equal(fittedIngress(port, frame, writing), null);
+  const settled = driver.answer(port, frame, writing, { kind: "recorded" }, 1);
+  assert.deepEqual(settled.ledger, [{ kind: "command", commandId: "c", digest, answer: widest }]);
+  assert.ok(ingressContinuationBytes(port, frame, settled) <= frame.continuationBytes);
+  assert.ok("state" in queued({ ...settled, queue: [] }, "largest", chainCapacity.stimulusBytes - canonicalBytes({ pad: "" })), "the largest command is admitted");
+});
+
+/** Only `population-record.ts` makes a first ledger entry or lets a command begin: these do not compile. */
+export const unmade = {
+  // @ts-expect-error A ledger entry is made from an answer whose record was written.
+  settled: { kind: "command", commandId: "c", digest: "d", answer: { commandId: "c", ordinal: 1, atMs: 0, resolution: null, chain: null } } satisfies SettledCommand,
+  // @ts-expect-error A command begins once the look found no record.
+  unrecorded: {} satisfies Unrecorded,
+};

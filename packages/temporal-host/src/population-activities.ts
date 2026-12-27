@@ -15,6 +15,7 @@ import {
 
 import { RunKind, rejectionType, workflowType, type ProcessResult, type RunProcessArgs } from "./host-contract.js";
 import {
+  commandRecordWorkflowId,
   deliveryUpdateId,
   deploymentWorkflowId,
   emitUpdateId,
@@ -27,11 +28,13 @@ import {
   registryShardOf,
   registryShardWorkflowId,
 } from "./population-address.js";
-import { AnswerLostError, PopulationClient } from "./population-client.js";
+import { AnswerLostError, PopulationClient, commandRecordMemo, readCommandRecord } from "./population-client.js";
 import {
+  commandRecordWorkflowType,
   deploymentWorkflowType,
   keyShardWorkflowType,
   registryShardWorkflowType,
+  type CommandRecordArgs,
   type DeploymentArgs,
   type HeldIntents,
   type KeyShardArgs,
@@ -297,6 +300,8 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
     readKeyShard: settling(activities.readKeyShard),
     keyShardRoom: settling(activities.keyShardRoom),
     writeKeyShard: settling(activities.writeKeyShard),
+    readCommandRecord: settling(activities.readCommandRecord),
+    writeCommandRecord: settling(activities.writeCommandRecord),
   };
 }
 
@@ -417,6 +422,18 @@ export function createPopulationActivities(): PopulationActivities {
           workflowIdConflictPolicy: "USE_EXISTING", args: [{ population: request.population, shard: request.shard, carried: null }],
         }),
       });
+    },
+    readCommandRecord: async (request) => readCommandRecord(Context.current().client, request.population, request.commandId),
+    writeCommandRecord: async ({ population, record }) => {
+      const { client, info } = Context.current();
+      try {
+        await client.workflow.start<(args: CommandRecordArgs) => Promise<void>>(commandRecordWorkflowType, {
+          workflowId: commandRecordWorkflowId(population, record.answer.commandId), taskQueue: info.taskQueue,
+          workflowIdReusePolicy: "REJECT_DUPLICATE", args: [{ population }], memo: commandRecordMemo(record),
+        });
+      } catch (error) {
+        if (!(error instanceof WorkflowExecutionAlreadyStartedError)) throw error;
+      }
     },
     fireTimerStart: async (request) => {
       const outcome = await firingPopulation(request).submit("timerStart", firingCommand(request));

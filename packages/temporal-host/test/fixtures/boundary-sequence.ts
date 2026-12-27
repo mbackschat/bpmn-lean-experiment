@@ -18,12 +18,16 @@ const flow = (id: string, source: string, target: string): string => `<bpmn:sequ
 const definition = (event: "message" | "signal", id: string, name: string): string =>
   `<bpmn:${event}EventDefinition id="${id}" ${event}Ref="${name}"/>`;
 
-/** The wire program of `body`, which references every event of `names`, and the Signal `thrown`, by its identifier. */
-export async function wireProgram(event: "message" | "signal", names: Iterable<string>, body: string, thrown: string | null = null): Promise<JsonValue> {
+/**
+ * The wire program of `body`, which references every event of `names`, and the Signal `thrown`, by its identifier: a
+ * Process of the identifier `key`, whose start Event `Start` has the event definition `starting`.
+ */
+export async function wireProgram(event: "message" | "signal", names: Iterable<string>, body: string, thrown: string | null = null,
+  { key = "P", starting = "" }: { readonly key?: string; readonly starting?: string } = {}): Promise<JsonValue> {
   const xml = `<?xml version="1.0" encoding="UTF-8"?><bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
     xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:t">
     ${[...names].map((name) => `<bpmn:${event} id="${name}" name="${name}"/>`).join("")}${thrown === null ? "" : `<bpmn:signal id="${thrown}" name="${thrown}"/>`}
-    <bpmn:process id="P" isExecutable="true" camunda:historyTimeToLive="P1D"><bpmn:startEvent id="Start"/>${body}<bpmn:endEvent id="End"/></bpmn:process></bpmn:definitions>`;
+    <bpmn:process id="${key}" isExecutable="true" camunda:historyTimeToLive="P1D"><bpmn:startEvent id="Start">${starting}</bpmn:startEvent>${body}<bpmn:endEvent id="End"/></bpmn:process></bpmn:definitions>`;
   const read = await readKernelProgram({ bytes: new TextEncoder().encode(xml), overlay: null, profile: "cibseven-2.2.0",
     limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 } }, kernelProfileOptions(profile.bpmn.relationships));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
@@ -52,6 +56,14 @@ function sequence(event: "message" | "signal", interrupting: boolean, thrown: st
 
 const throwEvent = (name: string): string =>
   `<bpmn:intermediateThrowEvent id="Throw">${definition("signal", "ThrowD", name)}</bpmn:intermediateThrowEvent>`;
+
+/** A Process of its own key that the Message `name` starts, or a Timer one second after its deployment, and that waits at the User Task `Started`. */
+export function startedBy(event: "message" | "timer", name: string): Promise<JsonValue> {
+  const starting = event === "message" ? definition("message", "StartD", name)
+    : `<bpmn:timerEventDefinition id="StartD"><bpmn:timeDuration>PT1S</bpmn:timeDuration></bpmn:timerEventDefinition>`;
+  return wireProgram("message", event === "message" ? [name] : [], `<bpmn:userTask id="Started"/>${flow("F0", "Start", "Started")}${flow("F1", "Started", "End")}`,
+    null, { key: `StartedBy${name}`, starting });
+}
 
 /** A Process that waits at the User Task `Before` and then throws the Signal `name`. */
 export function signalThrower(name: string): Promise<JsonValue> {

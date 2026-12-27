@@ -9,13 +9,13 @@ import type {
   Action,
   Answer,
   ChainRegistration,
-  CommandAnswer,
   DeploymentAnswer,
   EmitReference,
   IngressState,
 } from "./population.js";
 import type { JsonValue, ReachOutcome, Wire } from "./port.js";
 import type { DeploymentRequestRecord, KeyShardState, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
+import type { CommandAnswer, CommandRecord } from "./population-record.js";
 import type { KeyedRegistration, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
 import type { PackedReceivers, ScanCursor, ScanPage } from "./population-scan.js";
 import type { SnapshotCursor, SnapshotPage } from "./population-snapshot.js";
@@ -28,6 +28,8 @@ export const deploymentWorkflowType = "runDeployment";
 export const registryShardWorkflowType = "runRegistryShard";
 /** The Workflow type of one key shard of a population (`population-keys.ts`). */
 export const keyShardWorkflowType = "runKeyShard";
+/** The Workflow type that keeps one command's first answer in its memo (`population-record.ts`). */
+export const commandRecordWorkflowType = "runCommandRecord";
 /** The Workflow type a Timer start's Schedule action starts: it fires one occurrence through the population. */
 export const timerFiringWorkflowType = "runTimerStartFiring";
 
@@ -59,6 +61,11 @@ export interface DeploymentArgs {
   readonly deploymentId: number;
   readonly program: JsonValue;
   readonly summary: Wire;
+}
+
+/** A command record's argument; the record itself is in the Workflow's memo, which a reader gets without a Worker. */
+export interface CommandRecordArgs {
+  readonly population: string;
 }
 
 /** One registry shard's argument; `carried` its state across Continue-As-New. */
@@ -110,7 +117,7 @@ export type PopulationCommandOutcome =
   | { readonly kind: "answered"; readonly answer: CommandAnswer }
   | { readonly kind: "pending" };
 
-export type { Action, Answer, ChainRegistration, CommandAnswer, DeploymentAnswer, EmitReference, IngressState };
+export type { Action, Answer, ChainRegistration, CommandAnswer, CommandRecord, DeploymentAnswer, EmitReference, IngressState };
 
 /** A recorded command answer, or whether the command is still queued or in flight (`pending`) or `unknown`. */
 export type PopulationResult =
@@ -282,6 +289,16 @@ export interface TimerFiringRead extends TimerFiringRequest {
   readonly reads: number;
 }
 
+export interface CommandRecordRead {
+  readonly population: string;
+  readonly commandId: string;
+}
+
+export interface CommandRecordWrite {
+  readonly population: string;
+  readonly record: CommandRecord;
+}
+
 /** The Activities the population ingress and its chains call; each only transports and retries transport failures. */
 export interface KeyShardRead {
   readonly population: string;
@@ -323,6 +340,10 @@ export interface PopulationActivities {
    * refusal, `null` when it took them (`keyShardWrite`).
    */
   readonly writeKeyShard: (request: KeyShardWrite) => Promise<string | null>;
+  /** A command's first answer, `null` when none is recorded, or no longer. */
+  readonly readCommandRecord: (request: CommandRecordRead) => Promise<CommandRecord | null>;
+  /** Records a command's first answer; an existing record is an earlier attempt's, since the ingress looked before. */
+  readonly writeCommandRecord: (request: CommandRecordWrite) => Promise<void>;
   /** Submits a firing's `timerStart`; its answer, or `pending` when the firing reads it later (`readTimerStart`). */
   readonly fireTimerStart: (request: TimerFiringRequest) => Promise<PopulationCommandOutcome>;
   /** One read of a pending firing's answer, which fails for good once none can come. */

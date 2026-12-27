@@ -8,14 +8,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ApplicationFailure, ServiceError, WorkflowUpdateFailedError, type Client } from "@temporalio/client";
+import { ApplicationFailure, ServiceError, WorkflowNotFoundError, WorkflowUpdateFailedError, type Client } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 const { AnswerLostError, PopulationClient } = await import(new URL("../dist/population-client.js", import.meta.url).href) as
   typeof import("../src/population-client.ts");
 const { createPopulationActivities } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
   typeof import("../src/population-activities.ts");
-const { populationCommandDigest } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
+const { commandRecordWorkflowId, populationCommandDigest, populationIngressWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
 const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as
   typeof import("../src/not-taken.ts");
@@ -31,6 +31,14 @@ function failingClient(failure: Error): Client {
     workflow: { executeUpdateWithStart: () => Promise.reject(failure) },
   } as unknown as Client;
 }
+
+/** What describing the ingress, whose status is `status`, or the record of the command `commandId` of `P` answers. */
+const describing = (status: string, commandId: string, record: unknown) => (workflowId: string) => async (): Promise<unknown> => {
+  if (workflowId === populationIngressWorkflowId("P")) return { status: { name: status } };
+  assert.equal(workflowId, commandRecordWorkflowId("P", commandId));
+  if (record === null) throw new WorkflowNotFoundError("no such Workflow", workflowId, undefined);
+  return { status: { name: "TERMINATED" }, memo: { commandRecord: record } };
+};
 
 const rejected = (code: string): Error =>
   new WorkflowUpdateFailedError("Workflow Update failed", ApplicationFailure.create({ message: code, type: rejectionType, nonRetryable: true }));
@@ -119,14 +127,15 @@ test("a pending command's client reads on past a Query the busy ingress had no r
 test("a pending command's client notices that the ingress closed, and that its answer is gone, and submits nothing again", async () => {
   const lost = (error: unknown): boolean => error instanceof AnswerLostError;
   const answer = { commandId: "b", ordinal: 1, atMs: 0, resolution: { kind: "noMatch" }, chain: null };
-  const asking = (status: string, reply: (reads: number) => unknown) => {
+  const asking = (status: string, reply: (reads: number) => unknown, record: unknown = null) => {
+    const describe = describing(status, "b", record);
     const calls = { updates: 0, reads: 0 };
     const client = { workflow: {
       executeUpdateWithStart: async () => {
         calls.updates += 1;
         return { kind: "pending" };
       },
-      getHandle: () => ({ describe: async () => ({ status: { name: status } }), query: async () => reply(calls.reads += 1) }),
+      getHandle: (workflowId: string) => ({ describe: describe(workflowId), query: async () => reply(calls.reads += 1) }),
     } } as unknown as Client;
     return { calls, answer: new PopulationClient(client, "queue", "P", config, null, null, null, 0).command("broadcast", { commandId: "b" }) };
   };
@@ -142,6 +151,26 @@ test("a pending command's client notices that the ingress closed, and that its a
   const gone = asking("RUNNING", () => ({ kind: "unknown" }));
   await assert.rejects(gone.answer, lost);
   assert.equal(gone.calls.updates, 1);
+  // The record outlives what the ingress holds, and answers for its own content only.
+  const digest = populationCommandDigest("broadcast", { commandId: "b" });
+  assert.deepEqual(await asking("RUNNING", () => ({ kind: "unknown" }), { digest, answer }).answer, answer);
+  assert.deepEqual(await asking("FAILED", () => ({ kind: "pending" }), { digest, answer }).answer, answer);
+  await assert.rejects(asking("RUNNING", () => ({ kind: "unknown" }), { digest: "another", answer }).answer, lost);
+});
+
+test("a command's result is read from its record once the ingress holds it no longer, or runs no longer", async () => {
+  const answer = { commandId: "b", ordinal: 1, atMs: 0, resolution: { kind: "noMatch" }, chain: null };
+  const result = (reply: () => unknown, record: unknown) => new PopulationClient({ workflow: {
+    getHandle: (workflowId: string) => ({ describe: describing("RUNNING", "b", record)(workflowId), query: async () => reply() }),
+  } } as unknown as Client, "queue", "P", config).result("b");
+  const unknown = () => ({ kind: "unknown" });
+  const none = () => { throw new WorkflowNotFoundError("no ingress", populationIngressWorkflowId("P"), undefined); };
+  for (const reply of [unknown, none]) {
+    assert.deepEqual(await result(reply, { digest: "d", answer }), { kind: "settled", answer });
+    assert.deepEqual(await result(reply, null), { kind: "unknown" });
+  }
+  assert.deepEqual(await result(() => ({ kind: "pending" }), null), { kind: "pending" });
+  await assert.rejects(result(unknown, undefined), /holds no answer/u, "a record that cannot be read is never taken for none");
 });
 
 test("a Timer firing's Activities answer whether it is pending without waiting, and a lost answer fails it for good", async () => {
@@ -151,7 +180,7 @@ test("a Timer firing's Activities answer whether it is pending without waiting, 
     withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
     workflow: {
       executeUpdateWithStart: async () => ({ kind: "pending" }),
-      getHandle: () => ({ describe: async () => ({ status: { name: "TERMINATED" } }), query: async () => reply }),
+      getHandle: (workflowId: string) => ({ describe: describing("TERMINATED", "firing", null)(workflowId), query: async () => reply }),
     },
   } as unknown as Client;
   const { fireTimerStart, readTimerStart } = createPopulationActivities();

@@ -6,10 +6,11 @@
  * ends it: then the ingress did not take the request, which is thrown (`NotTakenError`). A command answered
  * `pending`, since the ingress lets only a few Updates wait for their answers, is read back from `populationResult`.
  *
- * A pending command that the ingress holds no longer has settled, and its answer yielded before a read reached it, for
- * instance while Queries were refused longer than an unread answer stays (`populationCapacity.answerUnreadMs`). The
- * client then throws and never submits it again: the ledger that would answer the repeat yielded with it, so the
- * command would act a second time. The same holds once the ingress closed for good (`AnswerLostError`).
+ * A pending command that the ingress holds no longer has settled, and its first answer stands in its record
+ * (`population-record.ts`), which the client then reads; so it does once the ingress closed for good. Without a record,
+ * or with the record of other content, the answer is lost (`AnswerLostError`): the Namespace's retention period removed
+ * the record, the ingress closed before it settled the command, or the answer was a refusal of other content. The client
+ * never submits it again by itself, since without a record the command would act a second time.
  *
  * The server's refusal of an Update past the ingress's unfinished ones is no such answer but transport's, which the SDK's
  * client retries (RESOURCE_EXHAUSTED, ten attempts over about forty seconds) before it throws; a call that threw may be
@@ -31,6 +32,7 @@ import { Refuser } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
 import { NotTakenError, unlessNotTaken } from "./not-taken.js";
 import {
+  commandRecordWorkflowId,
   deploymentWorkflowId,
   keyShardWorkflowId,
   populationCommandDigest,
@@ -43,6 +45,7 @@ import {
   type DeploymentAnswer,
   type DeploymentRequest,
   type PopulationCommandOutcome,
+  type CommandRecord,
   type PopulationIngressArgs,
   type PopulationRefusal,
   type PopulationResult,
@@ -87,7 +90,7 @@ async function refusing<T extends object>(call: () => Promise<T>): Promise<T | P
 /**
  * The longest pause between two reads of a pending command's answer: once at it, the 256 commands a queue holds ask for
  * fewer than a hundred Queries a second together. An answer stays readable for `populationCapacity.answerUnreadMs`, so
- * only reads that take or fail longer than that miss it.
+ * only reads that take or fail longer than that find it in the command's record alone.
  */
 const longestPollMs = 5_000;
 
@@ -114,6 +117,28 @@ const readsPerCheck = 8;
 /** A pending command's answer that can no longer be read; whether the command acted is not known from here. */
 export class AnswerLostError extends Error {
   override readonly name = "AnswerLostError";
+}
+
+/** The memo a command's record is written with, and read from by `readCommandRecord`. */
+export function commandRecordMemo(record: CommandRecord): { readonly commandRecord: CommandRecord } {
+  return { commandRecord: record };
+}
+
+/**
+ * The first answer recorded for the command `commandId` of `population`, `null` when none is, or no longer. It describes
+ * the record's Workflow, which takes no Worker and answers for one that ended or was terminated as well.
+ */
+export async function readCommandRecord(client: Client, population: string, commandId: string): Promise<CommandRecord | null> {
+  try {
+    const { memo } = await client.workflow.getHandle(commandRecordWorkflowId(population, commandId)).describe();
+    const record = (memo as Partial<ReturnType<typeof commandRecordMemo>> | undefined)?.commandRecord;
+    // Read as none, it would let the command act a second time.
+    if (record === undefined) throw new TypeError(`the record of population command ${commandId} holds no answer`);
+    return record;
+  } catch (error) {
+    if (error instanceof WorkflowNotFoundError) return null;
+    throw error;
+  }
 }
 
 export class PopulationClient implements PopulationHost {
@@ -212,14 +237,18 @@ export class PopulationClient implements PopulationHost {
       if (queryRefused(error)) return { kind: "pending" };
       throw error;
     });
-    let recorded = await read();
-    if (recorded.kind === "pending" && reads % readsPerCheck === 0 && await this.closed()) {
+    let held = await read();
+    if (held.kind === "pending") {
+      if (reads % readsPerCheck !== 0 || !await this.closed()) return null;
       // It may have settled the command and closed since that read.
-      recorded = await read();
-      if (recorded.kind === "pending") throw new AnswerLostError(`the population ingress closed before it answered command ${command.commandId}`);
+      held = await read();
     }
-    if (recorded.kind === "unknown") throw new AnswerLostError(`the ingress no longer holds the answer of population command ${command.commandId}`);
-    return recorded.kind === "settled" ? recorded.answer : null;
+    if (held.kind === "settled") return held.answer;
+    // The record is written before the ingress settles the command, so an ingress that holds it no longer left it.
+    const record = await readCommandRecord(this.client, this.population, command.commandId);
+    if (record !== null && record.digest === populationCommandDigest(kind, command)) return record.answer;
+    throw new AnswerLostError(held.kind === "pending" ? `the population ingress closed before it answered command ${command.commandId}`
+      : `neither the ingress nor a record holds the answer of population command ${command.commandId}`);
   }
 
   private update(kind: string, command: PopulationCommand): Promise<PopulationCommandOutcome> {
@@ -237,12 +266,18 @@ export class PopulationClient implements PopulationHost {
     return closedStatuses.has(status.name);
   }
 
-  /** Before the first call no ingress runs, so it recorded no command, as `deployment` reads it. */
-  result(commandId: string): Promise<PopulationResult> {
-    return this.recorded(commandId, null);
+  /** What the ingress holds of the command, else its record, which outlasts the ingress's ledger and the ingress itself. */
+  async result(commandId: string): Promise<PopulationResult> {
+    const held = await this.recorded(commandId, null);
+    if (held.kind !== "unknown") return held;
+    const record = await readCommandRecord(this.client, this.population, commandId);
+    return record === null ? held : { kind: "settled", answer: record.answer };
   }
 
-  /** The result of the command `commandId`, with `digest` of the one with that content only (`populationResult`). */
+  /**
+   * What the ingress holds of the command `commandId`, with `digest` of the one with that content only
+   * (`populationResult`); before the first call no ingress runs, so it holds nothing.
+   */
   private async recorded(commandId: string, digest: string | null): Promise<PopulationResult> {
     try {
       return await this.ingress().query(populationResultQuery, commandId, digest) as PopulationResult;

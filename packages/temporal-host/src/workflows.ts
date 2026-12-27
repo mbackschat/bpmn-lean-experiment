@@ -2,12 +2,12 @@
  * The Workflow bundle's entry: Temporal registers every exported function as a Workflow type, so this module exports
  * exactly the process Workflow, under `protocol.workflowType`, the population ingress, under
  * `populationIngressWorkflowType`, the deployment Workflow, under `deploymentWorkflowType`, a registry shard, under
- * `registryShardWorkflowType`, a key shard, under `keyShardWorkflowType`, and a Timer start's firing Workflow, under
- * `timerFiringWorkflowType`.
+ * `registryShardWorkflowType`, a key shard, under `keyShardWorkflowType`, a command's record, under
+ * `commandRecordWorkflowType`, and a Timer start's firing Workflow, under `timerFiringWorkflowType`.
  */
 import { kernelPort } from "./kernel-port.js";
 import type {
-  CommandAnswer, DeploymentArgs, KeyShardArgs, PopulationIngressArgs, RegistryShardArgs, TimerFiringArgs,
+  CommandAnswer, CommandRecordArgs, DeploymentArgs, KeyShardArgs, PopulationIngressArgs, RegistryShardArgs, TimerFiringArgs,
 } from "./population-contract.js";
 import { createRunDeployment, createRunKeyShard, createRunPopulationIngress, createRunRegistryShard } from "./population-ingress.js";
 import { populationPort } from "./population-port.js";
@@ -36,6 +36,9 @@ export async function runRegistryShard(args: RegistryShardArgs): Promise<void> {
 export async function runKeyShard(args: KeyShardArgs): Promise<void> {
   return keyShard(args);
 }
+
+/** It does nothing and ends in its first Workflow Task: what it keeps is its memo, and it keeps it closed as well. */
+export async function runCommandRecord(_args: CommandRecordArgs): Promise<void> {}
 
 export async function runTimerStartFiring(args: TimerFiringArgs): Promise<CommandAnswer> {
   return fireTimerStart(args);

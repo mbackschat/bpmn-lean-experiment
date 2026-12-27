@@ -213,10 +213,10 @@ test("the answer reserve is the Query bound plus the ledger entry's fixed overhe
 });
 
 test("the ledger yields its oldest answers to the continuation bound, exactly as many as it must", () => {
-  const settled = (index: number): import("../src/population.ts").Settled => ({
+  const settled = (index: number) => ({
     kind: "command", commandId: `c${String(index)}`, digest: "d",
     answer: { commandId: `c${String(index)}`, ordinal: index, atMs: 0, resolution: "r".repeat(20_000) as JsonValue, chain: null },
-  });
+  }) as import("../src/population.ts").Settled;
   const ledger = Array.from({ length: 30 }, (_, index) => settled(index));
   const full: IngressState = { ...population.emptyIngress, ledger };
   assert.ok(ingressBytes(full) > chainCapacity.continuationBytes);

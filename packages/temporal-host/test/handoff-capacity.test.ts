@@ -18,6 +18,9 @@ const { canonicalBytes, chainCapacity } = capacity;
 type IngressState = import("../src/population.ts").IngressState<Wire>;
 type EmitReference = import("../src/population.ts").EmitReference;
 
+const { takeAnswer } = await import(new URL("../dist/population-record.js", import.meta.url).href) as
+  typeof import("../src/population-record.ts");
+
 const frame = { population: "P", config: { scheduling: "external", effectStartToCloseMs: 60_000, historyEventBudget: null }, rolloverEvents: null,
   continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes } as
   import("../src/population-carry.ts").IngressFrame;
@@ -160,7 +163,7 @@ test("three repeats of a command whose answer filled the Query bound settle in o
   const answer = (pad: number) => ({ commandId: "c", ordinal: 1, atMs: 0, resolution: "r".repeat(pad), chain: null });
   const full = answer(chainCapacity.queryBytes - canonicalBytes({ kind: "settled", answer: answer(0) }));
   assert.equal(canonicalBytes({ kind: "settled", answer: full }), chainCapacity.queryBytes);
-  let state: IngressState = { ...population.emptyIngress, ordinal: 1, ledger: [{ kind: "command", commandId: "c", digest: "d", answer: full }] };
+  let state: IngressState = { ...population.emptyIngress, ordinal: 1, ledger: [{ kind: "command", commandId: "c", digest: "d", answer: full } as import("../src/population.ts").Settled] };
   const tickets: number[] = [];
   for (let index = 0; index < 3; index += 1) {
     const enqueued = population.enqueueCommand(frame, state, "c", "publish", { kind: "publish", commandId: "c" }, "d", []);
@@ -174,7 +177,7 @@ test("three repeats of a command whose answer filled the Query bound settle in o
   assert.equal(action, null);
   assert.ok(ingressBytes(after) <= chainCapacity.continuationBytes);
   for (const ticket of tickets) {
-    assert.equal((population.takeAnswer(after, ticket)?.[1] as { resolution: JsonValue } | undefined)?.resolution, full.resolution);
+    assert.equal((takeAnswer(after, ticket)?.[1] as { resolution: JsonValue } | undefined)?.resolution, full.resolution);
   }
 });
 

@@ -16,6 +16,7 @@ import {
 
 import type { PopulationChain } from "../src/population-memory.ts";
 import type { CommandView, JsonValue, PopulationPort, Wire } from "../src/port.ts";
+import { advancedPastRecords, answeredAndRecorded } from "./fixtures/records.ts";
 import { firstDisagreement } from "./large-values.ts";
 
 const population = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
@@ -26,7 +27,9 @@ const binding = await import(new URL("../dist/population-port.js", import.meta.u
 const { MemoryPopulation } = await import(new URL("../dist/population-memory.js", import.meta.url).href) as
   typeof import("../src/population-memory.ts");
 const { kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as typeof import("../src/kernel-port.ts");
-const { emptyIngress, enqueueEmit, populationCapacity, takeAnswer } = population;
+const { emptyIngress, enqueueEmit, populationCapacity } = population;
+const { populationResult, takeAnswer } = await import(new URL("../dist/population-record.js", import.meta.url).href) as
+  typeof import("../src/population-record.ts");
 const capacity = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
 const { chainCapacity } = capacity;
 const { heldChains } = await import(new URL("../dist/population-memory.js", import.meta.url).href) as
@@ -37,9 +40,9 @@ const frame = { population: "P", config: { scheduling: "external", effectStartTo
   continuationBytes: chainCapacity.continuationBytes, queryBytes: chainCapacity.queryBytes } as
   import("../src/population-carry.ts").IngressFrame;
 type IngressState = import("../src/population.ts").IngressState<Wire>;
-const advance = (kernel: PopulationPort<never, never, Wire>, state: IngressState, atMs: number) => population.advance(kernel, frame, state, atMs);
+const advance = (kernel: PopulationPort<never, never, Wire>, state: IngressState, atMs: number) => advancedPastRecords(population, kernel, frame, state, atMs);
 const answerWith = (kernel: PopulationPort<never, never, Wire>, state: IngressState, given: import("../src/population.ts").Answer) =>
-  population.answer(kernel, frame, state, given, populationCapacity.receivers);
+  answeredAndRecorded(population, kernel, frame, state, given, populationCapacity.receivers);
 const registerDeployment = (kernel: PopulationPort<never, never, Wire>, state: IngressState, ...rest: [string, string,
   import("../src/population.ts").DeploymentCandidate, number]) => population.registerDeployment(kernel, frame, state, noRecords, ...rest);
 /** A command accepted for the queue, as `[state, ticket]`, or `[state, null]` when the ingress refused it. */
@@ -171,7 +174,7 @@ test("a deployment request answers once, conflicts with other content, and super
 
 test("a Timer start firing that would add an entry past the ledger's capacity is refused", () => {
   const view: CommandView = { kind: "timerStart", commandId: "fire", deploymentId: 1, startEvent: "T", dueMs: 60_000 };
-  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: null }), timerStartCheck: () => null, projectedRegistry: () => null,
+  const kernel = port({ ...rendered, decodeCommand: () => ({ view, command: "command" }), timerStartCheck: () => null, projectedRegistry: () => null,
     summaryKey: () => "K", timerStartIndex: () => 0, nextTimerOccurrence: () => null });
   // One start's watermark and the occurrences consumed past it fill the ledger; the firing would list one more.
   const timers: import("../src/population-timers.ts").TimerLedger = [[1, 0, null, Array.from({ length: populationCapacity.timerOccurrences - 1 }, (_, index) => index + 1)]];
@@ -280,7 +283,7 @@ test("a Run continuing as new carries no answer beside its ledger, and stays for
   // The next Run's ledger may yield what it carried, so that Run holds it as its own.
   const resumed = carry.resumedState({ ...kernel, machineOf: (machine: Wire) => machine } as never, carry.withoutAnswers(answered));
   assert.deepEqual(resumed.answers, [[0, answered.ledger[0]]]);
-  assert.deepEqual(population.populationResult({ ...resumed, ledger: [] }, "b"), { kind: "settled", answer: answered.ledger[0]?.kind === "command" ? answered.ledger[0].answer : null });
+  assert.deepEqual(populationResult({ ...resumed, ledger: [] }, "b"), { kind: "settled", answer: answered.ledger[0]?.kind === "command" ? answered.ledger[0].answer : null });
 });
 
 test("a population start whose instance identity a directly started chain holds is refused, never attached or waited on", async () => {
@@ -532,7 +535,7 @@ test("a cascade whose snapshot passed the Run's history budget stops at the rece
   const least = reaching.filter((chain) => reaching.every((other) => compareStrings(chain.instanceId, other.instanceId) <= 0));
   const stopped = population.answer(real, frame, scanning, { kind: "historyBudget", least: { kind: "signalScan", chains: least, starts: [] } },
     populationCapacity.receivers);
-  const [settled, next] = population.advance(real, frame, stopped, 10);
+  const [settled, next] = advancedPastRecords(population, real, frame, stopped, 10);
   assert.equal(next, null, "the cascade reaches no receiver after its stop");
   const answer = settled.ledger.find((entry) => entry.kind === "command" && entry.commandId === "echo");
   type Reference = { readonly processInstanceId?: string };
@@ -624,7 +627,7 @@ test("a broadcast or a Conditional evaluation that marks a variable transient or
 test("a job definition's overriding priority settles unsupported with the kernel's code and reads nothing", () => {
   const command = { commandId: "o", deploymentId: 1, definition: { element: "S", subject: "element", kind: "timer" }, priority: "7", cascade: false };
   const decoded = binding.populationPort.decodeCommand("overrideJobPriority", command);
-  const kernel = port({ ...rendered, decodeCommand: () => ({ view: decoded.view, command: null }) });
+  const kernel = port({ ...rendered, decodeCommand: () => ({ view: decoded.view, command: "command" }) });
   const [state, ticket] = enqueueCommand({ ...emptyIngress, deployments: 1, currentIds: [1] }, "o", "overrideJobPriority", {}, "d");
   assert.ok(ticket !== null);
   const [settled, action] = advance(kernel, state, 10);

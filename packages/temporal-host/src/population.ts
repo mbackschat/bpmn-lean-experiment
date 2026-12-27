@@ -22,6 +22,7 @@ import type { HostConfig } from "./host-contract.js";
 import { IngressCapacityExceeded, admittedAtRest, answerReserve, fittedAtRest, ingressContinuationCode, type IngressFrame } from "./population-carry.js";
 import { entryBytes, fanningOut, recorded, roomFor, spent, stoppable, type AnswerBytes } from "./population-answer.js";
 import { noRecords, registryWrites, type DeploymentRequestRecord, type KeyWrites, type RegistryAsk, type RegistryRecords } from "./population-keys.js";
+import { firstHeld, firstSettled, lookedUpRecord, repeated, type CommandRecord, type SettledCommand, type Unrecorded } from "./population-record.js";
 import type { RegistryLookup, WaitAddress } from "./population-registry.js";
 import { scanReceivers } from "./population-scan.js";
 import {
@@ -55,7 +56,7 @@ export const populationCapacity = {
    */
   commandsWaiting: 4,
   /**
-   * How long an answer no Update returned stays readable at least, though the ledger yields it and the Run ends
+   * How long an answer no Update returned stays readable by a Query at least, though the ledger yields it and the Run ends
    * (`unreadUntil`), at most 5 s and the Query's own time lying between two of its client's reads (`PopulationClient`).
    */
   answerUnreadMs: 30_000,
@@ -180,25 +181,6 @@ export type Queued =
       readonly digest: string }
   | { readonly kind: "emit"; readonly ticket: null; readonly reference: EmitReference };
 
-/**
- * A command's answer: its arrival ordinal, the ingress time it was taken at and its rendered resolution; `chain` is the
- * Workflow ID of the chain a Message delivery reached, which the resolution names only by occurrence.
- */
-export interface CommandAnswer {
-  readonly commandId: string;
-  readonly ordinal: number;
-  readonly atMs: number;
-  readonly resolution: JsonValue;
-  readonly chain: string | null;
-}
-
-export interface SettledCommand {
-  readonly kind: "command";
-  readonly commandId: string;
-  readonly digest: string;
-  readonly answer: CommandAnswer;
-}
-
 export type Settled =
   | SettledCommand
   | { readonly kind: "emit"; readonly workflowId: string; readonly revision: number; readonly entries: JsonValue };
@@ -218,6 +200,10 @@ export type Finish =
   | { readonly kind: "emit" };
 
 export type Phase<M> =
+  /** A command the ledger does not answer: whether its identifier has a record (`population-record.ts`). */
+  | { readonly kind: "recall" }
+  /** A command's first answer, which settles once its record is written; the rest of the item in flight is dropped. */
+  | { readonly kind: "record"; readonly record: CommandRecord }
   | { readonly kind: "intents" }
   | { readonly kind: "settleEmit"; readonly entries: JsonValue }
   | { readonly kind: "messageScan" }
@@ -313,6 +299,9 @@ export const emptyIngress: IngressState<never> = {
  * by `lookup` or of deployments, a deployment's summary, or a start.
  */
 export type Action =
+  | { readonly kind: "readRecord"; readonly commandId: string }
+  /** Writes a command's first answer; a record that exists already is an earlier attempt of the same write. */
+  | { readonly kind: "writeRecord"; readonly record: CommandRecord }
   | { readonly kind: "readIntents"; readonly workflowId: string; readonly revision: number }
   | { readonly kind: "settleEmit"; readonly workflowId: string; readonly revision: number }
   /**
@@ -359,6 +348,9 @@ export interface DeploymentSignals {
 export type ReachAnswer = ReachOutcome | { readonly kind: "gone" } | { readonly kind: "identityInUse" };
 
 export type Answer =
+  /** What an identifier first answered, `null` for none. */
+  | { readonly kind: "record"; readonly record: CommandRecord | null }
+  | { readonly kind: "recorded" }
   | { readonly kind: "intents"; readonly instanceId: string | null; readonly intents: readonly Wire[] }
   | { readonly kind: "settled" }
   | SignalScan
@@ -693,36 +685,6 @@ export function configurationConflict(held: HostConfig, requested: HostConfig): 
   return canonicalJson(held) === canonicalJson(requested) ? null : configurationConflictCode;
 }
 
-/** The answer of `ticket` once settled, and the state without it. */
-export function takeAnswer<M>(state: IngressState<M>, ticket: number): readonly [IngressState<M>, JsonValue] | null {
-  const found = state.answers.find(([held]) => held === ticket);
-  if (found === undefined) return null;
-  return [{ ...state, answers: state.answers.filter(([held]) => held !== ticket) }, found[1].answer as unknown as JsonValue];
-}
-
-/**
- * The first command settled that `meant` tells and the ingress still holds: in the ledger, or, once that yielded it,
- * among the answers no Update returned.
- */
-function firstRecorded<M>(state: IngressState<M>, meant: (held: SettledCommand) => boolean): SettledCommand | null {
-  return [...state.answers.map(([, entry]) => entry), ...state.ledger].reduce<SettledCommand | null>((first, held) =>
-    held.kind === "command" && meant(held) && (first === null || held.answer.ordinal < first.answer.ordinal) ? held : first, null);
-}
-
-/**
- * The recorded answer of a command, `pending` while it is queued or in flight, `unknown` otherwise. With `digest` only
- * the command of that content is meant: a repeat of its identifier with other content is another command, whose answer
- * is its own rejection; without, the first the ingress still holds of that identifier.
- */
-export function populationResult<M>(state: IngressState<M>, commandId: string, digest: string | null = null): JsonValue {
-  const meant = (held: { readonly commandId: string; readonly digest: string }): boolean =>
-    held.commandId === commandId && (digest === null || held.digest === digest);
-  const settled = firstRecorded(state, meant);
-  if (settled !== null) return { kind: "settled", answer: settled.answer as unknown as JsonValue };
-  const waiting = [...state.queue, ...(state.current === null ? [] : [state.current.item])];
-  return waiting.some((item) => item.kind === "command" && meant(item)) ? { kind: "pending" } : { kind: "unknown" };
-}
-
 /** Settle the item in flight as `entry`; a command's is also kept under its ticket until its Update returns it. */
 function settle<M>(state: IngressState<M>, entry: Settled): IngressState<M> {
   const item = inFlight(state).item;
@@ -776,14 +738,13 @@ export function occurrenceKey(occurrence: OccurrenceId): string {
   ]);
 }
 
-/** Settle the command in flight with `parts`; `chain` is the chain a Message delivery reached. */
+/** Answer the command in flight with `parts`, to be recorded before it settles; `chain` is the chain a Message delivery reached. */
 function resolve<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, parts: ResolutionParts, chain: string | null = null): IngressState<M> {
   const current = inFlight(state);
   if (current.item.kind !== "command" || current.view === null) throw new TypeError("only a command resolves");
-  const answer: CommandAnswer = {
-    commandId: current.view.commandId, ordinal: current.ordinal, atMs: current.atMs, resolution: port.renderResolution(parts), chain,
-  };
-  return settle(state, { kind: "command", commandId: answer.commandId, digest: current.item.digest, answer });
+  const answer = { commandId: current.view.commandId, ordinal: current.ordinal, atMs: current.atMs, resolution: port.renderResolution(parts), chain };
+  return { ...state, current: { ...current, command: null, view: null, routes: [], summaries: [],
+    phase: { kind: "record", record: { digest: current.item.digest, answer } } } };
 }
 
 function rejected<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, code: string): IngressState<M> {
@@ -811,8 +772,11 @@ function scoped<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>):
   return withPhase(state, view.executions ? { kind: "messageScan" } : { kind: "messageStarts" });
 }
 
-/** Take the next queued item at `atMs`: a command takes the next ordinal, and a repeated one answers from the ledger. */
-function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>, atMs: number): IngressState<M> {
+/**
+ * Take the next queued item at `atMs`: a command takes the next ordinal. One whose identifier the ledger still holds is
+ * answered from it, and any other looks for its record first.
+ */
+function take<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, atMs: number): IngressState<M> {
   const [item, ...queue] = state.queue;
   if (item === undefined) return state;
   const base = { ...state, queue };
@@ -821,36 +785,37 @@ function take<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state
   }
   const { view, command } = port.decodeCommand(item.commandKind, item.command);
   const ordinal = state.ordinal + 1;
-  const started = { ...base, ordinal, current: { item, ordinal, atMs, command, view, phase: { kind: "messageScan" } as Phase<M>, routes: [], reached: 0, summaries: [], named: null } };
-  const recorded = firstRecorded(state, (entry) => entry.commandId === view.commandId);
-  if (recorded !== null) {
-    // A repeated command still held answers its recorded resolution and changes nothing (population contract §7).
-    if (recorded.digest !== item.digest) return rejected(port, started, "command-content-mismatch");
-    const answer = { ...recorded.answer, ordinal, atMs };
-    return settle(started, { kind: "command", commandId: view.commandId, digest: item.digest, answer });
-  }
+  const started = { ...base, ordinal, current: { item, ordinal, atMs, command, view, phase: { kind: "recall" } as Phase<M>, routes: [], reached: 0, summaries: [], named: null } };
+  const held = firstHeld(state, view.commandId, item.digest);
+  return held === null ? started : settle(started, repeated(port, held, item, ordinal, atMs));
+}
+
+/** The first step of the command in flight, whose identifier is `_unrecorded`. */
+function begun<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, _unrecorded: Unrecorded): IngressState<M> {
+  const { view, command } = inFlight(state);
+  if (view === null || command === null) throw new TypeError("only a command begins");
   switch (view.kind) {
     case "publish": {
       const refusal = port.publicationRefusal(readingsOf(port, state), command);
-      if (refusal !== null) return resolve(port, started, refusal);
-      return selected(port, started, view.definition);
+      if (refusal !== null) return resolve(port, state, refusal);
+      return selected(port, state, view.definition);
     }
     // The kernel refuses a broadcast's and an evaluation's form before anything else, as a publication's.
     case "broadcast": {
       const refusal = port.broadcastRefusal(command);
-      if (refusal !== null) return resolve(port, started, refusal);
-      return withPhase(started, { kind: "broadcastScan" });
+      if (refusal !== null) return resolve(port, state, refusal);
+      return withPhase(state, { kind: "broadcastScan" });
     }
     case "evaluateConditions": {
       const refusal = port.evaluationRefusal(command);
-      if (refusal !== null) return resolve(port, started, refusal);
-      return selected(port, started, view.definition);
+      if (refusal !== null) return resolve(port, state, refusal);
+      return selected(port, state, view.definition);
     }
     case "timerStart":
       // A registered deployment's summary is in its Workflow: the check reads it first (`timerDeployment`).
-      return isRegistered(state, view.deploymentId) ? withPhase(started, { kind: "timerDeployment" }) : timerChecked(port, started, null, []);
+      return isRegistered(state, view.deploymentId) ? withPhase(state, { kind: "timerDeployment" }) : timerChecked(port, state, null, []);
     case "overrideJobPriority":
-      return resolve(port, started, { kind: "unsupported", code: view.code });
+      return resolve(port, state, { kind: "unsupported", code: view.code });
   }
 }
 
@@ -983,13 +948,17 @@ export function advance<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFr
   for (;;) {
     if (state.current === null) {
       if (state.queue.length === 0) return [state, null];
-      state = settledFit(frame, state, take(port, frame, state, atMs));
+      state = settledFit(frame, state, take(port, state, atMs));
       continue;
     }
     const current = state.current;
     const phase = current.phase;
     const view = current.view;
     switch (phase.kind) {
+      case "recall":
+        return [state, { kind: "readRecord", commandId: view?.commandId ?? "" }];
+      case "record":
+        return [state, { kind: "writeRecord", record: phase.record }];
       case "intents": {
         if (current.item.kind !== "emit") throw new TypeError("only an emit reads intents");
         return [state, { kind: "readIntents", workflowId: current.item.reference.workflowId, revision: current.item.reference.revision }];
@@ -1089,8 +1058,8 @@ function overBudget<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<
 }
 
 /** The command in flight refused with `code` before it reached a receiver, as its Run could not hold its fan-out. */
-export function refuseUnreached<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>, code: string): IngressState<M> {
-  return settledFit(frame, state, rejected(port, state, code));
+export function refuseUnreached<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, code: string): IngressState<M> {
+  return rejected(port, state, code);
 }
 
 /** The fan-out in flight stopped at the receiver it was about to reach, which records `code`; what it reached stays. */
@@ -1117,6 +1086,16 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
   const capacity = receivers;
   if (given.kind === "historyBudget") return overBudget(port, state, given.least);
   switch (phase.kind) {
+    case "recall": {
+      if (given.kind !== "record" || current.item.kind !== "command") break;
+      const found = lookedUpRecord(given);
+      return "unrecorded" in found ? begun(port, state, found.unrecorded)
+        : settle(state, repeated(port, found, current.item, current.ordinal, current.atMs));
+    }
+    case "record": {
+      if (given.kind !== "recorded") break;
+      return settle(state, firstSettled(phase.record, given));
+    }
     case "intents": {
       if (given.kind !== "intents" || current.item.kind !== "emit") break;
       const machine = port.cascadeBegin(current.item.reference.commandId, given.instanceId ?? "", given.instanceId === null ? [] : given.intents, capacity);

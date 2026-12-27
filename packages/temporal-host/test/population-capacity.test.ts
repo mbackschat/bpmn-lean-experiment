@@ -98,6 +98,8 @@ test("a Timer start fires though the ingress has no byte of room", async () => {
     readDeployment: { kind: "deployment", summary: (memory as unknown as { summaries: ReadonlyMap<number, Wire> }).summaries.get(1)! },
     readRegistry: { kind: "registry", records: memory.keyShards.map(keys.keyShardRecords).find((held) => held.keys.length > 0)! },
     start: { kind: "reached", outcome: { kind: "committed", instanceId: "i", intents: [] } },
+    readRecord: { kind: "record", record: null },
+    writeRecord: { kind: "recorded" },
   };
   const asked: string[] = [];
   while (state.ledger.length === memory.ingress.ledger.length) {
