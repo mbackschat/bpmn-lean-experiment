@@ -50,4 +50,19 @@ These models separate which thrower at a busy called root lets the Call's output
 | [multi-instance-thrower-at-busy-root](multi-instance-thrower-at-busy-root.scenario.json) | busy-root-multi-instance-thrower | The same schedule with a Multi-Instance thrower. The result carries the Call's output at the caller (`progress` is `a`), which a thrower that is no scope would not pass at a busy root. It does not carry that the root was busy: the thrower's failure, the catch and the cancel of `UserTask_Frame` all end inside the start's closure, so no command boundary shows `UserTask_Frame` open. The kernel test [propagation-called-root.test.ts](../../../packages/kernel/test/propagation-called-root.test.ts) ("a raising Multi-Instance Service Task at a busy called root passes the Call's outputs") guards that premise, and the scope and compensation thrower schedules above show the busy root with `UserTask_Frame` open after the start. |
 | [escalation-beside-parked-join-arrival](escalation-beside-parked-join-arrival.scenario.json) | busy-root-parked-join | The Process starts with `seed` `a`, so the Escalation is thrown while the first branch waits at the join; `UserTask_Recover` writes `progress` and `UserTask_AfterBuild` completes. |
 
+## External-task and plain throwers
+
+Both models keep the root `Process_Assembly` and the `Process_Build` of [busy-root-scope-thrower](busy-root-scope-thrower.bpmn), with no parameters on `ServiceTask_Wire`, and give `UserTask_Recover` the input parameter `seen` = `${progress}`, which shows what the catching Event Sub-Process reads.
+
+| Model | Thrower |
+|---|---|
+| [busy-root-external-thrower](busy-root-external-thrower.bpmn) | `ServiceTask_Wire` as an external task of topic `wire`, not async. CIB makes an external task a scope (`BpmnParse.java:2556`). |
+| [busy-root-plain-thrower](busy-root-plain-thrower.bpmn) | The async delegated `ServiceTask_Wire` with no boundary event, which is no scope. |
+
+| Schedule | Model | Case it separates |
+|---|---|---|
+| [external-thrower-at-busy-root](external-thrower-at-busy-root.scenario.json) | busy-root-external-thrower | The Process starts with `seed` `a`; the worker reports the BPMN Error `PART_FAILED` while `UserTask_Frame` is open; `UserTask_Recover` writes `progress` and `UserTask_AfterBuild` completes. |
+| [plain-thrower-at-busy-root](plain-thrower-at-busy-root.scenario.json) | busy-root-plain-thrower | The control: the same schedule, the Error thrown by the delegate of a thrower that is no scope. |
+| [reporting-external-thrower-at-busy-root](reporting-external-thrower-at-busy-root.scenario.json) | busy-root-external-thrower | The worker's report hands over `progress` `reported`, which CIB sets before it searches for the catcher (`ExternalTaskEntity.java:424-437`): `seen` shows what the Sub-Process reads and the caller's `progress` what the Call passed. `UserTask_Recover` writes nothing. |
+
 Called instances are addressed by the kernel's derived identifier; the nested one carries the identifier of its caller. The schedules carry no expected variables, route or Process state; the retained CIB evidence is the answer.
