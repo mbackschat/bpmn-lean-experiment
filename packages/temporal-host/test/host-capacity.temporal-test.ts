@@ -10,8 +10,9 @@
  * drain and continues as new; a start whose Signal is deferred, whose caller's next population command waits behind it;
  * an ingress continuing as new while a hand-off is deferred, which hands it back for its successor Run to deliver
  * exactly once; under a lowered Event History budget, a broadcast rolling over before its scan and a publication
- * refused uncommitted before it; an ingress Run that ends under deployers who never pause; and a burst of commands past
- * the server's limit on one execution's unfinished Updates, each answered. The memory host finds each exact knob (`memory-host-capacity.test.ts`), since it judges candidates
+ * refused uncommitted before it; an ingress Run that ends under deployers who never pause; a burst of commands past
+ * the server's limit on one execution's unfinished Updates, each answered; and a population command sent again once the
+ * ingress forgot it, answered from its record while Temporal retains that, at the widest and terminated. The memory host finds each exact knob (`memory-host-capacity.test.ts`), since it judges candidates
  * with the Workflow's own measure.
  */
 import assert from "node:assert/strict";
@@ -38,8 +39,15 @@ import * as fx from "./fixtures/capacity-journey.ts";
 import { Order, inAWord, orderInstances, orderProgram, orderPublication, reachedBy, reachedTask, recall } from "./fixtures/order-burst.ts";
 
 const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as typeof import("../src/not-taken.ts");
-const { populationIngressWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
-  typeof import("../src/population-address.ts");
+const { commandRecordWorkflowId, populationCommandDigest, populationIngressWorkflowId } =
+  await import(new URL("../dist/population-address.js", import.meta.url).href) as typeof import("../src/population-address.ts");
+const { commandRecordMemo, readCommandRecord } = await import(new URL("../dist/population-client.js", import.meta.url).href) as
+  typeof import("../src/population-client.ts");
+const { commandRecordWorkflowType } = await import(new URL("../dist/population-contract.js", import.meta.url).href) as
+  typeof import("../src/population-contract.ts");
+const { emptyIngress } = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
+const { answerReserve, restingIngressBytes } = await import(new URL("../dist/population-carry.js", import.meta.url).href) as
+  typeof import("../src/population-carry.ts");
 
 const { inputLedgerReserveBytes } = await import(new URL("../dist/input-ledger.js", import.meta.url).href) as
   typeof import("../src/input-ledger.ts");
@@ -593,4 +601,86 @@ test("a burst of thirty commands, past the ten unfinished Updates Temporal allow
     }
     await burst;
   }
+});
+
+/** A population `label` with the orders that go on once their Message arrives deployed, whose ingress has `ledger` bytes for settled commands. */
+async function forgetful(label: string, ledger: number, rolloverEvents: number) {
+  const population = `${label}-${randomUUID()}`;
+  const config = external(null);
+  const frame = { population, config, rolloverEvents, continuationBytes: 0, historyBytes: 0, queryBytes: chainCapacity.queryBytes };
+  const ingress = new PopulationClient(environment.client, taskQueue, population, config, rolloverEvents,
+    restingIngressBytes(frame, emptyIngress) + answerReserve(frame) + ledger);
+  const program = await orderProgram(Order.GoesOn);
+  const deployed = await ingress.registerDeployment({ deploymentRequestId: "orders", digest: "d", program });
+  assert.ok("deploymentId" in deployed, JSON.stringify(deployed));
+  const { deploymentId } = deployed;
+  /** Starts an instance that waits for the Message of order 0. */
+  const start = async (): Promise<string> => {
+    const [{ start: stimulus } = assert.fail()] = orderInstances(1, 0);
+    const id = workflowId(label);
+    assert.equal((await client.start({ workflowId: id, program, config, population: { population, deploymentId },
+      start: { ...stimulus as Record<string, JsonValue>, instanceId: id } })).outcome, "committed");
+    return id;
+  };
+  const waits = async (id: string): Promise<readonly string[] | undefined> => (await client.hostView(id)).view?.openWaits.map((wait) => wait.id.elementId);
+  const handle = environment.client.workflow.getHandle(populationIngressWorkflowId(population));
+  return { population, ingress, start, waits, handle };
+}
+
+const resolutionOf = (answer: Awaited<ReturnType<PopulationClient["command"]>>): JsonValue =>
+  "refused" in answer ? assert.fail(answer.refused) : answer.resolution;
+
+test("a command sent again after the ingress rolled over without it is answered from its record, and acts again only once Temporal removed that", async (context) => {
+  const { population, ingress, start, waits, handle } = await forgetful("record", 1_500, 200);
+  const publication = orderPublication(0, "again");
+  const one = await start();
+  const first = await ingress.command("publish", publication);
+  assert.equal(inAWord(first), "committed");
+  assert.deepEqual(await waits(one), [reachedTask]);
+  const two = await start();
+  const waiting = await waits(two);
+  const firstRun = (await handle.describe()).runId;
+  const spent: number[] = [];
+  for (let other = 1; (await handle.query("populationResult", "again", null) as { readonly kind: string }).kind !== "unknown"; other += 1) {
+    assert.ok(other < 60, "the ingress forgets the command");
+    const before = await handle.describe();
+    const startedAt = performance.now();
+    assert.equal(inAWord(await ingress.command("publish", orderPublication(other + 100))), "noMatch");
+    const after = await handle.describe();
+    if (after.runId === before.runId) spent.push(after.historyLength - before.historyLength, Math.round(performance.now() - startedAt));
+  }
+  context.diagnostic(`events and milliseconds of each publication that reached nobody: ${JSON.stringify(spent)}`);
+  assert.notEqual((await handle.describe()).runId, firstRun);
+  assert.deepEqual(resolutionOf(await ingress.command("publish", publication)), resolutionOf(first));
+  assert.deepEqual(await waits(two), waiting, "nobody else is reached");
+
+  // The retention timer deletes a closed Workflow as this call does; a Namespace's least retention is far past a test's time.
+  const record = commandRecordWorkflowId(population, "again");
+  await environment.client.workflowService.deleteWorkflowExecution({ namespace: environment.namespace ?? "default", workflowExecution: { workflowId: record } });
+  await until("the record's removal", () => readCommandRecord(environment.client, population, "again"), (found) => found === null);
+  for (let other = 100; (await handle.query("populationResult", "again", null) as { readonly kind: string }).kind !== "unknown"; other += 1) {
+    assert.ok(other < 160, "the ingress forgets the repeat");
+    await ingress.command("publish", orderPublication(other + 100));
+  }
+  assert.deepEqual(await ingress.result("again"), { kind: "unknown" });
+  assert.equal(inAWord(await ingress.command("publish", publication)), "committed");
+  assert.deepEqual(await waits(two), [reachedTask], "past its retention the same command is a new one");
+});
+
+test("a record of the widest answer, its Workflow terminated and never run, still answers its command", async () => {
+  const { population, ingress, start, waits } = await forgetful("record-wide", 200_000, 10_000);
+  const publication = orderPublication(0, "wide");
+  const waitsAt = await start();
+  const before = await waits(waitsAt);
+  const answer = (pad: number) => ({ commandId: "wide", ordinal: 1, atMs: 0, resolution: { kind: "unsupported", code: "x".repeat(pad) }, chain: null });
+  const widest = answer(chainCapacity.queryBytes - canonicalBytes({ kind: "settled", answer: answer(0) }));
+  // No Worker serves this Task Queue, so the record stays open until it is terminated.
+  const record = await environment.client.workflow.start(commandRecordWorkflowType, {
+    workflowId: commandRecordWorkflowId(population, "wide"), taskQueue: `${taskQueue}-unserved`, workflowIdReusePolicy: "REJECT_DUPLICATE",
+    args: [{ population }], memo: commandRecordMemo({ digest: populationCommandDigest("publish", publication), answer: widest }),
+  });
+  await record.terminate("an operator ended it");
+  assert.deepEqual(await ingress.result("wide"), { kind: "settled", answer: widest });
+  assert.deepEqual(resolutionOf(await ingress.command("publish", publication)), widest.resolution);
+  assert.deepEqual(await waits(waitsAt), before, "the publication acts on nothing");
 });
