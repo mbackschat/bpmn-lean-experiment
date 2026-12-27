@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -29,6 +31,8 @@ const refused = [
   "bash scripts/verify.sh runtime",
   "(zsh ./scripts/verify.sh) &",
   "docker ps",
+  "ulimit -t unlimited; node search.ts 0 4000",
+  "ulimit -St 900 && node search.ts 0 4000",
 ];
 const allowed = [
   "git status --short",
@@ -42,6 +46,7 @@ const allowed = [
   "grep -n 'node --test scripts/*.test.ts' docs/x.md",
   "cat <<'EOF' > n.md\nnode --test scripts/*.test.ts\nEOF\nls",
   "bash -n scripts/verify.sh && sh -n scripts/lake.sh",
+  "ulimit -s 65520; node probe.ts",
 ];
 
 test("the session hook refuses every full build and suite, and lets targeted work run", () => {
@@ -50,6 +55,19 @@ test("the session hook refuses every full build and suite, and lets targeted wor
   const answers = JSON.parse(answered.stdout) as readonly (string | null)[];
   assert.deepEqual(refused.filter((_, position) => answers[position] === null), []);
   assert.deepEqual(allowed.filter((_, position) => answers[refused.length + position] !== null), []);
+});
+
+test("every command of a session runs under a budget of processor time", () => {
+  const folder = mkdtempSync(join(tmpdir(), "run-guard-"));
+  try {
+    const file = join(folder, "environment.sh");
+    assert.equal(spawnSync("python3", ["-I", guard, "environment"], { env: { ...process.env, CLAUDE_ENV_FILE: file } }).status, 0);
+    for (const shell of ["bash", "zsh"].filter((name) => spawnSync(name, ["-c", ":"]).status === 0)) {
+      assert.equal(spawnSync(shell, ["-c", `. ${file}; ulimit -t`], { encoding: "utf8" }).stdout, "300\n", shell);
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test("inside Node, a hidden suite and a second test run end before their first test", () => {

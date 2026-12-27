@@ -2,7 +2,8 @@
 
 `hook` (PreToolUse) refuses a command that starts one before it runs, and starts the watchdog if none is alive.
 `environment` (SessionStart) loads `no-full-tests.cts` into every Node process of the session, which refuses a test suite that a
-script hides; the wrappers `lake.sh` and `pnpm.sh` refuse theirs themselves.
+script hides, and gives every process a budget of processor time, since no name tells a batch of a script's own (2026-12-27: a
+search over thousands of seeds); the wrappers `lake.sh` and `pnpm.sh` refuse theirs themselves.
 `watch` is only the last safety net: every two seconds it looks at the session's processes, scripts and detached ones included, and
 stops a full Lean build or work above the CPU limit.
 `check` answers a JSON list of commands with the refusals, for the test.
@@ -12,7 +13,7 @@ import json, os, re, shlex, signal, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = f"/tmp/bpmn-lean-experiment-{os.getuid()}.run-guard"
 LOG = STATE + ".log"
-FILES, CPU, STEP = 5, 200.0, 2.0
+FILES, CPU, STEP, BUDGET = 5, 200.0, 2.0, 300
 OWN = re.compile(r"run_guard|ccstatusline|watch_inbox|session-memwatch|mailbox\.py")
 SUITES = re.compile(r"(^|/)(verify|with-postgresql-18|test-cibseven-oracle)\.sh$|^(mvn|docker|temporal|playwright)$")
 PNPM_FULL = re.compile(r"^(test(:.*)?|verify.*|build|build:(verification-typescript|release.*|showcase.*|platform-(checkpoint|foundation|postgresql))|replace:.*|walkthrough:.*)$")
@@ -44,6 +45,7 @@ def lean_full(words):
 def refusal(command):
     body = re.sub(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?\n\s*\2(?=\n|$)", r"\3", command, flags=re.S)
     if re.search(r"\b(unset\s+NODE_OPTIONS|NODE_OPTIONS=|BPMN_ALLOWED_TEST_RUN=)", body): return "NODE_OPTIONS carries the block on test suites"
+    if re.search(r"\bulimit\b[^;&|\n]*-\w*t|\bulimit\b[^;&|\n]*unlimited", body): return "the budget of processor time stands"
     lexer = shlex.shlex(body, posix=True, punctuation_chars=";&|()\n")
     lexer.whitespace, lexer.commenters = " \t\r", ""
     lexer.whitespace_split = True
@@ -155,7 +157,7 @@ if __name__ == "__main__":
     elif sys.argv[1] == "check": print(json.dumps([refusal(command) for command in json.load(sys.stdin)]))
     elif sys.argv[1] == "environment":
         preload = shlex.quote("--require=" + os.path.join(HERE, "no-full-tests.cts"))
-        with open(os.environ["CLAUDE_ENV_FILE"], "a") as file: file.write(f'case "${{NODE_OPTIONS:-}}" in *no-full-tests.cts*) ;; *) export NODE_OPTIONS="${{NODE_OPTIONS:-}} "{preload} ;; esac\n')
+        with open(os.environ["CLAUDE_ENV_FILE"], "a") as file: file.write(f'case "${{NODE_OPTIONS:-}}" in *no-full-tests.cts*) ;; *) export NODE_OPTIONS="${{NODE_OPTIONS:-}} "{preload} ;; esac\nulimit -t {BUDGET}\n')
     else:
         data = json.load(sys.stdin); given = data.get("tool_input") or {}
         command = given.get("command") if data.get("tool_name") in ("Bash", "Monitor") else None
