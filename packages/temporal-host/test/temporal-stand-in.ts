@@ -125,6 +125,11 @@ interface Update {
   readonly answer: (outcome: Settled) => void;
 }
 
+type UpdateWithStart = Readonly<{
+  args?: readonly unknown[]; updateId?: string;
+  startWorkflowOperation: { readonly workflowTypeOrFunc: string; readonly options: Readonly<Record<string, unknown>> };
+}>;
+
 /** What a Run is told about itself; a test may set the last three. */
 export interface RunInfo {
   readonly workflowId: string;
@@ -365,26 +370,29 @@ export class TemporalStandIn {
         }
       },
     });
+    /** The client's wait for the outcome of an accepted Update is one call with the request here, `waitForStage` or not. */
+    const startUpdate = async (definition: Definition, { args = [], updateId = this.fresh("update"), startWorkflowOperation }: UpdateWithStart) => {
+      const { workflowTypeOrFunc: type, options } = startWorkflowOperation;
+      const requestId = this.fresh("request");
+      let run: Run | undefined;
+      const settled = await this.exchange(`${definition.name} ${this.begun(type, options)}`, () => {
+        run = this.begin(type, options, updateId, requestId);
+        return { outcome: this.admit(run, definition.name, args, updateId) };
+      }).then((value) => ({ value }), (error: unknown) => ({ error }));
+      if ("error" in settled && !(settled.error instanceof WorkflowUpdateFailedError)) throw settled.error;
+      return { updateId, workflowId: run?.info.workflowId, workflowRunId: run?.info.runId, result: async () => {
+        if ("error" in settled) throw settled.error;
+        return settled.value;
+      } };
+    };
     const workflow = overQueryService({
       getHandle: handle,
       start: (type: string, options: Readonly<Record<string, unknown>>, requestId = this.fresh("request")) => this.exchange(`start ${this.begun(type, options)}`, () => {
         this.begin(type, options, null, requestId);
         return { outcome: undefined };
       }),
-      executeUpdateWithStart: (definition: Definition, { args = [], updateId = this.fresh("update"), startWorkflowOperation }: Readonly<{
-        args?: readonly unknown[]; updateId?: string;
-        startWorkflowOperation: { readonly workflowTypeOrFunc: string; readonly options: Readonly<Record<string, unknown>>; workflowHandle: () => Promise<unknown> };
-      }>) => {
-        const { workflowTypeOrFunc: type, options } = startWorkflowOperation;
-        const requestId = this.fresh("request");
-        // The SDK's operation tells the Run once a response named it (`_updateWithStartHandler`).
-        startWorkflowOperation.workflowHandle = () => Promise.reject(new Error("no response named the Run"));
-        return this.exchange(`${definition.name} ${this.begun(type, options)}`, () => {
-          const run = this.begin(type, options, updateId, requestId);
-          startWorkflowOperation.workflowHandle = async () => ({ workflowId: run.info.workflowId, firstExecutionRunId: run.info.firstExecutionRunId });
-          return { outcome: this.admit(run, definition.name, args, updateId) };
-        });
-      },
+      startUpdateWithStart: startUpdate,
+      executeUpdateWithStart: async (definition: Definition, options: UpdateWithStart) => (await startUpdate(definition, options)).result(),
     }, (query) => this.queried(query));
     // The service itself throws the call's own error, which the SDK's handles turn into theirs.
     const workflowService = {

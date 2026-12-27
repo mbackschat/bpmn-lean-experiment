@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ApplicationFailure, WorkflowNotFoundError, WorkflowUpdateFailedError, type Client } from "@temporalio/client";
+import { ApplicationFailure, Client, WorkflowNotFoundError, WorkflowUpdateFailedError, defaultPayloadConverter } from "@temporalio/client";
 
 const { ProcessClient } = await import(new URL("../dist/client.js", import.meta.url).href) as typeof import("../src/client.ts");
 const { textPage } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
@@ -41,11 +41,8 @@ function chainClient(view: object | null, settle: () => Promise<number>, { resul
     workflow: {
       start: async () => handle(),
       getHandle: (_workflowId: string, runId?: string) => handle(runId),
-      executeUpdateWithStart: (_update: unknown, { startWorkflowOperation }: { startWorkflowOperation: { workflowHandle: () => Promise<unknown> } }) => {
-        // As the SDK's client resolves it, by the response that names the Run or by the failure without one.
-        startWorkflowOperation.workflowHandle = () => began === null ? Promise.reject(new Error("no response")) : Promise.resolve({ firstExecutionRunId: began });
-        return settle();
-      },
+      // As the SDK's client answers, by a handle that names the Run or by the failure without one.
+      startUpdateWithStart: () => began === null ? settle() : Promise.resolve({ workflowRunId: began, result: settle }),
     },
   } as unknown as Client;
 }
@@ -79,6 +76,25 @@ test("a start whose settle Update fails is answered by the Run it began alone, n
       await assert.rejects(new ProcessClient(client, "queue").start(request), began === null ? /its Run is not known/u : WorkflowNotFoundError);
     }
   }
+});
+
+// The stand-ins answer what a test's author believes the SDK answers; here its own client names the Run a start began.
+test("a start that did not commit answers the verdict of the Run the SDK's client says it began", async () => {
+  const result = { kind: ResultKind.NotStarted, outcome: "rejected", code: "kernel-refusal" };
+  const asked: unknown[] = [];
+  const began = { workflowId: "W", runId: "R" };
+  const client = new Client({ connection: { workflowService: {
+    executeMultiOperation: async () => ({ responses: [{ startWorkflow: { runId: "R", started: true } }, { updateWorkflow: {
+      stage: 3, updateRef: { workflowExecution: began },
+      outcome: { failure: { message: "start-not-committed", applicationFailureInfo: { type: rejectionType, nonRetryable: true } } },
+    } }] }),
+    getWorkflowExecutionHistory: async ({ execution }: { readonly execution: unknown }) => {
+      asked.push(execution);
+      return { history: { events: [{ workflowExecutionCompletedEventAttributes: { result: { payloads: [defaultPayloadConverter.toPayload(result)] } } }] } };
+    },
+  } } as never });
+  assert.deepEqual(await new ProcessClient(client, "queue").start(request), { outcome: "rejected", code: "kernel-refusal", revision: null });
+  assert.deepEqual(asked, [began]);
 });
 
 test("a start that did not commit answers the chain's own verdict without a Query", async () => {

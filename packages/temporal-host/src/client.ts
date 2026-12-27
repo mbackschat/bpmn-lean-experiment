@@ -193,9 +193,12 @@ export class ProcessClient implements ProcessHost {
       ...(request.memo === undefined ? {} : { memo: request.memo }),
     });
     let failure: unknown;
+    let begun: string | undefined;
     try {
-      const revision = await this.client.workflow.executeUpdateWithStart(settleUpdate, { startWorkflowOperation });
-      return { outcome: "committed", code: null, revision };
+      // The Update's handle names the Run; the operation's own Workflow handle keeps it to itself (SDK 1.27.0, `_startUpdateWithStart`).
+      const settle = await this.client.workflow.startUpdateWithStart(settleUpdate, { startWorkflowOperation, waitForStage: "ACCEPTED" });
+      begun = settle.workflowRunId;
+      return { outcome: "committed", code: null, revision: await settle.result() };
     } catch (error) {
       if (error instanceof WorkflowExecutionAlreadyStartedError) {
         return { outcome: "rejected", code: "workflow-already-started", revision: null };
@@ -206,21 +209,20 @@ export class ProcessClient implements ProcessHost {
       // Except that the start committed nothing. A Query would replay its whole step on the closed Run (TD-008).
       if (error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
           error.cause.type === rejectionType && error.cause.message === startNotCommitted) {
-        return await refusedStart(await this.begunRun(request.workflowId, startWorkflowOperation, failure));
+        return await refusedStart(this.begunRun(request.workflowId, begun, failure));
       }
     }
-    const run = await this.begunRun(request.workflowId, startWorkflowOperation, failure);
+    const run = this.begunRun(request.workflowId, begun, failure);
     const snapshot = await hostViewOf(run);
     if (snapshot.view === null) return await refusedStart(run);
     if (!snapshot.startAnswered) throw new Error(`the start of ${request.workflowId} committed and is not confirmed: its waits or Signals have no answer`, { cause: failure });
     return { outcome: "committed", code: null, revision: snapshot.revision };
   }
 
-  /** The Run `start` began, by the server's answer; without one its outcome is unknown, which `failure` caused. */
-  private async begunRun(workflowId: string, start: WithStartWorkflowOperation<ProcessWorkflow>, failure: unknown): Promise<WorkflowHandle<ProcessWorkflow>> {
-    const begun = await start.workflowHandle().catch(() => null) as { readonly firstExecutionRunId?: string } | null;
-    if (!begun?.firstExecutionRunId) throw new Error(`the outcome of the start of ${workflowId} is unknown: its Run is not known`, { cause: failure });
-    return this.client.workflow.getHandle<ProcessWorkflow>(workflowId, begun.firstExecutionRunId);
+  /** The Run a start began, `runId` by the server's answer; without one its outcome is unknown, which `failure` caused. */
+  private begunRun(workflowId: string, runId: string | undefined, failure: unknown): WorkflowHandle<ProcessWorkflow> {
+    if (!runId) throw new Error(`the outcome of the start of ${workflowId} is unknown: its Run is not known`, { cause: failure });
+    return this.client.workflow.getHandle<ProcessWorkflow>(workflowId, runId);
   }
 
   command(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult> {
