@@ -15,9 +15,12 @@ import {
 import {
   IncidentActionOperation,
   IncidentActionView,
+  incidentActionLabel,
   incidentActionView,
+  refusedIncidentActionMessage,
   retainedIncidentActionLabel,
 } from "./incident-action-operation.ts";
+import type { IncidentActionRefusal } from "./incident-action-operation.ts";
 import { incidentDetailPresentation } from "./incident-workspace-presentation.ts";
 import { IncidentAuditPanel } from "./incident-audit-panel.tsx";
 import { InteractionLabels } from "./incident-collection.tsx";
@@ -41,7 +44,7 @@ export type IncidentDetailWorkspaceProps = Readonly<{
 type ActionNotice = Readonly<{
   message: string;
   retryable: boolean;
-  view: IncidentActionView | "pending" | "transportFailure" | "verificationUnavailable";
+  view: IncidentActionView | "pending" | "refused" | "transportFailure" | "verificationUnavailable";
 }>;
 
 export function IncidentDetailWorkspace({
@@ -91,7 +94,7 @@ export function IncidentDetailWorkspace({
   async function submitRetained(kind: IncidentActionRequest["kind"]): Promise<void> {
     setBusy(true);
     setActionNotice({
-      message: `${interactionLabelFromKind(kind)} pending.`,
+      message: `${incidentActionLabel(kind)} pending.`,
       retryable: false,
       view: "pending",
     });
@@ -100,7 +103,7 @@ export function IncidentDetailWorkspace({
       await handleResult(result);
     } catch (cause: unknown) {
       setActionNotice({
-        message: `${interactionLabelFromKind(kind)} outcome is unknown after a transport failure. Submit the exact action again. ${errorMessage(cause)}`,
+        message: `${incidentActionLabel(kind)} outcome is unknown after a transport failure. Submit the exact action again. ${errorMessage(cause)}`,
         retryable: true,
         view: "transportFailure",
       });
@@ -109,18 +112,18 @@ export function IncidentDetailWorkspace({
     }
   }
 
-  async function handleResult(result: IncidentActionResult): Promise<void> {
+  async function handleResult(result: IncidentActionResult | IncidentActionRefusal): Promise<void> {
     switch (result.state) {
       case "committed":
         onRetentionChange(false);
         setRetainedKind(null);
         onCommitted(
-          `${interactionLabelFromKind(result.interaction.kind)} action ${result.actionId} committed for incident ${incidentIdentityLabel(current)}.`,
+          `${incidentActionLabel(result.interaction.kind)} action ${result.actionId} committed for incident ${incidentIdentityLabel(current)}.`,
         );
         return;
       case "indeterminate":
         setActionNotice({
-          message: `${interactionLabelFromKind(result.interaction.kind)} outcome is indeterminate. Submit the exact action again.`,
+          message: `${incidentActionLabel(result.interaction.kind)} outcome is indeterminate. Submit the exact action again.`,
           retryable: true,
           view: IncidentActionView.Indeterminate,
         });
@@ -129,6 +132,11 @@ export function IncidentDetailWorkspace({
         onRetentionChange(false);
         setRetainedKind(null);
         await handleRejection(result);
+        return;
+      case "refused":
+        onRetentionChange(false);
+        setRetainedKind(null);
+        await showCurrentIncident(refusedIncidentActionMessage(result), "refused");
         return;
     }
   }
@@ -144,17 +152,25 @@ export function IncidentDetailWorkspace({
       });
       return;
     }
+    await showCurrentIncident(
+      `${incidentActionLabel(result.interaction.kind)} rejected with ${result.engineResult.outcome}.`,
+      incidentActionView(result, true),
+    );
+  }
+
+  /** Shows an ended action beside the incident as it is published now, or without it when that cannot be read. */
+  async function showCurrentIncident(ended: string, view: ActionNotice["view"]): Promise<void> {
     try {
       const refreshed = await api.getIncident(current.incident.id);
       setCurrent(refreshed);
       setActionNotice({
-        message: `${interactionLabelFromKind(result.interaction.kind)} rejected with ${result.engineResult.outcome}. This incident is still current.`,
+        message: `${ended} This incident is still current.`,
         retryable: false,
-        view: incidentActionView(result, true),
+        view,
       });
     } catch (cause: unknown) {
       setActionNotice({
-        message: `Rejected; the current incident could not be confirmed. ${errorMessage(cause)}`,
+        message: `${ended} The current incident could not be confirmed. ${errorMessage(cause)}`,
         retryable: false,
         view: "verificationUnavailable",
       });
@@ -341,6 +357,7 @@ function noticeClass(notice: ActionNotice): string {
       return styles.warning!;
     case IncidentActionView.RejectedCurrent:
     case IncidentActionView.RejectedNoLongerCurrent:
+    case "refused":
     case "verificationUnavailable":
       return styles.error!;
   }
@@ -349,15 +366,6 @@ function noticeClass(notice: ActionNotice): string {
 function incidentIdentityLabel(incident: PublicIncident): string {
   const { effectId } = incident.incident.id;
   return `${effectId.processInstanceId} / ${effectId.elementId} / activation ${effectId.activation} / generation ${incident.incident.id.generation}`;
-}
-
-function interactionLabelFromKind(kind: IncidentActionRequest["kind"]): string {
-  switch (kind) {
-    case "retryIncident":
-      return "Retry";
-    case "cancelIncidentProcess":
-      return "Cancel Process";
-  }
 }
 
 function queueFocus(element: HTMLElement | null): void {
