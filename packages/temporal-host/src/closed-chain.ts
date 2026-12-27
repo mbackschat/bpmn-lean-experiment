@@ -80,7 +80,11 @@ export async function committedBy<T>(client: Client, workflowId: string, ask: ()
   }
 }
 
-/** The chain's last Run when it closed for good, else `null`. */
+/**
+ * The chain's last Run when it closed for good, else `null`. It reads forward to the first completed Workflow Task and
+ * leaves no place for another attempt: few Events stand there, but that bounds their count and not the time they take,
+ * so an attempt that cannot read them within its own begins again at the first, however often it is made (`keptStart` too).
+ */
 async function lastRunClosed(client: Client, workflowId: string): Promise<ClosedRun | null> {
   // One Run is judged and read: a Reset may give the chain another meanwhile, whose argument says nothing of what it took.
   const { runId, status } = await client.workflow.getHandle(workflowId).describe();
@@ -107,6 +111,7 @@ async function lastRunClosed(client: Client, workflowId: string): Promise<Closed
  * is left for another attempt, since a reader ends with that one Task, which schedules no more than `pendingActivities`
  * Activities and `pendingTimers` Timers (`capacity.ts`). Beside them stand the Updates in flight and what Temporal records
  * of the Activities, in all a few hundred Events; only Signals or cancellations sent by somebody else could add to them.
+ * That bounds their count, not the time a slow server takes for them.
  */
 async function keptStart(client: Client, workflowId: string, runId: string): Promise<ReachOutcome | undefined> {
   let tasked = false;

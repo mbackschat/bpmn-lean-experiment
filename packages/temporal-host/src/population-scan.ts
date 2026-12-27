@@ -8,6 +8,7 @@
 import { defaultBounds } from "@bpmn-lean/kernel";
 
 import { canonicalBytes } from "./capacity.js";
+import { answeredFirst, askedTogether } from "./population-attempt.js";
 import type { Answer, ChainSignals } from "./population.js";
 import { bothLost, type AskedDeployments } from "./population-lost.js";
 import type { JsonValue, MessageScan, Wire } from "./port.js";
@@ -139,11 +140,11 @@ export class PageFill {
     return this.asked >= scanPageWorkflows;
   }
 
-  /** The first of `workflows` that the page may still ask, counted as asked. */
-  ask<W>(workflows: readonly W[]): readonly W[] {
-    const taken = workflows.slice(0, this.left);
-    this.asked += taken.length;
-    return taken;
+  /** The first of `workflows` with what `question` answers for each, one step's and no more than the page may still ask; only those answered count as asked. */
+  async ask<W, A>(workflows: readonly W[], question: (workflow: W) => Promise<A>): Promise<readonly (readonly [W, A])[]> {
+    const answered = await answeredFirst(workflows.slice(0, Math.min(askedTogether, this.left)), question);
+    this.asked += answered.length;
+    return answered;
   }
 
   /**

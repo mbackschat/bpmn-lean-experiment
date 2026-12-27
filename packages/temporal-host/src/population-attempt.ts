@@ -27,6 +27,31 @@ export const unhurried = <Place>(): Attempt<Place> => ({ left: null, leave: () =
  */
 export const askedTogether = 16;
 
+/**
+ * The first of `questions` with what `ask`, which puts them side by side, answers each, up to the first that failed: what
+ * was answered before it is kept, and it stands first in the next group, where it fails as what it is if it fails again.
+ * When the first itself failed, it is asked once more alone, since the others may have taken the time it had, in whatever
+ * order the Worker took them. So a group answers at least one question or fails.
+ *
+ * A page therefore ends as long as, again and again, some attempt has its next question answered in the half minute left
+ * to it after the group that question stood in failed, the lookup that names an instance included where the page has yet
+ * to make it; how many others are answered, and in which order, does not matter.
+ */
+export async function answeredFirst<Q, A>(questions: readonly Q[], ask: (question: Q) => Promise<A>): Promise<readonly (readonly [Q, A])[]> {
+  const settled = await Promise.allSettled(questions.map(ask));
+  const answered: (readonly [Q, A])[] = [];
+  for (const [index, outcome] of settled.entries()) {
+    if (outcome.status === "fulfilled") {
+      answered.push([questions[index]!, outcome.value]);
+      continue;
+    }
+    if (index > 0) break;
+    if (questions.length === 1) throw outcome.reason;
+    return [[questions[0]!, await ask(questions[0]!)]];
+  }
+  return answered;
+}
+
 export const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 export const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;

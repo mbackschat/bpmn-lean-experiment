@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { nothingBeside } from "./fixtures/scanned-population.ts";
 import { MockActivityEnvironment } from "@temporalio/testing";
 import { defaultBounds, type FanOutMachine, type Program, type State } from "@bpmn-lean/kernel";
 
@@ -232,10 +233,10 @@ for (const [name, action] of Object.entries(reads)) {
       closing: () => assert.fail("a Run that rolls over closes no cascade"),
     };
     let rooms = 0;
-    const first = await history.budgetedScan("P", action, { room: () => { rooms += 1; return rooms <= 3; }, mayRoll: () => true, ahead: () => [] }, readers);
+    const first = await history.budgetedScan("P", action, { ...nothingBeside, room: () => { rooms += 1; return rooms <= 3; }, mayRoll: () => true, ahead: () => [] }, readers);
     assert.equal(first, null, "the first Run asks to roll over after two pages");
     const begun = new Map(inOneShard(30).map(({ workflowId }) => [workflowId, world.occurrence(workflowId)] as const));
-    const next = await history.budgetedScan("P", action, { room: () => true, mayRoll: () => false, ahead: () => [] }, readers) as ScanAnswer;
+    const next = await history.budgetedScan("P", action, { ...nothingBeside, room: () => true, mayRoll: () => false, ahead: () => [] }, readers) as ScanAnswer;
     assert.equal(once(next), every(30));
     assert.ok(answered(next).every(([id, occurrence]) => occurrence >= begun.get(id)!), "no answer the first Run read is among them");
   });
@@ -351,7 +352,7 @@ async function kernelPopulation(wire: JsonValue) {
       memory.ingress = state;
       if (action === null) return;
       const given = action.kind === "scanSignal" || action.kind === "scanSnapshot" || action.kind === "scanMessage"
-        ? await history.budgetedScan("P", { ...action, deployments: [] } as ScanAction, { room: () => true, mayRoll: () => false, ahead: () => [] }, readers) : drivable.perform(action, 1);
+        ? await history.budgetedScan("P", { ...action, deployments: [] } as ScanAction, { ...nothingBeside, room: () => true, mayRoll: () => false, ahead: () => [] }, readers) : drivable.perform(action, 1);
       memory.ingress = population.answer(populationPort, frame, memory.ingress, given!, 1_000);
     }
   };

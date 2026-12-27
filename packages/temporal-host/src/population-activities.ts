@@ -62,7 +62,7 @@ import {
   type TimerFiringRequest,
 } from "./population-contract.js";
 import { emptyKeyShard, keyShardOf, keyShardRoom, noRecords } from "./population-keys.js";
-import { areRecords, askedTogether, isCount, isRecord, type Attempt } from "./population-attempt.js";
+import { areRecords, isCount, isRecord, type Attempt } from "./population-attempt.js";
 import { firstReceiver, isClosingPlace } from "./population-closing.js";
 import { withLost, type AskedDeployments } from "./population-lost.js";
 import { registryCapacity, type RegistryLookup, type WaitAddress } from "./population-registry.js";
@@ -251,15 +251,14 @@ async function readChains(client: Client, population: string, lookup: RegistryLo
       for (let start = 0; start < found.chains.length;) {
         if (page.fill.spent) return { shard, after, deployment: 0 };
         unlessCancelled();
-        const asked = page.fill.ask(found.chains.slice(start, start + askedTogether));
-        for (const [index, answer] of (await Promise.all(asked.map(read))).entries()) {
+        const asked = await page.fill.ask(found.chains.slice(start), read);
+        for (const [workflowId, answer] of asked) {
           if (answer !== null) {
             if (!page.fill.take(answer)) return { shard, after, deployment: 0 };
             page.chains.push(answer);
           }
-          after = asked[index]!;
+          after = workflowId;
         }
-        // Fewer than a step holds where the page's count ends.
         start += asked.length;
         // The lookup told whether the shard holds more, and the next attempt has no Workflow left to ask it once the count is reached.
         if (start < found.chains.length || found.more) page.stand({ shard, after, deployment: 0 });
@@ -278,9 +277,9 @@ async function readDeployments(deployments: readonly number[], from: number, pag
   for (let start = from; start < deployments.length;) {
     if (page.fill.spent) return at(start);
     unlessCancelled();
-    const asked = page.fill.ask(deployments.slice(start, start + askedTogether));
-    for (const [index, answer] of (await Promise.all(asked.map(read))).entries()) {
-      if (answer === null) page.lost = withLost(page.lost, asked[index]!);
+    const asked = await page.fill.ask(deployments.slice(start), read);
+    for (const [index, [deploymentId, answer]] of asked.entries()) {
+      if (answer === null) page.lost = withLost(page.lost, deploymentId);
       else {
         if (!page.fill.take(answer)) return at(start + index);
         page.starts.push(answer);
@@ -338,9 +337,9 @@ async function scan(client: Client, { population, action, from }: ScanRequest, a
   const page = openPage(attempt);
   /** What `read` tells of a deployment, with its summary, which a start reads; `null` when it is lost. */
   const starts = async <E extends object>(deploymentId: number, read: (deployment: WorkflowHandle) => Promise<E>) => {
-    const asked = await askDeployment(client, population, deploymentId, (deployment) =>
-      Promise.all([read(deployment), deployment.query(deploymentSummaryQuery)]));
-    return asked === null ? null : { deploymentId, summary: asked.answer[1], ...asked.answer[0] };
+    // One after the other, so that a step puts no more Queries side by side than it asks Workflows (`askedTogether`).
+    const asked = await askDeployment(client, population, deploymentId, async (deployment) => ({ ...await read(deployment), summary: await deployment.query(deploymentSummaryQuery) }));
+    return asked === null ? null : { deploymentId, ...asked.answer };
   };
   const answered = (kind: ScanPage["answer"]["kind"], next: ScanCursor | null): ScanPage => {
     const { chains, starts: found, lost } = page;
@@ -441,7 +440,7 @@ export const pageContinues = "PageContinues";
 
 /**
  * What `read` answers for a page, over as many attempts as it takes. An attempt ends itself once half its time is gone:
- * a step may take the other half (`askedTogether`). Its failure carries its last heartbeat to the server however shortly
+ * a step may take the other half (`askedTogether`). One that a question's failure ends leaves its place too. A failure carries the last heartbeat to the server however shortly
  * before it another was sent (`fail_activity_task` in the Core of SDK 1.27.0, `last_heartbeat_details`), while the
  * details of an attempt that times out are those last sent, half a minute old at most. BENIGN keeps it out of the
  * Worker's warnings and failure metrics.
@@ -452,8 +451,10 @@ async function continued<Place, Answer>(clock: () => number, readable: (left: un
   const [begun, found] = [clock(), context.info.heartbeatDetails as unknown];
   const left = readable(found) ? found : null;
   let told = -Infinity;
+  let stood: Place | null = null;
   try {
     return await read({ left, leave: (place) => {
+      stood = place;
       unlessCancelled();
       const now = clock();
       const ends = now - begun >= context.info.startToCloseTimeoutMs / 2;
@@ -468,6 +469,7 @@ async function continued<Place, Answer>(clock: () => number, readable: (left: un
   } catch (error) {
     // A place of the right shape that this version cannot go on from would end every later attempt the same way.
     if (left !== null && error instanceof TypeError) context.heartbeat(null);
+    else if (stood !== null && !context.cancellationSignal.aborted) context.heartbeat(stood);
     throw error;
   }
 }

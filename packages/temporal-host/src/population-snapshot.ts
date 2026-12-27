@@ -14,7 +14,7 @@
 import { compareStrings } from "@bpmn-lean/kernel";
 
 import { canonicalBytes } from "./capacity.js";
-import { areRecords, askedTogether, isCount, isRecord, unhurried, type Attempt } from "./population-attempt.js";
+import { answeredFirst, areRecords, askedTogether, isCount, isRecord, unhurried, type Attempt } from "./population-attempt.js";
 import { withLost, type AskedDeployments } from "./population-lost.js";
 import type { IdentityAfter, IdentityEntry } from "./population-registry.js";
 import { PageFill, type PackedChainSignals, type PackedScanAnswer } from "./population-scan.js";
@@ -129,13 +129,15 @@ async function mergedOn(read: SnapshotReaders, at: Extract<SnapshotCursor, { kin
     }),
     ...Array.from({ length: further }, (_, index) => [merge.shards + index, shardAfter(at, merge.shards + index)] as const),
   ];
-  const found = await Promise.all(questions.map(async ([shard, after]) => ({ shard, ...await read.lookup(shard, after, snapshotLookahead) })));
+  const found = (await answeredFirst(questions, ([shard, after]) => read.lookup(shard, after, snapshotLookahead)))
+    .map(([[shard], page]) => ({ shard, ...page }));
+  const answeredAgain = Math.min(again.length, found.length);
   const chains = [...merge.least, ...found.flatMap((page) => page.chains.map((entry) => ({ shard: page.shard, entry })))].sort(inOrder);
   const held = heldOf(chains, merge.cut ? merge.least.length : room);
   // A shard that lost its last chain here has nothing before those held.
   const past = new Set(chains.slice(held).map(({ shard }) => shard));
-  const open = [...merge.open.slice(again.length), ...found.filter(({ more }) => more).map(({ shard }) => shard)].filter((shard) => !past.has(shard));
-  return { shards: merge.shards + further, open, least: chains.slice(0, held), cut: merge.cut || past.size > 0 };
+  const open = [...merge.open.slice(answeredAgain), ...found.filter(({ more }) => more).map(({ shard }) => shard)].filter((shard) => !past.has(shard));
+  return { shards: merge.shards + found.length - answeredAgain, open, least: chains.slice(0, held), cut: merge.cut || past.size > 0 };
 }
 
 /**
@@ -163,16 +165,14 @@ export async function snapshotPage(read: SnapshotReaders, deployments: readonly 
       stand();
       continue;
     }
-    const batch = fill.ask(merge.least.slice(0, snapshotLookahead));
-    if (batch.length === 0) {
+    if (merge.least.length === 0) {
       // What follows a cut is merged anew from the last chain on.
       if (merge.cut) merge = unmerged;
       else at = { kind: "starts", index: 0 };
       continue;
     }
-    const answers = await Promise.all(batch.map(({ entry: [workflowId] }) => read.chain(workflowId)));
-    for (const [index, chain] of answers.entries()) {
-      const { shard, entry: [workflowId, instanceId] } = batch[index]!;
+    const batch = await fill.ask(merge.least, ({ entry: [workflowId] }) => read.chain(workflowId));
+    for (const [{ shard, entry: [workflowId, instanceId] }, chain] of batch) {
       if (chain !== null) {
         if (!fill.take(chain)) return page(at);
         chains.push(chain);
@@ -188,8 +188,7 @@ export async function snapshotPage(read: SnapshotReaders, deployments: readonly 
   for (let { index } = at; index < ordered.length; index += 1) {
     at = { kind: "starts", index };
     if (fill.spent) return page(at);
-    const [deploymentId] = fill.ask([ordered[index]!]);
-    const answered = await read.deployment(deploymentId!);
+    const [[, answered]] = await fill.ask([ordered[index]!], read.deployment) as readonly [readonly [number, SnapshotStarts[number] | null]];
     if (answered === null) lost = withLost(lost, ordered[index]!);
     else if (answered.receivers.length > 0) {
       if (!fill.take(answered)) return page(at);
