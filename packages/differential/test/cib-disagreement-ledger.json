@@ -1219,6 +1219,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/drawn-data-arrows/call-and-script-arrows.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits[0].detail.assignee",
+    "owners": [
+      "CIB-LIM-0052"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/drawn-data-arrows/declared-output.cibseven-evidence.json",
     "firstDifference": "trace[3].outcome",
     "owners": [
@@ -1226,10 +1233,31 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/drawn-data-arrows/output-arrow-read.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0203"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/drawn-data-arrows/output-arrow-store-read.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0102"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/drawn-data-arrows/property-mapped.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0202"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/drawn-data-arrows/send-arrows.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0023"
     ]
   },
   {

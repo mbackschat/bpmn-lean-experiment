@@ -5,7 +5,7 @@
   "bpmn": {
     "id": "mi-subprocess-concurrent-write-race",
     "relativePath": "scenarios/open-rows/multi-instance-sub-process/concurrent-write-race.bpmn",
-    "sha256": "2dd2aad5d7a977855fb407ef34e14e0388cd1d9261aff954bb2ba1908d897ef3",
+    "sha256": "4d990a43efd52ff71bb531c8b3d13dbba13c5521ed03711824d39633ef8cd1d1",
     "sourceOverlay": null
   },
   "stimuli": [

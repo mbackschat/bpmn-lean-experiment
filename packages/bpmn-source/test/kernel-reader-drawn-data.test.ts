@@ -233,23 +233,11 @@ const called = `<bpmn:process id="Q" isExecutable="true"><bpmn:ioSpecification i
   `<bpmn:outputSet id="QOS"><bpmn:dataOutputRefs>QO</bpmn:dataOutputRefs></bpmn:outputSet></bpmn:ioSpecification>${calledTask}</bpmn:process>`;
 const call = (content: string): string => `<bpmn:callActivity id="Call" calledElement="Q" xmlns="urn:t">${content}</bpmn:callActivity>`;
 
-/** Whatever takes a value from the arrow's target `O`, beside `T` with the arrow to its Reference `R`; `free` beside an ignored one. */
+/** Each Data Association taking a value from the arrow's target `O`, beside `T` with the arrow to its Reference `R`; `free` beside an ignored one. */
 const readers: ReadonlyArray<Readonly<{ description: string; reader: string; free: string }>> = [
   { description: "a declared input", reader: `<bpmn:userTask id="U">${declaredInput("R")}</bpmn:userTask>`, free: `<bpmn:userTask id="U">${declaredInput("O9")}</bpmn:userTask>` },
   { description: "a declared input inside a Sub-Process", reader: `<bpmn:subProcess id="Sub"><bpmn:userTask id="U">${declaredInput("O")}</bpmn:userTask></bpmn:subProcess>`,
     free: `<bpmn:subProcess id="Sub"><bpmn:userTask id="U"/></bpmn:subProcess>` },
-  { description: "a throw Event's input", reader: `<bpmn:endEvent id="U">${arrow("EA", "R", "O9")}<bpmn:messageEventDefinition id="ED"/></bpmn:endEvent>`,
-    free: `<bpmn:endEvent id="U"><bpmn:messageEventDefinition id="ED"/></bpmn:endEvent>` },
-  { description: "a loop's input reference", reader: `<bpmn:userTask id="U">${loop("", `<bpmn:loopDataInputRef>R</bpmn:loopDataInputRef>`)}</bpmn:userTask>`,
-    free: `<bpmn:userTask id="U">${loop("", `<bpmn:loopDataInputRef>O9</bpmn:loopDataInputRef>`)}</bpmn:userTask>` },
-  { description: "a loop's output reference", reader: `<bpmn:userTask id="U">${loop(`camunda:collection="items"`, `<bpmn:loopDataOutputRef>O</bpmn:loopDataOutputRef>`)}</bpmn:userTask>`,
-    free: `<bpmn:userTask id="U">${loop(`camunda:collection="items"`)}</bpmn:userTask>` },
-  { description: "a loop's named collection", reader: `<bpmn:userTask id="U">${loop(`camunda:collection="O"`)}</bpmn:userTask>`,
-    free: `<bpmn:userTask id="U">${loop(`camunda:collection="request"`)}</bpmn:userTask>` },
-  { description: "a Call's copy inward", reader: call(`<bpmn:extensionElements><camunda:in source="O" target="x"/></bpmn:extensionElements>`),
-    free: call(`<bpmn:extensionElements><camunda:in source="R" target="O"/></bpmn:extensionElements>`) },
-  { description: "a Call's copy outward", reader: call(`<bpmn:extensionElements><camunda:out source="O" target="x"/></bpmn:extensionElements>`),
-    free: call(`<bpmn:extensionElements><camunda:out source="x" target="O"/></bpmn:extensionElements>`) },
 ];
 
 for (const { description, reader, free } of readers) {
@@ -259,6 +247,24 @@ for (const { description, reader, free } of readers) {
     assert.deepEqual([kept.notices, unsourced(kept)], [[], true]);
     const ignored = await acceptedUnder([outputRelation], beside(free));
     assert.deepEqual([ignored.notices, unsourced(ignored)], [[outputNotice("R")], false]);
+  });
+}
+
+/** What names the arrow's target `O` or its Reference `R` and waits for no value of it. */
+const unawaiting: ReadonlyArray<Readonly<{ description: string; reader: string }>> = [
+  { description: "a loop's loopDataInputRef", reader: `<bpmn:userTask id="U">${loop("", `<bpmn:loopDataInputRef>R</bpmn:loopDataInputRef>`)}</bpmn:userTask>` },
+  { description: "a loop's loopDataOutputRef",
+    reader: `<bpmn:userTask id="U">${loop(`camunda:collection="items"`, `<bpmn:loopDataOutputRef>O</bpmn:loopDataOutputRef>`)}</bpmn:userTask>` },
+  { description: "a loop's camunda:collection", reader: `<bpmn:userTask id="U">${loop(`camunda:collection="O"`)}</bpmn:userTask>` },
+  { description: "a Call's camunda:in", reader: call(`<bpmn:extensionElements><camunda:in source="O" target="x"/></bpmn:extensionElements>`) },
+  { description: "a Call's camunda:out", reader: call(`<bpmn:extensionElements><camunda:out source="O" target="x"/></bpmn:extensionElements>`) },
+];
+
+for (const { description, reader } of unawaiting) {
+  test(`an arrow whose target ${description} names leaves the program it would have without it`, async () => {
+    const drawn = await acceptedUnder([outputRelation], model(task(outArrow()) + reader));
+    assert.deepEqual(program(drawn), program(await acceptedUnder([outputRelation], model(task("") + reader))));
+    assert.deepEqual(drawn.notices, [outputNotice("R")]);
   });
 }
 

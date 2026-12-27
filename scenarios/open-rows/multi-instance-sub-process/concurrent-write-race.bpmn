@@ -38,8 +38,19 @@
       </bpmn:multiInstanceLoopCharacteristics>
       <bpmn:startEvent id="Lot_Start" />
       <bpmn:subProcess id="SubProcess_Inner" name="Write the item">
-        <bpmn:dataOutputAssociation id="DataOutputAssociation_X">
+        <bpmn:ioSpecification id="IoSpecification_Inner">
+          <bpmn:dataInput id="DataInput_Inner" itemSubjectRef="ItemDefinition_String" isCollection="false" />
+          <bpmn:inputSet id="InputSet_Inner">
+            <bpmn:dataInputRefs>DataInput_Inner</bpmn:dataInputRefs>
+          </bpmn:inputSet>
+          <bpmn:outputSet id="OutputSet_Inner" />
+        </bpmn:ioSpecification>
+        <bpmn:dataInputAssociation id="DataInputAssociation_Inner">
           <bpmn:sourceRef>item</bpmn:sourceRef>
+          <bpmn:targetRef>DataInput_Inner</bpmn:targetRef>
+        </bpmn:dataInputAssociation>
+        <bpmn:dataOutputAssociation id="DataOutputAssociation_X">
+          <bpmn:sourceRef>DataInput_Inner</bpmn:sourceRef>
           <bpmn:targetRef>x</bpmn:targetRef>
         </bpmn:dataOutputAssociation>
         <bpmn:startEvent id="Inner_Start" />

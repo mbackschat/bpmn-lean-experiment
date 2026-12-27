@@ -40,7 +40,7 @@ In the other models of the first table a User Task `Review` without a loop is fo
 
 `BpmnParse` reads a `property` of a User Task only (`parseUserTask`), with the extension attributes `type`, `src`, `srcExpr`, `dst`, `dstExpr`, `link` and `linkExpr`, and `ExecutionEntity#initialize` applies the declarations when the task's scope starts.
 
-The second group of questions was asked on 2026-12-27; a schedule without a `cibseven-evidence.json` beside it is not answered yet.
+The second group of questions was asked on 2026-12-27 and answered by Verify run 52038973144.
 
 | Schedule | Question |
 |---|---|
@@ -50,7 +50,7 @@ The second group of questions was asked on 2026-12-27; a schedule without a `cib
 | [parallel-submits-input](parallel-submits-input.scenario.json) | The control without a `property`: the same schedule on [parallel-own-input](../activity-local-scope/parallel-own-input.bpmn). |
 | [async-after-property](async-after-property.scenario.json) | Does `Review` leave a job when it completes, and does the job's run end the instance? The kernel refuses the model (`job.asynchronous.noOutflowScope`), since CIB keeps the scope until that run; the control without a `property` is [finish-job-root](../continuation-job-failure/finish-job-root.scenario.json). |
 
-The third group, asked on 2026-12-27 too, first draws the same arrows at the other Activities: into each one from the reference `request`, whose Data Object no variable stands for, and out of it to the reference `result`. A User Task `Conclude` without an arrow follows the last one, so an Activity that waits for the data, fails or leaves the model undeployed shows by what stands open instead.
+The third group, asked on 2026-12-27 too and answered by Verify run 52043114492, first draws the same arrows at the other Activities: into each one from the reference `request`, whose Data Object no variable stands for, and out of it to the reference `result`. A User Task `Conclude` without an arrow follows the last one, so an Activity that waits for the data, fails or leaves the model undeployed shows by what stands open instead.
 
 | Model and schedule | What it passes, in order | Question |
 |---|---|---|
@@ -64,5 +64,7 @@ Two further models hold what CIB-LIM-0203 leaves refused: the arrow out of the U
 |---|---|---|
 | [output-arrow-read](output-arrow-read.bpmn), [schedule](output-arrow-read.scenario.json) | a Data Object | Does the model deploy, and does `Conclude` open without the data? The kernel refuses it (`data.associationSources`). |
 | [output-arrow-store-read](output-arrow-store-read.bpmn), [schedule](output-arrow-store-read.scenario.json) | a Data Store | The same. The kernel refuses it (`data.store`). |
+
+CIB deploys and runs all five to their last command: no arrow makes a step wait and none writes a variable. The process holds what the start, the Service Task's worker, the completions and the script set, and `Conclude` opens without the data of the arrow into it. The kernel agrees with `every-activity-arrows`. The other four differ and stand in the [disagreement ledger](../../../packages/differential/test/cib-disagreement-ledger.json): `send-arrows` for the external Send Task, `call-and-script-arrows` for the script, `output-arrow-read` for the arrow kept for its reader and `output-arrow-store-read` for the Data Store.
 
 The schedules carry no expected variable or Process state; the retained CIB evidence is the answer.

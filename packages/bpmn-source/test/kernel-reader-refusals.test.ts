@@ -497,8 +497,8 @@ export const rows: readonly Row[] = [
   {
     // `kernel-reader-association-ends.test.ts` holds every own end the reader accepts and refuses.
     code: "source.dataAssociationEnd",
-    description: "a Data Input Association into an item that is not its Activity's",
-    evidence: "dataInputAssociation.targetRef O2 is no item of the Activity",
+    description: "a Data Input Association into an item that is not its Activity's own",
+    evidence: "dataInputAssociation.targetRef O2 is no item its element fills",
     refused: { xml: model(`${withData(fill.replace("<bpmn:targetRef>I<", "<bpmn:targetRef>O2<"))}<bpmn:dataObject id="O2"/>`) },
     control: { xml: model(`${withData(fill)}<bpmn:dataObject id="O2"/>`) },
   },

@@ -25,7 +25,7 @@ export enum ReadRefusalCode {
   SourceGatewayDirection = "source.gatewayDirection",
   /** An InputSet or OutputSet structure other than one set holding every required Data Input or Output. */
   SourceDataSets = "source.dataSets",
-  /** An Activity's Data Association whose own end is no item of that Activity (`data.ts`). */
+  /** A Data Association that connects no item of its own Activity or Event with one of a Scope around it (`association-ends.ts`). */
   SourceDataAssociationEnd = "source.dataAssociationEnd",
   /** An Error's or Escalation's empty code an Event names, under a profile not selecting `EmptyCodeReading` (`events.ts`). */
   SourceEmptyCode = "source.emptyCode",
