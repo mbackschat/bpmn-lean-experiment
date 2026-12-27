@@ -24,7 +24,7 @@ import type { TestWorkflowEnvironment } from "@temporalio/testing";
 import { DefaultLogger, Runtime, Worker } from "@temporalio/worker";
 
 import { PageKind, ProcessClient, Scheduling, type HostConfig, type JsonValue, type PublicationPage } from "@bpmn-lean/temporal-host/client";
-import { canonicalBytes, chainCapacity } from "@bpmn-lean/temporal-host/host";
+import { canonicalBytes, canonicalJson, chainCapacity } from "@bpmn-lean/temporal-host/host";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 import { createHostActivities, loadWorkflowBundle, replayHistory } from "@bpmn-lean/temporal-host/worker";
 
@@ -245,14 +245,15 @@ test("a rollover with the record and without it, in turns", { timeout: 260_000 }
         inputsPerRun: Math.round(chain.answers.length / (bases.length + 0.5)), walkMsPerRun: rounded(walk.ms / bases.length) });
       if (!record) { assert.ok(walk.runs.every((run) => run.record === null)); continue; }
       const read = await wholeOf(chain);
-      assert.deepEqual(read.commandIds, chain.answers.map(({ commandId }) => commandId));
+      assert.ok(canonicalJson(read.commandIds) === canonicalJson(chain.answers.map(({ commandId }) => commandId)), "every input once and in order");
       const reading = spread(read.runs.map(({ ms }) => ms));
       measure("record.read", { size: name, ...reading, bytes: spread(read.runs.map(({ bytes }) => bytes)), parts: spread(read.runs.map(({ parts }) => parts)) });
       stops[`reading ${name}`] = reading.median > 100;
       // What the Run itself answers, by one replay for each page, is what it left.
       const [run] = read.runs;
       const asked = await queried(chain.id, run!.runId, run!.base);
-      assert.deepEqual({ execution: run!.record!.execution, occurrences: run!.record!.occurrences }, { execution: asked.execution, occurrences: asked.occurrences });
+      const whole = ({ execution, occurrences }: Readonly<{ execution: unknown; occurrences: unknown }>) => canonicalJson({ execution, occurrences } as JsonValue);
+      assert.ok(whole(run!.record!) === whole(asked), "the record is what the Run answers");
       const history = await eventsOf(chain.id, run!.runId);
       const described = await environment.client.workflow.getHandle(chain.id, run!.runId).describe();
       measure("record.events", { size: name, last: typesIn(history).slice(-7), status: described.status.name,
