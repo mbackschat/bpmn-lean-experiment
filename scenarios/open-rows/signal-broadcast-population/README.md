@@ -27,6 +27,10 @@ The CIB schedules run under `cibseven-2.2.0` with no source overlay; their CIB a
 | [shift-log](shift-log.bpmn) | A None Start *Log opened by hand* with `camunda:initiator="openedBy"` and a Signal Start *Shift closed* (`shift-closed`), both into the User Task *Write the log*: `openedBy` shows the user each instance was started as ([CIB-EXT-0062](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0062--a-processs-camundainitiator-variable-holds-the-starting-user)). |
 | [shift-closing](shift-closing.bpmn) | A None Start into an End Event throwing `shift-closed`. |
 | [shift-ending-relay](shift-ending-relay.bpmn) | A None Start, the Intermediate catch *Shift ending* (`shift-ending`) and an End Event throwing `shift-closed`. |
+| [recalled-parcel](recalled-parcel.bpmn) | A Call Activity *Carry the parcel* with an interrupting Signal boundary *Recall announced* (`Signal_Recall`) to *Take the parcel back*, and the process it calls, whose catch *Recall heard on tour* waits for the same Signal. |
+| [tender-north](tender-north.bpmn) | A process that calls the northern desk, whose catch of `Signal_Tender` leads to an End Event throwing `Signal_NorthBid`. |
+| [tender-south](tender-south.bpmn) | One process whose catch of `Signal_Tender` leads to an End Event throwing `Signal_SouthBid`. |
+| [tender-award](tender-award.bpmn) | An Event-Based Gateway over `Signal_NorthBid` and `Signal_SouthBid`, each arm leading to its own User Task. |
 
 The schedules also bind five models of [signal-start-compositions](../signal-start-compositions/README.md):
 
@@ -62,5 +66,7 @@ The schedules also bind five models of [signal-start-compositions](../signal-sta
 | [kernel-publication-cascade](kernel-publication-cascade.population-scenario.json) | shift-awaiting, confirmation-signal-relay | kernel-only, `cibseven-2.2.0` | A publication delivered to the relay's catch, whose step throws the `shift-closed` the other instance waits for. |
 | [kernel-issuer-broadcast](kernel-issuer-broadcast.population-scenario.json) | shift-log, shift-ending-relay | kernel-only, `cibseven-2.2.0` | `shift-closed` is broadcast as `alice`, without an issuer and as the reserved user `*`; then `shift-ending` is broadcast as `carol` to a catch in an instance `bob` started, whose step throws `shift-closed`. |
 | [kernel-issuer-thrown-signal](kernel-issuer-thrown-signal.population-scenario.json) | shift-log, shift-closing, confirmation-signal-relay | kernel-only, `cibseven-2.2.0` | An instance `alice` starts throws `shift-closed`, then one started without an issuer; then a publication by `carol` reaches the catch of an instance `bob` started, whose step throws it. |
+| [kernel-called-catch-beside-boundary](kernel-called-catch-beside-boundary.population-scenario.json) | recalled-parcel | kernel-only, `bpmn-2.0.2` | One broadcast names a Call's boundary and the catch of the process it called, in an instance `a-parcel` and in an instance `z-parcel`: the text of a called instance's identifier, `call:…`, lies between the two names. |
+| [kernel-two-bids-one-award](kernel-two-bids-one-award.population-scenario.json) | tender-north, tender-south, tender-award | kernel-only, `bpmn-2.0.2` | Twice, two separate instances answer one broadcast with a Signal of their own and a third waits for either; the northern instance is named before the southern one, then after it. |
 
 The schedules carry no expected deployment, instance, task, variable or fan-out entry. The `kernel-` schedules are kernel-only twins of kernel unit tests whose branch no CIB schedule reaches: their provenance names no CIB revision (`not-applicable`), so no CIB run takes them, and the differential compares the Lean kernel with the TypeScript kernel on them.

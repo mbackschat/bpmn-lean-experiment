@@ -1,7 +1,8 @@
 /**
  * `Population.broadcast` and the intent cascade (PC-SIGNAL-04, CIB-INT-0033): a Signal reaches the snapshot taken when
- * its delivery begins, waiting catches of running instances by instance identifier and arming order, then the root
- * Signal starts of every current deployment, or the command's explicit `order`; each receiver is its own unit of
+ * its delivery begins, the waiting catches of each running root instance, by the root's identifier and, within its State,
+ * by position (`population-receiver-order.test.ts`), then the root Signal starts of every current deployment, or the
+ * command's explicit `order`; each receiver is its own unit of
  * commitment, a receiver withdrawn before its turn is `skipped`, and the intents a committed receiver leaves cascade
  * depth-first before the next receiver, until the cascade bound stops them. A broadcast receiver passes the standards
  * profile, where a caller's targeted Signal delivery does not (`SignalReach`). A delivered publication's and an instance
@@ -63,7 +64,7 @@ test("under the standards profile a caller's targeted Signal delivery is rejecte
   assert.deepEqual(waits(result), [["W1", ["T"]]]);
 });
 
-test("a broadcast reaches waiting catches by instance identifier, then current starts, or the command's order", () => {
+test("a broadcast reaches waiting catches by root instance identifier, then current starts, or the command's order", () => {
   const programs = [waiter("Orders"), starter("Audit")];
   const result = populate(programs, [begin("d1", "W2"), begin("d1", "W1"), send("b1")]);
   assert.deepEqual(resolutions(result), [{ kind: "fanOut", entries: [delivered("W1", "C"), delivered("W2", "C"), started(startedId("b1", 2), 2)] }]);

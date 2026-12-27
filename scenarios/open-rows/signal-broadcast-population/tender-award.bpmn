@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:own="urn:bpmn-lean:scenarios:signal-broadcast-population:tender"
+             id="Definitions_TenderAward" targetNamespace="urn:bpmn-lean:scenarios:signal-broadcast-population:tender">
+  <signal id="Signal_NorthBid" name="north-bid" />
+  <signal id="Signal_SouthBid" name="south-bid" />
+  <process id="Process_AwardTender" name="Award a tender to the first bid" isExecutable="true">
+    <startEvent id="TenderOpen" name="Tender open" />
+    <eventBasedGateway id="AwaitBid" name="Await a bid" />
+    <intermediateCatchEvent id="NorthReceived" name="Northern bid received">
+      <signalEventDefinition id="NorthReceived_Signal" signalRef="Signal_NorthBid" />
+    </intermediateCatchEvent>
+    <intermediateCatchEvent id="SouthReceived" name="Southern bid received">
+      <signalEventDefinition id="SouthReceived_Signal" signalRef="Signal_SouthBid" />
+    </intermediateCatchEvent>
+    <userTask id="AwardNorth" name="Award the north" />
+    <userTask id="AwardSouth" name="Award the south" />
+    <endEvent id="NorthAwarded" name="North awarded" />
+    <endEvent id="SouthAwarded" name="South awarded" />
+    <sequenceFlow id="Flow_TenderOpen" sourceRef="TenderOpen" targetRef="AwaitBid" />
+    <sequenceFlow id="Flow_ToNorth" sourceRef="AwaitBid" targetRef="NorthReceived" />
+    <sequenceFlow id="Flow_ToSouth" sourceRef="AwaitBid" targetRef="SouthReceived" />
+    <sequenceFlow id="Flow_North" sourceRef="NorthReceived" targetRef="AwardNorth" />
+    <sequenceFlow id="Flow_South" sourceRef="SouthReceived" targetRef="AwardSouth" />
+    <sequenceFlow id="Flow_NorthAwarded" sourceRef="AwardNorth" targetRef="NorthAwarded" />
+    <sequenceFlow id="Flow_SouthAwarded" sourceRef="AwardSouth" targetRef="SouthAwarded" />
+  </process>
+</definitions>

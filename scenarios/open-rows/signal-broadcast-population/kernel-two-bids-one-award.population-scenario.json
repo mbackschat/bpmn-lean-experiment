@@ -1,0 +1,143 @@
+{
+  "kind": "populationScenario",
+  "id": "signal-broadcast-population-kernel-two-bids-one-award",
+  "profile": "bpmn-2.0.2",
+  "definitions": [
+    {
+      "definitionRef": "tender-north",
+      "bpmn": {
+        "id": "signal-broadcast-population-tender-north",
+        "relativePath": "scenarios/open-rows/signal-broadcast-population/tender-north.bpmn",
+        "sha256": "094b2a174c6ecfa2f7c0c0db35eb7af68a622995a301d0e8b892deff206ccc88",
+        "sourceOverlay": null
+      }
+    },
+    {
+      "definitionRef": "tender-south",
+      "bpmn": {
+        "id": "signal-broadcast-population-tender-south",
+        "relativePath": "scenarios/open-rows/signal-broadcast-population/tender-south.bpmn",
+        "sha256": "8566ccedd884f17a43abe69561ae9d39fb4d83aba2090c4848e2c4c21204bca7",
+        "sourceOverlay": null
+      }
+    },
+    {
+      "definitionRef": "tender-award",
+      "bpmn": {
+        "id": "signal-broadcast-population-tender-award",
+        "relativePath": "scenarios/open-rows/signal-broadcast-population/tender-award.bpmn",
+        "sha256": "be2804ef4ea70cd2cdad49de69ae1faa1cde20697b0cc77bc63367b2977c89f3",
+        "sourceOverlay": null
+      }
+    }
+  ],
+  "steps": [
+    {
+      "kind": "instance",
+      "definitionRef": "tender-north",
+      "instanceId": "a-north",
+      "at": 0,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s01-start-a-north",
+        "instanceId": "a-north",
+        "variables": []
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "tender-south",
+      "instanceId": "m-south-1",
+      "at": 0,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s02-start-m-south-1",
+        "instanceId": "m-south-1",
+        "variables": []
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "tender-award",
+      "instanceId": "award-1",
+      "at": 0,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s03-start-award-1",
+        "instanceId": "award-1",
+        "variables": []
+      }
+    },
+    {
+      "kind": "broadcast",
+      "commandId": "s04-broadcast-tender",
+      "address": {
+        "signalRef": {
+          "id": "Signal_Tender",
+          "namespace": "urn:bpmn-lean:scenarios:signal-broadcast-population:tender"
+        }
+      },
+      "variables": [],
+      "at": 10
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "tender-north",
+      "instanceId": "z-north",
+      "at": 20,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s05-start-z-north",
+        "instanceId": "z-north",
+        "variables": []
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "tender-south",
+      "instanceId": "m-south-2",
+      "at": 20,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s06-start-m-south-2",
+        "instanceId": "m-south-2",
+        "variables": []
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "tender-award",
+      "instanceId": "award-2",
+      "at": 20,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s07-start-award-2",
+        "instanceId": "award-2",
+        "variables": []
+      }
+    },
+    {
+      "kind": "broadcast",
+      "commandId": "s08-broadcast-tender",
+      "address": {
+        "signalRef": {
+          "id": "Signal_Tender",
+          "namespace": "urn:bpmn-lean:scenarios:signal-broadcast-population:tender"
+        }
+      },
+      "variables": [],
+      "at": 30
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 10.5.1",
+      "BPMN 2.0.2 Clause 10.5.4",
+      "BPMN 2.0.2 Clause 10.6.6",
+      "BPMN 2.0.2 Clause 13.4.4",
+      "BPMN 2.0.2 Table 10.88"
+    ],
+    "cibRevision": "not-applicable",
+    "cibRefs": []
+  }
+}

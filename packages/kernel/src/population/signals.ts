@@ -13,7 +13,6 @@ import {
   instanceStatusIsRunning,
   SignalReach,
   StartTriggerTag,
-  instanceOf, instanceText,
   openKindView,
   recorded,
   signalAddressMatches,
@@ -27,7 +26,7 @@ import {
   type SignalAddress,
   type StartInput,
   type State,
-  breadthUnitKey, issueNotAfter, nameRef,
+  breadthUnitKey, inOpenOrder, issueNotAfter, nameRef,
   itemList,
   spelledRole,
 } from "../state.js";
@@ -139,9 +138,10 @@ export function intentEmission(emitter: string, intent: BroadcastIntent): Emissi
 }
 
 /**
- * The open Signal items of `address` in one instance's `state` of `program`, by process instance identifier (a called
- * instance's own), then arming order: none unless the instance is running, and none for the `emitter`'s own State. A
- * host asks it of each instance a delivery may reach.
+ * The open Signal items of `address` in one root instance's `state` of `program`, its called instances' among them, in
+ * the order of their committed positions (CIB-INT-0030): none unless the instance is running, and none for the
+ * `emitter`'s own State. A host asks it of each instance a delivery may reach. No instance's name takes part, since a
+ * called instance's holds the one the caller of the root chose, which would then decide which of two waits fires.
  */
 export function signalReceiversOf(
   program: Program,
@@ -150,16 +150,13 @@ export function signalReceiversOf(
   emitter: string | null,
 ): readonly OccurrenceRef[] {
   if (!instanceStatusIsRunning(state.status) || emitter === state.instanceId) return [];
-  const waiting = itemList(state.openItems).flatMap((item) => {
+  const waiting = itemList(state.openItems).filter((item) => {
     const signal = openKindView(item.kind).signal;
-    if (signal === null || !signalAddressMatches(address, signal.address)) return [];
-    return [[instanceText(instanceOf(state, item.scope)), item.position, occurrence(program, state, item)] as const];
+    return signal !== null && signalAddressMatches(address, signal.address);
   });
-  const ordered = mergeSort(waiting, ([leftInstance, leftItem], [rightInstance, rightItem]) =>
-    // A committed state holds committed positions only, which every unit order orders alike.
-    compareStrings(leftInstance, rightInstance) < 0 ||
-      (leftInstance === rightInstance && issueNotAfter(breadthUnitKey, state.issued, leftItem, rightItem)));
-  return ordered.map(([, , ref]) => ref);
+  // A committed state holds committed positions only, which every unit order orders alike.
+  return inOpenOrder((left, right) => issueNotAfter(breadthUnitKey, state.issued, left, right), waiting)
+    .map((item) => occurrence(program, state, item));
 }
 
 /**
@@ -201,19 +198,18 @@ export function signalStartReceivers(
 
 /**
  * The defined linearization of a delivery's snapshot
- * (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts, CIB-INT-0030): the waiting receivers of every
- * instance by their process instance identifier, each instance's own in the order its list gives, then the start
- * receivers of each deployment in deploy order. No process instance identifier spans two instances' lists.
+ * (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts, CIB-INT-0030): the list of each root instance's
+ * State whole, by the root's identifier, equal identifiers as `waiting` has them, then the start receivers of each
+ * deployment in deploy order. A receiver's own identifier takes no part: a called instance's differs from its root's.
  */
 export function linearizeReceivers(
-  waiting: readonly (readonly [instanceId: string, receivers: readonly OccurrenceRef[]])[],
+  waiting: readonly (readonly [rootId: string, receivers: readonly OccurrenceRef[]])[],
   starts: readonly (readonly [deploymentId: number, receivers: readonly Receiver[]])[],
 ): readonly Receiver[] {
-  const occurrences = mergeSort(waiting.flatMap(([, refs]) => refs), (left, right) =>
-    compareStrings(left.processInstanceId, right.processInstanceId) <= 0);
+  const roots = mergeSort(waiting, ([left], [right]) => compareStrings(left, right) <= 0);
   const deployments = mergeSort(starts, ([left], [right]) => left <= right);
   return [
-    ...occurrences.map((ref): Receiver => ({ tag: ReceiverTag.Occurrence, ref })),
+    ...roots.flatMap(([, refs]) => refs.map((ref): Receiver => ({ tag: ReceiverTag.Occurrence, ref }))),
     ...deployments.flatMap(([, receivers]) => receivers),
   ];
 }

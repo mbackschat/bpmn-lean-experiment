@@ -60,7 +60,7 @@ const ref = (processInstanceId: string, elementId: string, activation = 0): Json
 const at = (target: Json): Json => ({ kind: "occurrence", occurrence: target });
 const startOf = (deploymentId: number, startEvent: string): Json => ({ kind: "start", deploymentId, startEvent });
 
-test("signalReceiversOf lists one running instance's open items of an address in arming order, none for its emitter", () => {
+test("signalReceiversOf lists one running instance's open items of an address in the order of their positions, none for its emitter", () => {
   const receivers = (stimuli: Json[], address: Json, emitter: string | null, deployed = forked): unknown =>
     fixture("signalReceivers", [deployed], { stimuli, address, emitter });
   assert.deepEqual(receivers([begin()], sig, null), [ref("I", "Z1", 1), ref("I", "A3", 1)]);
@@ -81,16 +81,17 @@ test("signalStartReceivers names a deployment's root Signal starts of the addres
   assert.deepEqual(starts(4, starter("Messaged", orderMessage)), []);
 });
 
-test("linearizeReceivers orders occurrences by process instance, each list's own order kept, then starts by deployment", () => {
+test("linearizeReceivers orders the lists by root instance, each kept whole with its called receivers, then starts by deployment", () => {
   const linearized = fixture("linearizeReceivers", [], {
     waiting: [
-      { processInstanceId: "B", occurrences: [ref("B", "x")] }, { processInstanceId: "A", occurrences: [ref("A", "z"), ref("A", "a")] },
-      { processInstanceId: "C", occurrences: [] },
+      { processInstanceId: "z", occurrences: [ref("z", "x"), ref("call:1:z:1:C:1", "y"), ref("z", "w")] },
+      { processInstanceId: "m", occurrences: [ref("m", "z"), ref("m", "a")] }, { processInstanceId: "n", occurrences: [] },
+      { processInstanceId: "m", occurrences: [ref("m", "again")] },
     ],
     starts: [{ deploymentId: 3, receivers: [startOf(3, "S")] }, { deploymentId: 1, receivers: [startOf(1, "S"), startOf(1, "T")] }],
   });
   assert.deepEqual(linearized, [
-    at(ref("A", "z")), at(ref("A", "a")), at(ref("B", "x")), startOf(1, "S"), startOf(1, "T"), startOf(3, "S"),
+    at(ref("m", "z")), at(ref("m", "a")), at(ref("m", "again")), at(ref("z", "x")), at(ref("call:1:z:1:C:1", "y")), at(ref("z", "w")), startOf(1, "S"), startOf(1, "T"), startOf(3, "S"),
   ]);
 });
 

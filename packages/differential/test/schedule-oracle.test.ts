@@ -12,6 +12,7 @@
  * Conditional subscription beside a write of the name it reads, those whose handlers contest one input and those with a standing job included, nor must the joins
  * of one round commit two results when the order they fire in is drawn (DC16). The shapes whose data tell the compensation order must run it so.
  * One row per kind of command pins that a command the kernel's own order fails stays in the search, and two that the own order's result is compared with the explored ones.
+ * One row broadcasts a Signal to what every order committed, since the population lists one State's receivers by their positions (CIB-INT-0030), which no proof covers.
  * The hosted job (`schedule-oracle.hosted-test.ts`) rotates seeds and runs the scenario corpus.
  */
 import assert from "node:assert/strict";
@@ -29,9 +30,12 @@ import {
 import { compensateAll, handlerTask, userTask } from "../../kernel/test/compensation-support.ts";
 import { arrivalBesideRound, jobReachesJoin, writeBesideCondition } from "../../kernel/test/join-round-witnesses.ts";
 import type { Program } from "@bpmn-lean/kernel";
-import { FailureTag, HaltTag } from "../../kernel/test/lean-paired.ts";
+// guard-exception(16): lean-law Kernel.Step.Schedule: a broadcast over the states the closure commits under other schedules than the default, which Lean's runner never runs
+import { hooks, itemList, reachOccurrence, referenceJson, signalReceiversOf, type State } from "@bpmn-lean/kernel";
+import { FailureTag, HaltTag, SignalAddressTag } from "../../kernel/test/lean-paired.ts";
 import { Action, admissionOf, checkedCodes, classify, type Classified } from "./schedule-oracle-gate.ts";
 import { atBounds, checkModel, commandsFor, declaringAll, everyOrder, kindOf, outcomeUnder, programOf, RaceTier, unforeseenRecords, type Bounds, type ModelVerdict, type Stimulus, vocabularyOf } from "./schedule-oracle.ts";
+import { seededPick } from "./schedule-agreement.ts";
 import { chainShapes, undoing } from "./schedule-oracle-chains.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
 import { coverageOf, emptyFamilies, hunt, type Family } from "./schedule-oracle-families.ts";
@@ -879,6 +883,63 @@ test("schedule oracle: PF64's two models, whose races no pair of conflicting uni
   }
   assert.deepEqual(answers.map(({ request }) => (request as Json).holder).sort(), ["A", "B"]);
   assert.equal(everyOrder(raising, [began()], fixedBounds.cap).tier, RaceTier.Data);
+});
+
+/**
+ * Waits for the Signal `Sig` in every kind of place one State has: the catch `P` two steps after the split; `L`'s two
+ * catches in the Call `C`, under its interrupting boundary, and in each instance of the Multi-Instance Call `D`, under a
+ * non-interrupting one; the Event Sub-Process `H`; and, once the User Task `U` is done, the Call `V` under its own.
+ */
+const manyListeners = (): Json => {
+  const guarded = (id: string, interrupting: boolean, over: Json = {}): Json =>
+    activity(id, callWork({ calledElement: literalText("L") }), { boundaries: [boundary(`${id}b`, hears("Sig"), { interrupting })], ...over });
+  return declared((program) => ({
+    ...model([
+      start("S"), gateway("F", "parallel"), activity("M1", "manual"), activity("M2", "manual"), catchEvent("P", hears("Sig")), guarded("C", true),
+      guarded("D", false, { multiInstance: loop({ outputDataItem: null }) }), activity("U", userWork()), guarded("V", true),
+      ...["C", "D", "V"].map((id) => activity(`${id}r`, userWork())), ...["P", "C", "D", "V", "Cr", "Dr", "Vr"].map((id) => end(`${id}e`)),
+      scope("H", eventSubProcess(hears("Sig"), false), {}, { incoming: [], outgoing: [] }), start("Hs", hears("Sig"), [], "H"), activity("Hu", userWork(), {}, "H"), end("He", "none", "H"),
+      start("Ls"), gateway("Lf", "parallel"), catchEvent("La", hears("Sig")), catchEvent("Lb", hears("Sig")), end("Lae"), end("Lbe"),
+    ], along("S F M1 M2 P Pe", "F C Ce", "F D De", "F U V Ve", "Cb Cr Cre", "Db Dr Dre", "Vb Vr Vre", "Hs Hu He", "Ls Lf La Lae", "Lf Lb Lbe"))(program),
+    processes: [{ definition: definitionRef("L"), children: ["Ls", "Lf", "La", "Lb", "Lae", "Lbe"], variables: [], executable: true, declarations: [],
+      priorities: { job: null, task: null }, listeners: [] }],
+  }));
+};
+
+test("schedule oracle: a broadcast's receivers and the one that wins are the same under every schedule", () => {
+  const json = manyListeners();
+  const program = programOf(json);
+  assert.equal(admissionOf(program).code, null);
+  const address = { tag: SignalAddressTag.Qualified, ref: { namespace: null, localName: "Sig" } } as const;
+  const named = (elementId: string): Json => ({ ...at(elementId), processInstanceId: "z" });
+  const inputs: Stimulus[] = [
+    { kind: "start", instanceId: "z", variables: [{ name: "items", value: { kind: "list", value: [text("i"), text("j")] } }] },
+    { kind: "command", occurrence: named("U"), action: { kind: "completeUserTask", values: [] } },
+  ];
+  let choices = 0;
+  const broadcast = (pick: (options: number) => number): Readonly<{ entries: string[]; left: string[] }> => {
+    const outcome = outcomeUnder(program, inputs, (options) => { if (options > 1) choices += 1; return pick(options); });
+    assert.ok(outcome.ok, JSON.stringify(outcome));
+    let state: State = outcome.value;
+    const entries = signalReceiversOf(program, state, address, null).map((target) => {
+      const reached = reachOccurrence(hooks, program, state, address, [], null, target, 0);
+      const { processInstanceId, elementId } = referenceJson(target) as { processInstanceId: string; elementId: string };
+      if (reached.skipped) return `skipped ${processInstanceId} ${elementId}`;
+      assert.ok(reached.outcome.ok, JSON.stringify(reached.outcome));
+      state = reached.outcome.value;
+      return `delivered ${processInstanceId} ${elementId}`;
+    });
+    return { entries, left: itemList(state.openItems).map((item) => JSON.stringify(item.id)) };
+  };
+  const own = broadcast(firstOption);
+  // By depth, the root's waits before those of the instances its Calls entered; `V` waits only since the second input.
+  assert.deepEqual(own.entries, [
+    "delivered z Hs", "delivered z Cb", "delivered z Db", "delivered z P", "skipped call:1:z:1:C:1 La", "skipped call:1:z:1:C:1 Lb",
+    "delivered call:1:z:1:D:1 La", "delivered call:1:z:1:D:1 Lb", "delivered call:1:z:1:D:2 La", "delivered call:1:z:1:D:2 Lb",
+    "delivered z Vb", "skipped call:1:z:1:V:1 La", "skipped call:1:z:1:V:1 Lb",
+  ]);
+  for (const pick of [lastOption, ...Array.from({ length: 300 }, (_, seed) => seededPick(seed))]) assert.deepEqual(broadcast((options) => pick(options, 0)), own);
+  assert.ok(choices > 300, `${String(choices)} choices`);
 });
 
 test("schedule oracle: a hunt reaches each family, counts every model it draws, and reports a failure and a family that covers nothing", () => {

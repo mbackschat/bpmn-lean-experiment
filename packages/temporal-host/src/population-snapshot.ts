@@ -1,10 +1,11 @@
 /**
  * A cascade snapshot read in the kernel's order ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress),
- * CIB-LIM-0158). A cascade's fan-out reaches the snapshot's receivers in `linearizeReceivers` order, waiting instances by
- * instance identity and then starts by deployment, and reaches at most its remaining reach of them before it stops at
- * the next. So the snapshot is read in that order, merging the registry shards' identity-ordered lookups, and only
- * until it holds one receiver more than the reach: the history it records grows with the cascade's reach, never with
- * the waiting instances its Signal matches beyond them.
+ * CIB-LIM-0158). A cascade's fan-out reaches the snapshot's receivers in `linearizeReceivers` order, the receivers of
+ * each root instance whole, by the root's identity, and then starts by deployment, and reaches at most its remaining
+ * reach of them before it stops at the next. The registry keys a chain by that identity, never by a called instance's.
+ * So the snapshot is read in that order, merging the registry shards' identity-ordered lookups, and only until it holds
+ * one receiver more than the reach: the history it records grows with the cascade's reach, never with the waiting
+ * instances its Signal matches beyond them.
  *
  * Equal identities keep the whole read's order, by shard and then by sequence (`linearizeReceivers` sorts stably what
  * the shards answer in that order), so the read is a prefix of the whole read's linearization, ending at a chain's or a
