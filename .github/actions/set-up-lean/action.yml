@@ -1,0 +1,51 @@
+name: Set up Lean
+description: Installs the toolchain of lean-toolchain, with at most three attempts at its download.
+
+# The action downloads the installer and the toolchain without a retry of its own, and three runs of 2026-12-27 failed
+# on nothing but a 503 there. At most three attempts (owner, 2026-12-27); no build and no test is ever repeated here.
+runs:
+  using: composite
+  steps:
+    - name: First attempt
+      id: first
+      continue-on-error: true
+      uses: leanprover/lean-action@38fbc41a8c28c4cbaec22d7f7de508ec2e7c0dd9 # v1.5.0
+      with:
+        auto-config: false
+        build: false
+        test: false
+        use-mathlib-cache: false
+
+    - name: Wait before the second attempt
+      if: steps.first.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "::warning title=Lean download::the first of three attempts failed"
+        sleep 20
+
+    - name: Second attempt
+      id: second
+      if: steps.first.outcome == 'failure'
+      continue-on-error: true
+      uses: leanprover/lean-action@38fbc41a8c28c4cbaec22d7f7de508ec2e7c0dd9 # v1.5.0
+      with:
+        auto-config: false
+        build: false
+        test: false
+        use-mathlib-cache: false
+
+    - name: Wait before the third attempt
+      if: steps.second.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "::warning title=Lean download::the second of three attempts failed"
+        sleep 60
+
+    - name: Third attempt
+      if: steps.second.outcome == 'failure'
+      uses: leanprover/lean-action@38fbc41a8c28c4cbaec22d7f7de508ec2e7c0dd9 # v1.5.0
+      with:
+        auto-config: false
+        build: false
+        test: false
+        use-mathlib-cache: false
