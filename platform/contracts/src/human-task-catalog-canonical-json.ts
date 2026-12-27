@@ -2,7 +2,7 @@ import {
   sameCanonicalJsonBytes,
   serializeCanonicalJsonValue,
 } from "./canonical-json.js";
-import { decodeHumanTaskCatalogV1 } from "./human-task-catalog-decoders.js";
+import { decodeHumanTaskCatalogV1, structuredFormSignedPositions } from "./human-task-catalog-decoders.js";
 import type { HumanTaskCatalogV1 } from "./human-task-catalog.js";
 import { parseWireJson } from "./strict-json.js";
 
@@ -16,7 +16,7 @@ export function decodeCanonicalHumanTaskCatalogV1(
   bytes: Uint8Array,
 ): HumanTaskCatalogV1 {
   try {
-    const catalog = decodeHumanTaskCatalogV1(parseWireJson(bytes));
+    const catalog = decodeHumanTaskCatalogV1(parseWireJson(bytes, structuredFormSignedPositions(["tasks", null, "form"])));
     const canonical = serializeCanonicalJsonValue(catalog);
     if (!sameCanonicalJsonBytes(bytes, canonical)) {
       throw new TypeError("noncanonical bytes");

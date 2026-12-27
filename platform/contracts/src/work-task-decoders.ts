@@ -20,10 +20,12 @@ export {
   decodeWorkApiErrorResponse,
   decodeWorkCompletionRequest,
   decodeWorkCompletionResult,
+  workCompletionRequestSignedPositions,
 } from "./work-completion-decoders.js";
 export {
   decodePublicFormValue,
   decodePublicTaskDetail,
+  publicTaskDetailSignedPositions,
 } from "./work-task-form-decoders.js";
 export {
   decodePublicWorkTask,

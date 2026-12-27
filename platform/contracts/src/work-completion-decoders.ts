@@ -19,6 +19,7 @@ import {
   requireMetadataIdentity,
   requireWireString,
 } from "./work-task-snapshot-decoders.js";
+import type { WirePosition } from "./strict-json.js";
 import type {
   StructuredWorkCompletionRequestV1,
 } from "./work-completion-contracts.js";
@@ -44,6 +45,9 @@ const ordinaryWorkErrorCodes = [
 const formValidationIssueCodes = new Set<string>(
   Object.values(FormValidationIssueCode),
 );
+
+/** A structured completion's `fields` hold each submitted value untagged, an Integer included. */
+export const workCompletionRequestSignedPositions: readonly WirePosition[] = [["fields", null]];
 
 /** Decodes the closed legacy/structured completion union without widening the M3 arm. */
 export function decodeWorkCompletionRequest(value: unknown): WorkCompletionRequest {

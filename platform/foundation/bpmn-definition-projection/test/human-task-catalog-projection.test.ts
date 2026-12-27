@@ -41,6 +41,15 @@ test("projects the exact supported Rendering into a source-bound Human Task cata
   assert.equal(result.provenance.kind, "exactBpmnSource");
 });
 
+test("takes a form's Integer bounds below zero and no priority below zero", async () => {
+  const sourceXml = await readFile(sourcePath, "utf8");
+  const signed = await project(sourceXml.replace('"minimum":0,', '"minimum":-10,'));
+
+  assert.ok(signed.kind === "catalog");
+  assert.ok(signed.catalog.tasks[0]?.form.fields.some((field) => field.kind === "integer" && field.minimum === -10));
+  assert.equal((await project(sourceXml.replace('"worklistPriority":80', '"worklistPriority":-80'))).kind, "invalid");
+});
+
 test("rejects duplicate JSON keys without accepting JSON.parse last-write behavior", async () => {
   const sourceXml = await readFile(sourcePath, "utf8");
   const mutations = [

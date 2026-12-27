@@ -25,6 +25,7 @@ import type {
   WorkReleaseRequest,
   WorkReleaseResult,
   WorkTaskSnapshot,
+  WirePosition,
 } from "@bpmn-lean/platform-contracts";
 
 export class WorkApiError extends Error {
@@ -77,8 +78,8 @@ export class WorkApiClient {
       headers: { accept: "application/json" },
     });
     if (response.status !== 200) return this.#throwApiError(response);
-    const { decodePublicTaskDetail } = await import("@bpmn-lean/platform-contracts");
-    const detail = await decodeJson(response, decodePublicTaskDetail, "Work task detail");
+    const { decodePublicTaskDetail, publicTaskDetailSignedPositions } = await import("@bpmn-lean/platform-contracts");
+    const detail = await decodeJson(response, decodePublicTaskDetail, "Work task detail", publicTaskDetailSignedPositions);
     requireTaskIdentity(detail.workTask.task.id, expected);
     return detail;
   }
@@ -171,6 +172,7 @@ async function decodeJson<Result>(
   response: Response,
   decoder: (value: unknown) => Result,
   label: string,
+  signedPositions: readonly WirePosition[] = [],
 ): Promise<Result> {
   const mediaType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   if (mediaType !== "application/json") {
@@ -178,7 +180,7 @@ async function decodeJson<Result>(
   }
   try {
     const bytes = new Uint8Array(await response.arrayBuffer());
-    return decoder(parseWireJson(bytes));
+    return decoder(parseWireJson(bytes, signedPositions));
   } catch (cause: unknown) {
     if (cause instanceof WorkProtocolError) throw cause;
     throw new WorkProtocolError(`${label} violates the public contract`, { cause });

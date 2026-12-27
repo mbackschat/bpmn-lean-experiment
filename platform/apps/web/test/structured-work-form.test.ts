@@ -133,6 +133,30 @@ test("canonicalizes multiple-choice selections into catalog order and preserves 
   if (empty.kind === "accepted") assert.deepEqual(empty.submission.fields.riskFlags, []);
 });
 
+test("submits every catalog key as a field of its own, also one that names a member of Object.prototype", () => {
+  for (const key of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
+    const renamed: PublicStructuredTaskFormV1 = {
+      ...form,
+      taskDefinition: {
+        ...form.taskDefinition,
+        form: {
+          ...form.taskDefinition.form,
+          fields: form.taskDefinition.form.fields.map((field) => field.kind === "integer" ? { ...field, key } : field),
+        },
+      },
+      fields: form.fields.map((field) => field.key === "approvedAmount" ? { key, currentValue: { kind: "integer", value: 7 }, compatibility: "compatible" } : field),
+    };
+    const draft = module.initialStructuredFormDraft(renamed);
+    assert.equal(Object.getOwnPropertyDescriptor(draft, key)?.value, 7, key);
+    const result = module.prepareStructuredFormSubmission(renamed, "approve", {
+      ...draft, requestReference: "EXP-17", expenseDate: "2026-08-16", costCenter: "engineering",
+    });
+    assert.ok(result.kind === "accepted", key);
+    assert.equal(Object.getOwnPropertyDescriptor(result.submission.fields, key)?.value, 7, key);
+    assert.match(JSON.stringify(result.submission.fields), new RegExp(`"${key}":7`, "u"));
+  }
+});
+
 test("answers an integer below the field's minimum as out of range, as the server does, and never as another type", () => {
   for (const approvedAmount of ["-5", -5, "1000001"]) {
     assert.deepEqual(module.prepareStructuredFormSubmission(form, "approve", {

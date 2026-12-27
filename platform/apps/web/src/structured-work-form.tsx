@@ -273,12 +273,10 @@ function StructuredFieldControl({
 export function initialStructuredFormDraft(
   form: PublicStructuredTaskFormV1,
 ): Readonly<Record<string, unknown>> {
-  const draft: Record<string, unknown> = {};
-  form.taskDefinition.form.fields.forEach((field, index) => {
-    const current = form.fields[index]!;
-    draft[field.key] = initialFieldValue(current.currentValue, field.defaultValue);
-  });
-  return Object.freeze(draft);
+  // `Object.fromEntries` defines each key, so a field named `__proto__` is one like any other.
+  return Object.freeze(Object.fromEntries(form.taskDefinition.form.fields.map((field, index) =>
+    [field.key, initialFieldValue(form.fields[index]!.currentValue, field.defaultValue)] as const
+  )));
 }
 
 export function visibleStructuredFields(
@@ -301,7 +299,7 @@ export function prepareStructuredFormSubmission(
     return rejected([issue(FormValidationIssueCode.UnknownResolutionAction, { kind: "resolutionAction" })]);
   }
   const issues: FormValidationIssue[] = [];
-  const fields: Record<string, unknown> = {};
+  const fields: (readonly [string, unknown])[] = [];
   form.taskDefinition.form.fields.forEach((field, index) => {
     const current = form.fields[index]!;
     if (current.compatibility === "incompatible") {
@@ -312,7 +310,7 @@ export function prepareStructuredFormSubmission(
     const result = normalizeDraftField(field, draft[field.key], resolutionActionId);
     switch (result.kind) {
       case "accepted":
-        fields[field.key] = result.value;
+        fields.push([field.key, result.value]);
         return;
       case "rejected":
         issues.push(issue(result.code, { kind: "field", key: field.key }));
@@ -324,7 +322,7 @@ export function prepareStructuredFormSubmission(
     kind: "accepted" as const,
     submission: Object.freeze({
       resolutionActionId,
-      fields: Object.freeze(structuredClone(fields)),
+      fields: Object.freeze(structuredClone(Object.fromEntries(fields))),
     }),
   });
 }

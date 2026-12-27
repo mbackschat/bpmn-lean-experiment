@@ -5,6 +5,7 @@ import {
   decodeStructuredFormDefinitionV1,
   parseWireJson,
   serializeHumanTaskCatalogV1,
+  structuredFormSignedPositions,
 } from "@bpmn-lean/platform-contracts";
 import type {
   HumanTaskCatalogV1,
@@ -270,7 +271,7 @@ function decodeStructuredFormSource(
 }> | undefined {
   if (body === undefined || !body.isWellFormed()) return undefined;
   try {
-    const value = parseWireJson(new TextEncoder().encode(body));
+    const value = parseWireJson(new TextEncoder().encode(body), structuredFormSignedPositions(["form"]));
     if (!plainObject(value)) return undefined;
     const keys = Object.keys(value).toSorted();
     if (

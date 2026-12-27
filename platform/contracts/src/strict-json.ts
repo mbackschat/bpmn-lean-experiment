@@ -1,5 +1,3 @@
-import { structuredWorkCompletionRequestSchemaVersion } from "./work-completion-contracts.js";
-
 const JsonToken = {
   Array: "[",
   False: "f",
@@ -43,14 +41,20 @@ export function parseStrictJson(bytes: Uint8Array): unknown {
  *
  * Each number token must be a canonical safe integer before Number conversion, so a fractional,
  * exponent or rounding spelling refuses here even where the typed decoder would later reject the
- * value for another reason. One below zero stands only where a Process Integer or a form's bound
- * for one does (`requireUnsignedOutsideIntegers`). Generic payloads use `parseStrictJson`.
+ * value for another reason. One below zero stands only as a tagged Integer value, and at the
+ * `signedPositions` the reader of a known document states for its own untagged Integers; an open
+ * object inside another document that merely looks like one is granted nothing. Generic payloads
+ * use `parseStrictJson`.
  */
-export function parseWireJson(bytes: Uint8Array): unknown {
-  return parseJson(bytes, true);
+export function parseWireJson(bytes: Uint8Array, signedPositions: readonly WirePosition[] = []): unknown {
+  return parseJson(bytes, signedPositions);
 }
 
-function parseJson(bytes: Uint8Array, wireIntegers = false): unknown {
+/** Member names from a document's root down to one value; `null` stands for every array element or member. */
+export type WirePosition = readonly (string | null)[];
+
+function parseJson(bytes: Uint8Array, signedPositions?: readonly WirePosition[]): unknown {
+  const wireIntegers = signedPositions !== undefined;
   let source: string;
   try {
     source = new RuntimeTextDecoder("utf-8", {
@@ -61,45 +65,30 @@ function parseJson(bytes: Uint8Array, wireIntegers = false): unknown {
     throw invalidJson();
   }
   const value = new StrictJsonParser(source, wireIntegers).parse();
-  if (wireIntegers) requireUnsignedOutsideIntegers(value);
+  if (wireIntegers) requireUnsignedOutsideValues(value, signedPositions);
   return value;
 }
 
-/** The members of an object of `kind` `"integer"` that hold an Integer: a tagged value's own, and an integer form field's. */
-const signedIntegerMembers: ReadonlySet<string> = new Set(["value", "defaultValue", "minimum", "maximum"]);
-
 /**
- * Refuses a wire integer below zero anywhere but in `signedIntegerMembers` and directly in the `fields` of a structured
- * completion request, whose values carry no tag, so every other integer keeps the tokenizer's lower bound.
+ * Refuses a wire integer below zero anywhere but as the `value` of a tagged Integer (`{"kind":"integer","value":-1}`) and
+ * at the given positions, counted from `value`, so every other integer field keeps the tokenizer's lower bound.
  */
-function requireUnsignedOutsideIntegers(value: unknown): void {
+function requireUnsignedOutsideValues(value: unknown, positions: readonly WirePosition[]): void {
   if (typeof value === "number") {
-    if (value < 0) throw new SyntaxError("Wire document holds a negative integer where no Integer value stands");
+    if (value < 0 && !positions.some(({ length }) => length === 0)) {
+      throw new SyntaxError("Wire document holds a negative integer outside an Integer value");
+    }
     return;
   }
   if (value === null || typeof value !== "object") return;
-  const integer = ownMember(value, "kind") === "integer";
-  const completionFields = ownMember(value, "schemaVersion") === structuredWorkCompletionRequestSchemaVersion
-    ? ownMember(value, "fields")
-    : undefined;
+  const integer = !Array.isArray(value) && Object.hasOwn(value, "kind") &&
+    (value as Readonly<{ kind: unknown }>).kind === "integer";
   for (const [key, item] of Object.entries(value)) {
-    if (integer && signedIntegerMembers.has(key) && typeof item === "number") continue;
-    if (key === "fields" && isRecord(completionFields)) {
-      for (const submitted of Object.values(completionFields)) {
-        if (typeof submitted !== "number") requireUnsignedOutsideIntegers(submitted);
-      }
-      continue;
-    }
-    requireUnsignedOutsideIntegers(item);
+    if (integer && key === "value" && typeof item === "number") continue;
+    requireUnsignedOutsideValues(item, positions
+      .filter(([member]) => member === null || member === key)
+      .map((position) => position.slice(1)));
   }
-}
-
-function ownMember(value: object, key: string): unknown {
-  return !Array.isArray(value) && Object.hasOwn(value, key) ? (value as Readonly<Record<string, unknown>>)[key] : undefined;
-}
-
-function isRecord(value: unknown): value is object {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 class StrictJsonParser {

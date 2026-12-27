@@ -20,6 +20,7 @@ import {
   parseWireJson,
   projectionFreshnessResponseHeaders,
   reportInternalFailure,
+  workCompletionRequestSignedPositions,
 } from "@bpmn-lean/platform-contracts";
 import type {
   PublicApiErrorResponse,
@@ -280,7 +281,7 @@ async function readCompletionJson(request: Request): Promise<WorkCompletionReque
   if (bytes.byteLength === 0) throw invalidTransport();
   let decoded: WorkCompletionRequest;
   try {
-    decoded = decodeWorkCompletionRequest(parseWireJson(bytes));
+    decoded = decodeWorkCompletionRequest(parseWireJson(bytes, workCompletionRequestSignedPositions));
   } catch {
     throw invalidTransport();
   }
