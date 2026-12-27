@@ -114,6 +114,8 @@ export const userWork = (over: Json = {}): Json => ({
     },
   },
 });
+/** A User Task's `bpmn:property`: `write` is the mapping its `camunda:` attributes declare, `null` for a bare one. */
+export const taskProperty = (id: string, write: Json | null = null, name: string | null = null): Json => ({ id, name, write });
 /** Service work; `taskDefinition` marks a Task's `bpmnLean:taskDefinition` extension. */
 export const serviceWork = (protocol = "http", operation = "get", delegateRoot: string | null = null, taskDefinition = false): Json =>
   ({ service: { payload: { protocol, operation, keyed: false, declared: null, delegateRoot, resultVariable: null, fields: [], taskDefinition, properties: [], connector: null } } });

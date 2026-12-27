@@ -67,8 +67,8 @@ export { durationExactMs, RecurrenceRuleTag, type Duration, type RecurrenceInter
 export {
   DecisionResultMapping, type DeclaredImplementation, type FormMetadata, type FormRef, ImplementationFamily, type ListenerHandler,
   type ListenerImplementation, ListenerImplementationTag, listenerImplementationScripted, type ReceiveWork, type RuleWork, type ScriptWork, type SendWork, type ServiceWork,
-  type TaskListener, type TaskTimeout, type UserWork, type Work, WorkTag, formMetadataDeclaresForm, taskListenerTimeout,
-  userTimeouts, workCall, workIsExternalTask, workIsService, workIsUser, workReceive, workScopeInLoop, workResults, workUser,
+  type TaskListener, type TaskProperty, type TaskTimeout, type UserWork, type Work, WorkTag, formMetadataDeclaresForm, taskListenerTimeout,
+  userPropertyWrites, userTimeouts, workCall, workIsExternalTask, workIsService, workIsUser, workReceive, workScopeInLoop, workResults, workUser,
 } from "./types/work.js";
 
 export type ElementId = string;
@@ -959,7 +959,7 @@ export function gatewayKindRoutes(kind: GatewayKind): Routing {
  * `ThrowView.scope` names, an Activity whose work is one (`workScopeInLoop`) and, where the Activity does not loop, a Call
  * (`:4004`), the host of a boundary that catches no compensation (`:3297`) and an Activity carrying `camunda:inputOutput`
  * (`:4814`), as an Event does. CIB reads that last one by the element's presence, so the reader refuses an empty one
- * (CIB-LIM-0179), and a property declaration, the one further site (`:4247`, R-51).
+ * (CIB-LIM-0179); a User Task's Property (`:4247`) is its work's (`UserWork.properties`).
  */
 export function elementStandsAsScope(element: Element): boolean {
   if (elementScope(element) !== null) return true;

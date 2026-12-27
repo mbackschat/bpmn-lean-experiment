@@ -869,7 +869,7 @@ one site its program decides): every `setScope(true)` of `BpmnParse` (`v2.2.0`) 
 `ThrowView.scope` names, an Activity whose work is one (`Work.scopeInLoop`) and, where the Activity does not loop, a
 Call (`:4004`), the host of a boundary that catches no compensation (`:3297`) and an Activity carrying
 `camunda:inputOutput` (`:4814`), as an Event does. CIB reads that last one by the element's presence, so the reader
-refuses an empty one (CIB-LIM-0179), and a property declaration, the one further site (`:4247`, R-51). -/
+refuses an empty one (CIB-LIM-0179); a User Task's Property (`:4247`) is its work's (`UserWork.properties`). -/
 def Element.standsAsScope (element : Element) : Bool :=
   let parameters := !(element.parameters.1.isEmpty && element.parameters.2.isEmpty)
   element.scope?.isSome ||

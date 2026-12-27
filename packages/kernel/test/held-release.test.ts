@@ -14,7 +14,7 @@ import { decodeProgram, hostViewJson, rootScope, valuesOf, variablesOf } from ".
 
 import {
   activity, append, base, boundary, callWork, catchEvent, definitionRef, duration, end, errorTrigger, eventSubProcess, flow, gateway, juel, loop, mapping, scope,
-  serviceWork, start, userWork, variable, wired, withFlows, withOptions,
+  serviceWork, start, taskProperty, userWork, variable, wired, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { committedState, driveFrom, instance } from "./compensation-support.ts";
@@ -296,7 +296,7 @@ test("a Call's return with an unavailable output source fails the instance as a 
  * property copies it.
  */
 test("a held User Task writes its property at its release, from the state the release finds", () => {
-  const held = activity("T", userWork({ properties: [mapping("copy", variable("late"))] }), { inputs: reads("missing") });
+  const held = activity("T", userWork({ properties: [taskProperty("P", mapping("copy", variable("late")))] }), { inputs: reads("missing") });
   const { open, held: stillHeld, state } = run(forked(held), [], write("W", [["late", str("now")], ["missing", str("here")]]));
   assert.deepEqual(open, ["T", "W"]);
   assert.equal(stillHeld, 0);

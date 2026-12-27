@@ -48,7 +48,7 @@ import {
   workResults,
   programCaller,
 } from "../il/types.js";
-import { userTimeouts, workReader, workService, type ExternalErrorDefinition } from "../il/types/work.js";
+import { userPropertyWrites, userTimeouts, workReader, workService, type ExternalErrorDefinition } from "../il/types/work.js";
 import {
   EffectOutcomeTag,
   type ListenerEvent,
@@ -276,7 +276,7 @@ function asyncBefore(ctx: Ctx, state: State, occurrence: Occurrence): boolean {
  * Multi-Instance instance count as begun by a token, so they may receive a Message or call a process; another
  * occurrence no token began may do a task without work, a User Task or a Service Task (`scope.implicitStart` at
  * admission). A `camunda:inputParameter`, whose unresolved expression is no unavailable Data Input, rolls the command
- * back instead of holding (`ctxEvaluateMappings`). A User Task with properties decides its hold on its Data Input
+ * back instead of holding (`ctxEvaluateMappings`). A User Task with properties that write decides its hold on its Data Input
  * Associations alone, the only mappings that hold, on the state the entry found; one that proceeds writes the properties
  * through `write` (`enterProperties`) and only then evaluates its inputs, which may read them, so a held occurrence has
  * written nothing and its release writes once (R-51). A property admission lets pass never feeds a Data Input
@@ -286,7 +286,8 @@ export function enterActivity(
   write: WriteOutputs, ctx: Ctx, header: Header, payload: ActivityPayload, occurrence: Occurrence, state: State,
 ): Result<readonly [State, readonly Binding[] | null]> {
   const found = evalContext(state, ctx.program, occurrence.scope);
-  const properties = workUser(payload.work)?.properties ?? [];
+  const user = workUser(payload.work);
+  const properties = user === null ? [] : userPropertyWrites(user);
   if (properties.length === 0) {
     const evaluated = ctxEvaluateMappings(ctx, found, payload.envelope.inputs);
     if (!evaluated.ok) return failedWith(evaluated.failure);

@@ -136,6 +136,7 @@ import {
   type ListenerHandler,
   type ListenerImplementation,
   type TaskListener,
+  type TaskProperty,
   ListenerImplementationTag,
   type Expression,
   type Flow,
@@ -483,7 +484,7 @@ const work = inductive<Work>("Work", {
       taskListeners: list(struct<TaskListener>("TaskListener", {
         event: option(string), id: option(string), implementation: option(listenerImplementation), timer: option(timerTrigger),
       })),
-      properties: list(mapping),
+      properties: list(struct<TaskProperty>("TaskProperty", { id: string, name: option(string), write: option(mapping) })),
     }),
   },
   [WorkTag.Receive]: {

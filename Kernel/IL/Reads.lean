@@ -141,7 +141,7 @@ def userReads (options : ProfileOptions) (task : UserWork) : NameSet :=
   (valuesRead ([task.name, task.assignee, task.dueDate, task.followUpDate, task.priority,
     if options.taskDescription = .published then task.description else none].filterMap id ++
       task.candidateUsers ++ task.candidateGroups ++ task.taskListeners.filterMap (·.timer.map (·.schedule.value)))).union
-    (mappingReads task.properties)
+    (mappingReads task.propertyWrites)
 
 /-- What a Call reads as it starts its called instance: the copies it maps in, every name for a `variables="all"`
 entry, and the business key it gives (`Kernel.Feature.Work.Call.invoke`). -/

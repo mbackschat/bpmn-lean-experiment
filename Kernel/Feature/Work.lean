@@ -129,7 +129,7 @@ def enterProperties (write : Ctx → ScopeOccurrenceId → List (String × Value
 run began it (#104). A handler and a Multi-Instance instance count as begun by a token, so they may receive a Message or call a process; another
 occurrence no token began may do a task without work, a User Task or a Service Task (`scope.implicitStart` at
 admission). A `camunda:inputParameter`, whose unresolved expression is no unavailable Data Input, rolls the command back
-instead of holding (`Ctx.evaluateMappings`). A User Task with properties decides its hold on its Data Input
+instead of holding (`Ctx.evaluateMappings`). A User Task with properties that write decides its hold on its Data Input
 Associations alone, the only mappings that hold, on the state the entry found; one that proceeds writes the properties
 through `write` (`enterProperties`) and only then evaluates its inputs, which may read them, so a held occurrence has
 written nothing and its release writes once (R-51). A property admission lets pass never feeds a Data Input
@@ -138,7 +138,7 @@ def enterActivity (write : Ctx → ScopeOccurrenceId → List (String × Value) 
     (header : Header) (payload : ActivityPayload) (occurrence : Occurrence) (state : State) :
     Except Failure (State × Option (List (String × Value))) := do
   let found := state.evalContext ctx.program occurrence.scope
-  let properties := (payload.work.user?.map (·.properties)).getD []
+  let properties := (payload.work.user?.map (·.propertyWrites)).getD []
   if properties.isEmpty then
     let some inputs ← ctx.evaluateMappings found payload.envelope.inputs | .ok (state.hold occurrence, none)
     let entered := enterLocal ctx.program header payload inputs occurrence state

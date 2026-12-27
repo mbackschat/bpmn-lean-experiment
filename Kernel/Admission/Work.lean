@@ -553,7 +553,8 @@ pinned CIB evaluates it (`BpmnParse.java:2829-2831`), and so is the description 
 empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold (CIB-EXT-0011).
 Its task listeners are refused (`taskListenerRefusal`): a timeout listener's Timer runs, but no listener has a body to
 run yet (R-18).
-A property is refused (`work.user.property`) until the task's entry writes it (R-51). -/
+A property that writes is refused (`work.user.property`) until the reader reads one (R-51); one without a write only makes
+the task a scope (`Work.scopeInLoop`). -/
 def userTask (options : ProfileOptions) (reading : Expression → Option String) (task : UserWork) : Option String :=
   let always (_ : String) : Bool := true
   let field := taskField options reading
@@ -578,7 +579,7 @@ def userTask (options : ProfileOptions) (reading : Expression → Option String)
   else if groups.isSome then groups
   else if description.isSome then description
   else if let some code := taskListenerRefusal task.taskListeners then some code
-  else if !task.properties.isEmpty then some "work.user.property"
+  else if !task.propertyWrites.isEmpty then some "work.user.property"
   else field "work.user.name" always task.name
 
 /-- The `scriptFormat` names CIB runs on its JavaScript engine, compared ignoring ASCII case: `javascript` and `ecmascript`

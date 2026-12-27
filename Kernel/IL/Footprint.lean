@@ -79,7 +79,7 @@ start's writes, what its Signal throw's receivers install, a Signal's `camunda:i
 (CIB-EXT-0043), and its loop's output collection. A loop's counters and items stay in scope occurrences of its own. -/
 def writes (element : Element) : NameSet :=
   let work := (element.activity?.map fun (_, payload) => payload.work.results ++
-    ((payload.work.user?.map fun task => task.properties.map (·.target)).getD [])).getD []
+    ((payload.work.user?.map fun task => task.propertyWrites.map (·.target)).getD [])).getD []
   let caught := ownSubscriptions element
   let thrown := (element.event?.bind (·.2.throw?)).map throwView
   let collection := ((element.envelope?).bind (·.multiInstance)).bind (·.outputCollection)

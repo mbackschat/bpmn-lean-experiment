@@ -98,6 +98,15 @@ def TaskListener.timeout? (listener : TaskListener) : Option TaskTimeout :=
     | _, _ => none
   else none
 
+/-- One `bpmn:property` of a User Task, by whose presence CIB makes the task a scope, whatever else it says
+(`BpmnParse.java:4247`; `Work.scopeInLoop`). `name` is `none` where it declares none. `write` is the `ioParameter`
+mapping from its `camunda:src` or `srcExpr` to its `dst`, `none` for a Property that declares none of them, which reads
+and writes nothing. -/
+structure TaskProperty where
+  id : String
+  name : Option String := none
+  write : Option Mapping := none
+
 /-- The name, assignee, candidates, dates and priority are values CIB creates an expression from
 (`BpmnParse.java:2829-2831`, `:2946-2990`) and evaluates when the task opens (`TaskDecorator#decorate`): a literal is
 read as written, an expression only under `Evaluator.juel` (the Task fields level). Each candidate entry is one entry of
@@ -117,12 +126,15 @@ structure UserWork where
   /-- The task's `camunda:taskListener`s in document order (`TaskListener`); a timeout listener's Timer is read through
   `UserWork.timeouts`. -/
   taskListeners : List TaskListener := []
-  /-- The task's `bpmn:property` entries CIB reads, each an `ioParameter` mapping from its `camunda:src` or `srcExpr` to its
-  `dst`, written once as the task begins (R-51; `VariableDeclaration.java:44-75`, `ExecutionEntity.java:394-398`). -/
-  properties : List Mapping := []
+  /-- The task's `bpmn:property` entries in document order; what they write is read through `UserWork.propertyWrites`. -/
+  properties : List TaskProperty := []
 
 /-- The task's timeout listeners that declare an identifier and a Timer, in declaration order (`TaskListener.timeout?`). -/
 def UserWork.timeouts (task : UserWork) : List TaskTimeout := task.taskListeners.filterMap TaskListener.timeout?
+
+/-- What the task's properties write once as the task begins, in document order (R-51; `VariableDeclaration.java:44-75`,
+`ExecutionEntity.java:394-398`). A Property without a write contributes nothing: no read, no write and no order. -/
+def UserWork.propertyWrites (task : UserWork) : List Mapping := task.properties.filterMap (·.write)
 
 /-- `instantiate` marks a Receive Task that instantiates its Process (BPMN 2.0.2 §10.3.3, Table 10.10).
 `dataOutputs` are the Data Outputs of its `ioSpecification` and `outputSets` counts its OutputSets; a Receive Task

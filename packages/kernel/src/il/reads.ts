@@ -35,6 +35,7 @@ import {
   throwView,
   triggerView,
   workCall,
+  userPropertyWrites,
   workUser,
   valueSourceLiteral,
   type CallWork,
@@ -208,7 +209,7 @@ const userReads = (options: ProfileOptions, task: UserWork): NameSet =>
   union(valuesRead([task.name, task.assignee, task.dueDate, task.followUpDate, task.priority,
     options.taskDescription === TaskDescription.Published ? task.description : null, ...task.candidateUsers, ...task.candidateGroups,
     ...task.taskListeners.flatMap((listener) => listener.timer === null ? [] : [listener.timer.schedule.value])]),
-    mappingReads(task.properties));
+    mappingReads(userPropertyWrites(task)));
 
 /**
  * What a Call reads as it starts its called instance: the copies it maps in, every name for a `variables="all"` entry,

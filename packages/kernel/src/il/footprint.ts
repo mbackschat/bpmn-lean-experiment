@@ -36,6 +36,7 @@ import {
   workIsUser,
   workReceive,
   workResults,
+  userPropertyWrites,
   workUser,
   type ConditionTrigger,
   type Element,
@@ -162,7 +163,7 @@ export function writes(element: Element): NameSet {
   const thrown = record === null ? null : throwView(record);
   const collection = elementEnvelope(element)?.multiInstance?.outputCollection ?? null;
   return {
-    names: [...(activity === null ? [] : workResults(activity[1].work)), ...(user?.properties.map((property) => property.target) ?? []),
+    names: [...(activity === null ? [] : workResults(activity[1].work)), ...(user === null ? [] : userPropertyWrites(user).map(({ target }) => target)),
       ...caught.flatMap(catchWrites), ...(thrown?.installs ?? []),
       ...(collection === null ? [] : [collection])],
     all: thrown?.installsAll === true,

@@ -54,6 +54,7 @@ import {
   scopeKindStart,
   throwView,
   workCall,
+  userPropertyWrites,
   workUser,
   type Element,
   type ElementId,
@@ -254,7 +255,8 @@ function earlyWrites(reading: Reading, program: Program, element: Element): Name
   const activity = elementActivity(element);
   const passes = activity !== null && workCall(activity[1].work) !== null && program.options.raisedCallOutputs !== RaisedCallOutputs.None;
   if (repeats(element) || passes) return runData(program, element).writes;
-  const properties = activity === null ? [] : workUser(activity[1].work)?.properties ?? [];
+  const user = activity === null ? null : workUser(activity[1].work);
+  const properties = user === null ? [] : userPropertyWrites(user);
   return (elementEnvelope(element)?.boundaries ?? []).filter(({ interrupting }) => !interrupting).map(reading.fires)
     .reduce(union, { names: properties.map(({ target }) => target), all: reportsFailures(program, element) });
 }

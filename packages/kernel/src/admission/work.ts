@@ -92,6 +92,7 @@ import {
   copiedMappings,
   itemRefEquals,
   mappingExpression,
+  userPropertyWrites,
   valueSourceLiteral,
 } from "../il/types.js";
 import type { ExternalErrorDefinition } from "../il/types/work.js";
@@ -788,7 +789,8 @@ function taskListenerRefusal(listeners: readonly TaskListener[]): string | null 
  * (CIB-EXT-0050), which is inert otherwise. A literal candidate entry CIB splits into an empty entry, one Java's `trim`
  * left empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold
  * (CIB-EXT-0011). Its task listeners are refused (`taskListenerRefusal`): a timeout listener's Timer runs, but no listener
- * has a body to run yet (R-18). A property is refused (`work.user.property`) until the task's entry writes it (R-51).
+ * has a body to run yet (R-18). A property that writes is refused (`work.user.property`) until the
+ * reader reads one (R-51); one without a write only makes the task a scope (`workScopeInLoop`).
  */
 function userTask(options: ProfileOptions, reading: (expression: Expression) => string | null, task: UserWork): string | null {
   const always = (): boolean => true;
@@ -825,7 +827,7 @@ function userTask(options: ProfileOptions, reading: (expression: Expression) => 
   if (description !== null) return description;
   const listeners = taskListenerRefusal(task.taskListeners);
   if (listeners !== null) return listeners;
-  if (task.properties.length > 0) return "work.user.property";
+  if (userPropertyWrites(task).length > 0) return "work.user.property";
   return field("work.user.name", always, task.name);
 }
 

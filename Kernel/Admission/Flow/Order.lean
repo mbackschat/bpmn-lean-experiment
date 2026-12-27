@@ -170,7 +170,7 @@ def earlyWrites (reading : Reading) (program : Program) (element : Element) : Na
   let passes := (element.activity?.any (·.2.work.call?.isSome)) && program.options.raisedCallOutputs != .none
   if repeats element || passes then (runData program element).writes
   else
-    let properties := ((element.activity?.bind (·.2.work.user?)).map fun task => task.properties.map (·.target)).getD []
+    let properties := ((element.activity?.bind (·.2.work.user?)).map fun task => task.propertyWrites.map (·.target)).getD []
     (((element.envelope?.map (·.boundaries)).getD []).filter (!·.interrupting)).foldl
       (fun found attached => found.union (reading.fires attached)) { names := properties, all := reportsFailures program element }
 

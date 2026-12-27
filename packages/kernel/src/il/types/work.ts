@@ -107,6 +107,18 @@ export function taskListenerTimeout(listener: TaskListener): TaskTimeout | null 
 }
 
 /**
+ * One `bpmn:property` of a User Task, by whose presence CIB makes the task a scope, whatever else it says
+ * (`BpmnParse.java:4247`; `workScopeInLoop`). `name` is `null` where it declares none. `write` is the `ioParameter`
+ * mapping from its `camunda:src` or `srcExpr` to its `dst`, `null` for a Property that declares none of them, which reads
+ * and writes nothing.
+ */
+export interface TaskProperty {
+  readonly id: string;
+  readonly name: string | null;
+  readonly write: Mapping | null;
+}
+
+/**
  * The name, assignee, candidates, dates and priority are values CIB creates an expression from
  * (`BpmnParse.java:2829-2831`, `:2946-2990`) and evaluates when the task opens (`TaskDecorator#decorate`): a literal is
  * read as written, an expression only under `Evaluator.Juel` (the Task fields level). Each candidate entry is one entry
@@ -131,16 +143,22 @@ export interface UserWork {
    * `userTimeouts`.
    */
   readonly taskListeners: readonly TaskListener[];
-  /**
-   * The task's `bpmn:property` entries CIB reads, each an `ioParameter` mapping from its `camunda:src` or `srcExpr` to its
-   * `dst`, written once as the task begins (R-51; `VariableDeclaration.java:44-75`, `ExecutionEntity.java:394-398`).
-   */
-  readonly properties: readonly Mapping[];
+  /** The task's `bpmn:property` entries in document order; what they write is read through `userPropertyWrites`. */
+  readonly properties: readonly TaskProperty[];
 }
 
 /** Lean's `UserWork.timeouts`: the task's timeout listeners that declare an identifier and a Timer, in declaration order. */
 export function userTimeouts(task: UserWork): readonly TaskTimeout[] {
   return task.taskListeners.flatMap((listener) => taskListenerTimeout(listener) ?? []);
+}
+
+/**
+ * Lean's `UserWork.propertyWrites`: what the task's properties write once as the task begins, in document order (R-51;
+ * `VariableDeclaration.java:44-75`, `ExecutionEntity.java:394-398`). A Property without a write contributes nothing: no
+ * read, no write and no order.
+ */
+export function userPropertyWrites(task: UserWork): readonly Mapping[] {
+  return task.properties.flatMap((property) => property.write ?? []);
 }
 
 /**

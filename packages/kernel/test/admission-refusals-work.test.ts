@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import {
   activity, allVariables, append, base, boundary, callWork, condition, continuingBoundaries, duration, elementId, errorTrigger, literalValue, compensationTrigger, computed, criterion, definitionRef, end, eventSubProcess, flow, foreign, form, itemDecl, itemRef, juel, loop,
-  mapping, message, qName, receiveWork, refusalOf, refusalTests, ruleWork, scope, scriptWork, sendWork, serviceWork, signal, start, subscription, task, text, userWork, variable,
+  mapping, message, qName, receiveWork, refusalOf, refusalTests, ruleWork, scope, scriptWork, sendWork, serviceWork, signal, start, subscription, task, taskProperty, text, userWork, variable,
   withEventSubProcessStart, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -93,6 +93,7 @@ const scopedNoOutflow: Array<[string, string, (program: Json) => Json, (program:
     activity("CC", "manual", { incoming: [], outgoing: [] }, "C")]],
   ["a boundary Event's host", (marked: boolean) => [unflowed(userWork(), { boundaries: [boundary("CB", duration("PT1S"))] })(marked)]],
   ["a User Task with camunda:inputOutput parameters", (marked: boolean) => [unflowed(userWork(), { inputs: [mapping("x", literalValue({ kind: "string", value: "1" }))] })(marked)]],
+  ["a User Task with a property that writes nothing", (marked: boolean) => [unflowed(userWork({ properties: [taskProperty("P")] }))(marked)]],
   ["a Receive Task with a messageRef", (marked: boolean) => [unflowed(receiveWork({ messageRef: "M", name: text("M") }))(marked)]],
   ["a Multi-Instance body", (marked: boolean) => [unflowed(userWork(), { multiInstance: loop() })(marked)]],
 ] as Array<[string, (marked: boolean) => Json[]]>).map(([what, elements]) => [
@@ -722,9 +723,9 @@ const rows: readonly Row[] = [
   },
   {
     code: "work.user.property",
-    description: "a User Task with a property, which the kernel's entry does not write yet",
-    mutate: user({ properties: [mapping("copy", variable("source"))] }),
-    control: user({ properties: [] }),
+    description: "a User Task with a property that writes, which no reader reads yet, beside one without a write",
+    mutate: user({ properties: [taskProperty("P"), taskProperty("Q", mapping("copy", variable("source")))] }),
+    control: user({ properties: [taskProperty("P"), taskProperty("Q", null, "copy")] }),
   },
   {
     code: "work.user.description",
