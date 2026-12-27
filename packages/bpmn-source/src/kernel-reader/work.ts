@@ -165,7 +165,7 @@ function tenantSource(ctx: ReadContext, element: ElementRecord, attribute: strin
 }
 
 /** BPMN Call Activity data: a Call's DataInput or DataOutput corresponds by position to the called Process's (§10.3.6). */
-function correspondingData(call: ElementRecord, called: ElementRecord | undefined, key: "dataInputs" | "dataOutputs", id: string | null): string | null {
+export function correspondingData(call: ElementRecord, called: ElementRecord | undefined, key: "dataInputs" | "dataOutputs", id: string | null): string | null {
   const own = list(asElement(call.ioSpecification) ?? {}, key);
   const position = own.findIndex((entry) => entry.id === id);
   const counterpart = position < 0 ? undefined : list(asElement(called?.ioSpecification) ?? {}, key)[position];
@@ -178,9 +178,9 @@ function callWork(ctx: ReadContext, element: ElementRecord): KernelJson {
   const inCopies = variableCopies(element, ctx.extensions(element, "in"));
   const outCopies = variableCopies(element, ctx.extensions(element, "out"));
   // Each association reads as any other: its transformation, or its one source, or `unsourced` (`associationMapping`).
-  const dataInputs = list(element, "dataInputAssociations").map((association) => associationMapping(ctx, association,
+  const dataInputs = ctx.dataInputAssociations(element).map((association) => associationMapping(ctx, association,
     String(correspondingData(element, called, "dataInputs", associationTargetId(association))), itemName));
-  const dataOutputs = list(element, "dataOutputAssociations").map((association) => associationMapping(ctx, association,
+  const dataOutputs = ctx.dataOutputAssociations(element).map((association) => associationMapping(ctx, association,
     String(associationTargetItem(association)), (source) => String(correspondingData(element, called, "dataOutputs", optionalId(source)))));
   return ctor("call", { payload: {
     calledElement: valueSource(text(element, "calledElement") ?? ""),
@@ -343,7 +343,7 @@ export function readActivityData(ctx: ReadContext, element: ElementRecord, withA
   const open = (associations: ReadonlyArray<ElementRecord>): ElementRecord[] =>
     withAssociations ? associations.filter((association) => !loop.folded.has(association)) : [];
   const inputs = associationMappings(ctx, open(ctx.dataInputAssociations(element)));
-  const outputs = associationMappings(ctx, open(list(element, "dataOutputAssociations")));
+  const outputs = associationMappings(ctx, open(ctx.dataOutputAssociations(element)));
   return {
     inputs: [...inputs, ...parameters.inputs],
     outputs: [...outputs, ...parameters.outputs],

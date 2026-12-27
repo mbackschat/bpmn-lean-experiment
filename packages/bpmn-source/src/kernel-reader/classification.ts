@@ -52,7 +52,7 @@ export enum PropertyClassTag {
    * elsewhere; one some readings carry is retained only where none did (`ReadContext.readStandard`).
    */
   Retained = "retained",
-  /** Refused unless a reading carried it (`ReadContext.readStandard`): only one form of it has an IL field. */
+  /** Refused unless a reading carried it or a relation ignored it (`ReadContext.readStandard`): one form has an IL field. */
   Carried = "carried",
 }
 
@@ -83,7 +83,7 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["Activity.ioSpecification", checked(Check.ActivityData)],
   ["Activity.isForCompensation", consumed],
   ["Activity.loopCharacteristics", consumed],
-  ["Activity.properties", refused],
+  ["Activity.properties", carried],
   ["Activity.resources", refused],
   ["Activity.startQuantity", refused],
   ["AdHocSubProcess.artifacts", refused],
@@ -552,6 +552,5 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["UserTask.id", consumed],
   ["UserTask.implementation", retained],
   ["UserTask.name", consumed],
-  ["UserTask.properties", carried],
   ["UserTask.renderings", inert(InertGroup.Rendering)],
 ]);

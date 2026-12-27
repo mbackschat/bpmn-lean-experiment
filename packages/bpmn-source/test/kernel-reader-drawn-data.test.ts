@@ -1,7 +1,10 @@
 /**
- * The data arrows Camunda Modeler draws into a User Task (CIB-LIM-0202): under a profile selecting the relation the reader
- * carries the task's bare `bpmn:property` without a write, drops each arrow of the exact form before anything reads it and
- * reports it. Every other form, every other Activity and every profile without the relation keeps `reader.unknownProperty`.
+ * The data arrows modelling tools draw at an Activity without an `ioSpecification`, each relation read alone. CIB-LIM-0202:
+ * one into a User Task, whose bare `bpmn:property` the reader carries without a write; CIB-LIM-0204: one into another
+ * Activity, whose Property leaves the program with it; CIB-LIM-0203: one out of an Activity, without a source. The reader
+ * drops each arrow of the exact form before anything reads it and reports it. Every other form, every other element and
+ * every profile without the relation keeps its refusal: `reader.unknownProperty` for a Property, and for an arrow out the
+ * unsourced association that admission refuses (`data.associationSources`).
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -146,5 +149,175 @@ test("a profile without the relation refuses every property on a task", async ()
   for (const content of [placeholder, placeholder + arrow("A"), ...refused.flatMap((row) => row.content ?? [])]) {
     const result = await read(model(task(content), `<bpmn:itemDefinition id="Item"/>`), []);
     assert.equal(result.kind === "refused" ? result.code : result.kind, "reader.unknownProperty", content);
+  }
+});
+
+const [outputRelation, inputRelation] = ["CIB-LIM-0203", "CIB-LIM-0204"];
+const outArrow = (target = "R", id = "Out", more = ""): string =>
+  `<bpmn:dataOutputAssociation id="${id}">${more}<bpmn:targetRef>${target}</bpmn:targetRef></bpmn:dataOutputAssociation>`;
+
+async function acceptedUnder(relations: readonly string[], xml: string): Promise<Accepted> {
+  const result = await read(xml, relations);
+  assert.equal(result.kind, "read", JSON.stringify(result));
+  return result as Accepted;
+}
+
+/** The Activity kinds an ignored arrow may leave; an ignored one enters these and the Receive Task, the User Task aside. */
+const outputKinds = ["userTask", "serviceTask", "sendTask", "businessRuleTask", "scriptTask", "manualTask", "task", "callActivity"];
+const inputKinds = [...outputKinds.filter((kind) => kind !== "userTask"), "receiveTask"];
+
+const program = ({ program: { options, identity, ...rest } }: Json): Json => rest;
+const outputNotice = (detail: string, element = "T"): Json => ({ code: "reader.outputArrowIgnored", element, detail });
+
+test("an arrow out of an Activity leaves the program it would have without it, and one notice that names the target", async () => {
+  const store = `<bpmn:dataStore id="DS" name="ledger"/>`;
+  const reference = `<bpmn:dataStoreReference id="SR" dataStoreRef="DS"/>`;
+  for (const kind of outputKinds) {
+    const bare = await acceptedUnder([outputRelation], model(task("", kind) + reference, store));
+    for (const [arrows, targets] of [
+      [outArrow(), ["R"]], [outArrow().replace(` id="Out"`, ""), ["R"]], [outArrow("O") + outArrow("SR", "B") + outArrow("DS", "A"), ["O", "SR", "DS"]],
+    ] as const) {
+      const drawn = await acceptedUnder([outputRelation], model(task(arrows, kind) + reference, store));
+      assert.deepEqual(program(drawn), program(bare), kind);
+      assert.deepEqual(drawn.notices, targets.map((target) => outputNotice(target)), kind);
+    }
+  }
+});
+
+test("an arrow out of a looping Activity is neither its loop's output nor its collection", async () => {
+  const looping = (outputs: string): string => model(task(`${outputs}${loop(`camunda:collection="items" camunda:elementVariable="item"`)}`));
+  assert.deepEqual(program(await acceptedUnder([outputRelation], looping(outArrow()))), program(await acceptedUnder([outputRelation], looping(""))));
+});
+
+/** What stands in the way of ignoring the arrow out of `T`, as `T`'s content and type or a whole process body. */
+const keptOutputs: ReadonlyArray<Readonly<{ description: string; content?: string; type?: string; body?: string }>> = [
+  { description: "an arrow with a transformation", content: outArrow().replace("</bpmn:dataOutputAssociation>", `${expression}</bpmn:dataOutputAssociation>`) },
+  { description: "an arrow with an assignment", content: outArrow().replace("</bpmn:dataOutputAssociation>",
+    `<bpmn:assignment id="As"><bpmn:from xsi:type="bpmn:tFormalExpression">a</bpmn:from><bpmn:to xsi:type="bpmn:tFormalExpression">b</bpmn:to></bpmn:assignment></bpmn:dataOutputAssociation>`) },
+  { description: "an arrow with documentation", content: outArrow("R", "Out", "<bpmn:documentation>why</bpmn:documentation>") },
+  { description: "an arrow with an attribute of another namespace", content: outArrow().replace(` id="Out"`, ` id="Out" x:y="1"`) },
+  { description: "an ioSpecification beside the arrow", content: io + outArrow() },
+  { description: "an arrow to an item of a Sub-Process beside the task",
+    body: `${task(outArrow("Inner"))}<bpmn:subProcess id="Sub"><bpmn:dataObject id="Inner"/></bpmn:subProcess>` },
+  { description: "an arrow to a reference bound to no Data Object", body: `${task(outArrow("Loose"))}<bpmn:dataObjectReference id="Loose"/>` },
+  { description: "an arrow out of a Receive Task", content: outArrow(), type: "receiveTask" },
+  { description: "an arrow out of a Sub-Process", content: outArrow(), type: "subProcess" },
+  { description: "an arrow out of a Transaction", content: outArrow(), type: "transaction" },
+];
+
+/** The unsourced association of `T` in the program, wherever its reading puts it: admission refuses it as unsourced. */
+const unsourced = (read: Accepted): boolean => JSON.stringify((read.program as Json).elements).includes(`{"unread":{"form":"unsourced"}}`);
+
+for (const { description, content = "", type, body = task(content, type) } of keptOutputs) {
+  test(`${description} keeps the answer it has without the relation`, async () => {
+    const [selected, unselected] = [await read(model(body), [outputRelation]), await read(model(body), [])];
+    assert.deepEqual(selected.kind === "read" ? [program(selected), selected.notices] : selected,
+      unselected.kind === "read" ? [program(unselected), []] : unselected);
+    assert.ok(selected.kind === "refused" || content.includes("transformation") || unsourced(selected));
+  });
+}
+
+test("an arrow out of a catch Event is no arrow of an Activity", async () => {
+  const caught = `<bpmn:intermediateCatchEvent id="T">${outArrow()}<bpmn:messageEventDefinition id="M"/></bpmn:intermediateCatchEvent>`;
+  assert.ok(unsourced(await acceptedUnder([outputRelation], model(caught))));
+});
+
+const declaredInput = (source: string): string => `<bpmn:ioSpecification id="UIO"><bpmn:dataInput id="DI"/><bpmn:inputSet id="UIS">` +
+  `<bpmn:dataInputRefs>DI</bpmn:dataInputRefs></bpmn:inputSet><bpmn:outputSet id="UOS"/></bpmn:ioSpecification>${arrow("UA", source, "DI")}`;
+const calledTask = `<bpmn:userTask id="C">${outArrow("QO", "QOut")}</bpmn:userTask>`;
+const callOutput = `<bpmn:ioSpecification id="CIO"><bpmn:dataOutput id="CO"/><bpmn:inputSet id="CIS"/><bpmn:outputSet id="COS">` +
+  `<bpmn:dataOutputRefs>CO</bpmn:dataOutputRefs></bpmn:outputSet></bpmn:ioSpecification>` +
+  `<bpmn:dataOutputAssociation id="CA"><bpmn:sourceRef>CO</bpmn:sourceRef><bpmn:targetRef>R</bpmn:targetRef></bpmn:dataOutputAssociation>`;
+/** A called Process `Q` with the Data Output `QO`, into which its User Task's arrow is drawn. */
+const called = `<bpmn:process id="Q" isExecutable="true"><bpmn:ioSpecification id="QIO"><bpmn:dataOutput id="QO"/><bpmn:inputSet id="QIS"/>` +
+  `<bpmn:outputSet id="QOS"><bpmn:dataOutputRefs>QO</bpmn:dataOutputRefs></bpmn:outputSet></bpmn:ioSpecification>${calledTask}</bpmn:process>`;
+const call = (content: string): string => `<bpmn:callActivity id="Call" calledElement="Q" xmlns="urn:t">${content}</bpmn:callActivity>`;
+
+/** Whatever takes a value from the arrow's target `O`, beside `T` with the arrow to its Reference `R`; `free` beside an ignored one. */
+const readers: ReadonlyArray<Readonly<{ description: string; reader: string; free: string }>> = [
+  { description: "a declared input", reader: `<bpmn:userTask id="U">${declaredInput("R")}</bpmn:userTask>`, free: `<bpmn:userTask id="U">${declaredInput("O9")}</bpmn:userTask>` },
+  { description: "a declared input inside a Sub-Process", reader: `<bpmn:subProcess id="Sub"><bpmn:userTask id="U">${declaredInput("O")}</bpmn:userTask></bpmn:subProcess>`,
+    free: `<bpmn:subProcess id="Sub"><bpmn:userTask id="U"/></bpmn:subProcess>` },
+  { description: "a throw Event's input", reader: `<bpmn:endEvent id="U">${arrow("EA", "R", "O9")}<bpmn:messageEventDefinition id="ED"/></bpmn:endEvent>`,
+    free: `<bpmn:endEvent id="U"><bpmn:messageEventDefinition id="ED"/></bpmn:endEvent>` },
+  { description: "a loop's input reference", reader: `<bpmn:userTask id="U">${loop("", `<bpmn:loopDataInputRef>R</bpmn:loopDataInputRef>`)}</bpmn:userTask>`,
+    free: `<bpmn:userTask id="U">${loop("", `<bpmn:loopDataInputRef>O9</bpmn:loopDataInputRef>`)}</bpmn:userTask>` },
+  { description: "a loop's output reference", reader: `<bpmn:userTask id="U">${loop(`camunda:collection="items"`, `<bpmn:loopDataOutputRef>O</bpmn:loopDataOutputRef>`)}</bpmn:userTask>`,
+    free: `<bpmn:userTask id="U">${loop(`camunda:collection="items"`)}</bpmn:userTask>` },
+  { description: "a loop's named collection", reader: `<bpmn:userTask id="U">${loop(`camunda:collection="O"`)}</bpmn:userTask>`,
+    free: `<bpmn:userTask id="U">${loop(`camunda:collection="request"`)}</bpmn:userTask>` },
+  { description: "a Call's copy inward", reader: call(`<bpmn:extensionElements><camunda:in source="O" target="x"/></bpmn:extensionElements>`),
+    free: call(`<bpmn:extensionElements><camunda:in source="R" target="O"/></bpmn:extensionElements>`) },
+  { description: "a Call's copy outward", reader: call(`<bpmn:extensionElements><camunda:out source="O" target="x"/></bpmn:extensionElements>`),
+    free: call(`<bpmn:extensionElements><camunda:out source="x" target="O"/></bpmn:extensionElements>`) },
+];
+
+for (const { description, reader, free } of readers) {
+  test(`an arrow whose target ${description} reads stays an unsourced association`, async () => {
+    const beside = (other: string): string => model(`${task(outArrow())}${other}<bpmn:dataObject id="O9"/>`);
+    const kept = await acceptedUnder([outputRelation], beside(reader));
+    assert.deepEqual([kept.notices, unsourced(kept)], [[], true]);
+    const ignored = await acceptedUnder([outputRelation], beside(free));
+    assert.deepEqual([ignored.notices, unsourced(ignored)], [[outputNotice("R")], false]);
+  });
+}
+
+test("an arrow to a called Process's Data Output is kept where a Call's output association reads it", async () => {
+  const calling = (content: string): string => model(call(content)).replace("</bpmn:definitions>", `${called}</bpmn:definitions>`);
+  const kept = await acceptedUnder([outputRelation], calling(callOutput));
+  assert.deepEqual([kept.notices, unsourced(kept)], [[], true]);
+  assert.deepEqual((await acceptedUnder([outputRelation], calling(""))).notices, [outputNotice("QO", "C")]);
+});
+
+test("an ignored input arrow is no reader of an output arrow's target", async () => {
+  const chain = `${task(outArrow())}<bpmn:userTask id="U">${placeholder}${arrow("A")}</bpmn:userTask>`;
+  const result = await acceptedUnder([relation, outputRelation], model(chain));
+  assert.deepEqual(result.notices, [outputNotice("R"), { code: "reader.dataArrowIgnored", element: "U", detail: "R" }]);
+});
+
+test("an arrow into any other Activity leaves the program it would have without it, and one notice that names the source", async () => {
+  for (const kind of inputKinds) {
+    const bare = await acceptedUnder([inputRelation], model(task("", kind)));
+    const two = `<bpmn:property id="Prop"/><bpmn:property id="Prop2"/>${arrow("A")}${arrow("B", "O", "Prop2")}${arrow("C", "O")}`;
+    for (const [content, sources] of [[placeholder + arrow("A"), ["R"]], [two, ["R", "O", "O"]]] as const) {
+      const drawn = await acceptedUnder([inputRelation], model(task(content, kind)));
+      assert.deepEqual(program(drawn), program(bare), kind);
+      assert.deepEqual(drawn.notices, sources.map((detail) => ({ code: "reader.inputArrowIgnored", element: "T", detail })), kind);
+    }
+  }
+});
+
+test("arrows into and out of one Activity are both ignored, the inputs reported first", async () => {
+  for (const kind of outputKinds) {
+    const result = await acceptedUnder([relation, outputRelation, inputRelation], model(task(placeholder + arrow("A") + outArrow(), kind)));
+    assert.deepEqual(result.notices.map(({ code }) => code),
+      [kind === "userTask" ? "reader.dataArrowIgnored" : "reader.inputArrowIgnored", "reader.outputArrowIgnored"], kind);
+  }
+});
+
+test("every other Property of an Activity keeps reader.unknownProperty", async () => {
+  const forms = [
+    { description: "a bare Property without an arrow", content: placeholder },
+    { description: "a Property without an arrow beside one with one", content: `${placeholder}<bpmn:property id="Q"/>${arrow("A")}` },
+    ...refused.flatMap((row) => (row.content === undefined ? [] : [{ description: row.description, content: row.content, roots: row.roots }])),
+  ];
+  for (const kind of inputKinds) for (const form of forms) {
+    const result = await read(model(task(form.content, kind), "roots" in form ? form.roots : undefined), [inputRelation]);
+    assert.equal(result.kind === "refused" ? result.code : result.kind, "reader.unknownProperty", `${kind}: ${form.description}`);
+  }
+});
+
+test("each relation reads its own arrows alone", async () => {
+  const all = [relation, outputRelation, inputRelation];
+  const without = (omitted: string): string[] => all.filter((entry) => entry !== omitted);
+  assert.equal((await read(model(task(placeholder + arrow("A"))), without(relation))).kind, "refused");
+  assert.equal((await read(model(task(placeholder + arrow("A"), "task")), without(inputRelation))).kind, "refused");
+  assert.ok(unsourced(await acceptedUnder(without(outputRelation), model(task(outArrow())))));
+});
+
+test("a Sub-Process keeps its Properties and its arrows under every relation", async () => {
+  for (const kind of ["subProcess", "transaction"]) for (const content of [placeholder, placeholder + arrow("A"), outArrow()]) {
+    const [selected, unselected] = [await acceptedUnder([relation, outputRelation, inputRelation], model(task(content, kind))), await acceptedUnder([], model(task(content, kind)))];
+    assert.deepEqual([program(selected), selected.notices], [program(unselected), []]);
   }
 });

@@ -873,6 +873,7 @@
         "signal.unspecified",
         "source.ambiguousBoolean",
         "source.containmentCardinality",
+        "source.dataAssociationEnd",
         "source.dataSets",
         "source.doctype",
         "source.emptyCode",

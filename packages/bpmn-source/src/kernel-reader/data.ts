@@ -2,12 +2,12 @@ import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { parseJuel } from "./juel.js";
 import {
-  ReadRefusal, ReadRefusalCode, dataStoreOf, isUnboundReference, itemName, list, namespaceOf, optionalId, reference, requireId,
-  text,
+  FlowElementKind, ReadRefusal, ReadRefusalCode, containerItems, dataStoreOf, isUnboundReference, itemName, list, namespaceOf,
+  optionalId, reference, requireId, text,
 } from "./model.js";
-import type { ReadContext } from "./model.js";
+import type { ModelNode, ReadContext } from "./model.js";
 import {
-  compareIds, ctor, DeploymentForm, expressionSource, foreign, literalSource, mapping, MappingSyntax, stringLiteral, structuredMapping, unread,
+  assertNever, compareIds, ctor, DeploymentForm, expressionSource, foreign, literalSource, mapping, MappingSyntax, stringLiteral, structuredMapping, unread,
   variable,
 } from "./wire.js";
 import type { KernelJson } from "./wire.js";
@@ -393,7 +393,7 @@ function unassociatedData(ctx: ReadContext, activity: ElementRecord): ReadonlySe
   const specification = asElement(activity.ioSpecification) ?? {};
   const loop = asElement(activity.loopCharacteristics) ?? {};
   const targets = [...ctx.dataInputAssociations(activity).map((association) => association.targetRef), loop.loopDataInputRef];
-  const sources = [...list(activity, "dataOutputAssociations").flatMap((association) => list(association, "sourceRef")), loop.loopDataOutputRef];
+  const sources = [...ctx.dataOutputAssociations(activity).flatMap((association) => list(association, "sourceRef")), loop.loopDataOutputRef];
   return new Set([...list(specification, "dataInputs").filter((input) => !targets.includes(input)),
     ...list(specification, "dataOutputs").filter((output) => !sources.includes(output))]);
 }
@@ -411,9 +411,82 @@ const storeDecl = (element: ElementRecord): KernelJson => ({
   ...(itemDecl(element) as Readonly<Record<string, KernelJson>>), collection: null, dataStore: dataStoreOf(element),
 });
 
+/** The ids of `items`; one without an id is the end of no association. */
+const idsOf = (items: ReadonlyArray<ElementRecord>): string[] => items.map(optionalId).filter((id) => id !== null);
+
+/** The Data Inputs or Data Outputs an element's `ioSpecification` declares, by id. */
+const parameterIds = (element: ElementRecord, key: "dataInputs" | "dataOutputs"): string[] =>
+  idsOf(list(asElement(element.ioSpecification) ?? {}, key));
+
+/** The items a flow node holds itself, `null` for one that is no Activity: only a Sub-Process holds Data Objects. */
+function ownItems({ element, kind }: ModelNode): string[] | null {
+  const loop = asElement(element.loopCharacteristics);
+  const declared = (): string[] => [...parameterIds(element, "dataInputs"), ...parameterIds(element, "dataOutputs"),
+    ...idsOf([asElement(loop?.inputDataItem), asElement(loop?.outputDataItem)].filter((item) => item !== undefined))];
+  switch (kind) {
+    case FlowElementKind.Task:
+    case FlowElementKind.ManualTask:
+    case FlowElementKind.UserTask:
+    case FlowElementKind.ServiceTask:
+    case FlowElementKind.SendTask:
+    case FlowElementKind.ReceiveTask:
+    case FlowElementKind.ScriptTask:
+    case FlowElementKind.BusinessRuleTask:
+    case FlowElementKind.CallActivity:
+      return [...declared(), ...idsOf(list(element, "properties"))];
+    case FlowElementKind.SubProcess:
+    case FlowElementKind.Transaction:
+      return [...declared(), ...containerItems(element)];
+    case FlowElementKind.StartEvent:
+    case FlowElementKind.EndEvent:
+    case FlowElementKind.IntermediateCatchEvent:
+    case FlowElementKind.IntermediateThrowEvent:
+    case FlowElementKind.BoundaryEvent:
+    case FlowElementKind.ExclusiveGateway:
+    case FlowElementKind.InclusiveGateway:
+    case FlowElementKind.ParallelGateway:
+    case FlowElementKind.EventBasedGateway:
+    case FlowElementKind.SequenceFlow:
+    case FlowElementKind.DataDeclaration:
+      return null;
+  }
+  return assertNever(kind);
+}
+
+/**
+ * Refuses an Activity's Data Association whose own end, an input's target or an output's source, is no item of that
+ * Activity (BPMN 2.0.2 §10.4.1). The kernel would copy such an association between two items of the Scope, and one whose
+ * source stays absent would wait for ever. An output of a Sub-Process may also read a Data Input of a Sub-Process around
+ * it, which is filled before anything inside starts.
+ */
+export function requireOwnAssociationEnds(ctx: ReadContext): void {
+  for (const node of ctx.nodes.values()) {
+    const { element, kind } = node;
+    const own = ownItems(node);
+    if (own === null) continue;
+    const readable = [...own];
+    if (kind === FlowElementKind.SubProcess || kind === FlowElementKind.Transaction) {
+      for (let outer = node.parent === null ? undefined : ctx.nodes.get(node.parent); outer !== undefined;
+        outer = outer.parent === null ? undefined : ctx.nodes.get(outer.parent)) {
+        readable.push(...parameterIds(outer.element, "dataInputs"));
+      }
+    }
+    const requireOwn = (items: readonly string[], end: ElementRecord, name: string): void => {
+      if (items.includes(itemName(end))) return;
+      throw new ReadRefusal(ReadRefusalCode.SourceDataAssociationEnd, requireId(element), `${name} ${requireId(end)} is no item of the Activity`);
+    };
+    for (const association of ctx.dataInputAssociations(element)) {
+      requireOwn(own, association.targetRef as ElementRecord, "dataInputAssociation.targetRef");
+    }
+    for (const association of ctx.dataOutputAssociations(element)) {
+      for (const source of list(association, "sourceRef")) requireOwn(readable, source, "dataOutputAssociation.sourceRef");
+    }
+  }
+}
+
 /** The item-aware elements an element's Data Associations and its loop's data references name, where `itemName` reads them. */
 const namedItems = (ctx: ReadContext, element: ElementRecord): ElementRecord[] => {
-  const associations = [...ctx.dataInputAssociations(element), ...list(element, "dataOutputAssociations")];
+  const associations = [...ctx.dataInputAssociations(element), ...ctx.dataOutputAssociations(element)];
   const loop = asElement(element.loopCharacteristics);
   return [
     ...associations.flatMap((association) => [...list(association, "sourceRef"), ...[asElement(association.targetRef)].filter((end) => end !== undefined)]),

@@ -1,0 +1,101 @@
+{
+  "kind": "scenario",
+  "id": "drawn-data-arrows-every-activity-arrows",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "drawn-data-arrows-every-activity-arrows",
+    "relativePath": "scenarios/open-rows/drawn-data-arrows/every-activity-arrows.bpmn",
+    "sha256": "83e3d30d036bee2f76083fbf62b745adbb532a05b54427780da166d1b0000d73",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Instance_1",
+      "variables": [
+        {
+          "name": "subject",
+          "value": {
+            "kind": "string",
+            "value": "order"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "service",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Service",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "success",
+        "outputs": [
+          {
+            "name": "result",
+            "value": {
+              "kind": "string",
+              "value": "served"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "effectResult",
+      "commandId": "rule",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Rule",
+        "activation": 1
+      },
+      "outcome": {
+        "kind": "success",
+        "outputs": []
+      }
+    },
+    {
+      "kind": "deliver",
+      "commandId": "receive",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Receive",
+        "activation": 1
+      },
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Arrived"
+        }
+      }
+    },
+    {
+      "kind": "command",
+      "commandId": "conclude",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Conclude",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.4.1",
+      "BPMN 2.0.2 §10.4.2"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/persistence/entity/ExternalTaskEntity.java"
+    ]
+  }
+}

@@ -25,6 +25,8 @@ export enum ReadRefusalCode {
   SourceGatewayDirection = "source.gatewayDirection",
   /** An InputSet or OutputSet structure other than one set holding every required Data Input or Output. */
   SourceDataSets = "source.dataSets",
+  /** An Activity's Data Association whose own end is no item of that Activity (`data.ts`). */
+  SourceDataAssociationEnd = "source.dataAssociationEnd",
   /** An Error's or Escalation's empty code an Event names, under a profile not selecting `EmptyCodeReading` (`events.ts`). */
   SourceEmptyCode = "source.emptyCode",
   /** A `camunda:inputOutput` without a parameter, whose presence alone CIB reads and the IL has no field for (`data.ts`). */
@@ -52,11 +54,12 @@ export class ReadRefusal extends Error {
 
 /**
  * Something an accepted source holds that the program does not carry and its author must be told. `element` is the id of
- * the BPMN element concerned and `detail` the id of what the notice is about: for an ignored data arrow its source, since
- * BPMN lets the association itself have no id (`drawn-data.ts`). A notice refuses nothing.
+ * the BPMN element concerned and `detail` the id of what the notice is about: for an ignored data arrow the item at its far
+ * end, the source of one into the element and the target of one out of it, since BPMN lets the association itself have no
+ * id (`drawn-data.ts`). A notice refuses nothing.
  */
 export type ReaderNotice = Readonly<{
-  code: "reader.dataArrowIgnored";
+  code: "reader.dataArrowIgnored" | "reader.inputArrowIgnored" | "reader.outputArrowIgnored";
   element: string;
   detail: string;
 }>;
@@ -272,9 +275,9 @@ export type ReadContext = Readonly<{
   genericAttribute: (element: ElementRecord, localName: string) => string | null;
   extensions: (element: ElementRecord, localName: string) => ReadonlyArray<ElementRecord>;
   /**
-   * Records that a reading carried the standard property `property` of `element`, which the containment walk then does
-   * not retain: a `PropertyClassTag.Retained` row whose property some readings carry and others leave unread; nor refuse, a
-   * `PropertyClassTag.Carried` one.
+   * Records that a reading carried the standard property `property` of `element`, or ignored it by a relation, which the
+   * containment walk then does not retain: a `PropertyClassTag.Retained` row whose property some readings carry and others
+   * leave unread; nor refuse, a `PropertyClassTag.Carried` one.
    */
   readStandard: (element: ElementRecord, property: string) => void;
   /** Records a source form CIB refuses deploying (`Program.deploymentFacts`), once per form and element. */
@@ -283,6 +286,8 @@ export type ReadContext = Readonly<{
   noteScriptResource: (name: string) => void;
   /** The Data Input Associations of `activity` a reading reads: all but the drawn arrows ignored (`drawn-data.ts`). */
   dataInputAssociations: (activity: ElementRecord) => ReadonlyArray<ElementRecord>;
+  /** The Data Output Associations of `activity` a reading reads, as `dataInputAssociations`. */
+  dataOutputAssociations: (activity: ElementRecord) => ReadonlyArray<ElementRecord>;
   /** The `bpmn:property` elements of a User Task a reading carries (`drawn-data.ts`), none where the task has a refused one. */
   taskProperties: (task: ElementRecord) => ReadonlyArray<ElementRecord>;
   /** Whether the profile selects `EmptyCodeReading`, which reads an empty Error or Escalation code. */

@@ -140,7 +140,7 @@ function correlationProperty(owner: ElementRecord, property: ElementRecord): str
 function correlationCriteria(ctx: ReadContext, owner: ElementRecord, ownerId: string): KernelJson[] {
   const keys = messageFlowKeys(ctx, ownerId);
   if (keys.length === 0) return [];
-  const written = new Set(list(owner, "dataOutputAssociations").map((association) => optionalId(asElement(association.targetRef) ?? {})));
+  const written = new Set(ctx.dataOutputAssociations(owner).map((association) => optionalId(asElement(association.targetRef) ?? {})));
   const subscriptions = list(enclosingProcess(owner) ?? {}, "correlationSubscriptions");
   return subscriptions.flatMap((candidate) => {
     const key = asElement(candidate.correlationKeyRef);

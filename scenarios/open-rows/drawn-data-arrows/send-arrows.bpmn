@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_SendArrows"
+  targetNamespace="urn:bpmn-lean:scenarios:drawn-data-arrows">
+  <bpmn:process id="Process_Send" isExecutable="true">
+    <bpmn:startEvent id="Start" />
+    <bpmn:sendTask id="Send" name="Send Task" camunda:type="external" camunda:topic="send">
+      <bpmn:property id="Property_Send" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DataInputAssociation_Send">
+        <bpmn:sourceRef>DataObjectReference_Request</bpmn:sourceRef>
+        <bpmn:targetRef>Property_Send</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+      <bpmn:dataOutputAssociation id="DataOutputAssociation_Send">
+        <bpmn:targetRef>DataObjectReference_Result</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:sendTask>
+    <bpmn:userTask id="Conclude" name="Conclude" />
+    <bpmn:endEvent id="End" />
+    <bpmn:dataObject id="DataObject_Request" name="request" />
+    <bpmn:dataObjectReference id="DataObjectReference_Request" name="request" dataObjectRef="DataObject_Request" />
+    <bpmn:dataObject id="DataObject_Result" name="result" />
+    <bpmn:dataObjectReference id="DataObjectReference_Result" name="result" dataObjectRef="DataObject_Result" />
+    <bpmn:sequenceFlow id="Flow_Start_Send" sourceRef="Start" targetRef="Send" />
+    <bpmn:sequenceFlow id="Flow_Send_Conclude" sourceRef="Send" targetRef="Conclude" />
+    <bpmn:sequenceFlow id="Flow_Conclude_End" sourceRef="Conclude" targetRef="End" />
+  </bpmn:process>
+</bpmn:definitions>

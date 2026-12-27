@@ -495,6 +495,14 @@ export const rows: readonly Row[] = [
     control: { xml: model(withData(fill)) },
   },
   {
+    // `kernel-reader-association-ends.test.ts` holds every own end the reader accepts and refuses.
+    code: "source.dataAssociationEnd",
+    description: "a Data Input Association into an item that is not its Activity's",
+    evidence: "dataInputAssociation.targetRef O2 is no item of the Activity",
+    refused: { xml: model(`${withData(fill.replace("<bpmn:targetRef>I<", "<bpmn:targetRef>O2<"))}<bpmn:dataObject id="O2"/>`) },
+    control: { xml: model(`${withData(fill)}<bpmn:dataObject id="O2"/>`) },
+  },
+  {
     // An Operation beside another Message is retained for the profile's inert table (CIB-LIM-0100); a definition without
     // an identifier cannot be named by admission's refusal.
     code: "reader.unknownProperty",
