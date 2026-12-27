@@ -1,10 +1,10 @@
 import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import { DefinitionRegistrationStatus, definitionRegistrationSettingsCode } from "@bpmn-lean/platform-engine-gateway";
+import { DefinitionRegistrationStatus, definitionRegistrationSettingsCode, unknownProfileCode } from "@bpmn-lean/platform-engine-gateway";
 import type { DefinitionVersionRegistrar } from "@bpmn-lean/platform-engine-gateway";
 
 import { DefinitionRegistrationNotTakenError, DefinitionRegistrationUndecidedError } from "./contracts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
-import type { DefinitionEngineRegistration, DefinitionMetadata, DefinitionReference, DefinitionRepository } from "./contracts.js";
+import type { DefinitionEngineRegistration, DefinitionMetadata, DefinitionRepository, PendingDefinitionReference } from "./contracts.js";
 
 /** What becomes of a version the engine makes no registrable program of, while no record tells that it was registered. */
 export enum UnproducibleVersion {
@@ -14,13 +14,24 @@ export enum UnproducibleVersion {
   LeavePending,
 }
 
-/** The pending version as it is stored; one that cannot be read throws, and no later version of its process may register. */
+const sha256Pattern = /^[0-9a-f]{64}$/u;
+
+/**
+ * The pending version as it is stored; one that cannot be read, or holds what no registration can name, throws, and no
+ * later version of its process may register. Judged here and not by the engine, whose failure would look like its transport's.
+ */
 export async function readPendingVersion(
   definitions: Pick<DefinitionRepository, "get">,
-  pending: DefinitionReference,
+  pending: PendingDefinitionReference,
 ): Promise<DefinitionMetadata> {
-  const definition = await definitions.get(pending);
+  const { processId, version } = pending;
+  if (version === null) throw new TypeError("a pending definition version is stored under a number no version can have");
+  const definition = await definitions.get({ processId, version });
   if (definition === null) throw new TypeError("a pending definition version is not stored under its identity");
+  for (const [name, value] of [["source_id", definition.source.id], ["semantic_profile", definition.semanticProfile]] as const) {
+    if (value.length === 0 || !value.isWellFormed()) throw new TypeError(`a pending definition version has invalid ${name}`);
+  }
+  if (!sha256Pattern.test(definition.source.sha256)) throw new TypeError("a pending definition version has invalid source_sha256");
   return definition;
 }
 
@@ -56,9 +67,19 @@ export async function registerRetainedDefinitionVersion(
       if (unproducible === UnproducibleVersion.Refuse) return { state: "refused", code: result.failure.code };
       throw new DefinitionRegistrationUndecidedError(definition, result.failure.code, FailureDiagnosis.EngineRegistrationUndecided);
     case DefinitionRegistrationStatus.Undecided:
-      throw new DefinitionRegistrationUndecidedError(definition, result.failure.code,
-        result.failure.code === definitionRegistrationSettingsCode ? FailureDiagnosis.EngineSettings : FailureDiagnosis.EngineRegistrationUndecided);
+      throw new DefinitionRegistrationUndecidedError(definition, result.failure.code, undecidedDiagnosis(result.failure.code));
     case DefinitionRegistrationStatus.NotTaken:
       throw new DefinitionRegistrationNotTakenError(definition, result.code);
+  }
+}
+
+function undecidedDiagnosis(code: string): FailureDiagnosis {
+  switch (code) {
+    case definitionRegistrationSettingsCode:
+      return FailureDiagnosis.EngineSettings;
+    case unknownProfileCode:
+      return FailureDiagnosis.EngineProfileUnknown;
+    default:
+      return FailureDiagnosis.EngineRegistrationUndecided;
   }
 }

@@ -17,11 +17,13 @@ import type {
   DefinitionRepository,
   HumanTaskCatalogRepository,
   NewDefinitionMetadata,
+  PendingDefinitionReference,
 } from "./contracts.js";
 import {
   decodeDefinitionStartCapabilities,
   encodeDefinitionStartCapabilities,
 } from "./definition-capabilities.js";
+import { storedVersionNumber } from "./definition-values.js";
 import {
   DefinitionSchemaResetRequiredError,
   requireDefinitionDatabaseSchemaEpoch,
@@ -171,8 +173,8 @@ export class SqliteDefinitionRepository implements
 
   async listPendingEngineRegistrations(
     processId?: string,
-  ): Promise<ReadonlyArray<DefinitionReference>> {
-    return this.#database.prepare(`
+  ): Promise<ReadonlyArray<PendingDefinitionReference>> {
+    const pending = this.#database.prepare(`
       SELECT CAST(definition.process_id AS BLOB) AS process_id, definition.version
       FROM definition_versions AS definition
       WHERE (? IS NULL OR definition.process_id = ?)
@@ -182,7 +184,10 @@ export class SqliteDefinitionRepository implements
             AND registration.version = definition.version
         )
       ORDER BY definition.process_id ASC, definition.version ASC
-    `).all(processId ?? null, processId ?? null).map(decodePendingReference);
+    `);
+    // As a number, one integer beyond 2^53 would fail the read of every row.
+    pending.setReadBigInts(true);
+    return pending.all(processId ?? null, processId ?? null).map(decodePendingReference);
   }
 
   async recordEngineRegistration(
@@ -330,14 +335,14 @@ function encodeBoundCatalog(
 }
 
 /** Read as bytes, since SQLite's text answers a replacement character for each byte that is no UTF-8. */
-function decodePendingReference(row: Record<string, SQLOutputValue>): DefinitionReference {
+function decodePendingReference(row: Record<string, SQLOutputValue>): PendingDefinitionReference {
   const { process_id: processId } = row;
   if (!(processId instanceof Uint8Array) || processId.byteLength === 0) {
     throw new TypeError("SQLite definition row has invalid process_id");
   }
   return {
     processId: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(processId),
-    version: requirePositiveSafeIntegerField(row, "version"),
+    version: storedVersionNumber(row.version),
   };
 }
 

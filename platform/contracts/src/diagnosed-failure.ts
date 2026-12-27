@@ -7,6 +7,7 @@
  */
 export const FailureDiagnosis = {
   EngineConnection: "The connection to the engine failed; check PLATFORM_TEMPORAL_ADDRESS and that Temporal is running",
+  EngineProfileUnknown: "PLATFORM_ENGINE_DEPLOYMENT_JSON does not hold the profile a pending definition version was deployed under, so the version and the later ones of its Process stay pending; name the profile there again",
   EngineRegistrationUndecided: "The engine could not decide a definition version's registration, because of what other Processes registered or of its own reading limits; the version and the later ones of its Process stay pending, and the next deployment of the Process or recovery asks again",
   EngineSettings: "The engine's population runs with another effectStartToCloseMs than PLATFORM_ENGINE_DEPLOYMENT_JSON names, so a definition version's registration was refused and stays pending; set the value the population was started with",
   EngineStartUndecided: "A stored start could not be sent, because of what the engine deployment serves, of what waits for engine support (host.requestLoop, which no setting serves), of its reading limits or of a registration the engine does not hold; nothing was sent, the start stays stored and the next recovery asks again",
