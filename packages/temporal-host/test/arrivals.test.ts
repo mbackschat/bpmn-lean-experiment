@@ -3,7 +3,8 @@
  * (`temporal-stand-in.ts`). A wait for a retry's due time is no work under way, so a Run that must continue as new does
  * not wait for it, and the retry runs once, at the time first set. The host's instant is never before the state's logical
  * time, whatever clock a Run is served by; and an arrival is dropped only when its wait is gone, any other the kernel
- * refuses halting the instance where everyone sees it. A handler's answer the kernel cannot read ends in its Activity.
+ * refuses halting the instance with its code. A handler's answer the kernel cannot read ends in its Activity, whose failure
+ * for good is an arrival like the others.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -36,9 +37,11 @@ interface Begun {
 
 /**
  * One instance `W` of `program` on durable scheduling. `handle` answers its effects; `behind` is how far the clock the
- * Workflow and its Activities read lags the server's; once `rolls` is set, every task says to continue as new.
+ * Workflow and its Activities read lags the server's; once `rolls` is set, every task says to continue as new. With
+ * `registering`, `W` belongs to a population whose ingress answers a registration as it does.
  */
-async function chain(program: JsonValue, handle: (request: EffectRequest, nth: number) => EffectResult | Promise<EffectResult>, pick: Scheduler["pick"] = inOrder.pick) {
+async function chain(program: JsonValue, handle: (request: EffectRequest, nth: number) => EffectResult | Promise<EffectResult>, pick: Scheduler["pick"] = inOrder.pick,
+  registering: (() => Promise<null>) | null = null) {
   const held = { behind: 0, rolls: false };
   const begun: Begun[] = [];
   const temporal: TemporalStandIn = new TemporalStandIn({
@@ -46,7 +49,7 @@ async function chain(program: JsonValue, handle: (request: EffectRequest, nth: n
     activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, effects: async (request) => {
       begun.push({ element: request.occurrence.elementId, key: request.key, at: temporal.now });
       return handle(request, begun.filter(({ element }) => element === request.occurrence.elementId).length);
-    } }) },
+    } }), ...(registering === null ? {} : { registerPopulation: registering }) },
     scheduler: { ...inOrder, pick, suggests: () => held.rolls },
     clock: () => temporal.now - held.behind,
   });
@@ -64,7 +67,7 @@ async function chain(program: JsonValue, handle: (request: EffectRequest, nth: n
     return page === undefined ? null : JSON.parse(page.text) as HostSnapshot;
   };
   const config: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], effectStartToCloseMs: minute, historyEventBudget: null };
-  const started = send(() => client.start({ workflowId: "W", program, config, start: { kind: "start", commandId: "start", instanceId: "W", variables: [] } }));
+  const started = send(() => client.start({ workflowId: "W", program, config, ...(registering === null ? {} : { population: { population: "P", deploymentId: 1 } }), start: { kind: "start", commandId: "start", instanceId: "W", variables: [] } }));
   /** Lets everything happen that needs no time to pass. */
   const quiet = (): Promise<boolean> => temporal.settle(undefined, { patient: false });
   await quiet();
@@ -207,18 +210,59 @@ test("a result the kernel rejects while its wait is open halts the instance with
   assert.deepEqual([result.halt.commandId, result.halt.outcome, result.halt.code], [`host:${run.begun[0]!.key}`, "rejected", "value-outside-domain"]);
 });
 
-test("a result whose wait a Timer of the same turn closed is dropped, and the instance goes on", async () => {
-  const program = await model(service("S"), user("V"), user("Late"), `<bpmn:boundaryEvent id="Deadline" attachedToRef="S">${timer("PT1M")}</bpmn:boundaryEvent><bpmn:endEvent id="E2"/>`,
-    flows(["Start", "S"], ["S", "V"], ["V", "End"], ["Deadline", "Late"], ["Late", "E2"]));
+/** `S`, under a deadline of a minute that leads to `Late`. */
+const bounded = (): Promise<JsonValue> => model(service("S"), user("V"), user("Late"),
+  `<bpmn:boundaryEvent id="Deadline" attachedToRef="S">${timer("PT1M")}</bpmn:boundaryEvent><bpmn:endEvent id="E2"/>`,
+  flows(["Start", "S"], ["S", "V"], ["V", "End"], ["Deadline", "Late"], ["Late", "E2"]));
+const answers = (result: EffectResult, ms: number) => async (): Promise<EffectResult> => {
+  await new Promise((answer) => { setTimeout(answer, ms); });
+  return result;
+};
+const unreadable = { kind: "success", outputs: [text("a", "1"), text("a", "2")] } as unknown as EffectResult;
+
+/** `W` of `program`, whose effect answers `result` after a minute: that answer and all that comes with it make one task. */
+async function inOneTask(program: JsonValue, result: EffectResult, beside: (run: Awaited<ReturnType<typeof chain>>) => boolean) {
   let gathers = false;
-  const run = await chain(program, async () => { await new Promise((answer) => { setTimeout(answer, minute); }); return success; },
-    (open) => gathers ? open.findIndex(({ label }) => !label.startsWith("task ")) : inOrder.pick(open));
+  const run = await chain(program, answers(result, minute),
+    (open) => gathers ? Math.max(0, open.findIndex(({ label }) => !label.startsWith("task "))) : inOrder.pick(open));
   gathers = true;
-  assert.ok(await run.temporal.settle(() => run.temporal.history.some((label) => label.startsWith("answer of executeEffect"))));
-  assert.equal(run.temporal.now - run.begun[0]!.at, minute, "the Timer and the result are due together");
+  assert.ok(await run.temporal.settle(() => beside(run) && run.temporal.history.some((label) => label.startsWith("answer of executeEffect"))));
+  assert.equal(run.temporal.now - run.begun[0]!.at, minute);
   gathers = false;
   await run.quiet();
-  assert.deepEqual([run.waits(), run.snapshot()!.halt, run.result()], [["Late"], null, null]);
+  return run;
+}
+
+for (const [name, result] of [["result", success], ["failure for good", unreadable]] as const) {
+  test(`an effect's ${name} whose wait a Timer of the same task closed is dropped, and the instance goes on`, async () => {
+    const run = await inOneTask(await bounded(), result, () => true);
+    assert.deepEqual([run.waits(), run.snapshot()!.halt, run.result()], [["Late"], null, null]);
+  });
+}
+
+test("an effect's failure for good in the task of the completion that ends the instance leaves it completed", async () => {
+  const program = await model(`<bpmn:parallelGateway id="Split"/><bpmn:endEvent id="Stop"><bpmn:terminateEventDefinition/></bpmn:endEvent>`, user("U"), service("S"),
+    flows(["Start", "Split"], ["Split", "U"], ["Split", "S"], ["S", "End"], ["U", "Stop"]));
+  let completed: { readonly answer: CommandResult | null } | null = null;
+  const run = await inOneTask(program, unreadable, (open) => {
+    if (completed === null && open.begun.length > 0 && open.temporal.now >= open.begun[0]!.at + minute) completed = open.complete("U");
+    return open.temporal.history.some((label) => label.startsWith("command W"));
+  });
+  const result = run.result();
+  assert.ok(result?.kind === "ended", `the instance ${JSON.stringify(result)}`);
+  assert.equal(result.status, "completed");
+});
+
+test("an effect's failure for good waits its turn behind a Timer while a registration is slow", async () => {
+  const program = await wireProgram("message", ["M"], [`<bpmn:parallelGateway id="Split"/><bpmn:endEvent id="E2"/><bpmn:endEvent id="E3"/>`, user("U"), user("Late"), service("S"),
+    `<bpmn:intermediateCatchEvent id="Wait"><bpmn:messageEventDefinition messageRef="M"/></bpmn:intermediateCatchEvent>`,
+    `<bpmn:boundaryEvent id="Deadline" attachedToRef="S">${timer("PT30S")}</bpmn:boundaryEvent>`,
+    flows(["Start", "Split"], ["Split", "U"], ["U", "Wait"], ["Wait", "End"], ["Split", "S"], ["S", "E2"], ["Deadline", "Late"], ["Late", "E3"])].join(""));
+  const run = await chain(program, answers(unreadable, 40_000), inOrder.pick, () => new Promise((answer) => { setTimeout(() => { answer(null); }, 20_000); }));
+  await run.pass(25_000);
+  run.complete("U");
+  await run.pass(minute);
+  assert.deepEqual([[...run.waits()].sort(), run.snapshot()!.halt, run.result()], [["Late", "Wait"], null, null]);
 });
 
 test("a Timer whose failed runs opened its incident is no arrival's wait, so the instance goes on beside it", async () => {
@@ -235,8 +279,7 @@ test("a Timer whose failed runs opened its incident is no arrival's wait, so the
 });
 
 test("a handler's result the kernel cannot read ends its Activity for good, and the instance halts with the reason", async () => {
-  const twice = { kind: "success", outputs: [text("a", "1"), text("a", "2")] } as unknown as EffectResult;
-  const run = await chain(await model(service("S"), user("V"), flows(["Start", "S"], ["S", "V"], ["V", "End"])), () => twice);
+  const run = await chain(await model(service("S"), user("V"), flows(["Start", "S"], ["S", "V"], ["V", "End"])), () => unreadable);
   const result = run.result();
   assert.ok(result?.kind === "halted");
   assert.equal(result.halt.outcome, "hostFailure");

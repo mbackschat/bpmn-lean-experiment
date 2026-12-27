@@ -18,6 +18,7 @@ import {
   type ScriptSource,
   type WaitView,
 } from "./port.js";
+import type { Halt } from "./host-contract.js";
 
 /** One effect Activity's request; `key` is the idempotency key a handler with external writes must honour. */
 export interface EffectRequest {
@@ -163,12 +164,20 @@ export function clockStimulus(stimulus: JsonValue, atMs: number): JsonValue | nu
 export enum ArrivalKind {
   Timer = "timer",
   Effect = "effect",
+  EffectFailure = "effectFailure",
 }
 
-/** A host event waiting to reach the kernel: a due timer, or an Activity's business result. */
+/**
+ * What the host's own work brought, waiting for its turn: a due timer, an Activity's business result, or the halt that an
+ * Activity's failure for good leaves, for which the kernel has no input.
+ */
 export type Arrival =
   | { readonly kind: ArrivalKind.Timer; readonly key: string; readonly timer: OccurrenceId; readonly deadlineMs: number }
-  | { readonly kind: ArrivalKind.Effect; readonly key: string; readonly effect: OccurrenceId; readonly result: EffectResult };
+  | { readonly kind: ArrivalKind.Effect; readonly key: string; readonly effect: OccurrenceId; readonly result: EffectResult }
+  | { readonly kind: ArrivalKind.EffectFailure; readonly key: string; readonly halt: Halt };
+
+/** An arrival the kernel has an input for. */
+export type InputArrival = Exclude<Arrival, { readonly kind: ArrivalKind.EffectFailure }>;
 
 /**
  * The index of the queued arrival to apply next. Arrival order is the recorded schedule, except that timers due
@@ -197,13 +206,14 @@ export function awaits(view: HostView, arrival: Arrival): boolean {
     case ArrivalKind.Timer:
       return view.openWaits.some(({ id, deadlineMs }) => deadlineMs !== undefined && timerKey(id, deadlineMs) === arrival.key);
     case ArrivalKind.Effect:
+    case ArrivalKind.EffectFailure:
       return view.openWaits.some(({ id, effect }) => effect !== undefined && effectKey(id, effect.failures, effect.retries) === arrival.key);
   }
   return assertNever(arrival);
 }
 
 /** The kernel input of `arrival`, applied at logical time `atMs`; a Timer that fired is due, whatever the clock reads. */
-export function arrivalInput<P, S, I>(port: KernelPort<P, S, I>, arrival: Arrival, atMs: number): I {
+export function arrivalInput<P, S, I>(port: KernelPort<P, S, I>, arrival: InputArrival, atMs: number): I {
   switch (arrival.kind) {
     case ArrivalKind.Timer: return port.timerInput(arrival.timer, arrival.deadlineMs, Math.max(arrival.deadlineMs, atMs));
     case ArrivalKind.Effect: return port.effectInput(arrival.effect, arrival.result, atMs);

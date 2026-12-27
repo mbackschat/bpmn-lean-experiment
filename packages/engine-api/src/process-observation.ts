@@ -86,9 +86,9 @@ export function requireOccurrence(value: EngineOccurrenceId, name: string): Engi
 
 /**
  * A command's verdict as Product 2 records it: the kernel's outcome; the chain having ended before it arrived, with
- * the instance's final status (`null` when the ended chain's state could not be read); or the address holding no chain
- * the host can describe (`processUnknown`), never started or no longer retained, which says nothing about the
- * instance's fate.
+ * the instance's final status (`null` when the ended chain's state could not be read, and still `running` after a halt,
+ * which the result does not name); or the address holding no chain the host can describe (`processUnknown`), never started
+ * or no longer retained, which says nothing about the instance's fate.
  */
 export type EngineCommandResult =
   | Readonly<{ kind: "semantic"; commandId: string; outcome: string; code: string | null }>
