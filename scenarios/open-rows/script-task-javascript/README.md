@@ -21,7 +21,7 @@ A Script Task here carries its script in the model and writes its value to a `ca
 
 | Schedule | Case it separates |
 |---|---|
-| [negative-result](negative-result.scenario.json) | The difference of two parsed Strings and a literal, −5, stored in `balance` as an Integer. |
+| [negative-result](negative-result.scenario.json) | The difference of two parsed Strings and a literal, −5, stored in `balance` as a whole number. The runner reports Java's `Integer`, `Long` and `Short` alike, so the answer proves only that CIB stored no `Double`. |
 
 Two models place a Script Task in a scope, one each, so that a refusal of one context hides nothing of the other. In [scoped-script-subprocess.bpmn](scoped-script-subprocess.bpmn) *Apply discount* runs in the Sub-Process *Pricing*, which declares the local `lineTotal` from the String `price`, parses it in the script and copies the result out as `total`. In [scoped-script-body.bpmn](scoped-script-body.bpmn) *Label each body* is a sequential Multi-Instance body with a cardinality of two, whose script reads the body's `loopCounter`. Both start with `price = "100"` and wait in the User Task *Inspect result*.
 
