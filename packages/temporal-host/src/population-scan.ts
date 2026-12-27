@@ -5,6 +5,8 @@
  * result. The scan Activity answers a page at a time from a cursor, and the ingress joins the pages before its driver
  * reads the answer, so the driver decides over the whole answer as before.
  */
+import { defaultBounds } from "@bpmn-lean/kernel";
+
 import { canonicalBytes } from "./capacity.js";
 import type { Answer, ChainSignals } from "./population.js";
 import type { JsonValue, MessageScan, Wire } from "./port.js";
@@ -16,17 +18,25 @@ import { expandStrings, internStrings } from "./wire-codec.js";
  */
 export const scanPageBytes = 1_048_576;
 
-/** The most a page adds around its entries: the answer's kind and lists, and the cursor. */
-export const scanPageEnvelopeBytes = 512;
+/** The most canonical JSON writes for a string of `bytes` UTF-8 bytes: six for a control character, and its quotes. */
+const widestString = (bytes: number): number => 6 * bytes + 2;
 
 /**
- * Where a scan's next page starts: the chains of registry shard `shard` from `sequence` on, which a shard keeps for each
- * chain from its first registration (`ShardRegistration.sequence`), then the later shards, then the named deployments
- * from index `deployment` on. A chain registering or leaving between two pages moves no other chain past the cursor.
+ * The most a page adds around its entries: the answer's kind and lists, and the cursor. The wider cursor is a snapshot's,
+ * an instance identity at the kernel's bound and a Workflow ID at Temporal's (`limit.maxIDLength`, 1,000 bytes); a whole
+ * read's (`ScanCursor`) names the Workflow ID alone.
+ */
+export const scanPageEnvelopeBytes = 256 + widestString(defaultBounds.instanceIdentityBytes) + widestString(1_000);
+
+/**
+ * Where a scan's next page starts: the chains of registry shard `shard` past the Workflow ID `after`, or from its first
+ * when `null`, then the later shards, then the named deployments from index `deployment` on. A full page names the last
+ * chain before the one it had no room for, which the next page asks again with those after it; so a scan keeps at most
+ * one answer of a chain, whether the chain registers, leaves or returns between two pages (`LookupPage`).
  */
 export interface ScanCursor {
   readonly shard: number;
-  readonly sequence: number;
+  readonly after: string | null;
   readonly deployment: number;
 }
 

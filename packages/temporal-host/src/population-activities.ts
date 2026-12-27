@@ -123,10 +123,10 @@ function shardStart(client: Client, population: string, key: string, taskQueue: 
 }
 
 /**
- * The answers `read` gives for the chains `lookup` finds from `at` on, in registry order, while `fill` takes them, and
- * the cursor of the first chain the page has no room for, `null` when every chain joined. A chain answering `null`
- * reaches nothing and stays out of the page, as the driver reads only the chains a scan reaches; a shard that never
- * started holds no chain.
+ * The answers `read` gives for the chains `lookup` finds from `at` on, shard by shard and in a shard by Workflow ID, while
+ * `fill` takes them, and the cursor past the last chain before the one the page has no room for, `null` when every chain
+ * joined. A chain answering `null` reaches nothing and stays out of the page, as the driver reads only the chains a scan
+ * reaches; a shard that never started holds no chain.
  */
 async function chainPage<E>(client: Client, population: string, lookup: RegistryLookup, at: ScanCursor, fill: PageFill,
   read: (workflowId: string) => Promise<E | null>): Promise<readonly [readonly E[], ScanCursor | null]> {
@@ -134,17 +134,19 @@ async function chainPage<E>(client: Client, population: string, lookup: Registry
   const keyed = keyedLookup(lookup);
   for (let shard = at.shard; shard < registryCapacity.shards; shard += 1) {
     const handle = shardHandle(client, population, shard);
-    for (let from: number | null = shard === at.shard ? at.sequence : 0; from !== null;) {
-      const sequence: number = from;
-      const page = await unlessGone(() => handle.query(registryLookupQuery, keyed, sequence));
+    let after = shard === at.shard ? at.after : null;
+    for (let more = true; more;) {
+      const page = await unlessGone(() => handle.query(registryLookupQuery, keyed, after));
       if (page === null) break;
-      const answers = await Promise.all(page.chains.map(([workflowId]) => read(workflowId)));
+      const answers = await Promise.all(page.chains.map(read));
       for (const [index, answer] of answers.entries()) {
-        if (answer === null) continue;
-        if (!fill.take(answer)) return [entries, { shard, sequence: page.chains[index]![1], deployment: 0 }];
-        entries.push(answer);
+        if (answer !== null) {
+          if (!fill.take(answer)) return [entries, { shard, after, deployment: 0 }];
+          entries.push(answer);
+        }
+        after = page.chains[index]!;
       }
-      from = page.next;
+      more = page.more;
     }
   }
   return [entries, null];
@@ -157,7 +159,7 @@ async function deploymentPage<E>(deployments: readonly number[], from: number, f
   for (let start = from; start < deployments.length; start += registryCapacity.pageEntries) {
     const answers = await Promise.all(deployments.slice(start, start + registryCapacity.pageEntries).map(read));
     for (const [index, answer] of answers.entries()) {
-      if (!fill.take(answer)) return [entries, { shard: registryCapacity.shards, sequence: 0, deployment: start + index }];
+      if (!fill.take(answer)) return [entries, { shard: registryCapacity.shards, after: null, deployment: start + index }];
       entries.push(answer);
     }
   }
@@ -197,7 +199,7 @@ function snapshot(client: Client, request: SnapshotRequest): Promise<SnapshotPag
 
 /** The page of `action`'s answer from `from` on, the first page when `null`: the chains first, then the deployments. */
 async function scan(client: Client, population: string, action: ScanAction, from: ScanCursor | null): Promise<ScanPage> {
-  const at = from ?? { shard: 0, sequence: 0, deployment: 0 };
+  const at = from ?? { shard: 0, after: null, deployment: 0 };
   const fill = new PageFill();
   const chain = (workflowId: string) => client.workflow.getHandle(workflowId);
   const deployment = (deploymentId: number) => client.workflow.getHandle(deploymentWorkflowId(population, deploymentId));

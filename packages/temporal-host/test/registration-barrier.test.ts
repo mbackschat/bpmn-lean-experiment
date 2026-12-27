@@ -9,10 +9,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
-
 import type { JsonValue } from "../src/port.ts";
 import type { RunProcessArgs } from "../src/protocol.ts";
+import { boundarySequence, type Tasks } from "./fixtures/boundary-sequence.ts";
 import { Continued, holdRun, type OpenActivity } from "./workflow-stand-in.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
@@ -24,23 +23,7 @@ const { keyedLookup, keyedRegistration } = await load("population-address") as t
 const { expandStrings } = await load("wire-codec") as typeof import("../src/wire-codec.ts");
 const { populationCapacity, registrationCapacityCode } = await load("population") as typeof import("../src/population.ts");
 
-/** A Process of User Tasks one after another, each `[id, messages]` with an interrupting boundary per Message name. */
-async function sequence(...tasks: readonly (readonly [id: string, messages: readonly string[]])[]): Promise<JsonValue> {
-  const nodes = ["Start", ...tasks.map(([id]) => id), "End"];
-  const flows = nodes.slice(1).map((target, index) => `<bpmn:sequenceFlow id="F${String(index)}" sourceRef="${nodes[index]!}" targetRef="${target}"/>`);
-  const boundaries = tasks.flatMap(([id, messages]) => messages.map((name) => `<bpmn:boundaryEvent id="${id}${name}" attachedToRef="${id}">
-    <bpmn:messageEventDefinition id="${id}${name}D" messageRef="${name}"/></bpmn:boundaryEvent><bpmn:endEvent id="${id}${name}E"/>
-    <bpmn:sequenceFlow id="${id}${name}F" sourceRef="${id}${name}" targetRef="${id}${name}E"/>`));
-  const xml = `<?xml version="1.0" encoding="UTF-8"?><bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
-    ${[...new Set(tasks.flatMap(([, messages]) => messages))].map((name) => `<bpmn:message id="${name}" name="${name}"/>`).join("")}
-    <bpmn:process id="P" isExecutable="true"><bpmn:startEvent id="Start"/>${tasks.map(([id]) => `<bpmn:userTask id="${id}"/>`).join("")}<bpmn:endEvent id="End"/>
-    ${boundaries.join("")}${flows.join("")}</bpmn:process></bpmn:definitions>`;
-  const read = await readKernelProgram({ bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile",
-    limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 } }, kernelProfileOptions([]));
-  if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
-  return JSON.parse(JSON.stringify(read.program)) as JsonValue;
-}
-
+const sequence = (...tasks: Tasks): Promise<JsonValue> => boundarySequence("message", true, ...tasks);
 const workflowId = "W";
 /** The registry shard the chain registers in, and what becomes of a registration there. */
 function shard() {
@@ -172,7 +155,7 @@ test("a Run continues as new only with a registration the registry acknowledged,
   assert.deepEqual([held.finds("M"), outcome(leaving), outcome(returning)], [["M"], "committed", "committed"]);
   const continued = run.ended();
   assert.ok(continued instanceof Continued && continued.next.kind === "continue");
-  assert.deepEqual(continued.next.carry.registeredAddresses, [{ message: { channel: { kind: "directMessage", messageId: "M" } } }]);
+  assert.deepEqual(continued.next.carry.registeredAddresses, [{ message: { channel: { kind: "directMessage", messageId: "M" }, name: "M" } }]);
   const next = hold(JSON.parse(JSON.stringify(continued.next)) as RunProcessArgs);
   await next.settle();
   assert.equal(next.activities.length, 0, "the successor registers nothing again");

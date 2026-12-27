@@ -59,7 +59,7 @@ function populationClient(chains: number, deployments: number, starting: Readonl
       query: async (query: { readonly name: string }, ...args: unknown[]): Promise<unknown> => {
         const shard = byShard.get(workflowId);
         if (shard !== undefined && query.name === "registryLookup") {
-          return registry.shardLookup(shard, args[0] as import("../src/population-registry.ts").KeyedLookup, args[1] as number);
+          return registry.shardLookup(shard, args[0] as import("../src/population-registry.ts").KeyedLookup, args[1] as string | null);
         }
         if (shard !== undefined && query.name === "registryIdentityLookup") {
           return registry.shardIdentityLookup(shard, args[0] as import("../src/population-registry.ts").KeyedLookup,
@@ -174,14 +174,14 @@ function scriptedScan(pages: number, budget: number, start: number, mayRoll: boo
       const index = from?.shard ?? 0;
       read.pages += 1;
       used += scan.scanPageBytes;
-      return { answer: answer(index), next: index + 1 < pages ? { shard: index + 1, sequence: 0, deployment: 0 } : null };
+      return { answer: answer(index), next: index + 1 < pages ? { shard: index + 1, after: null, deployment: 0 } : null };
     },
     snapshot: async (_action, from, want) => {
       const index = from?.kind === "chains" ? from.shard : 0;
       read.pages += 1;
       read.wants.push(want);
       used += scan.scanPageBytes;
-      return { answer: answer(index), next: index + 1 < pages && want > 1 ? { kind: "chains", instanceId: identity(index), shard: index + 1, sequence: 0 } : null };
+      return { answer: answer(index), next: index + 1 < pages && want > 1 ? { kind: "chains", instanceId: identity(index), shard: index + 1, workflowId: chainId(index) } : null };
     },
   };
   const run = { room: (bytes: number) => used + bytes <= budget, mayRoll: () => mayRoll };
@@ -323,8 +323,10 @@ test("a chain's widest Message answer, every channel identifier at its bound, tr
   const signalEntry = entry({ workflowId: chainId(0), instanceId: wideIdentity, receivers: scan.packReceivers([ref(0)]), refusesVariables: false });
   const messageEntry = entry({ workflowId: chainId(0), scan: { kind: "receivers", receivers: scan.packReceivers([[ref(0), channel(0)]]) } });
   assert.ok(messageEntry < signalEntry, `a Message receiver's entry ${String(messageEntry)} B, a Signal receiver's ${String(signalEntry)} B`);
-  assert.ok(populationCapacity.receivers * signalEntry + scan.scanPageBytes + scan.scanPageEnvelopeBytes <= history.historyBudget.scanHeadroomBytes,
-    "a capped scan's widest answer and the page passing the cap stay within the headroom");
+  // Each page's cursor is recorded twice, in its answer's envelope and in the next page's request.
+  const pages = history.scanHeadroomEvents / history.historyBudget.pageEvents;
+  assert.ok(populationCapacity.receivers * signalEntry + scan.scanPageBytes + 2 * pages * scan.scanPageEnvelopeBytes <= history.historyBudget.scanHeadroomBytes,
+    "a capped scan's widest answer, the page passing the cap and their cursors stay within the headroom");
 });
 
 test("a page counts each entry with the comma before it, so entries filling the bound exactly leave the last for the next page", () => {

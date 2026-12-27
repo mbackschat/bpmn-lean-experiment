@@ -100,7 +100,7 @@ function readers(world: Population): import("../src/population-snapshot.ts").Sna
   };
 }
 
-/** The whole snapshot linearized, its chains in the whole read's order: shard by shard, each in sequence order. */
+/** The whole snapshot linearized, its chains in the whole read's order: shard by shard, each by Workflow ID. */
 function whole(world: Population): readonly Receiver[] {
   const keyed = address.keyedLookup({ kind: "signal", address: signal });
   const byId = new Map(world.chains.map((chain) => [chain.workflowId, chain] as const));
@@ -199,7 +199,7 @@ test("chains of one identity keep the whole read's order across shards and withi
   }
   const all = whole(world);
   assert.equal(text(all.map((receiver) => receiver.tag === ReceiverTag.Occurrence ? receiver.ref.element : "start")),
-    text(["EW3", "EW3", "EW1", "EW1", "EW2", "EW2", "EW5", "EW5", "EW4", "EW4", "start"]), "by shard, then by registration");
+    text(["EW3", "EW3", "EW1", "EW1", "EW2", "EW2", "EW4", "EW4", "EW5", "EW5", "start"]), "by shard, then by Workflow ID");
   for (let reach = 0; reach <= all.length; reach += 1) {
     const read = await lazy(world, reach + 1);
     assert.equal(text(read), text(all.slice(0, read.length)));
