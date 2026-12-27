@@ -3,7 +3,9 @@ import {
   EngineDefinitionMessageStartStatus,
   EngineStartDescriptionStatus,
   describeBpmnDefinitionMessageStart,
-  engineDeploymentScope,
+  engineDefinitionNotDeployedCode,
+  engineProgramChangedCode,
+  engineStartDeployment,
   prepareBpmnDefinitionMessageStart,
   startBpmnDefinitionMessageStart,
   type EngineDefinitionMessageStartPreparationRequest,
@@ -15,7 +17,7 @@ import {
 } from "@bpmn-lean/engine-api";
 
 import type { DefinitionMessageStartCapability } from "./definition-capabilities.js";
-import { engineDefinitionIdentity, storedProfile, type GatewayContext } from "./gateway-context.js";
+import { storedProfile, type GatewayContext } from "./gateway-context.js";
 import { recompileStoredDefinition, type StoredDefinitionVersion } from "./stored-definition.js";
 
 export type DefinitionMessageStartIntent = EngineIntent;
@@ -58,12 +60,20 @@ export type DefinitionMessageStartResult =
 
 export const DefinitionMessageStartDescriptionStatus = EngineStartDescriptionStatus;
 
+/** Why the engine gives a stored version no deployment to start under; `integrityFailure` when its bytes no longer compile to it. */
+export type DefinitionStartDeploymentRefusal = Readonly<{
+  refused: "unregistered" | "programChanged" | "integrityFailure";
+  evidence: string;
+}>;
+
 export type DefinitionMessageStartDescriptionResult = Readonly<{ status: EngineStartDescriptionStatus }>;
+
+export type DefinitionStartDeploymentRequest = Pick<DefinitionMessageStartRequest, "bytes" | "definition" | "sourceOverlay">;
 
 export interface DefinitionMessageStartHost {
   prepare(request: DefinitionMessageStartRequest): Promise<DefinitionMessageStartPreparationResult>;
-  /** The deployment the engine registered the stored version under, which every start of it needs; `null` for none. */
-  deployment(request: Pick<DefinitionMessageStartRequest, "definition" | "sourceOverlay">): Promise<EngineDeploymentScope | null>;
+  /** The deployment every start of the stored version runs under, refused when the registered program is not what it compiles to. */
+  deployment(request: DefinitionStartDeploymentRequest): Promise<EngineDeploymentScope | DefinitionStartDeploymentRefusal>;
   start(request: DefinitionMessageStartDispatchRequest): Promise<DefinitionMessageStartResult>;
   describe(request: DefinitionMessageStartDescribeRequest): Promise<DefinitionMessageStartDescriptionResult>;
 }
@@ -81,15 +91,21 @@ export class BpmnDefinitionMessageStartGateway implements DefinitionMessageStart
   }
 
   async deployment(
-    request: Pick<DefinitionMessageStartRequest, "definition" | "sourceOverlay">,
-  ): Promise<EngineDeploymentScope | null> {
+    request: DefinitionStartDeploymentRequest,
+  ): Promise<EngineDeploymentScope | DefinitionStartDeploymentRefusal> {
     const { processId, version, source, semanticProfile } = request.definition;
-    const scope = await engineDeploymentScope(this.#context.host, engineDefinitionIdentity({
-      ref: { definitionKey: processId, version, sha256: source.sha256 },
-      profile: semanticProfile,
+    const scope = await engineStartDeployment({
+      host: this.#context.host,
+      bytes: request.bytes,
       sourceOverlay: request.sourceOverlay ?? null,
-    }));
-    return "code" in scope ? null : scope;
+      sourceId: source.id,
+      expectedSha256: source.sha256,
+      profile: storedProfile(this.#context, semanticProfile),
+      expectedProcessId: processId,
+      version,
+      limits: this.#context.limits,
+    });
+    return "code" in scope ? { refused: refusalKind(scope.code), evidence: scope.evidence } : scope;
   }
 
   async start(request: DefinitionMessageStartDispatchRequest): Promise<DefinitionMessageStartResult> {
@@ -139,6 +155,17 @@ export class BpmnDefinitionMessageStartGateway implements DefinitionMessageStart
       workflowId: request.workflowId,
       limits: this.#context.limits,
     };
+  }
+}
+
+function refusalKind(code: string): DefinitionStartDeploymentRefusal["refused"] {
+  switch (code) {
+    case engineDefinitionNotDeployedCode:
+      return "unregistered";
+    case engineProgramChangedCode:
+      return "programChanged";
+    default:
+      return "integrityFailure";
   }
 }
 

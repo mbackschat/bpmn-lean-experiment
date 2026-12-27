@@ -1,7 +1,7 @@
 import { DefinitionArtifactIntegrityError } from "./contracts.js";
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
-import type { DefinitionDeploymentScope } from "@bpmn-lean/platform-engine-gateway";
+import type { DefinitionDeploymentScope, DefinitionStartDeploymentRefusal } from "@bpmn-lean/platform-engine-gateway";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type { ExactArtifactStore } from "./contracts.js";
@@ -114,13 +114,13 @@ export class PostgresqlMessageStartRecoveryStep {
       record.identity,
       retained.sourceOverlay,
     );
-    let deployment: DefinitionDeploymentScope | null;
+    let deployment: DefinitionDeploymentScope | DefinitionStartDeploymentRefusal;
     try {
       deployment = await this.#options.host.deployment(request);
     } catch {
       return retryHostUnavailable();
     }
-    if (deployment === null) return apply(record, MessageStartPublicationState.IntegrityFailure);
+    if ("refused" in deployment) return apply(record, MessageStartPublicationState.IntegrityFailure);
     const scope = deployment;
     const starting = {
       ...structuredClone(record),

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import { engineCrossDeploymentCallCode, engineHostRefusalCodes } from "@bpmn-lean/engine-api";
+import { engineCrossDeploymentCallCode, engineHostRefusalCodes, engineProgramChangedCode } from "@bpmn-lean/engine-api";
 import {
   CapacityBound, Refuser, capacityCode, chainCapacity, configurationConflictCode, deploymentRequestConflictCode, endsByItself,
   historyBudget, keyShardCapacity, populationCapacity, registryCapacity,
@@ -170,7 +170,7 @@ test("every row has a kind, every restriction names its issue, and no other kind
     if (tracking !== undefined) assert.equal(issue, tracking.issue, code);
   }
   const codesOf = (kind: HostRestrictionKind) => hostRestrictions.filter((row) => row.kind === kind).map(({ code }) => code).sort();
-  assert.deepEqual(codesOf(HostRestrictionKind.CallerError), [configurationConflictCode, deploymentRequestConflictCode,
+  assert.deepEqual(codesOf(HostRestrictionKind.CallerError), [configurationConflictCode, deploymentRequestConflictCode, engineProgramChangedCode,
     "host.population.instanceIdentityInUse"].sort());
   assert.deepEqual(codesOf(HostRestrictionKind.Configuration), Object.values(engineHostRefusalCodes).sort());
 });

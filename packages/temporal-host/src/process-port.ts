@@ -14,6 +14,7 @@ import type {
   PopulationScope,
   RegisteredDeployment,
 } from "./population-contract.js";
+import type { DeploymentRequestRecord } from "./population-keys.js";
 import type { JsonValue } from "./port.js";
 
 export interface StartRequest {
@@ -100,8 +101,11 @@ export interface PopulationHost {
    * before acceptance answers in the same `{ refused }` form, unrecorded.
    */
   registerDeployment(request: Omit<DeploymentRequest, "config">): Promise<DeploymentAnswer>;
-  /** The answer a deployment request received, `null` when it was never registered. */
-  deployment(deploymentRequestId: string): Promise<DeploymentAnswer | null>;
+  /**
+   * The digest a deployment request was registered with and the answer it received, `null` when it was never registered.
+   * A caller that holds a program compares the digest: the deployment runs the registered one.
+   */
+  deployment(deploymentRequestId: string): Promise<DeploymentRequestRecord | null>;
   /** Every registered deployment with its program, in deploy order; none before the first registration. */
   deployments(): Promise<readonly RegisteredDeployment[]>;
   /**

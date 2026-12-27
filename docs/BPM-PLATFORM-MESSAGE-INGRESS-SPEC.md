@@ -139,7 +139,7 @@ The repository uses a new cohesive SQLite owner and table. `publication_id` is t
 The exact algorithm is:
 
 1. Decode the route and body, load the exact deployed version and artifact bytes, recompile through Product 1, require exact stored identity and capability equality, and require the selected capability exactly once.
-2. Run semantic and Temporal host admission against the exact `TriggerMessageStart` stimulus and program before reservation. A new publication also requires the engine's registration of the version. Rejection returns `422` with zero publication rows and zero Workflow starts; stored-definition drift is an integrity failure.
+2. Run semantic and Temporal host admission against the exact `TriggerMessageStart` stimulus and program before reservation. A new publication also requires the engine's registration of the version, with the program the engine compiles it to now; another one is refused as `host.deployment.programChanged`, whose remedy is a new version of the document. Rejection returns `422` with zero publication rows and zero Workflow starts; stored-definition drift is an integrity failure.
 3. Begin an immediate transaction. If `publicationId` exists, require complete immutable public-request equality, then independently validate every stored private derived value and continue from its existing state. A changed public field is conflict; private drift is integrity failure. Otherwise generate and persist the semantic instance, command, private Workflow address, intent-marker protocol version, and digest in `reserved`, then commit.
 4. A `reserved` reconciler first reads the deployment the engine registered the version under, unless the same request has just read it; a failed reading sends nothing and leaves the row `reserved` for a later attempt. It may then compare-and-set to `starting`, commit, and perform exactly one direct start call, which is the first request it makes of the engine from there on. This is the only dispatch edge.
 5. A production-constructor failure before SDK invocation moves `starting -> integrityFailure` and returns `500` without a Workflow call. Successful start acceptance moves `starting -> accepted`. `WorkflowExecutionAlreadyStartedError`, timeout, cancellation, transport failure, or another error after SDK invocation does not establish success or authorize another start; reconcile by describing the existing private Workflow address and the retained start's own verdict.
@@ -153,7 +153,7 @@ This state machine is intentionally at-most-once after the dispatch boundary. It
 
 | Event | Durable row after the attempt | May dispatch? | HTTP result |
 |---|---|---:|---|
-| Unknown definition, malformed request, capability/admission mismatch, or a version the engine has not registered, before reservation | no row | no | existing `400`, `404`, or `422` body |
+| Unknown definition, malformed request, capability/admission mismatch, or a version the engine has not registered or registered with another program, before reservation | no row | no | existing `400`, `404`, or `422` body |
 | Existing publication with changed public request fields | existing row unchanged | no | `409/conflict` |
 | Stored generated identity, address, protocol, or digest drift | `integrityFailure` | no | `500/internalFailure` |
 | Reservation or `reserved -> starting` commit fails | no row or prior `reserved` row | only a later successful `reserved -> starting` CAS | `500/internalFailure` |

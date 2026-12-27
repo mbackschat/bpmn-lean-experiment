@@ -6,7 +6,7 @@ import type {
 } from "@bpmn-lean/platform-definitions";
 
 /** The deployment a scripted engine answers for every stored version. */
-export const testDeployment: DefinitionDeploymentScope = { population: "test-population", deploymentId: 1 };
+export const testDeployment: DefinitionDeploymentScope = { population: "test-population", deploymentId: 1, programSha256: "0".repeat(64) };
 
 /** A host's `ready` that reads nothing and sends the start with `start`. */
 export function readyStart(

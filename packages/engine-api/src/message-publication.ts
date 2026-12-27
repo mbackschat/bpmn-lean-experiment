@@ -165,7 +165,7 @@ async function selectorJson(host: EngineHost, selector: EngineDefinitionSelector
   switch (selector.kind) {
     case "version": {
       const deployment = await engineDeployment(host, selector.definition);
-      return deployment === null ? null : { definition: { deploymentId: deployment.deploymentId } };
+      return "code" in deployment ? null : { definition: { deploymentId: deployment.deploymentId } };
     }
     case "currentVersion":
       return { definition: { processKey: requireWireString(selector.definitionKey, "definitionKey") } };
