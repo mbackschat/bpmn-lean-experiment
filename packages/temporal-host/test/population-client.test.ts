@@ -60,6 +60,25 @@ test("a command or registration the ingress could not take at that moment is a n
     .registerDeployment(deployment), { refused: "host.population.deploymentCapacity" });
 });
 
+test("a request an ending ingress Run refuses is made again until the next Run takes it, a bounded number of times", async () => {
+  const nextRun = "host.population.nextRun";
+  const refusing = (times: number) => {
+    let calls = 0;
+    const client = { workflow: { executeUpdateWithStart: async () => {
+      calls += 1;
+      if (calls <= times) throw rejected(nextRun);
+      return { deploymentId: 1 };
+    } } } as unknown as Client;
+    return { calls: () => calls, client: new PopulationClient(client, "queue", "P", config, null, null, null, 0) };
+  };
+  const taken = refusing(3);
+  assert.deepEqual(await taken.client.registerDeployment(deployment), { deploymentId: 1 });
+  assert.equal(taken.calls(), 4);
+  const never = refusing(Infinity);
+  await assert.rejects(never.client.registerDeployment(deployment), notTaken(nextRun));
+  assert.equal(never.calls(), 15);
+});
+
 test("any other failure of the Update propagates, never as a refusal", async () => {
   const transport = new Error("connection lost");
   await assert.rejects(new PopulationClient(failingClient(transport), "queue", "P", config).command("broadcast", { commandId: "b" }),

@@ -8,7 +8,8 @@
  *
  * The server's refusal of an Update past the ingress's unfinished ones is no such answer but transport's, which the SDK's
  * client retries (RESOURCE_EXHAUSTED, ten attempts over about forty seconds) before it throws; a call that threw may be
- * made again, since a command's Update ID and a deployment's request identifier name it.
+ * made again, since a command's Update ID and a deployment's request identifier name it. An ingress Run that is ending
+ * takes nothing either (`nextRunCode`): the client asks again as long, so its caller seldom learns of a rollover.
  */
 import {
   ApplicationFailure,
@@ -21,7 +22,7 @@ import {
 
 import { Refuser } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
-import { unlessNotTaken } from "./not-taken.js";
+import { NotTakenError, unlessNotTaken } from "./not-taken.js";
 import {
   deploymentWorkflowId,
   keyShardWorkflowId,
@@ -40,6 +41,7 @@ import {
   type RegisteredDeployment,
 } from "./population-contract.js";
 import type { JsonValue } from "./port.js";
+import { nextRunCode } from "./population.js";
 import { keyShardOf } from "./population-keys.js";
 import type { PopulationHost } from "./process-port.js";
 import {
@@ -76,6 +78,9 @@ async function refusing<T extends object>(call: () => Promise<T>): Promise<T | P
  */
 const longestPollMs = 5_000;
 
+/** With the pauses `longestPollMs` caps, over 40 s: longer than an ending Run stays for its unread answers. */
+const nextRunAttempts = 15;
+
 /** gRPC's RESOURCE_EXHAUSTED ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)). */
 const grpcResourceExhausted = 8;
 
@@ -108,8 +113,20 @@ export class PopulationClient implements PopulationHost {
     private readonly pollMs = 200,
   ) {}
 
+  /** `call`'s answer once a Run of the ingress takes it, asked again while one is ending, `nextRunAttempts` times in all. */
+  private async taken<T extends object>(call: () => Promise<T>): Promise<T | PopulationRefusal> {
+    for (let attempt = 1, pauseMs = this.pollMs; ; attempt += 1, pauseMs = Math.min(longestPollMs, pauseMs * 1.7)) {
+      try {
+        return await refusing(call);
+      } catch (error) {
+        if (!(error instanceof NotTakenError) || error.code !== nextRunCode || attempt === nextRunAttempts) throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, pauseMs));
+    }
+  }
+
   registerDeployment(request: Omit<DeploymentRequest, "config">): Promise<DeploymentAnswer> {
-    return refusing(() => this.client.workflow.executeUpdateWithStart(registerDeploymentUpdate, {
+    return this.taken(() => this.client.workflow.executeUpdateWithStart(registerDeploymentUpdate, {
       args: [{ ...request, config: this.config }], startWorkflowOperation: this.start(),
     }));
   }
@@ -152,7 +169,7 @@ export class PopulationClient implements PopulationHost {
     const request = {
       commandId: command.commandId, kind, command, digest: populationCommandDigest(kind, command), config: this.config,
     };
-    const outcome = await refusing(() => this.client.workflow.executeUpdateWithStart(populationCommandUpdate, {
+    const outcome = await this.taken(() => this.client.workflow.executeUpdateWithStart(populationCommandUpdate, {
       args: [request], updateId: populationCommandUpdateId(request), startWorkflowOperation: this.start(),
     }));
     if ("refused" in outcome) return outcome;

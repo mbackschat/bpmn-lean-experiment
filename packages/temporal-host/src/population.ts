@@ -93,8 +93,10 @@ export const queueFullCode = "host.population.queueFull";
  * which every retry meets again, it ends as the hand-offs are taken (#142).
  */
 export const handOffsWaitingCode = "host.population.handOffsWaiting";
-/** The refusals before acceptance that a drain ends, so a caller retries them as it retries transport. */
-export const drainingCodes: ReadonlySet<string> = new Set([queueFullCode, handOffsWaitingCode]);
+/** A command or deployment only the ingress's next Run takes: this one is ending, or keeps the Updates it has left. */
+export const nextRunCode = "host.population.nextRun";
+/** The refusals before acceptance that a drain or the next Run ends, so a caller retries them as it retries transport. */
+export const drainingCodes: ReadonlySet<string> = new Set([queueFullCode, handOffsWaitingCode, nextRunCode]);
 export const registrationCapacityCode = "host.population.registrationCapacity";
 export const deploymentCapacityCode = "host.population.deploymentCapacity";
 export const fanOutCapacityCode = "host.population.fanOutCapacity";
@@ -486,16 +488,16 @@ export function requestAnswered<M>(state: IngressState<M>, digest: string, regis
 
 /**
  * A deployment request evaluated again once its Workflow started under ordinal `started`, since the ingress took other
- * inputs meanwhile; `admits` is the rollover's own test (`rollingAdmits`). A request it no longer takes is refused and
- * still consumes `started`, recording nothing, so it may be made again: that Workflow holds this program, and a later
+ * inputs meanwhile. It held back the request's room from them (`holdingRoom`), so it takes the request; one it does not
+ * take is refused and still consumes `started`, recording nothing: that Workflow holds this program, and a later
  * request under the ordinal would find it (`USE_EXISTING`). The consumed ordinal grows the state at rest by at most one
  * digit, which the item in flight absorbs as it absorbs its own ordinal's (`restingIngressBytes`).
  */
 export function startedDeployment<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, state: IngressState<M>,
-  read: RegistryRecords, deploymentRequestId: string, digest: string, candidate: DeploymentCandidate, atMs: number, started: number,
-  admits: (candidate: IngressState<M>) => boolean): DeploymentRegistration<M> {
+  read: RegistryRecords, deploymentRequestId: string, digest: string, candidate: DeploymentCandidate, atMs: number,
+  started: number): DeploymentRegistration<M> {
   const registered = registerDeployment(port, frame, state, read, deploymentRequestId, digest, candidate, atMs);
-  if (registered.state !== state && admits(registered.state)) return registered;
+  if (registered.state !== state) return registered;
   const consumed = { ...state, deployments: started, refused: [...state.refused, started] };
   return { state: admittedAtRest(frame, consumed) ?? consumed, answer: { refused: ingressContinuationCode }, summary: null, writes: null };
 }

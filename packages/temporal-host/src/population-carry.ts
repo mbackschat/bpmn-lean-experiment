@@ -163,15 +163,6 @@ export function fittedIngress<P, S, M>(port: PopulationPort<P, S, M>, frame: Ing
 }
 
 /**
- * Whether an ingress that is continuing as new may take `candidate`: the at-rest measure counts the item in flight as its
- * queue entry, never its machine, so once the rollover measured the whole carry, an admission it takes must keep that
- * whole carry within the bound, or the Run could no longer end.
- */
-export function rollingAdmits<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, candidate: IngressState<M>): boolean {
-  return fittedIngress(port, frame, candidate) !== null;
-}
-
-/**
  * `state` at rest with the oldest ledger entries evicted until the ingress could carry it across Continue-As-New, or
  * `null` when it could not without evicting one of its `kept` newest entries. The ledger only remembers settled answers,
  * so it yields first, as it does to its count; an answer just settled is kept.
@@ -186,6 +177,18 @@ export function fittedAtRest<M>(frame: IngressFrame, state: IngressState<M>, kep
  */
 export function admittedAtRest<M>(frame: IngressFrame, state: IngressState<M>): IngressState<M> | null {
   return evicted(state, restingIngressBytes(frame, state) + answerReserve(frame) - frame.continuationBytes, 0);
+}
+
+/** What a Timer start in flight may add to the state at rest before its queue entry makes up for it, and to spare. */
+const inFlightGrowth = 128;
+
+/**
+ * `frame` with the room `candidate` takes beyond `state` held back, which every admission measures against while a
+ * deployment's Workflow starts: the deployment registers only after it, and must not find its room given away.
+ */
+export function holdingRoom<M>(frame: IngressFrame, state: IngressState<M>, candidate: IngressState<M>): IngressFrame {
+  const grows = restingIngressBytes(frame, { ...candidate, ledger: [] }) - restingIngressBytes(frame, { ...state, ledger: [] });
+  return { ...frame, continuationBytes: frame.continuationBytes - Math.max(0, grows) - inFlightGrowth };
 }
 
 /** `state` without its oldest ledger entries worth `excess` bytes; a removed entry takes its comma, the last one none. */

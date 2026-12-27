@@ -13,6 +13,7 @@ import type { JsonValue } from "../src/port.ts";
 
 const load = async (name: string): Promise<unknown> => await import(new URL(`../dist/${name}.js`, import.meta.url).href) as unknown;
 const { createRunPopulationIngress } = await load("population-ingress") as typeof import("../src/population-ingress.ts");
+const { NotTakenError } = await load("not-taken") as typeof import("../src/not-taken.ts");
 const { PopulationClient } = await load("population-client") as typeof import("../src/population-client.ts");
 const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
@@ -60,7 +61,8 @@ async function ingress(published: number, recalled = 0, continuationBytes: numbe
     readDeploymentRequest: async () => null,
     readKeyShard: async () => noRecords,
     keyShardRoom: async () => null,
-    startDeployment: async () => undefined,
+    // Longer than a Workflow Task, so deployments that follow each other overlap.
+    startDeployment: () => new Promise((resolve) => setTimeout(resolve, 5)),
     writeKeyShard: async () => null,
     registerInShard: async ({ registration, admitsNew, keyRoom }) => {
       const [next, outcome] = shardRegister({ population: "P", shard: 0 }, shard, registration, admitsNew, registrationCapacityCode, keyRoom);
@@ -264,6 +266,61 @@ test("a Run stays while an answer no Update returned is young and larger than th
     assert.equal(runtime.failure, null);
     assert.equal(runtime.runs, 1);
     for (const commandId of long) assert.equal((await client().result(commandId)).kind, "settled");
+  } finally {
+    runtime.close();
+  }
+});
+
+/** A command that reaches nothing, its content `bytes` long. */
+const wide = (commandId: string, bytes: number) => ({ ...orderPublication(0, commandId),
+  criteria: [{ target: { kind: "processVariable", name: "orderId" }, expected: { kind: "string", value: "n".repeat(bytes) } }] });
+
+const notTaken = (error: unknown): boolean => error instanceof NotTakenError;
+
+test("a command the ingress had no room for is taken when it is made again", async () => {
+  const { runtime, client, hold } = await ingress(1);
+  try {
+    const open = hold();
+    const first = client().command("publish", orderPublication(0));
+    await until("the queue", async () => await client().backlog() === 1);
+    const queued: Promise<unknown>[] = [];
+    let refused: string | null = null;
+    for (let index = 0; refused === null; index += 1) {
+      const command = client().command("publish", wide(`wide-${String(index)}`, 60_000));
+      const taken = await Promise.race([command.then(() => true, () => false),
+        until("the queue", async () => await client().backlog() === index + 2).then(() => true)]);
+      if (taken) queued.push(command);
+      else {
+        await assert.rejects(command, notTaken);
+        refused = `wide-${String(index)}`;
+      }
+    }
+    open();
+    assert.equal((await settledWithin([first, ...queued])).length, queued.length + 1);
+    assert.equal(inAWord(await client().command("publish", wide(refused, 60_000))), "noMatch");
+  } finally {
+    runtime.close();
+  }
+});
+
+test("a Run ends though deployers who never pause keep registering, and each request is answered", async () => {
+  const { runtime, client, program } = await ingress(1);
+  try {
+    let stop = false;
+    const deployers = Array.from({ length: 3 }, async (_, deployer) => {
+      let deployed = 0;
+      for (; !stop; deployed += 1) {
+        const answer = await client().registerDeployment({ deploymentRequestId: `${String(deployer)}-${String(deployed)}`, digest: "d", program });
+        assert.ok("deploymentId" in answer);
+      }
+      return deployed;
+    });
+    await until("the deployers", () => runtime.updates > 10);
+    runtime.suggested = true;
+    await until("the next Run", () => runtime.runs === 2).finally(() => {
+      stop = true;
+    });
+    assert.ok((await Promise.all(deployers)).every((deployed) => deployed > 0));
   } finally {
     runtime.close();
   }
