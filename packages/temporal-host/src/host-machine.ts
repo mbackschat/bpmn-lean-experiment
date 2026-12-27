@@ -8,6 +8,7 @@
  * work. Nothing here touches Temporal, so replay recomputes the same plan from the same committed state.
  */
 import {
+  Route,
   type Binding,
   type DecodedStimulus,
   type EffectResult,
@@ -16,12 +17,11 @@ import {
   type KernelPort,
   type OccurrenceId,
   type Requirements,
-  type Route,
   type ScriptSource,
   type WaitView,
 } from "./port.js";
 import { failureProjection } from "./capacity.js";
-import type { Halt } from "./host-contract.js";
+import { Scheduling, type Halt } from "./host-contract.js";
 
 /** One effect Activity's request; `key` names the attempt within its chain, from which the Activity makes the handler's idempotency key. */
 export interface EffectRequest {
@@ -152,6 +152,23 @@ export function hostInstant<P, S, I>(port: KernelPort<P, S, I>, state: S | null,
 export function timerDelayMs(deadlineMs: number, nowMs: number): number {
   return Math.max(0, deadlineMs - nowMs);
 }
+
+/** Whether the host itself submits the inputs of `route` under `scheduling`. */
+export function hostScheduled(route: Route, scheduling: Scheduling): boolean {
+  switch (route) {
+    case Route.TimerFire:
+    case Route.EffectResult:
+      return scheduling === Scheduling.Durable;
+    case Route.Start:
+    case Route.Command:
+    case Route.Deliver:
+      return false;
+  }
+  return assertNever(route);
+}
+
+/** The code a caller's input is refused with that the host submits itself (`hostScheduled`). */
+export const hostScheduledInput = "host-scheduled-input";
 
 /** The code a host-clocked stimulus that states its own logical time is refused with. */
 export const hostOwnsLogicalTime = "host-owns-logical-time";

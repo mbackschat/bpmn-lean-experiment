@@ -31,8 +31,8 @@ test("the memory host returns the kernel's result on every discovered single-ins
     start: host.start.bind(host),
     command: host.command.bind(host),
     deliver: host.deliver.bind(host),
-    timerFire: host.arrive.bind(host),
-    effectResult: host.arrive.bind(host),
+    timerFire: host.timerFire.bind(host),
+    effectResult: host.effectResult.bind(host),
     observation: host.observation.bind(host),
     state: host.state.bind(host),
   };
