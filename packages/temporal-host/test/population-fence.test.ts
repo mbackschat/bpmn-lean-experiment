@@ -376,6 +376,19 @@ test("a page is read and a receiver reached exactly while the history holds the 
   assert.deepEqual([lacks(left), lacks(left + 1)], [null, historyBudgetCode]);
 });
 
+test("without a fan-out too an Update is taken exactly while the history holds it beside all that is under way", async () => {
+  const state = { ...population.emptyIngress, deployments: 1, currentIds: [1] };
+  const deployment = { bytes: 361_413, events: 480 };
+  const admits = (bytes: number, events: number) => fenceOf(state, { bytes, events }).admits(state, deployment, "other");
+  const [bytes, events] = [historyBudget.bytes - deployment.bytes - closingBytes(frame.population, state.currentIds, []), historyBudget.events - deployment.events];
+  assert.deepEqual([admits(bytes, events), admits(bytes + 1, events), admits(bytes, events + 1), admits(historyBudget.bytes - 1, 300)], [true, false, false, false]);
+  const busy = fenceOf(state, { bytes: bytes - 1_000, events: 0 });
+  const [page, narrow] = [{ bytes: 1_001, events: 0 }, { bytes: 1_000, events: 0 }];
+  assert.equal(await busy.holding(narrow, () => busy.admits(state, deployment, "other")), true);
+  assert.equal(await busy.holding(page, () => busy.admits(state, deployment, "other")), false, "an action of the driver keeps its room");
+  assert.equal(busy.admits(state, deployment, "other"), true, "until it settles");
+});
+
 test("the Run's history is kept for the receivers still needed, the addresses they may register, the answer's record in its request and its result, and what its handlers may write", async () => {
   const state = scanned(36, 85);
   const receivers = needed(fenceOf(state), state);

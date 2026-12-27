@@ -534,9 +534,9 @@ test("hand-back: an ingress continuing as new while a hand-off is deferred hands
   await replayClosedRuns(populationIngressWorkflowId(population), runs.slice(1));
 });
 
-/** The ingress's lowered Event History budgets: one below a capped scan's widest answer, one below a single page. */
+/** The ingress's lowered Event History budgets: one below a capped scan's widest answer, one below what a single page may write and above a deployment. */
 const roomyHistory = 4 * 1_048_576;
-const crampedHistory = 256 * 1_024;
+const crampedHistory = 1_048_576;
 
 /** A population whose ingress budgets `historyBytes`, with `program` deployed and one chain of it started as `instanceId`. */
 async function budgetedPopulation(label: string, historyBytes: number, program: JsonValue, instanceId: string) {

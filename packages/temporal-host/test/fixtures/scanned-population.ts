@@ -74,3 +74,6 @@ export function populationClient(chains: number, deployments: number, starting: 
     throw new Error(`unexpected Query ${name} of ${workflowId}`);
   });
 }
+
+/** The part of a scan's Run that holds its pages' room, for a Run that takes nothing beside the scan. */
+export const nothingBeside: Pick<import("../../src/population-history.ts").ScanRun, "holding"> = { holding: (_bytes, _events, read) => read() };
