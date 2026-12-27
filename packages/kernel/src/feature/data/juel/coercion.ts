@@ -2,8 +2,8 @@
  * Data: Java's carriers for portable values and the EL coercions between them (`TypeConverterImpl`, EL §1.18), for
  * the Core JUEL evaluator; transcribed from `Kernel/Feature/Data/Juel/Coercion.lean`.
  */
-import { IntClass, ValueTag, assertNever, carrierOf, intValue, isAscii, parseJavaLong, untypedNull, utf8ByteSize, type Bounds, type Value } from "../../../il/types.js";
-import { canonicalDecimal, portableInteger } from "../../../hooks.js";
+import { IntClass, ValueTag, assertNever, carrierOf, decimalNumeral, intValue, isAscii, parseJavaLong, untypedNull, utf8ByteSize, type Bounds, type Value } from "../../../il/types.js";
+import { canonicalDecimal, doubleOfText, portableInteger } from "../../../hooks.js";
 
 export enum JValTag {
   Null = "null",
@@ -247,23 +247,14 @@ export function toDecimal(value: JVal): Eval<Decimal> {
 
 /** `new BigDecimal(String)`: sign, digits with at most one point and at least one digit, an optional exponent. */
 function decimalText(source: string): Eval<Decimal> {
-  const match = /^([+-]?)([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/u.exec(source);
-  if (match === null) return fail(elError);
-  const [, sign = "", whole = "", fraction = "", exponent = "0"] = match;
-  if (whole.length + fraction.length === 0) return fail(elError);
-  const scale = BigInt(fraction.length) - BigInt(exponent);
+  const numeral = decimalNumeral(source.replace(/^[+-]/u, ""));
+  if (numeral === null) return fail(elError);
+  const [magnitude, exponent] = numeral;
+  const scale = -exponent;
   if (scale < -2147483648n || scale > 2147483647n) return fail(elError);
   // dynamic-only(capacity CIB-LIM-0010): a scale this large is exact in Java but unbounded work here.
   if (scale > scaleBound || scale < -scaleBound) return unsupported("juel.decimalRange");
-  const coefficient = BigInt(whole + fraction);
-  return ok([sign === "-" ? -coefficient : coefficient, scale]);
-}
-
-/** `Double.valueOf` acceptance after `String.trim`; the Double itself is never built. */
-function doubleText(source: string): boolean {
-  const trimmed = javaTrim(source);
-  return /^[+-]?(?:NaN|Infinity|(?:(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|0[xX](?:[0-9a-fA-F]+\.?|[0-9a-fA-F]*\.[0-9a-fA-F]+)[pP][+-]?[0-9]+)[fFdD]?)$/u
-    .test(trimmed);
+  return ok([source.startsWith("-") ? -magnitude : magnitude, scale]);
 }
 
 function convertsToDouble(value: JVal): boolean {
@@ -273,7 +264,7 @@ function convertsToDouble(value: JVal): boolean {
     case JValTag.Decimal:
       return true;
     case JValTag.String:
-      return doubleText(value.value);
+      return doubleOfText(value.value) !== null;
     case JValTag.Null:
     case JValTag.Bool:
     case JValTag.List:
@@ -339,15 +330,6 @@ export function dotEe(value: JVal): boolean {
       return false;
   }
   return assertNever(value);
-}
-
-/** Java `String.trim`: strip characters up to U+0020 at both ends. */
-export function javaTrim(value: string): string {
-  let start = 0;
-  let end = value.length;
-  while (start < end && value.charCodeAt(start) <= 0x20) start += 1;
-  while (end > start && value.charCodeAt(end - 1) <= 0x20) end -= 1;
-  return value.slice(start, end);
 }
 
 // Operand classes (NumberOperations, BooleanOperations; EL §1.7 to §1.11)

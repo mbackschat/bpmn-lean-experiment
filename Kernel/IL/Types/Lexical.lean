@@ -51,6 +51,33 @@ def integerLexeme? (digits : String) : Option Int :=
     let value : Int := digits.foldl (fun total char => total * 10 + (char.toNat - '0'.toNat)) 0
     if value ≤ 9223372036854775807 then some value else none
 
+/-- Java `String.trim`: strip characters up to U+0020 at both ends. -/
+def javaTrim (chars : List Char) : List Char :=
+  let blank (char : Char) : Bool := char.toNat ≤ 0x20
+  ((chars.dropWhile blank).reverse.dropWhile blank).reverse
+
+/-- Digits, then the rest. -/
+def digitRun (chars : List Char) (digit : Char → Bool) : List Char × List Char :=
+  (chars.takeWhile digit, chars.dropWhile digit)
+
+/-- An optional point and its digits, then the rest. -/
+def fractionRun (chars : List Char) (digit : Char → Bool) : List Char × List Char :=
+  match chars with
+  | '.' :: rest => digitRun rest digit
+  | rest => ([], rest)
+
+/-- The unsigned number `new BigDecimal(String)` and `Double.valueOf` share, as a coefficient and a power of ten: ASCII
+digits with at most one point and at least one digit, then an optional exponent. -/
+def decimalNumeral? (chars : List Char) : Option (Nat × Int) :=
+  let (whole, afterWhole) := digitRun chars Char.isDigit
+  let (fraction, rest) := fractionRun afterWhole Char.isDigit
+  let exponent? : Option Int := match rest with
+    | [] => some 0
+    | marker :: tail => if marker == 'e' || marker == 'E' then signedDigits? tail else none
+  if whole.isEmpty && fraction.isEmpty then none
+  else exponent?.map fun exponent =>
+    ((whole ++ fraction).foldl (fun total char => total * 10 + (char.toNat - '0'.toNat)) 0, exponent - fraction.length)
+
 /-- The number the `count` ASCII digits of `chars` from `start` spell, when they are all digits. -/
 def digitsAt (chars : List Char) (start count : Nat) : Option Nat :=
   let part := (chars.drop start).take count

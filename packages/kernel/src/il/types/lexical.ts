@@ -46,6 +46,26 @@ export function integerLexeme(digits: string): bigint | null {
   return value <= 9223372036854775807n ? value : null;
 }
 
+/** Java `String.trim`: strip characters up to U+0020 at both ends. */
+export function javaTrim(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) <= 0x20) start += 1;
+  while (end > start && value.charCodeAt(end - 1) <= 0x20) end -= 1;
+  return value.slice(start, end);
+}
+
+/**
+ * The unsigned number `new BigDecimal(String)` and `Double.valueOf` share, as a coefficient and a power of ten: ASCII
+ * digits with at most one point and at least one digit, then an optional exponent.
+ */
+export function decimalNumeral(text: string): readonly [coefficient: bigint, exponent: bigint] | null {
+  const match = /^([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/u.exec(text);
+  if (match === null) return null;
+  const [, whole = "", fraction = "", exponent = "0"] = match;
+  return whole.length + fraction.length === 0 ? null : [BigInt(whole + fraction), BigInt(exponent) - BigInt(fraction.length)];
+}
+
 /** The number the `count` ASCII digits of `chars` from `start` spell, when they are all digits. */
 function digitsAt(chars: readonly string[], start: number, count: number): number | null {
   const part = chars.slice(start, start + count);
