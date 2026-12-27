@@ -4,7 +4,7 @@ Answer-free schedules for [PC-AUTO-05](../../../docs/PRACTICAL-CIB7-COVERAGE-TAR
 
 A Script Task here carries its script in the model and writes its value to a `camunda:resultVariable`; no schedule supplies a script result. A script reads Process variables by bare name, never through `execution`, except in the probe that does. Every script that returns a number returns an integer, so the retained runner's variable projection can carry it. The numeric inputs are Strings that a script parses.
 
-[script-probes.bpmn](script-probes.bpmn) holds one JavaScript Script Task per probe behind an Exclusive Gateway whose JUEL conditions test the start variable `probe`; all branches merge into the User Task *Inspect result*. The JUEL probe has a model of its own, [script-other-language.bpmn](script-other-language.bpmn), since a refused language refuses the whole model and would hide every other probe. Every schedule starts the Process with `price = "6"`, `quantity = "7"`, `firstName = "ada"`, `lastName = "lovelace"` and its probe, and has no other stimulus.
+[script-probes.bpmn](script-probes.bpmn) holds one JavaScript Script Task per probe behind an Exclusive Gateway whose JUEL conditions test the start variable `probe`; all branches merge into the User Task *Inspect result*. The JUEL probe has a model of its own, [script-other-language.bpmn](script-other-language.bpmn), since a refused language refuses the whole model and would hide every other probe. Every schedule of these two models starts the Process with `price = "6"`, `quantity = "7"`, `firstName = "ada"`, `lastName = "lovelace"` and its probe, and has no other stimulus.
 
 | Schedule | Probe | Case it separates |
 |---|---|---|
@@ -16,6 +16,12 @@ A Script Task here carries its script in the model and writes its value to a `ca
 | [probe-wall-clock](probe-wall-clock.scenario.json) | `WallClock` | A script that calls `Date.now()` and returns a result that does not depend on its value. |
 | [probe-unknown-name](probe-unknown-name.scenario.json) | `UnknownName` | A script that reads a name no variable or host binding declares. |
 | [probe-thrown-error](probe-thrown-error.scenario.json) | `ThrownError` | A script that throws an `Error`. |
+
+[script-negative-result.bpmn](script-negative-result.bpmn) holds one Script Task whose result is below zero. Its source occurs in no other model and runs once, with fixed variables, because the Java type CIB stores for a whole number can depend on earlier runs of the same source ([CIB-LIM-0052](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-lim-0052--the-profile-binds-no-host-object-and-types-a-script-result-by-its-value)).
+
+| Schedule | Case it separates |
+|---|---|
+| [negative-result](negative-result.scenario.json) | The difference of two parsed Strings and a literal, −5, stored in `balance` as an Integer. |
 
 Two models place a Script Task in a scope, one each, so that a refusal of one context hides nothing of the other. In [scoped-script-subprocess.bpmn](scoped-script-subprocess.bpmn) *Apply discount* runs in the Sub-Process *Pricing*, which declares the local `lineTotal` from the String `price`, parses it in the script and copies the result out as `total`. In [scoped-script-body.bpmn](scoped-script-body.bpmn) *Label each body* is a sequential Multi-Instance body with a cardinality of two, whose script reads the body's `loopCounter`. Both start with `price = "100"` and wait in the User Task *Inspect result*.
 
