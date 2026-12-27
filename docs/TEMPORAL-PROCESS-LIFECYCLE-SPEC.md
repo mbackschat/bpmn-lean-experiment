@@ -72,7 +72,7 @@ Only a commit is remembered: a refused input changed nothing, Temporal forgets t
 Not covered:
 
 - After Temporal's retention period nothing remembers the input; the address is `workflow-unknown`, and Product 2 keeps the action `indeterminate`.
-- The ledger holds the newest 1,024 inputs at most, and as a rule the newest 64, for which every admission counts room ([capacity](#workflow-chain-capacity)); a repeat of one that yielded is judged as an input without a name. So `workflow-closed` is no proof that an older input never committed.
+- The ledger holds the newest 1,024 inputs at most, and as a rule the newest 64, for which every admission counts room ([capacity](#workflow-chain-capacity)); a repeat of one that yielded is judged as an input without a name. So `workflow-closed` is no proof that an older input never committed, and a repeat of a yielded input can be refused although the first one committed (for example `unknown-user-task`).
 - A population command sent again after Temporal removed its record, at the end of the Namespace's retention period, and after the ingress forgot its answer acts a second time ([population ingress](kernel/ARCHITECTURE-SPEC.md#population-ingress), Command records row).
 - An instance identity used again after the retention period starts its revisions anew, so a hand-off of the second life may bear the name `[Workflow ID, revision]` of one of the first. While the ingress's ledger holds the first, it takes the second for a repeat, and its Signals reach nobody. Its effects bear the idempotency keys of the first life too, so an external system that remembers them longer drops them; so do those of another cluster whose Namespace, population and instance identities are the same, so clusters that share an external system need Namespaces of different names.
 
@@ -103,7 +103,7 @@ An instance is open exactly while its kernel status is `running` and its chain h
 - the publication pages of the Run that ended are readable until the chain continues as new; then a reader is told of the gap, as after every rollover;
 - Temporal, and `describe` with it, calls the Workflow running, and it has no result yet.
 
-Keeping the payload is all this promises. A settlement, wake or offer that arrives late, or belongs to an earlier life of the same instance identity, can still settle or strand a hand-off; [#510](https://github.com/mbackschat/bpmn-lean-experiment/issues/510) owns those calls.
+Keeping the payload is all this promises. A settlement, wake or offer that arrives late, or belongs to an earlier life of the same instance identity, can still settle or strand a hand-off: the host does not yet tell a late call of an earlier Run or life from a current one.
 
 ## Workflow-chain production contract
 

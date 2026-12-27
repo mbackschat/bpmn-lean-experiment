@@ -3,7 +3,8 @@
  * drain). Its Workflow keeps their payload until then: it continues as new like any other Run, as often as it takes, and
  * only after it took something from outside; it carries its halt and what it owes within the Continue-As-New row; and
  * nobody learns from an answer that the Workflow still runs. The compiled Workflow and client run on the real kernel over
- * the stand-in for Temporal (`temporal-stand-in.ts`). What a late call of an earlier life does is not told here (#510).
+ * the stand-in for Temporal (`temporal-stand-in.ts`). The host does not yet tell a late call of an earlier Run or life from
+ * a current one, so no test here says what such a call does.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
