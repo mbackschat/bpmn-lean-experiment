@@ -254,6 +254,8 @@ function decimalText(source: string): Eval<Decimal> {
   if (digits === 0) return fail(elError);
   // dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them.
   if (digits > decimalBound) return unsupported("juel.decimalRange");
+  // More than ten significant digits are outside Java's scale whatever the fraction, so no such exponent is converted.
+  if (exponent.replace(/^[+-]?0*/u, "").length > 10) return fail(elError);
   const scale = BigInt(fraction.length) - BigInt(exponent);
   if (scale < -2147483648n || scale > 2147483647n) return fail(elError);
   // dynamic-only(capacity CIB-LIM-0010): a scale this large is exact in Java but unbounded work here.
