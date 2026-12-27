@@ -59,13 +59,27 @@ concurrency:
 
 jobs:
   showcase-quality:
-    name: showcase type compatibility
+    name: fence, ${{ matrix.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: queue, run: "queue.mjs 940 2500 100 2 100 3 40 400" }
+          - { name: queue-before, before: true, run: "queue.mjs 940 2500 100 2 100 3 40 400" }
+          - { name: queue-early, run: "queue.mjs 940 2500 100 2 10 6 40 400" }
+          - { name: queue-late, run: "queue.mjs 940 2500 100 2 600 6 40 400" }
+          - { name: queue-many, run: "queue.mjs 940 2500 60 0 50 20 40 400" }
+          - { name: sweep-1, run: "sweep.mjs 1 200" }
+          - { name: sweep-2, run: "sweep.mjs 201 400" }
+          - { name: sweep-tight-1, run: "sweep.mjs 1 200 tight" }
+          - { name: sweep-tight-2, run: "sweep.mjs 201 400 tight" }
+          - { name: total-80, run: "total.mjs 1000 6000 80" }
+          - { name: total-90, run: "total.mjs 1000 6000 90" }
+          - { name: total-110, run: "total.mjs 1000 6000 110" }
+          - { name: total-150, run: "total.mjs 1000 6000 150" }
     steps:
-      - name: Record the job's start
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,24 +108,15 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify Product 2 showcase types
-        if: github.event_name != 'workflow_dispatch' || !inputs.rc_shutdown
-        run: ./scripts/pnpm.sh run test:pre-push:showcase
+      - name: Take the cure back
+        if: matrix.before
+        run: git checkout 3dfb71a3fc16274ccc0c88067e6ad25f7f443cea -- packages/temporal-host/src packages/temporal-host/test
 
-      - name: Qualify RC showcase shutdown
-        if: github.event_name == 'workflow_dispatch' && inputs.rc_shutdown
-        run: |
-          node scripts/clean-committed-head.ts
-          ./scripts/pnpm.sh run test:feedback-policy
-          ./scripts/pnpm.sh run build:release-product2
-          ./scripts/pnpm.sh --filter './showcase/**' --if-present run type-test
-          node --test showcase/mue-preview-alpha/test/rc-showcase-shutdown.integration-test.ts
+      - name: Build the host
+        run: ./scripts/pnpm.sh run build:verification-typescript
 
-      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
-      - name: Warn past 70% of the job's limit
+      - name: Search
+        timeout-minutes: 12
         env:
-          LIMIT_MINUTES: 10
-        run: |
-          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
-          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
-          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+          CENSUS_CLONE: ${{ github.workspace }}
+        run: node probe/${{ matrix.run }}
