@@ -318,7 +318,7 @@ test("rejects the older definition schema with an actionable reset error", async
       () => new SqliteDefinitionRepository(databaseFile),
       (error: unknown) => {
         assert.ok(error instanceof DefinitionSchemaResetRequiredError);
-        assert.match(error.message, /reset the platform database/u);
+        assert.match(error.message, /keep the old PLATFORM_DATA_DIRECTORY and set it to a new, empty directory/u);
         return true;
       },
     );
