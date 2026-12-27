@@ -255,7 +255,7 @@ def convertsToDouble (value : JVal) : Bool :=
   if isBlank value then true
   else match value with
     | .int _ _ | .decimal _ _ => true
-    | .string text => (Double.ofText? text).isSome
+    | .string text => (Double.doubleOfText? text).isSome
     | .null | .bool _ | .list _ | .map _ => false
 
 /-- A rule whose result is a Double: either conversion fails as Java's does, or the Double is a kernel limit. -/

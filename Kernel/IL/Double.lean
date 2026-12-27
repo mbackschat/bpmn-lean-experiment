@@ -91,7 +91,7 @@ def ofPower (negative : Bool) (coefficient base : Nat) (exponent : Int) : UInt64
 
 /-! ## Arithmetic (`NumberOperations`; JLS 21 §15.15.4, §15.17, §15.18.2) -/
 
-def negate (bits : UInt64) : UInt64 :=
+def negateDouble (bits : UInt64) : UInt64 :=
   match decode bits with
   | .nan => nan
   | .infinite negative => infinity !negative
@@ -103,7 +103,7 @@ def inUnits (value : Finite) (exponent : Int) : Int :=
   if value.negative then -magnitude else magnitude
 
 /-- An exact zero sum is `-0.0` only of two negative zeros. -/
-def add (left right : UInt64) : UInt64 :=
+def addDoubles (left right : UInt64) : UInt64 :=
   match decode left, decode right with
   | .nan, _ | _, .nan => nan
   | .infinite a, .infinite b => if a == b then infinity a else nan
@@ -114,9 +114,9 @@ def add (left right : UInt64) : UInt64 :=
     let sum := inUnits a exponent + inUnits b exponent
     if sum == 0 then encode (a.negative && b.negative) 0 else ofDyadic (sum < 0) sum.natAbs exponent
 
-def subtract (left right : UInt64) : UInt64 := add left (negate right)
+def subtractDoubles (left right : UInt64) : UInt64 := addDoubles left (negateDouble right)
 
-def multiply (left right : UInt64) : UInt64 :=
+def multiplyDoubles (left right : UInt64) : UInt64 :=
   match decode left, decode right with
   | .nan, _ | _, .nan => nan
   | .infinite a, .infinite b => infinity (a != b)
@@ -125,7 +125,7 @@ def multiply (left right : UInt64) : UInt64 :=
   | .finite a, .finite b =>
     ofDyadic (a.negative != b.negative) (a.significand * b.significand) (a.exponent + b.exponent)
 
-def divide (left right : UInt64) : UInt64 :=
+def divideDoubles (left right : UInt64) : UInt64 :=
   match decode left, decode right with
   | .nan, _ | _, .nan => nan
   | .infinite _, .infinite _ => nan
@@ -140,7 +140,7 @@ def divide (left right : UInt64) : UInt64 :=
 
 /-- Java's `%`: the exact remainder of the quotient truncated toward zero, with the dividend's sign, a zero included
 (JLS 21 §15.17.3); not IEEE 754's `remainder`, whose quotient is rounded to nearest. -/
-def remainder (left right : UInt64) : UInt64 :=
+def remainderDoubles (left right : UInt64) : UInt64 :=
   match decode left, decode right with
   | .nan, _ | _, .nan | .infinite _, _ => nan
   | .finite _, .infinite _ => left
@@ -153,7 +153,7 @@ def remainder (left right : UInt64) : UInt64 :=
 
 /-- The order of Java's `<` and `>`: none beside a NaN, and the two zeros are equal, which `Double.equals`, equality of
 bits, tells apart. -/
-def order? (left right : UInt64) : Option Ordering :=
+def orderDoubles? (left right : UInt64) : Option Ordering :=
   match decode left, decode right with
   | .nan, _ | _, .nan => none
   | .infinite a, .infinite b => some (if a == b then .eq else if a then .lt else .gt)
@@ -166,7 +166,7 @@ def order? (left right : UInt64) : Option Ordering :=
 /-! ## `BigDecimal` -/
 
 /-- `BigDecimal.doubleValue`, and `Long.doubleValue` at scale 0. A `BigDecimal` has no negative zero. -/
-def ofDecimal (coefficient scale : Int) : UInt64 :=
+def doubleOfDecimal (coefficient scale : Int) : UInt64 :=
   ofPower (coefficient < 0) coefficient.natAbs 10 (-scale)
 
 /-- `significand × 2^-places` with factors of two cancelled while `places` last. -/
@@ -176,7 +176,7 @@ def cancelled (significand : Nat) : Nat → Nat × Nat
 
 /-- `new BigDecimal(double)` as coefficient and scale: the double's exact value, at the least scale that holds it, or
 none for an infinity or a NaN, on which Java throws `NumberFormatException`. -/
-def toDecimal? (bits : UInt64) : Option (Int × Int) :=
+def decimalOfDouble? (bits : UInt64) : Option (Int × Int) :=
   match decode bits with
   | .nan | .infinite _ => none
   | .finite value =>
@@ -208,7 +208,7 @@ def hexNumeral? : List Char → Option (Nat × Int)
 /-- `Double.valueOf(String)`: the text between blanks, an optional sign, then `NaN`, `Infinity`, or a decimal or
 hexadecimal floating literal that may end in a type suffix; the double nearest the number, or none where Java throws
 `NumberFormatException`. Unlike `Long.valueOf` it reads ASCII digits only. -/
-def ofText? (text : String) : Option UInt64 :=
+def doubleOfText? (text : String) : Option UInt64 :=
   let (negative, body) := unsign (javaTrim text.toList)
   if body == "NaN".toList then some nan
   else if body == "Infinity".toList then some (infinity negative)
@@ -280,7 +280,7 @@ def layout (count : Nat) (exponent : Int) : String :=
 that a second digit is spent on coming nearer; of several the nearest. Seventeen digits always suffice: at `10^n ≤ value`
 their half step, `10^(n - 16) / 2`, is below a quarter of the step above a power of two, `2^-54` of it, and below half of
 any other step, more than `2^-54` of the number. -/
-def text (bits : UInt64) : String :=
+def textOfDouble (bits : UInt64) : String :=
   match decode bits with
   | .nan => "NaN"
   | .infinite negative => if negative then "-Infinity" else "Infinity"

@@ -1059,7 +1059,8 @@ function readsAnswer(program: Program): JsonValue {
 
 /**
  * One rule of `il/double.ts` over operands written as text: a double as the unsigned decimal number of its bits, a
- * `BigDecimal` as its coefficient and its scale. The answer is text too, `null` where Java throws `NumberFormatException`.
+ * `BigDecimal` as its coefficient and its scale. The answer is text too, a `BigDecimal` a pair of them, `null` where Java
+ * throws `NumberFormatException`.
  */
 function doubleAnswer(batchCase: unknown): JsonValue {
   const operation = requiredString(batchCase, "operation", "batch");
@@ -1076,25 +1077,25 @@ function doubleAnswer(batchCase: unknown): JsonValue {
     if (BigInt.asUintN(64, value) !== value) throw new Error(`double-operand: ${text}`);
     return value;
   };
-  const answers: Readonly<Record<string, readonly [operands: number, answer: () => bigint | string | null]>> = {
-    add: [2, () => addDoubles(bits(first), bits(second))],
-    subtract: [2, () => subtractDoubles(bits(first), bits(second))],
-    multiply: [2, () => multiplyDoubles(bits(first), bits(second))],
-    divide: [2, () => divideDoubles(bits(first), bits(second))],
-    remainder: [2, () => remainderDoubles(bits(first), bits(second))],
-    negate: [1, () => negateDouble(bits(first))],
+  const answers: Readonly<Record<string, readonly [operands: number, answer: () => string | readonly string[] | null]>> = {
+    add: [2, () => addDoubles(bits(first), bits(second)).toString()],
+    subtract: [2, () => subtractDoubles(bits(first), bits(second)).toString()],
+    multiply: [2, () => multiplyDoubles(bits(first), bits(second)).toString()],
+    divide: [2, () => divideDoubles(bits(first), bits(second)).toString()],
+    remainder: [2, () => remainderDoubles(bits(first), bits(second)).toString()],
+    negate: [1, () => negateDouble(bits(first)).toString()],
     order: [2, () => {
       const order = orderDoubles(bits(first), bits(second));
       return order === null ? "unordered" : order < 0 ? "less" : order > 0 ? "greater" : "equal";
     }],
-    read: [1, () => doubleOfText(first)],
+    read: [1, () => doubleOfText(first)?.toString() ?? null],
     write: [1, () => textOfDouble(bits(first))],
-    ofDecimal: [2, () => doubleOfDecimal(number(first), number(second))],
-    toDecimal: [1, () => decimalOfDouble(bits(first))?.join(" ") ?? null],
+    ofDecimal: [2, () => doubleOfDecimal(number(first), number(second)).toString()],
+    toDecimal: [1, () => decimalOfDouble(bits(first))?.map(String) ?? null],
   };
   const rule = Object.hasOwn(answers, operation) ? answers[operation] : undefined;
   if (rule === undefined || rule[0] !== operands.length) throw new Error(`double-operation-unknown: ${operation}`);
-  return rule[1]()?.toString() ?? null;
+  return rule[1]();
 }
 
 /** The batch entries, each a mode of this runner over one case's inline documents. */

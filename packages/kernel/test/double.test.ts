@@ -27,7 +27,9 @@ test("the table answers every question it asks", () => {
 for (const [group, asked] of Object.entries(questions)) {
   test(`the kernel computes what the JVM does: ${group}`, () => {
     for (const [index, [operation, ...operands]] of asked.entries()) {
-      assert.equal(double(operation, operands), answers[group]?.[index], `${operation}(${operands.join(", ")})`);
+      const answer = double(operation, operands);
+      // The table writes a `BigDecimal` as its two numbers with a blank between them.
+      assert.equal(typeof answer === "object" ? answer?.join(" ") ?? null : answer, answers[group]?.[index], `${operation}(${operands.join(", ")})`);
     }
   });
 }
@@ -88,7 +90,7 @@ test("a text is the shortest decimal of at least two digits that this platform r
   for (const [x] of pairs(27_122_026n, sample)) {
     if (!Number.isFinite(x)) continue;
     const written = double("write", [bitsOf(x)]);
-    assert.ok(written !== null);
+    assert.ok(typeof written === "string");
     assert.equal(Object.is(Number(written), x), true, written);
     assert.equal(double("read", [written]), bitsOf(x), written);
     // `String(number)` is the shortest too, and the nearest of that length, but counts one digit as one.

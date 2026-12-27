@@ -714,7 +714,8 @@ def evaluationAnswer (case : Json) : Except String Json := do
     | .request request => Json.mkObj [("request", Codec.hostRequestToJson request)]
 
 /-- One rule of `Kernel.Double` over operands written as text: a double as the unsigned decimal number of its bits, a
-`BigDecimal` as its coefficient and its scale. The answer is text too, `null` where Java throws `NumberFormatException`. -/
+`BigDecimal` as its coefficient and its scale. The answer is text too, a `BigDecimal` a pair of them, `null` where Java
+throws `NumberFormatException`. -/
 def doubleAnswer (case : Json) : Except String Json := do
   let bits (text : String) : Except String UInt64 :=
     match text.toNat? with
@@ -723,22 +724,23 @@ def doubleAnswer (case : Json) : Except String Json := do
   let number (text : String) : Except String Int := (signedDigits? text.toList).elim (.error s!"decimal-operand: {text}") .ok
   let result (value : UInt64) : Json := Json.str (toString value)
   match ← case.getObjValAs? String "operation", ← case.getObjValAs? (List String) "operands" with
-  | "add", [left, right] => return result (Double.add (← bits left) (← bits right))
-  | "subtract", [left, right] => return result (Double.subtract (← bits left) (← bits right))
-  | "multiply", [left, right] => return result (Double.multiply (← bits left) (← bits right))
-  | "divide", [left, right] => return result (Double.divide (← bits left) (← bits right))
-  | "remainder", [left, right] => return result (Double.remainder (← bits left) (← bits right))
-  | "negate", [value] => return result (Double.negate (← bits value))
-  | "order", [left, right] => return Json.str <| match Double.order? (← bits left) (← bits right) with
+  | "add", [left, right] => return result (Double.addDoubles (← bits left) (← bits right))
+  | "subtract", [left, right] => return result (Double.subtractDoubles (← bits left) (← bits right))
+  | "multiply", [left, right] => return result (Double.multiplyDoubles (← bits left) (← bits right))
+  | "divide", [left, right] => return result (Double.divideDoubles (← bits left) (← bits right))
+  | "remainder", [left, right] => return result (Double.remainderDoubles (← bits left) (← bits right))
+  | "negate", [value] => return result (Double.negateDouble (← bits value))
+  | "order", [left, right] => return Json.str <| match Double.orderDoubles? (← bits left) (← bits right) with
     | some .lt => "less"
     | some .eq => "equal"
     | some .gt => "greater"
     | none => "unordered"
-  | "read", [text] => return nullable (Double.ofText? text) result
-  | "write", [value] => return Json.str (Double.text (← bits value))
-  | "ofDecimal", [coefficient, scale] => return result (Double.ofDecimal (← number coefficient) (← number scale))
+  | "read", [text] => return nullable (Double.doubleOfText? text) result
+  | "write", [value] => return Json.str (Double.textOfDouble (← bits value))
+  | "ofDecimal", [coefficient, scale] => return result (Double.doubleOfDecimal (← number coefficient) (← number scale))
   | "toDecimal", [value] =>
-    return nullable (Double.toDecimal? (← bits value)) fun (coefficient, scale) => Json.str s!"{coefficient} {scale}"
+    return nullable (Double.decimalOfDouble? (← bits value)) fun (coefficient, scale) =>
+      Json.arr #[Json.str (toString coefficient), Json.str (toString scale)]
   | operation, _ => throw s!"double-operation-unknown: {operation}"
 
 /-- The strict codecs' answer for a program text: its refusal, or `null` and the program's canonical encoding. -/
