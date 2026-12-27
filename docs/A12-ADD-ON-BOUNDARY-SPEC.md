@@ -181,7 +181,7 @@ No semantic transition family changes. The mapped success and typed BPMN Error r
 
 The generic host receives only a neutral effect descriptor and arguments from the kernel's host view (`EffectRequest` in [`host-machine.ts`](../packages/temporal-host/src/host-machine.ts)), and a configured Worker may implement that effect. Overlay bytes never become executable Workflow policy. Attempts, retries, Worker replacement, cancellation, and replay remain host steps around the unchanged kernel wait.
 
-In the retired registry, overlay identity participated in immutable program, receipt, and effect-transport material, and live Temporal evidence against the deleted adapter proved that a different overlay identity changed the transport key while identical overlay bytes executed and replayed exactly. The generic host's effect key is the occurrence identity and failure count alone, so no current witness separates overlay identity at the host.
+In the retired registry, overlay identity participated in immutable program, receipt, and effect-transport material, and live Temporal evidence against the deleted adapter proved that a different overlay identity changed the transport key while identical overlay bytes executed and replayed exactly. The generic host's effect key is the occurrence identity, its incidents and the runs its job has left, and a handler's idempotency key that with the Namespace and Workflow ID, so no current witness separates overlay identity at the host.
 
 ## Closure evidence
 

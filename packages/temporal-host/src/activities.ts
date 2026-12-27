@@ -20,9 +20,11 @@ import { UnsupportedScriptFormat, evaluateScript } from "./script-handler.js";
 
 export interface EffectContext {
   /**
-   * Stable across transport retries and Workflow Runs for one effect attempt, and no other attempt's in the Namespace,
-   * whichever population it belongs to; a handler with external writes honours it. Only an instance started again under a
-   * used identity, which takes its predecessor to have left retention, repeats that one's keys.
+   * Stable across transport retries and Workflow Runs for one run of the effect, and no other run's in the Namespace,
+   * whichever population it belongs to; a handler with external writes honours it. The run after a failed one has a key of
+   * its own, also where the handler had succeeded and what follows the element failed, so a write that must happen once an
+   * element needs a business key. Only an instance started again under a used identity, which takes its predecessor to have
+   * left retention, repeats that one's keys.
    */
   readonly idempotencyKey: string;
 }

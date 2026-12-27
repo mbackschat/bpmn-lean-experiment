@@ -27,11 +27,11 @@ const request = {
   arguments: [],
   failures: 0,
 };
-/** The effect Activity over `effects`, called by the chain `workflowId` of `namespace`. */
-const calledBy = (effects: EffectHandler, namespace = "default", workflowId = "W") => {
+/** The effect Activity over `effects`, called by the chain `workflowId` of `namespace`, as Temporal's `attempt` in the Run `runId`. */
+const calledBy = (effects: EffectHandler, namespace = "default", workflowId = "W", { runId, attempt } = { runId: "r", attempt: 1 }) => {
   const { executeEffect } = createHostActivities({ effects, scriptTimeoutMs: 1_000 });
   return { executeEffect: (given: typeof request): Promise<EffectResult> =>
-    new MockActivityEnvironment({ namespace, workflowExecution: { workflowId, runId: "r" } }).run(executeEffect, given) };
+    new MockActivityEnvironment({ namespace, attempt, activityId: `${runId}/${String(attempt)}`, workflowExecution: { workflowId, runId } }).run(executeEffect, given) };
 };
 const answering = (outcome: JsonValue) => calledBy(async () => outcome as EffectResult);
 
@@ -39,18 +39,18 @@ const answering = (outcome: JsonValue) => calledBy(async () => outcome as Effect
 const delivered = (cause: Error): ActivityFailure =>
   new ActivityFailure("Activity task failed", "executeEffect", "1", "NON_RETRYABLE_FAILURE", "worker", cause);
 
-test("a handler's idempotency key is one chain's in one Namespace, the same for every attempt, and the request offers it no narrower one", async () => {
-  const keyOf = async (namespace: string, workflowId: string, key = "effect-key"): Promise<string> => {
+test("a handler's idempotency key is one chain's in one Namespace, the same for every attempt and Run, and the request offers it no narrower one", async () => {
+  const keyOf = async (namespace: string, workflowId: string, key = "effect-key", at?: { runId: string; attempt: number }): Promise<string> => {
     const seen: string[] = [];
     await calledBy(async (given, { idempotencyKey }) => {
       assert.ok(!("key" in given));
       seen.push(idempotencyKey);
       return fx.effectOutcomeAtBound(0) as EffectResult;
-    }, namespace, workflowId).executeEffect({ ...request, key });
+    }, namespace, workflowId, at).executeEffect({ ...request, key });
     return seen[0] ?? assert.fail("the handler was asked");
   };
   const key = await keyOf("default", "W");
-  assert.equal(await keyOf("default", "W"), key);
+  assert.equal(await keyOf("default", "W", "effect-key", { runId: "r2", attempt: 2 }), key);
   // Two populations give one instance identity each its own Workflow, and the effect key names only the instance.
   const others = [await keyOf("default", "W2"), await keyOf("other", "W"), await keyOf("default", "W", "effect-key-2")];
   assert.equal(new Set([key, ...others]).size, 4);
