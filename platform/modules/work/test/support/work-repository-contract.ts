@@ -281,6 +281,37 @@ export function registerWorkRepositoryContract(
     }
   });
 
+  test(`${label}: a claim cannot be given back while its completion may have been sent`, async () => {
+    const harness = await create();
+    const binding = completionBinding("completion-open");
+    const release = releaseInput("release", "actor\u0000a", 1, "release");
+    const refused = async () => assert.deepEqual(await harness.second.releaseTask(release), { kind: "conflict" });
+    try {
+      await harness.first.recordConfirmedProcessInstance(publication);
+      await harness.first.claimTask(claimInput("claim", "actor\u0000a", 0, "claim"));
+      await harness.first.reserveCompletion({ binding, audit: completionAudit(binding, "reserved") });
+      await harness.first.beginCompletionSubmission(binding.actionId, binding);
+      await refused();
+      await harness.first.recordCompletionOutcome({
+        binding, outcome: { kind: "indeterminate" }, audit: completionAudit(binding, "indeterminate"),
+      });
+      await refused();
+      assert.deepEqual(await harness.first.claimTask(claimInput("claim-b", "actor-b", 1, "claim-b")), { kind: "conflict" });
+      assert.deepEqual(await harness.first.getClaim(task), { claimGeneration: 1, claim: { actorId: "actor\u0000a", generation: 1 } });
+
+      await harness.first.recordCompletionOutcome({
+        binding, outcome: { kind: "semanticRejected", outcome: "rejected" }, audit: completionAudit(binding, "rejected"),
+      });
+      assert.equal((await harness.second.releaseTask(release)).kind, "released");
+      assert.deepEqual(
+        (await harness.first.listUndeliveredAuditEvents()).map(({ event }) => event.action.outcome),
+        ["claimed", "reserved", "conflict", "indeterminate", "conflict", "rejected", "released"],
+      );
+    } finally {
+      await harness.dispose();
+    }
+  });
+
   test(`${label}: the first final outcome of a completion stands against every later one`, async () => {
     const harness = await create();
     const first = completionBinding("completion-first");

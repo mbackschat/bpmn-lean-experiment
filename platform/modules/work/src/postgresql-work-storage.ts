@@ -113,6 +113,26 @@ export async function lockClaim(
   return decodePostgresqlClaim(row);
 }
 
+/**
+ * Whether the engine may still act on a completion of this claim, whose values would then meet the next holder's task.
+ * The caller holds the claim's lock, without which no completion of it is sent or decided.
+ */
+export async function mayHaveBeenSent(
+  session: PostgresqlSession,
+  task: WorkTaskReference,
+  claimGeneration: number,
+): Promise<boolean> {
+  const open = await session.query({
+    text: `
+      SELECT 1 FROM bpmn_platform.work_completions
+      WHERE ${taskPredicate(1)} AND claim_generation = $5
+        AND state IN ('submitting', 'indeterminate')
+    `,
+    values: [...taskSqlValues(task), claimGeneration],
+  });
+  return open.rows.length !== 0;
+}
+
 export async function writeClaim(
   session: PostgresqlSession,
   task: WorkTaskReference,

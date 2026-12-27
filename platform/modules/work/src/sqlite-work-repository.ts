@@ -239,7 +239,11 @@ export class SqliteWorkRepository {
       }
       const current = this.#getClaim(task);
       if (current.claim === null) return { kind: "notFound" };
-      if (current.claim.actorId !== input.actorId || current.claim.generation !== input.generation) {
+      if (
+        current.claim.actorId !== input.actorId ||
+        current.claim.generation !== input.generation ||
+        this.#mayHaveBeenSent(task, input.generation)
+      ) {
         this.#outbox(input.audit.conflict);
         return { kind: "conflict" };
       }
@@ -250,6 +254,16 @@ export class SqliteWorkRepository {
       this.#outbox(input.audit.released);
       return { kind: "released", result };
     });
+  }
+
+  /** Whether the engine may still act on a completion of this claim, whose values would then meet the next holder's task. */
+  #mayHaveBeenSent(task: WorkTaskReference, claimGeneration: number): boolean {
+    return this.#database.prepare(`
+      SELECT 1 FROM work_completions
+      WHERE hosting_process_instance_id = ? AND task_process_instance_id = ?
+        AND element_id = ? AND activation = ? AND claim_generation = ?
+        AND state IN ('submitting', 'indeterminate')
+    `).get(...taskKey(task), claimGeneration) !== undefined;
   }
 
   async getCompletionAction(actionId: string): Promise<StoredWorkCompletionAction | null> {

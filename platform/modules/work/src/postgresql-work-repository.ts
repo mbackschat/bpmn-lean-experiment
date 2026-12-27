@@ -45,6 +45,7 @@ import {
   readCompletion,
   readRegistration,
   retryIdentityRace,
+  mayHaveBeenSent,
   taskPredicate,
   writeClaim,
   writeOutbox,
@@ -287,7 +288,8 @@ export class PostgresqlWorkRepository {
         }
         if (current.claim === null) return { kind: "notFound" };
         if (current.claim.actorId !== input.actorId ||
-            current.claim.generation !== input.generation) {
+            current.claim.generation !== input.generation ||
+            await mayHaveBeenSent(session, task, input.generation)) {
           await writeOutbox(session, input.audit.conflict);
           return { kind: "conflict" };
         }
