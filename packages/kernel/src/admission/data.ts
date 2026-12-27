@@ -268,10 +268,10 @@ export function juelNodes(nodes: readonly JuelNode[], site: Site = outsideInstan
 const juelLanguage = "urn:cibseven:expression-language:juel";
 
 /**
- * A literal value: a Double or a Date at any depth is refused until A3 gives the kernel their meaning, and an opaque value
- * at any depth always, whose content only its host holds (CIB-LIM-0196).
+ * The kinds no literal has yet: a Double or a Date at any depth is refused until A3 gives the kernel their meaning, and an
+ * opaque value at any depth always, whose content only its host holds (CIB-LIM-0196).
  */
-export function literal(value: Value): string | null {
+function literalKind(value: Value): string | null {
   switch (value.tag) {
     case ValueTag.Double:
       return "value.double";
@@ -280,9 +280,9 @@ export function literal(value: Value): string | null {
     case ValueTag.Opaque:
       return "value.opaque";
     case ValueTag.List:
-      return firstOf(value.items, literal);
+      return firstOf(value.items, literalKind);
     case ValueTag.Map:
-      return firstOf(value.entries, ([, item]) => literal(item));
+      return firstOf(value.entries, ([, item]) => literalKind(item));
     case ValueTag.Null:
     case ValueTag.Bool:
     case ValueTag.Int:
@@ -295,19 +295,28 @@ export function literal(value: Value): string | null {
 }
 
 /**
+ * The one check of a literal value, wherever a model states one: its kinds (`literalKind`), then the value domain under
+ * `bounds` (`value.outsideDomain`, CIB-LIM-0198). A literal is static, so it is refused here; a Multi-Instance
+ * collection's items reach their variables without another check (`feature/multi-instance.ts` `entryInput`).
+ */
+export function literal(bounds: Bounds, value: Value): string | null {
+  return literalKind(value) ?? (inValueDomain(bounds, value) ? null : "value.outsideDomain");
+}
+
+/**
  * A Multi-Instance loop expression or a User Task field under `Evaluator.juel`: JUEL, a variable read or text (the
  * Multi-Instance and Task fields levels). CIB reads no declared language at either (`BpmnParse.java:1824-1838`,
  * `:2829-2990`), so a declared one is refused; `counters` admits the counter names, which a completion condition and a
  * field inside a Multi-Instance instance read.
  */
-export function loopAt(site: Site, expression: Expression): string | null {
+export function loopAt(bounds: Bounds, site: Site, expression: Expression): string | null {
   switch (expression.tag) {
     case ExpressionTag.Juel:
       return juelNodes(expression.nodes, site);
     case ExpressionTag.Variable:
       return juelName(site, expression.name);
     case ExpressionTag.Literal:
-      return literal(expression.value);
+      return literal(bounds, expression.value);
     case ExpressionTag.SimpleBoolean:
       return "expression.outsideJuel";
     case ExpressionTag.Foreign:
@@ -321,13 +330,13 @@ export function loopAt(site: Site, expression: Expression): string | null {
 }
 
 /** A Multi-Instance collection or completion condition under `Evaluator.juel` (`loopAt`). */
-export function loopExpression(counters: boolean, expression: Expression): string | null {
-  return loopAt({ ...outsideInstances, counters }, expression);
+export function loopExpression(bounds: Bounds, counters: boolean, expression: Expression): string | null {
+  return loopAt(bounds, { ...outsideInstances, counters }, expression);
 }
 
 /** A Multi-Instance cardinality under `Evaluator.juel` (`loopAt`), whose empty text is refused. */
-export function loopCardinality(count: Expression): string | null {
-  return loopAt({ ...outsideInstances, cardinality: true }, count);
+export function loopCardinality(bounds: Bounds, count: Expression): string | null {
+  return loopAt(bounds, { ...outsideInstances, cardinality: true }, count);
 }
 
 function juelNode(site: Site, at: number, node: JuelNode): string | null {
@@ -421,7 +430,7 @@ function juelCall(target: JuelCall, count: number): string | null {
  * incomparable key, which CIB's `TreeMap` throws on and the value domain cannot hold; a text outside the grammar or an
  * unread one is refused as a scalar source's is.
  */
-function parameterKey(evaluator: Evaluator, site: Site, key: Expression): string | null {
+function parameterKey(options: ProfileOptions, site: Site, key: Expression): string | null {
   switch (key.tag) {
     case ExpressionTag.Literal:
       switch (key.value.tag) {
@@ -442,30 +451,30 @@ function parameterKey(evaluator: Evaluator, site: Site, key: Expression): string
       return assertNever(key.value);
     case ExpressionTag.Foreign:
     case ExpressionTag.Unread:
-      return valueSource(evaluator, site, true, key);
+      return valueSource(options, site, true, key);
     case ExpressionTag.Variable:
     case ExpressionTag.Juel:
     case ExpressionTag.SimpleBoolean:
       return "mapping.structuredParameter.keyExpression";
     case ExpressionTag.Script:
-      return valueSource(evaluator, site, true, key);
+      return valueSource(options, site, true, key);
   }
   return assertNever(key);
 }
 
 /** Node `position`'s refusal at `site`; a child must be an earlier node. */
-function parameterNode(evaluator: Evaluator, site: Site, position: number, node: ParameterNode): string | null {
+function parameterNode(options: ProfileOptions, site: Site, position: number, node: ParameterNode): string | null {
   const earlier = (children: readonly number[]): string | null =>
     children.every((child) => child < position) ? null : "mapping.structuredParameter.malformed";
   switch (node.tag) {
     case ParameterNodeTag.Value:
-      return valueSource(evaluator, site, true, node.body);
+      return valueSource(options, site, true, node.body);
     case ParameterNodeTag.List:
       return earlier(node.items);
     case ParameterNodeTag.Map:
       return earlier(node.entries.map((entry) => entry.value)) ??
         (node.entries.some((entry) => entry.key.length === 0) ? "mapping.structuredParameter.entryKey" : null) ??
-        firstOf(node.entries, (entry) => parameterKey(evaluator, site, entry.keyValue));
+        firstOf(node.entries, (entry) => parameterKey(options, site, entry.keyValue));
     case ParameterNodeTag.Script:
       return "mapping.parameter.script";
     case ParameterNodeTag.Several:
@@ -494,7 +503,7 @@ function structured(options: ProfileOptions, site: Site, entry: Mapping, nodes: 
   if (dialect !== null) return dialect;
   if (nodes.length === 0) return "mapping.structuredParameter.malformed";
   return firstOf(nodes.map((node, position) => [node, position] as const),
-    ([node, position]) => parameterNode(options.evaluator, site, position, node));
+    ([node, position]) => parameterNode(options, site, position, node));
 }
 
 /**
@@ -595,16 +604,6 @@ function structuredBounds(bounds: Bounds, entry: Mapping): string | null {
 }
 
 /**
- * A literal source whose value leaves the value domain under `bounds` (`mapping.literalOutsideDomain`), which the mapping
- * would write as a variable's value: a literal is static, so it is refused here rather than where it is written
- * (`feature/data.ts` `write`). Its kinds were read first (`literal`).
- */
-function literalBounds(bounds: Bounds, entry: Mapping): string | null {
-  const expression = mappingExpression(entry.source);
-  return expression?.tag === ExpressionTag.Literal && !inValueDomain(bounds, expression.value) ? "mapping.literalOutsideDomain" : null;
-}
-
-/**
  * A mapping's source at `site`. Under `Evaluator.juel` a CIB mapping (`ioParameter`, `callVariable`) may be JUEL, and
  * an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. A `camunda:in` or
  * `camunda:out` copy marked `local="true"` reads only the source scope's own variables
@@ -618,7 +617,7 @@ function mapping(options: ProfileOptions, site: Site, entry: Mapping): string | 
     case MappingSourceTag.Expression:
       if (entry.scopeLocal) return "mapping.local";
       return scopedReference(site, entry) ?? associationItem(site, entry) ??
-        valueSource(options.evaluator, site, entry.dialect !== MappingDialect.DataAssociation, entry.source.body);
+        valueSource(options, site, entry.dialect !== MappingDialect.DataAssociation, entry.source.body);
   }
   return assertNever(entry.source);
 }
@@ -627,21 +626,21 @@ function mapping(options: ProfileOptions, site: Site, entry: Mapping): string | 
  * A value source at `site`, a CIB one (`cib`) or a Data Association's; `mapping` and a Call's business key read their
  * source by it.
  */
-export function valueSource(evaluator: Evaluator, site: Site, cib: boolean, source: Expression): string | null {
+export function valueSource(options: ProfileOptions, site: Site, cib: boolean, source: Expression): string | null {
   switch (source.tag) {
     case ExpressionTag.Unread:
       return unreadExpressionRefusal(source.form);
     case ExpressionTag.Foreign:
-      return evaluator === Evaluator.Juel && cib ? "expression.juel.syntax" : "mapping.expression";
+      return options.evaluator === Evaluator.Juel && cib ? "expression.juel.syntax" : "mapping.expression";
     case ExpressionTag.Juel:
-      if (evaluator === Evaluator.SimpleBoolean) return "mapping.expression";
+      if (options.evaluator === Evaluator.SimpleBoolean) return "mapping.expression";
       return cib ? juelNodes(source.nodes, site) : "expression.juel.site";
     case ExpressionTag.SimpleBoolean:
-      return evaluator === Evaluator.Juel ? "expression.outsideJuel" : instanceRead(site, source);
+      return options.evaluator === Evaluator.Juel ? "expression.outsideJuel" : instanceRead(site, source);
     case ExpressionTag.Literal:
-      return literal(source.value);
+      return literal(options.bounds, source.value);
     case ExpressionTag.Variable:
-      return evaluator === Evaluator.Juel ? juelName(site, source.name) : instanceRead(site, source);
+      return options.evaluator === Evaluator.Juel ? juelName(site, source.name) : instanceRead(site, source);
     case ExpressionTag.Script:
       return scriptSourceRefusal("mapping.parameter.script", source.source);
   }
@@ -651,15 +650,13 @@ export function valueSource(evaluator: Evaluator, site: Site, cib: boolean, sour
 /**
  * Every mapping one element carries, each list at its own site, in order: a structured parameter CIB refuses deploying
  * before any mapping is read (`parameterDeployment`), then each mapping (`mapping`), then the static bounds of every
- * structured parameter (`structuredBounds`) and of every literal source (`literalBounds`). Every site that admits a
- * mapping reads its lists through this one check, so an Event's structured output passes the same rules as an Activity's.
+ * structured parameter (`structuredBounds`). Every site that admits a mapping reads its lists through this one check, so an Event's structured output passes the same rules as an Activity's.
  */
 export function mappings(options: ProfileOptions, lists: ReadonlyArray<readonly [Site, readonly Mapping[]]>): string | null {
   const parameters = lists.flatMap(([, list]) => list);
   return firstOf(parameters, (entry) => parameterDeployment(options.deploymentErrors, entry)) ??
     firstOf(lists, ([site, list]) => firstOf(list, (entry) => mapping(options, site, entry))) ??
-    firstOf(parameters, (entry) => structuredBounds(options.bounds, entry)) ??
-    firstOf(parameters, (entry) => literalBounds(options.bounds, entry));
+    firstOf(parameters, (entry) => structuredBounds(options.bounds, entry));
 }
 
 /** Whether a carried source is the empty String literal an empty `sourceExpression` reads as. */

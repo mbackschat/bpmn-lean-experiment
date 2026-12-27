@@ -274,7 +274,6 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `listener.execution.script` | R-67 |
 | `listener.task.profile` | R-18 |
 | `listener.task.script` | R-67 |
-| `mapping.literalOutsideDomain` | R-P4: the bounds of `Bounds` (`Kernel/IL/Types/Options.lean:585`), refused at `Kernel/Admission/Data.lean:392` (CIB-LIM-0198) |
 | `mapping.local` | R-50 |
 | `mapping.structuredParameter.bounds` | R-P4: the container bounds of `Bounds` (`Kernel/IL/Types/Options.lean:543`), refused at `Kernel/Admission/Data.lean:377` |
 | `mapping.structuredParameter.entryKey`, `mapping.structuredParameter.severalValues` | R-P1: `mapping.structuredParameter.entryKey` `BpmnParseUtil.java:185-188`, CIB-LIM-0086; `mapping.structuredParameter.severalValues` `BpmnParseUtil.java:161`, `BpmnParse.java:4795`, CIB-LIM-0086 |
@@ -324,6 +323,7 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `timer.withoutTime` | R-P1: `timer.withoutTime` `BpmnParse.java:3595-3597` |
 | `value.date`, `value.double` | R-59 |
 | `value.opaque` | R-N6 |
+| `value.outsideDomain` | R-P4: the bounds of `Bounds` (`Kernel/IL/Types/Options.lean:585`), refused by `Kernel.Admission.Data.literal` (CIB-LIM-0198) |
 | `work.call.ambiguous`, `work.call.businessKeyRepeated`, `work.call.calledElementUnbound`, `work.call.dataAcrossDeployments`, `work.call.multiInstanceDataInput` | R-29 |
 | `work.call.bindingExpression`, `work.call.calledElementExpression`, `work.call.calledProcessMissing`, `work.call.cycle`, `work.call.rootProcess` | R-30 |
 | `work.call.calledWithoutNoneStart` | R-P1: `work.call.calledWithoutNoneStart` BPMN 2.0.2 §10.5.2 (`BPMN-2.0.2.md:7348`) invokes a called Process only at a None Start Event; CIB deploys it and starts at its only start (`BpmnParse.java:985-1003`), CIB-LIM-0199 |

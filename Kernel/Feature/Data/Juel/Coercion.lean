@@ -47,8 +47,9 @@ def wrap32 (value : Int) : Int := (value + 2147483648) % 4294967296 - 2147483648
 def wrap16 (value : Int) : Int := (value + 32768) % 65536 - 32768
 def long (value : Int) : JVal := .int (wrap64 value) .long
 def integer (value : Int) : JVal := .int value .integer
-/-- Decimal scales beyond this bound are a kernel limit: exact arithmetic on them is unbounded work. -/
-def scaleBound : Int := 4096
+/-- A Decimal read from a text of more digits, or at a scale beyond this, is a kernel limit: exact arithmetic on it is
+unbounded work. -/
+def decimalBound : Int := 4096
 
 /-! ## UTF-16 -/
 
@@ -92,6 +93,30 @@ def replaceUnits (target replacement : List Nat) : List Nat → List Nat
     else unit :: replaceUnits target replacement rest
   termination_by units => units.length
   decreasing_by all_goals (simp_all [List.length_drop] <;> omega)
+
+/-- The matches `replaceUnits` replaces. -/
+def matchCount (target : List Nat) : List Nat → Nat
+  | [] => 0
+  | unit :: rest =>
+    if target.isPrefixOf (unit :: rest) then matchCount target (rest.drop (target.length - 1)) + 1
+    else matchCount target rest
+  termination_by units => units.length
+  decreasing_by all_goals (simp_all [List.length_drop] <;> omega)
+
+/-- The longest text an expression computes, in UTF-16 code units: what one `replace` makes of three texts the value
+domain stores, 1,024 units in each of the 1,025 places between 1,024 (`Bounds.textBytes`). Each further `replace` of a
+computed text could multiply its length again, until the host fails at its longest string or its memory. -/
+def textCapacity : Nat := 1050624
+
+/-- The computed text of `length` code units that `build` makes, refused before it is built where it is longer than
+`textCapacity`: every rule that can lengthen a text, `concat`, `replace` and a composite text, builds it here. -/
+def computedText {α : Type} (length : Nat) (build : Unit → Eval α) : Eval α :=
+  -- dynamic-only(capacity CIB-LIM-0209): the length depends on the run's data.
+  if length ≤ textCapacity then build () else limit "juel.textCapacity"
+
+/-- `left` followed by `right`. -/
+def joinText (left right : String) : Eval String :=
+  computedText ((utf16 left).length + (utf16 right).length) fun _ => .ok (left ++ right)
 
 /-- Java `String.trim`: strip characters up to U+0020 at both ends. -/
 def javaTrim (chars : List Char) : List Char :=
@@ -150,9 +175,11 @@ def decimalText (text : String) : Eval (Int × Int) :=
   | some exponent =>
     let scale : Int := fraction.length - exponent
     if whole.isEmpty && fraction.isEmpty then fail elError
+    -- dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them.
+    else if whole.length + fraction.length > decimalBound then limit "juel.decimalRange"
     else if scale < -2147483648 || scale > 2147483647 then fail elError
     -- dynamic-only(capacity CIB-LIM-0010): a scale this large is exact in Java but unbounded work here.
-    else if scale > scaleBound || scale < -scaleBound then limit "juel.decimalRange"
+    else if scale > decimalBound || scale < -decimalBound then limit "juel.decimalRange"
     else
       let magnitude : Int := (whole ++ fraction).foldl (fun total char => total * 10 + (char.toNat - '0'.toNat)) 0
       .ok (if negative then -magnitude else magnitude, scale)

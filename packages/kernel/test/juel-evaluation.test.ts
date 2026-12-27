@@ -61,6 +61,16 @@ const map = (...entries: [string, Value][]): Value => ({ kind: "map", value: ent
 type Expected = Readonly<{ value: Value }> | Readonly<{ failure: string }> | Readonly<{ unsupported: string }>;
 type Row = Readonly<{ name: string; build: (t: Table) => unknown; variables?: [string, Value][]; expect: Expected }>;
 
+/** The longest text the domain stores, and the longest a computed one may be: 1,025 of it inserted into itself. */
+const page = "a".repeat(1024);
+const longest = (t: Table): number => t.call(t.str(page), "replace", t.str(""), t.str(page));
+/** `longest` with `b` for its first letter. */
+const marked = (t: Table): number => t.call(t.str("b"), "concat", t.call(longest(t), "substring", t.int("1")));
+/** 525,824 code units, of which 524,800 make 262,400 letters outside the basic plane. */
+const faces = (t: Table): number => t.call(t.str(page), "replace", t.str(""), t.str("\u{1F600}".repeat(256)));
+const tooLong: Expected = { unsupported: "juel.textCapacity" };
+const tooManyDigits: Expected = { unsupported: "juel.decimalRange" };
+
 const bindings = (entries: readonly (readonly [string, Value])[]): unknown[] => [...entries].sort(byName).map(([name, value]) => ({ name, value }));
 
 const context: [string, Value][] = [
@@ -115,6 +125,14 @@ const rows: readonly Row[] = [
   { name: "Decimal ordering is by value", build: (t) => t.bin("gt", t.bin("mul", t.id("price"), t.int("2")), t.int("2")), expect: { value: bool(true) } },
   { name: "Decimal modulo is a Double", build: (t) => t.bin("mod", t.id("price"), t.int("1")), expect: { unsupported: "juel.double" } },
   { name: "Decimal against exponent text", build: (t) => t.bin("eq", t.id("price"), t.str("15e-1")), expect: { value: bool(true) } },
+  // The capacity of a number read from a text, 4,096 digits as written (CIB-LIM-0209), decided before the text is converted.
+  { name: "Decimal against a text of 4,096 digits", build: (t) => t.bin("lt", t.id("price"), t.str("9".repeat(4096))), expect: { value: bool(true) } },
+  { name: "Decimal against a text of 4,097 digits", build: (t) => t.bin("lt", t.id("price"), t.str("9".repeat(4097))), expect: tooManyDigits },
+  { name: "leading zeros count as digits", build: (t) => t.bin("lt", t.str("0".repeat(4096) + "1"), t.id("price")), expect: tooManyDigits },
+  { name: "a fraction's trailing zeros count as digits", build: (t) => t.bin("add", t.id("price"), t.str("1." + "0".repeat(4096))), expect: tooManyDigits },
+  { name: "a sign, a point and an exponent are no digits", build: (t) => t.bin("gt", t.id("price"), t.str(`-${"9".repeat(4000)}.${"0".repeat(96)}e-4000`)), expect: { value: bool(true) } },
+  { name: "a text of 4,097 digits before another letter is no number", build: (t) => t.bin("lt", t.id("price"), t.str("9".repeat(4097) + "x")), expect: { failure: "juel.error" } },
+  { name: "a text of 4,097 digits is still compared as a text", build: (t) => t.bin("eq", t.str("9".repeat(4097)), t.str("9".repeat(4097))), expect: { value: bool(true) } },
   // Relational and equality (BooleanOperations; EL §1.8)
   { name: "text order is by code unit", build: (t) => t.bin("lt", t.str("10"), t.str("9")), expect: { value: bool(true) } },
   { name: "Integer against text compares numbers", build: (t) => t.bin("lt", t.int("10"), t.str("9")), expect: { value: bool(false) } },
@@ -153,6 +171,38 @@ const rows: readonly Row[] = [
   { name: "substring out of range fails", build: (t) => t.call(t.id("word"), "substring", t.int("2"), t.int("9")), expect: { failure: "juel.error" } },
   { name: "multi-character replace", build: (t) => t.call(t.id("word"), "replace", t.str("bc"), t.str("xyz")), expect: { value: str("axyz") } },
   { name: "empty-target replace inserts everywhere", build: (t) => t.call(t.id("word"), "replace", t.str(""), t.str("-")), expect: { value: str("-a-b-c-") } },
+  { name: "an empty target in an empty text is replaced once", build: (t) => t.call(t.id("blank"), "replace", t.str(""), t.str("-")), expect: { value: str("-") } },
+  { name: "an empty target would split a surrogate pair", build: (t) => t.call(t.id("emoji"), "replace", t.str(""), t.str("-")), expect: { unsupported: "juel.surrogateSplit" } },
+  { name: "an empty target and replacement leave a surrogate pair whole", build: (t) => t.call(t.id("emoji"), "replace", t.str(""), t.str("")), expect: { value: str("a\u{1F600}b") } },
+  { name: "replace of a letter outside the basic plane", build: (t) => t.call(t.id("emoji"), "replace", t.str("\u{1F600}"), t.str("\u{1F601}")), expect: { value: str("a\u{1F601}b") } },
+  { name: "replace takes no letter that shares only the high surrogate", build: (t) => t.call(t.id("emoji"), "replace", t.str("\u{1F601}"), t.str("-")), expect: { value: str("a\u{1F600}b") } },
+  // `Matcher.replaceAll` would read these; `String.replace(CharSequence, CharSequence)` does not.
+  { name: "replace takes the pattern signs of its replacement literally", build: (t) => t.call(t.id("word"), "replace", t.str("b"), t.str("[$&|$1|$$|$`|$'|\\1]")), expect: { value: str("a[$&|$1|$$|$`|$'|\\1]c") } },
+  { name: "replace takes the pattern signs of its target literally", build: (t) => t.call(t.str("a.b$c"), "replace", t.str("."), t.str("$$")), expect: { value: str("a$$b$c") } },
+  { name: "replace resumes behind a match", build: (t) => t.call(t.str("aaaaa"), "replace", t.str("aa"), t.str("b")), expect: { value: str("bba") } },
+  { name: "replace finds a match that begins inside a failed one", build: (t) => t.call(t.str("aabaabaaab"), "replace", t.str("aabaaab"), t.str("-")), expect: { value: str("aab-") } },
+  { name: "indexOf an empty text", build: (t) => t.call(t.id("word"), "indexOf", t.str("")), expect: { value: classed(0, "integer") } },
+  { name: "lastIndexOf an empty text is the length in units", build: (t) => t.call(t.id("emoji"), "lastIndexOf", t.str("")), expect: { value: classed(4, "integer") } },
+  { name: "contains an empty text", build: (t) => t.call(t.id("blank"), "contains", t.str("")), expect: { value: bool(true) } },
+  { name: "indexOf counts units", build: (t) => t.call(t.id("emoji"), "indexOf", t.str("b")), expect: { value: classed(3, "integer") } },
+  { name: "indexOf takes the first of overlapping matches", build: (t) => t.call(t.str("baaa"), "indexOf", t.str("aa")), expect: { value: classed(1, "integer") } },
+  { name: "lastIndexOf takes the last of overlapping matches", build: (t) => t.call(t.str("baaa"), "lastIndexOf", t.str("aa")), expect: { value: classed(2, "integer") } },
+  { name: "lastIndexOf without a match", build: (t) => t.call(t.id("word"), "lastIndexOf", t.str("cb")), expect: { value: classed(-1, "integer") } },
+  { name: "contains a text longer than the receiver", build: (t) => t.call(t.id("word"), "contains", t.str("abcd")), expect: { value: bool(false) } },
+  // The capacity of a computed text, 1,050,624 UTF-16 units (CIB-LIM-0209), decided before the text is built.
+  { name: "replace of an empty target at the capacity", build: (t) => t.call(longest(t), "length"), expect: { value: classed(1_050_624, "integer") } },
+  { name: "replace of an empty target one unit above the capacity", build: (t) => t.call(t.str("b"), "replace", t.str(""), t.call(longest(t), "substring", t.int("525312"))), expect: tooLong },
+  { name: "replace of a letter at the capacity", build: (t) => t.call(t.call(marked(t), "replace", t.str("b"), t.str("c")), "length"), expect: { value: classed(1_050_624, "integer") } },
+  { name: "replace of a letter one unit above the capacity", build: (t) => t.call(marked(t), "replace", t.str("b"), t.str("cc")), expect: tooLong },
+  { name: "replace that shortens the longest text", build: (t) => t.call(longest(t), "replace", t.str(page), t.str("")), expect: { value: str("") } },
+  { name: "replace of every letter of the longest text by that text", build: (t) => t.call(longest(t), "replace", t.str("a"), longest(t)), expect: tooLong },
+  { name: "concat at the capacity", build: (t) => t.call(marked(t), "length"), expect: { value: classed(1_050_624, "integer") } },
+  { name: "concat one unit above the capacity", build: (t) => t.call(longest(t), "concat", t.str("b")), expect: tooLong },
+  { name: "concat counts a letter outside the basic plane as two units", build: (t) => t.call(faces(t), "concat", faces(t)), expect: tooLong },
+  { name: "replace above the capacity that would also split a surrogate pair", build: (t) => t.call(faces(t), "replace", t.str(""), t.str(page)), expect: tooLong },
+  { name: "a composite text at the capacity is refused only as a result", build: (t) => t.composite(t.text("b"), t.call(longest(t), "substring", t.int("1"))), expect: { unsupported: "juel.resultOutsideDomain" } },
+  { name: "a composite text one unit above the capacity", build: (t) => t.composite(t.text("b"), longest(t)), expect: tooLong },
+  { name: "a composite text stops at the part that passes the capacity", build: (t) => t.composite(t.text("b"), longest(t), t.id("missing")), expect: tooLong },
   { name: "trim strips controls and spaces", build: (t) => t.call(t.str("\t a \u0001"), "trim"), expect: { value: str("a") } },
   { name: "ASCII upper case", build: (t) => t.call(t.id("word"), "toUpperCase"), expect: { value: str("ABC") } },
   { name: "non-ASCII case mapping is unsupported", build: (t) => t.call(t.str("é"), "toUpperCase"), expect: { unsupported: "juel.nonAsciiText" } },

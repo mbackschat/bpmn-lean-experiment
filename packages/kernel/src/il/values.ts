@@ -1,7 +1,7 @@
 /**
  * The portable value domain (docs/kernel/semantics/DATA-SEMANTICS-SPEC.md#values), transcribed from
  * `Kernel/IL/Values.lean`: part of the IL so that admission refuses a literal outside it, as it refuses every static
- * shape (`admission/data.ts` `literalBounds`). `state/values.ts` checks every input's values against it and features
+ * shape (`admission/data.ts` `literal`). `state/values.ts` checks every input's values against it and features
  * measure submissions by it, through `hooks.ts`, which re-exports both.
  */
 import {

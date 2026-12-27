@@ -45,8 +45,8 @@ export const bool = (value: boolean): JVal => ({ tag: JValTag.Bool, value });
 export const long = (value: bigint): JVal => ({ tag: JValTag.Int, value: BigInt.asIntN(64, value), carrier: IntClass.Long });
 export const integer = (value: number): JVal => ({ tag: JValTag.Int, value: BigInt(value), carrier: IntClass.Integer });
 export const text = (value: string): JVal => ({ tag: JValTag.String, value });
-/** Decimal scales beyond this bound are a kernel limit: exact arithmetic on them is unbounded work. */
-const scaleBound = 4096n;
+/** A Decimal read from a text of more digits, or at a scale beyond this, is a kernel limit: exact arithmetic on it is unbounded work. */
+const decimalBound = 4096n;
 
 /**
  * The portable value of a result, or `null` outside the domain (DATA-SEMANTICS-SPEC "Values"). An Integer keeps the
@@ -250,19 +250,26 @@ function decimalText(source: string): Eval<Decimal> {
   const match = /^([+-]?)([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/u.exec(source);
   if (match === null) return fail(elError);
   const [, sign = "", whole = "", fraction = "", exponent = "0"] = match;
-  if (whole.length + fraction.length === 0) return fail(elError);
+  const digits = whole.length + fraction.length;
+  if (digits === 0) return fail(elError);
+  // dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them.
+  if (digits > decimalBound) return unsupported("juel.decimalRange");
   const scale = BigInt(fraction.length) - BigInt(exponent);
   if (scale < -2147483648n || scale > 2147483647n) return fail(elError);
   // dynamic-only(capacity CIB-LIM-0010): a scale this large is exact in Java but unbounded work here.
-  if (scale > scaleBound || scale < -scaleBound) return unsupported("juel.decimalRange");
+  if (scale > decimalBound || scale < -decimalBound) return unsupported("juel.decimalRange");
   const coefficient = BigInt(whole + fraction);
   return ok([sign === "-" ? -coefficient : coefficient, scale]);
 }
 
-/** `Double.valueOf` acceptance after `String.trim`; the Double itself is never built. */
+/**
+ * `Double.valueOf` acceptance after `String.trim`; the Double itself is never built. The pattern splits a run of digits
+ * at one place only: with the point optional between two runs, 100,000 digits before another letter took 17 s to refuse
+ * (Node 26.14, 2026-12-27).
+ */
 function doubleText(source: string): boolean {
   const trimmed = javaTrim(source);
-  return /^[+-]?(?:NaN|Infinity|(?:(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|0[xX](?:[0-9a-fA-F]+\.?|[0-9a-fA-F]*\.[0-9a-fA-F]+)[pP][+-]?[0-9]+)[fFdD]?)$/u
+  return /^[+-]?(?:NaN|Infinity|(?:(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|0[xX](?:[0-9a-fA-F]+\.?|[0-9a-fA-F]*\.[0-9a-fA-F]+)[pP][+-]?[0-9]+)[fFdD]?)$/u
     .test(trimmed);
 }
 
@@ -348,6 +355,99 @@ export function javaTrim(value: string): string {
   while (start < end && value.charCodeAt(start) <= 0x20) start += 1;
   while (end > start && value.charCodeAt(end - 1) <= 0x20) end -= 1;
   return value.slice(start, end);
+}
+
+// UTF-16
+//
+// The searches Java's `String` methods make, by code unit, in time linear in both texts (Knuth, Morris, Pratt). The
+// built-in `replaceAll`, `includes`, `indexOf` and `lastIndexOf` are not used: V8 compares again from every place where a
+// long part of the needle matched. With a needle of one letter but for its middle, in 1,050,624 of that letter, a
+// `replaceAll` took 214 ms for 1,024 letters, 985 ms for 4,096 and more than 18 s for 525,312 (Node 26.14, 2026-12-27),
+// and a Workflow activation has 5 s.
+
+/**
+ * Calls `found` with the start of each match of the nonempty `needle`, ascending, until it answers `false`. The match after
+ * one begins behind it, or, where `overlapping`, at any later unit.
+ */
+function eachMatch(needle: string, haystack: string, overlapping: boolean, found: (start: number) => boolean): void {
+  if (needle.length > haystack.length) return;
+  // Per unit of the needle, the length of the longest proper prefix of it that ends there: a typed array, as a needle can
+  // be as long as any computed text.
+  const borders = new Int32Array(needle.length);
+  const extended = (matched: number, unit: number): number => {
+    let length = matched;
+    while (length > 0 && needle.charCodeAt(length) !== unit) length = borders[length - 1] as number;
+    return needle.charCodeAt(length) === unit ? length + 1 : length;
+  };
+  for (let at = 1, border = 0; at < needle.length; at += 1) {
+    border = extended(border, needle.charCodeAt(at));
+    borders[at] = border;
+  }
+  for (let at = 0, matched = 0; at < haystack.length; at += 1) {
+    matched = extended(matched, haystack.charCodeAt(at));
+    if (matched < needle.length) continue;
+    if (!found(at + 1 - needle.length)) return;
+    matched = overlapping ? borders[needle.length - 1] as number : 0;
+  }
+}
+
+/** Java `String.indexOf`: the first start of `needle`, or -1; an empty one starts at 0. */
+export function firstIndex(needle: string, haystack: string): number {
+  let first = needle.length === 0 ? 0 : -1;
+  if (first < 0) eachMatch(needle, haystack, false, (start) => { first = start; return false; });
+  return first;
+}
+
+/** Java `String.lastIndexOf`: the last start of `needle`, or -1; an empty one starts at the end. */
+export function lastIndex(needle: string, haystack: string): number {
+  let last = needle.length === 0 ? haystack.length : -1;
+  if (last < 0) eachMatch(needle, haystack, true, (start) => { last = start; return true; });
+  return last;
+}
+
+/** The matches of `target` in `value` that `replaceUnits` replaces. */
+export function matchCount(target: string, value: string): number {
+  let count = target.length === 0 ? value.length + 1 : 0;
+  if (target.length > 0) eachMatch(target, value, false, () => { count += 1; return true; });
+  return count;
+}
+
+/**
+ * Java `String.replace(CharSequence, CharSequence)`: every match of `target`, left to right, becomes `replacement`, taken
+ * literally; an empty target matches before each unit and at the end.
+ */
+export function replaceUnits(target: string, replacement: string, value: string): string {
+  let out = "";
+  let from = 0;
+  const replace = (start: number): boolean => {
+    out += value.slice(from, start) + replacement;
+    from = start + target.length;
+    return true;
+  };
+  if (target.length === 0) for (let start = 0; start <= value.length; start += 1) replace(start);
+  else eachMatch(target, value, false, replace);
+  return out + value.slice(from);
+}
+
+/**
+ * The longest text an expression computes, in UTF-16 code units: what one `replace` makes of three texts the value domain
+ * stores, 1,024 units in each of the 1,025 places between 1,024 (`Bounds.textBytes`). Each further `replace` of a computed
+ * text could multiply its length again, until the host fails at its longest string or its memory.
+ */
+export const textCapacity = 1_050_624;
+
+/**
+ * The computed text of `length` code units that `build` makes, refused before it is built where it is longer than
+ * `textCapacity`: every rule that can lengthen a text, `concat`, `replace` and a composite text, builds it here.
+ */
+export function computedText<T>(length: number, build: () => Eval<T>): Eval<T> {
+  // dynamic-only(capacity CIB-LIM-0209): the length depends on the run's data.
+  return length <= textCapacity ? build() : unsupported("juel.textCapacity");
+}
+
+/** `left` followed by `right`. */
+export function joinText(left: string, right: string): Eval<string> {
+  return computedText(left.length + right.length, () => ok(left + right));
 }
 
 // Operand classes (NumberOperations, BooleanOperations; EL §1.7 to §1.11)

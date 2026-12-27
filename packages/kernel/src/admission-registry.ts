@@ -47,7 +47,7 @@ import {
   type Element,
   type ElementId,
   type Envelope,
-  type EventEnvelope,
+  type EventEnvelope, type Expression,
   type ExecutionListener,
   type ScopePayload,
   type EventPayload,
@@ -234,7 +234,7 @@ function throwSite(program: Program, header: Header, envelope: EventEnvelope): P
     mappings: (list) => Data.mappings(program.options, [[typed(program, header, [], site(program, header.id)), list]]) ??
       Data.copies(program.options.deploymentErrors, list),
     delegateRoot: (token) => Work.delegateRoot(program, token),
-    literal: Data.literal,
+    literal: (value) => Data.literal(program.options.bounds, value),
     reference: (target) => compensationTarget(program, header, target),
     envelope,
   };
@@ -579,6 +579,9 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
  */
 function kindChecks(program: Program, throws: readonly Element[], entry: Element): string | null {
   const header = entry.header;
+  const loopExpression = (counters: boolean, expression: Expression): string | null =>
+    Data.loopExpression(program.options.bounds, counters, expression);
+  const loopCardinality = (count: Expression): string | null => Data.loopCardinality(program.options.bounds, count);
   switch (entry.tag) {
     case ElementTag.Activity: {
       const payload = entry.payload;
@@ -592,13 +595,13 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
           ? null
           : Data.mappings(program.options, [[site(program, header.id), copiedMappings(call.inputs)],
             [site(program, header.id), copiedMappings(call.outputs)]]) ??
-            firstOf(call.businessKeys, (key) => Data.valueSource(program.options.evaluator, site(program, header.id), true, key)) ??
+            firstOf(call.businessKeys, (key) => Data.valueSource(program.options, site(program, header.id), true, key)) ??
             Data.copies(program.options.deploymentErrors, copiedMappings([...call.inputs, ...call.outputs]))),
-        () => Work.activity(program, header, payload, (expression) => Data.loopAt(site(program, header.id), expression)),
+        () => Work.activity(program, header, payload, (expression) => Data.loopAt(program.options.bounds, site(program, header.id), expression)),
         () => activityOrigin(program, header, payload),
         () => handlerPlacement(program, header, payload.envelope, null),
         () => (loop === null ? null
-          : MultiInstance.activityLoop(program.options, Data.loopExpression, Data.loopCardinality, Work.instanceBody(payload.work),
+          : MultiInstance.activityLoop(program.options, loopExpression, loopCardinality, Work.instanceBody(payload.work),
             payload.envelope, loop)),
         () => outputTargets(program, header, [...payload.envelope.outputs, ...copiedMappings(call?.outputs ?? [])]),
         () => Subscriptions.boundaries(program.options, subscriptionReading(program, header.parent),
@@ -622,7 +625,7 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
         // A Sub-Process instance submits no output data item, so `submits` is false (PC-MI-10).
         () => (payload.envelope.multiInstance === null
           ? null
-          : MultiInstance.activityLoop(program.options, Data.loopExpression, Data.loopCardinality, false, payload.envelope,
+          : MultiInstance.activityLoop(program.options, loopExpression, loopCardinality, false, payload.envelope,
             payload.envelope.multiInstance)),
         () => outputTargets(program, header, payload.envelope.outputs),
         () => {
