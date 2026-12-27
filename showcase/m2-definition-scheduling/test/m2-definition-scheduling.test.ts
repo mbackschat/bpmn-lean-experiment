@@ -465,10 +465,9 @@ test("M2 schedules engine occurrences, refuses a superseded version, decides can
     publicCaptures.push(cancelled);
     assert.equal(cancelled.value.status, "cancelled");
     assert.equal(cancelled.value.instance, null);
-    // It keeps its identifier, paused, until its instant has passed: a create call still under way would fire otherwise.
-    const kept = await withDeadline(
+    const describeCancelled = () => withDeadline(
       client.schedule.getHandle(cancellationPrivateId).describe(), operationDeadlineMs, "cancelled Schedule description");
-    assert.equal(kept.state.paused, true);
+    assert.equal((await describeCancelled()).state.paused, true);
 
     await platform.close();
     platform = await startPlatform(
@@ -495,13 +494,10 @@ test("M2 schedules engine occurrences, refuses a superseded version, decides can
       workflowsBeforeCancellation,
       "a durably cancelled Schedule must start no firing and no Process",
     );
-    // Any later touch frees it. The service may still be waking a paused Schedule at the first one, so it is repeated.
-    for (let attempt = 0; attempt < 40 && (await listScheduleIds(client)).includes(cancellationPrivateId); attempt += 1) {
-      const late = await deleteDefinitionSchedule(origin, versionThree.value, cancellationScheduleId);
-      assert.deepEqual(late.value, cancelled.value);
-      await delay(250);
-    }
-    await waitForScheduleCleanup(client, cancellationPrivateId);
+    // It holds its identifier for two catch-up windows more, so that a create still under way makes none that fires
+    // (docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#exact-temporal-schedule-policy); its deletion after them is
+    // witnessed in packages/engine-api/test/definition-schedule.test.ts.
+    assert.equal((await describeCancelled()).state.paused, true);
 
     assertPublicResponsesHidePrivateIdentities(publicCaptures, [
       privateScheduleIdOne,
