@@ -9,7 +9,7 @@ import { test } from "node:test";
 import type { JsonValue } from "@bpmn-lean/temporal-host/host";
 
 import { boundarySequence, boundarySequenceThrowing, wireProgram } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
-import { commandIdOf, following, operationsOf, run, type Json, type Operation, type Outcome, type Workload } from "./host-interleavings.ts";
+import { commandIdOf, following, nothing, operationsOf, run, type Json, type Operation, type Outcome, type Workload } from "./host-interleavings.ts";
 import { known } from "./interleaving-known.ts";
 import { Kernel, Verdict, judge } from "./interleaving-oracle.ts";
 import { complete, ownWorkload, publish, start } from "./interleaving-workloads.ts";
@@ -96,6 +96,13 @@ test("a Message's failed delivery is excused only by an input to its own receive
   fails(gone, withResolution(outcome, "send", (resolution) => ({ ...resolution, target: { ...resolution["target"] as Json, elementId: "H3M" } })));
   const { issued } = named(outcome, "send");
   fails(gone, withCommand(outcome, "complete H1 of One", { issued: issued - 2, answered: issued - 1, ended: issued - 1 }));
+});
+
+test("a command's two possible snapshots are told apart by the receivers they leave to reach", async () => {
+  // Found before Five waits again, the command goes to Two, which has moved on; after Two moved on, it goes to Five.
+  const workload = ownWorkload("snapshots", messages, [start("moving", "Five"), start("moving", "Two"), complete("moving", "Five", "H1"),
+    complete("moving", "Five", "H2"), complete("moving", "Two", "H1"), publish("send")], 3, 6, { callers: [0, 0, 0, 0, 0, 1], registry: { shards: 1, pageEntries: 1 } });
+  passes(workload, await run(workload, following({ ...nothing, ranks: [["deliverPopulation of Ingress", 0.14]] })), Verdict.ReceiverGone);
 });
 
 test("a refusal is excused as told early only before a population command, while an input to the instance is unanswered", async () => {

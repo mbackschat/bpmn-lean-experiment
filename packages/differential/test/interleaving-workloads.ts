@@ -106,7 +106,9 @@ async function moving(random: () => number): Promise<Workload> {
     for (let left = below(4); left > 0 && next < movingTasks.length; left -= 1) {
       const [task, waits] = movingTasks[next]!;
       const led = waits.length > 0 && random() < 0.4;
-      steps.push([complete("moving", instanceId, led ? `On${task}M` : task), caller]);
+      // Under its own identifier when the caller takes the same step again: under the first's it would be the first, sent again.
+      const [element, taken] = [led ? `On${task}M` : task, steps.length];
+      steps.push([complete("moving", instanceId, element, `complete ${element} of ${instanceId}${taken > 0 && led ? `, step ${String(taken + 1)}` : ""}`), caller]);
       if (!led) next += 1;
       else if (interrupting) next = movingTasks.length;
     }

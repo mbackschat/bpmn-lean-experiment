@@ -346,7 +346,7 @@ function judged(workload: Workload, outcome: Outcome, kernel: Kernel): Omit<Judg
     // An excuse looks at what stands between two steps, so while one of the two is still to come the order itself counts.
     const passed = excused ? order.findIndex((placed) => rest.some((other) => precedes(other, placed))) : -1;
     return JSON.stringify([rest.map(({ index, step }) => `${String(index)} ${commandIdOf(step)}`), deployments, processStates, took,
-      passed < 0 ? null : order.slice(passed).map(({ index }) => index), split === null ? null : split.turns.length, reached]);
+      passed < 0 ? null : order.slice(passed).map(({ index }) => index), split === null ? null : split.turns.map(({ target }) => target), reached]);
   };
   /** An order of the steps that keeps `precedes` but for `excuses`, `fan` split into its turns, and explains the run. */
   const search = (excuses: readonly Excuse[], fan: Operation | null = null): readonly Operation[] | null => {
