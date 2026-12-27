@@ -99,7 +99,7 @@ Each coercion is EL §1.18 as `TypeConverterImpl` implements it; "fails" means a
 |---|---|---|---|---|---|---|---|
 | Boolean (`TypeConverterImpl.java:30`) | false | false | itself | fails | fails | `"true"` in any ASCII case is true, anything else false | fails |
 | Integer (`:157`) | 0 | 0 | fails | itself | `BigDecimal.longValue`: truncated toward zero, low 64 bits | `Long.valueOf` over ASCII: optional sign and digits in range, else fails | fails |
-| Decimal (`:59`) | 0, scale 0 | 0, scale 0 | fails | `new BigDecimal(double)`: exact up to 2^53 in magnitude, beyond it `unsupported` (`juel.double`), since Java first rounds it to a double | itself | `new BigDecimal(String)` over ASCII, exponent forms and negative scales included, else fails; a scale beyond ±4096 is `unsupported` (`juel.decimalRange`), exact in Java but unbounded work in the kernel | fails |
+| Decimal (`:59`) | 0, scale 0 | 0, scale 0 | fails | `new BigDecimal(double)`: exact up to 2^53 in magnitude, beyond it `unsupported` (`juel.double`), since Java first rounds it to a double | itself | `new BigDecimal(String)` over ASCII, exponent forms and negative scales included, else fails; more than 4,096 digits, counted as written, or a scale beyond ±4096 is `unsupported` (`juel.decimalRange`), exact in Java but unbounded work in the kernel | fails |
 | Double (`:139`) | 0 | 0 | fails | succeeds | succeeds | succeeds when `Double.valueOf` accepts it, else fails | fails |
 | String (`:249`) | `""` | itself | `true`, `false` | decimal digits with sign | `BigDecimal.toString`, which switches to `E` notation for a negative scale or an adjusted exponent below −6 | itself | `unsupported` (`juel.collectionText`): Java's rendering depends on the host class |
 
@@ -154,7 +154,7 @@ The reader writes a call's method name as it stands; the codecs decode it throug
 | `get(x)` | | Integer `x` narrowed to 32 bits; outside the List fails `juel.error` | String key; absent is null | the element, class unknown |
 | `containsKey(k)`, `containsValue(v)` | | | String `k`; any `v`, three-valued | Boolean |
 
-A computed text has at most 1,050,624 UTF-16 units (`Feature.Data.Juel.textCapacity`), the longest result one `replace` gives three stored texts: `concat`, `replace` or a composite text that would be longer is `unsupported` (`juel.textCapacity`), decided from the lengths before the text is built ([CIB-LIM-0209](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0209--an-expression-that-computes-a-text-of-more-than-1050624-utf-16-units-is-unsupported)). No other rule lengthens a text: a case is mapped only in ASCII, where it keeps the length.
+A computed text has at most 1,050,624 UTF-16 units (`Feature.Data.Juel.textCapacity`), the longest result one `replace` gives three stored texts: `concat`, `replace` or a composite text that would be longer is `unsupported` (`juel.textCapacity`), decided from the lengths before the text is built ([CIB-LIM-0209](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0209--an-expression-that-computes-a-text-of-more-than-1050624-utf-16-units-or-reads-a-decimal-of-more-than-4096-digits-is-unsupported)). No other rule lengthens a text: a case is mapped only in ASCII, where it keeps the length.
 
 Every other name, `getClass`, `toString`, `hashCode` and every mutating method (`add`, `remove`, `put`, `set`, `clear`, …) included, is refused at admission. A Map's mutating `replace(k, v)` shares a listed name and arity; it reaches the evaluator only on a Map receiver, where `replace` is not listed, so it is `unsupported` and never runs.
 

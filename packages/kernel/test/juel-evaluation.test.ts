@@ -69,6 +69,7 @@ const marked = (t: Table): number => t.call(t.str("b"), "concat", t.call(longest
 /** 525,824 code units, of which 524,800 make 262,400 letters outside the basic plane. */
 const faces = (t: Table): number => t.call(t.str(page), "replace", t.str(""), t.str("\u{1F600}".repeat(256)));
 const tooLong: Expected = { unsupported: "juel.textCapacity" };
+const tooManyDigits: Expected = { unsupported: "juel.decimalRange" };
 
 const bindings = (entries: readonly (readonly [string, Value])[]): unknown[] => [...entries].sort(byName).map(([name, value]) => ({ name, value }));
 
@@ -124,6 +125,14 @@ const rows: readonly Row[] = [
   { name: "Decimal ordering is by value", build: (t) => t.bin("gt", t.bin("mul", t.id("price"), t.int("2")), t.int("2")), expect: { value: bool(true) } },
   { name: "Decimal modulo is a Double", build: (t) => t.bin("mod", t.id("price"), t.int("1")), expect: { unsupported: "juel.double" } },
   { name: "Decimal against exponent text", build: (t) => t.bin("eq", t.id("price"), t.str("15e-1")), expect: { value: bool(true) } },
+  // The capacity of a number read from a text, 4,096 digits as written (CIB-LIM-0209), decided before the text is converted.
+  { name: "Decimal against a text of 4,096 digits", build: (t) => t.bin("lt", t.id("price"), t.str("9".repeat(4096))), expect: { value: bool(true) } },
+  { name: "Decimal against a text of 4,097 digits", build: (t) => t.bin("lt", t.id("price"), t.str("9".repeat(4097))), expect: tooManyDigits },
+  { name: "leading zeros count as digits", build: (t) => t.bin("lt", t.str("0".repeat(4096) + "1"), t.id("price")), expect: tooManyDigits },
+  { name: "a fraction's trailing zeros count as digits", build: (t) => t.bin("add", t.id("price"), t.str("1." + "0".repeat(4096))), expect: tooManyDigits },
+  { name: "a sign, a point and an exponent are no digits", build: (t) => t.bin("gt", t.id("price"), t.str(`-${"9".repeat(4000)}.${"0".repeat(96)}e-4000`)), expect: { value: bool(true) } },
+  { name: "a text of 4,097 digits before another letter is no number", build: (t) => t.bin("lt", t.id("price"), t.str("9".repeat(4097) + "x")), expect: { failure: "juel.error" } },
+  { name: "a text of 4,097 digits is still compared as a text", build: (t) => t.bin("eq", t.str("9".repeat(4097)), t.str("9".repeat(4097))), expect: { value: bool(true) } },
   // Relational and equality (BooleanOperations; EL §1.8)
   { name: "text order is by code unit", build: (t) => t.bin("lt", t.str("10"), t.str("9")), expect: { value: bool(true) } },
   { name: "Integer against text compares numbers", build: (t) => t.bin("lt", t.int("10"), t.str("9")), expect: { value: bool(false) } },

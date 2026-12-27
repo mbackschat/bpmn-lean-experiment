@@ -47,8 +47,9 @@ def wrap32 (value : Int) : Int := (value + 2147483648) % 4294967296 - 2147483648
 def wrap16 (value : Int) : Int := (value + 32768) % 65536 - 32768
 def long (value : Int) : JVal := .int (wrap64 value) .long
 def integer (value : Int) : JVal := .int value .integer
-/-- Decimal scales beyond this bound are a kernel limit: exact arithmetic on them is unbounded work. -/
-def scaleBound : Int := 4096
+/-- A Decimal read from a text of more digits, or at a scale beyond this, is a kernel limit: exact arithmetic on it is
+unbounded work. -/
+def decimalBound : Int := 4096
 
 /-! ## UTF-16 -/
 
@@ -174,9 +175,11 @@ def decimalText (text : String) : Eval (Int × Int) :=
   | some exponent =>
     let scale : Int := fraction.length - exponent
     if whole.isEmpty && fraction.isEmpty then fail elError
+    -- dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them.
+    else if whole.length + fraction.length > decimalBound then limit "juel.decimalRange"
     else if scale < -2147483648 || scale > 2147483647 then fail elError
     -- dynamic-only(capacity CIB-LIM-0010): a scale this large is exact in Java but unbounded work here.
-    else if scale > scaleBound || scale < -scaleBound then limit "juel.decimalRange"
+    else if scale > decimalBound || scale < -decimalBound then limit "juel.decimalRange"
     else
       let magnitude : Int := (whole ++ fraction).foldl (fun total char => total * 10 + (char.toNat - '0'.toNat)) 0
       .ok (if negative then -magnitude else magnitude, scale)

@@ -2,7 +2,7 @@
  * What each site that reads a value's kind answers for every kind (EXPRESSION-SEMANTICS-SPEC, "Results at a site";
  * `Kernel/State/Views.lean`): the value the site takes, or its own failure. A Double and a Date, which admission refuses
  * at every source (`value.double`, `value.date`), end each site `value-kind`; the runs step past that refusal. Each run
- * is replayed against the Lean kernel through lean-paired.ts. A text past the evaluator's capacity ends every site
+ * is replayed against the Lean kernel through lean-paired.ts. A text or number past the evaluator's capacity ends every site
  * `unsupported`, whatever the site makes of a failed evaluation.
  */
 import assert from "node:assert/strict";
@@ -53,7 +53,8 @@ function answer(program: Json, stimuli: readonly Json[], read: (state: State) =>
   return read(state);
 }
 
-const begin: Json = { kind: "start", commandId: "start", instanceId: "I", variables: [] };
+const begin: Json = { kind: "start", commandId: "start", instanceId: "I",
+  variables: [{ name: "price", value: { kind: "decimal", coefficient: "15", scale: 1 } }] };
 const occurrence = (elementId: string): Json => ({ processInstanceId: "I", elementId, activation: 1 });
 
 const underCib = (program: Json, over: Json = {}): Json => withOptions(program, { evaluator: "juel", ...over });
@@ -163,6 +164,12 @@ const tooLong = ((): Json => {
   inserted(receiver, replacement);
   return juel(...nodes);
 })();
+/** `price < '9…9'` with 4,097 digits: a number past the evaluator's capacity. */
+const tooManyDigits = juel({ identifier: { name: "price" } }, { stringLiteral: { value: "9".repeat(4097) } }, { binary: { payload: { op: "lt", left: 0, right: 1 } } });
+/** What the kernel does not evaluate for its size, with the code every site answers. */
+const capacities: readonly (readonly [string, Json, string])[] = [
+  ["a text past the capacity", tooLong, "juel.textCapacity"], ["a number past the capacity", tooManyDigits, "juel.decimalRange"],
+];
 const missing = juel({ identifier: { name: "missing" } });
 
 /** The sites that treat a failed evaluation in a way of their own, with what each leaves then. */
@@ -179,13 +186,14 @@ const lenient: readonly (readonly [string, (value: Json) => unknown, unknown])[]
     underCib(task(activity("T", userWork(), { inputs: [mapping("in", value, "dataAssociation")] }))(base())), [begin], opened), []],
   ["an external task's error definition", reported, ["T"]],
 ];
-for (const [site, run, failed] of lenient) {
-  test(`${site} is unsupported by a text past the capacity, never what a failed evaluation makes of it`, () => {
-    assert.deepEqual(run(missing), failed);
-    assert.equal(run(tooLong), "unsupported juel.textCapacity");
-  });
-}
-
-for (const { site, run } of readers.filter(({ site }) => site !== "a JUEL read of a variable" && site !== "a candidate Collection's member")) {
-  test(`${site} is unsupported by a text past the capacity`, () => assert.equal(run(tooLong), "unsupported juel.textCapacity"));
+for (const [what, expression, code] of capacities) {
+  for (const [site, run, failed] of lenient) {
+    test(`${site} is unsupported by ${what}, never what a failed evaluation makes of it`, () => {
+      assert.deepEqual(run(missing), failed);
+      assert.equal(run(expression), `unsupported ${code}`);
+    });
+  }
+  for (const { site, run } of readers.filter(({ site }) => site !== "a JUEL read of a variable" && site !== "a candidate Collection's member")) {
+    test(`${site} is unsupported by ${what}`, () => assert.equal(run(expression), `unsupported ${code}`));
+  }
 }

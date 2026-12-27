@@ -45,8 +45,8 @@ export const bool = (value: boolean): JVal => ({ tag: JValTag.Bool, value });
 export const long = (value: bigint): JVal => ({ tag: JValTag.Int, value: BigInt.asIntN(64, value), carrier: IntClass.Long });
 export const integer = (value: number): JVal => ({ tag: JValTag.Int, value: BigInt(value), carrier: IntClass.Integer });
 export const text = (value: string): JVal => ({ tag: JValTag.String, value });
-/** Decimal scales beyond this bound are a kernel limit: exact arithmetic on them is unbounded work. */
-const scaleBound = 4096n;
+/** A Decimal read from a text of more digits, or at a scale beyond this, is a kernel limit: exact arithmetic on it is unbounded work. */
+const decimalBound = 4096n;
 
 /**
  * The portable value of a result, or `null` outside the domain (DATA-SEMANTICS-SPEC "Values"). An Integer keeps the
@@ -250,11 +250,14 @@ function decimalText(source: string): Eval<Decimal> {
   const match = /^([+-]?)([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/u.exec(source);
   if (match === null) return fail(elError);
   const [, sign = "", whole = "", fraction = "", exponent = "0"] = match;
-  if (whole.length + fraction.length === 0) return fail(elError);
+  const digits = whole.length + fraction.length;
+  if (digits === 0) return fail(elError);
+  // dynamic-only(capacity CIB-LIM-0209): counted as written, before the conversion, whose work grows with them.
+  if (digits > decimalBound) return unsupported("juel.decimalRange");
   const scale = BigInt(fraction.length) - BigInt(exponent);
   if (scale < -2147483648n || scale > 2147483647n) return fail(elError);
   // dynamic-only(capacity CIB-LIM-0010): a scale this large is exact in Java but unbounded work here.
-  if (scale > scaleBound || scale < -scaleBound) return unsupported("juel.decimalRange");
+  if (scale > decimalBound || scale < -decimalBound) return unsupported("juel.decimalRange");
   const coefficient = BigInt(whole + fraction);
   return ok([sign === "-" ? -coefficient : coefficient, scale]);
 }
