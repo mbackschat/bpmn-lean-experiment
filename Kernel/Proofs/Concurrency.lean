@@ -299,7 +299,8 @@ def FailureSideAgrees (hooks : Hooks) : Prop :=
 a failure it reports other than its bounds' `closure-bound` is a unit's failure on a run. So the runs `SchedulesAgree`
 compares include `settle`'s own; its case to cover is a group-keyed signal (`Step.firstBreadth`) queued while another
 batch still holds signals. `Proofs.Concurrency.settle_runs` proves the first half where the relation admits `settle`'s
-picks (`Picks`). Statement only: open (#163). -/
+picks (`Picks`), which it does not on overlapping compensation joins (B8 in `docs/kernel/k5b/README.md`), so the relation
+has to change before this can be proved. Statement only (#163). -/
 def SettleRuns (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (start : State) (fuel work : Nat),
     program.options.branchSchedule = .orderInvariant → OpensAttempt hooks program input start →
