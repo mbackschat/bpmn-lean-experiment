@@ -499,7 +499,7 @@ if (baseUrl === undefined) {
     for (const undecided of ["unavailable", "undecided"] as const) {
       secondAnswer = undecided;
       const { cause, ...step } = settled(await recovery.prepare(key));
-      assert.equal(cause === null, undecided === "undecided");
+      assert.notEqual(cause, null, `${undecided}: an answer that leaves the version pending says why, too`);
       assert.deepEqual(step, {
         kind: PostgresqlDefinitionsRecoveryStepKind.Retry,
         reason: PostgresqlDefinitionsRecoveryRetryReason.HostUnavailable,
