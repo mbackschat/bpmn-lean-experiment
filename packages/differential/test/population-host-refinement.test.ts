@@ -7,7 +7,7 @@
  * smaller capacity and its code are the driver's own rule, which `temporal-host/test/population.test.ts` holds.
  */
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 
 // guard-exception(16): harness: the hosted ingress driver's own kernel binding, the subject compared with the paired
 // `runPopulation` answer.
@@ -38,11 +38,22 @@ import { Scheduling, canonicalBytes, chainCapacity, type HostView, type JsonValu
 import { MemoryPopulation, heldChains, populationPort, type PopulationChain } from "@bpmn-lean/temporal-host/memory-host";
 
 import { runPopulation } from "../../kernel/test/lean-paired.ts";
+import { Census } from "./lost-history-census.ts";
 import { populationStepDigests } from "./population-digest.ts";
 import { populationPrograms } from "./population-programs.ts";
 import { DiscoveredKind, discoverScenarios, type PopulationScenarioDocument } from "./scenario-discovery.ts";
 
 type Json = Readonly<Record<string, unknown>>;
+const census = new Census();
+after(() => census.report("populations, each scenario once per test of this file"));
+
+/** The chains' store, which takes every committed state of the driver and of a chain's own input exactly once. */
+class CountedChains extends Map<string, PopulationChain<Program, State>> {
+  override set(workflowId: string, chain: PopulationChain<Program, State>): this {
+    census.committed(workflowId, chain.program, this.get(workflowId)?.state ?? null, chain.state);
+    return super.set(workflowId, chain);
+  }
+}
 const commandKinds = new Set(["publish", "broadcast", "evaluateConditions", "timerStart"]);
 
 /**
@@ -72,7 +83,7 @@ function hosted(sources: readonly unknown[], document: PopulationScenarioDocumen
   const stimuli = stimuliOfPopulation(declared, sources.map((json, index) => deploymentSourceFromJson(json, `source ${String(index)}`)),
     steps, digests, "population");
   const commandSteps = steps.filter((json) => commandKinds.has(json["kind"] as string));
-  const chains = new Map<string, PopulationChain<Program, State>>();
+  const chains = new CountedChains();
   const population = new MemoryPopulation<Program, State, FanOutMachine>(populationPort,
     (program, state) => hostViewJson(hostView(program, state)) as unknown as HostView, cascadeBound, heldChains(chains), frame);
   const registry: Deployment[] = [];

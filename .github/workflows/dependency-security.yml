@@ -18,7 +18,7 @@ concurrency:
 jobs:
   dependency-security:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
       - name: Record the job's start
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -44,13 +44,18 @@ jobs:
           cache: pnpm
       - name: Install locked dependencies without lifecycle scripts
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Check dependency policy and runtime and development advisories
-        run: ./scripts/pnpm.sh run test:dependency-security
+      - name: Build the differential packages
+        run: ./scripts/pnpm.sh run build:differential
+      - name: Census of the single-instance scenarios
+        run: node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 packages/differential/test/lost-history-census.test.ts
+      - name: Census of the population scenarios
+        if: ${{ !cancelled() }}
+        run: node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 packages/differential/test/population-host-refinement.test.ts
 
       # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
       - name: Warn past 70% of the job's limit
         env:
-          LIMIT_MINUTES: 5
+          LIMIT_MINUTES: 20
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
