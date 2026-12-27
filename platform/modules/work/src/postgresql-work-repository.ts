@@ -231,7 +231,7 @@ export class PostgresqlWorkRepository {
   async getClaimReleaseAction(
     actionId: string,
   ): Promise<StoredWorkClaimReleaseAction | null> {
-    return await readAction(this.runtime, requireString(actionId, "actionId"), false);
+    return await readAction(this.runtime, requireString(actionId, "actionId"));
   }
 
   async claimTask(input: WorkClaimTransitionInput): Promise<WorkClaimTransitionResult> {
@@ -239,12 +239,12 @@ export class PostgresqlWorkRepository {
     validateClaimInput(input, task);
     return await retryIdentityRace(async () =>
       await this.runtime.transaction(async (session) => {
-        const retained = await readAction(session, input.actionId, true);
+        const retained = await readAction(session, input.actionId);
         if (retained !== null) {
           return await applyRetainedClaim(session, input, task, retained);
         }
         const current = await lockClaim(session, task);
-        const concurrent = await readAction(session, input.actionId, true);
+        const concurrent = await readAction(session, input.actionId);
         if (concurrent !== null) {
           return await applyRetainedClaim(session, input, task, concurrent, current);
         }
@@ -278,12 +278,12 @@ export class PostgresqlWorkRepository {
     validateReleaseInput(input, task);
     return await retryIdentityRace(async () =>
       await this.runtime.transaction(async (session) => {
-        const retained = await readAction(session, input.actionId, true);
+        const retained = await readAction(session, input.actionId);
         if (retained !== null) {
           return await applyRetainedRelease(session, input, task, retained);
         }
         const current = await lockClaim(session, task);
-        const concurrent = await readAction(session, input.actionId, true);
+        const concurrent = await readAction(session, input.actionId);
         if (concurrent !== null) {
           return await applyRetainedRelease(session, input, task, concurrent);
         }

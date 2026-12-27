@@ -60,15 +60,18 @@ export async function readRegistration(
   return result.rows[0] === undefined ? null : decodePostgresqlRegistration(result.rows[0]);
 }
 
+/**
+ * An action row is written once and never changes, so it is read without a lock. Locked, it deadlocked identical claims:
+ * a late one held the claim and wanted the row, while a retry held the row it had found and wanted the claim.
+ */
 export async function readAction(
   session: PostgresqlSession,
   actionId: string,
-  lock: boolean,
 ): Promise<StoredWorkClaimReleaseAction | null> {
   const result = await session.query({
     text: `
       SELECT * FROM bpmn_platform.work_actions
-      WHERE action_id = $1${lock ? " FOR UPDATE" : ""}
+      WHERE action_id = $1
     `,
     values: [text(actionId, "actionId")],
   });
