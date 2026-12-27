@@ -33,7 +33,7 @@ const encoder = new TextEncoder();
 const unreported = { reportFailure: (error: unknown): never => { throw error; } };
 
 /** What the scripted engine does with the next registration of `processId/version`. */
-type Answer = "register" | "refuse" | "undecide" | "busy" | "unavailable";
+type Answer = "register" | "refuse" | "unproducible" | "undecide" | "busy" | "unavailable";
 
 /** A compiler that admits every source as the process its text names before `:`, and a scripted engine registrar. */
 class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
