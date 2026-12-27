@@ -20,6 +20,10 @@ const workflows = { ...await load("workflows") as object } as ConstructorParamet
 const { ProcessClient } = await load("client") as typeof import("../src/client.ts");
 const { inputUpdateId } = await load("population-address") as typeof import("../src/population-address.ts");
 const { createMemoryProcessHost } = await load("memory-host") as typeof import("../src/memory-host.ts");
+const { createRunProcess } = await load("workflow-host") as typeof import("../src/workflow-host.ts");
+const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
+const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
+const { NotTakenError } = await load("not-taken") as typeof import("../src/not-taken.ts");
 const { canonicalBytes, chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
 const ledger = await load("input-ledger") as typeof import("../src/input-ledger.ts");
 
@@ -104,6 +108,62 @@ test("a refused input is judged anew when sent again", async () => {
   assert.equal((await once(completing("T2"))).outcome, "rejected", "T2 is not open yet");
   committed(await once(completing("T1")));
   committed(await once(completing("T2")));
+});
+
+test("a repeat that meets a full fence after a rollover is not taken, no verdict, and is answered as the first time once there is room", async () => {
+  const tasks = Array.from({ length: chainCapacity.updatesInFlight + 2 }, (_, index) => `T${String(index)}`);
+  /** The registrations not answered yet, `null` while each is answered at once. */
+  let held: (() => void)[] | null = null;
+  const temporal = new TemporalStandIn({
+    workflows: { runProcess: createRunProcess(kernelPort, populationPort) } as unknown as typeof workflows,
+    activities: { registerPopulation: () => new Promise((resolve) => { if (held === null) resolve(null); else held.push(() => { resolve(null); }); }) },
+  });
+  const client = new ProcessClient(temporal.client(), "q");
+  const sent = (stimulus: JsonValue): { answer: unknown } => {
+    const waits: { answer: unknown } = { answer: null };
+    const settled = (answer: unknown): void => { waits.answer = answer; };
+    void temporal.as("a client", () => client.command("W", stimulus, inputUpdateId("command", stimulus))).then(settled, settled);
+    return waits;
+  };
+  const once = async (stimulus: JsonValue): Promise<unknown> => {
+    const waits = sent(stimulus);
+    await temporal.settle();
+    return waits.answer;
+  };
+  const run = temporal.begin("runProcess", { workflowId: "W", args: [{ ...waiting, kind: "start", population: { population: "P", deploymentId: 1 },
+    program: await boundarySequence("message", true, ...tasks.map((task) => [task, [`M${task}`]] as [string, string[]])) }] }, null);
+  await temporal.settle();
+  run.info.continueAsNewSuggested = true;
+  const first = committed(await once(completing("T0")) as CommandResult);
+  assert.equal(temporal.run("W")!.ordinal, 2, "the Run that took the input is over");
+
+  held = [];
+  const waiters = tasks.slice(1, -1).map((task) => sent(completing(task)));
+  await temporal.settle();
+  assert.deepEqual(waiters.map(({ answer }) => answer), waiters.map(() => null), "every place is taken");
+  const refused = await once(completing("T0"));
+  assert.ok(refused instanceof NotTakenError, `no answer anybody records: ${JSON.stringify(refused)}`);
+  assert.equal(refused.code, "host.capacity.updatesInFlight");
+
+  const waited = held;
+  held = null;
+  for (const answer of waited) answer();
+  await temporal.settle();
+  for (const { answer } of waiters) committed(answer as CommandResult);
+  assert.deepEqual(await once(completing("T0")), first);
+});
+
+test("a chain that ended before it took any input still answers that it remembers none", async () => {
+  const temporal = new TemporalStandIn({ activities: {},
+    workflows: { runProcess: createRunProcess({ ...kernelPort, admit: () => "refused-here" }, populationPort) } as unknown as typeof workflows });
+  temporal.begin("runProcess", { workflowId: "W", args: [{ ...waiting, kind: "start", population: null }] }, null);
+  await temporal.settle();
+  assert.equal(temporal.run("W")!.status, "COMPLETED");
+  let answer: unknown = null;
+  const settled = (value: unknown): void => { answer = value; };
+  void temporal.as("a client", () => new ProcessClient(temporal.client(), "q").command("W", completing("T1"), inputUpdateId("command", completing("T1")))).then(settled, settled);
+  await temporal.settle();
+  assert.deepEqual(answer, { outcome: "rejected", code: "workflow-closed", revision: null });
 });
 
 const nameOf = (index: number): string => `${ledger.inputIdPrefix}${String(index).padStart(64, "0")}`;

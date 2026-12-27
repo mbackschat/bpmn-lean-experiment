@@ -234,6 +234,13 @@ export function createRunProcess<P, S, I, M>(
 
 async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort: PopulationPort<P, S, M>, args: RunProcessArgs): Promise<ProcessResult> {
   const config: HostConfig = args.config;
+  const carried: PopulationCarry | null = args.kind === RunKind.Continue ? args.carry : null;
+  let deliveries: (readonly [string, ReachOutcome])[] = [...(carried?.deliveries ?? [])];
+  /** The callers' inputs that committed, in commit order (`input-ledger.ts`). */
+  let inputs: readonly RecordedInput[] = carried?.inputs ?? [];
+  const delivered = (deliveryId: string): ReachOutcome | undefined => deliveries.find(([held]) => held === deliveryId)?.[1];
+  // Before anything ends the Run: the client asks every closed chain this, one whose program was refused included.
+  setHandler(recordedAnswerQuery, (id, from) => textPage(delivered(id) ?? answeredInput(inputs, id), from));
   const program = port.decodeProgram(args.program);
   const refusal = port.admit(program);
   if (refusal !== null) return { kind: ResultKind.Refused, code: refusal };
@@ -254,13 +261,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   let halt: Halt | null = null;
   let commits = 0;
   const scope: PopulationScope | null = args.population;
-  const carried: PopulationCarry | null = args.kind === RunKind.Continue ? args.carry : null;
   /** A chain the registry never held holds no address there; a carried value was acknowledged (`successor`). */
   let registry: Registry = { kind: "acknowledged", addresses: canonicalJson(carried === null ? [] : carried.registeredAddresses) };
-  let deliveries: (readonly [string, ReachOutcome])[] = [...(carried?.deliveries ?? [])];
   let emits: readonly UnsettledEmit[] = carried?.emits ?? [];
-  /** The callers' inputs that committed, in commit order (`input-ledger.ts`). */
-  let inputs: readonly RecordedInput[] = carried?.inputs ?? [];
   let startOutcome: ReachOutcome | null = carried?.startOutcome ?? null;
   const ended = (): boolean => instance === null || instance.view.status !== running;
   /** The open waits' distinct addresses the population ingress should hold: none once the instance ended or halted. */
@@ -312,8 +315,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   setHandler(pendingIntentsQuery, (revision, from) =>
     textPage(emits.find((emit) => emit.revision === revision)?.held ?? null, from));
   setHandler(populationStartOutcomeQuery, (from) => textPage(startOutcome, from));
-  const delivered = (deliveryId: string): ReachOutcome | undefined => deliveries.find(([held]) => held === deliveryId)?.[1];
-  setHandler(recordedAnswerQuery, (id, from) => textPage(delivered(id) ?? answeredInput(inputs, id), from));
   /** Every Update this Run accepted, which the table bounds per Run, and the caller inputs running now, `settle` included. */
   let accepted = 0;
   let inFlight = 0;
