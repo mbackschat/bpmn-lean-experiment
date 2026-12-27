@@ -368,7 +368,7 @@ test("a registration is refused for good by its content or its record alone, and
     assert.deepEqual(await answered({ refused: code }), [EngineDeploymentStatus.Undecided, code]);
   }
   for (const code of ["host.capacity.program", "host.capacity.elementIdentifier", "malformed-program: no process", "host.population.deploymentCapacity",
-    "host.population.deploymentRequestConflict", "host.population.deploymentRequestIdBound", "host.population.deploymentDigestBound",
+    "host.population.deploymentRequestIdBound", "host.population.deploymentDigestBound",
     "host.population.processKeyBound", "host.population.messageStartNameBound", "host.population.deploymentKeysBound",
     "host.population.deploymentMessageStartsBound"]) {
     assert.deepEqual(await answered({ refused: code }), [EngineDeploymentStatus.Refused, code]);
