@@ -167,9 +167,23 @@ export type ExecutionState = Readonly<{
   failure?: StateInstanceFailure;
 }>;
 
+/**
+ * Why an instance whose last state is still `running` goes on no more: the engine stopped it; its execution was ended
+ * outside the engine, which need be nobody's act, since the engine's host may do it itself; or nothing tells why.
+ */
+export const ProcessStop = {
+  StoppedByEngine: "stoppedByEngine",
+  EndedOutsideEngine: "endedOutsideEngine",
+  StoppedUnknown: "stoppedUnknown",
+} as const;
+
+export type ProcessStop = typeof ProcessStop[keyof typeof ProcessStop];
+
+/** `stopped` is present exactly when the instance stopped without a BPMN end; `state` is then its last one. */
 export type CurrentCommittedExecution = Readonly<{
   revision: number;
   state: ExecutionState;
+  stopped?: ProcessStop;
 }>;
 
 /** `current` is present exactly on the page that reaches the head, as the state committed there. */
@@ -191,12 +205,14 @@ export const ExecutionPublicationResultKind = {
 
 /**
  * `notFound`: the engine holds no committed start for the instance; `gap`: the engine no longer retains the requested
- * revisions; `integrityFailure`: the instance's chain runs another definition or instance than expected.
+ * revisions; `integrityFailure`: the instance's chain runs another definition or instance than expected; `unavailable`
+ * with `stopped`: the instance was ended outside the engine and can be read no more, so what is retained of it is all
+ * there is, unless a later reading succeeds.
  */
 export type ExecutionPublicationResult =
   | Readonly<{ kind: typeof ExecutionPublicationResultKind.Available; page: ExecutionPublicationPage }>
   | Readonly<{ kind: typeof ExecutionPublicationResultKind.NotFound }>
-  | Readonly<{ kind: typeof ExecutionPublicationResultKind.Unavailable }>
+  | Readonly<{ kind: typeof ExecutionPublicationResultKind.Unavailable; stopped?: typeof ProcessStop.EndedOutsideEngine }>
   | Readonly<{ kind: typeof ExecutionPublicationResultKind.Gap }>
   | Readonly<{ kind: typeof ExecutionPublicationResultKind.IntegrityFailure }>;
 

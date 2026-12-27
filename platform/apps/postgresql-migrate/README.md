@@ -10,6 +10,8 @@ Stop every shared server and every recovery Worker of the earlier epoch before t
 
 The migration cannot repair a completion whose claim had already passed on before it ran. The engine may have taken the values by then, and only the engine knows. Recovery goes on asking for such an action, and if the engine reports it as committed, the task is completed with the earlier user's values and the present holder loses the claim.
 
+Migration 0022 refuses to run while a recovery Worker holds a snapshot item, and an earlier Worker left running after it can make a list unavailable for good. The [shared persistence proposal](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#snapshot-items-an-earlier-worker-failed) says how to see both and where the earlier diagnoses stay.
+
 ## Tests
 
 The ordinary package loop is database-free:

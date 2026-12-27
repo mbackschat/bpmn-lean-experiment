@@ -26,6 +26,8 @@ export enum FlowNodeOccurrenceProjectionStatus {
   Healthy = "healthy",
   Gap = "gap",
   Unavailable = "unavailable",
+  /** As `ExecutionPublicationProjectionStatus.EndedOutside`. */
+  EndedOutside = "endedOutside",
 }
 
 /**
@@ -66,13 +68,11 @@ export interface FlowNodeOccurrenceRepository {
   /**
    * Classifies the retained row, and answers whether it did. With `askedFrom` it classifies only a row still at that
    * head: an answer to a question from there says nothing about a row that another call has brought further. A retained
-   * gap stays a gap.
+   * gap stays a gap, and an instance that ended outside the engine is not merely unavailable.
    */
   mark(
     registration: OperateProcessRegistration,
-    status:
-      | FlowNodeOccurrenceProjectionStatus.Gap
-      | FlowNodeOccurrenceProjectionStatus.Unavailable,
+    status: Exclude<FlowNodeOccurrenceProjectionStatus, FlowNodeOccurrenceProjectionStatus.Healthy>,
     askedFrom?: number,
   ): Promise<boolean>;
 }
@@ -146,6 +146,19 @@ export function isCompleteExecution(execution: ExecutionPublicationProjectionIma
 }
 
 /**
+ * Whether `occurrences` are all of the state `execution` retains, whatever else the engine may have to tell, so that the two
+ * can be counted together.
+ */
+export function reachesRetainedState(
+  occurrences: FlowNodeOccurrenceProjectionImage | null, execution: ExecutionPublicationProjectionImage,
+): occurrences is FlowNodeOccurrenceProjectionImage {
+  const { headRevision, producerHeadRevision, current } = execution;
+  return current !== null && headRevision === producerHeadRevision &&
+    occurrences !== null && occurrences.status !== FlowNodeOccurrenceProjectionStatus.Gap &&
+    occurrences.headRevision === headRevision && occurrences.producerHeadRevision === headRevision;
+}
+
+/**
  * Admits one strict page onto the retained occurrences, under a complete E1. While E1 is not complete or not as far as
  * the page, which a running instance passes through again and again, it throws `FlowNodeOccurrenceAuthorityNotReadyError`.
  */
@@ -176,13 +189,18 @@ export function replayStoredFlowNodeOccurrences(
   batches: readonly FlowNodeOccurrenceBatch[],
   execution: ExecutionPublicationProjectionImage,
 ): FlowNodeOccurrenceProjectionImage {
-  return batches.reduce((image, batch) => foldPage(image, {
-    ...identity,
-    requestedAfterRevision: batch.fromRevision,
-    pageThroughRevision: batch.throughRevision,
-    headRevision: producerHeadRevision,
-    batches: [batch],
-  }, execution), createEmptyFlowNodeOccurrenceProjection(identity));
+  let image = createEmptyFlowNodeOccurrenceProjection(identity);
+  for (let index = 0; index < batches.length; index += 100) {
+    const page = batches.slice(index, index + 100);
+    image = foldPage(image, {
+      ...identity,
+      requestedAfterRevision: page[0]!.fromRevision,
+      pageThroughRevision: page.at(-1)!.throughRevision,
+      headRevision: producerHeadRevision,
+      batches: page,
+    }, execution);
+  }
+  return image;
 }
 
 /**

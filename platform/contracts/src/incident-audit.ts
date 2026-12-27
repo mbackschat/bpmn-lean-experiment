@@ -10,7 +10,8 @@ export type IncidentAuditOutcome =
   | "reserved"
   | "committed"
   | "rejected"
-  | "indeterminate";
+  | "indeterminate"
+  | "outcomeUnknown";
 
 export type IncidentAuditEvent = DeepReadonly<{
   eventId: string;

@@ -156,7 +156,7 @@ export function ProcessInstanceSearchPanel({
     if (
       !isActive ||
       detail?.kind !== ProcessExecutionDetailLoadKind.Current ||
-      detail.publication.current.state.status !== "running" ||
+      detail.publication.current.state.status !== "running" || detail.publication.current.stopped !== undefined ||
       (!Object.hasOwn(detail.publication.current.state, "openMultiInstances")
         && findProcessShowcase(detail.instance.definition)?.showcase?.mode !== "guided")
     ) return;

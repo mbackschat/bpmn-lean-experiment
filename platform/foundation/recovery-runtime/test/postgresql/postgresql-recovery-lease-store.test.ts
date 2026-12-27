@@ -526,14 +526,15 @@ async function applyRecoveryMigration(
   connectionString: string,
   migrationPrefixDirectory: string,
 ): Promise<void> {
-  await runPostgresqlMigrations({
-    connectionString,
-    migrationDirectories: [
-      migrationPrefixDirectory,
-      fileURLToPath(new URL("../../migrations", import.meta.url)),
-    ],
-  });
+  // This package's later migration needs the other packages' ones between.
+  await copyFile(leaseMigrationPath, join(migrationPrefixDirectory, basename(leaseMigrationPath)));
+  await runPostgresqlMigrations({ connectionString, migrationDirectories: [migrationPrefixDirectory] });
 }
+
+const leaseMigrationPath = fileURLToPath(new URL(
+  "../../migrations/0006_recovery-leases__f09ab3db8bea84936c0695601288a26b01ba2268b6db00df82c8f9ca8baeceb9.sql",
+  import.meta.url,
+));
 
 async function createMigrationPrefixThrough0005(): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), "bpmn-recovery-prefix-"));
@@ -566,13 +567,7 @@ async function createMigrationPrefixThrough0005(): Promise<string> {
 }
 
 async function executeRecoveryMigrationSql(runtime: PostgresqlRuntime): Promise<void> {
-  const migrationPath = fileURLToPath(
-    new URL(
-      "../../migrations/0006_recovery-leases__f09ab3db8bea84936c0695601288a26b01ba2268b6db00df82c8f9ca8baeceb9.sql",
-      import.meta.url,
-    ),
-  );
-  const sql = await readFile(migrationPath, "utf8");
+  const sql = await readFile(leaseMigrationPath, "utf8");
   await runtime.transaction(async (session) => {
     await session.query({ text: sql });
   });

@@ -25,7 +25,6 @@ import type {
 
 export type ContractWorkRepository = Readonly<{
   recordConfirmedProcessInstance(publication: ConfirmedProcessWorkPublication): Promise<void>;
-  listProcessRegistrations(): Promise<ReadonlyArray<WorkProcessRegistration>>;
   getProcessRegistration(processInstanceId: string): Promise<WorkProcessRegistration | null>;
   recordObservation(processInstanceId: string, observation: WorkProcessObservation): Promise<void>;
   getClaim(task: WorkTaskReference): Promise<WorkClaimSnapshot>;
@@ -95,21 +94,12 @@ export function registerWorkRepositoryContract(
       await harness.first.recordConfirmedProcessInstance(later);
       await harness.first.recordConfirmedProcessInstance(publication);
       await harness.second.recordConfirmedProcessInstance(structuredClone(publication));
-      const listed = await harness.second.listProcessRegistrations();
-      for (const registration of listed) {
-        assert.deepEqual(
-          await harness.second.getProcessRegistration(registration.instance.processInstanceId),
-          registration,
-        );
-      }
+      const read = await harness.second.getProcessRegistration(task.hostingProcessInstanceId);
+      assert.deepEqual(read, { ...publication, observation: "indeterminate" });
+      assert.deepEqual(await harness.second.getProcessRegistration("z-process"), { ...later, observation: "indeterminate" });
       assert.equal(await harness.second.getProcessRegistration("nobody"), null);
-      assert.deepEqual(listed.map(({ instance }) => instance.processInstanceId), [
-        task.hostingProcessInstanceId,
-        later.instance.processInstanceId,
-      ]);
-      assert.deepEqual(listed[0], { ...publication, observation: "indeterminate" });
-      (listed[0]!.instance.definition.startCapabilities.messageStarts as unknown[]).push("drift");
-      assert.deepEqual((await harness.first.listProcessRegistrations())[0], {
+      (read!.instance.definition.startCapabilities.messageStarts as unknown[]).push("drift");
+      assert.deepEqual(await harness.first.getProcessRegistration(task.hostingProcessInstanceId), {
         ...publication,
         observation: "indeterminate",
       });
@@ -120,11 +110,11 @@ export function registerWorkRepositoryContract(
         }),
       );
       await harness.first.recordObservation(task.hostingProcessInstanceId, "active");
-      assert.equal((await harness.second.listProcessRegistrations())[0]!.observation, "active");
+      assert.equal((await harness.second.getProcessRegistration(task.hostingProcessInstanceId))?.observation, "active");
       await harness.first.recordObservation(task.hostingProcessInstanceId, "closed");
       await harness.second.recordObservation(task.hostingProcessInstanceId, "active");
       await harness.second.recordObservation(task.hostingProcessInstanceId, "indeterminate");
-      assert.equal((await harness.first.listProcessRegistrations())[0]!.observation, "closed");
+      assert.equal((await harness.first.getProcessRegistration(task.hostingProcessInstanceId))?.observation, "closed");
       await assert.rejects(
         harness.first.recordObservation("missing-process", "active"),
       );

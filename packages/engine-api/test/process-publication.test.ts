@@ -8,6 +8,7 @@ import { test } from "node:test";
 import {
   EngineDefinitionStartStatus,
   EnginePublicationStatus,
+  EngineStop,
   engineProcessLocatorForCanonicalProcess,
   observeEngineProcessExecution,
   observeEngineProcessFlowNodeOccurrences,
@@ -15,7 +16,10 @@ import {
   completeWork,
   startBpmnDefinitionVersion,
   type EngineDefinitionIdentity,
+  type EngineHost,
 } from "@bpmn-lean/engine-api";
+
+import { ChainState, EndedUnreadableError } from "@bpmn-lean/temporal-host/host";
 
 import { deployed, limits, scenarioBytes, sha256, standardProfile, testHost, testPopulation, type TestHost } from "./support.ts";
 
@@ -73,6 +77,52 @@ test("a page that reaches the head carries the committed state at the head; an e
   assert.equal(rest.current?.revision, rest.headRevision);
   assert.equal(rest.current?.state.status, "completed");
   assert.equal(rest.current?.state.instanceId, "published");
+});
+
+test("the state at the head tells why an instance stopped without an end, and nothing of one that goes on or ended", async () => {
+  const { host, definition } = await started();
+  const { processes } = host;
+  const halt = { commandId: "host:population", outcome: "unsupported", code: "host.population.registrationCapacity" };
+  const stopped = async (chain: ChainState, halted: typeof halt | null = null) => {
+    const shown: EngineHost["processes"] = {
+      start: (request) => processes.start(request), command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
+      observation: (id) => processes.observation(id), publication: (...given) => processes.publication(...given),
+      describe: async (id) => ({ ...(await processes.describe(id))!, chain }),
+      hostView: async (id) => ({ ...await processes.hostView(id), halt: halted }),
+    };
+    const read = await observeEngineProcessExecution({
+      host: { ...host, processes: shown }, locator, definition, processInstanceId: "published", afterRevision: 0 });
+    if (read.status !== EnginePublicationStatus.Available || read.current === null) return assert.fail(read.status);
+    return [read.current.state.status, read.current.stopped];
+  };
+  assert.deepEqual(await stopped(ChainState.Running), ["running", undefined]);
+  assert.deepEqual(await stopped(ChainState.Running, halt), ["running", EngineStop.StoppedByEngine], "its chain runs on for the Signals it owes");
+  assert.deepEqual(await stopped(ChainState.EndedOutside, halt), ["running", EngineStop.StoppedByEngine]);
+  assert.deepEqual(await stopped(ChainState.EndedOutside), ["running", EngineStop.EndedOutsideEngine]);
+  assert.deepEqual(await stopped(ChainState.Ended), ["running", EngineStop.StoppedUnknown]);
+  const work = { host, locator, hostingProcessInstanceId: "published" };
+  const open = await observeOpenWork(work);
+  if (!("openUserTasks" in open)) return assert.fail(open.status);
+  await completeWork({ ...work, completion: { commandId: "complete", taskId: open.openUserTasks[0]!.id, values: [] } });
+  assert.deepEqual(await stopped(ChainState.EndedOutside), ["completed", undefined]);
+});
+
+test("a publication tells a chain that was terminated and answers no more from one that only fails, and only of the instance it was asked for", async () => {
+  const { host, definition } = await started();
+  const { processes } = host;
+  const failing = (error: Error): EngineHost => ({ ...host, processes: {
+    start: (request) => processes.start(request), command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
+    observation: (id) => processes.observation(id), hostView: (id) => processes.hostView(id), describe: (id) => processes.describe(id),
+    publication: () => Promise.reject(error),
+  } });
+  const ended = failing(new EndedUnreadableError("chain", new Error("refused")));
+  const request = { locator, definition, processInstanceId: "published", afterRevision: 0 };
+  for (const observe of [observeEngineProcessExecution, observeEngineProcessFlowNodeOccurrences]) {
+    assert.deepEqual(await observe({ ...request, host: ended }),
+      { status: EnginePublicationStatus.Unavailable, stopped: EngineStop.EndedOutsideEngine });
+    assert.deepEqual(await observe({ ...request, host: failing(new Error("connection refused")) }), { status: EnginePublicationStatus.Unavailable });
+    assert.equal((await observe({ ...request, host: ended, processInstanceId: "other" })).status, EnginePublicationStatus.IntegrityFailure);
+  }
 });
 
 test("a chain running another definition or instance is an integrity failure; an unknown one is unknown", async () => {

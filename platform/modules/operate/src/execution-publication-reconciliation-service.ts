@@ -6,6 +6,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   ExecutionPublicationPage,
+  ProcessStop,
 } from "@bpmn-lean/platform-contracts";
 
 import type { ProcessInstanceRepository } from "./contracts.js";
@@ -16,10 +17,11 @@ import {
 } from "./execution-publication-contracts.js";
 import type {
   ExecutionPublicationGateway,
+  ExecutionPublicationMark,
   ExecutionPublicationProjectionImage,
   ExecutionPublicationRepository,
 } from "./execution-publication-contracts.js";
-import { projectionIdentityFromRegistration } from "./execution-publication-projection.js";
+import { isFinal, projectionIdentityFromRegistration } from "./execution-publication-projection.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 
 export enum ExecutionPublicationReconciliationKind {
@@ -27,11 +29,17 @@ export enum ExecutionPublicationReconciliationKind {
   NotFound = "notFound",
   Unavailable = "unavailable",
   Gap = "gap",
+  EndedOutside = "endedOutside",
 }
 
 export type ExecutionPublicationReconciliationResult =
   | Readonly<{
       kind: ExecutionPublicationReconciliationKind.Available;
+      projection: ExecutionPublicationProjectionImage;
+    }>
+  /** The instance was ended outside the engine and can be read no more; `projection` is what is retained of it. */
+  | Readonly<{
+      kind: ExecutionPublicationReconciliationKind.EndedOutside;
       projection: ExecutionPublicationProjectionImage;
     }>
   | Readonly<{ kind: ExecutionPublicationReconciliationKind.NotFound }>
@@ -64,6 +72,9 @@ export type ExecutionPublicationReconciliationServiceOptions = Readonly<{
  * confirmed yet, which is the transient condition a later reconciliation resolves without a rebuild. An engine
  * `integrityFailure` (the instance's chain runs another definition or instance) is classified `gap`, like a local
  * integrity failure: the retained prefix cannot be continued from that producer.
+ *
+ * An instance ended outside the engine that can be read no more is `endedOutside`, with what is retained of it. It stays so
+ * while the engine has no answer, as when Temporal has deleted the instance meanwhile, until the engine answers a page.
  */
 export class ExecutionPublicationReconciliationService {
   readonly #options: Required<
@@ -94,11 +105,14 @@ export class ExecutionPublicationReconciliationService {
     let pageCount = 0;
     while (pageCount < this.#options.maxPagesPerReconciliation) {
       const prior = await this.#options.publications.get(processInstanceId);
+      // The engine forgets an instance some time after its end and then has no answer, though everything is retained here.
+      if (prior !== null && isFinal(prior)) {
+        return { kind: ExecutionPublicationReconciliationKind.Available, projection: prior };
+      }
       const afterRevision = prior?.headRevision ?? 0;
       const observed = await this.#observe(registration, afterRevision);
       if (observed.kind === ExecutionPublicationReconciliationKind.Unavailable) {
-        await this.#mark(registration, ExecutionPublicationProjectionStatus.Unavailable);
-        return observed;
+        return await this.#withoutPage(registration, { cause: observed.cause });
       }
       let result;
       try {
@@ -149,9 +163,9 @@ export class ExecutionPublicationReconciliationService {
           break;
         }
         case ExecutionPublicationResultKind.NotFound:
+          return await this.#withoutPage(registration, {});
         case ExecutionPublicationResultKind.Unavailable:
-          await this.#mark(registration, ExecutionPublicationProjectionStatus.Unavailable);
-          return { kind: ExecutionPublicationReconciliationKind.Unavailable };
+          return await this.#withoutPage(registration, result);
         case ExecutionPublicationResultKind.Gap:
         case ExecutionPublicationResultKind.IntegrityFailure:
           return await this.#gap(registration, historyRefused(registration));
@@ -174,8 +188,7 @@ export class ExecutionPublicationReconciliationService {
     while (pages.length < this.#options.maxPagesPerReconciliation) {
       const observed = await this.#observe(registration, afterRevision);
       if (observed.kind === ExecutionPublicationReconciliationKind.Unavailable) {
-        await this.#mark(registration, ExecutionPublicationProjectionStatus.Unavailable);
-        return observed;
+        return await this.#withoutPage(registration, { cause: observed.cause });
       }
       let result;
       try {
@@ -223,9 +236,9 @@ export class ExecutionPublicationReconciliationService {
           }
           break;
         case ExecutionPublicationResultKind.NotFound:
+          return await this.#withoutPage(registration, {});
         case ExecutionPublicationResultKind.Unavailable:
-          await this.#mark(registration, ExecutionPublicationProjectionStatus.Unavailable);
-          return { kind: ExecutionPublicationReconciliationKind.Unavailable };
+          return await this.#withoutPage(registration, result);
         case ExecutionPublicationResultKind.Gap:
         case ExecutionPublicationResultKind.IntegrityFailure:
           return await this.#gap(registration, historyRefused(registration));
@@ -259,6 +272,19 @@ export class ExecutionPublicationReconciliationService {
     }
   }
 
+  /** Marks what is retained after an answer without a page: `stopped` where the engine can tell no more of the instance. */
+  async #withoutPage(
+    registration: OperateProcessRegistration,
+    { stopped, cause }: Readonly<{ stopped?: ProcessStop; cause?: unknown }>,
+  ): Promise<Exclude<ExecutionPublicationReconciliationResult, { kind: ExecutionPublicationReconciliationKind.Available }>> {
+    const { EndedOutside, Unavailable } = ExecutionPublicationProjectionStatus;
+    await this.#mark(registration, stopped === undefined ? Unavailable : EndedOutside);
+    const projection = await this.#options.publications.get(registration.instance.processInstanceId);
+    return projection?.status === EndedOutside
+      ? { kind: ExecutionPublicationReconciliationKind.EndedOutside, projection }
+      : { kind: ExecutionPublicationReconciliationKind.Unavailable, ...(cause === undefined ? {} : { cause }) };
+  }
+
   async #gap(
     registration: OperateProcessRegistration,
     cause: unknown,
@@ -269,9 +295,7 @@ export class ExecutionPublicationReconciliationService {
 
   async #mark(
     registration: OperateProcessRegistration,
-    status:
-      | ExecutionPublicationProjectionStatus.Gap
-      | ExecutionPublicationProjectionStatus.Unavailable,
+    status: ExecutionPublicationMark,
   ): Promise<void> {
     await this.#options.publications.mark(registration, status);
   }

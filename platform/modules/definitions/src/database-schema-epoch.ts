@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 const legacyDefinitionDatabaseSchemaEpoch = 3;
 const currentDefinitionDatabaseSchemaEpoch = 6;
+const overlayFreeDefinitionDatabaseSchemaEpoch = 4;
 const canonicalEmptyStartCommandSql = "CAST('{\"initialVariables\":[]}' AS BLOB)";
 
 const legacyConfirmedProcessInstancesTableSql = `
@@ -61,6 +62,16 @@ export class DefinitionSchemaResetRequiredError extends DiagnosedFailure {
   }
 }
 
+/** What this release can open of an earlier Definitions store, and how it refuses another. */
+export const definitionSqliteStore = Object.freeze({
+  readableEpochs: Object.freeze([
+    legacyDefinitionDatabaseSchemaEpoch,
+    overlayFreeDefinitionDatabaseSchemaEpoch,
+    currentDefinitionDatabaseSchemaEpoch,
+  ]),
+  resetRequired: () => new DefinitionSchemaResetRequiredError(),
+});
+
 /**
  * Establishes the current epoch on an empty database or transactionally advances
  * the one exact supported prior Definitions schema. Every Product 2 repository
@@ -77,7 +88,7 @@ export function requireDefinitionDatabaseSchemaEpoch(
       database.exec("COMMIT");
       return;
     }
-    if (epoch === legacyDefinitionDatabaseSchemaEpoch || epoch === 4) {
+    if (epoch === legacyDefinitionDatabaseSchemaEpoch || epoch === overlayFreeDefinitionDatabaseSchemaEpoch) {
       if (epoch === legacyDefinitionDatabaseSchemaEpoch) migrateLegacyConfirmedProcessInstances(database);
       migrateSourceOverlayIdentity(database);
       database.exec(

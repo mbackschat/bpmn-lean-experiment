@@ -40,7 +40,7 @@ export async function applyPostgresqlIncidentRecoverySubmission(
   storage: PostgresqlIncidentActionRecoveryStorage,
   session: PostgresqlSession,
   expectedValue: StoredIncidentAction,
-): Promise<void> {
+): Promise<boolean> {
   const expected = snapshotStoredAction(expectedValue);
   if (expected.state !== "reserved" && expected.state !== "indeterminate") {
     throw new TypeError("recovery submission requires one undispatched action");
@@ -49,12 +49,12 @@ export async function applyPostgresqlIncidentRecoverySubmission(
     session,
     expected.binding.actionId,
   );
-  if (current === null) return;
+  if (current === null) return false;
   requireSameRecoveryBinding(current, expected);
   if (
     current.state !== expected.state ||
     !sameJson(current.result, expected.result)
-  ) return;
+  ) return false;
   const audit = await storage.getReservedAuditDelivery(
     session,
     expected.binding,
@@ -76,6 +76,7 @@ export async function applyPostgresqlIncidentRecoverySubmission(
     ],
   });
   requireOneRecoveryMutation(updated.rowCount, "submission");
+  return true;
 }
 
 /** Applies one exact prepared Product 1 outcome and its outbox row behind the lease fence. */

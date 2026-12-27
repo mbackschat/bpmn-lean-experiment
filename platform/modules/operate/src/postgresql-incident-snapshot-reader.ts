@@ -2,11 +2,16 @@ import {
   comparePublicIncidents,
   decodePublicIncident,
   decodePublicIncidentSnapshot,
+  decodeUnsupportedEntries,
+  decodeUnsupportedIncident,
+  publicUnsupportedEntries,
 } from "@bpmn-lean/platform-contracts";
 import type {
   ProjectionRead,
   PublicIncident,
   PublicIncidentSnapshot,
+  PublicUnsupportedIncident,
+  UnsupportedIncident,
 } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -31,7 +36,13 @@ export type PostgresqlIncidentSnapshotReaderOptions = Readonly<{
   maxIncidents: number;
 }>;
 
-/** Reads and proves one complete incident generation from exactly one SQL statement. */
+/**
+ * Reads and proves one complete incident generation from exactly one SQL statement.
+ *
+ * What is open, and so what is delivered and what the ceilings count, is decided by the registrations as this statement
+ * sees them, not as the generation found them: an instance that ended since is neither delivered nor counted. The reverse
+ * cannot happen, because closed is final, so an open registration whose item says closed is damage.
+ */
 export class PostgresqlIncidentSnapshotReader {
   readonly #options: PostgresqlIncidentSnapshotReaderOptions;
 
@@ -67,6 +78,16 @@ const incidentSnapshotReadSql = `
       floor(extract(epoch FROM captured.observed_now) * 1000)::bigint AS now_epoch_ms
     FROM (SELECT clock_timestamp() AS observed_now) AS captured
   ),
+  open_items AS MATERIALIZED (
+    SELECT item.population_ordinal, item.process_instance_id
+    FROM bpmn_platform.operate_incident_snapshot_control AS control
+    JOIN bpmn_platform.operate_incident_snapshot_generation_items AS item
+      ON item.generation = control.completed_generation
+    LEFT JOIN bpmn_platform.operate_process_instances AS process
+      ON process.process_instance_id = item.process_instance_id
+    WHERE control.singleton = true
+      AND process.observation IS DISTINCT FROM 'closed'
+  ),
   context AS MATERIALIZED (
     SELECT
       clock.observed_now,
@@ -81,10 +102,22 @@ const incidentSnapshotReadSql = `
       generation.observed_after_at,
       (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
         WHERE counted.generation = generation.generation) AS item_count,
+      (SELECT count(*) FROM open_items) AS open_item_count,
+      (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
+        WHERE counted.generation = generation.generation
+          AND counted.expected_observation = 'closed'
+          AND counted.unsupported_incidents_json <> '[]')
+        + (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_incidents AS counted
+          JOIN bpmn_platform.operate_incident_snapshot_generation_items AS emptied
+            ON emptied.generation = counted.generation
+              AND emptied.process_instance_id = counted.process_instance_id
+          WHERE counted.generation = generation.generation
+            AND emptied.expected_observation = 'closed') AS closed_content_count,
       (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
         WHERE counted.generation = generation.generation AND counted.state = 'succeeded')
         AS actual_succeeded_count,
       (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_incidents AS counted
+        JOIN open_items ON open_items.process_instance_id = counted.process_instance_id
         WHERE counted.generation = generation.generation) AS incident_count,
       (SELECT min(counted.observed_at)
         FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
@@ -98,7 +131,7 @@ const incidentSnapshotReadSql = `
         AND generation.target_population_head = control.population_head
         AND generation.materialized_through = control.population_head
         AND generation.succeeded_count = control.population_head
-        AND control.population_head <= $2
+        AND (SELECT count(*) FROM open_items) <= $2
         AND (SELECT count(*)
           FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
           WHERE counted.generation = generation.generation) = control.population_head
@@ -106,8 +139,8 @@ const incidentSnapshotReadSql = `
           FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
           WHERE counted.generation = generation.generation AND counted.state = 'succeeded')
           = control.population_head
-        AND (SELECT count(*)
-          FROM bpmn_platform.operate_incident_snapshot_incidents AS counted
+        AND (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_incidents AS counted
+          JOIN open_items ON open_items.process_instance_id = counted.process_instance_id
           WHERE counted.generation = generation.generation) <= $3
         AND generation.observed_after_at IS NOT DISTINCT FROM (
           SELECT min(counted.observed_at)
@@ -139,6 +172,7 @@ const incidentSnapshotReadSql = `
     item.expected_observation,
     item.state AS item_state,
     item.observed_at AS item_observed_at,
+    item.unsupported_incidents_json,
     process.ordinal,
     process.process_instance_id,
     process.process_id,
@@ -154,8 +188,11 @@ const incidentSnapshotReadSql = `
     image.incident_generation,
     image.incident_json
   FROM context
+  LEFT JOIN open_items
+    ON context.valid
   LEFT JOIN bpmn_platform.operate_incident_snapshot_generation_items AS item
-    ON context.valid AND item.generation = context.completed_generation
+    ON item.generation = context.completed_generation
+      AND item.population_ordinal = open_items.population_ordinal
   LEFT JOIN bpmn_platform.operate_process_instances AS process
     ON process.process_instance_id = item.process_instance_id
   LEFT JOIN bpmn_platform.operate_incident_snapshot_incidents AS image
@@ -196,9 +233,14 @@ function decodeRead(
       nowEpochMs - observedAfterEpochMs > options.maxAgeMs) {
     throw new TypeError("snapshot freshness expired");
   }
-  if (populationHead === 0) {
+  if (safeCount(first.closed_content_count) !== 0) {
+    throw new TypeError("snapshot holds content of a closed registration");
+  }
+  // A registration closed by now contributes no incident and is not read: the read costs what is open, not what ever ran.
+  const openItems = safeCount(first.open_item_count);
+  if (openItems === 0) {
     if (rows.length !== 1 || first.item_population_ordinal !== null || incidentCount !== 0) {
-      throw new TypeError("zero snapshot contains retained rows");
+      throw new TypeError("snapshot without open items contains retained rows");
     }
     return {
       value: { incidents: [] },
@@ -207,9 +249,15 @@ function decodeRead(
   }
 
   const registrations = new Map<number, string>();
-  const processIncidentCounts = new Map<number, number>();
+  const processCounts = new Map<number, number>();
+  const countOfProcess = (ordinal: number, added: number) => {
+    const count = (processCounts.get(ordinal) ?? 0) + added;
+    if (count > options.maxIncidentsPerProcess) throw new TypeError("snapshot per-Process ceiling exceeded");
+    processCounts.set(ordinal, count);
+  };
   const incidentKeys = new Set<string>();
   const incidents: PublicIncident[] = [];
+  const unsupported: PublicUnsupportedIncident[] = [];
   for (const row of rows) {
     if (positive(row.completed_generation) !== generation || row.item_state !== "succeeded") {
       throw new TypeError("snapshot row generation drifted");
@@ -220,19 +268,24 @@ function decodeRead(
     if (positive(row.current_population_ordinal) !== ordinal ||
         !sameJson(expected.instance, current.instance) ||
         expected.locator !== current.locator ||
-        (expected.observation !== current.observation && current.observation !== "closed")) {
+        expected.observation !== current.observation) {
       throw new TypeError("snapshot registration drifted");
     }
     if (row.item_observed_at !== null && epochMs(row.item_observed_at) > nowEpochMs) {
       throw new TypeError("snapshot item timestamp is in the future");
     }
-    if (row.item_observed_at === null && expected.observation !== "closed") {
+    if (row.item_observed_at === null) {
       throw new TypeError("nonterminal snapshot item lacks a Product 1 observation");
     }
     const registrationKey = JSON.stringify(current);
     const prior = registrations.get(ordinal);
     if (prior !== undefined && prior !== registrationKey) {
       throw new TypeError("registration changed within snapshot");
+    }
+    if (prior === undefined) {
+      const notices = decodeStoredUnsupportedIncidents(row.unsupported_incidents_json);
+      countOfProcess(ordinal, notices.length);
+      for (const entry of notices) unsupported.push({ hostingInstance: current.instance, entry });
     }
     registrations.set(ordinal, registrationKey);
 
@@ -251,22 +304,30 @@ function decodeRead(
     const key = JSON.stringify(incident.incident.id);
     if (incidentKeys.has(key)) throw new TypeError("snapshot incident identity duplicated");
     incidentKeys.add(key);
-    const nextCount = (processIncidentCounts.get(ordinal) ?? 0) + 1;
-    if (nextCount > options.maxIncidentsPerProcess) {
-      throw new TypeError("snapshot per-Process ceiling exceeded");
-    }
-    processIncidentCounts.set(ordinal, nextCount);
-    if (current.observation !== "closed") incidents.push(incident);
+    countOfProcess(ordinal, 1);
+    incidents.push(incident);
   }
-  if (registrations.size !== populationHead || incidentKeys.size !== incidentCount) {
+  if (registrations.size !== openItems || incidentKeys.size !== incidentCount) {
     throw new TypeError("snapshot coverage is incomplete");
   }
+  if (incidents.length + unsupported.length > options.maxIncidents) throw new IncidentSnapshotUnavailableError();
   incidents.sort(comparePublicIncidents);
-  const value = decodePublicIncidentSnapshot({ incidents });
+  const unsupportedIncidents = publicUnsupportedEntries(unsupported);
+  const value = decodePublicIncidentSnapshot({
+    incidents,
+    ...(unsupportedIncidents === null ? {} : { unsupportedIncidents }),
+  });
   return {
     value: structuredClone(value),
     freshness: { observedAfterEpochMs, maxAgeMs: options.maxAgeMs },
   };
+}
+
+function decodeStoredUnsupportedIncidents(encoded: unknown): readonly UnsupportedIncident[] {
+  const text = requireString(encoded);
+  const decoded = decodeUnsupportedEntries(JSON.parse(text), "stored incident notices", decodeUnsupportedIncident);
+  if (JSON.stringify(decoded) !== text) throw new TypeError("stored incident notices are not exact canonical JSON");
+  return decoded;
 }
 
 function decodeExpectedRegistration(row: SnapshotReadRow) {
@@ -336,6 +397,8 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   materialized_through: unknown;
   succeeded_count: unknown;
   item_count: unknown;
+  open_item_count: unknown;
+  closed_content_count: unknown;
   actual_succeeded_count: unknown;
   incident_count: unknown;
   actual_observed_after_at: unknown;
@@ -343,6 +406,7 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   item_process_instance_id: unknown;
   item_state: unknown;
   item_observed_at: unknown;
+  unsupported_incidents_json: unknown;
   expected_ordinal: unknown;
   expected_process_id: unknown;
   expected_definition_version: unknown;

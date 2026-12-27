@@ -79,3 +79,16 @@ function hasOwn<Key extends string>(
 ): value is object & { readonly [Property in Key]: unknown } {
   return Object.hasOwn(value, key);
 }
+
+/** The canonical order of public identities, by Unicode scalar and not by UTF-16 unit. */
+export function compareStrings(left: string, right: string): number {
+  const leftScalars = [...left];
+  const rightScalars = [...right];
+  const length = Math.min(leftScalars.length, rightScalars.length);
+  for (let index = 0; index < length; index += 1) {
+    const difference = Number(leftScalars[index]?.codePointAt(0)) -
+      Number(rightScalars[index]?.codePointAt(0));
+    if (difference !== 0) return difference;
+  }
+  return leftScalars.length - rightScalars.length;
+}

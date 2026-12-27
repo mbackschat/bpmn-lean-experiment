@@ -23,7 +23,7 @@ import type {
   WorkTaskCandidateReader,
   WorkExactTaskDetailReader,
 } from "./work-service.js";
-import { WorkSnapshotUnavailableError } from "./work-service.js";
+import { unreadableTasks, WorkSnapshotUnavailableError } from "./work-service.js";
 import { projectVisibleSystemWorkTask } from "./work-task-projection.js";
 
 export type ExactCurrentWorkTaskGateway = Readonly<{
@@ -40,6 +40,7 @@ export type ExactCurrentWorkTaskGateway = Readonly<{
           inputVariables: readonly unknown[];
         }>;
       }>
+    | Readonly<{ status: "unreadable"; cause: unknown }>
     | Readonly<{ status: "notFound" | "closed" | "unknown" | "unavailable" }>
   >;
 }>;
@@ -105,6 +106,8 @@ export class ExactCurrentWorkTaskReader
       case "unknown":
       case "unavailable":
         throw new WorkSnapshotUnavailableError();
+      case "unreadable":
+        throw unreadableTasks(candidate.registration, result.cause);
       case "found": {
         if (!sameTask(result.detail.task, candidate.task) ||
             (!includeInputVariables && result.detail.inputVariables.length !== 0)) {

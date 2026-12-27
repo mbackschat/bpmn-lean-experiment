@@ -1,5 +1,6 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 import type { DeployedDefinitionVersion } from "./definitions.js";
+import type { ProcessStop } from "./execution-publications.js";
 
 export type CompletedFlowNodeDuration = DeepReadonly<{
   sampleCount: number;
@@ -10,7 +11,8 @@ export type CompletedFlowNodeDuration = DeepReadonly<{
 
 /**
  * `completedDuration` is `null` when nothing completed, and also when completions are counted but the evidence carries
- * no completion times: the engine's publications are untimed, so a duration is never derived from them.
+ * no completion times: the engine's publications are untimed, so a duration is never derived from them. `stopped` counts
+ * the open occurrences of instances that stopped without a BPMN end, which are neither running nor cancelled.
  */
 export type FlowNodeMetric = DeepReadonly<{
   elementId: string;
@@ -18,6 +20,7 @@ export type FlowNodeMetric = DeepReadonly<{
   running: number;
   completed: number;
   cancelled: number;
+  stopped: number;
   completedDuration: CompletedFlowNodeDuration | null;
 }>;
 
@@ -26,6 +29,13 @@ export type FlowNodeMetricsSnapshot = DeepReadonly<{
   population: {
     processInstances: number;
     label: "allRetainedEvidence";
+    /** How many of the instances stopped without a BPMN end, by why. */
+    stopped: Record<ProcessStop, number>;
+    /**
+     * How many of the `stopped` instances add no steps, because what is retained of their steps does not reach their last
+     * state and the engine can tell no more. While it is not 0, every count in `flowNodes` is incomplete.
+     */
+    withoutSteps: number;
   };
   flowNodes: FlowNodeMetric[];
 }>;

@@ -1,3 +1,4 @@
+import { decodeDeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -195,17 +196,18 @@ export class PostgresqlProcessInstanceRepository
 
   async listNonclosed(
     limitValue: number,
+    after?: OperateProcessRegistration,
   ): Promise<ReadonlyArray<OperateProcessRegistration>> {
     const limit = requirePositiveSafeInteger(limitValue, "limit");
     const result = await this.#runtime.query({
       text: `
         SELECT ${selectedRegistrationColumns}
         FROM bpmn_platform.operate_process_instances
-        WHERE observation <> 'closed'
+        WHERE observation <> 'closed' AND ordinal > $2
         ORDER BY ordinal ASC
         LIMIT $1
       `,
-      values: [limit],
+      values: [limit, after?.ordinal ?? 0],
     });
     return result.rows.map(decodeRegistrationRow);
   }
@@ -374,10 +376,7 @@ function decodeIdentityRow(row: PostgresqlRow): StoredProcessInstance {
 function snapshotDefinition(
   definition: DeployedDefinitionVersion,
 ): DeployedDefinitionVersion {
-  return decodeStoredProcessInstanceIdentity(JSON.stringify({
-    processInstanceId: "population-snapshot",
-    definition,
-  })).definition;
+  return decodeDeployedDefinitionVersion(definition, "population definition");
 }
 
 function snapshotRepositoryQuery(

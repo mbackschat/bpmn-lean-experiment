@@ -11,6 +11,8 @@ import { ApplicationFailure, WorkflowNotFoundError, WorkflowUpdateFailedError, t
 
 const { ProcessClient } = await import(new URL("../dist/client.js", import.meta.url).href) as
   typeof import("../src/client.ts");
+const { ChainState } = await import(new URL("../dist/process-port.js", import.meta.url).href) as
+  typeof import("../src/process-port.ts");
 const { rejectionType } = await import(new URL("../dist/protocol.js", import.meta.url).href) as
   typeof import("../src/protocol.ts");
 const { CapacityBound, capacityCode } = await import(new URL("../dist/capacity.js", import.meta.url).href) as
@@ -18,7 +20,7 @@ const { CapacityBound, capacityCode } = await import(new URL("../dist/capacity.j
 const { NotTakenError } = await import(new URL("../dist/not-taken.js", import.meta.url).href) as
   typeof import("../src/not-taken.ts");
 
-type Description = Readonly<{ status: Readonly<{ name: string }> }> | "not found" | Error;
+type Description = Readonly<{ status: Readonly<{ name: string; code?: number }> }> | "not found" | Error;
 
 /** A Temporal client whose every Update finds no Workflow to take it and whose `describe` answers `description`. */
 function clientDescribing(description: Description): Client {
@@ -27,7 +29,7 @@ function clientDescribing(description: Description): Client {
     executeUpdate: () => Promise.reject(notFound(workflowId)),
     describe: () => description === "not found" ? Promise.reject(notFound(workflowId))
       : description instanceof Error ? Promise.reject(description)
-      : Promise.resolve({ workflowId, type: "process", taskQueue: "queue", memo: undefined, ...description }),
+      : Promise.resolve({ workflowId, type: "process", taskQueue: "queue", memo: undefined, runId: "W-run", raw: {}, ...description }),
   });
   return { workflow: { getHandle: handle } } as unknown as Client;
 }
@@ -37,6 +39,16 @@ const stimulus = { kind: "command", commandId: "c" };
 test("an Update to an address Temporal cannot describe is workflow-unknown", async () => {
   const client = new ProcessClient(clientDescribing("not found"), "queue");
   assert.deepEqual(await client.command("W", stimulus), { outcome: "rejected", code: "workflow-unknown", revision: null });
+});
+
+test("a chain is described as ended outside only when Temporal says it was terminated, and a paused one still runs", async () => {
+  const described = async (name: string, code: number) =>
+    (await new ProcessClient(clientDescribing({ status: { name, code } }), "queue").describe("W"))?.chain;
+  assert.deepEqual(await Promise.all([
+    described("RUNNING", 1), described("PAUSED", 8), described("TERMINATED", 5),
+    described("COMPLETED", 2), described("FAILED", 3), described("CANCELLED", 4), described("TIMED_OUT", 7),
+  ]), [ChainState.Running, ChainState.Running, ChainState.EndedOutside,
+    ChainState.Ended, ChainState.Ended, ChainState.Ended, ChainState.Ended]);
 });
 
 test("an Update to a Workflow Temporal still describes as closed is workflow-closed", async () => {

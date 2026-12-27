@@ -12,6 +12,13 @@ import {
   AuditStoredValueError,
 } from "./audit-contracts.js";
 import {
+  contradictsFiltersSql,
+  hostingProcessInstanceFilter,
+  selectsByFiltersSql,
+  workAuditFilters,
+} from "./audit-filter.js";
+import type { AuditFilter } from "./audit-filter.js";
+import {
   readBoundedAuditSnapshot,
 } from "./bounded-audit-snapshot.js";
 import type {
@@ -25,6 +32,12 @@ import type {
 } from "./bounded-audit-snapshot.js";
 
 const schemaEpoch = 3;
+
+/** What this release can open of an earlier Work audit store, and how it refuses another. */
+export const workAuditSqliteStore = Object.freeze({
+  readableEpochs: Object.freeze([schemaEpoch]),
+  resetRequired: () => new AuditSchemaResetRequiredError(),
+});
 const defaultBusyTimeoutMs = 5_000;
 const expectedSchemaObjects = [
   ["index", "sqlite_autoindex_work_audit_events_1", "work_audit_events"],
@@ -150,26 +163,17 @@ export class SqliteAuditRepository implements AuditRepository {
     this.#database.exec("BEGIN DEFERRED");
     try {
       requireCompleteStream(this.#database);
-      const parameters: SQLInputValue[] = [query.actorId];
-      const predicates = ["actor_id = ?"];
-      addOptionalFilter(predicates, parameters, "task_process_instance_id", query.taskProcessInstanceId);
-      addOptionalFilter(predicates, parameters, "hosting_process_instance_id", query.hostingProcessInstanceId);
-      addOptionalFilter(predicates, parameters, "action_kind", query.actionKind);
-      if (query.afterOrdinal !== undefined) {
-        predicates.push("ordinal > ?");
-        parameters.push(query.afterOrdinal);
-      }
-      parameters.push(query.limit);
-      const where = predicates.reduce(
-        (sql, predicate) => sql.length === 0 ? predicate : `${sql} AND ${predicate}`,
-        "",
-      );
+      const filters = workAuditFilters(query);
+      requireFilterAgreement(this.#database, filters);
+      const parameters: SQLInputValue[] = [];
+      const selects = selectsByFiltersSql(filters, positional(parameters));
+      parameters.push(query.afterOrdinal ?? 0, query.limit);
       const rows = this.#database.prepare(`
       SELECT ordinal, event_id, actor_id, task_process_instance_id,
         hosting_process_instance_id, action_kind, action_id,
         action_outcome, event_json
       FROM work_audit_events
-      WHERE ${where}
+      WHERE ${selects} AND ordinal > ?
       ORDER BY ordinal ASC
       LIMIT ?
       `).all(...parameters).map(decodeRow);
@@ -190,6 +194,7 @@ export class SqliteAuditRepository implements AuditRepository {
       hostingProcessInstanceId,
       limits,
       {
+        requireFilterAgreement: () => requireFilterAgreement(this.#database, [hostingProcessInstanceFilter(hostingProcessInstanceId)]),
         headSql: `
           SELECT COUNT(*) AS event_count,
             COALESCE(SUM(length(CAST(event_json AS BLOB))), 0) AS stored_bytes,
@@ -342,11 +347,19 @@ function requireCompleteStream(database: DatabaseSync): void {
   }
 }
 
-function addOptionalFilter(predicates: string[], parameters: SQLInputValue[], column: string, value?: string): void {
-  if (value !== undefined) {
-    predicates.push(`${column} = ?`);
-    parameters.push(value);
+function requireFilterAgreement(database: DatabaseSync, filters: readonly AuditFilter[]): void {
+  const parameters: SQLInputValue[] = [];
+  const contradicts = contradictsFiltersSql(filters, positional(parameters), "instr");
+  if (database.prepare(`SELECT 1 FROM work_audit_events WHERE ${contradicts} LIMIT 1`).get(...parameters) !== undefined) {
+    throw new AuditStoredValueError(new TypeError("stored audit filters disagree with event JSON"));
   }
+}
+
+function positional(parameters: SQLInputValue[]): (value: string | number) => string {
+  return (value) => {
+    parameters.push(value);
+    return "?";
+  };
 }
 
 function requireQuery(query: AuditRepositoryQuery): void {

@@ -187,6 +187,8 @@ export function mapOperateRecoveryStep(
   switch (result.kind) {
     case PostgresqlOperateRecoveryStepKind.Complete:
       return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply };
+    case PostgresqlOperateRecoveryStepKind.Undecided:
+      return { kind: RecoveryHandlerOutcomeKind.Undecided, ...(result.apply === undefined ? {} : { apply: result.apply }) };
     case PostgresqlOperateRecoveryStepKind.Retry:
       return { kind: RecoveryHandlerOutcomeKind.Retry };
     case PostgresqlOperateRecoveryStepKind.Fail:

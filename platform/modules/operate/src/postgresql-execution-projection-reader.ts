@@ -28,6 +28,7 @@ import {
   ExecutionPublicationCursorError,
   ExecutionPublicationProjectionStatus,
 } from "./execution-publication-contracts.js";
+import { isOver } from "./execution-publication-projection.js";
 import { decodeRetainedCurrent } from "./execution-publication-storage.js";
 import { occurrenceIdentityText } from "./flow-node-occurrence-projection.js";
 import {
@@ -178,6 +179,7 @@ const executionReadSql = `
     e.current_json,
     e.last_complete_observed_at_epoch_ms::text,
     e.current_process_status,
+    e.current_stopped,
     o.identity_json AS occurrence_identity_json,
     o.status AS occurrence_status,
     o.head_revision::text AS occurrence_head_revision,
@@ -242,7 +244,7 @@ function decodeRead(
     headRevision: positive(first.head_revision, "execution head"),
     producerHeadRevision: positive(first.producer_head_revision, "execution producer head"),
   }, first.current_json);
-  if ((current?.state.status ?? null) !== first.current_process_status) {
+  if ((current?.state.status ?? null) !== first.current_process_status || (current?.stopped ?? null) !== first.current_stopped) {
     throw new TypeError("execution current image drifted from redundant columns");
   }
   const execution = decodeHeader("execution", identity, {
@@ -268,9 +270,7 @@ function decodeRead(
   if (current === null || !execution.whole || !occurrence.whole || occurrence.headRevision !== headRevision) {
     throw new ProjectionNotCurrentError("the projections have not reached one head yet");
   }
-  const terminal = first.observation === "closed" &&
-    (current.state.status === "completed" || current.state.status === "cancelled" ||
-      current.state.status === "failed" || current.state.status === "terminated");
+  const terminal = first.observation === "closed" && isOver(current);
   const stamps = [execution.observedAtEpochMs, occurrence.observedAtEpochMs];
   const observedAt = stamps.filter((stamp) => stamp !== null);
   const observedAfterEpochMs = terminal ? nowEpochMs : Math.min(...observedAt);
@@ -278,7 +278,7 @@ function decodeRead(
     (!terminal && (observedAt.length < stamps.length || nowEpochMs - observedAfterEpochMs > maxAgeMs))) {
     throw new ProjectionNotCurrentError("the last whole observation is unknown or not fresh");
   }
-  if (terminal && nonnegative(first.occurrence_open_count, "open occurrence count") !== 0) {
+  if (terminal && current.stopped === undefined && nonnegative(first.occurrence_open_count, "open occurrence count") !== 0) {
     throw new ProjectionNotCurrentError("terminal occurrence projection retains an open occurrence");
   }
   if (refusesCursor) throw new ExecutionPublicationCursorError();
@@ -369,8 +369,8 @@ type ProjectionHeader = Readonly<{
 
 /**
  * What a projection's row is, by the columns its writers set together (`postgresql-execution-recovery-storage.ts`,
- * `postgresql-flow-node-occurrence-recovery-storage.ts`): `null` for one that is absent or marked unavailable, which
- * recovery makes or repairs, and a header for a healthy one. Throws for a gap, which recovery never continues over, and
+ * `postgresql-flow-node-occurrence-recovery-storage.ts`): `null` for one that is absent, marked unavailable, which
+ * recovery makes or repairs, or marked as of an instance that can be read no more, and a header for a healthy one. Throws for a gap, which recovery never continues over, and
  * for columns no writer leaves: only a row that reached its producer's head and `carriesHead`, the state committed there,
  * is observed as whole. The schema gives both tables one set of statuses.
  */
@@ -383,6 +383,7 @@ function decodeHeader(
   switch (row.status) {
     case null:
     case ExecutionPublicationProjectionStatus.Unavailable:
+    case ExecutionPublicationProjectionStatus.EndedOutside:
       return null;
     case ExecutionPublicationProjectionStatus.Gap:
       throw new DiagnosedFailure(FailureDiagnosis.ExecutionHistoryRefused, { processInstanceId });
@@ -531,6 +532,7 @@ type ExecutionReadRow = PostgresqlRow & Readonly<{
   current_json: unknown;
   last_complete_observed_at_epoch_ms: unknown;
   current_process_status: unknown;
+  current_stopped: unknown;
   occurrence_identity_json: unknown;
   occurrence_status: unknown;
   occurrence_head_revision: unknown;

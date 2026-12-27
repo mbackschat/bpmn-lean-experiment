@@ -28,7 +28,7 @@ import {
 } from "./incident-contracts.js";
 import {
   decodeStoredAction,
-  isAuditableIncident,
+  isEndedIncidentAction,
   requireNonemptyString,
   sameJson,
   snapshotActionBinding,
@@ -92,8 +92,8 @@ export class PostgresqlIncidentActionRepository
 
   async applyRecoverySubmission(
     session: PostgresqlSession, expectedValue: StoredIncidentAction,
-  ): Promise<void> {
-    await applyPostgresqlIncidentRecoverySubmission(
+  ): Promise<boolean> {
+    return applyPostgresqlIncidentRecoverySubmission(
       incidentRecoveryStorage,
       session,
       expectedValue,
@@ -126,7 +126,6 @@ export class PostgresqlIncidentActionRepository
     return await this.#runtime.transaction(async (session) => {
       const retained = await selectAction(session, actionId, true);
       if (retained !== null) return classifyReservation(retained, binding);
-      if (!isAuditableIncident(binding.incident.id)) return { kind: "conflict" };
       await requireRegistration(session, binding);
       const inserted = await session.query({
         text: `
@@ -204,11 +203,12 @@ export class PostgresqlIncidentActionRepository
           const row = updated.rows[0];
           return row === undefined
             ? { kind: "conflict" }
-            : { kind: "acquired", action: decodeActionRow(row) };
+            : { kind: "acquired", from: action.state, action: decodeActionRow(row) };
         }
         case "submitting":
         case "committed":
         case "rejected":
+        case "outcomeUnknown":
           return { kind: "retained", action };
       }
     });
@@ -235,7 +235,7 @@ export class PostgresqlIncidentActionRepository
       if (current === null || !sameJson(current.binding, binding)) {
         return { kind: "conflict" };
       }
-      if (current.state === "committed" || current.state === "rejected") {
+      if (isEndedIncidentAction(current.state)) {
         return sameJson(current.result, result)
           ? { kind: "retained", action: current }
           : { kind: "conflict" };

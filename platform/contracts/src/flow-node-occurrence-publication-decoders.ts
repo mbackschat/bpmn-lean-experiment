@@ -22,7 +22,7 @@ import type {
   FlowNodeOccurrencePublicationResult,
   ProcessInstanceRecord,
 } from "./flow-node-occurrence-publications.js";
-import { isDenseFlowNodeArray } from "./flow-node-publication-decoder-primitives.js";
+import { isDenseFlowNodeArray, requireUnavailablePublication } from "./flow-node-publication-decoder-primitives.js";
 import {
   requirePublicationDefinitionIdentity,
   samePublicationDefinition,
@@ -73,10 +73,12 @@ export function decodeFlowNodeOccurrencePublicationResult(
       requirePage(readOwn(value, "page"), context);
       return value as FlowNodeOccurrencePublicationResult;
     case FlowNodeOccurrencePublicationResultKind.NotFound:
-    case FlowNodeOccurrencePublicationResultKind.Unavailable:
     case FlowNodeOccurrencePublicationResultKind.Gap:
     case FlowNodeOccurrencePublicationResultKind.IntegrityFailure:
       exact(value, "flow-node occurrence publication result", ["kind"]);
+      return value as FlowNodeOccurrencePublicationResult;
+    case FlowNodeOccurrencePublicationResultKind.Unavailable:
+      requireUnavailablePublication(value, "flow-node occurrence publication result");
       return value as FlowNodeOccurrencePublicationResult;
     default:
       throw new TypeError("flow-node occurrence publication result has an unknown kind");

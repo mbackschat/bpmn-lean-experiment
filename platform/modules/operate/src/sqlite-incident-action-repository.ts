@@ -21,7 +21,7 @@ import {
 } from "./incident-contracts.js";
 import {
   decodeStoredAction,
-  isAuditableIncident,
+  isEndedIncidentAction,
   requireNonemptyString,
   requirePositiveSafeInteger,
   sameJson,
@@ -94,7 +94,6 @@ export class SqliteIncidentActionRepository implements IncidentActionRepository 
           ? { kind: "retained", action: retained }
           : { kind: "conflict" };
       }
-      if (!isAuditableIncident(binding.incident.id)) return { kind: "conflict" };
       this.#requireRegistration(binding);
       this.#database.prepare(`
         INSERT INTO incident_actions (
@@ -151,12 +150,14 @@ export class SqliteIncidentActionRepository implements IncidentActionRepository 
           if (changes !== 1) return { kind: "conflict" };
           return {
             kind: "acquired",
+            from: action.state,
             action: { binding, state: "submitting", result: null },
           };
         }
         case "submitting":
         case "committed":
         case "rejected":
+        case "outcomeUnknown":
           return { kind: "retained", action };
       }
     });
@@ -179,7 +180,7 @@ export class SqliteIncidentActionRepository implements IncidentActionRepository 
       if (row === undefined) return { kind: "conflict" };
       const current = decodeActionRow(row);
       if (!sameJson(current.binding, binding)) return { kind: "conflict" };
-      if (current.state === "committed" || current.state === "rejected") {
+      if (isEndedIncidentAction(current.state)) {
         return sameJson(current.result, result)
           ? { kind: "retained", action: current }
           : { kind: "conflict" };

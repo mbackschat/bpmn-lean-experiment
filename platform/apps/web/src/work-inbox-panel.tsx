@@ -36,6 +36,7 @@ import type {
 import { outdateTaskDetail, taskDetailCurrentness, taskDetailQuery, workTaskRowId } from "./task-detail-reading.ts";
 import { WorkTaskPage } from "./work-task-page.tsx";
 import styles from "./work-inbox.module.css";
+import { UnsupportedTasks } from "./unsupported-entries.tsx";
 
 const tasksQueryKey = ["work", "tasks"] as const;
 const WorkTaskDetailWorkspace = lazy(async () => {
@@ -309,7 +310,7 @@ export function WorkInboxPanel({
       </div>
       {error === null ? null : <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
       {tasks.isPending ? <p role="status">Loading current tasks…</p> : null}
-      {tasks.data?.tasks.length === 0 ? <p>No current tasks.</p> : null}
+      {tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined ? <p>No current tasks.</p> : null}
       {tasks.data === undefined || tasks.data.tasks.length === 0 ? null : (
         <div className={styles.taskTable}>
           <DataTable
@@ -321,6 +322,7 @@ export function WorkInboxPanel({
           />
         </div>
       )}
+      {tasks.data?.unsupportedTasks === undefined ? null : <UnsupportedTasks entries={tasks.data.unsupportedTasks} />}
     </section>
   );
 }

@@ -98,7 +98,7 @@ test("rejects semantically equal noncanonical JSON in every Work storage family"
     try {
       await context.test("registration", async () => {
         await assert.rejects(
-          reopened.listProcessRegistrations(),
+          reopened.listNonclosed(10),
           WorkRepositoryStoredValueError,
         );
       });

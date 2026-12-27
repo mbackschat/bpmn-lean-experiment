@@ -96,6 +96,14 @@ test("decodes one exact page and every closed result arm", () => {
   }
 });
 
+test("only an unavailable result tells that the instance ended outside the engine, and no other reason", () => {
+  const ended = { kind: "unavailable", stopped: "endedOutsideEngine" };
+  assert.deepEqual(decodeExecutionPublicationResult(ended, context), ended);
+  for (const refused of [{ ...ended, kind: "notFound" }, { ...ended, stopped: "stoppedUnknown" }, { ...ended, stopped: undefined }]) {
+    assert.throws(() => decodeExecutionPublicationResult(refused, context), TypeError);
+  }
+});
+
 test("refuses a page on a non-available arm, a missing page and the retired notReady kind", () => {
   const page = executionPublicationPage();
   for (const kind of ["notFound", "unavailable", "gap", "integrityFailure"]) {
@@ -322,6 +330,17 @@ test("carries the current state only on the page that reaches the head, and may 
   rejectPage({ ...complete, current: undefined }, /must be an object/u);
   const { current: _current, ...withoutCurrent } = complete;
   rejectPage(withoutCurrent, /public fields/u);
+});
+
+test("names why an instance stopped only beside a running state", () => {
+  const page = { ...executionPublicationPage(), current: { revision: 3, state: runningState } };
+  const stopped = { ...page, current: { ...page.current, stopped: "endedOutsideEngine" } };
+  assert.deepEqual(decodePage(stopped), stopped);
+  for (const current of [
+    { ...stopped.current, stopped: "somebodyDidIt" },
+    { ...stopped.current, stopped: undefined },
+    { ...stopped.current, state: { ...runningState, status: "completed", openWaits: [] } },
+  ]) rejectPage({ ...page, current }, /stopped is no reason of a running state/u);
 });
 
 test("keeps the current state exact: kind, instance, status and the failure only when failed", () => {

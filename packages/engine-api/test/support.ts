@@ -10,7 +10,7 @@ import {
   type EngineServedRequirements,
 } from "@bpmn-lean/engine-api";
 import { createMemoryEngineHost, servesEverything, type MemoryEngineHost } from "@bpmn-lean/engine-api/testing";
-import type { ProcessHost } from "@bpmn-lean/temporal-host/host";
+import { ChainState, type ProcessHost } from "@bpmn-lean/temporal-host/host";
 
 export { pendingSchedule, servesEverything } from "@bpmn-lean/engine-api/testing";
 
@@ -94,7 +94,7 @@ export function heldStart(host: TestHost): Readonly<{
     publication: (workflowId, afterRevision, limit) => host.processes.publication(workflowId, afterRevision, limit),
     describe: async (workflowId) => {
       const described = await host.processes.describe(workflowId);
-      return described === null || !hidden() ? described : { ...described, running: phase === "inFlight" };
+      return described === null || !hidden() ? described : { ...described, chain: phase === "inFlight" ? ChainState.Running : ChainState.Ended };
     },
   };
   return { host: { ...host, processes }, reached, release: decide };

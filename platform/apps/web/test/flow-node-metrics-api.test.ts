@@ -32,13 +32,14 @@ function availableResult() {
     kind: "available",
     snapshot: {
       definition,
-      population: { processInstances: 3, label: "allRetainedEvidence" },
+      population: { processInstances: 3, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0 },
       flowNodes: [{
         elementId: "Task_A",
         frequency: 3,
         running: 1,
         completed: 2,
         cancelled: 0,
+        stopped: 0,
         completedDuration: {
           sampleCount: 2,
           minimumMs: 10,

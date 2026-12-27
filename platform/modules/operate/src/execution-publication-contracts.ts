@@ -14,7 +14,15 @@ export enum ExecutionPublicationProjectionStatus {
   Healthy = "healthy",
   Gap = "gap",
   Unavailable = "unavailable",
+  /**
+   * The instance was ended outside the engine and can be read no more, so what is retained is the last there is, whole or
+   * not. It is asked for again all the same, and only a page the engine answers or a contradiction ends this.
+   */
+  EndedOutside = "endedOutside",
 }
+
+/** What a reading without a page makes of a projection. */
+export type ExecutionPublicationMark = Exclude<ExecutionPublicationProjectionStatus, ExecutionPublicationProjectionStatus.Healthy>;
 
 export type ExecutionPublicationProjectionImage = Readonly<{
   identity: PublicationIdentity;
@@ -35,12 +43,8 @@ export interface ExecutionPublicationRepository {
     registration: OperateProcessRegistration,
     pages: readonly ExecutionPublicationPage[],
   ): Promise<ExecutionPublicationProjectionImage>;
-  mark(
-    registration: OperateProcessRegistration,
-    status:
-      | ExecutionPublicationProjectionStatus.Gap
-      | ExecutionPublicationProjectionStatus.Unavailable,
-  ): Promise<void>;
+  /** Classifies the retained row by `markedExecutionPublication`. */
+  mark(registration: OperateProcessRegistration, status: ExecutionPublicationMark): Promise<void>;
   page(
     processInstanceId: string,
     request: ExecutionPublicationRequest,

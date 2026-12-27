@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -23,7 +24,9 @@ import {
 import type { FlowNodeMetricsLoadState } from "./flow-node-metrics-load.ts";
 import {
   FlowNodeMetricMode,
+  missingStepsText,
   projectFlowNodeMetrics,
+  stoppedInstanceTexts,
 } from "./flow-node-metrics-projection.ts";
 import styles from "./flow-node-metrics-panel.module.css";
 
@@ -64,6 +67,8 @@ export function FlowNodeMetricsPanel({
       ? projectFlowNodeMetrics(currentLoad.snapshot, mode)
       : null,
   [currentLoad, mode]);
+  const missingSteps = useId();
+  const missingStepsNotice = currentLoad.kind === FlowNodeMetricsLoadStateKind.Available ? missingStepsText(currentLoad.snapshot) : null;
 
   useEffect(() => {
     if (!active) {
@@ -145,6 +150,7 @@ export function FlowNodeMetricsPanel({
             <p>
               <strong>All retained evidence</strong>
               <span>{currentLoad.snapshot.population.processInstances} Process instance{currentLoad.snapshot.population.processInstances === 1 ? "" : "s"}</span>
+              {stoppedInstanceTexts(currentLoad.snapshot).map((text) => <span key={text}>{text}</span>)}
             </p>
             <div className={styles.modes} role="group" aria-label="Process metric mode">
               <Button
@@ -166,6 +172,10 @@ export function FlowNodeMetricsPanel({
             </div>
           </div>
 
+          {missingStepsNotice === null ? null : (
+            <div id={missingSteps} className={styles.missing} role="status">{missingStepsNotice}</div>
+          )}
+
           <DefinitionDiagram
             api={definitionApi}
             definition={definition}
@@ -183,7 +193,10 @@ export function FlowNodeMetricsPanel({
           )}
 
           <div className={styles.tableOwner} data-ui="flow-node-metrics-table-owner">
-            <table aria-label="Process metric values">
+            <table
+              aria-label="Process metric values"
+              {...(missingStepsNotice === null ? {} : { "aria-describedby": missingSteps })}
+            >
               <thead>
                 <tr>
                   <th scope="col" rowSpan={2}>Element ID</th>
@@ -191,6 +204,7 @@ export function FlowNodeMetricsPanel({
                   <th scope="col" rowSpan={2}>Running</th>
                   <th scope="col" rowSpan={2}>Completed</th>
                   <th scope="col" rowSpan={2}>Cancelled</th>
+                  <th scope="col" rowSpan={2}>Stopped</th>
                   <th scope="colgroup" colSpan={4}>Completed duration (ms)</th>
                 </tr>
                 <tr>
@@ -208,6 +222,7 @@ export function FlowNodeMetricsPanel({
                     <td>{metric.running}</td>
                     <td>{metric.completed}</td>
                     <td>{metric.cancelled}</td>
+                    <td>{metric.stopped}</td>
                     {metric.completedDuration === null ? (
                       <td className={styles.noSamples} colSpan={4}>No completed samples</td>
                     ) : (

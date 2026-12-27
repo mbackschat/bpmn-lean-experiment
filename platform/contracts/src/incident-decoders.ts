@@ -35,6 +35,7 @@ import type {
   PublicRetryIncidentInteraction,
 } from "./incidents.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import { decodePublicUnsupportedEntries, decodeUnsupportedIncident } from "./unsupported-entries.js";
 
 /** Decodes one complete public incident identity. */
 export function decodePublicEffectOccurrenceId(
@@ -217,7 +218,8 @@ export function decodePublicIncidentSnapshot(
   value: unknown,
 ): PublicIncidentSnapshot {
   requireObject(value, "public incident snapshot");
-  requireExactKeys(value, "public incident snapshot", ["incidents"]);
+  const hasUnsupported = Object.hasOwn(value, "unsupportedIncidents");
+  requireExactKeys(value, "public incident snapshot", hasUnsupported ? ["incidents", "unsupportedIncidents"] : ["incidents"]);
   const incidentsValue = readOwn(value, "incidents");
   if (!Array.isArray(incidentsValue)) {
     throw new TypeError("public incident snapshot.incidents must be an array");
@@ -237,7 +239,16 @@ export function decodePublicIncidentSnapshot(
       );
     }
   }
-  return { incidents };
+  return {
+    incidents,
+    ...(hasUnsupported
+      ? { unsupportedIncidents: decodePublicUnsupportedEntries(
+          readOwn(value, "unsupportedIncidents"),
+          "public incident snapshot.unsupportedIncidents",
+          decodeUnsupportedIncident,
+        ) }
+      : {}),
+  };
 }
 
 export function decodeIncidentActionResult(value: unknown): IncidentActionResult {
@@ -246,6 +257,7 @@ export function decodeIncidentActionResult(value: unknown): IncidentActionResult
   switch (state) {
     case "committed":
     case "indeterminate":
+    case "outcomeUnknown":
       requireExactKeys(value, "incident action result", [
         "actionId",
         "interaction",

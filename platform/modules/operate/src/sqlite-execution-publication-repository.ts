@@ -24,12 +24,14 @@ import {
   ExecutionPublicationStoredValueError,
 } from "./execution-publication-contracts.js";
 import type {
+  ExecutionPublicationMark,
   ExecutionPublicationProjectionImage,
   ExecutionPublicationRepository,
 } from "./execution-publication-contracts.js";
 import {
   applyExecutionPublicationPage,
   createEmptyExecutionPublicationProjection,
+  markedExecutionPublication,
   projectionIdentityFromRegistration,
 } from "./execution-publication-projection.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
@@ -119,16 +121,15 @@ export class SqliteExecutionPublicationRepository
 
   async mark(
     registration: OperateProcessRegistration,
-    status:
-      | ExecutionPublicationProjectionStatus.Gap
-      | ExecutionPublicationProjectionStatus.Unavailable,
+    status: ExecutionPublicationMark,
   ): Promise<void> {
     this.#transaction(() => {
       this.#requireRegistration(registration);
       const identity = projectionIdentityFromRegistration(registration);
       const prior = this.#read(registration.instance.processInstanceId) ??
         createEmptyExecutionPublicationProjection(identity);
-      if (prior.status !== status) this.#writeHeader({ ...prior, status });
+      const marked = markedExecutionPublication(prior, status);
+      if (marked !== prior) this.#writeHeader(marked);
     });
   }
 
@@ -458,6 +459,7 @@ function requireStatus(value: SQLOutputValue | undefined): ExecutionPublicationP
     case ExecutionPublicationProjectionStatus.Healthy:
     case ExecutionPublicationProjectionStatus.Gap:
     case ExecutionPublicationProjectionStatus.Unavailable:
+    case ExecutionPublicationProjectionStatus.EndedOutside:
       return value;
     default:
       throw new TypeError("stored publication status is invalid");

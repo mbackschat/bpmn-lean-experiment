@@ -6,6 +6,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import {
   FakeActorResolver,
+  OperationsAuthorizationPolicy,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 
@@ -192,15 +193,16 @@ test("projects exact catalog-ordered structured current values without applying 
   };
   const work = new WorkService({
     repository: {
-      listProcessRegistrations: async () => [registration],
+      listNonclosed: async () => [registration],
       recordObservation: async () => undefined,
       getClaim: async () => ({ claimGeneration: 0, claim: null }),
     },
     gateway: {
-      observeOpenWork: async () => ({ status: "open" as const, openUserTasks: [structuredTask] }),
+      observeOpenWork: async () => ({ status: "open" as const, openUserTasks: [structuredTask], unsupportedTasks: [] }),
     },
     actors: new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] }),
     authorization: new TaskAuthorizationPolicy(),
+    operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     catalogs: { readHumanTaskCatalog: async () => catalog },
     limits: { maxProcesses: 10, maxTasks: 10 },
   });
@@ -315,15 +317,16 @@ function createDetailService(
   };
   const work = new WorkService({
     repository: {
-      listProcessRegistrations: async () => [structuredClone(registration)],
+      listNonclosed: async () => [structuredClone(registration)],
       recordObservation: async () => undefined,
       getClaim: async () => ({ claimGeneration: 0, claim: null }),
     },
     gateway: {
-      observeOpenWork: async () => ({ status: "open", openUserTasks: [structuredClone(observedTask)] }),
+      observeOpenWork: async () => ({ status: "open", openUserTasks: [structuredClone(observedTask)], unsupportedTasks: [] }),
     },
     actors: new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] }),
     authorization: new TaskAuthorizationPolicy(),
+    operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     catalogs: { readHumanTaskCatalog: async () => null },
     limits: { maxProcesses: 10, maxTasks: 10 },
   });

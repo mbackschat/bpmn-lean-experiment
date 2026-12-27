@@ -48,7 +48,13 @@ This lifecycle closes the M2 orphan-registration gap, not the direct-start route
 
 An inbox refresh first builds one complete system-visible aggregation equal to the fresh engine-published task sets for every nonclosed confirmed registration. Actor policy is a separate projection over that complete aggregation. The equality oracle runs before policy filtering, so an authorization rule cannot hide a missing producer or task from the engine-to-platform agreement check.
 
-A matching retained engine completion receipt moves a private Process registration to positively closed, after which it needs no task Query. The platform never treats host absence as completion and never silently drops an active or indeterminate registration whose current engine observation is unavailable. Server configuration owns positive `PLATFORM_WORK_MAX_PROCESSES` and `PLATFORM_WORK_MAX_TASKS` ceilings, defaulting to 100 confirmed registrations and 1,000 observed tasks per request. An unresolved nonclosed registration or an exceeded ceiling returns a closed `workSnapshotUnavailable` result rather than a partial system or actor snapshot. M3 therefore has no unstable live-task pagination.
+Three answers of the engine are kept apart (owner, 2026-12-27):
+
+- The instance ended by BPMN: the registration is positively closed and needs no further task Query.
+- The instance stopped without a BPMN end, because the engine halted it or its execution was ended outside the engine: the registration is closed as well, since no task of it can be completed any more. That is no completion: its execution view and the metrics keep its last state with the reason ([host publication](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#host-publication)), and its open steps count neither as running nor as cancelled.
+- The engine has no answer, because it cannot be reached or no longer retains the instance: nothing is decided, and the registration stays indeterminate and counts as one that is not closed.
+
+The platform never treats host absence as completion and never silently drops an active or indeterminate registration whose current engine observation is unavailable. Server configuration owns positive `PLATFORM_WORK_MAX_PROCESSES` and `PLATFORM_WORK_MAX_TASKS` ceilings, defaulting to 100 registrations that are not closed and 1,000 observed tasks per request; a closed registration counts toward neither. An unresolved nonclosed registration or an exceeded ceiling returns a closed `workSnapshotUnavailable` result rather than a partial system or actor snapshot. M3 therefore has no unstable live-task pagination. [What the ceiling counts, and how a list above it recovers](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#registrations-that-count-toward-the-ceiling), is one rule for both lists.
 
 ## Private engine address
 
@@ -58,7 +64,7 @@ Product 1 owns an opaque `EngineProcessWorkLocator` and supplies one with each c
 
 The private locator is stored with the confirmed Product 2 registration and is immutable for that semantic Process identity. Re-recording the same public identity and locator is idempotent; changing either is an integrity failure. The locator, direct-start intent protocol/digest, Memo key/value, Workflow type, Task Queue, and describe result never appear in public contracts, HTTP, browser state, audit, task identity, Process-instance search, or any logger input. Internal diagnostics use the registration identity and classified gateway outcome instead.
 
-The gateway returns only engine public facts and closed host outcomes. If a task Query cannot run, it may resolve a matching retained completed-Process receipt and return `closed`; unresolved absence returns `unknown`, never `closed`. Product 2 does not import Temporal Event History, derive tasks from state differences, construct task occurrences, infer Workflow completion from absence, or reconstruct a Schedule address from its configured base.
+The gateway returns only engine public facts and closed host outcomes. It returns `closed` for an instance that ended by BPMN and for one that stopped without a BPMN end, as long as the engine retains it under the addressed identity; unresolved absence returns `unknown`, never `closed`. Product 2 does not import Temporal Event History, derive tasks from state differences, construct task occurrences, infer Workflow completion from absence, or reconstruct a Schedule address from its configured base.
 
 The private registration classification is a closed state machine:
 
@@ -66,7 +72,7 @@ The private registration classification is a closed state machine:
 |---|---|---|---|
 | newly delivered publication | no observation yet | `indeterminate` | remains registered and must be observed before any snapshot succeeds |
 | `active` or `indeterminate` | successful Query with zero or more exact open tasks | `active` | contributes the exact task set |
-| `active` or `indeterminate` | matching retained completed-Process receipt | `closed` | contributes no task and is not queried again |
+| `active` or `indeterminate` | the retained instance ended by BPMN, or stopped without a BPMN end | `closed` | contributes no task and is not queried again |
 | `active` or `indeterminate` | unresolved `unknown` or infrastructure `unavailable` | `indeterminate` | fails the complete snapshot as `workSnapshotUnavailable` |
 | `closed` | no gateway call | `closed` | contributes no task |
 
@@ -107,6 +113,7 @@ type PublicWorkTask = DeepReadonly<{
 
 type WorkTaskSnapshot = DeepReadonly<{
   tasks: readonly PublicWorkTask[];
+  unsupportedTasks?: readonly [PublicUnsupportedTask, ...PublicUnsupportedTask[]];
 }>;
 ```
 
@@ -119,6 +126,8 @@ The snapshot is sorted by exact Unicode scalar order of hosting Process identity
 The server resolves one `ActorContext` containing a nonempty actor ID and exact group IDs. Requests never choose or override the actor in a body, query, or task identifier. M3 provides a pluggable identity-policy boundary and a configured fake implementation; it selects no authentication provider and makes no authentication-strength claim. Server configuration owns `PLATFORM_FAKE_ACTOR_ID`, defaulting to `demo-user`, and `PLATFORM_FAKE_ACTOR_GROUPS_JSON`, defaulting to `["reviewers"]`. The group value must be a strict JSON array of unique nonempty well-formed Unicode strings with no extra JSON value; malformed, duplicate, empty, or non-string members reject startup. Composition snapshots those values into the fake resolver and no request can alter them.
 
 The system-visible aggregation contains every task in the fresh engine observations. The actor policy then projects it to the public inbox. The selected metadata candidate group governs claim eligibility. The default fake policy shows eligible unclaimed tasks and the current actor's claims, hides ineligible tasks and another actor's claims, and hides metadata-free tasks. Focused evidence must separately prove the system aggregation still contains eligible, ineligible, and metadata-free tasks before filtering. A metadata-free task is never claimable or form-completable through this contract. Metadata does not become an engine completion precondition.
+
+The engine admits User Tasks this contract cannot carry: with an assignee, candidate users, several candidate groups, a form key, several form fields, a form without a candidate group, a field type other than `string` and `boolean`, or a group or field name outside the contract's form. One such task does not keep the others from the inbox (owner, 2026-12-27). An actor of the operations group gets `unsupportedTasks` exactly when there is one: the hosting instance, the Process instance and element of the step, and a fixed reason, but no value of the task. The inbox lists them below its tasks and is never called empty while there is one. Everyone else gets no hint of it, and the task can be neither read nor claimed. The [incident specification](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#incidents-product-2-cannot-present) names the one owner of the classification. Notices count toward the task ceiling. A damaged task is no notice: one keeps the whole inbox unavailable, for everyone, as [one damaged incident](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#incidents-product-2-cannot-present) does with the incident list.
 
 Every task read and previously unseen mutation applies the same actor projection immediately before its repository operation. The only exception is the exact retained claim, release, or completion action lookup defined below: it validates the bound actor and content before any current-task refresh. A task already claimed by another actor, an ineligible task, and a metadata-free task are all policy-hidden and return 404 without revealing which condition applied. A true two-actor race may pass the policy while both observe the task as unclaimed; the claim compare-and-set loser then receives 409. Once the winning claim is visible in a later fresh projection, the other actor receives 404 instead.
 
@@ -327,7 +336,7 @@ Audit paging uses an opaque insertion cursor and exact filters for actor ID, tas
 
 ## Persistence and concurrency
 
-Product 2 persists only confirmed Process registrations with their private locators and positive active, closed, or indeterminate observation classification, plus claims, completion actions, durable audit-outbox items, delivery acknowledgements, and audit. `closed` requires a matching engine receipt. It may cache the latest task snapshot for one request, but a cached task row is never semantic authority and is never returned as current without a fresh successful engine observation.
+Product 2 persists only confirmed Process registrations with their private locators and positive active, closed, or indeterminate observation classification, plus claims, completion actions, durable audit-outbox items, delivery acknowledgements, and audit. `closed` requires that the engine retains the instance and tells that it ended or stopped. It may cache the latest task snapshot for one request, but a cached task row is never semantic authority and is never returned as current without a fresh successful engine observation.
 
 Independent database connections must serialize two-actor claims on the complete task occurrence. Exactly one claimant wins. Equivalent same-actor retries converge. Release and reclaim advance the durable generation, so an old release cannot affect a later claim. A single active-action slot serializes distinct completion action IDs before the host boundary; only the winning reservation may call the engine. Product 2 records the returned committed or rejected outcome without rewriting it. Work-state and outbox rows are inspected independently from audit rows in crash evidence so neither store acts as the other's oracle.
 

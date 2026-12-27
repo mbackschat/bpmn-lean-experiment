@@ -19,7 +19,6 @@ import { OperateIncidentIntegrityError } from "./incident-contracts.js";
 import type { IncidentAggregationService } from "./incident-aggregation-service.js";
 import type { IncidentActionAuditOutboxService } from "./incident-audit-outbox-service.js";
 import {
-  isAuditableIncident,
   requireNonemptyString,
   sameJson,
   snapshotAuditEvent,
@@ -68,6 +67,14 @@ export type IncidentActionRecoveryResult =
     }>
   | Readonly<{ kind: "retry"; reason: "reservedAuditPending" }>;
 
+/** What is known of the submissions of one action before the present one. */
+const EarlierSubmission = Object.freeze({
+  None: "none",
+  Uncertain: "uncertain",
+} as const);
+
+type EarlierSubmission = typeof EarlierSubmission[keyof typeof EarlierSubmission];
+
 type IncidentMutationSuccess = Extract<IncidentMutationResult, { kind: "result" }>;
 
 /** Coordinates durable exact binding, reserved-audit delivery, and Product 1 submission. */
@@ -96,7 +103,6 @@ export class IncidentMutationService {
       }
       return this.#requestedResult(retained);
     }
-    if (!isAuditableIncident(interaction.incidentId)) return { kind: "conflict" };
 
     const snapshot = await this.#options.aggregation.currentSnapshot();
     const matches = snapshot.incidents.flatMap((current) =>
@@ -143,11 +149,12 @@ export class IncidentMutationService {
   ): Promise<IncidentMutationSuccess> {
     switch (this.#options.deliveryMode ?? IncidentMutationDeliveryMode.Immediate) {
       case IncidentMutationDeliveryMode.Immediate:
-        return this.#advance(action);
+        return this.#advance(action.binding.actionId);
       case IncidentMutationDeliveryMode.BackgroundRecovery:
         switch (action.state) {
           case "committed":
           case "rejected":
+          case "outcomeUnknown":
             return { kind: "result", result: requireResult(action) };
           case "reserved":
           case "submitting":
@@ -177,11 +184,7 @@ export class IncidentMutationService {
   /** Replays only already-bound submitting or indeterminate work after restart. */
   async reconcileRetained(actionId: string): Promise<IncidentMutationResult> {
     await this.#options.outbox.reconcileAll();
-    const retained = await this.#options.repository.get(actionId);
-    if (retained?.binding.actionId !== actionId) {
-      throw new OperateIncidentIntegrityError("incident action is not stored under its own identity");
-    }
-    return this.#advance(retained);
+    return this.#advance(actionId);
   }
 
   /** Prepares one lease-fenced shared-worker step without mutating PostgreSQL. */
@@ -189,12 +192,24 @@ export class IncidentMutationService {
     actionIdValue: string,
     attempt: IncidentActionRecoveryAttempt,
   ): Promise<IncidentActionRecoveryResult> {
-    const actionId = requireNonemptyString(actionIdValue, "actionId");
+    return this.#prepareRecovery(
+      requireNonemptyString(actionIdValue, "actionId"),
+      attempt,
+      EarlierSubmission.Uncertain,
+    );
+  }
+
+  async #prepareRecovery(
+    actionId: string,
+    attempt: IncidentActionRecoveryAttempt,
+    earlier: EarlierSubmission,
+  ): Promise<IncidentActionRecoveryResult> {
     const retained = await this.#options.repository.get(actionId);
     if (retained === null) return completeWithoutMutation();
     switch (retained.state) {
       case "committed":
       case "rejected":
+      case "outcomeUnknown":
         return completeWithoutMutation();
       case "reserved":
       case "submitting":
@@ -211,16 +226,22 @@ export class IncidentMutationService {
         const recovery = this.#requireRecovery();
         switch (retained.state) {
           case "reserved":
-          case "indeterminate":
+          case "indeterminate": {
+            let moved = false;
             return {
               kind: "submission",
               apply: async (session) => {
-                await recovery.applyRecoverySubmission(session, retained);
+                moved = await recovery.applyRecoverySubmission(session, retained);
               },
-              continue: () => this.prepareRecoveryCandidate(actionId, attempt),
+              continue: () => this.#prepareRecovery(
+                actionId,
+                attempt,
+                moved && retained.state === "reserved" ? EarlierSubmission.None : EarlierSubmission.Uncertain,
+              ),
             };
+          }
           case "submitting": {
-            const result = await this.#requestOutcome(retained.binding, attempt);
+            const result = await this.#requestOutcome(retained.binding, earlier, attempt);
             const auditEvent = snapshotAuditEvent(
               this.#audit(retained.binding, result.state),
             );
@@ -241,35 +262,50 @@ export class IncidentMutationService {
     }
   }
 
-  async #advance(
-    action: StoredIncidentAction,
-  ): Promise<IncidentMutationSuccess> {
+  /** Takes an action as far as the engine answers. Requests that meet share one submission, so each knows what went before. */
+  #advance(actionId: string): Promise<IncidentMutationSuccess> {
+    const active = this.#active.get(actionId);
+    if (active !== undefined) return active;
+    const tracked = this.#advanceOwned(actionId).finally(() => {
+      if (this.#active.get(actionId) === tracked) this.#active.delete(actionId);
+    });
+    this.#active.set(actionId, tracked);
+    return tracked;
+  }
+
+  async #advanceOwned(actionId: string): Promise<IncidentMutationSuccess> {
+    const action = await this.#options.repository.get(actionId);
+    if (action?.binding.actionId !== actionId) {
+      throw new OperateIncidentIntegrityError("incident action is not stored under its own identity");
+    }
     switch (action.state) {
       case "committed":
       case "rejected":
+      case "outcomeUnknown":
         return { kind: "result", result: requireResult(action) };
       case "submitting":
-        return this.#submitOnce(action.binding);
+        return this.#submitOwned(action.binding, EarlierSubmission.Uncertain);
       case "reserved":
       case "indeterminate":
         break;
     }
-    const submission = await this.#options.repository.beginSubmission(
-      action.binding.actionId,
-      action.binding,
-    );
+    const submission = await this.#options.repository.beginSubmission(actionId, action.binding);
     switch (submission.kind) {
       case "conflict":
         throw new OperateIncidentIntegrityError("incident action changed before submission");
       case "acquired":
-        return this.#submitOnce(submission.action.binding);
+        return this.#submitOwned(
+          submission.action.binding,
+          submission.from === "reserved" ? EarlierSubmission.None : EarlierSubmission.Uncertain,
+        );
       case "retained":
         switch (submission.action.state) {
           case "committed":
           case "rejected":
+          case "outcomeUnknown":
             return { kind: "result", result: requireResult(submission.action) };
           case "submitting":
-            return this.#submitOnce(submission.action.binding);
+            return this.#submitOwned(submission.action.binding, EarlierSubmission.Uncertain);
           case "reserved":
           case "indeterminate":
             throw new OperateIncidentIntegrityError("incident action retained an impossible submission state");
@@ -277,25 +313,11 @@ export class IncidentMutationService {
     }
   }
 
-  #submitOnce(
-    binding: IncidentActionBinding,
-  ): Promise<IncidentMutationSuccess> {
-    const active = this.#active.get(binding.actionId);
-    if (active !== undefined) return active;
-    const submitted = this.#submitOwned(binding);
-    const tracked = submitted.finally(() => {
-      if (this.#active.get(binding.actionId) === tracked) {
-        this.#active.delete(binding.actionId);
-      }
-    });
-    this.#active.set(binding.actionId, tracked);
-    return tracked;
-  }
-
   async #submitOwned(
     binding: IncidentActionBinding,
+    earlier: EarlierSubmission,
   ): Promise<IncidentMutationSuccess> {
-    const result = await this.#requestOutcome(binding);
+    const result = await this.#requestOutcome(binding, earlier);
     const recorded = await this.#options.repository.recordOutcome(
       binding,
       result,
@@ -311,8 +333,13 @@ export class IncidentMutationService {
     }
   }
 
+  /**
+   * A refusal tells how the first and only submission ended. After an uncertain one it tells only that the engine does not
+   * remember a commit: its memory of an instance's inputs is bounded, so the earlier submission may still have committed.
+   */
   async #requestOutcome(
     binding: IncidentActionBinding,
+    earlier: EarlierSubmission,
     attempt?: IncidentActionRecoveryAttempt,
   ): Promise<IncidentActionResult> {
     const ask = () => this.#options.gateway.submitIncidentOperation({
@@ -321,10 +348,13 @@ export class IncidentMutationService {
       stimulus: stimulusFor(binding),
     });
     try {
-      return classifyEngineResult(
+      const result = classifyEngineResult(
         attempt === undefined ? await ask() : await answerWithinAttempt(ask, attempt),
         binding,
       );
+      return result.state === "rejected" && earlier === EarlierSubmission.Uncertain
+        ? { state: "outcomeUnknown", actionId: result.actionId, interaction: result.interaction }
+        : result;
     } catch {
       return indeterminateResult(binding);
     }

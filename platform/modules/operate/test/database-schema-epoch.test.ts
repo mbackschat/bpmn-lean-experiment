@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -17,7 +17,7 @@ test("sets an independent epoch on a fresh Process-instance database", async () 
 
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 5);
+      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 6);
       assert.deepEqual(
         database.prepare(`
           SELECT name FROM sqlite_schema
@@ -89,6 +89,20 @@ test("rejects prior, unknown, and corrupt schemas before reading rows", async ()
         (error: unknown) =>
           error instanceof OperateSchemaResetRequiredError,
       );
+    });
+  }
+});
+
+test("refuses a store of each earlier epoch as it is, although its tables look alike", async () => {
+  for (const epoch of [4, 5]) {
+    await withDatabaseFile(async (databaseFile) => {
+      new SqliteProcessInstanceRepository(databaseFile).close();
+      const earlier = new DatabaseSync(databaseFile);
+      earlier.exec(`PRAGMA user_version = ${epoch}`);
+      earlier.close();
+      const before = await readFile(databaseFile);
+      assert.throws(() => new SqliteProcessInstanceRepository(databaseFile), OperateSchemaResetRequiredError);
+      assert.ok(before.equals(await readFile(databaseFile)), `epoch ${epoch} is left byte for byte`);
     });
   }
 });

@@ -6,6 +6,8 @@ import type { FlowNodeMetricsSnapshot } from "@bpmn-lean/platform-contracts";
 import {
   FlowNodeMetricMode,
   projectFlowNodeMetrics,
+  missingStepsText,
+  stoppedInstanceTexts,
 } from "../src/flow-node-metrics-projection.ts";
 
 const snapshot = {
@@ -24,13 +26,14 @@ const snapshot = {
     sourceOverlay: null,
     startCapabilities: { messageStarts: [], timerStarts: [] },
   },
-  population: { processInstances: 3, label: "allRetainedEvidence" },
+  population: { processInstances: 3, label: "allRetainedEvidence", stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0 },
   flowNodes: [{
     elementId: "Task_A",
     frequency: 3,
     running: 1,
     completed: 2,
     cancelled: 0,
+    stopped: 0,
     completedDuration: {
       sampleCount: 2,
       minimumMs: 10,
@@ -43,6 +46,7 @@ const snapshot = {
     running: 0,
     completed: 0,
     cancelled: 1,
+    stopped: 0,
     completedDuration: null,
   }],
 } as const satisfies FlowNodeMetricsSnapshot;
@@ -78,4 +82,18 @@ test("one shared projection makes badge and table disagreement impossible", () =
       }
     }
   }
+});
+
+test("names the stopped instances by reason and leaves out a reason that stopped none", () => {
+  const stopped = { stoppedByEngine: 2, endedOutsideEngine: 0, stoppedUnknown: 1 };
+  assert.deepEqual(stoppedInstanceTexts({ ...snapshot, population: { ...snapshot.population, stopped } }),
+    ["Stopped by the engine: 2", "Stopped, reason unknown: 1"]);
+  assert.deepEqual(stoppedInstanceTexts(snapshot), []);
+});
+
+test("says that every step number is incomplete while instances add no steps", () => {
+  const missing = (withoutSteps: number) => missingStepsText({ ...snapshot, population: { ...snapshot.population, withoutSteps } });
+  assert.equal(missing(0), null);
+  assert.equal(missing(1), "Every number below is incomplete: it leaves out 1 stopped Process instance, whose steps could not be read in full before the end.");
+  assert.match(missing(2)!, /leaves out 2 stopped Process instances,/u);
 });

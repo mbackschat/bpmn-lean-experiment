@@ -4,6 +4,7 @@ import {
 import type {
   IncidentActionRequest,
   IncidentActionResult,
+  IncidentAuditOutcome,
   PublicIncident,
 } from "@bpmn-lean/platform-contracts";
 
@@ -16,6 +17,8 @@ export const IncidentActionView = {
   Indeterminate: "indeterminate",
   RejectedCurrent: "rejectedCurrent",
   RejectedNoLongerCurrent: "rejectedNoLongerCurrent",
+  OutcomeUnknown: "outcomeUnknown",
+  OutcomeUnknownNoLongerCurrent: "outcomeUnknownNoLongerCurrent",
 } as const;
 
 export type IncidentActionView =
@@ -82,11 +85,25 @@ export class IncidentActionOperation {
       this.#retained = null;
       return { ...retained, state: "refused", code: cause.code, reason: cause.message };
     }
-    if (result.state === "committed" || result.state === "rejected") {
-      this.#retained = null;
-    }
+    if (result.state !== "indeterminate") this.#retained = null;
     return result;
   }
+}
+
+/** What an operator is told of an action that may have taken effect or not, on its page and in every audit. */
+export const unknownIncidentOutcomeText =
+  "The engine's answer was lost and is no longer held, so the action may have taken effect. Look at the step's current state.";
+
+export function unknownIncidentActionMessage(
+  result: Readonly<{ actionId: string; interaction: IncidentActionRequest }>,
+): string {
+  const { actionId, interaction } = result;
+  return `The outcome of ${incidentActionLabel(interaction.kind)} action ${actionId} on generation ${interaction.incidentId.generation} is unknown. ${unknownIncidentOutcomeText}`;
+}
+
+/** An audited outcome by its public name, and one that names no effect with what it means. */
+export function auditedIncidentOutcomeLabel(outcome: IncidentAuditOutcome): string {
+  return outcome === "outcomeUnknown" ? `${outcome}. ${unknownIncidentOutcomeText}` : outcome;
 }
 
 export function refusedIncidentActionMessage(refusal: IncidentActionRefusal): string {
@@ -107,7 +124,7 @@ function refusalAdvice(code: IncidentActionRefusal["code"]): string {
 }
 
 export type EndedIncidentActionNotice = Readonly<{ message: string }> & (
-  | Readonly<{ currentness: "checking" | "unavailable" }>
+  | Readonly<{ currentness: "checking" | "over" | "unavailable" }>
   | Readonly<{ currentness: "current"; incident: PublicIncident }>
 );
 
@@ -121,6 +138,13 @@ export async function* endedIncidentActionNotices(
   try {
     incident = await readIncident();
   } catch (cause: unknown) {
+    if (cause instanceof IncidentOperationsApiError && cause.code === "notFound") {
+      yield {
+        message: `${ended} This incident is no longer current. If the step failed again, Incidents lists that failure as a new generation.`,
+        currentness: "over",
+      };
+      return;
+    }
     const reason = cause instanceof Error ? cause.message : "Unknown incident operation failure";
     yield { message: `${ended} The current incident could not be confirmed. ${reason}`, currentness: "unavailable" };
     return;
@@ -150,6 +174,10 @@ export function incidentActionView(
       return result.engineResult.kind === "processClosed" || !incidentStillPublished
         ? IncidentActionView.RejectedNoLongerCurrent
         : IncidentActionView.RejectedCurrent;
+    case "outcomeUnknown":
+      return incidentStillPublished
+        ? IncidentActionView.OutcomeUnknown
+        : IncidentActionView.OutcomeUnknownNoLongerCurrent;
   }
 }
 

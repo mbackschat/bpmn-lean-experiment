@@ -21,6 +21,7 @@ const workflows = { ...await load("workflows") as object } as ConstructorParamet
 const { createHostActivities } = await load("activities") as typeof import("../src/activities.ts");
 const { PopulationClient, ProcessClient, processInstanceWorkflowId } = await load("client") as typeof import("../src/client.ts");
 const { createMemoryProcessHost } = await load("memory-host") as typeof import("../src/memory-host.ts");
+const { ChainState } = await load("process-port") as typeof import("../src/process-port.ts");
 const { EffectResultKind } = await load("port") as typeof import("../src/port.ts");
 const { populationStartedUpdate, RunKind, Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
 
@@ -80,7 +81,7 @@ function overTemporal(): Hosts & { readonly temporal: TemporalStandIn } {
 function inMemory(): Hosts {
   const processes = createMemoryProcessHost({ taskQueue: "q", now: () => 0 });
   return { processes, population: processes.population("P", config), ask: (call) => call(),
-    running: async (workflowId) => (await processes.describe(workflowId))?.running };
+    running: async (workflowId) => (await processes.describe(workflowId))?.chain === ChainState.Running };
 }
 
 const hosts = [["over Temporal", overTemporal], ["in memory", inMemory]] as const;

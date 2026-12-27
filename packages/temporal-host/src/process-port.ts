@@ -57,14 +57,39 @@ export function populationStarted(memo: Readonly<Record<string, JsonValue>> | nu
     : null;
 }
 
-/** A chain as Temporal retains it; `running` is false once the chain has ended, however it ended. */
+/** How a chain stands on Temporal, which says nothing of the instance: that may have ended or halted in a chain that runs. */
+export enum ChainState {
+  Running = "running",
+  /** It closed by itself, or by a failure, a time limit or a cancellation, whose status does not tell whose doing it was. */
+  Ended = "ended",
+  /**
+   * It was terminated, which the host never does. That need be nobody's act: the server terminates a Run itself once its
+   * history passes the hard limit (`enforceHistorySizeCheck`).
+   */
+  EndedOutside = "endedOutside",
+}
+
+/**
+ * The chain was terminated (`ChainState.EndedOutside`) and its last Run answers no Query: what a reader has of it is all
+ * there is. That lasts unless somebody resets the chain, or a Worker that can run it again answers, so a later reading may
+ * succeed.
+ */
+export class EndedUnreadableError extends Error {
+  override readonly name = "EndedUnreadableError";
+
+  constructor(workflowId: string, cause: unknown) {
+    super(`the chain ${workflowId} was terminated and answers no Query`, { cause });
+  }
+}
+
+/** A chain as Temporal retains it. */
 export interface ProcessDescription {
   readonly workflowId: string;
   /** The chain's first Run, as its own snapshot names it (`HostSnapshot.firstRunId`). */
   readonly firstRunId: string;
   readonly workflowType: string;
   readonly taskQueue: string;
-  readonly running: boolean;
+  readonly chain: ChainState;
   readonly memo: Readonly<Record<string, JsonValue>> | null;
 }
 
@@ -85,6 +110,7 @@ export interface ProcessHost {
   deliver(workflowId: string, stimulus: JsonValue, updateId?: string): Promise<CommandResult>;
   observation(workflowId: string): Promise<JsonValue>;
   hostView(workflowId: string): Promise<HostSnapshot>;
+  /** Throws `EndedUnreadableError` for a chain that was terminated and answers no more. */
   publication(workflowId: string, afterRevision: number, limit?: number): Promise<PublicationPage>;
   /** `null` when Temporal retains no chain under the Workflow ID. */
   describe(workflowId: string): Promise<ProcessDescription | null>;

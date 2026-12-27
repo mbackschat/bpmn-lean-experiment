@@ -24,6 +24,7 @@ import {
   workAuditPath,
   workTaskClaimPath,
   workTaskCompletionPath,
+  workTaskPath,
   workTasksPath,
 } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReport } from "@bpmn-lean/platform-contracts";
@@ -295,58 +296,62 @@ test("reports an unexpected request failure through the composed reporter while 
   }
 });
 
-test("reports a task Product 2 cannot present as its own failure, never as the caller's", async () => {
-  const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-unpresentable-task-"));
-  const port = await allocatePort();
-  const origin = `http://127.0.0.1:${port}`;
-  const reports: InternalFailureReport[] = [];
-  const base = platformConfig(origin, port, dataDirectory);
+test("lists and claims the readable tasks beside one Product 2 cannot present, which only operations are told of", async () => {
   const profile = JSON.parse(await readFile(profilePath, "utf8")) as Readonly<{ id: string; bpmn: Readonly<{ relationships: string[] }> }>;
-  const runtime = await createPlatformServer(
-    { ...base, engineDeployment: { ...base.engineDeployment, profiles: { [profile.id]: profile.bpmn.relationships } } },
-    {
-      engineHostRuntime: createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic" }),
-      reportInternalFailure: (report) => reports.push(report),
-    },
-  );
-  try {
-    await runtime.listen();
-    const deploy = await fetch(`${origin}/api/v1/definitions?sourceId=assigned.bpmn&semanticProfile=${profile.id}`, {
-      method: "POST",
-      headers: { "content-type": "application/bpmn+xml" },
-      body: `<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="Assigned" targetNamespace="urn:test:assigned">
-        <bpmn:process id="Assigned_Process" isExecutable="true">
-          <bpmn:startEvent id="Start"/><bpmn:userTask id="Review" name="Review" camunda:assignee="mary"/><bpmn:endEvent id="End"/>
-          <bpmn:sequenceFlow id="In" sourceRef="Start" targetRef="Review"/><bpmn:sequenceFlow id="Out" sourceRef="Review" targetRef="End"/>
-        </bpmn:process>
-      </bpmn:definitions>`,
-      signal: AbortSignal.timeout(2_000),
-    });
-    assert.equal(deploy.status, 201, await deploy.clone().text());
-    const start = await fetch(`${origin}${definitionVersionStartPath("Assigned_Process", 1)}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ initialVariables: [] }),
-      signal: AbortSignal.timeout(2_000),
-    });
-    assert.equal(start.status, 201, await start.clone().text());
-    assert.equal(reports.length, 0);
+  for (const fakeActorGroups of [["reviewers", "operators"], ["reviewers"]]) {
+    const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-unpresentable-task-"));
+    const port = await allocatePort();
+    const origin = `http://127.0.0.1:${port}`;
+    const reports: InternalFailureReport[] = [];
+    const base = platformConfig(origin, port, dataDirectory);
+    const runtime = await createPlatformServer(
+      { ...base, fakeActorGroups, engineDeployment: { ...base.engineDeployment, profiles: { [profile.id]: profile.bpmn.relationships } } },
+      { engineHostRuntime: createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic" }), reportInternalFailure: (report) => reports.push(report) },
+    );
+    const send = async (method: string, path: string, body?: string, contentType = "application/json") => {
+      const response = await fetch(`${origin}${path}`, {
+        method,
+        ...(body === undefined ? {} : { headers: { "content-type": contentType }, body }),
+        signal: AbortSignal.timeout(2_000),
+      });
+      return { status: response.status, body: await response.json() as unknown };
+    };
+    const startWith = async (processId: string, assignment: string): Promise<string> => {
+      const deployed = await send("POST", `/api/v1/definitions?sourceId=${processId}.bpmn&semanticProfile=${profile.id}`, `<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="Definitions" targetNamespace="urn:test:assignment">
+          <bpmn:process id="${processId}" isExecutable="true">
+            <bpmn:startEvent id="Start"/><bpmn:userTask id="Review" name="Review" ${assignment}/><bpmn:endEvent id="End"/>
+            <bpmn:sequenceFlow id="In" sourceRef="Start" targetRef="Review"/><bpmn:sequenceFlow id="Out" sourceRef="Review" targetRef="End"/>
+          </bpmn:process>
+        </bpmn:definitions>`, "application/bpmn+xml");
+      assert.equal(deployed.status, 201, JSON.stringify(deployed.body));
+      const started = await send("POST", definitionVersionStartPath(processId, 1), JSON.stringify({ initialVariables: [] }));
+      assert.equal(started.status, 201, JSON.stringify(started.body));
+      return (started.body as Readonly<{ instance: Readonly<{ processInstanceId: string }> }>).instance.processInstanceId;
+    };
+    try {
+      await runtime.listen();
+      const assigned = await startWith("Assigned_Process", `camunda:assignee="mary"`);
+      const readable = await startWith("Readable_Process", `camunda:candidateGroups="reviewers"`);
 
-    const response = await fetch(`${origin}${workTasksPath()}`, { signal: AbortSignal.timeout(2_000) });
+      const listed = await send("GET", workTasksPath());
+      assert.equal(listed.status, 200, JSON.stringify(listed.body));
+      const { tasks, unsupportedTasks } = decodeWorkTaskSnapshot(listed.body);
+      assert.deepEqual(tasks.map(({ task }) => task.id.processInstanceId), [readable]);
+      assert.deepEqual(unsupportedTasks?.map(({ hostingInstance, entry }) => [hostingInstance.processInstanceId, entry]),
+        fakeActorGroups.includes("operators")
+          ? [[assigned, { processInstanceId: assigned, elementId: "Review", reason: "assignee" }]]
+          : undefined);
+      assert.equal(JSON.stringify(listed.body).includes("mary"), false);
 
-    assert.equal(response.status, 500);
-    assert.deepEqual(await response.json(), {
-      error: { code: "internalFailure", message: "The Work request could not be completed." },
-    });
-    assert.deepEqual(reports.map(({ route, method, path }) => [route, method, path]), [["WorkHttpRoutes", "GET", workTasksPath()]]);
-    const { error } = reports[0]!;
-    assert.ok(error instanceof DiagnosedFailure && error.cause instanceof DiagnosedFailure);
-    assert.equal(error.diagnosis, FailureDiagnosis.OpenTasksUnreadable);
-    assert.equal(error.cause.diagnosis, FailureDiagnosis.TaskAssignee);
-    assert.notEqual(error.processInstanceId, undefined);
-  } finally {
-    await runtime.close();
-    await rm(dataDirectory, { recursive: true, force: true });
+      const claimed = await send("PUT", workTaskClaimPath(tasks[0]!.task.id), JSON.stringify({ actionId: "claim-1", expectedGeneration: 0 }));
+      assert.equal(claimed.status, 201, JSON.stringify(claimed.body));
+      const hidden = await send("GET", workTaskPath({ processInstanceId: assigned, elementId: "Review", activation: 1 }));
+      assert.equal(hidden.status, 404);
+      assert.deepEqual(reports, []);
+    } finally {
+      await runtime.close();
+      await rm(dataDirectory, { recursive: true, force: true });
+    }
   }
 });
 

@@ -19,6 +19,8 @@ import { createMemoryProcessHost, type MemoryProcessHost } from "@bpmn-lean/temp
 import type { EngineServedRequirements } from "./definition.js";
 import { engineHostConfig, type EngineHost } from "./host.js";
 
+export { ChainState, EndedUnreadableError } from "@bpmn-lean/temporal-host/host";
+
 /**
  * A Schedule host that keeps what it was asked to do and fires an action only when its test says so (`fire`), through
  * the population as the firing Workflow does; `stored` decides what `describe` reports.
@@ -174,3 +176,5 @@ export function createMemoryEngineHost(options: MemoryEngineHostOptions = {}): M
     effectStartToCloseMs,
   };
 }
+
+export { EngineObservationIntegrityError, engineObservation, engineVariables } from "./open-waits.js";

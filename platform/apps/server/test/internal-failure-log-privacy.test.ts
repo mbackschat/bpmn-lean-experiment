@@ -43,7 +43,8 @@ test("a stored SQLite value never reaches the log line of the request it fails",
     });
     first.close();
     const database = new DatabaseSync(databaseFile);
-    database.prepare("UPDATE work_audit_events SET event_json = ?").run(`{"${marker}":?}`);
+    // It names the actor the search filters by, so the search gets as far as reading it.
+    database.prepare("UPDATE work_audit_events SET event_json = ?").run(`{"actorId":"actor-1","${marker}":?}`);
     database.close();
     const repository = new SqliteAuditRepository(databaseFile);
     try {
@@ -92,6 +93,8 @@ test("a stored PostgreSQL value never reaches the log line of the snapshot it ma
     materialized_through: 1,
     succeeded_count: 1,
     item_count: 1,
+    open_item_count: 1,
+    closed_content_count: 0,
     actual_succeeded_count: 1,
     actual_observed_after_at: null,
     item_state: "succeeded",
@@ -99,6 +102,7 @@ test("a stored PostgreSQL value never reaches the log line of the snapshot it ma
     current_population_ordinal: 1,
     item_observed_at: new Date(999),
     item_process_instance_id: columns.process_instance_id,
+    unsupported_incidents_json: "[]",
     incident_json: `{"${marker}":?}`,
   };
   const reader = new PostgresqlIncidentSnapshotReader({
@@ -168,7 +172,7 @@ test("nothing a thrown value says of itself reaches the line, however it is thro
     assigned({ diagnosis: marker, processInstanceId: marker }),
     new AggregateError([new Error(marker)], marker),
     unreadable,
-    Object.assign(new DiagnosedFailure(FailureDiagnosis.TaskAssignee), { diagnosis: marker }),
+    Object.assign(new DiagnosedFailure(FailureDiagnosis.OpenTasksUnreadable), { diagnosis: marker }),
   ];
   for (const thrown of values) {
     for (const error of [thrown, new Error(marker, { cause: thrown }), new DiagnosedFailure(FailureDiagnosis.OpenTasksUnreadable, { cause: thrown })]) {

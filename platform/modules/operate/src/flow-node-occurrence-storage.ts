@@ -349,6 +349,7 @@ function requireExecutionStatus(row: PostgresqlRow): ExecutionPublicationProject
     case ExecutionPublicationProjectionStatus.Healthy:
     case ExecutionPublicationProjectionStatus.Gap:
     case ExecutionPublicationProjectionStatus.Unavailable:
+    case ExecutionPublicationProjectionStatus.EndedOutside:
       return row.execution_status;
     default:
       throw new TypeError("stored E1 status is invalid");
@@ -360,6 +361,7 @@ function requireOccurrenceStatus(row: PostgresqlRow): FlowNodeOccurrenceProjecti
     case FlowNodeOccurrenceProjectionStatus.Healthy:
     case FlowNodeOccurrenceProjectionStatus.Gap:
     case FlowNodeOccurrenceProjectionStatus.Unavailable:
+    case FlowNodeOccurrenceProjectionStatus.EndedOutside:
       return row.occurrence_status;
     default:
       throw new TypeError("stored occurrence status is invalid");

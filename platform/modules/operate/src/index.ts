@@ -75,11 +75,13 @@ export type {
 export { FlowNodeMetricsAggregationService } from "./flow-node-metrics-aggregation-service.js";
 export type {
   FlowNodeMetricsAggregationServiceOptions,
+  FlowNodeMetricsAnswer,
   FlowNodeMetricsDefinitionReference,
   FlowNodeMetricsDefinitionResolver,
 } from "./flow-node-metrics-aggregation-service.js";
 export { FlowNodeMetricsHttpRoutes } from "./flow-node-metrics-http-routes.js";
 export {
+  flowNodeMetricsAnswer,
   PostgresqlFlowNodeMetricsReader,
 } from "./postgresql-flow-node-metrics-reader.js";
 export type {
@@ -134,6 +136,7 @@ export type {
 } from "./incident-contracts.js";
 export {
   OperateSchemaResetRequiredError,
+  operateSqliteStore,
 } from "./database-schema-epoch.js";
 export { ProcessInstanceHttpRoutes } from "./process-instance-http-routes.js";
 export { IncidentHttpRoutes } from "./incident-http-routes.js";

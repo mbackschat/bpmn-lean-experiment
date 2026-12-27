@@ -8,6 +8,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import {
   FakeActorResolver,
+  OperationsAuthorizationPolicy,
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 import {
@@ -80,6 +81,7 @@ if (baseUrl === undefined) {
           observeOpenWork: async () => ({
             status: "open",
             openUserTasks: [structuredClone(task)],
+            unsupportedTasks: [],
           }),
         },
         catalogs: { readHumanTaskCatalog: async () => null },
@@ -102,6 +104,7 @@ if (baseUrl === undefined) {
       }),
       actors,
       authorization,
+      operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     });
     const currentTasks = new Map<string, PublicWorkTask["task"]>([
       ["other-host", openTask("other-host")],

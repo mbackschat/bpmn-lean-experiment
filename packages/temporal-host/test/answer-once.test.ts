@@ -184,6 +184,24 @@ test("the ledger holds commits under a content's name alone, the oldest yielding
   assert.equal(ledger.carriedInputs(widest, ledger.inputLedgerReserveBytes * 65 / 64 - 1).length, ledger.inputLedgerReserve);
 });
 
+for (const [when, scheduler] of [["before", {}], ["after", rolling]] as const) {
+  test(`an input that committed and yielded in its chain's memory is refused when sent again ${when} the next rollover`, async () => {
+    const first = await begun({ ...rolling, loses: ({ label }) => label === "answer of command W" });
+    await assert.rejects(first.once(completing("T1")), "the answer is lost");
+    await first.temporal.settle();
+    const args = first.temporal.run("W")!.args as { readonly carry: { inputs: readonly RecordedInput[] } };
+    assert.deepEqual(args.carry.inputs.map(([name]) => name), [inputUpdateId("command", completing("T1"))], "it committed");
+    // As many inputs later as the chain remembers beside it; the next one makes it yield.
+    args.carry.inputs = [...args.carry.inputs, ...recorded(ledger.inputLedgerCapacity - 1)];
+    const { temporal, once } = await begun(scheduler, waiting, args);
+    const { ordinal } = temporal.run("W")!;
+    committed(await once(completing("T2")));
+    await temporal.settle();
+    assert.equal(temporal.run("W")!.ordinal > ordinal, when === "after");
+    assert.equal((await once(completing("T1"))).outcome, "rejected");
+  });
+}
+
 test("a chain that fills its continuation argument still takes its input and rolls over with the newest names", async () => {
   const { program: large, inputs, last } = await fx.continuationCase();
   const filling = { program: large, config: { ...waiting.config, historyEventBudget: 1 }, start: inputs[0]! };

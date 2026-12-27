@@ -100,6 +100,19 @@ test("Process metrics uses one exact snapshot for badges and its complete table 
   await page.screenshot({ path: test.info().outputPath("operations-process-metrics.png") });
 });
 
+test("Process metrics marks its step numbers as incomplete when a stopped instance adds none @responsive", async ({ page }) => {
+  await installFlowNodeMetricsFixtures(page, { withoutSteps: true });
+  await openMetrics(page);
+  const detail = page.getByRole("region", { name: "Process metrics for Metrics_Process, version 8" });
+  await expect(detail.getByText("Ended outside the engine: 1", { exact: true })).toBeVisible();
+  await expect(detail.getByRole("status").getByText(/^Every number below is incomplete: it leaves out 1 stopped Process instance,/u)).toBeVisible();
+  await expect(detail.getByRole("table", { name: "Process metric values" })).toHaveAccessibleDescription(/^Every number below is incomplete/u);
+  await assertNoOverflow(page.locator("html"), "document");
+  await versionPicker(page).selectOption("7");
+  await expect(page.getByText("7 Process instances", { exact: true })).toBeVisible();
+  await expect(page.getByText(/incomplete/u)).toHaveCount(0);
+});
+
 for (const failure of [
   FlowNodeMetricsFixtureFailure.NotFound,
   FlowNodeMetricsFixtureFailure.Unavailable,

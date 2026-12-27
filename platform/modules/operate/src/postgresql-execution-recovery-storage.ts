@@ -18,16 +18,41 @@ import {
   readStoredExecutionPublication,
   sameCanonicalValue,
   writeAppliedExecutionPublication,
+  writeExecutionPublicationHeader,
 } from "./execution-publication-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { PostgresqlOperateRecoveryFenceError } from "./postgresql-operate-recovery-step.js";
 
-/** Applies one prepared suffix inside the caller's existing lease-fenced transaction. Nothing else writes executions. */
+/** Applies one prepared suffix inside the caller's existing lease-fenced transaction. Nothing else but a mark writes executions. */
 export async function applyPreparedExecutionPublicationPage(
   session: PostgresqlSession,
   expectedRegistration: OperateProcessRegistration,
   expectedImage: ExecutionPublicationProjectionImage | null,
   page: ExecutionPublicationPage,
+): Promise<void> {
+  await requirePreparedExecution(session, expectedRegistration, expectedImage);
+  const prior = expectedImage ?? createEmptyExecutionPublicationProjection(
+    projectionIdentityFromRegistration(expectedRegistration),
+  );
+  await writeAppliedExecutionPublication(session, prior, applyExecutionPublicationPage(prior, page));
+}
+
+/** Writes the prepared classification `marked` of the retained image, as `applyPreparedExecutionPublicationPage` writes a page. */
+export async function applyPreparedExecutionPublicationMark(
+  session: PostgresqlSession,
+  expectedRegistration: OperateProcessRegistration,
+  expectedImage: ExecutionPublicationProjectionImage | null,
+  marked: ExecutionPublicationProjectionImage,
+): Promise<void> {
+  await requirePreparedExecution(session, expectedRegistration, expectedImage);
+  await writeExecutionPublicationHeader(session, marked);
+}
+
+/** Locks the instance's projections and requires them to be what was prepared from. */
+async function requirePreparedExecution(
+  session: PostgresqlSession,
+  expectedRegistration: OperateProcessRegistration,
+  expectedImage: ExecutionPublicationProjectionImage | null,
 ): Promise<void> {
   const { processInstanceId } = expectedRegistration.instance;
   await lockProjectedInstance(session, processInstanceId);
@@ -39,8 +64,4 @@ export async function applyPreparedExecutionPublicationPage(
   ) {
     throw new PostgresqlOperateRecoveryFenceError();
   }
-  const prior = stored.image ?? createEmptyExecutionPublicationProjection(
-    projectionIdentityFromRegistration(expectedRegistration),
-  );
-  await writeAppliedExecutionPublication(session, prior, applyExecutionPublicationPage(prior, page));
 }

@@ -13,12 +13,13 @@ import {
   EngineWorkDetailStatus,
   type EngineBinding,
   type EngineHost,
+  type EngineObservationIntegrityError,
   type EngineOccurrenceId,
-  type EngineOpenWait,
+  type EngineUserTaskWait,
 } from "@bpmn-lean/engine-api";
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import type { PublicWorkTask, VariableBinding as PlatformVariableBinding } from "@bpmn-lean/platform-contracts";
+import type { PublicWorkTask, UnsupportedTask, VariableBinding as PlatformVariableBinding } from "@bpmn-lean/platform-contracts";
 
+import { unsupportedEntry, unsupportedTaskReason } from "./entry-facts.js";
 import { engineBindings, occurrenceId } from "./gateway-context.js";
 import { processCommandResult, type ProcessCommandResult } from "./process-command-result.js";
 
@@ -29,7 +30,12 @@ export const ProcessWorkDetailStatus = EngineWorkDetailStatus;
 export type ProcessWorkTask = PublicWorkTask["task"];
 
 export type ProcessWorkObservationResult =
-  | Readonly<{ status: EngineOpenWorkStatus.Open; openUserTasks: readonly ProcessWorkTask[] }>
+  | Readonly<{
+      status: EngineOpenWorkStatus.Open;
+      openUserTasks: readonly ProcessWorkTask[];
+      unsupportedTasks: readonly UnsupportedTask[];
+    }>
+  | Readonly<{ status: EngineOpenWorkStatus.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{ status: EngineOpenWorkStatus.Closed | EngineOpenWorkStatus.Unknown | EngineOpenWorkStatus.Unavailable }>;
 
 export type ProcessWorkDetailResult =
@@ -37,6 +43,7 @@ export type ProcessWorkDetailResult =
       status: EngineWorkDetailStatus.Found;
       detail: Readonly<{ task: ProcessWorkTask; inputVariables: readonly EngineBinding[] }>;
     }>
+  | Readonly<{ status: EngineWorkDetailStatus.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{
       status: EngineWorkDetailStatus.NotFound | EngineWorkDetailStatus.Closed | EngineWorkDetailStatus.Unknown |
         EngineWorkDetailStatus.Unavailable;
@@ -70,40 +77,20 @@ export type ProcessWorkCompletionRequest = ProcessWorkObservationRequest & Reado
   }>;
 }>;
 
-/** The kernel's User Task detail (`canonical-result.schema.json#/$defs/userTaskDetail`). */
-type UserTaskDetail = Readonly<{
-  name: string | null;
-  assignee: string | null;
-  candidateUsers: readonly string[];
-  candidateGroups: readonly string[];
-  formKey: string | null;
-  formFields: readonly Readonly<{ key: string; type: string }>[];
-}>;
-
 /**
- * The Work task of one open User Task wait. Work presents a task's name, its one candidate group and its one string
- * or boolean form field; due dates, priority and Activity inputs are not part of it. A task whose assignment or form
- * Work cannot present faithfully (an assignee, candidate users, several groups, a form key or another form) is refused
- * here rather than shown with less authority attached than the engine assigned.
+ * The Work task of one open User Task wait, or the notice of one whose assignment or form Work cannot present
+ * (`entry-facts.ts`).
  */
-export function processWorkTask(wait: EngineOpenWait): ProcessWorkTask {
-  const detail = wait.detail as unknown as UserTaskDetail;
-  const refuse = (fact: FailureDiagnosis): never => {
-    throw new DiagnosedFailure(fact, { processInstanceId: wait.id.processInstanceId });
-  };
-  if (detail.assignee !== null) refuse(FailureDiagnosis.TaskAssignee);
-  if (detail.candidateUsers.length > 0) refuse(FailureDiagnosis.TaskCandidateUsers);
-  if (detail.candidateGroups.length > 1) refuse(FailureDiagnosis.TaskSeveralGroups);
-  if (detail.formKey !== null) refuse(FailureDiagnosis.TaskFormKey);
-  if (detail.formFields.length > 1) refuse(FailureDiagnosis.TaskSeveralFormFields);
+export function processWorkTask(wait: EngineUserTaskWait): ProcessWorkTask | UnsupportedTask {
+  const { detail } = wait;
+  const reason = unsupportedTaskReason(detail);
+  if (reason !== null) return unsupportedEntry(wait.id, reason);
   const [group] = detail.candidateGroups;
   const [field] = detail.formFields;
-  if (field !== undefined && group === undefined) refuse(FailureDiagnosis.TaskFormWithoutGroup);
   const id = occurrenceId(wait.id);
   if (group === undefined) return { id, name: detail.name, state: "active" };
   const assignment = { candidates: [{ kind: "group", id: group }] } as const;
   if (field === undefined) return { id, name: detail.name, state: "active", metadata: { assignment } };
-  if (field.type !== "string" && field.type !== "boolean") refuse(FailureDiagnosis.TaskFormFieldType);
   return {
     id,
     name: detail.name,
@@ -129,9 +116,15 @@ export class BpmnProcessWorkGateway {
       locator: parseEngineProcessLocator(request.locator),
       hostingProcessInstanceId: request.hostingProcessInstanceId,
     });
-    return result.status === EngineOpenWorkStatus.Open
-      ? { status: result.status, openUserTasks: result.openUserTasks.map(processWorkTask) }
-      : result;
+    if (result.status !== EngineOpenWorkStatus.Open) return result;
+    const openUserTasks: ProcessWorkTask[] = [];
+    const unsupportedTasks: UnsupportedTask[] = [];
+    for (const wait of result.openUserTasks) {
+      const task = processWorkTask(wait);
+      if ("reason" in task) unsupportedTasks.push(task);
+      else openUserTasks.push(task);
+    }
+    return { status: result.status, openUserTasks, unsupportedTasks };
   }
 
   async readWorkDetail(request: ProcessWorkDetailRequest): Promise<ProcessWorkDetailResult> {
@@ -142,12 +135,11 @@ export class BpmnProcessWorkGateway {
       taskId: request.taskId,
       inputVariableNames: request.inputVariableNames,
     });
-    return result.status === EngineWorkDetailStatus.Found
-      ? {
-          status: result.status,
-          detail: { task: processWorkTask(result.detail.task), inputVariables: result.detail.inputVariables },
-        }
-      : result;
+    if (result.status !== EngineWorkDetailStatus.Found) return result;
+    const task = processWorkTask(result.detail.task);
+    // An update since the list was read can give the task a fact Work cannot present: Work then holds no such task.
+    if ("reason" in task) return { status: EngineWorkDetailStatus.NotFound };
+    return { status: result.status, detail: { task, inputVariables: result.detail.inputVariables } };
   }
 
   async completeWork(request: ProcessWorkCompletionRequest): Promise<ProcessCommandResult> {

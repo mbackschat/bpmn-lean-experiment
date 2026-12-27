@@ -26,17 +26,38 @@ import {
   hasReadyExecutionAuthority,
   readPostgresqlOccurrenceSnapshot,
 } from "./flow-node-occurrence-storage.js";
+import type { ExecutionPublicationProjectionImage } from "./execution-publication-contracts.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { lockProjectedInstance, sameCanonicalValue } from "./execution-publication-storage.js";
 import { PostgresqlOperateRecoveryFenceError } from "./postgresql-operate-recovery-step.js";
 
-/** Applies one prepared occurrence suffix under the caller's lease transaction. Nothing else writes occurrences. */
+/** Applies one prepared occurrence suffix under the caller's lease transaction. Nothing else but a mark writes occurrences. */
 export async function applyPreparedFlowNodeOccurrencePage(
   session: PostgresqlSession,
   expectedRegistration: OperateProcessRegistration,
   expectedImage: FlowNodeOccurrenceProjectionImage | null,
   page: FlowNodeOccurrencePage,
 ): Promise<void> {
+  const { execution, prior } = await requirePreparedOccurrences(session, expectedRegistration, expectedImage);
+  await writeAppliedPostgresqlOccurrences(session, prior, applyFlowNodeOccurrencePage(prior, page, execution, "mayBeAhead"));
+}
+
+/** Marks that the steps of an instance that was ended outside the engine can be read no more. */
+export async function markFlowNodeOccurrencesEndedOutside(
+  session: PostgresqlSession,
+  expectedRegistration: OperateProcessRegistration,
+  expectedImage: FlowNodeOccurrenceProjectionImage | null,
+): Promise<void> {
+  const { prior } = await requirePreparedOccurrences(session, expectedRegistration, expectedImage);
+  await writePostgresqlOccurrenceHeader(session, { ...prior, status: FlowNodeOccurrenceProjectionStatus.EndedOutside });
+}
+
+/** Locks the instance's projections and requires them to be what was prepared from, the execution ready for a page. */
+async function requirePreparedOccurrences(
+  session: PostgresqlSession,
+  expectedRegistration: OperateProcessRegistration,
+  expectedImage: FlowNodeOccurrenceProjectionImage | null,
+): Promise<Readonly<{ execution: ExecutionPublicationProjectionImage; prior: FlowNodeOccurrenceProjectionImage }>> {
   const { processInstanceId } = expectedRegistration.instance;
   await lockProjectedInstance(session, processInstanceId);
   const snapshot = await readPostgresqlOccurrenceSnapshot(session, processInstanceId);
@@ -48,16 +69,10 @@ export async function applyPreparedFlowNodeOccurrencePage(
   ) {
     throw new PostgresqlOperateRecoveryFenceError();
   }
-  const prior = snapshot.occurrence ?? createEmptyFlowNodeOccurrenceProjection(
-    occurrenceIdentityFromRegistration(expectedRegistration),
-  );
-  const next = applyFlowNodeOccurrencePage(
-    prior,
-    page,
-    snapshot.execution,
-    "mayBeAhead",
-  );
-  await writeAppliedPostgresqlOccurrences(session, prior, next);
+  return {
+    execution: snapshot.execution,
+    prior: snapshot.occurrence ?? createEmptyFlowNodeOccurrenceProjection(occurrenceIdentityFromRegistration(expectedRegistration)),
+  };
 }
 
 /** Whether whoever wrote `image` saw the instance's occurrences whole: up to their producer's head. */

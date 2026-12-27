@@ -7,7 +7,7 @@
  */
 import { createHash } from "node:crypto";
 
-import { registryCapacity, type JsonValue } from "@bpmn-lean/temporal-host/host";
+import { ChainState, registryCapacity, type JsonValue } from "@bpmn-lean/temporal-host/host";
 
 import { TemporalStandIn, type Move, type Scheduler } from "../../temporal-host/test/temporal-stand-in.ts";
 import type { PopulationScenarioDocument } from "./scenario-discovery.ts";
@@ -187,7 +187,7 @@ export async function run(workload: Workload, scheduler: Scheduler, atOnce: () =
     if (retained === null || JSON.stringify(retained.memo?.["start"]) !== JSON.stringify(request.start)) return answer;
     const { view, revision, startAnswered } = await processes.hostView(request.workflowId);
     if (startAnswered) return { outcome: "committed", code: null, revision };
-    if (view !== null || retained.running) throw new Error("the start is not confirmed yet");
+    if (view !== null || retained.chain === ChainState.Running) throw new Error("the start is not confirmed yet");
     return { outcome: "rejected", code: "host-start-not-committed", revision: null };
   };
 

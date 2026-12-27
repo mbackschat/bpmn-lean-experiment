@@ -12,6 +12,8 @@ export type FlowNodeMetricsFixtureOptions = Readonly<{
   delayedVersionSeven?: boolean;
   failure?: FlowNodeMetricsFixtureFailure;
   failVersionSevenOnce?: boolean;
+  /** One of version 8's instances was ended before its steps were read. */
+  withoutSteps?: boolean;
 }>;
 
 const processId = "Metrics_Process";
@@ -53,7 +55,7 @@ export async function installFlowNodeMetricsFixtures(
           return failMetrics(route, FlowNodeMetricsFixtureFailure.Unavailable);
         }
       }
-      return json(route, metrics(exactDefinition));
+      return json(route, metrics(exactDefinition, options.withoutSteps === true && version === 8 ? 1 : 0));
     }
     return notFound(route);
   });
@@ -78,7 +80,7 @@ function definition(version: number) {
   } as const;
 }
 
-function metrics(exactDefinition: ReturnType<typeof definition>) {
+function metrics(exactDefinition: ReturnType<typeof definition>, withoutSteps: number) {
   return {
     kind: "available",
     snapshot: {
@@ -86,6 +88,8 @@ function metrics(exactDefinition: ReturnType<typeof definition>) {
       population: {
         processInstances: exactDefinition.version,
         label: "allRetainedEvidence",
+        stopped: { stoppedByEngine: 0, endedOutsideEngine: withoutSteps, stoppedUnknown: 0 },
+        withoutSteps,
       },
       flowNodes: [{
         elementId: "EndEvent_1",
@@ -93,6 +97,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>) {
         running: 0,
         completed: 2,
         cancelled: 0,
+        stopped: 0,
         completedDuration: {
           sampleCount: 2,
           minimumMs: 0,
@@ -105,6 +110,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>) {
         running: 0,
         completed: 3,
         cancelled: 0,
+        stopped: 0,
         completedDuration: {
           sampleCount: 3,
           minimumMs: 0,
@@ -117,6 +123,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>) {
         running: 1,
         completed: 2,
         cancelled: 0,
+        stopped: 0,
         completedDuration: {
           sampleCount: 2,
           minimumMs: 10,
@@ -129,6 +136,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>) {
         running: 0,
         completed: 1,
         cancelled: 0,
+        stopped: 0,
         completedDuration: {
           sampleCount: 1,
           minimumMs: 100,
@@ -141,6 +149,7 @@ function metrics(exactDefinition: ReturnType<typeof definition>) {
         running: 1,
         completed: 0,
         cancelled: 0,
+        stopped: 0,
         completedDuration: null,
       }],
     },

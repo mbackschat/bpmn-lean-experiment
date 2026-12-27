@@ -1,4 +1,3 @@
-import { decodePublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 
 import {
@@ -64,7 +63,7 @@ const schemaObjects = new Map<string, string>([
       ),
       action_kind TEXT NOT NULL CHECK (action_kind IN ('retryIncident','cancelIncidentProcess')),
       binding_json TEXT NOT NULL CHECK (length(binding_json) > 0),
-      state TEXT NOT NULL CHECK (state IN ('reserved','submitting','committed','rejected','indeterminate')),
+      state TEXT NOT NULL CHECK (state IN ('reserved','submitting','committed','rejected','indeterminate','outcomeUnknown')),
       result_json TEXT
     ) STRICT
   `],
@@ -75,7 +74,7 @@ const schemaObjects = new Map<string, string>([
       ),
       event_id TEXT NOT NULL UNIQUE,
       action_id TEXT NOT NULL,
-      action_outcome TEXT NOT NULL CHECK (action_outcome IN ('reserved','committed','rejected','indeterminate')),
+      action_outcome TEXT NOT NULL CHECK (action_outcome IN ('reserved','committed','rejected','indeterminate','outcomeUnknown')),
       event_json TEXT NOT NULL CHECK (length(event_json) > 0),
       delivered INTEGER NOT NULL CHECK (delivered IN (0,1)),
       UNIQUE (action_id, action_outcome)
@@ -85,7 +84,7 @@ const schemaObjects = new Map<string, string>([
     CREATE TABLE execution_publications (
       process_instance_id TEXT PRIMARY KEY NOT NULL,
       identity_json TEXT NOT NULL CHECK (length(identity_json) > 0),
-      status TEXT NOT NULL CHECK (status IN ('healthy','gap','unavailable')),
+      status TEXT NOT NULL CHECK (status IN ('healthy','gap','unavailable','endedOutside')),
       head_revision INTEGER NOT NULL CHECK (
         head_revision >= 0 AND head_revision <= 9007199254740991
       ),
@@ -130,7 +129,7 @@ const schemaObjects = new Map<string, string>([
     CREATE TABLE flow_node_occurrence_publications (
       process_instance_id TEXT PRIMARY KEY NOT NULL,
       identity_json TEXT NOT NULL CHECK (length(identity_json) > 0),
-      status TEXT NOT NULL CHECK (status IN ('healthy','gap','unavailable')),
+      status TEXT NOT NULL CHECK (status IN ('healthy','gap','unavailable','endedOutside')),
       head_revision INTEGER NOT NULL CHECK (
         head_revision >= 0 AND head_revision <= 9007199254740991
       ),
@@ -187,16 +186,7 @@ export function initializeOperateSchema(database: DatabaseSync): void {
       for (const sql of schemaObjects.values()) database.exec(sql);
       database.exec(`PRAGMA user_version = ${currentProcessInstanceDatabaseSchemaEpoch}`);
     } else {
-      requireExactSchema(version === 4 ? currentProcessInstanceDatabaseSchemaEpoch : version, objects, database);
-      if (version === 4) {
-        const rows = database.prepare("SELECT process_instance_id, json_type(public_identity_json, '$.definition.sourceOverlay') AS overlay_type, json_set(public_identity_json, '$.definition.sourceOverlay', json('null')) AS migrated FROM process_instances").all();
-        for (const row of rows) {
-          if (row.overlay_type !== null || typeof row.migrated !== "string" || typeof row.process_instance_id !== "string") throw new OperateSchemaResetRequiredError();
-          const instance = decodePublicProcessInstanceIdentity(JSON.parse(row.migrated));
-          database.prepare("UPDATE process_instances SET public_identity_json = ? WHERE process_instance_id = ?").run(JSON.stringify(instance), row.process_instance_id);
-        }
-        database.exec(`PRAGMA user_version = ${currentProcessInstanceDatabaseSchemaEpoch}`);
-      }
+      requireExactSchema(version, objects, database);
     }
     database.exec("COMMIT");
   } catch (error: unknown) {

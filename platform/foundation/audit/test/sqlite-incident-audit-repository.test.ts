@@ -10,6 +10,7 @@ import {
   IncidentAuditEventFactory,
   IncidentAuditEventIntegrityError,
   IncidentAuditSearchService,
+  IncidentAuditStoredValueError,
   SqliteIncidentAuditRepository,
 } from "@bpmn-lean/platform-audit";
 
@@ -278,6 +279,46 @@ test("fails searches and snapshots closed for a second gapped incident audit ins
   }
 });
 
+test("reports a filter column that contradicts its event before the filter can hide the row", async () => {
+  const contradictions = [
+    ["actor_id", "another", { actorId: "operator-1" }],
+    ["hosting_process_instance_id", "another", { hostingProcessInstanceId: "process-1" }],
+    ["incident_process_instance_id", "another", { incidentId }],
+    ["incident_element_id", "another", { incidentId }],
+    ["incident_activation", 7, { incidentId }],
+    ["incident_generation", 7, { incidentId }],
+    ["action_kind", "cancelIncidentProcess", { actionKind: "retryIncident" }],
+  ] as const;
+  for (const [column, value, filter] of contradictions) {
+    const directory = mkdtempSync(join(tmpdir(), "bpmn-incident-audit-"));
+    const databaseFile = join(directory, "incident-audit.sqlite");
+    try {
+      const repository = new SqliteIncidentAuditRepository(databaseFile);
+      await repository.record({ ordinal: 1, event: event() });
+      await repository.record({ ordinal: 2, event: event({ eventId: "event-2", actionId: "action-2" }) });
+      repository.close();
+      const { DatabaseSync } = requireSqlite();
+      const database = new DatabaseSync(databaseFile);
+      database.prepare(`UPDATE incident_audit_events SET ${column} = ? WHERE ordinal = 1`).run(value);
+      database.close();
+      const reopened = new SqliteIncidentAuditRepository(databaseFile);
+      try {
+        await assert.rejects(reopened.search({ ...filter, limit: 50 }), IncidentAuditStoredValueError, column);
+        await assert.rejects(reopened.search({ ...filter, afterOrdinal: 1, limit: 50 }), IncidentAuditStoredValueError, `${column}, a later page`);
+        await assert.rejects(
+          reopened.snapshotHostingProcessInstance("process-1", { maxEvents: 10, maxStoredBytes: 10_000 }),
+          IncidentAuditStoredValueError,
+          `${column}, export`,
+        );
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+});
+
 test("rejects the previous incident-audit schema epoch without migration", () => {
   const directory = mkdtempSync(join(tmpdir(), "bpmn-incident-audit-"));
   const databaseFile = join(directory, "incident-audit.sqlite");
@@ -286,7 +327,7 @@ test("rejects the previous incident-audit schema epoch without migration", () =>
     repository.close();
     const { DatabaseSync } = requireSqlite();
     const database = new DatabaseSync(databaseFile);
-    database.exec("PRAGMA user_version = 1");
+    database.exec("PRAGMA user_version = 3");
     database.close();
     assert.throws(
       () => new SqliteIncidentAuditRepository(databaseFile),

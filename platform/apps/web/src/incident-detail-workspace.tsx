@@ -21,8 +21,9 @@ import {
   incidentActionView,
   refusedIncidentActionMessage,
   retainedIncidentActionLabel,
+  unknownIncidentActionMessage,
 } from "./incident-action-operation.ts";
-import type { IncidentActionRefusal } from "./incident-action-operation.ts";
+import type { EndedIncidentActionNotice, IncidentActionRefusal } from "./incident-action-operation.ts";
 import { incidentDetailPresentation } from "./incident-workspace-presentation.ts";
 import { IncidentAuditPanel } from "./incident-audit-panel.tsx";
 import { InteractionLabels } from "./incident-collection.tsx";
@@ -137,6 +138,11 @@ export function IncidentDetailWorkspace({
         setRetainedKind(null);
         await handleRejection(result);
         return;
+      case "outcomeUnknown":
+        onRetentionChange(false);
+        setRetainedKind(null);
+        await showCurrentIncident(unknownIncidentActionMessage(result), incidentActionView(result, true));
+        return;
       case "refused":
         onRetentionChange(false);
         setRetainedKind(null);
@@ -171,7 +177,7 @@ export function IncidentDetailWorkspace({
         message: notice.message,
         retryable: false,
         checking: notice.currentness === "checking",
-        view: notice.currentness === "unavailable" ? "verificationUnavailable" : view,
+        view: endedActionView(notice.currentness, view),
       });
     }
   }
@@ -258,6 +264,7 @@ export function IncidentDetailPage({
 }: IncidentDetailPageProps) {
   const noLongerCurrent = isNoLongerCurrent(actionNotice);
   const presentation = incidentDetailPresentation(noLongerCurrent);
+  const resubmitsRepeatedRetry = retainedKind === "retryIncident" && isReopened(incident);
   return (
     <section className={styles.workspace} data-ui="incident-detail" aria-labelledby="incident-detail-heading">
       <div className={styles.header}>
@@ -280,11 +287,14 @@ export function IncidentDetailPage({
         </p>
       )}
       {operationNeedsRetry(actionNotice) && retainedKind !== null ? (
-        <div className={styles.actions}>
-          <Button isDisabled={busy} onPress={onResubmit}>
-            {retainedIncidentActionLabel(retainedKind)}
-          </Button>
-        </div>
+        <>
+          {resubmitsRepeatedRetry ? <RepeatedRetryWarning /> : null}
+          <div className={styles.actions}>
+            <Button isDisabled={busy} onPress={onResubmit} {...(resubmitsRepeatedRetry ? describedByRepeatedRetryWarning : {})}>
+              {retainedIncidentActionLabel(retainedKind)}
+            </Button>
+          </div>
+        </>
       ) : null}
 
       <WorkspaceTabs
@@ -335,6 +345,21 @@ export function IncidentDetailPage({
   );
 }
 
+const repeatedRetryWarningId = "incident-repeated-retry-warning";
+const describedByRepeatedRetryWarning = { "aria-describedby": repeatedRetryWarningId } as const;
+
+/** Stands at the one button that can send a repeated Retry: the Overview withholds its own while one is to be submitted again. */
+function RepeatedRetryWarning() {
+  return (
+    <p className={styles.warning} id={repeatedRetryWarningId}>This step failed again after an earlier Retry. Another Retry calls its handler again, and anything the handler writes outside this Process can be written again.</p>
+  );
+}
+
+/** Only a Retry reopens a failed step, so a later generation has had one, and its handler has run before. */
+function isReopened(incident: PublicIncident): boolean {
+  return incident.incident.id.generation > 1;
+}
+
 type IncidentOverviewProps = Readonly<{
   /** False while an uncertain action must be submitted again before a new one. */
   actionsOffered: boolean;
@@ -357,9 +382,10 @@ function IncidentOverview({
   onCancel,
   onRetry,
 }: IncidentOverviewProps) {
-  const { effectId } = incident.incident.id;
+  const { effectId, generation } = incident.incident.id;
   const offers = (kind: IncidentActionRequest["kind"]): boolean =>
     actionsOffered && !checking && incident.availableInteractions.some((interaction) => interaction.kind === kind);
+  const repeatedRetry = isReopened(incident) && offers("retryIncident");
   return (
     <section className={styles.overview} data-ui="incident-overview" aria-label={overviewLabel}>
       {noLongerCurrent ? (
@@ -371,7 +397,7 @@ function IncidentOverview({
             <div><dt>Hosting Process instance</dt><dd><code>{incident.hostingInstance.processInstanceId}</code></dd></div>
             <div><dt>Service Task element</dt><dd><code>{effectId.elementId}</code></dd></div>
             <div><dt>Activation</dt><dd>{effectId.activation}</dd></div>
-            <div><dt>Generation</dt><dd>{incident.incident.id.generation}</dd></div>
+            <div><dt>Generation</dt><dd>{generation}</dd></div>
             <div><dt>Effect protocol</dt><dd><code>{incident.incident.effect.descriptor.protocol}</code></dd></div>
             <div><dt>Effect operation</dt><dd><code>{incident.incident.effect.descriptor.operation}</code></dd></div>
             <div>
@@ -379,8 +405,11 @@ function IncidentOverview({
               <dd>{checking ? "Being checked" : <InteractionLabels interactions={incident.availableInteractions} />}</dd>
             </div>
           </dl>
+          {repeatedRetry ? <RepeatedRetryWarning /> : null}
           <div className={styles.actions}>
-            {offers("retryIncident") ? <Button isDisabled={busy} onPress={onRetry}>Retry</Button> : null}
+            {offers("retryIncident") ? (
+              <Button isDisabled={busy} onPress={onRetry} {...(repeatedRetry ? describedByRepeatedRetryWarning : {})}>Retry</Button>
+            ) : null}
             {offers("cancelIncidentProcess") ? (
               <Button isDisabled={busy} variant={ButtonVariant.Danger} onPress={onCancel}>Cancel Process</Button>
             ) : null}
@@ -391,8 +420,27 @@ function IncidentOverview({
   );
 }
 
+function endedActionView(
+  currentness: EndedIncidentActionNotice["currentness"],
+  view: ActionNotice["view"],
+): ActionNotice["view"] {
+  switch (currentness) {
+    case "checking":
+    case "current":
+      return view;
+    case "over":
+      return view === IncidentActionView.OutcomeUnknown
+        ? IncidentActionView.OutcomeUnknownNoLongerCurrent
+        : IncidentActionView.RejectedNoLongerCurrent;
+    case "unavailable":
+      return "verificationUnavailable";
+  }
+}
+
 function isNoLongerCurrent(notice: ActionNotice | null): boolean {
-  return notice?.view === IncidentActionView.RejectedNoLongerCurrent || notice?.view === "verificationUnavailable";
+  return notice?.view === IncidentActionView.RejectedNoLongerCurrent ||
+    notice?.view === IncidentActionView.OutcomeUnknownNoLongerCurrent ||
+    notice?.view === "verificationUnavailable";
 }
 
 function operationNeedsRetry(notice: ActionNotice | null): boolean {
@@ -404,6 +452,8 @@ function noticeClass(notice: ActionNotice): string {
     case IncidentActionView.Committed:
       return styles.success!;
     case IncidentActionView.Indeterminate:
+    case IncidentActionView.OutcomeUnknown:
+    case IncidentActionView.OutcomeUnknownNoLongerCurrent:
     case "pending":
     case "transportFailure":
       return styles.warning!;

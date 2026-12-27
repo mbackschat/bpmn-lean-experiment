@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { timerInstanceId } from "@bpmn-lean/kernel";
-import { processInstanceWorkflowId } from "@bpmn-lean/temporal-host/host";
+import { ChainState, processInstanceWorkflowId } from "@bpmn-lean/temporal-host/host";
 import {
   EngineDefinitionCompilationStatus,
   EngineDefinitionScheduleIntegrityCode,
@@ -124,7 +124,7 @@ test("a fired occurrence reports the instance the kernel started under its deriv
     processInstanceId,
     locator: engineProcessLocatorForCanonicalProcess(testPopulation, processInstanceId),
   });
-  assert.equal((await host.processes.describe(processInstanceWorkflowId(testPopulation, processInstanceId)))?.running, true,
+  assert.equal((await host.processes.describe(processInstanceWorkflowId(testPopulation, processInstanceId)))?.chain, ChainState.Running,
     "the population started the instance's chain");
   const work = await observeOpenWork({
     host, locator: engineProcessLocatorForCanonicalProcess(testPopulation, processInstanceId), hostingProcessInstanceId: processInstanceId,

@@ -24,6 +24,8 @@ export function registerAuditRepositoryContract(
   name: string,
   createHarness: () => Promise<AuditRepositoryHarness>,
 ): void {
+  registerDeceptiveNames(name, createHarness);
+
   test(`${name} applies exact Work audit source ordinals and rejects divergence`, async () => {
     await withHarness(createHarness, async ({ work, publishWork }) => {
       const first = workItem(1);
@@ -66,6 +68,22 @@ export function registerAuditRepositoryContract(
         await publishIncident(collision);
         await incident.record(collision);
       }, /conflict|duplicate|unique/u);
+    });
+  });
+
+  test(`${name} records every generation of one incident in source order`, async () => {
+    await withHarness(createHarness, async ({ incident, publishIncident }) => {
+      const generations = [1, 2, 3, Number.MAX_SAFE_INTEGER];
+      const items = generations.map((generation, index) => incidentItem(index + 1, { incidentId: serviceIncident(generation) }));
+      for (const item of items) {
+        await publishIncident(item);
+        assert.equal(await incident.record(item), item.ordinal);
+        assert.equal(await incident.record(item), item.ordinal);
+      }
+      assert.deepEqual(await incident.search({ limit: 10 }), items);
+      for (const [index, generation] of generations.entries()) {
+        assert.deepEqual(await incident.search({ incidentId: serviceIncident(generation), limit: 10 }), [items[index]]);
+      }
     });
   });
 
@@ -166,6 +184,32 @@ export function registerAuditRepositoryContract(
       assert.equal(snapshot.headEventId, "incident-event-12");
     });
   });
+}
+
+/** Names that spell a member of an event, and names of which one begins the other, once escaped in the event's JSON. */
+const deceptiveNames = ["b", 'a","actorId":"b', 'b","actorId":"a', "b\\", 'b"', "b\0"] as const;
+
+function registerDeceptiveNames(name: string, createHarness: () => Promise<AuditRepositoryHarness>): void {
+  test(`${name} filters by names that spell a member of the event`, async () => {
+    await withHarness(createHarness, async ({ work, publishWork, incident, publishIncident }) => {
+      for (const [index, actorId] of deceptiveNames.entries()) {
+        const workEvent = workItem(index + 1, { actorId });
+        await publishWork(workEvent);
+        await work.record(workEvent);
+        const incidentEvent = incidentItem(index + 1, { actorId });
+        await publishIncident(incidentEvent);
+        await incident.record(incidentEvent);
+      }
+      for (const [index, actorId] of deceptiveNames.entries()) {
+        assert.deepEqual((await work.search({ actorId, limit: 10 })).map(({ ordinal }) => ordinal), [index + 1], actorId);
+        assert.deepEqual((await incident.search({ actorId, limit: 10 })).map(({ ordinal }) => ordinal), [index + 1], actorId);
+      }
+    });
+  });
+}
+
+function serviceIncident(generation: number): IncidentAuditEvent["incidentId"] {
+  return { effectId: { processInstanceId: "host", elementId: "Service", activation: 1 }, generation };
 }
 
 export function workItem(

@@ -1,5 +1,6 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
+import type { ProcessStop } from "./execution-publications.js";
 import type { PublicationIdentity } from "./publication-identity.js";
 
 export type FlowNodeOccurrencePublicationRequest = DeepReadonly<{
@@ -135,13 +136,14 @@ export const FlowNodeOccurrencePublicationResultKind = {
   IntegrityFailure: "integrityFailure",
 } as const;
 
+/** As `ExecutionPublicationResult`. */
 export type FlowNodeOccurrencePublicationResult = DeepReadonly<
   | {
       kind: typeof FlowNodeOccurrencePublicationResultKind.Available;
       page: FlowNodeOccurrencePage;
     }
   | { kind: typeof FlowNodeOccurrencePublicationResultKind.NotFound }
-  | { kind: typeof FlowNodeOccurrencePublicationResultKind.Unavailable }
+  | { kind: typeof FlowNodeOccurrencePublicationResultKind.Unavailable; stopped?: typeof ProcessStop.EndedOutsideEngine }
   | { kind: typeof FlowNodeOccurrencePublicationResultKind.Gap }
   | { kind: typeof FlowNodeOccurrencePublicationResultKind.IntegrityFailure }
 >;

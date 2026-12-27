@@ -8,11 +8,14 @@
  * Run was handed, which holds all that earlier Runs committed, what that Run answered each Update, and what it asked of its
  * Activities.
  */
-import { WorkflowNotFoundError, WorkflowUpdateFailedError, type Client, type QueryRejectedError } from "@temporalio/client";
+import {
+  QueryNotRegisteredError, WorkflowNotFoundError, WorkflowUpdateFailedError, isGrpcServiceError, type Client, type QueryRejectedError, type WorkflowHandle,
+} from "@temporalio/client";
 
 import type { KeptStart, ProcessResult, RunProcessArgs } from "./host-contract.js";
 import type { PopulationActivities, RegistrationRequest } from "./population-contract.js";
 import type { ReachOutcome } from "./port.js";
+import { EndedUnreadableError } from "./process-port.js";
 import { activityRequest, runHistoryBackwards, runHistoryEvents, workflowInput, workflowResult, type ReadPlaces, type RunHistoryEvent } from "./run-history.js";
 
 /** `temporal.api.enums.v1.WorkflowExecutionStatus`, whose names the SDK's client does not export. */
@@ -33,6 +36,60 @@ export const closedForGood: Readonly<Record<ChainStatus, boolean>> = {
   7: true, // TIMED_OUT
   8: false, // PAUSED
 };
+
+/** The gRPC status of a request the state of what it addresses forbids ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)). */
+const grpcFailedPrecondition = 9;
+
+/**
+ * What the server says of a Run it puts no Query to, by the state it keeps of it: it completed no Workflow Task, or its
+ * Workflow Task failed until the third attempt (Server 1.31.2, `service/history/consts/const.go` 115,
+ * `service/history/api/queryworkflow/api.go` 115-145). A closed Run keeps that state. The status alone does not tell them,
+ * since a namespace active in another cluster has it too; the typed detail does not either, since a state that only is not
+ * ready yet carries the same.
+ */
+const unaskable = ["Workflow execution closed before WorkflowTaskStarted event", "Unable to query workflow due to Workflow Task in failed state."];
+
+/** Whether `error` is the server's word that it puts no Query to the Run, by the state it keeps of it. */
+export function isUnaskable(error: unknown): boolean {
+  for (let cause: unknown = error; cause instanceof Error; cause = cause.cause) {
+    if (isGrpcServiceError(cause) && cause.code === grpcFailedPrecondition) {
+      const said = cause.details || cause.message;
+      return unaskable.some((text) => said.includes(text));
+    }
+  }
+  return false;
+}
+
+/**
+ * What `ask` reads of the chain `workflowId` by a Query. `EndedUnreadableError` once the chain was terminated and its last
+ * Run answers none: the server puts it no Query, or no Worker that took one could run it. Temporal must say so of the very
+ * Run that refused, before the refusal and after it, since a Reset may give the chain another Run at any moment. A Query
+ * that fails otherwise, as for a lost connection, is thrown as it failed.
+ */
+export async function askChain<T>(client: Client, workflowId: string, ask: (chain: WorkflowHandle) => Promise<T>): Promise<T> {
+  try {
+    return await ask(client.workflow.getHandle(workflowId));
+  } catch (error) {
+    if (!refusedByRun(error)) throw error;
+    const runId = await terminatedRun(client, workflowId);
+    if (runId === null) throw error;
+    try {
+      return await ask(client.workflow.getHandle(workflowId, runId));
+    } catch (refused) {
+      if (!refusedByRun(refused) || await terminatedRun(client, workflowId) !== runId) throw refused;
+      throw new EndedUnreadableError(workflowId, refused);
+    }
+  }
+}
+
+/** A Worker that cannot replay a Run fails its Query with the code of one that is not registered (`committedBy`). */
+const refusedByRun = (error: unknown): boolean => isUnaskable(error) || error instanceof QueryNotRegisteredError;
+
+/** The chain's last Run when somebody or the server terminated it, else `null`. */
+async function terminatedRun(client: Client, workflowId: string): Promise<string | null> {
+  const { runId, status } = await client.workflow.getHandle(workflowId).describe();
+  return status.name === "TERMINATED" ? runId : null;
+}
 
 /** What a closed Run did with an Update. */
 export type Taken =

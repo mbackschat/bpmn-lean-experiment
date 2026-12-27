@@ -88,3 +88,29 @@ test("a prepared page is fenced off when the execution stopped being whole meanw
   assert.ok(await apply(caughtUp) > 0);
   assert.equal(retained.status, FlowNodeOccurrenceProjectionStatus.Healthy);
 });
+
+test("the step marks, once, that the steps of an ended instance can be read no more, and goes on asking", async () => {
+  const stopped = storedExecution({ ...firstPage(), current: { ...firstPage().current!, stopped: "endedOutsideEngine" } });
+  const attempt = async (occurrence: FlowNodeOccurrenceProjectionImage | null, answer: object) => {
+    const result = await new PostgresqlFlowNodeOccurrenceRecoveryStep({
+      runtime: { query: async () => ({ rows: [storedPairRow(stopped, occurrence)] }) } as never,
+      gateway: { observe: async () => answer },
+    }).prepare(key);
+    const written: unknown[] = [];
+    if ("apply" in result && result.apply !== undefined) {
+      await result.apply({ query: async ({ text, values }: PostgresqlQuery) => {
+        if (text.includes("INSERT INTO")) written.push(values?.slice(2, 4));
+        return { rows: [storedPairRow(stopped, occurrence)], rowCount: 1 };
+      } } as never);
+    }
+    return [result.kind, written];
+  };
+  const ended = { kind: "unavailable", stopped: "endedOutsideEngine" };
+  const marked = { ...retained, status: FlowNodeOccurrenceProjectionStatus.EndedOutside };
+  assert.deepEqual(await attempt(null, ended), ["undecided", [["endedOutside", 0]]]);
+  assert.deepEqual(await attempt(retained, ended), ["undecided", [["endedOutside", 2]]]);
+  assert.deepEqual(await attempt(marked, ended), ["undecided", []]);
+  assert.deepEqual(await attempt(marked, { kind: "notFound" }), ["undecided", []], "Temporal deleted it since");
+  assert.deepEqual(await attempt(marked, { kind: "unavailable" }), ["retry", []]);
+  assert.deepEqual(await attempt(retained, { kind: "notFound" }), ["fail", []]);
+});

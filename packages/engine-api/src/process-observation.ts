@@ -1,19 +1,21 @@
 /**
  * Reading one process chain behind an opaque locator: its retained description and the kernel's canonical state
  * observation (`Kernel.Run.observationJson`), whose `openWaits` is `Kernel.Host`'s open-wait list with typed detail.
- * Every read distinguishes an ended chain (`closed`), a chain the host does not know (`unknown`) and a host it could
- * not reach (`unavailable`).
+ * Every read distinguishes an ended chain (`closed`), a chain the host does not know (`unknown`), a host it could not
+ * reach (`unavailable`) and a state that does not follow its contract (`unreadable`), which no repeated read mends.
  */
 import {
   NotTakenError,
   inputUpdateId,
   workflowClosed,
   workflowUnknown,
+  ChainState,
   type ProcessDescription,
 } from "@bpmn-lean/temporal-host/host";
 
 import { member, occurrenceRoleOf, requireWireString, type EngineBinding, type EngineOccurrenceId, type JsonValue } from "./common.js";
 import { engineProcessWorkflowId, type EngineHost } from "./host.js";
+import { EngineObservationIntegrityError, engineObservation, type EngineObservedWaits } from "./open-waits.js";
 import { engineProcessLocatorWorkflowId, type EngineProcessLocator } from "./process-locator.js";
 import { retainedInstanceId } from "./start-dispatch.js";
 
@@ -38,14 +40,22 @@ export enum ObservedKind {
   Closed = "closed",
   Unknown = "unknown",
   Unavailable = "unavailable",
+  Unreadable = "unreadable",
 }
 
 export type Observed =
-  | Readonly<{ kind: ObservedKind.Running; workflowId: string; description: ProcessDescription; state: EngineStateObservation }>
+  | Readonly<{
+      kind: ObservedKind.Running;
+      workflowId: string;
+      description: ProcessDescription;
+      state: JsonValue;
+      waits: EngineObservedWaits;
+    }>
+  | Readonly<{ kind: ObservedKind.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{ kind: ObservedKind.Closed | ObservedKind.Unknown | ObservedKind.Unavailable }>;
 
 /** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
-const running = "running";
+export const running = "running";
 
 /**
  * The open instance's description and state. One that ended or halted is closed even while its chain still runs for the
@@ -59,22 +69,19 @@ export async function observeProcess(host: EngineHost, locator: EngineProcessLoc
     const description = await host.processes.describe(workflowId);
     if (description === null) return { kind: ObservedKind.Unknown };
     if (retainedInstanceId(description.memo) !== processInstanceId) return { kind: ObservedKind.Unknown };
-    if (!description.running) return { kind: ObservedKind.Closed };
+    if (description.chain !== ChainState.Running) return { kind: ObservedKind.Closed };
     const state = await host.processes.observation(workflowId);
     if (state === null) return { kind: ObservedKind.Unknown };
-    const observation = state as unknown as EngineStateObservation;
-    if (observation.status !== running) return { kind: ObservedKind.Closed };
+    // Read whole before anything is concluded from it: a damaged state proves no end.
+    const waits = engineObservation(state);
+    if (waits.status !== running) return { kind: ObservedKind.Closed };
     // Asked second: a halt is never taken back, so an instance without one now had none when its state was read.
     if ((await host.processes.hostView(workflowId)).halt !== null) return { kind: ObservedKind.Closed };
-    return { kind: ObservedKind.Running, workflowId, description, state: observation };
-  } catch {
-    return { kind: ObservedKind.Unavailable };
+    return { kind: ObservedKind.Running, workflowId, description, state, waits };
+  } catch (error) {
+    return error instanceof EngineObservationIntegrityError
+      ? { kind: ObservedKind.Unreadable, cause: error } : { kind: ObservedKind.Unavailable };
   }
-}
-
-/** The open waits whose detail has the given form (a contract name of `canonical-result.schema.json`). */
-export function waitsWithDetail(state: EngineStateObservation, kind: string): readonly EngineOpenWait[] {
-  return state.openWaits.filter((wait) => member(wait.detail, "kind") === kind);
 }
 
 export function sameOccurrence(left: EngineOccurrenceId, right: EngineOccurrenceId): boolean {
@@ -116,9 +123,11 @@ export type EngineCommandResult =
 /**
  * Submits one command stimulus to the chain behind `locator`, under the name of its content: sent again, by a caller who
  * never got the answer or by a second one, it is told the first answer, its instance ended since or not. So it is asked
- * nothing beforehand, and every input the engine API sends an instance goes through here. A locator of another instance
- * than `processInstanceId` sends nothing: an instance's address derives from its identity, so no chain need be asked. A
- * lost answer is thrown, and so is one still owed; a command the chain had no room for is `notTaken`.
+ * nothing beforehand, and every input the engine API sends an instance goes through here. That holds for as long as the
+ * chain remembers the input: its memory is bounded (`input-ledger.ts`), and one that yielded is judged as a new one, so its
+ * refusal is no proof that an earlier submission did not commit. A locator of another instance than `processInstanceId`
+ * sends nothing: an instance's address derives from its identity, so no chain need be asked. A lost answer is thrown, and
+ * so is one still owed; a command the chain had no room for is `notTaken`.
  */
 export async function submitCommand(
   host: EngineHost,
