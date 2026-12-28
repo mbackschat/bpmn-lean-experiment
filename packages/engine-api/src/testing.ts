@@ -14,7 +14,7 @@ import {
   type ScheduleHost,
   type StoredSchedule,
 } from "@bpmn-lean/temporal-host/host";
-import { createMemoryProcessHost, type MemoryProcessHost } from "@bpmn-lean/temporal-host/memory-host";
+import { createMemoryProcessHost, type MemoryProcessHost, type MemoryTimerHost } from "@bpmn-lean/temporal-host/memory-host";
 
 import type { EngineServedRequirements } from "./definition.js";
 import { engineHostConfig, type EngineHost } from "./host.js";
@@ -41,6 +41,7 @@ export interface MemoryScheduleHost extends ScheduleHost {
 export type MemoryEngineHost = EngineHost & {
   readonly processes: MemoryProcessHost;
   readonly schedules: MemoryScheduleHost;
+  readonly timers: MemoryTimerHost;
 };
 
 export type MemoryEngineHostOptions = Readonly<{
@@ -173,6 +174,7 @@ export function createMemoryEngineHost(options: MemoryEngineHostOptions = {}): M
   return {
     processes,
     schedules: memoryScheduleHost(taskQueue, population, now),
+    timers: processes.timers,
     population,
     taskQueue,
     served: options.served ?? servesEverything,

@@ -188,6 +188,19 @@ export {
   type EngineTimerStartSelection,
 } from "./definition-timer-occurrences.js";
 export {
+  EngineTimerNotMadeReason,
+  EngineTimerState,
+  EngineTimerStatus,
+  changeEngineTimer,
+  readEngineTimer,
+  type EngineTimer,
+  type EngineTimerChangeRequest,
+  type EngineTimerChangeResult,
+  type EngineTimerNotMade,
+  type EngineTimerRequest,
+  type EngineTimerResult,
+} from "./definition-timer-driver.js";
+export {
   EngineObservationIntegrityError,
   type EngineIncidentDetail,
   type EngineIncidentWait,
