@@ -118,18 +118,22 @@ function activityOrigin(program: Program, header: Header, payload: ActivityPaylo
  * run leaves once the handler completes, so a boundary's path there would have no place to run (`compensation.ts`
  * `handlerCompleted`); BPMN 2.0.2 does not forbid the boundary, and CIB refuses it at deployment, as it parses boundaries
  * before handlers (`BpmnParse.java:729-743`, `:3283-3286`). An Event Sub-Process, whose start is `eventSubProcess`, is
- * a handler by that start, not by a mark: a handler list may name it only when the start is a Compensation start, the
- * one Event Sub-Process §10.7.1 and §13.5.5 make a handler, which `compensation.ts` `beginHandler` would otherwise begin
- * as one whatever its trigger (`compensation.handlerEventSubProcessStart`, under every profile; CIB makes an Event
- * Sub-Process its scope's handler only from a Compensation start, `BpmnParse.java:1182-1195`, and refuses an Association
- * to one not marked, `:905-910`). It is placed by `processEventSubProcess`. Where a handler sits relative to its subject
+ * a handler by that start, not by a mark: it may carry the mark, or a handler list name it, only when the start is a
+ * Compensation start, the one Event Sub-Process §10.7.1 and §13.5.5 make a handler
+ * (`compensation.handlerEventSubProcessStart`, under every profile). `compensation.ts` `beginHandler` would otherwise begin
+ * a listed one as a handler whatever its trigger, and every reader of the mark would take a marked one, which its own
+ * trigger starts, for a handler: the closure walk would miss that its end completes its parent (`handler` in
+ * `admission/flow/closure.ts`), `deferredPosition` its asynchronous marks. Table 10.3 activates a marked Activity by
+ * compensation alone; CIB starts such a one by its trigger (CIB-DEV-0019), makes an Event Sub-Process its scope's handler
+ * only from a Compensation start (`BpmnParse.java:1182-1195`) and refuses an Association to one not marked (`:905-910`). It
+ * is placed by `processEventSubProcess`. Where a handler sits relative to its subject
  * is `admission/flow.ts` `handlerReference` (`compensation.handlerPlacement`).
  */
 function handlerPlacement(
   program: Program, header: Header, envelope: Envelope, eventSubProcess: Subscription | null,
 ): string | null {
   if (eventSubProcess !== null) {
-    return associated(program, header.id) && !Subscriptions.compensates(eventSubProcess)
+    return (envelope.forCompensation || associated(program, header.id)) && !Subscriptions.compensates(eventSubProcess)
       ? "compensation.handlerEventSubProcessStart" : null;
   }
   if (associated(program, header.id) && !envelope.forCompensation) return "compensation.handlerNotForCompensation";

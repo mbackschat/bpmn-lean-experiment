@@ -217,22 +217,19 @@ function firedJob(program: Program, ...stimuli: Json[]): readonly [Json[], State
   return [waits, committed(run(program, state, { kind: "timerFire", commandId: "fired", logicalTimeMs: 0, occurrence: { processInstanceId: "Instance_1", ...waits[0] } }))];
 }
 
-test("an Event Sub-Process marked for compensation stands its asyncBefore job at its firing, so it needs the host's timers", () => {
-  // Nothing compensates it: its Message start fires it, whatever its `isForCompensation` says.
+test("an Event Sub-Process stands its asyncBefore job at its firing, so it needs the host's timers", () => {
   const order = message({ messageRef: "M", name: text("M") });
   const fired = (env: Json): Program => admitted(withOptions(withFlows(append(replace(base(), "T", activity("T", userWork())),
     scope("H", eventSubProcess(order, true), {}, { incoming: [], outgoing: [], ...env }), start("HS", order, [], "H"), activity("HT", userWork(), {}, "H"), end("HE", "none", "H")),
   flow("h1", "HS", "HT"), flow("h2", "HT", "HE")), { branchSchedule: "declarationDepthFirst", abnormalScopeEnd: "completesNormally", interruptedScopeEnd: "completed" }));
   const deliver: Json = { kind: "deliver", occurrence: { processInstanceId: "Instance_1", elementId: "HS", activation: 1 },
     trigger: { kind: "message", channel: { kind: "directMessage", messageId: "M" } }, variables: [] };
-  for (const forCompensation of [false, true]) {
-    const program = fired({ asyncBefore: true, forCompensation });
-    const [waits, after] = firedJob(program, begin(), deliver);
-    assert.deepEqual(waits.map(({ elementId, role }) => [elementId, role]), [["H", "job"]]);
-    assert.deepEqual(valuesOf(after.openItems).map(({ element }) => element), ["HT"]);
-    assert.equal(hostRequirements(program).timers, true, `forCompensation ${forCompensation}`);
-    assert.equal(hostRequirements(fired({ forCompensation })).timers, false);
-  }
+  const program = fired({ asyncBefore: true });
+  const [waits, after] = firedJob(program, begin(), deliver);
+  assert.deepEqual(waits.map(({ elementId, role }) => [elementId, role]), [["H", "job"]]);
+  assert.deepEqual(valuesOf(after.openItems).map(({ element }) => element), ["HT"]);
+  assert.equal(hostRequirements(program).timers, true);
+  assert.equal(hostRequirements(fired({})).timers, false);
 });
 
 test("a looping Sub-Process handler stands its instances' jobs, so it needs the host's timers", () => {

@@ -548,6 +548,29 @@ theorem startEvent_of_scope {program : Program} {throws : List Element} {header 
     Option.bind_some, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff] at passed
   simp only [passed]
 
+/-- A Scope that passed its own check passed its place as a compensation handler (`handlerPlacement`). -/
+theorem handlerPlacement_of_scope {program : Program} {throws : List Element} {header : Header} {payload : ScopePayload}
+    (passed : AdmissionRegistry.element program throws (.scope header payload) = none) :
+    handlerPlacement program header payload.envelope ((Admission.Scopes.eventSubProcess? payload).map (·.1)) = none := by
+  simp only [AdmissionRegistry.element, AdmissionRegistry.kindChecks, Option.orElse_eq_orElse, Option.orElse_eq_or,
+    Option.or_eq_none_iff] at passed
+  simp only [passed]
+
+/-- **A marked Event Sub-Process of an admitted program is a compensation handler**: its start is a Compensation start
+(`compensation.handlerEventSubProcessStart`). So every element an admitted program marks `isForCompensation` runs by
+compensation alone, which each reader of the mark takes for granted (`Admission.Flow.handler`,
+`Admission.Work.deferredPosition`, `State.roleMarks`), whatever the order of the checks: an admitted program passed them
+all. -/
+theorem markedStart_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {header : Header}
+    {payload : ScopePayload} (member : Element.scope header payload ∈ program.elements)
+    (forHandler : payload.envelope.forCompensation = true) {start : Subscription} {declared : Bool}
+    (kind : payload.kind = .eventSubProcess start declared) : Admission.Subscriptions.compensates start = true := by
+  have placed := handlerPlacement_of_scope (element_of_admit admitted member)
+  rw [Laws.Admission.Scopes.eventSubProcess?_of_kind kind] at placed
+  cases compensates : Admission.Subscriptions.compensates start with
+  | true => simp
+  | false => simp [handlerPlacement, forHandler, compensates] at placed
+
 /-- A start Event that passed its own check passed its trigger's. -/
 theorem start_of_start {program : Program} {throws : List Element} {header : Header} {payload : StartPayload}
     (passed : AdmissionRegistry.element program throws (.start header payload) = none) {subscription : Subscription}
