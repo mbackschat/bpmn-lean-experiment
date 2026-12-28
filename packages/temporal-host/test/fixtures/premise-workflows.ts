@@ -69,6 +69,18 @@ export async function ledger(input: LedgerInput): Promise<never> {
   return continueAsNew<typeof ledger>({ run: run + 1, applied, calls, holdsActivity: false });
 }
 
+/** An input as the host's client sends it (`client.ts`), answered with the Run that took it. */
+export const command = defineUpdate<Readonly<{ outcome: string; code: null; revision: number }>, [unknown]>("command");
+
+/** Takes inputs, and continues as new on `roll`. */
+export async function commanded(run: number): Promise<never> {
+  let rolling = false;
+  setHandler(command, () => ({ outcome: "committed", code: null, revision: run }));
+  setHandler(roll, () => { rolling = true; });
+  await condition(() => rolling && allHandlersFinished());
+  return continueAsNew<typeof commanded>(run + 1);
+}
+
 /** Offers, and with `rolls` continues as new on `roll`, its offer still under way, to offer the same again. */
 export async function sender(request: Offer, rolls: boolean): Promise<string> {
   let rolling = false;

@@ -132,7 +132,7 @@ test("a claim deletes abandoned rows as its last statement, so that it waits for
   assert.deepEqual(statements.at(-1)?.values, ["ordinary-test", [Buffer.from(key)]], "the supplied candidates keep their rows");
 });
 
-test("runs handlers after claims close and bounds independent work concurrency", async () => {
+test("bounds independent work concurrency", async () => {
   const leases = [lease(1), lease(2), lease(3)];
   const store = new FakeLeaseStore(leases);
   let activeHandlers = 0;
@@ -142,7 +142,6 @@ test("runs handlers after claims close and bounds independent work concurrency",
     loopOptions({
       concurrency: 2,
       handle: async (claimed) => {
-        assert.equal(store.claimOpen, false);
         activeHandlers += 1;
         maximumActiveHandlers = Math.max(maximumActiveHandlers, activeHandlers);
         await wait(5);
@@ -180,6 +179,97 @@ test("runs handlers after claims close and bounds independent work concurrency",
   });
   assert.equal(maximumActiveHandlers, 2);
   assert.equal(store.maximumOutcomeTransactions, 1);
+});
+
+test("every attempt ends within its own lease, however long the items before it took, and no item is leased before its turn", async (context) => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  const ends = new Map<number, number>();
+  const leased: number[] = [];
+  let next = 0;
+  const store = new FakeLeaseStore([]);
+  store.claimCandidates = async ({ candidateKeys, batchSize, leaseDurationMs }) => {
+    // Asking takes time as well, and the lease begins only when the server has it.
+    context.mock.timers.tick(40);
+    const taken = candidateKeys.slice(0, batchSize).map(([id]) => ({ ...lease(id!), leaseExpiresAtEpochMs: Date.now() + leaseDurationMs }));
+    for (const { itemKey, leaseExpiresAtEpochMs } of taken) {
+      ends.set(itemKey[0]!, leaseExpiresAtEpochMs);
+      leased.push(itemKey[0]!);
+    }
+    return taken;
+  };
+  const keys = Array.from({ length: 12 }, (_, index) => Uint8Array.of(index + 1));
+  const loop = new RecoveryLoop(store, loopOptions({
+    batchSize: 10, itemDeadlineMs: 100, leaseDurationMs: 300,
+    listCandidateKeys: async () => keys as never,
+    handle: async ({ itemKey }, { deadlineEpochMs }) => {
+      next += 1;
+      assert.deepEqual(leased, keys.slice(0, next).map(([id]) => id), "the items behind it wait without a lease");
+      assert.equal(deadlineEpochMs - Date.now(), 100, "a whole attempt");
+      assert.ok(deadlineEpochMs < ends.get(itemKey[0]!)!, `item ${String(itemKey[0])}`);
+      context.mock.timers.tick(90);
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+    },
+  }));
+  assert.deepEqual(await loop.runOnce(), { claimed: 10, completed: 10, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 });
+});
+
+test("an attempt whose lease took long to come has what is left of it, and one whose lease is over is not begun", async (context) => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  const store = new FakeLeaseStore([lease(1), lease(2)]);
+  const claim = store.claimCandidates.bind(store);
+  const claimsTake = [250, 300, 0];
+  store.claimCandidates = async (input) => {
+    context.mock.timers.tick(claimsTake.shift()!);
+    return await claim(input);
+  };
+  const left: number[] = [];
+  const loop = new RecoveryLoop(store, loopOptions({
+    itemDeadlineMs: 100, leaseDurationMs: 300,
+    handle: async (_claimed, { deadlineEpochMs }) => {
+      left.push(deadlineEpochMs - Date.now());
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+    },
+  }));
+  assert.deepEqual(await loop.runOnce(), { claimed: 2, completed: 1, retried: 0, permanentlyFailed: 0, leaseLost: 1, errors: 0 });
+  assert.deepEqual(left, [50]);
+  assert.equal(store.retryDelaysMs.length, 0, "whoever has the item now keeps it");
+});
+
+test("an item is taken once in a batch, though it is due again at once", async () => {
+  const keys = [Uint8Array.of(1), Uint8Array.of(2)];
+  const store = new FakeLeaseStore([]);
+  store.claimCandidates = async ({ candidateKeys, batchSize }) => candidateKeys.slice(0, batchSize).map(([id]) => lease(id!));
+  const handled: number[] = [];
+  const loop = new RecoveryLoop(store, loopOptions({
+    retryDelayMs: 0, listCandidateKeys: async () => keys as never,
+    handle: async ({ itemKey }) => {
+      handled.push(itemKey[0]!);
+      return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
+    },
+  }));
+  assert.equal((await loop.runOnce()).retried, 2);
+  assert.deepEqual(handled, [1, 2]);
+});
+
+test("a claim that fails ends the batch once the attempts under way are settled", async () => {
+  const lost = new Error("connection lost");
+  const store = new FakeLeaseStore([]);
+  let claims = 0;
+  let settled = 0;
+  store.claimCandidates = async () => {
+    claims += 1;
+    if (claims === 2) throw lost;
+    return [lease(claims)];
+  };
+  await assert.rejects(new RecoveryLoop(store, loopOptions({
+    concurrency: 2,
+    handle: async () => {
+      await wait(5);
+      settled += 1;
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+    },
+  })).runOnce(), lost);
+  assert.deepEqual([claims, settled], [2, 1]);
 });
 
 test("an undecided item keeps its lease's count and waits longer after every attempt", async () => {
@@ -497,8 +587,9 @@ function lease(id: number): RecoveryLease {
   };
 }
 
+/** Leases each of `leases` once, as many as a claim asks for. */
 class FakeLeaseStore implements RecoveryLeaseStore {
-  readonly #leases: readonly RecoveryLease[];
+  readonly #leases: RecoveryLease[];
   claimOpen = false;
   outcomeTransactions = 0;
   maximumOutcomeTransactions = 0;
@@ -507,14 +598,14 @@ class FakeLeaseStore implements RecoveryLeaseStore {
   readonly failures: FailLeaseInput[] = [];
 
   constructor(leases: readonly RecoveryLease[]) {
-    this.#leases = leases;
+    this.#leases = [...leases];
   }
 
-  async claimCandidates(_input: ClaimCandidatesInput): Promise<readonly RecoveryLease[]> {
+  async claimCandidates({ batchSize }: ClaimCandidatesInput): Promise<readonly RecoveryLease[]> {
     this.claimOpen = true;
     await Promise.resolve();
     this.claimOpen = false;
-    return this.#leases;
+    return this.#leases.splice(0, batchSize);
   }
 
   async complete(

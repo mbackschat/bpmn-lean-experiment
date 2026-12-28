@@ -12,7 +12,9 @@ The migration cannot repair a completion whose claim had already passed on befor
 
 Migration 0022 refuses to run while a recovery Worker holds a snapshot item, and an earlier Worker left running after it can make a list unavailable for good. The [shared persistence proposal](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#snapshot-items-an-earlier-worker-failed) says how to see both and where the earlier diagnoses stay.
 
-Across migration 0027 an earlier server that goes on running cannot read a structured completion any more, and stores new ones without the names of their submitted fields, which the new epoch cannot read. After it, a user who repeats a structured completion sent before the upgrade is told a conflict; the recovery Worker [still finishes the action](../../../docs/BPM-PLATFORM-STRUCTURED-HUMAN-WORK-SPEC.md).
+Across migration 0027 a process left running does harm that nothing repairs. An earlier recovery Worker cannot read an open structured completion any more and fails it for good (`work-completion-integrity`), and a new Worker does the same with one that an earlier server stores after the migration, without the names of its submitted fields. No Worker takes such an action again, and its task stays claimed. So stop all servers and all Workers, not only the ones that are replaced first.
+
+After the migration, a user who repeats a structured completion sent before it is told a conflict, while the recovery Worker [still finishes the action](../../../docs/BPM-PLATFORM-STRUCTURED-HUMAN-WORK-SPEC.md). A task page that was left open with such a completion takes the conflict for an unknown delivery: it goes on saying "Completion delivery is unknown", also once the task is completed, until the user reloads it. Tell the users to reload their open pages after the upgrade.
 
 ## Tests
 

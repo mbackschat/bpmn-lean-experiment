@@ -14,12 +14,14 @@ import { fileURLToPath } from "node:url";
 import { Context } from "@temporalio/activity";
 import { Client, Connection, WorkflowUpdateFailedError, WorkflowUpdateStage, isGrpcServiceError } from "@temporalio/client";
 import type { TestWorkflowEnvironment } from "@temporalio/testing";
-import { DefaultLogger, Worker, bundleWorkflowCode } from "@temporalio/worker";
+import { DefaultLogger, Worker, bundleWorkflowCode, type WorkflowBundle } from "@temporalio/worker";
 
+import { ProcessClient } from "@bpmn-lean/temporal-host/client";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
+import { runIsClosing } from "@bpmn-lean/temporal-host/transmissions";
 
 import {
-  add, addAndRoll, held, ledger, note, release, releaseAndRoll, roll, sender, state, type LedgerInput, type Offer, type PremiseActivities,
+  add, addAndRoll, command, commanded, held, ledger, note, release, releaseAndRoll, roll, sender, state, type LedgerInput, type Offer, type PremiseActivities,
 } from "./fixtures/premise-workflows.ts";
 
 const projectRoot = new URL("../../../", import.meta.url);
@@ -43,6 +45,7 @@ let environment: TestWorkflowEnvironment;
 /** A client whose calls are not repeated, so a refusal is the server's own; the SDK's default repeats some itself. */
 let direct: Client;
 let worker: Worker;
+let workflowBundle: WorkflowBundle;
 let polling: Promise<void>;
 const attempts = new Map<string, Attempt[]>();
 /** What an attempt of a sender, by Workflow ID, does before it sends. */
@@ -82,12 +85,13 @@ before(async () => {
     serverArguments: ["--dynamic-config-value", `history.maxTotalUpdates=${String(totalLimit)}`],
   });
   direct = new Client({ connection: await Connection.connect({ address: environment.address, interceptors: [] }) });
+  workflowBundle = await bundleWorkflowCode({
+    workflowsPath: fileURLToPath(new URL("fixtures/premise-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR"),
+  });
   worker = await Worker.create({
     connection: environment.nativeConnection,
     taskQueue,
-    workflowBundle: await bundleWorkflowCode({
-      workflowsPath: fileURLToPath(new URL("fixtures/premise-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR"),
-    }),
+    workflowBundle,
     activities,
   });
   polling = worker.run();
@@ -294,6 +298,45 @@ test("a Run continues as new in the Workflow Task that answers its waiting Updat
   assert(completed.every((event) => events.indexOf(event) > taskCompleted), "one Workflow Task wrote both answers and the Run's end");
   assert(events.every((event) => event.activityTaskCompletedEventAttributes == null), "the Activity is still under way");
   assert.equal((await chain(target).query(state)).run, 2);
+});
+
+test("an Update that comes while its Run continues as new is told each time that the Run is closing, and the host's client has the next Run take it", bounded, async () => {
+  const [workflowId, queue] = ["closing", `${taskQueue}-held`];
+  /** Holds the Workflow Task that continues the Run as new: a Worker encodes the next Run's argument before it completes the task. */
+  let hold: { readonly reached: PromiseWithResolvers<void>; readonly opened: PromiseWithResolvers<void> } | null = null;
+  const holding = await Worker.create({
+    connection: environment.nativeConnection, taskQueue: queue, workflowBundle,
+    dataConverter: { payloadCodecs: [{
+      encode: async (payloads) => {
+        hold?.reached.resolve();
+        await hold?.opened.promise;
+        return payloads;
+      },
+      decode: (payloads) => Promise.resolve(payloads),
+    }] },
+  });
+  await holding.runUntil(async () => {
+    const { firstExecutionRunId: first } = await environment.client.workflow.start(commanded, { taskQueue: queue, workflowId, args: [1] });
+    assert.equal((await chain(workflowId).executeUpdate(command, { args: ["early"], updateId: "early" })).revision, 1);
+    hold = { reached: Promise.withResolvers(), opened: Promise.withResolvers() };
+    await chain(workflowId).signal(roll);
+    await hold.reached.promise;
+    const run = direct.workflow.getHandle(workflowId, first);
+    const send = () => run.startUpdate(command, { args: ["late"], updateId: "late", waitForStage: WorkflowUpdateStage.ACCEPTED });
+    const refused = assert.rejects(send(), runIsClosing);
+    const answered = new ProcessClient(environment.client, queue).command(workflowId, "sent", "sent");
+    // Both requests have reached the server by then, as the refusal below confirms.
+    await delay(1_000);
+    const opened = performance.now();
+    hold.opened.resolve();
+    assert.deepEqual(await answered, { outcome: "committed", code: null, revision: 2 });
+    assert(performance.now() - opened < 10_000, "the client does not repeat it to the closed Run");
+    await refused;
+    assert.equal((await run.describe()).status.name, "CONTINUED_AS_NEW");
+    await assert.rejects(send(), runIsClosing, "sent again");
+    await assert.rejects(run.getUpdateHandle("late").result(), runIsClosing, "asked for its outcome");
+    assert.equal((await run.getUpdateHandle<{ revision: number }>("early").result()).revision, 1, "one the Run took keeps its answer");
+  });
 });
 
 test("a Query sent after an answer sees its effect, also right after the Run continued as new", bounded, async () => {

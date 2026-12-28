@@ -9,7 +9,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 
-import { defaultGrpcRetryOptions, makeGrpcRetryInterceptor, type ConnectionOptions, type GrpcRetryOptions } from "@temporalio/client";
+import { defaultGrpcRetryOptions, isGrpcServiceError, makeGrpcRetryInterceptor, type ConnectionOptions, type GrpcRetryOptions } from "@temporalio/client";
 
 import { saysExhausted } from "./exhaustion-detail.js";
 
@@ -69,9 +69,9 @@ export function currentTransmissions(): Transmissions | undefined {
 
 /**
  * Whether `status` is the server's own word that it did not take the request. Server 1.31.2 answers RESOURCE_EXHAUSTED
- * before an Update enters the Run's registry, or once the Run has dropped it again: at once when it was too large
- * (`update/update.go` 301-312), or when the Run continues as new before it accepted it
- * (`service/history/api/updateworkflow/api.go` 74-190, `update/registry.go` 404-431, `update/abort_reason.go` 72-84). It
+ * before an Update enters the Run's registry, or once the Run can accept it no more: at once when it was too large
+ * (`update/update.go` 301-312), or when the Run continues as new before it accepted it (`runIsClosing`;
+ * `service/history/api/updateworkflow/api.go` 74-190, `update/registry.go` 404-431, `update/abort_reason.go` 72-84). It
  * always gives its typed detail. A status without it, or with one that is not read, may be the connection's, as for a
  * stream reset with ENHANCE_YOUR_CALM (`@grpc/grpc-js` `subchannel-call.js`), or another server's. No other status that
  * the SDK repeats excludes that the request was taken.
@@ -80,10 +80,32 @@ function isServerRefusal({ code, metadata }: Status): boolean {
   return code === resourceExhausted && saysExhausted(metadata.get("grpc-status-details-bin"));
 }
 
+/** The message of the server's `ErrWorkflowClosing` (Server 1.31.2, `service/history/consts/const.go` 62-67). */
+const closingMessage = "workflow operation can not be applied because workflow is closing";
+
+const saysClosing = (status: Status): boolean => status.details === closingMessage && isServerRefusal(status);
+
+/**
+ * Whether a request failed because the Run it named is closing. Server 1.31.2 says so of a Run that still runs and is about
+ * to close, which may go on all the same (`service/history/api/updateworkflow/api.go` 148-154), and of an Update a Run had
+ * not accepted when it continued as new. That Update stays in the closed Run's registry, so every repeat to this Run is
+ * answered so for as long as the server keeps the Run in memory (`update/update.go`, `abort`). By itself it tells
+ * neither which of the two it is nor what became of another request under the same Update ID.
+ */
+export function runIsClosing(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if (isGrpcServiceError(cause)) return saysClosing(cause);
+  }
+  return false;
+}
+
 /**
  * The SDK's default interceptor, which repeats a request, telling the call's record of each transmission it repeats. A
  * request of a call that has a time ends with it: it is not begun later, no repeat is waited for that would be, and gRPC
  * cancels the one that is not answered by then, which still waits for its connection perhaps.
+ *
+ * A recorded call names its Run, so one that is told the Run is closing decides itself where to go on: the SDK would ask
+ * a closed Run ten times over about forty seconds. A call without a record names a chain, whose next Run takes the repeat.
  */
 export const recordingRetries: Interceptor = (options, nextCall) => {
   const transmissions = calls.getStore();
@@ -96,6 +118,7 @@ export const recordingRetries: Interceptor = (options, nextCall) => {
     ...defaults,
     retryableDecider: (attempt, status) => {
       if (!defaults.retryableDecider(attempt, status)) return false;
+      if (transmissions !== undefined && saysClosing(status)) return false;
       delayMs = defaults.delayFunction(attempt, status);
       return Date.now() + delayMs < end;
     },

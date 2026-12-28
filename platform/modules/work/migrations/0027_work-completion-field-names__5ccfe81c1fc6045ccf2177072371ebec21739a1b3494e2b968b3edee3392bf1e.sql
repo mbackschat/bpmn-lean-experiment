@@ -19,7 +19,8 @@ SET binding_json = COALESCE(
   ),
   binding_json
 )
-WHERE position(',"submittedValues":[' IN binding_json) > 0
+WHERE binding_json IS JSON OBJECT
+  AND position(',"submittedValues":[' IN binding_json) > 0
   AND position(',"submittedKeys":[' IN binding_json) = 0;
 
 ALTER TABLE bpmn_platform_meta.schema_epoch

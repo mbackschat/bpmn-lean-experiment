@@ -23,9 +23,9 @@ const chosen = process.env["BPMN_INTERLEAVING_SEEDS"];
 const [first, last] = seedsOf(chosen ?? "1-300");
 /**
  * The seeds of a push whose run needs an excuse, each looked at and its verdict found right; one that needs none any more
- * fails. In 280 a Message finds the task's receiver just before the task's own completion ends its wait (CIB-LIM-0206).
+ * fails.
  */
-const excused: ReadonlyMap<number, Verdict> = new Map([[280, Verdict.ReceiverGone]]);
+const excused: ReadonlyMap<number, Verdict> = new Map();
 
 for (const { id, what, shows } of known) {
   test(`known ${id}: ${what}`, async () => {

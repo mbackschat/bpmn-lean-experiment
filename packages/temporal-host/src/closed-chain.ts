@@ -17,6 +17,7 @@ import type { PopulationActivities, RegistrationRequest } from "./population-con
 import type { ReachOutcome } from "./port.js";
 import { EndedUnreadableError } from "./process-port.js";
 import { activityRequest, runHistoryBackwards, runHistoryEvents, workflowInput, workflowResult, type ReadPlaces, type RunHistoryEvent } from "./run-history.js";
+import { Transmissions, runIsClosing } from "./transmissions.js";
 
 /** `temporal.api.enums.v1.WorkflowExecutionStatus`, whose names the SDK's client does not export. */
 type ChainStatus = QueryRejectedError["status"];
@@ -198,19 +199,25 @@ async function requestedBy<T>(client: Client, workflowId: string, runId: string,
   return undefined;
 }
 
-/** What a Run that closed has of an Update it did not find when it was sent. */
+/** What a Run that closed has of an Update it did not take when it was sent. */
 export type Missed =
   | { readonly kind: "answered"; readonly answer: unknown }
   /** It never accepted it, and the chain closed for good, or went on in another Run. */
   | { readonly kind: "closed" }
   | { readonly kind: "continued" };
 
+/** Whether the Run `runId` closed, by continuing as new or for good. */
+export async function runClosed(client: Client, workflowId: string, runId: string): Promise<boolean> {
+  const { status } = await client.workflow.getHandle(workflowId, runId).describe();
+  return status.name === "CONTINUED_AS_NEW" || closedForGood[status.code];
+}
+
 /**
- * What the Run `runId` has of the Update `updateId`, which it did not find when it was sent. That answer alone proves
- * nothing: whoever waited while the Run closed is told so as well, and so is who asks for a Run Temporal removed. A Run
- * that is closed takes nothing any more, so it is asked anew once it is seen closed, and must still stand afterwards
- * (`takenBy`). Anything else is thrown: a Run that runs, one that accepted the Update and never answered it, and a read
- * that failed.
+ * What the Run `runId` has of the Update `updateId`, which it did not find, or told that it was closing, when it was sent.
+ * That answer alone proves nothing: whoever waited while the Run closed is told so as well, and so is who asks for a Run
+ * Temporal removed. A Run that is closed takes nothing any more, so it is asked anew once it is seen closed, and must still
+ * stand afterwards (`takenBy`). Anything else is thrown: a Run that runs, one that accepted the Update and never answered
+ * it, and a read that failed.
  */
 export async function missedBy(client: Client, workflowId: string, runId: string, updateId: string): Promise<Missed> {
   const { status } = await client.workflow.getHandle(workflowId, runId).describe();
@@ -227,17 +234,21 @@ export async function missedBy(client: Client, workflowId: string, runId: string
 }
 
 /**
- * What the closed Run `runId` did with the Update `updateId`. The server finds an Update a closed Run accepted, and no other
- * (Server 1.31.2, `service/history/api/pollupdate/api.go`, `update/registry.go` 205-220 and 455-481). It answers alike
- * for a Run it removed since that Run was read, so only a Run that still stands afterwards shows that it took nothing.
+ * What the closed Run `runId` did with the Update `updateId`. The server finds an Update a closed Run accepted (Server 1.31.2,
+ * `service/history/api/pollupdate/api.go`, `update/registry.go` 205-220 and 455-481), and one that a Run did not accept
+ * before it continued as new, for as long as it keeps that Run in memory. It answers that one alone that the Run is
+ * closing, since one the Run had accepted gets its outcome or a failure (`update/abort_reason.go` 70-84). Any other it does
+ * not find, and answers alike for a Run it removed since that Run was read, so only a Run that still stands afterwards shows
+ * that it took nothing.
  */
 async function takenBy(client: Client, workflowId: string, runId: string, updateId: string): Promise<Taken> {
   const run = client.workflow.getHandle(workflowId, runId);
   try {
-    return { kind: "answered", answer: await run.getUpdateHandle(updateId).result() };
+    // Recorded, so that the word of a closing Run is not asked for again and again (`recordingRetries`).
+    return { kind: "answered", answer: await new Transmissions().run(() => run.getUpdateHandle(updateId).result()) };
   } catch (error) {
     if (error instanceof WorkflowUpdateFailedError) return { kind: "unanswered" };
-    if (!(error instanceof WorkflowNotFoundError)) throw error;
+    if (!(error instanceof WorkflowNotFoundError) && !runIsClosing(error)) throw error;
   }
   try {
     await run.describe();

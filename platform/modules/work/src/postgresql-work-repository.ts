@@ -73,7 +73,14 @@ import { requireWorkAuditDeliveryLimit } from "./work-audit-delivery-values.js";
 
 /** Shared PostgreSQL Work persistence over a runtime owned by its composition root, or over one recovery attempt's fence. */
 export class PostgresqlWorkRepository {
-  constructor(private readonly runtime: Pick<PostgresqlRuntime, "query" | "transaction">) {}
+  /**
+   * `submissionOwnedForMs` is how long, by the database's clock, a submission stays with the process that began it before
+   * this repository's owner may take it over. A user who asks again waits for nobody.
+   */
+  constructor(
+    private readonly runtime: Pick<PostgresqlRuntime, "query" | "transaction">,
+    private readonly submissionOwnedForMs = 0,
+  ) {}
 
   async recordConfirmedProcessInstance(
     publication: ConfirmedProcessWorkPublication,
@@ -413,14 +420,16 @@ export class PostgresqlWorkRepository {
         case "submitting": {
           if (!interrupted) return { kind: "retained", action };
           const result = completionResult(binding, { kind: "indeterminate" });
-          await session.query({
+          const taken = await session.query({
             text: `
               UPDATE bpmn_platform.work_completions
               SET result_json = $1, submission_started_at = clock_timestamp()
               WHERE action_id = $2
+                AND submission_started_at <= clock_timestamp() - ($3::bigint * interval '1 millisecond')
             `,
-            values: [JSON.stringify(result), text(actionId, "actionId")],
+            values: [JSON.stringify(result), text(actionId, "actionId"), this.submissionOwnedForMs],
           });
+          if (taken.rowCount === 0) return { kind: "retained", action };
           return { kind: "acquired", action: { ...action, result } };
         }
         case "committed":

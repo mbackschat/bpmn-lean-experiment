@@ -19,7 +19,8 @@
  *   `multioperation/api.go`). A rejected one is forgotten.
  * - Everything that reached the server before a Workflow Task is in that task, and a Query is answered after it
  *   (`service/history/api/queryworkflow/api.go`: "The events are treated as coming before the query in time"). So a task
- *   is one move here, and what arrives while it runs is what arrives after it.
+ *   is one move here, and what arrives while it runs is what arrives after it. Only of an Update that is another matter when
+ *   the task ends the Run, which then never accepts it: `meets` has one arrive so.
  * - A Query is put to the current Run, a closed one included, in this order (same file): one sent with the condition NOT_OPEN
  *   is rejected with the status of a Run that is closed (lines 91-102), without a Worker; then a closed Run that completed no
  *   Workflow Task answers none, as FAILED_PRECONDITION (lines 115-119, `ErrWorkflowClosedBeforeWorkflowTaskStarted`); then
@@ -30,7 +31,9 @@
  *   for (`sdk-core/crates/sdk-core/src/worker/workflow/mod.rs`, `handle_activation_failed`) is INVALID_ARGUMENT to the client
  *   (`service/matching/matching_engine.go` 1126-1127, `serviceerror.QueryFailed`), as one its handler throws for or lacks.
  * - An Update is accepted when the Workflow Task that ran its validator completes. One a Run closed before that is not found,
- *   then and later; one it had accepted and not finished keeps the server's own failure (`update/abort_reason.go`). The outcome
+ *   then and later; but a Run that continued as new still finds it, for as long as the server keeps the Run in memory, which is
+ *   always here, and answers it RESOURCE_EXHAUSTED each time (`update/abort_reason.go`, `ErrWorkflowClosing`; `update/update.go`,
+ *   `abort`, which removes nothing). One it had accepted and not finished keeps the server's own failure. The outcome
  *   of an Update is read by its ID, of the Run that is named, without a Worker (`service/history/api/pollupdate/api.go`).
  * - A Run's Event History is read without a Worker, a closed one's too. Its first Event holds the Run's argument, for the next
  *   Run of a chain the one it was handed, and each Workflow Task that completed leaves an Event of its own.
@@ -59,7 +62,7 @@ import {
 import { MockActivityEnvironment } from "@temporalio/testing";
 import { DefaultLogger } from "@temporalio/worker";
 
-import { currentTransmissions } from "@bpmn-lean/temporal-host/transmissions";
+import { currentTransmissions, runIsClosing } from "@bpmn-lean/temporal-host/transmissions";
 
 import { overQueryService, type QueryAnswer, type ServedQuery } from "./fixtures/query-service.ts";
 
@@ -110,6 +113,8 @@ export interface Scheduler {
   readonly repeats?: (move: Move) => boolean;
   /** Whether that request is held up on its way while its client hears an error and makes the same call again (`arrive`); without it, never. */
   readonly delays?: (move: Move) => boolean;
+  /** Whether the Update `request` reaches the server while the Workflow Task `task` is under way; without it, never. */
+  readonly meets?: (request: Move, task: Move) => boolean;
   /** Whether the Workflow Task `task` tells its Run that Continue-As-New is suggested, as it stays told. */
   readonly suggests: (task: Move) => boolean;
 }
@@ -241,8 +246,18 @@ const record = (run: Run, events: number, payload: number): void => {
 };
 /** Lets every promise that can go on do so. */
 const drained = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
-const serviceError = (message: string, code: number): ServiceError =>
-  new ServiceError(message, { cause: Object.assign(new Error(message), { code, details: message, metadata: {} }) });
+const serviceError = (message: string, code: number, details: readonly Uint8Array[] = []): ServiceError =>
+  new ServiceError(message, { cause: Object.assign(new Error(message), { code, details: message,
+    metadata: { get: (key: string) => key === "grpc-status-details-bin" ? details : [] } }) });
+
+/** What the server answers an Update of a Run that continued as new without accepting it (`ErrWorkflowClosing`). */
+const closing = (): ServiceError => {
+  const field = (number: number, content: Uint8Array): Uint8Array => Buffer.concat([Buffer.of(number << 3 | 2, content.length), content]);
+  const cause = Uint8Array.of(8, 5, 16, 1);
+  const type = Buffer.from("type.googleapis.com/temporal.api.errordetails.v1.ResourceExhaustedFailure");
+  return serviceError("workflow operation can not be applied because workflow is closing", grpc.resourceExhausted,
+    [Buffer.concat([Buffer.of(8, grpc.resourceExhausted), field(3, Buffer.concat([field(1, type), field(2, cause)]))])]);
+};
 
 /** Whether the client repeats no request that brought `error` (`@temporalio/client` `grpc-retry.js`, `retryableCodes`). */
 const isFinal = (error: ServiceError): boolean => {
@@ -600,7 +615,8 @@ export class TemporalStandIn {
         continue;
       }
       const settled = await applied.settled;
-      if ("error" in settled && settled.error instanceof ServiceError && !isFinal(settled.error) && attempt < clientAttempts) {
+      const decided = transmissions !== undefined && "error" in settled && runIsClosing(settled.error);
+      if ("error" in settled && settled.error instanceof ServiceError && !isFinal(settled.error) && !decided && attempt < clientAttempts) {
         if (codeOf(settled.error) !== grpc.resourceExhausted) transmissions?.unanswered();
         await this.backoff(actor, clientWaits.refused, attempt);
         continue;
@@ -681,7 +697,7 @@ export class TemporalStandIn {
         run.info.continueAsNewSuggested = true;
         this.history.push(`  suggested to continue as new: ${this.name(run.info.workflowId)}`);
       }
-      await this.activate(run);
+      await this.activate(run, move);
     });
   }
 
@@ -760,7 +776,7 @@ export class TemporalStandIn {
   }
 
   /** One Workflow Task: every job that waits, then whatever they make possible, then what the Run sends. */
-  private async activate(run: Run): Promise<void> {
+  private async activate(run: Run, task?: Move): Promise<void> {
     const broken = this.broken.get(run.info.workflowId);
     if (broken !== undefined) {
       run.taskFailure = broken;
@@ -786,6 +802,11 @@ export class TemporalStandIn {
       this.unblock(run);
     });
     do await drained(); while (this.unblock(run));
+    for (const request of task === undefined ? [] : this.moves.filter((move) => this.scheduler.meets?.(move, task) === true)) {
+      this.moves.splice(this.moves.indexOf(request), 1);
+      this.history.push(request.label);
+      await request.make();
+    }
     this.complete(run);
   }
 
@@ -832,6 +853,9 @@ export class TemporalStandIn {
     for (const command of run.commands.splice(0)) command();
     if (run.closed === null && run.end.continued === null) return;
     this.endUpdates(run);
+    // What came for this Run during its last task has no other one; the next Run's would else count as scheduled.
+    const late = this.moves.findIndex(({ actor }) => actor === `task ${this.name(run.info.workflowId)}`);
+    if (late >= 0) this.moves.splice(late, 1);
     run.conditions.clear();
     const name = this.name(run.info.workflowId);
     if (run.end.continued === null) {
@@ -845,9 +869,16 @@ export class TemporalStandIn {
     this.open(run.info.workflowId, run.type, run.end.continued.args, run.memo, null, run.info.taskQueue, run.info.firstExecutionRunId);
   }
 
-  /** The server forgets the Updates a Run that closes had not accepted and ends those whose handlers had not returned. */
+  /**
+   * The server ends the Updates of a Run that closes: those whose handlers had not returned with its own failure, and those
+   * the Run had not accepted with an error, which stays theirs when the Run continues as new.
+   */
   private endUpdates(run: Run): void {
     for (const update of [...run.updates.values()]) {
+      if (!update.accepted && run.end.continued !== null) {
+        update.answer({ error: closing() });
+        continue;
+      }
       if (!update.accepted) {
         run.updates.delete(update.id);
         update.answer({ error: new WorkflowNotFoundError("workflow update was aborted by closing workflow", run.info.workflowId, undefined) });

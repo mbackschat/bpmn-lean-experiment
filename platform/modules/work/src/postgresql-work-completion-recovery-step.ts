@@ -18,14 +18,17 @@ import { recoverCompletion } from "./work-completion-recovery.js";
 import type { WorkCompletionRecoveryRepository } from "./work-completion-recovery.js";
 import { WorkCompletionIntegrityError, WorkCompletionSubmission } from "./work-completion-submission.js";
 import type { WorkCompletionGateway } from "./work-completion-submission.js";
-import { WorkRepositoryIntegrityError, WorkRepositoryStoredValueError } from "./work-contracts.js";
+import { submissionOwnedMs, WorkRepositoryIntegrityError, WorkRepositoryStoredValueError } from "./work-contracts.js";
 import type { WorkAuditEventFactory } from "./work-contracts.js";
 
 export type PostgresqlWorkCompletionRecoveryStepOptions = Readonly<{
   runtime: RecoveryDatabase;
   gateway: WorkCompletionGateway;
   auditEvents: WorkAuditEventFactory;
-  /** The transitions over one attempt's database, by default the ones the server's requests use. */
+  /**
+   * The transitions over one attempt's database, by default the ones the server's requests use, which leave a submission
+   * to the process that began it for `submissionOwnedMs`: its user may have sent a listed action again before its turn.
+   */
   repository?: (database: RecoveryDatabase) => WorkCompletionRecoveryRepository;
 }>;
 
@@ -40,7 +43,7 @@ export class PostgresqlWorkCompletionRecoveryStep {
     const { runtime, gateway, auditEvents } = this.options;
     const actionId = decodePostgresqlWorkText(Buffer.from(lease.itemKey), "Work completion candidate key");
     const database = leaseFencedDatabase(runtime, context);
-    const repository = this.options.repository?.(database) ?? new PostgresqlWorkRepository(database);
+    const repository = this.options.repository?.(database) ?? new PostgresqlWorkRepository(database, submissionOwnedMs);
     let cause: RecoveryCause = null;
     const submission = new WorkCompletionSubmission({
       repository,

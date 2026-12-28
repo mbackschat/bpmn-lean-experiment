@@ -112,7 +112,7 @@ if (baseUrl === undefined) {
     const candidates = new PostgresqlWorkRecoveryCandidateSource(runtime);
     const run = await new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
       family: "work.completion", workerId: Uint8Array.of(1), batchSize: 10, leaseDurationMs: 30_000, itemDeadlineMs: 10_000, retryDelayMs: 0,
-      concurrency: 1, pollingDelayMs: 100, createLeaseToken: randomUUID,
+      concurrency: 1, pollingDelayMs: 100, createLeaseToken: randomUUID, reportFailure: () => undefined,
       listCandidateKeys: async () => await candidates.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkCompletion, 10),
       handle: async (lease, context) => await step.handle(lease, context),
     }).runOnce();
