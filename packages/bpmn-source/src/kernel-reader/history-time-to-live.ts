@@ -1,4 +1,4 @@
-/** The one rule for the text of a `camunda:historyTimeToLive`, on a Process (`index.ts`) and on a DMN decision (`decision.ts`). */
+/** The one rule for the text of a `camunda:historyTimeToLive`, on a Process (`index.ts`) and on a DMN decision (`decision.ts`), which has none when it is empty. */
 
 /** The largest Java `int`, the bound of `Integer.parseInt`. */
 const javaIntMax = 2n ** 31n - 1n;
