@@ -77,6 +77,15 @@ test("a command made again after its ingress continued as new is judged where it
   assert.equal(verdict, Verdict.Serial, why);
 });
 
+test("a later step under the identifier of an earlier command keeps its own place, whether its content is the same or another", async () => {
+  const moving = await boundarySequence("message", true, ["H1", ["M"]], ["H2", []]);
+  for (const again of [publish("send 1"), { ...publish("send 1"), address: { name: "Other" } }]) {
+    const steps = [start("moving", "One"), start("moving", "Two"), publish("send 1"), publish("send 2"), complete("moving", "Two", "H1"), again];
+    const { verdict, why } = await replay({ workload: ownWorkload("sent under an earlier identifier", { moving }, steps, 0, 0), plan: nothing });
+    assert.equal(verdict, Verdict.Serial, why);
+  }
+});
+
 test("a delivery that throws nothing is taken at once, though its instance owes a hand-off", async () => {
   const programs = { throws: await boundarySequenceThrowing("Z", ["T1", []], ["T2", ["M"]]), waits: await boundarySequence("signal", true, ["W", ["Z"]]) };
   const { verdict, why, history } = await replay({ workload: ownWorkload("throws nothing", programs,
