@@ -9,8 +9,6 @@
  */
 import {
   occurrenceFromJson,
-  ElementTag,
-  EventRoleTag,
   InputTag,
   EffectOutcomeTag,
   FailureCauseTag,
@@ -35,6 +33,7 @@ import {
   firingStimulusFromJson,
   observationJson,
   programProcessOf,
+  programPublishesOccurrences,
   runStep,
   type EffectOutcome,
   type Outcome,
@@ -225,9 +224,8 @@ export function programWithinHost(program: Program): Program {
   if (options.bounds.closureSteps <= chainCapacity.closureUnits) return program;
   const known = heldPrograms.get(program);
   if (known !== undefined) return known;
-  const linked = elements.some((element) => element.tag === ElementTag.Event &&
-    (element.payload.role.tag === EventRoleTag.LinkThrow || element.payload.role.tag === EventRoleTag.LinkCatch));
-  const held = linked ? program : { ...program, options: { ...options, bounds: { ...options.bounds, closureSteps: chainCapacity.closureUnits } } };
+  const allPublished = elements.every((element) => programPublishesOccurrences(program, elementHeader(element).id));
+  const held = allPublished ? { ...program, options: { ...options, bounds: { ...options.bounds, closureSteps: chainCapacity.closureUnits } } } : program;
   heldPrograms.set(program, held);
   return held;
 }
