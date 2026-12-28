@@ -121,8 +121,8 @@ export function DefinitionWorkspace({
         <Button variant={ButtonVariant.Secondary} onPress={() => setDeployOpen(true)}>Add BPMN definition</Button>
       </section>
       <ModalDialog isOpen={deployOpen} title="Add BPMN definition" isDismissable={!deploying} onCancel={() => setDeployOpen(false)}>
-        <p>Choose a BPMN file and the semantic profile it uses. Deployment adds the definition; it does not start a process.</p>
         <form className={styles.deployForm} onSubmit={(event) => { void submitDeployment(event); }}>
+          <p>Choose a BPMN file and the semantic profile it uses. If it has business rule tasks, choose all their DMN files in one selection. Deployment adds the definition; it does not start a process.</p>
           <label>
             BPMN XML file
             <input autoFocus disabled={deploying} name="source" type="file" accept=".bpmn,application/bpmn+xml,application/xml,text/xml" required />
@@ -136,7 +136,6 @@ export function DefinitionWorkspace({
             DMN files (optional)
             <input disabled={deploying} name="decisionFiles" type="file" accept=".dmn,.xml,application/dmn+xml,application/xml,text/xml" multiple />
           </label>
-          <p>If the model has business rule tasks, choose the DMN files with their decisions here, all in one selection. Each version keeps its own files.</p>
           <label>
             Source overlay JSON file (optional)
             <input disabled={deploying} name="sourceOverlay" type="file" accept=".json,application/json" />

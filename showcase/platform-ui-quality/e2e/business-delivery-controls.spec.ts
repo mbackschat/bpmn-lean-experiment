@@ -28,6 +28,9 @@ async function fillDeployment(dialog: Locator): Promise<void> {
     mimeType: "application/xml", buffer: Buffer.from("<definitions/>"),
   });
   await dialog.getByLabel("Semantic profile ID", { exact: true }).fill(definition.semanticProfile);
+  await dialog.getByLabel("DMN files (optional)", { exact: true }).setInputFiles(["discount", "approval-limit"].map((name) => ({
+    name: `business-invoice-review-with-an-exact-human-work-${name}.dmn`, mimeType: "application/xml", buffer: Buffer.from("<definitions/>"),
+  })));
   await dialog.getByLabel("Source overlay JSON file (optional)", { exact: true }).setInputFiles({
     name: "business-invoice-review-with-an-exact-human-work-source-binding.json",
     mimeType: "application/json", buffer: Buffer.from(overlayJson),
@@ -52,7 +55,7 @@ async function expectContainedControls(page: Page, owner: Locator): Promise<void
   expect(tooShort).toEqual([]);
 }
 
-test("source overlay fields follow the modal keyboard loop and fit their owner @responsive", async ({ page }, testInfo) => {
+test("DMN and source overlay fields follow the modal keyboard loop and fit their owner @responsive", async ({ page }, testInfo) => {
   await installPublicApiFixtures(page);
   await openDefinitions(page);
   const add = page.getByRole("button", { name: "Add BPMN definition", exact: true });
@@ -62,13 +65,15 @@ test("source overlay fields follow the modal keyboard loop and fit their owner @
   const source = dialog.getByLabel("BPMN XML file", { exact: true });
   const profile = dialog.getByLabel("Semantic profile ID", { exact: true });
   const overlay = dialog.getByLabel("Source overlay JSON file (optional)", { exact: true });
+  const decisionFiles = dialog.getByLabel("DMN files (optional)", { exact: true });
   const id = dialog.getByLabel("Source overlay ID", { exact: true });
   const sha256 = dialog.getByLabel("Source overlay SHA-256", { exact: true });
   await expect(source).toBeFocused();
+  await expect(decisionFiles).toHaveValue("");
   await expect(overlay).toHaveValue("");
   await expect(id).toHaveValue("");
   await expect(sha256).toHaveValue("");
-  for (const control of [profile, overlay, id, sha256,
+  for (const control of [profile, decisionFiles, overlay, id, sha256,
     dialog.getByRole("button", { name: "Cancel", exact: true }),
     dialog.getByRole("button", { name: "Deploy definition", exact: true }), source]) {
     await page.keyboard.press("Tab");
@@ -143,7 +148,7 @@ test("source overlay validation and failed deployment retain the complete draft 
   await deploy.click();
   await requested.promise;
   try {
-    for (const label of ["BPMN XML file", "Semantic profile ID", "Source overlay JSON file (optional)", "Source overlay ID", "Source overlay SHA-256"]) {
+    for (const label of ["BPMN XML file", "Semantic profile ID", "DMN files (optional)", "Source overlay JSON file (optional)", "Source overlay ID", "Source overlay SHA-256"]) {
       await expect(dialog.getByLabel(label, { exact: true })).toBeDisabled();
     }
     await expect(deploy).toBeDisabled();
@@ -166,6 +171,7 @@ test("source overlay validation and failed deployment retain the complete draft 
   await expect(dialog).toHaveCount(0);
   expect(deployments).toHaveLength(2);
   for (const body of deployments) {
+    expect(body.match(/name="dmn"/gu)).toHaveLength(2);
     expect(body).toContain(overlayJson);
     expect(body).toContain(overlayId);
     expect(body).toContain(overlaySha256);
