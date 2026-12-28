@@ -35,8 +35,9 @@ const knownVariables: ReadonlySet<string> = new Set([...Object.values(variables)
 const ownedPrefix = /^BPMN_(?:TEMPORAL|WORKER)_/u;
 
 /**
- * Reads the container contract. Every variable is required but those `readTemporalTls` lets out, and a variable of the Worker's own namespaces that this
- * contract does not declare is refused, so a misspelled name fails here instead of silently leaving a bound unset.
+ * Reads the container contract. Every variable is required but those of a secured connection (`readTemporalTls`), and a variable of
+ * the Worker's own namespaces that this contract does not declare is refused, so a misspelled name fails here instead of silently
+ * leaving a bound unset.
  */
 export function loadEvaluationWorkerConfig(environment: NodeJS.ProcessEnv): EvaluationWorkerConfig {
   const tls = readTemporalTls(environment, "BPMN_TEMPORAL_");

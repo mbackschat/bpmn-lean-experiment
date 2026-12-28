@@ -18,8 +18,8 @@ In the same terminal, set the distribution up with [the commands of the main REA
 
 ```sh
 ./scripts/pnpm.sh --filter @bpmn-lean/example-effect-worker... run build
-BPMN_TEMPORAL_ADDRESS=127.0.0.1:7233 BPMN_TEMPORAL_NAMESPACE=bpmn-evaluation BPMN_TEMPORAL_TASK_QUEUE=bpmn-semantic \
-  BPMN_WORKER_IDENTITY=example-worker node examples/effect-worker/dist/main.js
+BPMN_TEMPORAL_ADDRESS=127.0.0.1:7233 BPMN_TEMPORAL_TLS=off BPMN_TEMPORAL_NAMESPACE=bpmn-evaluation \
+  BPMN_TEMPORAL_TASK_QUEUE=bpmn-semantic BPMN_WORKER_IDENTITY=example-worker node examples/effect-worker/dist/main.js
 ```
 
 On an engine of your own whose Namespace exists already, the Worker's command `create-population` makes the population instead ([lifecycle](../../docs/BPM-PLATFORM-BROWSER-WALKTHROUGH.md#prerequisites-and-lifecycle)). Without one nothing can be deployed or started.
@@ -36,7 +36,7 @@ A model reaches a handler by its topic, and must be deployed under the profile `
 </bpmn:serviceTask>
 ```
 
-A step that came before the process waits until it is there. So does one whose topic is misspelt, and every step if the process was given another Task Queue or another engine's Namespace: nothing reports any of these. The connection has neither TLS nor credentials.
+A step that came before the process waits until it is there. So does one whose topic is misspelt, and every step if the process was given another Task Queue or another engine's Namespace: nothing reports any of these. The connection above is in the clear; [the settings of a secured one](../../docs/ARCHITECTURE.md#the-connection-to-temporal) work here too.
 
 ## Stop it
 

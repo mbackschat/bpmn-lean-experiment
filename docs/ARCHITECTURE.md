@@ -112,6 +112,25 @@ The root `compose.yaml` is the evaluation distribution of this architecture, not
 
 The local [RC evaluation host](BPM-PLATFORM-BROWSER-WALKTHROUGH.md#rc-process-showcase-catalog) is a showcase composition, not production platform behavior. Its default `demo:rc` launch prepares interactive examples and leaves human tasks to Work; `demo:rc:automated` explicitly constructs scripted participants for technical tests. Each launch owns a fresh Temporal server/Namespace, task queue and temporary platform store. Automation is selected at process startup, never by a browser toggle, and is advertised through a static runtime marker. The platform, model bytes, semantic profiles and engine commands remain shared; test scripts retain their existing interaction plans.
 
+### The connection to Temporal
+
+Every process that reaches Temporal can do so by TLS: the engine Worker and its two commands, a process of handlers, the platform server and the recovery Worker. One module reads the settings and checks their files ([`temporal-server.ts`](../packages/temporal-host/src/temporal-server.ts)), and one module each opens a client's and a Worker's connection. The names begin with `BPMN_TEMPORAL_` for the Workers and with `PLATFORM_TEMPORAL_` for the platform:
+
+| Setting | Meaning |
+|---|---|
+| `ADDRESS` | host and port |
+| `TLS` | `on`, or `off` for a connection in the clear. The platform may leave it out only together with the address, which is then `127.0.0.1:7233`; whoever names an address says one of the two |
+| `TLS_CA_FILE` | the CAs that may have signed the server's certificate. Without it, those that Node trusts, `NODE_EXTRA_CA_CERTS` included, for clients and Workers alike |
+| `TLS_SERVER_NAME` | the name in the server's certificate, if it is not the address's |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE` | the client certificate and its private key without a passphrase, both or neither |
+| `API_KEY_FILE` | the API key, one line. It needs `TLS=on` |
+
+All but `ADDRESS` and `TLS` are optional and need `TLS=on`; the files are in PEM form, except the API key's. A setting names a file and never holds a secret. A setting that cannot work ends the process at its start with a sentence that names it, but shows neither its value nor a path.
+
+**A certificate or an API key is replaced by a restart.** The files are read once, at the start. Put the new file in place, then restart the processes one after the other. Nobody is without service meanwhile if the server accepts the old and the new one side by side for that time and more than one process of each kind runs. A Worker that is stopped first ends the calls it has. If the old one expires before the restart, the process can no longer connect anew, and only the restart cures it.
+
+The [hosted test](../packages/temporal-host/test/secured-connection.temporal-test.ts) runs an engine Worker, its commands, a process of handlers and the client against a development server behind a TLS door of its own. No run has yet used a server that itself has TLS and an authorizer, nor Temporal Cloud.
+
 ## Public contracts
 
 `platform/contracts/` owns the transport-visible request, response, error, pagination, cursor, and event shapes of the public platform API. It contains no service implementation and no BPMN interpretation. Its deeply immutable shapes use the type-only `@bpmn-lean/contract-types` package, the sole neutral package shared by products 1 and 2. A later OpenAPI description, typed SDK, or event-subscription contract belongs here or is generated from this owner.
@@ -219,7 +238,7 @@ Explain which existing decision the recommendation preserves or reopens and why 
 | ARC-014 | Keep headless Playwright in a path-filtered Product 2 UI-quality and showcase lane, outside `verify.sh` and all Product 1 semantic loops | Preserves fast, independent semantic work while making responsive and visual evidence mandatory for UI-facing changes and M3 release | Product boundaries or CI ownership change materially |
 | ARC-015 | Preserve workspace, Work-detail, structured-form and Diagram lazy boundaries through the 2026-09-27 routing reopening | Optional clients, validation and bpmn-js dominated the original 809.89 kB entry; typed hash routing must preserve deferred loading and the existing initial-graph guard | A measured startup trace, new default workspace, or prefetch requirement shows that another boundary materially improves the complete initial route |
 | ARC-016 | Keep one local single-node mode and one PostgreSQL 18 shared mode, with a separate migration command and sixteen-family recovery-worker application | Removes node-local Product 2 persistence and request-time fleet fan-out while retaining the modular monolith, domain repository ownership, and the ordinary database-free inner loop | Reopen before a second database, hybrid storage, changed freshness contract, unbounded artifact class, read-replica authority, or service extraction |
-| ARC-017 | Give handler authors one package, `@bpmn-lean/effect-handlers`: a root without Temporal, Node's modules or the kernel, and `./temporal` with the factory of a process that serves handlers. It depends on `@bpmn-lean/temporal-host`, never the reverse, holds no code of its own, and stays private and unpublished | One package keeps every `@temporalio/*` dependency, and what stands behind the two entries can move without its users. The price: whoever installs the package installs the whole engine with it | Before it is published, four parts of the contract must be settled ([list](../packages/effect-handlers/README.md#what-is-still-open)): the variables a handler is given and when they are read, the number of a run, the recipe of the idempotency key, and what an answer may write. A process must be able to reach a server with TLS or an API key. And the handler's part of the host must become installable without the engine |
+| ARC-017 | Give handler authors one package, `@bpmn-lean/effect-handlers`: a root without Temporal, Node's modules or the kernel, and `./temporal` with the factory of a process that serves handlers. It depends on `@bpmn-lean/temporal-host`, never the reverse, holds no code of its own, and stays private and unpublished | One package keeps every `@temporalio/*` dependency, and what stands behind the two entries can move without its users. The price: whoever installs the package installs the whole engine with it | Before it is published, four parts of the contract must be settled ([list](../packages/effect-handlers/README.md#what-is-still-open)): the variables a handler is given and when they are read, the number of a run, the recipe of the idempotency key, and what an answer may write. And the handler's part of the host must become installable without the engine |
 
 ## Verification
 

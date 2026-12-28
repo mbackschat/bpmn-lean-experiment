@@ -53,6 +53,10 @@ A variable names its kind, in `arguments` as in `outputs`:
 - **An error that no repetition can cure, or one that names its own pause,** is Temporal's `ApplicationFailure` (`nonRetryable`, `nextRetryDelay`). This package does not export it. Add `@temporalio/activity` to your own package, in the version the [host](../temporal-host/package.json) has.
 - **Return the answer.** A handler that leaves it to something outside (`CompleteAsyncError`) is refused, and its step is held.
 
+### A secured server
+
+`createHandlerWorker` takes `tls`: `null` for a connection in the clear, or the files of a CA, a client certificate and an API key, by path. `readTemporalTls(process.env, "BPMN_TEMPORAL_")` reads it from [the settings every process here has](../../docs/ARCHITECTURE.md#the-connection-to-temporal), as the [example](../../examples/effect-worker/src/main.ts) does. What cannot work is a `TemporalSettingsError`, whose message holds no secret and no path. A new certificate or key needs a new process.
+
 ### When a handler is never called
 
 A misspelt topic, protocol, operation or engine Task Queue is no error anywhere, nor is the Namespace of another engine: the process serves a queue that nobody fills, and the step waits. Only a Namespace that does not exist stops the process at its start. The engine cannot tell this from a Worker that has not started yet. [Untaken steps](../../docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#untaken-steps) shows which steps wait so.
@@ -65,6 +69,5 @@ These parts will change, and a change replaces them without a transition:
 2. **How a run is told from the one before it.** Today `failures` counts the incidents of the step; a number of the run may take its place.
 3. **How the idempotency key is made.** Only that it is opaque and stable within a run is promised. A Worker in another language therefore cannot make it yet.
 4. **What an answer may write.** Today each output of an external task becomes a variable of the process, whether the model declares it or not, unless [an input of the task has its name](#the-form-of-a-value). A handler may have to declare what it writes, and an undeclared one would then be refused.
-5. **How a process reaches a secured server.** No process of this project offers TLS or an API key yet, `createHandlerWorker` included. Only a finished connection given to the engine's own `createHostWorker` can have them.
 
 Settled are `occurrence`, `protocol` and `operation` of a request, and the four kinds of answer.
