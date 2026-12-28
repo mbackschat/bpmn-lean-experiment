@@ -8,7 +8,7 @@ import type {
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
 import type {
   InternalFailureReporter,
   PublicApiErrorCode as PublicApiErrorCodeValue,
@@ -20,14 +20,26 @@ import {
 } from "./public-origin.js";
 import type { ValidatedPublicOrigin } from "./public-origin.js";
 
+/**
+ * One family of entries, `null` for a request of another. A request has its answer limit whether its route reads the body or
+ * not; what a route has under way when the limit passes goes on, so it must record what comes of it by itself.
+ */
 export type PlatformHttpRoute = (
   request: Request,
 ) => Promise<Response | null>;
+
+/**
+ * How long a request may wait for its answer, from the last of it that the server took. An engine without a Worker never
+ * answers a command or a start, so neither would the request, and a server that closes would wait for it. A judgement: a
+ * Message publication among 8,192 instances took 19.9 s (2026-12-27), and proxies commonly wait 60 s.
+ */
+export const defaultAnswerLimitMs = 30_000;
 
 export type PlatformHttpServerOptions = Readonly<{
   publicOrigin: string;
   routes: ReadonlyArray<PlatformHttpRoute>;
   reportInternalFailure: InternalFailureReporter;
+  answerLimitMs?: number;
 }>;
 
 type StreamingRequestInit = RequestInit & Readonly<{
@@ -42,6 +54,7 @@ export function createPlatformHttpServer(
     publicOrigin: validatePublicOrigin(options.publicOrigin),
     routes: options.routes,
     reportInternalFailure: options.reportInternalFailure,
+    answerLimitMs: options.answerLimitMs ?? defaultAnswerLimitMs,
   });
 }
 
@@ -50,16 +63,19 @@ export function createPlatformHttpServerFromValidatedOrigin(
     publicOrigin: ValidatedPublicOrigin;
     routes: ReadonlyArray<PlatformHttpRoute>;
     reportInternalFailure: InternalFailureReporter;
+    answerLimitMs: number;
   }>,
 ): Server {
   const publicOrigin = options.publicOrigin;
   const routes = snapshotRoutes(options.routes);
   const reportInternalFailure = options.reportInternalFailure;
+  const { answerLimitMs } = options;
   return createServer((incoming, outgoing) => {
     void serveIncomingRequest(
       publicOrigin,
       routes,
       reportInternalFailure,
+      answerLimitMs,
       incoming,
       outgoing,
     );
@@ -70,22 +86,26 @@ async function serveIncomingRequest(
   publicOrigin: string,
   routes: ReadonlyArray<PlatformHttpRoute>,
   reportInternalFailure: InternalFailureReporter,
+  answerLimitMs: number,
   incoming: IncomingMessage,
   outgoing: ServerResponse,
 ): Promise<void> {
-  try {
-    const request = createFetchRequest(publicOrigin, incoming);
-    const response = await dispatch(routes, request)
-      ?? errorResponse(404, PublicApiErrorCode.NotFound, "Resource not found.");
-    await writeFetchResponse(request.method, response, outgoing);
-  } catch (error: unknown) {
-    // Read from the raw message: the Fetch request may be the thing that failed to exist.
+  // Read from the raw message: the Fetch request may be the thing that failed to exist.
+  const report = (error: unknown): void => {
     reportInternalFailure({
       route: "PlatformHttpServer",
       method: incoming.method ?? "GET",
       path: requestTargetPath(incoming.url),
       error,
     });
+  };
+  try {
+    const request = createFetchRequest(publicOrigin, incoming);
+    const response = await answerWithin(answerLimitMs, incoming, dispatch(routes, request), report)
+      ?? errorResponse(404, PublicApiErrorCode.NotFound, "Resource not found.");
+    await writeFetchResponse(request.method, response, outgoing);
+  } catch (error: unknown) {
+    report(error);
     if (outgoing.headersSent || outgoing.writableEnded) {
       if (!outgoing.destroyed) {
         outgoing.destroy();
@@ -95,7 +115,7 @@ async function serveIncomingRequest(
     const response = errorResponse(
       500,
       PublicApiErrorCode.InternalFailure,
-      "Internal server error.",
+      isUnanswered(error) ? "The request got no answer in time. It may still take effect." : "Internal server error.",
     );
     try {
       await writeFetchResponse(incoming.method ?? "GET", response, outgoing);
@@ -105,6 +125,48 @@ async function serveIncomingRequest(
       }
     }
   }
+}
+
+/**
+ * What `work` answers, or a failure once the server took nothing more of the request for `limitMs` and waits for none of it.
+ * Nothing is taken back then: the work goes on and records what comes of it, as the services do for an answer that is late, and
+ * a failure of it is reported.
+ */
+async function answerWithin(
+  limitMs: number,
+  incoming: IncomingMessage,
+  work: Promise<Response | null>,
+  reportLate: (error: unknown) => void,
+): Promise<Response | null> {
+  let expire!: () => void;
+  const expired = new Promise<typeof unanswered>((resolve) => { expire = () => { resolve(unanswered); }; });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const begin = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      // The stream still flows, so the client is slow with its body, for which Node has a limit of its own
+      // (`Server.requestTimeout`). One nobody reads stops flowing once its buffer is full, and has this limit.
+      if (incoming.readableFlowing === true && !incoming.readableEnded && !incoming.destroyed) begin();
+      else expire();
+    }, limitMs);
+  };
+  begin();
+  incoming.on("data", begin).on("end", begin);
+  try {
+    const answer = await Promise.race([work, expired]);
+    if (answer !== unanswered) return answer;
+  } finally {
+    incoming.off("data", begin).off("end", begin);
+    clearTimeout(timer);
+  }
+  work.then(async (late) => { await late?.body?.cancel(); }).catch(reportLate);
+  throw new DiagnosedFailure(FailureDiagnosis.RequestUnanswered);
+}
+
+const unanswered = Symbol("unanswered");
+
+function isUnanswered(error: unknown): boolean {
+  return error instanceof DiagnosedFailure && error.diagnosis === FailureDiagnosis.RequestUnanswered;
 }
 
 function requestTargetPath(target: string | undefined): string {

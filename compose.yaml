@@ -95,6 +95,8 @@ services:
 
   platform-api:
     image: bpmn-lean/evaluation-platform-api:local
+    # Longer than a request may wait for the engine (30 s), which the server lets end before it closes.
+    stop_grace_period: 45s
     build:
       <<: *project-build
       target: platform-api

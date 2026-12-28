@@ -13,6 +13,7 @@ import styles from "./definition-start-panel.module.css";
 import { resolveMuePreviewAlphaStart } from "./mue-preview-alpha-start";
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
 import { LatestRequest } from "./latest-request.ts";
+import { lookBeforeStartingAgain, sentWithoutIdentity } from "./submission-refusal.ts";
 import { prepareDefinitionStartCommand } from "./definition-start-input.ts";
 import type { DefinitionStartInput } from "./definition-start-input.ts";
 
@@ -48,10 +49,8 @@ export function DefinitionStartPanel({
     setError(null);
     setResult(null);
     try {
-      const started = await api.start(
-        definition,
-        prepareDefinitionStartCommand(inputs, preset),
-      );
+      const command = prepareDefinitionStartCommand(inputs, preset);
+      const started = await sentWithoutIdentity(lookBeforeStartingAgain, api.start(definition, command));
       setResult(started);
       if (started.status === ProcessInstanceStartStatus.Started && showcase?.showcase?.mode === "guided"
         && automaticNavigation.current.isCurrent(navigationGeneration)) {

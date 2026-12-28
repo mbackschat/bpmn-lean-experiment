@@ -1,5 +1,7 @@
 import type { PublicApiErrorCatalogCode } from "@bpmn-lean/platform-contracts";
 
+import { DefinitionApiError } from "./definitions-api.ts";
+
 const refusalStatus: Partial<Record<PublicApiErrorCatalogCode, number>> = {
   invalidRequest: 400,
   forbidden: 403,
@@ -30,6 +32,25 @@ export function refusesSubmission(
   submittedBefore: boolean,
 ): boolean {
   return !submittedBefore && refusalStatus[error.code] === error.status;
+}
+
+export const lookBeforeDeployingAgain =
+  "The version may be stored all the same: look for it under Definitions before you deploy it again, which stores another version.";
+export const lookBeforeStartingAgain =
+  "The instance may start all the same, and Operations lists it once the engine has answered: look there before you start it again, which starts another instance.";
+
+/**
+ * What `sent` answers. A start and a deployment carry no identity under which a repeat would find the first one, so a
+ * failure that does not prove that nothing was done also says `look`, where the first one shows.
+ */
+export async function sentWithoutIdentity<Answer>(look: string, sent: Promise<Answer>): Promise<Answer> {
+  try {
+    return await sent;
+  } catch (cause: unknown) {
+    if (cause instanceof DefinitionApiError && refusesSubmission(cause, false)) throw cause;
+    const message = cause instanceof Error ? cause.message : "Unknown platform failure";
+    throw new Error(`${/[.!?]$/u.test(message) ? message : `${message}.`} ${look}`, { cause });
+  }
 }
 
 const inFlight = new WeakMap<object, Promise<unknown>>();
