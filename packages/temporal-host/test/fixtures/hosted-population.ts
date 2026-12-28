@@ -12,6 +12,7 @@ import type { JsonValue } from "../../src/port.ts";
 import { TemporalStandIn, inOrder, type Move } from "../temporal-stand-in.ts";
 import { startedBy } from "./boundary-sequence.ts";
 import { listener, receiver } from "./closed-receiver.ts";
+import { createdIngress } from "./created-ingress.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
 const workflows = { ...await load("workflows") as object } as ConstructorParameters<typeof TemporalStandIn>[0]["workflows"];
@@ -57,7 +58,8 @@ export async function hosted(asReceiver: JsonValue = receiver) {
       return outcome;
     } } });
   const processes = new ProcessClient(temporal.client(), "q");
-  const population = new PopulationClient(temporal.client(), "q", "P", config);
+  const population = new PopulationClient(temporal.client(), "P", config);
+  createdIngress(temporal, config);
   const calling = <T>(call: () => Promise<T>) => {
     const told: { answer?: T; error?: unknown } = {};
     void temporal.as("a client", call).then((answer) => { told.answer = answer; }, (error: unknown) => { told.error = error; });

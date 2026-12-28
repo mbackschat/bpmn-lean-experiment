@@ -40,6 +40,8 @@
  * - A Run asked to cancel is told in a Workflow Task, where everything it waits for fails as cancelled; it closes as cancelled
  *   when its Workflow function ends with that failure (`@temporalio/workflow` `internals.js`, `cancelWorkflow`,
  *   `handleWorkflowFailure`).
+ * - A Signal is recorded without a Worker, to the Run it names, and refused as not found once that Run closed; one that no
+ *   handler takes yet waits for the handler (`service/history/api/signalworkflow/api.go`; `internals.js`, `signalWorkflow`).
  * - In an activation Updates come before other jobs (`sdk-core/src/worker/workflow/mod.rs`, `variant_ordinal`). Each job
  *   runs up to its first `await`; conditions are evaluated after each job and what they wake runs after the last one
  *   (`@temporalio/workflow` `worker-interface.js`, `activate`, `tryUnblockConditions`), so a waiter may wake to a condition
@@ -193,6 +195,8 @@ export interface Run {
   readonly updates: Map<string, Update>;
   readonly jobs: Job[];
   buffered: Update[];
+  /** The Signals no handler took yet, by their names. */
+  signals: (readonly [name: string, args: readonly unknown[]])[];
   /** What the Workflow Task under way sends when it completes. */
   commands: (() => void)[];
   finished: (() => void)[];
@@ -431,6 +435,10 @@ export class TemporalStandIn {
         if (update === undefined) throw new WorkflowNotFoundError(`update "${updateId}" not found`, workflowId, runId);
         return { outcome: update.outcome };
       }) }),
+      signal: (definition: Definition, ...args: unknown[]) => this.exchange(`${definition.name} ${this.name(workflowId)}`, () => {
+        this.signal(this.known(workflowId, runId), definition.name, args);
+        return { outcome: undefined };
+      }),
       describe: () => this.exchange(`describe ${this.name(workflowId)}`, () => {
         const run = this.known(workflowId, runId);
         return { outcome: { workflowId, type: run.type, taskQueue: run.info.taskQueue, status: { name: run.status, code: statusCodes[run.status] }, memo: run.memo, runId: run.info.runId,
@@ -465,8 +473,8 @@ export class TemporalStandIn {
     const workflow = overQueryService({
       getHandle: handle,
       start: (type: string, options: Readonly<Record<string, unknown>>, requestId = this.fresh("request")) => this.exchange(`start ${this.begun(type, options)}`, () => {
-        this.begin(type, options, null, requestId);
-        return { outcome: undefined };
+        const { info: { workflowId, runId } } = this.begin(type, options, null, requestId);
+        return { outcome: { workflowId, firstExecutionRunId: runId } };
       }),
       startUpdateWithStart: startUpdate,
       executeUpdateWithStart: async (definition: Definition, options: UpdateWithStart) => (await startUpdate(definition, options)).result(),
@@ -519,6 +527,7 @@ export class TemporalStandIn {
   /** Starts a Run as a client's request does, without the move a client's request is. */
   begin(type: string, options: Readonly<Record<string, unknown>>, updateId: string | null, requestId = this.fresh("request")): Run {
     const workflowId = options["workflowId"] as string;
+    this.begun(type, options);
     const held = this.run(workflowId);
     if (held !== undefined) {
       if (held.requestId === requestId || (updateId !== null && held.updates.has(updateId))) return held;
@@ -528,6 +537,18 @@ export class TemporalStandIn {
       }
     }
     return this.open(workflowId, type, (options["args"] as readonly unknown[])[0], copy(options["memo"]), requestId, options["taskQueue"] as string);
+  }
+
+  /** Records a Signal of `run` as a client's request does, without the move a client's request is. */
+  signal(run: Run, name: string, args: readonly unknown[] = []): void {
+    if (run.status !== "RUNNING") throw new WorkflowNotFoundError("workflow execution already completed", run.info.workflowId, run.info.runId);
+    const given = copy(args);
+    record(run, 1, sizeOf(given));
+    this.enqueue(run, { update: false, apply: () => {
+      const handler = run.handlers.get(name);
+      if (handler === undefined) run.signals.push([name, given]);
+      else handler.run(...given);
+    } });
   }
 
   /** Ends the current Run of `workflowId` as an operator does, whatever it is at; one that closed is not found. */
@@ -681,7 +702,7 @@ export class TemporalStandIn {
     const run: Run = {
       info: { workflowId, runId, firstExecutionRunId: first ?? runId, taskQueue, historyLength: 3, historySize: 1_000, continueAsNewSuggested: false },
       type, args: copy(args), memo, requestId, ordinal: runs.length + 1, status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
-      conditions: new Set(), cancels: new Set(), updates: new Map(), jobs: [], buffered: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
+      conditions: new Set(), cancels: new Set(), updates: new Map(), jobs: [], buffered: [], signals: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
       begun: false, scheduled: [], tasked: false, checks: false, now: this.read(),
     };
     runs.push(run);
@@ -962,6 +983,11 @@ export const workflowInfo = (): RunInfo => ({ ...inWorkflow().run.info });
 export const setHandler = (definition: Definition, handler: Handler, options?: Readonly<{ validator?: Handler }>): void => {
   const { temporal, run } = inWorkflow();
   run.handlers.set(definition.name, { run: handler, validator: options?.validator });
+  if (definition.type === "signal") {
+    const waiting = run.signals.filter(([name]) => name === definition.name);
+    run.signals = run.signals.filter(([name]) => name !== definition.name);
+    for (const [, args] of waiting) handler(...args);
+  }
   if (definition.type !== "update") return;
   const waiting = run.buffered.filter(({ name }) => name === definition.name);
   run.buffered = run.buffered.filter(({ name }) => name !== definition.name);

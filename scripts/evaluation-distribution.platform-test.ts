@@ -271,10 +271,12 @@ test("evaluation readiness and fresh setup share one explicitly selected Namespa
   assert.match(launcher, /export BPMN_EVALUATION_NAMESPACE/u);
   const prepare = launcher.slice(launcher.indexOf("  prepare)"), launcher.indexOf("  start)"));
   const start = launcher.slice(launcher.indexOf("  start)"), launcher.indexOf("  status)"));
-  assert.match(prepare, /compose up --no-build --pull never --wait temporal\n\s+compose run --rm --no-deps --pull never bpmn-worker initialize-fresh-namespace --retention-seconds 86400\n\s+compose up --no-build --pull never --wait/u);
+  // The population refuses every request that names another bound than it was created with.
+  const command = `bpmn-worker initialize-fresh-namespace --retention-seconds 86400 --effect-start-to-close-ms ${String(showcaseEngineDeployment().effectStartToCloseMs)}`;
+  assert.match(prepare, new RegExp(String.raw`compose up --no-build --pull never --wait temporal\n\s+compose run --rm --no-deps --pull never ${command}\n\s+compose up --no-build --pull never --wait`, "u"));
   assert.doesNotMatch(start, /initialize-fresh-namespace/u);
   assert.match(workflow, /BPMN_EVALUATION_NAMESPACE: bpmn-evaluation/u);
-  assert.match(workflow, /docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 86400/u);
+  assert.match(workflow, new RegExp(String.raw`docker compose run --rm --no-deps ${command}\n`, "u"));
 });
 
 const walkthroughPath = new URL("../docs/BPM-PLATFORM-BROWSER-WALKTHROUGH.md", import.meta.url);

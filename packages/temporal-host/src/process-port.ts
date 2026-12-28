@@ -142,6 +142,9 @@ export interface ProcessHost {
  * when no earlier sending is known, whose answer it is otherwise, and one for good tells what is known of an earlier one
  * (`PopulationRefusal.earlier`), so nobody records it as the verdict of a request that took effect. Readings take no
  * configuration, as the ingress's Queries do.
+ *
+ * Nothing here creates a population. Where none was created, or its ingress ended, every call but `registered` fails with
+ * `PopulationGoneError`, unless a record still answers it.
  */
 export interface PopulationHost {
   readonly population: string;
@@ -157,8 +160,7 @@ export interface PopulationHost {
    */
   deployment(deploymentRequestId: string): Promise<DeploymentRequestRecord | null>;
   /**
-   * Every registered deployment that Temporal can still tell, with its program, in deploy order; none before the first
-   * registration. A lost one is left out: its Workflow was deleted, its retention ended, or it closed where nobody can read it.
+   * Every registered deployment that Temporal can still tell, with its program, in deploy order. A lost one is left out: its Workflow was deleted, its retention ended, or it closed where nobody can read it.
    */
   deployments(): Promise<readonly RegisteredDeployment[]>;
   /**
@@ -172,7 +174,7 @@ export interface PopulationHost {
    * with the refusal instead (`EarlierUnreadError`), and so does a registration.
    */
   command(kind: string, command: JsonValue & { readonly commandId: string }): Promise<CommandAnswer | PopulationRefusal>;
-  /** A command's recorded answer; `unknown` when never submitted or no longer retained. */
+  /** A command's recorded answer, from a population that ended as well; `unknown` when never submitted or no longer retained. */
   result(commandId: string): Promise<PopulationResult>;
   /** How many commands and hand-offs the ingress has queued, in flight or waiting for room. */
   backlog(): Promise<number>;

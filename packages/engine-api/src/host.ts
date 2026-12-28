@@ -3,9 +3,9 @@
  * locators; Workflow and Schedule IDs, Task Queues and Run IDs stay inside Product 1.
  */
 import {
-  Scheduling,
   canonicalJson,
   createHostClientRuntime,
+  engineConfig,
   processInstanceWorkflowId,
   type HostConfig,
   type PopulationHost,
@@ -21,7 +21,8 @@ export type EngineHost = Readonly<{
   schedules: ScheduleHost;
   /**
    * The deployment's population ingress, which every definition version registers with and every engine start runs
-   * under: one engine deployment, one population, named by its Task Queue.
+   * under: one engine deployment, one population, named by its Task Queue. Whoever sets the deployment up creates it once
+   * (`createEnginePopulation`), and until then every call that needs it fails.
    */
   population: PopulationHost;
   /** The Task Queue the deployment's Workers poll; retained by Temporal and compared on recovery. */
@@ -44,7 +45,7 @@ export function reportUnanswered(host: EngineHost, error: unknown): void {
 
 /** Every process an engine operation starts runs under durable scheduling: the host owns timers, effects and time. */
 export function engineHostConfig(host: Pick<EngineHost, "effectStartToCloseMs">): HostConfig {
-  return { scheduling: Scheduling.Durable, effectStartToCloseMs: host.effectStartToCloseMs, historyEventBudget: null };
+  return engineConfig(host.effectStartToCloseMs);
 }
 
 /**

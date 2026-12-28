@@ -9,6 +9,7 @@ export {
   ResultKind,
   RunKind,
   Scheduling,
+  engineConfig,
   workflowClosed,
   workflowType,
   workflowUnknown,
@@ -35,6 +36,7 @@ export {
   type RegisteredDeployment,
   type TimerFiringArgs,
 } from "./population-contract.js";
+export { PopulationGoneError, populationAbsentCode, populationEndedCode } from "./population-gone.js";
 export { configurationConflictCode, handOffsWaitingCode, populationCapacity, queueFullCode } from "./population.js";
 export { deploymentRequestConflictCode } from "./population-registration.js";
 export { deploymentLostCode } from "./population-lost.js";

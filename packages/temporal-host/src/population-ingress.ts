@@ -138,6 +138,7 @@ import { RunFence, loads, noLoad, updateBudget, type Load, type Sender } from ".
 import { budgetedScan, historyBound, loweredHistory, type ScanRun } from "./population-history.js";
 import { scanPages } from "./population-scan.js";
 import type { JsonValue, KernelPort, PopulationPort } from "./port.js";
+import { populationAbsentCode } from "./population-gone.js";
 import { RegistrationOrder } from "./registration-order.js";
 import {
   deploymentConditionalStartsQuery,
@@ -157,6 +158,7 @@ import {
   populationBacklogQuery,
   populationDeploymentsQuery,
   populationResultQuery,
+  openPopulationSignal,
   registerDeploymentUpdate,
   registryIdentityLookupQuery,
   registryLookupQuery,
@@ -318,12 +320,23 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   const senderOf = (workflowId: string): Sender =>
     state.current?.routes.some(([, held]) => held === workflowId) === true && !earlyChains().has(workflowId) ? "receiver" : "other";
   /** Whether the Run takes an Update of `sender` with `load` that leaves `next`, and that the chain being reached does not send. */
-  const takes = (next: IngressState<M>, load: Load, sender: Sender = "other"): boolean => !rolling &&
+  const takes = (next: IngressState<M>, load: Load, sender: Sender = "other"): boolean => opened && !rolling &&
     !(resumed && !acted && fence.acceptedUpdates >= updateBudget.resumed) && fence.admits(next, load, sender, admission);
 
-  setHandler(populationResultQuery, (commandId, digest) => populationResult(state, commandId, digest));
-  setHandler(populationDeploymentsQuery, () => registeredDeploymentIds(state));
-  setHandler(populationBacklogQuery, () => state.queue.length + (state.current === null ? 0 : 1) + waiting.length);
+  /**
+   * Whether the creation that started the chain opened it (`population-creation.ts`); until then it takes nothing. The
+   * Signal's handler stands before every other one, which runs at once for what was there first (`setHandler`, SDK 1.27.0):
+   * so an Update that waited beside the Signal finds the ingress open.
+   */
+  let opened = args.carried !== null;
+  setHandler(openPopulationSignal, () => { opened = true; });
+  const requireOpened = (): void => {
+    if (!opened) throw rejection(populationAbsentCode);
+  };
+
+  setHandler(populationResultQuery, (commandId, digest) => opened ? populationResult(state, commandId, digest) : { kind: "absent" });
+  setHandler(populationDeploymentsQuery, () => opened ? registeredDeploymentIds(state) : null);
+  setHandler(populationBacklogQuery, () => opened ? state.queue.length + (state.current === null ? 0 : 1) + waiting.length : null);
 
   setHandler(registerDeploymentUpdate, counted(loads.registerDeployment, (request) => {
     return serialized(async (): Promise<DeploymentAnswer> => {
@@ -390,6 +403,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     });
   }), {
     validator: (request) => {
+      requireOpened();
       const conflict = configurationConflict(args.config, request.config);
       if (conflict !== null) throw rejection(conflict);
       if (canonicalBytes(request.program) > chainCapacity.programBytes) throw rejection(capacityCode(CapacityBound.Program));
@@ -511,6 +525,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     return { kind: "answered", answer: taken[1] as unknown as CommandAnswer };
   }), {
     validator: (request) => {
+      requireOpened();
       const conflict = configurationConflict(args.config, request.config);
       if (conflict !== null) throw rejection(conflict);
       const received = readOrRefusal("malformed-command", () => port.decodeCommand(request.kind, request.command));

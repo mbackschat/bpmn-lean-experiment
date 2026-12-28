@@ -48,6 +48,8 @@ export type MemoryEngineHostOptions = Readonly<{
   taskQueue?: string;
   /** Workflow time in epoch milliseconds. */
   now?: () => number;
+  /** Whether the deployment's population was created, as whoever sets one up does; it was unless told otherwise. */
+  created?: boolean;
   /** Nobody is told when absent. */
   reportFailure?: EngineHost["reportFailure"];
 }>;
@@ -168,7 +170,8 @@ export function createMemoryEngineHost(options: MemoryEngineHostOptions = {}): M
   const now = options.now ?? Date.now;
   const processes = createMemoryProcessHost({ taskQueue, now });
   const effectStartToCloseMs = 1_000;
-  const population = processes.population(taskQueue, engineHostConfig({ effectStartToCloseMs }));
+  const config = engineHostConfig({ effectStartToCloseMs });
+  const population = options.created === false ? processes.population(taskQueue, config) : processes.createPopulation(taskQueue, config);
   return {
     processes,
     schedules: memoryScheduleHost(taskQueue, population, now),

@@ -1,6 +1,7 @@
 /**
- * A population's client: it registers deployments with the population ingress and submits population commands to it,
- * each by Update-with-Start, so the first call starts the ingress and every later one reaches the running one. Every
+ * A population's client: it registers deployments with the population ingress and submits population commands to it, each
+ * by an Update, and starts no ingress (`population-creation.ts`): where none runs that its creation opened, every call
+ * fails with `PopulationGoneError`, once no record answers it. Every
  * call names the chain configuration it expects, and an ingress running with another refuses it
  * (`host.population.configurationConflict`). A refusal before acceptance is answered as `{ refused }`, unless time alone
  * ends it: then the ingress did not take the request, which is thrown (`NotTakenError`). A command answered
@@ -35,7 +36,6 @@
 import {
   ApplicationFailure,
   ServiceError,
-  WithStartWorkflowOperation,
   WorkflowNotFoundError,
   WorkflowUpdateFailedError,
   isGrpcServiceError,
@@ -54,7 +54,6 @@ import {
   populationIngressWorkflowId,
 } from "./population-address.js";
 import {
-  populationIngressWorkflowType,
   type CommandAnswer,
   type CommandRecordArgs,
   type DeploymentAnswer,
@@ -70,6 +69,8 @@ import {
   type TakenCommand,
 } from "./population-contract.js";
 import type { JsonValue } from "./port.js";
+import { requireIngress } from "./population-creation.js";
+import { PopulationGoneError, populationAbsentCode, populationEndedCode } from "./population-gone.js";
 import { nextRunCode } from "./population.js";
 import { keyShardOf, type DeploymentRequestRecord } from "./population-keys.js";
 import { runHistoryEvents, workflowInput, type RunHistoryEvent } from "./run-history.js";
@@ -86,9 +87,6 @@ import {
 } from "./protocol.js";
 
 type PopulationCommand = JsonValue & { readonly commandId: string };
-
-/** The statuses a Workflow execution keeps for good. */
-const closedStatuses: ReadonlySet<string> = new Set(["COMPLETED", "FAILED", "CANCELLED", "TERMINATED", "TIMED_OUT"]);
 
 type Ingress = (args: PopulationIngressArgs) => Promise<void>;
 
@@ -154,8 +152,11 @@ const readsPerCheck = 8;
  */
 const refusedReads = 4;
 
+/** What the ingress holds of a command, `gone` when there is no ingress to ask. */
+type Held = PopulationResult | { readonly kind: "gone"; readonly error: PopulationGoneError };
+
 /** What a read of a command found, or that the server had no room for it, which says nothing of the command. */
-type Look = PopulationResult | { readonly kind: "unread"; readonly error: unknown };
+type Look = Held | { readonly kind: "unread"; readonly error: unknown };
 
 /** A pending command's answer that can no longer be read; whether the command acted is not known from here. */
 export class AnswerLostError extends Error {
@@ -191,27 +192,54 @@ export async function readCommandRecord(client: Client, population: string, comm
 
 export class PopulationClient implements PopulationHost {
   /**
-   * `config` is the configuration of the chains the ingress starts for the population's receivers; `rolloverEvents`
-   * forces the ingress to continue as new, `continuationBytes` lowers its continuation bound and `historyBytes` its
-   * Event History byte budget, for tests; `pollMs` is the pause before the second read of a pending answer, each later
-   * one half as long again up to `longestPollMs`, so a poll adds at most about half of what the command took.
+   * `config` is the configuration the ingress is expected to start its chains under; `pollMs` is the pause before the
+   * second read of a pending answer, each later one half as long again up to `longestPollMs`, so a poll adds at most about
+   * half of what the command took.
    */
   constructor(
     private readonly client: Client,
-    private readonly taskQueue: string,
     readonly population: string,
     private readonly config: HostConfig,
-    private readonly rolloverEvents: number | null = null,
-    private readonly continuationBytes: number | null = null,
-    private readonly historyBytes: number | null = null,
     private readonly pollMs = 200,
   ) {}
+
+  /** What `call`, an Update or a Query, answers, or that the ingress is gone instead of the server's word that it found none. */
+  private async reached<T>(call: () => Promise<T>): Promise<T> {
+    try {
+      return await call();
+    } catch (error) {
+      if (error instanceof WorkflowNotFoundError) await this.requireIngress(error);
+      throw error;
+    }
+  }
+
+  /** Throws `PopulationGoneError` when there is no ingress; when that cannot be read, `failed`, which raised the question. */
+  private async requireIngress(failed?: unknown): Promise<void> {
+    await requireIngress(this.client, this.population).catch((error: unknown): never => {
+      throw failed === undefined || error instanceof PopulationGoneError ? error : failed;
+    });
+  }
+
+  /** What an ingress that runs answers a Query with, `null` for one not opened; a closed one would answer as it stood. */
+  private async asked<T>(query: () => Promise<T | null>): Promise<T> {
+    await this.requireIngress();
+    const answer = await this.reached(query);
+    if (answer === null) throw new PopulationGoneError(populationAbsentCode, this.population);
+    return answer;
+  }
+
+  /** `refusing` of an Update of the ingress; one that is not opened is gone, whose refusal is none of the request. */
+  private async updated<T extends object>(call: () => Promise<T | { readonly refused: string }>): Promise<T | PopulationRefusal> {
+    const answer = await refusing(() => this.reached(call));
+    if ("refused" in answer && answer.refused === populationAbsentCode) throw new PopulationGoneError(populationAbsentCode, this.population);
+    return answer as T | PopulationRefusal;
+  }
 
   /** What `call` came to once a Run of the ingress takes it, asked again while it takes nothing, `nextRunAttempts` times in all. */
   private async sent<T extends object>(call: () => Promise<T | { readonly refused: string }>): Promise<Sending<T>> {
     for (let attempt = 1, pauseMs = this.pollMs; ; attempt += 1, pauseMs = Math.min(longestPollMs, pauseMs * 1.7)) {
       try {
-        const answer = await refusing(call);
+        const answer = await this.updated(call);
         return "refused" in answer ? { kind: "refused", code: answer.refused } : { kind: "answered", answer };
       } catch (error) {
         if (!(error instanceof NotTakenError)) return { kind: "uncertain", error };
@@ -227,11 +255,11 @@ export class PopulationClient implements PopulationHost {
    * None shows nothing: an earlier sending may be registering, its deployment visible before its record, or on its way.
    */
   async registerDeployment(request: Omit<DeploymentRequest, "config">): Promise<RegistrationAnswer> {
-    const sending = await this.sent<RegisteredAnswer>(() => this.client.workflow.executeUpdateWithStart(registerDeploymentUpdate, {
-      args: [{ ...request, config: this.config }], startWorkflowOperation: this.start(),
+    const sending = await this.sent<RegisteredAnswer>(() => this.ingress().executeUpdate(registerDeploymentUpdate, {
+      args: [{ ...request, config: this.config }],
     }));
     const recorded = async (): Promise<DeploymentAnswer | null> => {
-      const record = await this.deployment(request.deploymentRequestId);
+      const record = await this.recordedRequest(request.deploymentRequestId);
       return record?.digest === request.digest ? record.answer : null;
     };
     switch (sending.kind) {
@@ -251,8 +279,17 @@ export class PopulationClient implements PopulationHost {
     }
   }
 
-  /** What a deployment request's key shard records of it, `null` when it was never registered or its shard never started. */
+  /**
+   * What a deployment request's key shard records of it, `null` when it was never registered. The shard outlives an ingress
+   * that ended, and a population begun anew has none, so the ingress is asked for first, which takes no Worker.
+   */
   async deployment(deploymentRequestId: string): Promise<DeploymentRequestRecord | null> {
+    await this.requireIngress();
+    return this.recordedRequest(deploymentRequestId);
+  }
+
+  /** The request's record, `null` without one or when its shard never started. */
+  private async recordedRequest(deploymentRequestId: string): Promise<DeploymentRequestRecord | null> {
     try {
       return await this.client.workflow.getHandle(keyShardWorkflowId(this.population, keyShardOf("request", deploymentRequestId)))
         .query(keyShardRequestQuery, deploymentRequestId);
@@ -263,18 +300,11 @@ export class PopulationClient implements PopulationHost {
   }
 
   /**
-   * Every registered deployment that Temporal can still tell, with its program, in deploy order, none when no ingress runs:
-   * the ingress names the deployments and each deployment's Workflow answers its program. A lost one is left out
+   * Every registered deployment that Temporal can still tell, with its program, in deploy order: the ingress names the deployments and each deployment's Workflow answers its program. A lost one is left out
    * (`askDeployment`), so one deployment, superseded or not, never fails the reading of the others.
    */
   async deployments(): Promise<readonly RegisteredDeployment[]> {
-    let deploymentIds: readonly number[];
-    try {
-      deploymentIds = await this.ingress().query(populationDeploymentsQuery);
-    } catch (error) {
-      if (error instanceof WorkflowNotFoundError) return [];
-      throw error;
-    }
+    const deploymentIds = await this.asked(() => this.ingress().query(populationDeploymentsQuery));
     return (await Promise.all(deploymentIds.map((deploymentId) => this.registered(deploymentId)))).filter((held) => held !== null);
   }
 
@@ -358,6 +388,8 @@ export class PopulationClient implements PopulationHost {
         case "unknown":
           if (accepted) throw answerGone(command);
           return held;
+        case "gone":
+          throw accepted ? answerGone(command) : held.error;
         case "pending":
           if (!waits) return held;
           [accepted, unread] = [true, 0];
@@ -374,7 +406,7 @@ export class PopulationClient implements PopulationHost {
 
   /** One submission of a command, for a caller that repeats a refused one and reads a pending answer itself (`answered`). */
   submit(kind: string, command: PopulationCommand): Promise<PopulationCommandOutcome | PopulationRefusal> {
-    return refusing(() => this.update(kind, command));
+    return this.updated(() => this.update(kind, command));
   }
 
   /**
@@ -386,13 +418,13 @@ export class PopulationClient implements PopulationHost {
     const due = reads % readsPerCheck === 0;
     const held = await this.look(kind, command, due);
     if (due && held.kind === "unread") throw held.error;
-    if (held.kind === "unknown") throw answerGone(command);
+    if (held.kind === "unknown" || held.kind === "gone") throw answerGone(command);
     return held.kind === "settled" ? held.answer : null;
   }
 
   /**
-   * One read of what became of a command: `unknown` when neither the ingress nor a record holds it, `unread` when the
-   * server had no room for it. When the check is `due`, a `pending` answer is told only once the ingress was seen to run,
+   * One read of what became of a command: `unknown` when neither the ingress nor a record holds it, `gone` when there is no
+   * ingress to ask and no record, `unread` when the server had no room for it. When the check is `due`, a `pending` answer is told only once the ingress was seen to run,
    * and `unread` says as well that the check was not finished.
    */
   private async look(kind: string, command: PopulationCommand, due: boolean): Promise<Look> {
@@ -428,15 +460,15 @@ export class PopulationClient implements PopulationHost {
     const request = {
       commandId: command.commandId, kind, command, digest: populationCommandDigest(kind, command), config: this.config,
     };
-    return this.client.workflow.executeUpdateWithStart(populationCommandUpdate, {
-      args: [request], updateId: populationCommandUpdateId(request), startWorkflowOperation: this.start(),
-    });
+    return this.ingress().executeUpdate(populationCommandUpdate, { args: [request], updateId: populationCommandUpdateId(request) });
   }
 
   /** Whether the ingress ended other than by continuing as new, which it does only when it failed or was ended from outside. */
   private async closed(): Promise<boolean> {
-    const { status } = await this.ingress().describe();
-    return closedStatuses.has(status.name);
+    return requireIngress(this.client, this.population).then(() => false, (error: unknown): boolean => {
+      if (error instanceof PopulationGoneError && error.code === populationEndedCode) return true;
+      throw error;
+    });
   }
 
   /**
@@ -444,6 +476,7 @@ export class PopulationClient implements PopulationHost {
    * alone stays the same: the ingress says `pending` while a repeat waits, for ever once it closed, and answers with the
    * repeat's ordinal after it. It costs a command not settled yet one read more, and a settled one no Query and so no
    * Worker. An `unknown` command may have settled and been forgotten since the first look, so its record is read again.
+   * Without a record an ingress that ended tells nothing, though its last Run still answers, so whether it runs is asked too.
    */
   async result(commandId: string): Promise<PopulationResult> {
     const settled = async (): Promise<PopulationResult | null> => {
@@ -452,40 +485,36 @@ export class PopulationClient implements PopulationHost {
     };
     const first = await settled();
     if (first !== null) return first;
-    const held = await this.recorded(commandId, null);
-    return held.kind === "unknown" ? await settled() ?? held : held;
+    const held = await this.recorded(commandId, null).catch(async (error: unknown): Promise<never> => {
+      await this.requireIngress(error);
+      throw error;
+    });
+    const later = held.kind === "settled" || held.kind === "pending" ? null : await settled();
+    if (later !== null) return later;
+    if (held.kind === "gone") throw held.error;
+    if (held.kind !== "settled") await this.requireIngress();
+    return held;
   }
 
   /**
    * What the ingress holds of the command `commandId`, with `digest` of the one with that content only
-   * (`populationResult`); before the first call no ingress runs, so it holds nothing.
+   * (`populationResult`).
    */
-  private async recorded(commandId: string, digest: string | null): Promise<PopulationResult> {
+  private async recorded(commandId: string, digest: string | null): Promise<Held> {
     try {
-      return await this.ingress().query(populationResultQuery, commandId, digest) as PopulationResult;
+      const held = await this.reached(() => this.ingress().query(populationResultQuery, commandId, digest)) as PopulationResult | { readonly kind: "absent" };
+      return held.kind === "absent" ? { kind: "gone", error: new PopulationGoneError(populationAbsentCode, this.population) } : held;
     } catch (error) {
-      if (error instanceof WorkflowNotFoundError) return { kind: "unknown" };
+      if (error instanceof PopulationGoneError) return { kind: "gone", error };
       throw error;
     }
   }
 
   backlog(): Promise<number> {
-    return this.ingress().query(populationBacklogQuery);
+    return this.asked(() => this.ingress().query(populationBacklogQuery));
   }
 
   private ingress() {
     return this.client.workflow.getHandle<Ingress>(populationIngressWorkflowId(this.population));
-  }
-
-  private start(): WithStartWorkflowOperation<Ingress> {
-    return new WithStartWorkflowOperation<Ingress>(populationIngressWorkflowType, {
-      workflowId: populationIngressWorkflowId(this.population),
-      taskQueue: this.taskQueue,
-      workflowIdConflictPolicy: "USE_EXISTING",
-      args: [{
-        population: this.population, config: this.config, rolloverEvents: this.rolloverEvents,
-        continuationBytes: this.continuationBytes, historyBytes: this.historyBytes, carried: null,
-      }],
-    });
   }
 }

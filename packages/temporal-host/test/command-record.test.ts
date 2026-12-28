@@ -17,6 +17,7 @@ import type { SettledCommand, Unrecorded } from "../src/population-record.ts";
 import type { JsonValue, PopulationPort } from "../src/port.ts";
 import { boundarySequence, startedBy } from "./fixtures/boundary-sequence.ts";
 import { TemporalStandIn, inOrder, type Scheduler } from "./temporal-stand-in.ts";
+import { createdIngress } from "./fixtures/created-ingress.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const workflows = { ...await load("workflows") as object } as ConstructorParameters<typeof TemporalStandIn>[0]["workflows"];
@@ -59,7 +60,7 @@ const waits = (event: "message" | "signal") => boundarySequence(event, true, ["H
 /** The memory host's population with two deployments: it answers `publish`ed Messages, and `others` reach nobody. */
 async function memory() {
   const host = createMemoryProcessHost({ taskQueue: "q", now: () => 0 });
-  const population = host.population("P", config);
+  const population = host.createPopulation("P", config);
   const program = await waits("message");
   assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "r", digest: "d", program }));
   let sent = 0;
@@ -111,7 +112,8 @@ function hosted(scheduler: Partial<Scheduler> = {}, continuationBytes: number | 
     nameOf: (type) => type === "runPopulationIngress" ? "Ingress" : type === "runCommandRecord" ? "CommandRecord" : null,
     activities: { ...createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 }) } });
   const processes = new ProcessClient(temporal.client(), "q");
-  const population = new PopulationClient(temporal.client(), "q", "P", config, null, continuationBytes);
+  const population = new PopulationClient(temporal.client(), "P", config);
+  createdIngress(temporal, config, { continuationBytes });
   /** What `call` answers, everything it set going over. */
   const answered = async <T>(call: () => Promise<T>): Promise<T> => {
     let settled: { readonly value: T } | { readonly error: unknown } | undefined;
@@ -276,7 +278,7 @@ async function writtenTwice(second: Command) {
     const free = open.findIndex(({ timer, label }) => !timer && !(holding && label === "start CommandRecord"));
     return free >= 0 ? free : Math.max(0, open.findIndex(({ timer }) => timer));
   } });
-  const { temporal, population, run } = host;
+  const { temporal, population } = host;
   const looks = () => temporal.history.filter((past) => past.startsWith("answer of readCommandRecord of Ingress")).length;
   await host.deploy(await waits("message"));
   await host.start("One");
@@ -284,14 +286,14 @@ async function writtenTwice(second: Command) {
   assert.ok(await temporal.settle(() => temporal.history.some((past) => past.startsWith("writeCommandRecord of Ingress begins")), { patient: false }));
   assert.ok(host.reached("One"));
   temporal.terminate(ingressId);
-  // The closed Run still answers an Update it took, so another command begins the second ingress.
-  void temporal.as("another caller", () => population.command("publish", publication("another", "nobody"))).catch(() => undefined);
-  assert.ok(await temporal.settle(() => run().status === "RUNNING", { patient: false }));
+  // An operator deletes the ended ingress and creates the population again.
+  temporal.executions.delete(ingressId);
+  createdIngress(temporal, config, { continuationBytes: smallLedger });
   const looked = looks();
   let answer: CommandAnswer | PopulationRefusal | undefined;
   void temporal.as("the second caller", () => population.command("publish", second)).then((given) => { answer = given; });
-  // The other command's look, and then the look for `m1`: the older write arrives before the one that follows it.
-  await temporal.settle(() => looks() > looked + 1, { patient: false });
+  // The older write arrives after the look and before the write that follows it.
+  await temporal.settle(() => looks() > looked, { patient: false });
   holding = false;
   assert.ok(await temporal.settle(() => answer !== undefined));
   return { ...host, answer: answer! };
@@ -369,7 +371,7 @@ const other: HostConfig = { ...config, effectStartToCloseMs: 30_000 };
 async function refusingHosts(): Promise<readonly RefusingHost[]> {
   const { deploy, command, answered, temporal, run } = hosted({}, null);
   await deploy(await waits("message"));
-  const second = new PopulationClient(temporal.client(), "q", "P", other);
+  const second = new PopulationClient(temporal.client(), "P", other);
   const nextRun = async (): Promise<void> => {
     const { ordinal } = run();
     run().info.continueAsNewSuggested = true;
@@ -377,7 +379,7 @@ async function refusingHosts(): Promise<readonly RefusingHost[]> {
     assert.equal(run().ordinal, ordinal + 1);
   };
   const inMemory = createMemoryProcessHost({ taskQueue: "q", now: () => 0 });
-  const [first, conflicting] = [inMemory.population("P", config), inMemory.population("P", other)];
+  const [first, conflicting] = [inMemory.createPopulation("P", config), inMemory.population("P", other)];
   assert.ok("deploymentId" in await first.registerDeployment({ deploymentRequestId: "r", digest: "d", program: await waits("message") }));
   return [
     { name: "Temporal", command: (content) => command("publish", content), underOther: (content) => answered(() => second.command("publish", content)), nextRun },

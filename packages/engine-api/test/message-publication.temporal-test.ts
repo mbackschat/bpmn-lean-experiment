@@ -32,6 +32,7 @@ import {
   type EngineProfile,
 } from "@bpmn-lean/engine-api";
 import { servesEverything } from "@bpmn-lean/engine-api/testing";
+import { createEnginePopulation } from "@bpmn-lean/temporal-host/client";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 import { createHostWorker } from "@bpmn-lean/temporal-host/worker";
 
@@ -76,6 +77,8 @@ before(async () => {
     address: environment.address, namespace: environment.namespace ?? "default", connectTimeoutMs: 10_000,
     served: servesEverything, effectStartToCloseMs: 10_000, reportFailure: () => undefined,
   };
+  await createEnginePopulation(environment.client, taskQueue, 10_000);
+  await createEnginePopulation(environment.client, `${taskQueue}-idle`, 10_000);
   runtime = createEngineHostRuntime({ ...options, taskQueue });
   idle = createEngineHostRuntime({ ...options, taskQueue: `${taskQueue}-idle` });
   profile = await cibProfile();

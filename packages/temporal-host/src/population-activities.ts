@@ -544,7 +544,7 @@ const engineQueue = (): string => engineQueueOf(Context.current().info.taskQueue
 
 /** The population a firing submits to, over the Activity's own client. */
 function firingPopulation(request: TimerFiringRequest): PopulationClient {
-  return new PopulationClient(Context.current().client, engineQueue(), request.population, request.config);
+  return new PopulationClient(Context.current().client, request.population, request.config);
 }
 
 const firingCommand = ({ commandId, deploymentId, startEvent, dueMs }: TimerFiringRequest) => ({ commandId, deploymentId, startEvent, dueMs });

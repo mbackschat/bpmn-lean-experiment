@@ -27,16 +27,19 @@ const { Scheduling, rejectionType } = await import(new URL("../dist/protocol.js"
 const config = { scheduling: Scheduling.Durable, effectStartToCloseMs: 1_000, historyEventBudget: null };
 
 /**
- * A Temporal client whose every Update-with-Start fails with `failure`, and which finds nothing of an earlier request: no
- * ingress and no key shard to ask, and no record. An Activity scopes its calls under its signal.
+ * A Temporal client whose every Update of the ingress fails with `failure`, and which finds nothing of an earlier request: the
+ * ingress knows of none, the key shard was never started, and there is no record. An Activity scopes its calls under its signal.
  */
 function failingClient(failure: Error): Client {
   return {
     ...recordReader("b", null),
     withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
     workflow: {
-      executeUpdateWithStart: () => Promise.reject(failure),
-      getHandle: (workflowId: string) => ({ query: () => Promise.reject(new WorkflowNotFoundError("none", workflowId, undefined)) }),
+      getHandle: (workflowId: string) => ({
+        executeUpdate: () => Promise.reject(failure),
+        query: () => workflowId === populationIngressWorkflowId("P") ? Promise.resolve({ kind: "unknown" })
+          : Promise.reject(new WorkflowNotFoundError("none", workflowId, undefined)),
+      }),
     },
   } as unknown as Client;
 }
@@ -61,6 +64,9 @@ const recordReader = (commandId: string, record: unknown, codecs: readonly Codec
   },
 });
 
+/** What Temporal says of an ingress in its first Run. */
+const described = (status: string) => ({ status: { name: status }, runId: "first", raw: { workflowExecutionInfo: { firstRunId: "first" } } });
+
 const rejected = (code: string): Error =>
   new WorkflowUpdateFailedError("Workflow Update failed", ApplicationFailure.create({ message: code, type: rejectionType, nonRetryable: true }));
 
@@ -72,21 +78,21 @@ const deployment = { deploymentRequestId: "d", digest: "d", program: {} };
 const notTaken = (code: string) => (error: unknown): boolean => error instanceof NotTakenError && error.code === code;
 
 test("a command or registration the ingress refuses for good answers the refusal", async () => {
-  const population = new PopulationClient(failingClient(rejected(conflict)), "queue", "P", config);
+  const population = new PopulationClient(failingClient(rejected(conflict)), "P", config);
   assert.deepEqual(await population.command("broadcast", { commandId: "b" }), { refused: conflict });
   assert.deepEqual(await population.registerDeployment(deployment), { refused: conflict });
 });
 
 // The ingress answers a registration's refusal after its validator as the Update's result, a command's as its failure.
 test("a command or registration the ingress could not take at that moment is a not-taken error, never an answer", async () => {
-  const answering = (code: string) => ({ workflow: { executeUpdateWithStart: async () => ({ refused: code }), getHandle: () => ({ query: async () => null }) } }) as unknown as Client;
+  const answering = (code: string) => ({ workflow: { getHandle: () => ({ executeUpdate: async () => ({ refused: code }), query: async () => null }) } }) as unknown as Client;
   for (const code of passing) {
-    const population = new PopulationClient(failingClient(rejected(code)), "queue", "P", config);
+    const population = new PopulationClient(failingClient(rejected(code)), "P", config);
     await assert.rejects(population.command("broadcast", { commandId: "b" }), notTaken(code));
     await assert.rejects(population.registerDeployment(deployment), notTaken(code));
-    await assert.rejects(new PopulationClient(answering(code), "queue", "P", config).registerDeployment(deployment), notTaken(code));
+    await assert.rejects(new PopulationClient(answering(code), "P", config).registerDeployment(deployment), notTaken(code));
   }
-  assert.deepEqual(await new PopulationClient(answering("host.population.deploymentCapacity"), "queue", "P", config)
+  assert.deepEqual(await new PopulationClient(answering("host.population.deploymentCapacity"), "P", config)
     .registerDeployment(deployment), { refused: "host.population.deploymentCapacity" });
 });
 
@@ -104,14 +110,13 @@ function refusedCommand(code: string, replies: readonly unknown[], { record = nu
   const left = [...replies];
   const asked = { times: 0 };
   const population = new PopulationClient({ ...recordReader("b", record), workflow: {
-    executeUpdateWithStart: () => Promise.reject(rejected(code)),
-    getHandle: () => ({ describe: async () => ({ status: { name: status } }), query: async () => {
+    getHandle: () => ({ executeUpdate: () => Promise.reject(rejected(code)), describe: async () => described(status), query: async () => {
       asked.times += 1;
       const reply = left.length > 1 ? left.shift() : left[0];
       if (reply instanceof Error) throw reply;
       return reply;
     } }),
-  } } as unknown as Client, "queue", "P", config, null, null, null, 0);
+  } } as unknown as Client, "P", config, 0);
   return { asked, answer: population.command("broadcast", { commandId: "b" }) };
 }
 const [pendingReply, unknownReply, settledReply] = [{ kind: "pending" }, { kind: "unknown" }, { kind: "settled", answer: earlier }];
@@ -186,16 +191,16 @@ test("a refusal for good is never answered as a success, whatever the look behin
   const undecodable = refusedCommand(conflict, [unknownReply], { record: { digest: broadcastDigest } });
   await assert.rejects(undecodable.answer, (error: unknown) => error instanceof EarlierUnreadError && error.cause instanceof TypeError);
   const registering = new PopulationClient({ workflow: {
-    executeUpdateWithStart: () => Promise.reject(rejected(conflict)), getHandle: () => ({ query: () => Promise.reject(internal) }),
-  } } as unknown as Client, "queue", "P", config).registerDeployment(deployment);
+    getHandle: () => ({ executeUpdate: () => Promise.reject(rejected(conflict)), query: () => Promise.reject(internal) }),
+  } } as unknown as Client, "P", config).registerDeployment(deployment);
   await assert.rejects(registering, earlierUnread(conflict, internal));
 });
 
 test("a command of whose sending nothing is known is answered from its record, and otherwise fails as the sending did", async () => {
   const transport = new Error("connection lost");
   const command = (record: unknown) => new PopulationClient({ ...recordReader("b", record), workflow: {
-    executeUpdateWithStart: () => Promise.reject(transport),
-  } } as unknown as Client, "queue", "P", config).command("broadcast", { commandId: "b" });
+    getHandle: () => ({ executeUpdate: () => Promise.reject(transport) }),
+  } } as unknown as Client, "P", config).command("broadcast", { commandId: "b" });
   assert.deepEqual(await command({ digest: broadcastDigest, answer: earlier }), earlier);
   for (const record of [null, undefined, { digest: "another", answer: earlier }]) {
     await assert.rejects(command(record), (error: unknown) => error === transport);
@@ -205,9 +210,8 @@ test("a command of whose sending nothing is known is answered from its record, a
 test("a registration refused though an earlier sending was answered gets that one's answer, or is told it beside a refusal for good", async () => {
   const held = { deploymentId: 7, versions: [], deployedAtMs: 1 };
   const register = (code: string, digest: string, answer: unknown = held) => new PopulationClient({ workflow: {
-    executeUpdateWithStart: () => Promise.reject(rejected(code)),
-    getHandle: () => ({ query: async () => ({ digest, answer }) }),
-  } } as unknown as Client, "queue", "P", config).registerDeployment(deployment);
+    getHandle: () => ({ executeUpdate: () => Promise.reject(rejected(code)), query: async () => ({ digest, answer }) }),
+  } } as unknown as Client, "P", config).registerDeployment(deployment);
   assert.deepEqual(await register("host.capacity.continuation", "d"), held);
   await assert.rejects(register("host.capacity.continuation", "another"), notTaken("host.capacity.continuation"));
   assert.deepEqual(await register(conflict, "d"), { refused: conflict, earlier: held });
@@ -221,12 +225,12 @@ test("a request an ending ingress Run refuses is made again until the next Run t
   const nextRun = "host.population.nextRun";
   const refusing = (times: number) => {
     let calls = 0;
-    const client = { workflow: { executeUpdateWithStart: async () => {
+    const client = { workflow: { getHandle: () => ({ executeUpdate: async () => {
       calls += 1;
       if (calls <= times) throw rejected(nextRun);
       return { deploymentId: 1 };
-    }, getHandle: () => ({ query: async () => null }) } } as unknown as Client;
-    return { calls: () => calls, client: new PopulationClient(client, "queue", "P", config, null, null, null, 0) };
+    }, query: async () => null }) } } as unknown as Client;
+    return { calls: () => calls, client: new PopulationClient(client, "P", config, 0) };
   };
   const taken = refusing(3);
   assert.deepEqual(await taken.client.registerDeployment(deployment), { deploymentId: 1 });
@@ -238,10 +242,10 @@ test("a request an ending ingress Run refuses is made again until the next Run t
 
 test("any other failure of the Update propagates, never as a refusal", async () => {
   const transport = new Error("connection lost");
-  await assert.rejects(new PopulationClient(failingClient(transport), "queue", "P", config).command("broadcast", { commandId: "b" }),
+  await assert.rejects(new PopulationClient(failingClient(transport), "P", config).command("broadcast", { commandId: "b" }),
     (error: unknown) => error === transport);
   const otherFailure = new WorkflowUpdateFailedError("Workflow Update failed", ApplicationFailure.create({ message: "boom", type: "Other" }));
-  await assert.rejects(new PopulationClient(failingClient(otherFailure), "queue", "P", config).command("broadcast", { commandId: "b" }),
+  await assert.rejects(new PopulationClient(failingClient(otherFailure), "P", config).command("broadcast", { commandId: "b" }),
     (error: unknown) => error === otherFailure);
 });
 
@@ -250,13 +254,12 @@ test("a pending command's client reads on past a Query the busy ingress had no r
   const pending = (replies: (() => unknown)[]) => {
     const asked: unknown[][] = [];
     const client = { workflow: {
-      executeUpdateWithStart: async () => ({ kind: "pending" }),
-      getHandle: () => ({ query: async (_query: unknown, ...args: unknown[]) => {
+      getHandle: () => ({ executeUpdate: async () => ({ kind: "pending" }), query: async (_query: unknown, ...args: unknown[]) => {
         asked.push(args);
         return replies.shift()?.();
       } }),
     } } as unknown as Client;
-    const command = () => new PopulationClient(client, "queue", "P", config, null, null, null, 1).command("broadcast", { commandId: "b" });
+    const command = () => new PopulationClient(client, "P", config, 1).command("broadcast", { commandId: "b" });
     return { asked, command };
   };
   const failing = (error: Error) => () => {
@@ -275,13 +278,12 @@ test("a pending command's client notices that the ingress closed, and that its a
   const asking = (status: string, reply: (reads: number) => unknown, record: unknown = null) => {
     const calls = { updates: 0, reads: 0 };
     const client = { ...recordReader("b", record), workflow: {
-      executeUpdateWithStart: async () => {
+      getHandle: () => ({ executeUpdate: async () => {
         calls.updates += 1;
         return { kind: "pending" };
-      },
-      getHandle: () => ({ describe: async () => ({ status: { name: status } }), query: async () => reply(calls.reads += 1) }),
+      }, describe: async () => described(status), query: async () => reply(calls.reads += 1) }),
     } } as unknown as Client;
-    return { calls, answer: new PopulationClient(client, "queue", "P", config, null, null, null, 0).command("broadcast", { commandId: "b" }) };
+    return { calls, answer: new PopulationClient(client, "P", config, 0).command("broadcast", { commandId: "b" }) };
   };
   for (const status of ["TERMINATED", "FAILED"]) {
     const closed = asking(status, () => ({ kind: "pending" }));
@@ -311,16 +313,16 @@ test("the check whether a pending command's ingress still runs stays due when it
       return value;
     };
     const client = { ...recordReader("b", null), workflow: {
-      executeUpdateWithStart: async () => ({ kind: "pending" }),
       getHandle: () => ({
-        describe: async () => ({ status: { name: describe(calls.checks += 1) } }),
+        executeUpdate: async () => ({ kind: "pending" }),
+        describe: async () => described(describe(calls.checks += 1)),
         query: async () => {
           assert.ok(calls.reads < 100, "the client reads on without end");
           return reply(query(calls.reads += 1));
         },
       }),
     } } as unknown as Client;
-    return { calls, answer: new PopulationClient(client, "queue", "P", config, null, null, null, 0).command("broadcast", { commandId: "b" }) };
+    return { calls, answer: new PopulationClient(client, "P", config, 0).command("broadcast", { commandId: "b" }) };
   };
   const terminated = () => "TERMINATED";
   const eighth = closedIngress((reads) => reads % 8 === 0 ? queryRefused(8) : { kind: "pending" }, terminated);
@@ -372,14 +374,17 @@ test("a Timer firing's due read that the server had no room for is made again, a
 
 test("a command's result is read from its record, and from the ingress only without one", async () => {
   const answer = { commandId: "b", ordinal: 1, atMs: 0, resolution: { kind: "noMatch" }, chain: null };
-  const result = (reply: () => unknown, record: unknown) => new PopulationClient({
-    ...recordReader("b", record), workflow: { getHandle: () => ({ query: async () => reply() }) },
-  } as unknown as Client, "queue", "P", config).result("b");
+  const result = (reply: () => unknown, record: unknown, status = "RUNNING") => new PopulationClient({
+    ...recordReader("b", record), workflow: { getHandle: () => ({ describe: async () => described(status), query: async () => reply() }) },
+  } as unknown as Client, "P", config).result("b");
   const unknown = () => ({ kind: "unknown" });
-  const none = () => { throw new WorkflowNotFoundError("no ingress", populationIngressWorkflowId("P"), undefined); };
+  const shell = () => ({ kind: "absent" });
   const pending = () => ({ kind: "pending" });
-  for (const reply of [unknown, none, pending]) assert.deepEqual(await result(reply, { digest: "d", answer }), { kind: "settled", answer });
-  for (const reply of [unknown, none]) assert.deepEqual(await result(reply, null), { kind: "unknown" });
+  for (const reply of [unknown, shell, pending]) assert.deepEqual(await result(reply, { digest: "d", answer }), { kind: "settled", answer });
+  assert.deepEqual(await result(unknown, null), { kind: "unknown" });
+  await assert.rejects(result(shell, null), { name: "PopulationGoneError", code: "host.population.absent" });
+  // An ingress that ended answers its Queries as it stood, `pending` for ever.
+  for (const reply of [unknown, pending]) await assert.rejects(result(reply, null, "TERMINATED"), { name: "PopulationGoneError", code: "host.population.ended" });
   assert.deepEqual(await result(pending, null), { kind: "pending" });
   await assert.rejects(result(unknown, undefined), /holds no answer/u, "a record that cannot be read is never taken for none");
 });
@@ -391,12 +396,12 @@ test("a record written and forgotten by the ingress between the two reads of a r
   const client = {
     options: reader(null).options,
     workflowService: { getWorkflowExecutionHistory: (request: never) => reader(settled ? { digest: "d", answer } : null).workflowService.getWorkflowExecutionHistory(request) },
-    workflow: { getHandle: () => ({ query: async () => {
+    workflow: { getHandle: () => ({ describe: async () => described("RUNNING"), query: async () => {
       settled = true;
       return { kind: "unknown" };
     } }) },
   } as unknown as Client;
-  assert.deepEqual(await new PopulationClient(client, "queue", "P", config).result("b"), { kind: "settled", answer });
+  assert.deepEqual(await new PopulationClient(client, "P", config).result("b"), { kind: "settled", answer });
 });
 
 /** Wraps each payload's data in `mark` and what it belongs to, and takes off nothing else. */
@@ -435,8 +440,7 @@ test("a Timer firing's Activities answer whether it is pending without waiting, 
     ...recordReader("firing", null),
     withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
     workflow: {
-      executeUpdateWithStart: async () => ({ kind: "pending" }),
-      getHandle: () => ({ describe: async () => ({ status: { name: "TERMINATED" } }), query: async () => reply }),
+      getHandle: () => ({ executeUpdate: async () => ({ kind: "pending" }), describe: async () => described("TERMINATED"), query: async () => reply }),
     },
   } as unknown as Client;
   const { fireTimerStart, readTimerStart } = createPopulationActivities();

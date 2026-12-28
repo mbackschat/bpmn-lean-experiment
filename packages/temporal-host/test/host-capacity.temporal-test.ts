@@ -40,6 +40,7 @@ import type { PopulationActivities } from "../src/population-contract.ts";
 import * as fx from "./fixtures/capacity-journey.ts";
 import type { PageName, readPage } from "./fixtures/page-caller.ts";
 import { Order, inAWord, orderInstances, orderProgram, orderPublication, reachedBy, reachedTask, recall } from "./fixtures/order-burst.ts";
+import { createdPopulation } from "./fixtures/created-population.ts";
 
 const { ChainState } = await import(new URL("../dist/process-port.js", import.meta.url).href) as
   typeof import("../src/process-port.ts");
@@ -301,7 +302,7 @@ test("hand-off: an emit the full population ingress defers waits outside its que
   const chains = { emitter: workflowId("handoff-emitter"), receiver: workflowId("handoff-receiver") };
   const bound = await handoffBound(population, config, chains, "emitter",
     (memory) => memory.command(chains.emitter, fx.emitterCompletion(1, 20_000)));
-  const ingress = new PopulationClient(environment.client, taskQueue, population, config, null, bound);
+  const ingress = await createdPopulation(environment.client, taskQueue, population, config, { continuationBytes: bound });
   assert.ok(await fx.handoffPopulation(client, ingress, config, chains));
   // The completion's Update answers once the ingress answered its hand-off, deferred: no Update waits for room.
   assert.equal((await within("the completion", client.command(chains.emitter, fx.emitterCompletion(1, 20_000)))).outcome, "committed");
@@ -334,7 +335,7 @@ test("drain: a Run draining while a hand-off is deferred registers a commit made
   const chains = { emitter: workflowId("drain-watcher"), receiver: workflowId("drain-receiver") };
   const bound = await handoffBound(population, config, chains, "watcher",
     (memory) => memory.command(chains.emitter, fx.emitterCompletion(1, 20_000)));
-  const ingress = new PopulationClient(environment.client, taskQueue, population, config, null, bound);
+  const ingress = await createdPopulation(environment.client, taskQueue, population, config, { continuationBytes: bound });
   assert.ok(await fx.handoffPopulation(client, ingress, config, chains, "watcher"));
   const completing = client.command(chains.emitter, fx.emitterCompletion(1, 20_000));
   await until("the completion's commit", () => client.hostView(chains.emitter),
@@ -365,7 +366,7 @@ test("start barrier: a start whose Signal the full ingress defers answers after 
     start: { kind: "start", commandId: `start-${"x".repeat(20_000)}`, instanceId: "Thrower_2", variables: [] } });
   // The emitter's deployment is the population's first.
   const bound = await handoffBound(population, config, chains, "thrower", (memory) => lateStart(memory, 1));
-  const ingress = new PopulationClient(environment.client, taskQueue, population, config, null, bound);
+  const ingress = await createdPopulation(environment.client, taskQueue, population, config, { continuationBytes: bound });
   assert.ok(await fx.handoffPopulation(client, ingress, config, chains, "thrower"));
   // The same request answers its recorded deployment again and takes no room.
   const deployed = await ingress.registerDeployment({ deploymentRequestId: "emitter", digest: "emitter", program: programs.thrower });
@@ -396,7 +397,7 @@ test("ended debt: an instance that ends while its hand-off is deferred continues
     population: { population, deploymentId },
     start: { kind: "start", commandId: `start-${"x".repeat(20_000)}`, instanceId: "Thrower_2", variables: [] } });
   const bound = await handoffBound(population, config, chains, "thrower", (memory) => lateStart(memory, 1), "collector");
-  const ingress = new PopulationClient(environment.client, taskQueue, population, config, null, bound);
+  const ingress = await createdPopulation(environment.client, taskQueue, population, config, { continuationBytes: bound });
   assert.ok(await fx.handoffPopulation(client, ingress, config, chains, "thrower", "collector"));
   assert.equal((await within("the late start", lateStart(client, 1))).outcome, "committed");
   const completing = (commandId: string): JsonValue => ({ kind: "command", commandId,
@@ -430,7 +431,7 @@ test("the ingress's Runs end though three deployers register without a pause, an
   const population = `capacity-deployers-${randomUUID()}`;
   const config = durable(null);
   const rolloverEvents = 100;
-  const ingress = new PopulationClient(environment.client, taskQueue, population, config, rolloverEvents);
+  const ingress = await createdPopulation(environment.client, taskQueue, population, config, { rolloverEvents });
   const program = await orderProgram(Order.GoesOn);
   assert.ok("deploymentId" in await ingress.registerDeployment({ deploymentRequestId: `${population}:first`, digest: "d", program }));
   // A forced rollover waits for the Run's first action.
@@ -505,7 +506,7 @@ test("hand-back: an ingress continuing as new while a hand-off is deferred hands
   // never before it. The setup's Timer start firings act, each reading its deployment and the key shards, so the setup
   // spans several Runs; both deferrals take no action, so the Run that defers both rolls over after the first hand-off's
   // first action, while the second still waits.
-  const ingress = new PopulationClient(environment.client, taskQueue, population, config, 1, bound);
+  const ingress = await createdPopulation(environment.client, taskQueue, population, config, { rolloverEvents: 1, continuationBytes: bound });
   assert.ok(await fx.handoffPopulation(client, ingress, config, chains, "emitter", "collector"));
   const completions = [fx.emitterCompletion(1, 20_000), fx.emitterCompletion(2, 20_000)];
   const answers: Awaited<ReturnType<typeof client.command>>[] = [];
@@ -552,7 +553,7 @@ const crampedHistory = 1_048_576;
 async function budgetedPopulation(label: string, historyBytes: number, program: JsonValue, instanceId: string) {
   const population = `capacity-history-${label}-${randomUUID()}`;
   const config = external(null);
-  const ingress = new PopulationClient(environment.client, taskQueue, population, config, null, null, historyBytes);
+  const ingress = await createdPopulation(environment.client, taskQueue, population, config, { historyBytes });
   const deployed = await ingress.registerDeployment({ deploymentRequestId: label, digest: label, program });
   assert.ok("deploymentId" in deployed, JSON.stringify(deployed));
   const chain = workflowId(`history-${label}`);
@@ -613,7 +614,7 @@ async function slowPages(clock: () => number, wait: (name: PageName, attempt: nu
   const programs = await fx.handoffPrograms();
   const population = `capacity-pages-${randomUUID()}`;
   const config = external(null);
-  const ingress = new PopulationClient(environment.client, taskQueue, population, config);
+  const ingress = await createdPopulation(environment.client, taskQueue, population, config);
   const start = async (label: "collector" | "emitter", deploymentId: number, instanceId: string) => {
     const chain = workflowId(`pages-${instanceId}`);
     const started = await client.start({ workflowId: chain, program: programs[label], config, population: { population, deploymentId },
@@ -719,7 +720,7 @@ test("a scan's page whose attempt times out goes on in the next from the place t
 test("a burst of thirty commands, past the ten unfinished Updates Temporal allows the ingress, whose receivers go on with other waits or end, is answered whole", async () => {
   const population = `capacity-burst-${randomUUID()}`;
   const config = durable(null);
-  const ingress = new PopulationClient(environment.client, taskQueue, population, config);
+  const ingress = await createdPopulation(environment.client, taskQueue, population, config);
   const deployed = new Map<Order, Readonly<{ deploymentId: number; program: JsonValue }>>();
   for (const order of Object.values(Order)) {
     const program = await orderProgram(order);
@@ -778,8 +779,8 @@ async function forgetful(label: string, ledger: number, rolloverEvents: number) 
   const population = `${label}-${randomUUID()}`;
   const config = external(null);
   const frame = { population, config, rolloverEvents, continuationBytes: 0, historyBytes: 0, queryBytes: chainCapacity.queryBytes };
-  const ingress = new PopulationClient(environment.client, taskQueue, population, config, rolloverEvents,
-    restingIngressBytes(frame, emptyIngress) + answerReserve(frame) + ledger);
+  const ingress = await createdPopulation(environment.client, taskQueue, population, config,
+    { rolloverEvents, continuationBytes: restingIngressBytes(frame, emptyIngress) + answerReserve(frame) + ledger });
   const program = await orderProgram(Order.GoesOn);
   const deployed = await ingress.registerDeployment({ deploymentRequestId: "orders", digest: "d", program });
   assert.ok("deploymentId" in deployed, JSON.stringify(deployed));

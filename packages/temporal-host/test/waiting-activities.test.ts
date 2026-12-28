@@ -152,7 +152,7 @@ test("every Workflow an Activity starts runs on the engine's queue, whichever qu
     assert.ok(started.every((queue) => queue === "q"), name);
     if (started.length > 0) starting.push(name);
   }
-  assert.deepEqual(starting, ["fireTimerStart", "registerInShard", "settlePopulationEmit", "startDeployment", "startPopulation", "writeCommandRecord", "writeKeyShard"]);
+  assert.deepEqual(starting, ["registerInShard", "settlePopulationEmit", "startDeployment", "startPopulation", "writeCommandRecord", "writeKeyShard"]);
 });
 
 test("the Workflows send each Activity to the queue that serves it", async () => {

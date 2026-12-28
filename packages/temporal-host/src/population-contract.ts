@@ -45,7 +45,8 @@ export interface PopulationScope {
  * it continues as new, so a test can force a rollover; `continuationBytes` lowers the bound its argument stays within,
  * so a test fills the ingress with few inputs, since nothing it holds at rest grows with its inputs' identifiers;
  * `historyBytes` lowers its Event History byte budget (`population-history.ts`), so a test reaches it with small
- * populations; `carried` is its state across Continue-As-New.
+ * populations; `carried` is its state across Continue-As-New, `null` of the Run its creation starts, which serves nobody
+ * until the creation opens it (`population-creation.ts`).
  */
 export interface PopulationIngressArgs {
   readonly population: string;

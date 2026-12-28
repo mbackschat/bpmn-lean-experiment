@@ -14,6 +14,7 @@ import { wireProgram } from "./fixtures/boundary-sequence.ts";
 import { completeTask, continuationKnob, pad, padLengths, sizingVariables } from "./fixtures/capacity-journey.ts";
 import { flows, user } from "./fixtures/service-tasks.ts";
 import { TemporalStandIn } from "./temporal-stand-in.ts";
+import { createdIngress } from "./fixtures/created-ingress.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const workflows = { ...await load("workflows") as object } as ConstructorParameters<typeof TemporalStandIn>[0]["workflows"];
@@ -39,13 +40,14 @@ interface Hosts {
 const now = new TemporalStandIn({ workflows, activities: {} }).now;
 function inMemory(): Hosts {
   const processes = createMemoryProcessHost({ taskQueue: "q", now: () => now });
-  return { processes, population: processes.population("P", config), ask: (call) => call() };
+  return { processes, population: processes.createPopulation("P", config), ask: (call) => call() };
 }
 function overTemporal(): Hosts {
   const temporal = new TemporalStandIn({ workflows, activities: createHostActivities({
     effects: async () => ({ kind: EffectResultKind.TechnicalFailure }), scriptTimeoutMs: 1_000,
   }) as unknown as ConstructorParameters<typeof TemporalStandIn>[0]["activities"] });
-  return { processes: new ProcessClient(temporal.client(), "q"), population: new PopulationClient(temporal.client(), "q", "P", config),
+  createdIngress(temporal, config);
+  return { processes: new ProcessClient(temporal.client(), "q"), population: new PopulationClient(temporal.client(), "P", config),
     ask: async (call) => {
       const answered = temporal.as("a client", call);
       let done = false;
