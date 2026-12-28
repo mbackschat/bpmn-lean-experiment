@@ -145,14 +145,14 @@ for (const [name, outcome, reason] of [
     assert.deepEqual((await host.hostView("W")).holds, [{ number: 1, atMs: 5_000, reason, received: "answer", occurrence: release(1, "S", "").occurrence }]);
     await assert.rejects(host.arrive("W", answered("S", success)), TypeError);
     const released = { kind: "released", commandId: "r", revision };
-    assert.deepEqual(await host.release("W", release(1, "S", "r"), null), released);
+    assert.deepEqual(await host.release("W", release(1, "S", "r"), Infinity), released);
     assert.equal((await host.arrive("W", answered("S", success))).outcome, "committed");
-    assert.deepEqual(await host.release("W", release(1, "S", "r"), null), released, "sent again it is told the first receipt");
-    assert.deepEqual(await host.release("W", release(1, "S", "s"), null), { kind: "over", commandId: "s" });
+    assert.deepEqual(await host.release("W", release(1, "S", "r"), Infinity), released, "sent again it is told the first receipt");
+    assert.deepEqual(await host.release("W", release(1, "S", "s"), Infinity), { kind: "over", commandId: "s" });
     assert.equal((await host.command("W", completes("V"))).outcome, "committed");
-    assert.deepEqual(await host.release("W", release(1, "S", "r"), null), released, "though the instance ended");
-    assert.deepEqual(await host.release("W", release(1, "S", "s"), null), { kind: "refused", code: "workflow-closed" });
-    assert.deepEqual(await host.release("X", release(1, "S", "s"), null), { kind: "refused", code: "workflow-unknown" });
+    assert.deepEqual(await host.release("W", release(1, "S", "r"), Infinity), released, "though the instance ended");
+    assert.deepEqual(await host.release("W", release(1, "S", "s"), Infinity), { kind: "refused", code: "workflow-closed" });
+    assert.deepEqual(await host.release("X", release(1, "S", "s"), Infinity), { kind: "refused", code: "workflow-unknown" });
   });
 }
 
@@ -164,7 +164,7 @@ test("a held step goes with the commit that closes its wait, and only the instan
   clock.now = 65_000;
   assert.equal((await host.arrive("W", fires("Deadline", 65_000))).outcome, "committed");
   assert.deepEqual([(await host.hostView("W")).holds, await waits()], [[], ["Late"]]);
-  assert.deepEqual(await host.release("W", release(1, "S", "r"), null), { kind: "over", commandId: "r" });
+  assert.deepEqual(await host.release("W", release(1, "S", "r"), Infinity), { kind: "over", commandId: "r" });
 });
 
 test("an answer whose wait a Timer closed is dropped unread, and the instance goes on", async () => {

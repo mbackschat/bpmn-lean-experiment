@@ -150,7 +150,7 @@ if (baseUrl === undefined) {
     assert.deepEqual(await auditStatus(runtime), { sinkHead: 3, sinkCount: 3 });
     assert.deepEqual(await source.listUndeliveredAuditEvents(), []);
     assert.deepEqual(
-      (await sink.search({ limit: 10 })).map(({ ordinal, event }) => [ordinal, event.incidentId.generation]),
+      (await sink.search({ limit: 10 })).map(({ ordinal, event }) => [ordinal, event.actionKind === "releaseHeldStep" ? null : event.incidentId.generation]),
       [[1, 1], [2, 2], [3, 3]],
     );
     assert.deepEqual(

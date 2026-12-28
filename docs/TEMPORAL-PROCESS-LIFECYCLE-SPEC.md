@@ -159,7 +159,6 @@ The owner-approved table of 2026-08-17 ([archived proposal](https://github.com/m
 | Handler key: an effect's protocol and operation together, as JSON writes them, so that the name of its handler's Task Queue stays within the 1,000 bytes Temporal takes ([`handler-queue.ts`](../packages/temporal-host/src/handler-queue.ts); added 2026-12-27); a key no Worker can register for another reason, an empty protocol or operation or one that is not well-formed Unicode, is refused alike | 720 bytes | candidate refused | `host.capacity.handlerKey` |
 | Effect Activity result | 64 KiB | the Activity fails non-retryably before it returns, or the Workflow refuses a result arriving larger; either way the step is held and the instance goes on | `host.capacity.effectResult` |
 | Continue-As-New argument, of a process chain or of the population ingress | 448 KiB | a process candidate refused, 6,336 bytes counted for its input ledger and 4,096 for a halt whatever they hold; see the population ingress below | `host.capacity.continuation` |
-| Holds of steps in an instance's life (added 2026-12-28): each has a number of its own, by which its release names it | 9,007,199,254,740,991, the last whole number told from its neighbours | the instance halts | `host.capacity.holds` |
 
 Two values were raised on 2026-11-13 on measured numbers, and the owner ratified both the same day ([owner decisions](kernel/ARCHITECTURE-SPEC.md#owner-decisions-on-the-path)):
 

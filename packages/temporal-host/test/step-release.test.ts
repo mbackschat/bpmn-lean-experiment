@@ -74,7 +74,7 @@ async function chain(program: JsonValue, slow: (nth: number) => EffectResult | P
     /** Releases `step` as the person `commandId` does; the same twice is one Update sent again. `over` replaces what it names. */
     release: (step: HeldStep, commandId = "release", over: Partial<HoldRelease> = {}) => send(() => {
       const release: HoldRelease = { life: temporal.run("W")!.info.firstExecutionRunId, number: step.number, occurrence: step.occurrence, commandId, ...over };
-      return client.release("W", release, null);
+      return client.release("W", release, Infinity);
     }),
     /** The key of the work `step` asks for. */
     keyOf: (step: HeldStep): string => hostWork(snapshot().view!.openWaits.find(({ id }) => id.elementId === step.occurrence.elementId)!)!.key,

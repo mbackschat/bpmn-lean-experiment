@@ -770,11 +770,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const work = hostWork(wait);
     if (refused === null || work === null) return;
     const { cause, ...code } = refused;
-    const next = withHold(holds, wait, work, cause, Date.now());
-    if ("open" in next) {
-      holds = next;
-      workflowLog.warn("a step is held", { number: next.issued, element: wait.id.elementId, ...cause, ...code });
-    } else halt = next;
+    holds = withHold(holds, wait, work, cause, Date.now());
+    workflowLog.warn("a step is held", { number: holds.issued, element: wait.id.elementId, ...cause, ...code });
   };
 
   /** Uses the permission `release` gives, if the hold it names still stands. The hold proves that its work was due, so no clock is asked again. */

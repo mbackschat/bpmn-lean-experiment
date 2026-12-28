@@ -119,9 +119,9 @@ export interface ProcessHost {
    * is sent, and told its first receipt for as long as the chain remembers that it used its permission. It is sent as an
    * input is: a lost answer is thrown and never told as a refusal. A Run that is closing is asked again while it runs, and
    * the next one only when that Run closed without taking it, to which the hold went with its number. `sendBeforeEpochMs` is
-   * as `command` takes it, `null` for a caller that waits however long it takes.
+   * as `command` takes it, and stated by every caller: `Infinity` for one that waits however long it takes.
    */
-  release(workflowId: string, release: HoldRelease, sendBeforeEpochMs: number | null): Promise<ReleaseAnswer>;
+  release(workflowId: string, release: HoldRelease, sendBeforeEpochMs: number): Promise<ReleaseAnswer>;
   observation(workflowId: string): Promise<JsonValue>;
   hostView(workflowId: string): Promise<HostSnapshot>;
   /** Throws `EndedUnreadableError` for a chain that was terminated and answers no more. */

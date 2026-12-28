@@ -16,6 +16,8 @@ Across migration 0027 a process left running does harm that nothing repairs. An 
 
 After the migration, a user who repeats a structured completion sent before it is told a conflict, while the recovery Worker [still finishes the action](../../../docs/BPM-PLATFORM-STRUCTURED-HUMAN-WORK-SPEC.md). A task page that was left open with such a completion takes the conflict for an unknown delivery: it goes on saying "Completion delivery is unknown", also once the task is completed, until the user reloads it. Tell the users to reload their open pages after the upgrade.
 
+Across migration 0028 all of them must stop as well. An earlier recovery Worker cannot read the [release of a held step](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#held-steps) and fails that action for good, and a list that an earlier process builds leaves out the held steps without saying so.
+
 ## Tests
 
 The ordinary package loop is database-free:

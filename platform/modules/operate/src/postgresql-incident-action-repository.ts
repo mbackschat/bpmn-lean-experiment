@@ -30,11 +30,13 @@ import {
   decodeStoredAction,
   outcomeEffect,
   requireActionColumns,
+  requireAuditMatches,
   requireNonemptyString,
   sameJson,
   snapshotActionBinding,
   snapshotActionResult,
   snapshotAuditEvent,
+  subjectColumns,
 } from "./incident-values.js";
 import {
   applyPostgresqlIncidentRecoveryOutcome,
@@ -56,6 +58,8 @@ const actionColumns = `
   incident_element_id,
   incident_activation,
   incident_generation,
+  held_step_life,
+  held_step_number,
   action_kind,
   binding_json,
   state,
@@ -128,6 +132,7 @@ export class PostgresqlIncidentActionRepository
       const retained = await selectAction(session, actionId, true);
       if (retained !== null) return classifyReservation(retained, binding);
       await requireRegistration(session, binding);
+      const subject = subjectColumns(binding);
       const inserted = await session.query({
         text: `
           INSERT INTO bpmn_platform.operate_incident_actions (
@@ -138,11 +143,13 @@ export class PostgresqlIncidentActionRepository
             incident_element_id,
             incident_activation,
             incident_generation,
+            held_step_life,
+            held_step_number,
             action_kind,
             binding_json,
             state,
             result_json
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'reserved', NULL)
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'reserved', NULL)
           ON CONFLICT DO NOTHING
           RETURNING ${actionColumns}
         `,
@@ -150,12 +157,12 @@ export class PostgresqlIncidentActionRepository
           actionId,
           encodePostgresqlByteText(binding.actorId),
           encodePostgresqlByteText(binding.hostingInstance.processInstanceId),
-          encodePostgresqlByteText(
-            binding.incident.id.effectId.processInstanceId,
-          ),
-          encodePostgresqlByteText(binding.incident.id.effectId.elementId),
-          binding.incident.id.effectId.activation,
-          binding.incident.id.generation,
+          encodePostgresqlByteText(subject.incident_process_instance_id),
+          encodePostgresqlByteText(subject.incident_element_id),
+          subject.incident_activation,
+          subject.incident_generation,
+          subject.held_step_life === null ? null : encodePostgresqlByteText(subject.held_step_life),
+          subject.held_step_number,
           binding.interaction.kind,
           JSON.stringify(binding),
         ],
@@ -357,7 +364,9 @@ function decodeActionRow(row: PostgresqlRow): StoredIncidentAction {
       incident_process_instance_id: requirePostgresqlByteText(row, "incident_process_instance_id"),
       incident_element_id: requirePostgresqlByteText(row, "incident_element_id"),
       incident_activation: requirePostgresqlSafeInteger(row, "incident_activation", 1),
-      incident_generation: requirePostgresqlSafeInteger(row, "incident_generation", 1),
+      incident_generation: row.incident_generation === null ? null : requirePostgresqlSafeInteger(row, "incident_generation", 1),
+      held_step_life: row.held_step_life === null ? null : requirePostgresqlByteText(row, "held_step_life"),
+      held_step_number: row.held_step_number === null ? null : requirePostgresqlSafeInteger(row, "held_step_number", 1),
       action_kind: requirePostgresqlString(row, "action_kind"),
     });
     return action;
@@ -526,23 +535,6 @@ async function queryReservedAuditDelivery(
     throw new OperateIncidentIntegrityError(`incident action ${binding.actionId} has no reserved audit`);
   }
   return decodeReservedAuditDelivery(row, binding);
-}
-
-function requireAuditMatches(
-  event: IncidentAuditEvent,
-  binding: IncidentActionBinding,
-  outcome: IncidentAuditEvent["outcome"],
-): void {
-  if (
-    event.actorId !== binding.actorId ||
-    event.hostingProcessInstanceId !== binding.hostingInstance.processInstanceId ||
-    !sameJson(event.incidentId, binding.incident.id) ||
-    event.actionId !== binding.actionId ||
-    event.actionKind !== binding.interaction.kind ||
-    event.outcome !== outcome
-  ) {
-    throw new TypeError("incident audit event does not match its action transition");
-  }
 }
 
 function sameLogicalAudit(

@@ -1,5 +1,5 @@
 import { decodePublicIncident, UnreadCause } from "@bpmn-lean/platform-contracts";
-import type { PublicIncident, UnsupportedIncident } from "@bpmn-lean/platform-contracts";
+import type { HeldStep, PublicIncident, UnsupportedIncident } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
   PostgresqlSession,
@@ -24,10 +24,11 @@ export type PreparedIncidentSnapshotItem = Readonly<{
   currentRegistration: OperateProcessRegistration;
 }>;
 
-/** One Process's open incidents: the ones Product 2 presents and the notices of the ones it cannot. */
+/** One Process's open incidents, the ones Product 2 presents and the notices of the ones it cannot, and its held steps. */
 export type PreparedIncidents = Readonly<{
   incidents: readonly PublicIncident[];
   unsupportedIncidents: readonly UnsupportedIncident[];
+  heldSteps: readonly HeldStep[];
 }>;
 
 export const IncidentSnapshotObservationKind = {
@@ -187,7 +188,7 @@ export async function applyPreparedIncidentSnapshot(
   const current = decodePostgresqlOperateRegistration(registrationRow);
 
   let observationKind = observationKindValue;
-  let { incidents, unsupportedIncidents } = structuredClone(incidentsValue);
+  let { incidents, unsupportedIncidents, heldSteps } = structuredClone(incidentsValue);
   if (current.ordinal !== prepared.currentRegistration.ordinal ||
       !sameJson(current.instance, prepared.currentRegistration.instance) ||
       current.locator !== prepared.currentRegistration.locator) {
@@ -197,10 +198,11 @@ export async function applyPreparedIncidentSnapshot(
     observationKind = IncidentSnapshotObservationKind.RetainedClosed;
     incidents = [];
     unsupportedIncidents = [];
+    heldSteps = [];
   } else if (current.observation !== prepared.currentRegistration.observation) {
     return;
   }
-  const count = incidents.length + unsupportedIncidents.length;
+  const count = incidents.length + unsupportedIncidents.length + heldSteps.length;
   if (count > maximumIncidents ||
       (observationKind !== IncidentSnapshotObservationKind.Observed && count !== 0)) {
     throw new PostgresqlIncidentSnapshotStoredValueError();
@@ -258,6 +260,7 @@ export async function applyPreparedIncidentSnapshot(
           observed_at = CASE WHEN $3 THEN clock_timestamp() ELSE NULL END,
           expected_observation = $4,
           unsupported_incidents_json = $5,
+          held_steps_json = $8,
           unread_cause = $7,
           unread_since_at = CASE WHEN $7::text IS NULL THEN NULL ELSE COALESCE(unread_since_at, clock_timestamp()) END
       WHERE generation = $1 AND population_ordinal = $2 AND state IN ('pending', 'unread')
@@ -270,6 +273,7 @@ export async function applyPreparedIncidentSnapshot(
       JSON.stringify(unsupportedIncidents),
       unreadable ? "unread" : "succeeded",
       unreadable ? UnreadCause.Unreadable : null,
+      JSON.stringify(heldSteps),
     ],
   });
   if (settled.rowCount !== 1) throw new PostgresqlIncidentSnapshotStoredValueError();

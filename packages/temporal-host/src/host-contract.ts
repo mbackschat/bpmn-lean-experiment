@@ -134,7 +134,7 @@ export type ReleaseReceipt =
   | { readonly kind: "released"; readonly commandId: string; readonly revision: number }
   | { readonly kind: "over"; readonly commandId: string };
 
-/** Why an instance goes on no more though the kernel's status is open: a registration was refused, or its hold numbers ran out. */
+/** Why an instance goes on no more though the kernel's status is open: a registration was refused. */
 export interface Halt {
   readonly commandId: string;
   readonly outcome: string;

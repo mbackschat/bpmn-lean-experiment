@@ -105,10 +105,13 @@ export {
 } from "./incident-contracts.js";
 export type {
   AuthorizedIncidentActor,
+  BoundHeldStepRelease,
+  BoundIncidentAction,
   CancelIncidentProcessInteraction,
   ConfirmedProcessOperationsPublication,
   CurrentIncident,
   EffectIncident,
+  HeldStepRelease,
   IncidentActionBinding,
   IncidentActionRecoveryRepository,
   IncidentActionRepository,

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { incidentAuditSubjectParts } from "@bpmn-lean/platform-contracts";
 
 import type {
   CapturedJson,
@@ -228,7 +229,7 @@ test("operates both graduated current incidents through the production boundary"
   })).toContainText(retryProfile);
 
   const audit = capture(publicCaptures, await readIncidentAudit(apiOrigin)).value;
-  expect(audit.events.map(({ actionKind, incidentId, outcome }) => [actionKind, incidentId.generation, outcome]))
+  expect(audit.events.map((event) => [event.actionKind, incidentAuditSubjectParts(event).generation, event.outcome]))
     .toEqual([
       ["retryIncident", 1, "reserved"],
       ["retryIncident", 1, "committed"],

@@ -1,0 +1,165 @@
+/** The held steps on the Incidents page: what an operator reads of each, and what is told after one more attempt was asked for. */
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+
+import type { IncidentActionResult, PublicHeldStep, PublicIncidentSnapshot } from "@bpmn-lean/platform-contracts";
+import { createElement } from "react";
+import type { ComponentType } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { build } from "vite";
+
+import { heldStepReasonText, heldStepReceivedText, releaseNotices } from "../src/held-step-release.ts";
+import type { HeldStepReleaseNotice } from "../src/held-step-release.ts";
+import type { HeldStepReleases } from "../src/held-steps.tsx";
+import { IncidentActionOperation, auditedIncidentActionLabel, auditedSubjectLabel } from "../src/incident-action-operation.ts";
+import { IncidentOperationsApiError } from "../src/incident-operations-api.ts";
+
+const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
+const HeldSteps = await loadSection();
+
+function heldStep(number: number, processInstanceId = "order-1"): PublicHeldStep {
+  return {
+    hostingInstance: { processInstanceId: "order-1", definition: { processId: "Order", version: 1 } },
+    heldStep: {
+      id: { life: "life-1", number, occurrence: { processInstanceId, elementId: "Charge", activation: 1 } },
+      heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer",
+    },
+  } as unknown as PublicHeldStep;
+}
+
+const held = heldStep(1);
+const interaction = { kind: "releaseHeldStep", heldStepId: held.heldStep.id } as const;
+const answered = (rest: object) => ({ actionId: "allow", interaction, ...rest }) as IncidentActionResult;
+const listOf = (heldSteps: readonly PublicHeldStep[], rest: object = {}) =>
+  ({ incidents: [], ...(heldSteps.length === 0 ? {} : { heldSteps }), ...rest }) as unknown as PublicIncidentSnapshot;
+
+test("a held step shows its Process, step, time, reason and what had arrived, with one button that says what it does", () => {
+  const html = render([held, heldStep(2, "called-1")]);
+  for (const text of ["Order", "order-1", "Charge", heldStepReasonText.answerTooLarge, heldStepReceivedText.answer, "2026-12-28T00:00:00.000Z"]) {
+    assert.ok(html.includes(text), text);
+  }
+  assert.match(html, /in called instance <code>called-1<\/code>/u);
+  const id = /<p[^>]* id="([^"]+)"[^>]*>\s*One more attempt calls the handler of the step again, and anything the handler writes outside this Process can be written again\.\s*The call has the same idempotency key: a handler that keeps its answers under that key brings the same answer until the kept one is repaired too\.\s*<\/p>/u
+    .exec(html)?.[1];
+  assert.ok(id !== undefined);
+  assert.equal(html.match(new RegExp(`<button[^>]* aria-describedby="${id}"[^>]*>Allow one more attempt</button>`, "gu"))?.length, 2);
+  assert.doesNotMatch(html, /incident|Retry/iu);
+  assert.equal(render([]), "");
+});
+
+test("a hold whose permission was given offers no second one, and an uncertain release closes every other", () => {
+  const allowed = render([held, heldStep(2)], { allowed: ({ heldStep: { id } }) => id.number === 1 });
+  assert.match(allowed, /One more attempt is allowed/u);
+  assert.equal(allowed.match(/<button/gu)?.length, 1);
+
+  const notice = { message: "It is not known yet.", tone: "status", resubmit: true } as const;
+  const uncertain = render([held], { notice });
+  assert.match(uncertain, /<button(?![^>]* disabled=)[^>]*>Submit the same permission again</u);
+  assert.match(uncertain, /<button[^>]* disabled=""[^>]*>Allow one more attempt</u);
+  assert.match(render([], { notice: { ...notice, resubmit: false } }), /It is not known yet\./u, "the end is told although no step is held any more");
+});
+
+test("after an unknown outcome the list read afresh tells whether a new permission can be given", async () => {
+  const unknown = answered({ state: "outcomeUnknown" });
+  const told = async (list: PublicIncidentSnapshot | null) => (await notices(async () => unknown, async () => list)).at(-1)!;
+  const still = await told(listOf([held]));
+  assert.match(still.message, /is unknown\..*The step is still held in the same way, so you can allow one more attempt\.$/u);
+  for (const list of [listOf([]), listOf([heldStep(2)])]) {
+    assert.match((await told(list)).message, /not held in that way any more: the attempt was allowed, or the step went on or ended\./u);
+  }
+  const unread = (instances?: readonly object[]) => listOf([], { unread: { causes: [{}], ...(instances === undefined ? {} : { instances }) } });
+  for (const list of [unread(), unread([{ hostingInstance: held.hostingInstance }])]) {
+    assert.match((await told(list)).message, /whether the step is still held is not known\.$/u);
+  }
+  assert.match((await told(unread([{ hostingInstance: { processInstanceId: "another" } }]))).message, /not held in that way any more/u);
+  assert.match((await told(null)).message, /could not be read again/u);
+  assert.equal(still.resubmit, false, "an ended release is not submitted again");
+});
+
+test("each end of a release is told for what it is, and only a given permission as a success", async () => {
+  const refused = new IncidentOperationsApiError(409, "conflict", "The action conflicts.");
+  const ends: readonly (readonly [answer: () => Promise<IncidentActionResult>, tone: HeldStepReleaseNotice["tone"], message: RegExp])[] = [
+    [async () => answered({ state: "committed" }), "success", /^One more attempt of step Charge is allowed\./u],
+    [async () => answered({ state: "rejected", engineResult: { kind: "heldStepOver" } }), "error", /nothing was allowed/u],
+    [async () => answered({ state: "rejected", engineResult: { kind: "processClosed", status: "completed" } }), "error", /root Process is completed/u],
+    [async () => answered({ state: "rejected", engineResult: { kind: "semantic", outcome: "rejected" } }), "error", /The engine refused/u],
+    [async () => { throw refused; }, "error", /sent nothing to the Process\. The action conflicts\./u],
+  ];
+  for (const [answer, tone, message] of ends) {
+    const [pending, ended, ...more] = await notices(answer, async () => listOf([]));
+    assert.deepEqual([pending?.tone, pending?.resubmit, ended?.tone, ended?.resubmit, more], ["status", false, tone, false, []], String(message));
+    assert.match(ended!.message, message);
+  }
+});
+
+test("a release whose end stays uncertain is submitted again under its own action ID, and reads no list before it ended", async () => {
+  const sent: string[] = [];
+  const answers = [() => { throw new TypeError("network unavailable"); }, () => answered({ state: "indeterminate" }), () => answered({ state: "committed" })];
+  const operation = new IncidentActionOperation({ submitAction: async (actionId, request) => {
+    sent.push(`${actionId} ${JSON.stringify(request)}`);
+    return answers.shift()!();
+  } });
+  operation.begin("allow", interaction);
+  let reads = 0;
+  const course = async () => await collected(releaseNotices(operation, held, async () => { reads += 1; return listOf([]); }));
+  for (const text of [/network unavailable/u, /not known yet/u]) {
+    const last = (await course()).at(-1)!;
+    assert.deepEqual([last.tone, last.resubmit, reads], ["status", true, 0]);
+    assert.match(last.message, text);
+  }
+  assert.equal((await course()).at(-1)?.tone, "success");
+  assert.deepEqual([sent.length, new Set(sent).size, reads], [3, 1, 1]);
+});
+
+test("the action history names a release by its step and hold", () => {
+  const event = { actionKind: "releaseHeldStep", heldStepId: held.heldStep.id } as const;
+  assert.equal(auditedSubjectLabel(event), "order-1 / Charge / activation 1 / hold 1");
+  assert.equal(auditedIncidentActionLabel(event.actionKind), "Allow one more attempt");
+});
+
+async function notices(submitAction: () => Promise<IncidentActionResult>, readList: () => Promise<PublicIncidentSnapshot | null>) {
+  const operation = new IncidentActionOperation({ submitAction });
+  operation.begin("allow", interaction);
+  return await collected(releaseNotices(operation, held, readList));
+}
+
+async function collected(course: AsyncIterable<HeldStepReleaseNotice>): Promise<readonly HeldStepReleaseNotice[]> {
+  const all: HeldStepReleaseNotice[] = [];
+  for await (const notice of course) all.push(notice);
+  return all;
+}
+
+type Section = Readonly<{ entries: readonly PublicHeldStep[]; releases: HeldStepReleases }>;
+
+function render(entries: readonly PublicHeldStep[], releases: Partial<HeldStepReleases> = {}): string {
+  const nothing = () => undefined;
+  return renderToStaticMarkup(createElement(HeldSteps, {
+    entries, releases: { notice: null, busy: false, allowed: () => false, release: nothing, resubmit: nothing, ...releases },
+  }));
+}
+
+async function loadSection(): Promise<ComponentType<Section>> {
+  const built = await build({
+    configFile: false,
+    logLevel: "silent",
+    build: {
+      minify: false,
+      ssr: fileURLToPath(new URL("../src/held-steps.tsx", import.meta.url)),
+      target: "esnext",
+      write: false,
+      rollupOptions: { external: (id) => dependencies.includes(id as typeof dependencies[number]) },
+    },
+  });
+  if (Array.isArray(built) || !("output" in built)) throw new Error("Unexpected held steps build result.");
+  const chunk = built.output.find((entry) => entry.type === "chunk");
+  if (chunk === undefined) throw new Error("The held steps test bundle is missing.");
+  let runnable = chunk.code;
+  for (const dependency of dependencies) {
+    for (const quote of ["'", '"']) {
+      runnable = runnable.replaceAll(`${quote}${dependency}${quote}`, JSON.stringify(import.meta.resolve(dependency)));
+    }
+  }
+  const module = await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as { HeldSteps: ComponentType<Section> };
+  return module.HeldSteps;
+}

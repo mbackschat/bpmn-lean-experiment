@@ -1,0 +1,153 @@
+import type { DeepReadonly } from "@bpmn-lean/contract-types";
+
+import {
+  compareStrings,
+  readOwn,
+  requireExactKeys,
+  requireNonemptyString,
+  requireObject,
+  requirePositiveSafeInteger,
+} from "./decoder-primitives.js";
+import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
+import type { PublicEffectOccurrenceId } from "./incidents.js";
+import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+
+/** What part of a step's work an occurrence names besides the step itself, which has none. */
+export const HeldStepRole = {
+  ErrorExit: "errorExit",
+  Job: "job",
+  MultiInstanceBody: "multiInstanceBody",
+} as const;
+
+export type HeldStepRole = typeof HeldStepRole[keyof typeof HeldStepRole];
+
+/** Why the engine holds a step. It names no value and no text of the step's handler. */
+export const HeldStepReason = {
+  AnswerRefused: "answerRefused",
+  AnswerTooLarge: "answerTooLarge",
+  AnswerUnreadable: "answerUnreadable",
+  LimitReached: "limitReached",
+  ScriptLanguage: "scriptLanguage",
+  StepFailed: "stepFailed",
+  Unknown: "unknown",
+} as const;
+
+export type HeldStepReason = typeof HeldStepReason[keyof typeof HeldStepReason];
+
+/** What the attempt of a held step had brought, which the engine did not keep. */
+export const HeldStepReceived = {
+  Answer: "answer",
+  Failure: "failure",
+  None: "none",
+  Unknown: "unknown",
+} as const;
+
+export type HeldStepReceived = typeof HeldStepReceived[keyof typeof HeldStepReceived];
+
+/** One hold: the number no other hold of the instance's life has, and the occurrence, in the instance or in one it called. */
+export type PublicHeldStepId = DeepReadonly<{
+  life: string;
+  number: number;
+  occurrence: PublicEffectOccurrenceId & { role?: HeldStepRole };
+}>;
+
+/**
+ * A step that rests because the engine could not use what its attempt brought, while the rest of its instance goes on. It
+ * is no incident: the Process knows nothing of it, and it has neither a Retry nor a generation.
+ */
+export type HeldStep = DeepReadonly<{
+  id: PublicHeldStepId;
+  heldAt: string;
+  reason: HeldStepReason;
+  received: HeldStepReceived;
+}>;
+
+export type PublicHeldStep = Readonly<{ hostingInstance: PublicProcessInstanceIdentity; heldStep: HeldStep }>;
+
+/** Allows the step of exactly this hold one more attempt. */
+export type PublicReleaseHeldStepInteraction = DeepReadonly<{ kind: "releaseHeldStep"; heldStepId: PublicHeldStepId }>;
+
+export function decodePublicHeldStepId(value: unknown, label = "held step identity"): PublicHeldStepId {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["life", "number", "occurrence"]);
+  const occurrence = readOwn(value, "occurrence");
+  const occurrenceLabel = `${label}.occurrence`;
+  requireObject(occurrence, occurrenceLabel);
+  const hasRole = Object.hasOwn(occurrence, "role");
+  requireExactKeys(occurrence, occurrenceLabel, ["activation", "elementId", "processInstanceId", ...(hasRole ? ["role"] : [])]);
+  return {
+    life: requireNonemptyString(readOwn(value, "life"), `${label}.life`),
+    number: requirePositiveSafeInteger(readOwn(value, "number"), `${label}.number`),
+    occurrence: {
+      processInstanceId: requireNonemptyString(readOwn(occurrence, "processInstanceId"), `${occurrenceLabel}.processInstanceId`),
+      elementId: requireNonemptyString(readOwn(occurrence, "elementId"), `${occurrenceLabel}.elementId`),
+      activation: requirePositiveSafeInteger(readOwn(occurrence, "activation"), `${occurrenceLabel}.activation`),
+      ...(hasRole ? { role: requireMember(HeldStepRole, readOwn(occurrence, "role"), `${occurrenceLabel}.role`) } : {}),
+    },
+  };
+}
+
+/** Decodes the held steps of one instance as its engine observation and its stored image carry them, by ascending number. */
+export function decodeHeldSteps(value: unknown, label = "held steps"): readonly HeldStep[] {
+  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
+  const steps = Array.from(value, (step: unknown, index) => decodeHeldStep(step, `${label}[${index}]`));
+  if (steps.some((step, index) => index > 0 && steps[index - 1]!.id.number >= step.id.number)) {
+    throw new TypeError(`${label} must ascend by number`);
+  }
+  return steps;
+}
+
+/** The held steps of a public snapshot in canonical order, `null` where the snapshot carries none. */
+export function publicHeldSteps(steps: readonly PublicHeldStep[]): readonly [PublicHeldStep, ...PublicHeldStep[]] | null {
+  const [first, ...rest] = steps.toSorted(comparePublicHeldSteps);
+  return first === undefined ? null : [first, ...rest];
+}
+
+export function comparePublicHeldSteps(left: PublicHeldStep, right: PublicHeldStep): number {
+  return compareStrings(left.hostingInstance.processInstanceId, right.hostingInstance.processInstanceId) ||
+    left.heldStep.id.number - right.heldStep.id.number;
+}
+
+/** Decodes a snapshot's held steps, which the snapshot carries only when it has some. */
+export function decodePublicHeldSteps(value: unknown, label: string): readonly [PublicHeldStep, ...PublicHeldStep[]] {
+  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
+  const [first, ...rest] = value.map((item, index) => {
+    const itemLabel = `${label}[${index}]`;
+    requireObject(item, itemLabel);
+    requireExactKeys(item, itemLabel, ["heldStep", "hostingInstance"]);
+    return {
+      hostingInstance: decodePublicProcessInstanceIdentity(readOwn(item, "hostingInstance"), `${itemLabel}.hostingInstance`),
+      heldStep: decodeHeldStep(readOwn(item, "heldStep"), `${itemLabel}.heldStep`),
+    };
+  });
+  if (first === undefined) throw new TypeError(`${label} must not be empty`);
+  let previous = first;
+  for (const current of rest) {
+    if (comparePublicHeldSteps(previous, current) >= 0) throw new TypeError(`${label} must use canonical strict ascending order`);
+    previous = current;
+  }
+  return [first, ...rest];
+}
+
+/** Whether two identities name one hold. A step that is held again has another number, and an instance started anew another life. */
+export function isSameHold(left: PublicHeldStepId, right: PublicHeldStepId): boolean {
+  return left.life === right.life && left.number === right.number;
+}
+
+function decodeHeldStep(value: unknown, label: string): HeldStep {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["heldAt", "id", "reason", "received"]);
+  return {
+    id: decodePublicHeldStepId(readOwn(value, "id"), `${label}.id`),
+    heldAt: decodeCanonicalUtcInstant(readOwn(value, "heldAt"), `${label}.heldAt`),
+    reason: requireMember(HeldStepReason, readOwn(value, "reason"), `${label}.reason`),
+    received: requireMember(HeldStepReceived, readOwn(value, "received"), `${label}.received`),
+  };
+}
+
+function requireMember<Member extends string>(members: Readonly<Record<string, Member>>, value: unknown, label: string): Member {
+  const member = Object.values(members).find((candidate) => candidate === value);
+  if (member === undefined) throw new TypeError(`${label} is not public`);
+  return member;
+}

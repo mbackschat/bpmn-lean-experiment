@@ -1,7 +1,7 @@
 import { createRef, useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
-import type { PublicIncident, PublicUnreadInstances, PublicUnsupportedIncident } from "@bpmn-lean/platform-contracts";
+import type { PublicHeldStep, PublicIncident, PublicIncidentSnapshot, PublicUnreadInstances, PublicUnsupportedIncident } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import {
@@ -10,6 +10,7 @@ import {
   IncidentDetailLoadKind,
 } from "./incident-detail-load.tsx";
 import type { IncidentDetailSelection } from "./incident-detail-load.tsx";
+import { HeldSteps, useHeldStepReleases } from "./held-steps.tsx";
 import { LatestRequest } from "./latest-request.ts";
 import { IncidentCollection, incidentKey } from "./incident-collection.tsx";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
@@ -34,6 +35,7 @@ export function IncidentsPanel({
 }: IncidentsPanelProps) {
   const [incidents, setIncidents] = useState<readonly PublicIncident[]>([]);
   const [unsupported, setUnsupported] = useState<readonly PublicUnsupportedIncident[]>([]);
+  const [held, setHeld] = useState<readonly PublicHeldStep[]>([]);
   const [unread, setUnread] = useState<PublicUnreadInstances | null>(null);
   const [detailSelection, setDetailSelection] = useState<IncidentDetailSelection>(null);
   const [loading, setLoading] = useState(true);
@@ -55,23 +57,32 @@ export function IncidentsPanel({
   const latestNavigation = useRef(navigation);
   latestNavigation.current = navigation;
 
-  const loadCollection = useCallback(async (focusHeading = false) => {
+  const show = useCallback((snapshot: PublicIncidentSnapshot) => {
+    setIncidents(snapshot.incidents);
+    setUnsupported(snapshot.unsupportedIncidents ?? []);
+    setHeld(snapshot.heldSteps ?? []);
+    setUnread(snapshot.unread ?? null);
+  }, []);
+
+  /** The snapshot as it is shown now, or `null` when none came or a later reading took its place. */
+  const loadCollection = useCallback(async (focusHeading = false): Promise<PublicIncidentSnapshot | null> => {
     const generation = requests.current.begin();
     setLoading(true);
     setError(null);
     try {
       const snapshot = await api.listIncidents();
-      if (!requests.current.isCurrent(generation)) return;
-      setIncidents(snapshot.incidents);
-      setUnsupported(snapshot.unsupportedIncidents ?? []);
-      setUnread(snapshot.unread ?? null);
+      if (!requests.current.isCurrent(generation)) return null;
+      show(snapshot);
       if (focusHeading && active.current) queueFocus(heading.current);
+      return snapshot;
     } catch (cause: unknown) {
       if (requests.current.isCurrent(generation)) setError(collectionErrorMessage(cause));
+      return null;
     } finally {
       if (requests.current.isCurrent(generation)) setLoading(false);
     }
-  }, [api]);
+  }, [api, show]);
+  const releases = useHeldStepReleases(api, loadCollection);
 
   const openIncident = useCallback(async (incident: PublicIncident): Promise<void> => {
     if (retainedAction.current) return;
@@ -124,9 +135,7 @@ export function IncidentsPanel({
       try {
         const snapshot = await api.listIncidents();
         if (!current) return;
-        setIncidents(snapshot.incidents);
-        setUnsupported(snapshot.unsupportedIncidents ?? []);
-        setUnread(snapshot.unread ?? null);
+        show(snapshot);
         setLoading(false);
         const incident = snapshot.incidents.find((candidate) => incidentKey(candidate) === routeIncident);
         if (incident === undefined) {
@@ -143,7 +152,7 @@ export function IncidentsPanel({
       current = false;
       detailLoader.current.clear(() => undefined);
     };
-  }, [api, isActive, loadCollection, openIncident, routeIncident, routed]);
+  }, [api, isActive, loadCollection, openIncident, routeIncident, routed, show]);
 
   useEffect(() => {
     const pending = restoreCollectionFocus.current;
@@ -227,14 +236,14 @@ export function IncidentsPanel({
         <div>
           <p className={styles.eyebrow}>Engine snapshot</p>
           <h2 id="current-incidents-heading" ref={heading} tabIndex={-1}>Current incidents</h2>
-          <p>Inspect failed Service Task effects before selecting an operation.</p>
+          <p>Inspect failed Service Task effects and held steps before selecting an operation.</p>
         </div>
       </div>
       {announcement === null ? null : <p role="status" className={styles.success}>{announcement}</p>}
       {loading ? <p role="status" className={styles.status}>Loading current incidents…</p> : null}
       {error === null ? null : <p role="alert" className={styles.error}>{error}</p>}
       {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents" />}
-      {!loading && error === null && incidents.length === 0 && unsupported.length === 0 && unread === null
+      {!loading && error === null && incidents.length === 0 && unsupported.length === 0 && held.length === 0 && unread === null
         ? <p className={styles.empty}>No current incidents.</p>
         : null}
       {incidents.length === 0 ? null : (
@@ -254,6 +263,7 @@ export function IncidentsPanel({
           }}
         />
       )}
+      <HeldSteps entries={held} releases={releases} />
       {unsupported.length === 0 ? null : <UnsupportedIncidents entries={unsupported} />}
     </section>
   );

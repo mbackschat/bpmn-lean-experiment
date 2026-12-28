@@ -163,8 +163,9 @@ export function IncidentDetailWorkspace({
       });
       return;
     }
+    const { engineResult } = result;
     await showCurrentIncident(
-      `${incidentActionLabel(result.interaction.kind)} rejected with ${result.engineResult.outcome}.`,
+      `${incidentActionLabel(result.interaction.kind)} rejected with ${engineResult.kind === "semantic" ? engineResult.outcome : engineResult.kind}.`,
       incidentActionView(result, true),
     );
   }

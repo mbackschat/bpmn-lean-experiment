@@ -1,9 +1,6 @@
-import type { IncidentAuditEvent } from "@bpmn-lean/platform-contracts";
+import type { IncidentAuditEvent, IncidentAuditEventSeed } from "@bpmn-lean/platform-contracts";
 
-export type IncidentAuditEventSeed = Omit<
-  IncidentAuditEvent,
-  "eventId" | "recordedAt"
->;
+export type { IncidentAuditEventSeed };
 
 type IncidentAuditEventFactoryOptions = Readonly<{
   generateId: () => string;

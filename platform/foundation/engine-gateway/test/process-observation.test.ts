@@ -20,6 +20,7 @@ import {
 } from "@bpmn-lean/platform-engine-gateway";
 import {
   decodeFlowNodeOccurrencePublicationResult,
+  decodeHeldSteps,
   decodePublicEffectIncident,
   decodePublicWorkTaskId,
 } from "@bpmn-lean/platform-contracts";
@@ -95,13 +96,45 @@ test("a technical failure shows as an incident that a Retry stimulus resolves", 
   assert.deepEqual(retried, { kind: "semantic", commandId: "retry-1", outcome: "committed", code: null });
 });
 
-test("a completion and an incident operation hand the engine the moment from which nothing may be sent any more", async () => {
+test("a step whose answer the engine could not read shows as held beside no incident, and is released once", async () => {
+  const host = testHost();
+  const processInstanceId = "held-instance";
+  const { locator } = await start(host, await unmarkedEffectProbe(), "Process_ServiceTaskEffectProbe", incidentProfile, processInstanceId);
+  const occurrence = { processInstanceId, elementId: "ServiceTask_Record", activation: 1 };
+  await host.processes.arrive(decodeURIComponent(locator.slice("bpmn-process:".length)), {
+    kind: "effectResult", commandId: "unreadable", outcome: { kind: "secret of the handler" }, occurrence,
+  });
+  const operations = new BpmnProcessOperationsGateway(host);
+  const at = { locator, hostingProcessInstanceId: processInstanceId };
+  const observed = await operations.observeIncidents(at);
+  assert.ok(observed.status === ProcessIncidentObservationStatus.Observed);
+  assert.deepEqual([observed.incidents, observed.unsupportedIncidents], [[], []]);
+  const [held, ...others] = observed.heldSteps;
+  assert.ok(held !== undefined && others.length === 0);
+  assert.deepEqual({ ...held, heldAt: null, id: { ...held.id, life: null } },
+    { id: { life: null, number: 1, occurrence }, heldAt: null, reason: "answerUnreadable", received: "answer" });
+  assert.equal(JSON.stringify(observed.heldSteps), JSON.stringify(decodeHeldSteps(observed.heldSteps)));
+
+  const release = async (commandId: string) => await operations.releaseHeldStep({ ...at, commandId, heldStepId: held.id }, Infinity);
+  const released = await release("allow-1");
+  assert.deepEqual([released.kind, "commandId" in released && released.commandId], ["released", "allow-1"]);
+  const after = await operations.observeIncidents(at);
+  assert.deepEqual(after, { status: "observed", incidents: [], unsupportedIncidents: [], heldSteps: [] });
+  assert.deepEqual(await release("allow-1"), released, "a repeat of the release is answered as the first");
+  assert.deepEqual(await release("allow-2"), { kind: "over", commandId: "allow-2" });
+});
+
+test("a completion, an incident operation and a release hand the engine the moment from which nothing may be sent any more", async () => {
   const told: (number | undefined)[] = [];
   const host = testHost();
-  const bounded = { ...host, processes: { command: (...[, , , sendBeforeEpochMs]: Parameters<typeof host.processes.command>) => {
+  const notSent = (sendBeforeEpochMs: number | undefined) => {
     told.push(sendBeforeEpochMs);
     return Promise.reject(new Error("not sent"));
-  } } } as unknown as MemoryEngineHost;
+  };
+  const bounded = { ...host, processes: {
+    command: (...[, , , sendBeforeEpochMs]: Parameters<typeof host.processes.command>) => notSent(sendBeforeEpochMs),
+    release: (...[, , sendBeforeEpochMs]: Parameters<typeof host.processes.release>) => notSent(sendBeforeEpochMs),
+  } } as unknown as MemoryEngineHost;
   const work = new BpmnProcessWorkGateway(bounded);
   const at = { locator: work.canonicalLocator("I"), hostingProcessInstanceId: "I" };
   const occurrence = { processInstanceId: "I", elementId: "E", activation: 1 };
@@ -109,7 +142,9 @@ test("a completion and an incident operation hand the engine the moment from whi
     stimulus: { kind: "completeUserTaskInstance", commandId: "c", taskId: occurrence, submittedValues: [] } }, 750), /not sent/u);
   await assert.rejects(new BpmnProcessOperationsGateway(bounded).submitIncidentOperation({ ...at,
     stimulus: { kind: "retryIncident", commandId: "r", incidentId: { effectId: occurrence, generation: 1 } } }, 751), /not sent/u);
-  assert.deepEqual(told, [750, 751]);
+  await assert.rejects(new BpmnProcessOperationsGateway(bounded).releaseHeldStep({ ...at,
+    commandId: "h", heldStepId: { life: "l", number: 1, occurrence } }, 752), /not sent/u);
+  assert.deepEqual(told, [750, 751, 752]);
 });
 
 // Product 2 compares engine-observed identities with stored ones by their JSON text, so the gateway must hand them over

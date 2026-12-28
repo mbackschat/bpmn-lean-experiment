@@ -3,6 +3,8 @@ import { test } from "node:test";
 
 import type {
   IncidentAuditEvent,
+  PublicEffectIncidentId,
+  PublicHeldStepId,
   WorkAuditEvent,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -84,6 +86,24 @@ export function registerAuditRepositoryContract(
       for (const [index, generation] of generations.entries()) {
         assert.deepEqual(await incident.search({ incidentId: serviceIncident(generation), limit: 10 }), [items[index]]);
       }
+    });
+  });
+
+  test(`${name} records the release of a held step beside an incident's Retry and finds each`, async () => {
+    await withHarness(createHarness, async ({ incident, publishIncident }) => {
+      const retry = incidentItem(1);
+      const releases = [2, 3].map((ordinal) => releaseItem(ordinal, ordinal));
+      for (const item of [retry, ...releases]) {
+        await publishIncident(item);
+        assert.equal(await incident.record(item), item.ordinal);
+        assert.equal(await incident.record(item), item.ordinal);
+      }
+      assert.deepEqual(await incident.search({ limit: 10 }), [retry, ...releases]);
+      assert.deepEqual(await incident.search({ actionKind: "releaseHeldStep", limit: 10 }), releases);
+      assert.deepEqual(await incident.search({ incidentId: { effectId: heldOccurrence, generation: 2 }, limit: 10 }), []);
+      const snapshot = await incident.snapshotHostingProcessInstance("host", { maxEvents: 10, maxStoredBytes: 100_000 });
+      assert.deepEqual(snapshot.events, [retry, ...releases].map(({ event }) => event));
+      await assert.rejects(incident.record(releaseItem(3, 4)), /conflict/u);
     });
   });
 
@@ -208,7 +228,7 @@ function registerDeceptiveNames(name: string, createHarness: () => Promise<Audit
   });
 }
 
-function serviceIncident(generation: number): IncidentAuditEvent["incidentId"] {
+function serviceIncident(generation: number): PublicEffectIncidentId {
   return { effectId: { processInstanceId: "host", elementId: "Service", activation: 1 }, generation };
 }
 
@@ -238,9 +258,9 @@ export function workItem(
 
 export function incidentItem(
   ordinal: number,
-  overrides: Partial<IncidentAuditEvent> = {},
-): StoredIncidentAuditEvent {
-  const event: IncidentAuditEvent = {
+  overrides: Partial<IncidentAuditEventOf<PublicEffectIncidentId>> = {},
+): StoredIncidentAuditEvent & Readonly<{ event: IncidentAuditEventOf<PublicEffectIncidentId> }> {
+  const event: IncidentAuditEventOf<PublicEffectIncidentId> = {
     eventId: `incident-event-${ordinal}`,
     actorId: "operator",
     recordedAt: `2026-08-17T11:00:${String(ordinal).padStart(2, "0")}.000Z`,
@@ -259,6 +279,18 @@ export function incidentItem(
     ...overrides,
   };
   return { ordinal, event };
+}
+
+type IncidentAuditEventOf<Id> = Extract<IncidentAuditEvent, Readonly<{ incidentId: Id }>>;
+
+const heldOccurrence = { processInstanceId: "called", elementId: "Service", activation: 1 } as const;
+
+function releaseItem(ordinal: number, number: PublicHeldStepId["number"]): StoredIncidentAuditEvent {
+  return { ordinal, event: {
+    eventId: `release-event-${ordinal}`, actorId: "operator", recordedAt: "2026-12-28T00:00:00.000Z", hostingProcessInstanceId: "host",
+    heldStepId: { life: "life-1", number, occurrence: { ...heldOccurrence, role: "job" } },
+    actionId: `release-${ordinal}`, actionKind: "releaseHeldStep", outcome: "reserved",
+  } };
 }
 
 async function withHarness(

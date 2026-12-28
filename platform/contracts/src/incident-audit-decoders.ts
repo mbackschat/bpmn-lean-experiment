@@ -6,6 +6,7 @@ import {
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
+import { decodePublicHeldStepId } from "./held-steps.js";
 import {
   IncidentAuditApiErrorCodes,
 } from "./incident-errors.js";
@@ -44,13 +45,14 @@ export function decodeIncidentAuditEvent(
   label = "incident audit event",
 ): IncidentAuditEvent {
   requireObject(value, label);
+  const actionKind = decodeIncidentAuditActionKind(readOwn(value, "actionKind"), `${label}.actionKind`);
   requireExactKeys(value, label, [
     "actionId",
     "actionKind",
     "actorId",
     "eventId",
     "hostingProcessInstanceId",
-    "incidentId",
+    actionKind === "releaseHeldStep" ? "heldStepId" : "incidentId",
     "outcome",
     "recordedAt",
   ]);
@@ -58,14 +60,9 @@ export function decodeIncidentAuditEvent(
     readOwn(value, "hostingProcessInstanceId"),
     `${label}.hostingProcessInstanceId`,
   );
-  const incidentId = decodePublicEffectIncidentId(
-    readOwn(value, "incidentId"),
-    `${label}.incidentId`,
-  );
-  if (hostingProcessInstanceId !== incidentId.effectId.processInstanceId) {
-    throw new TypeError(`${label}.hosting identity must equal incident identity`);
-  }
-  return {
+  const actionId = requireNonemptyString(readOwn(value, "actionId"), `${label}.actionId`);
+  const outcome = decodeIncidentAuditOutcome(readOwn(value, "outcome"), `${label}.outcome`);
+  const recorded = {
     eventId: requireNonemptyString(readOwn(value, "eventId"), `${label}.eventId`),
     actorId: requireNonemptyString(readOwn(value, "actorId"), `${label}.actorId`),
     recordedAt: decodeCanonicalIncidentAuditTimestamp(
@@ -73,17 +70,15 @@ export function decodeIncidentAuditEvent(
       `${label}.recordedAt`,
     ),
     hostingProcessInstanceId,
-    incidentId,
-    actionId: requireNonemptyString(readOwn(value, "actionId"), `${label}.actionId`),
-    actionKind: decodeIncidentAuditActionKind(
-      readOwn(value, "actionKind"),
-      `${label}.actionKind`,
-    ),
-    outcome: decodeIncidentAuditOutcome(
-      readOwn(value, "outcome"),
-      `${label}.outcome`,
-    ),
   };
+  if (actionKind === "releaseHeldStep") {
+    return { ...recorded, heldStepId: decodePublicHeldStepId(readOwn(value, "heldStepId"), `${label}.heldStepId`), actionId, actionKind, outcome };
+  }
+  const incidentId = decodePublicEffectIncidentId(readOwn(value, "incidentId"), `${label}.incidentId`);
+  if (hostingProcessInstanceId !== incidentId.effectId.processInstanceId) {
+    throw new TypeError(`${label}.hosting identity must equal incident identity`);
+  }
+  return { ...recorded, incidentId, actionId, actionKind, outcome };
 }
 
 /** Decodes one public audit page while keeping insertion ordinals private. */
@@ -218,6 +213,7 @@ export function decodeIncidentAuditActionKind(
   switch (value) {
     case "retryIncident":
     case "cancelIncidentProcess":
+    case "releaseHeldStep":
       return value;
     default:
       throw new TypeError(`${label} is not public`);

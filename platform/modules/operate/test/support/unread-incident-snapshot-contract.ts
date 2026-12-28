@@ -23,7 +23,7 @@ export type UnreadIncidentSnapshotFixture = Readonly<{
   pass(milliseconds: number): Promise<void>;
 }>;
 
-export const readNothing = { status: "observed", incidents: [], unsupportedIncidents: [] } as const;
+export const readNothing = { status: "observed", incidents: [], heldSteps: [], unsupportedIncidents: [] } as const;
 export const damaged = { status: "unreadable", cause: new TypeError("secret") } as const;
 export const silent = { status: "unavailable" } as const;
 

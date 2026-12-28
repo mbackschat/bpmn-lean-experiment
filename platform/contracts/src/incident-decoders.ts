@@ -11,6 +11,7 @@ import type {
   PublicApiErrorCatalogCode,
   PublicApiErrorResponse,
 } from "./definitions.js";
+import { decodePublicHeldStepId, decodePublicHeldSteps } from "./held-steps.js";
 import {
   IncidentActionApiErrorCodes,
   IncidentDetailApiErrorCodes,
@@ -125,7 +126,7 @@ export function decodePublicEffectIncident(
   };
 }
 
-/** Decodes Retry or incident-scoped root Cancel without constructing either identity. */
+/** Decodes Retry, incident-scoped root Cancel or the release of a held step without constructing an identity. */
 export function decodeIncidentActionRequest(
   value: unknown,
   label = "incident action request",
@@ -159,6 +160,9 @@ export function decodeIncidentActionRequest(
       }
       return { kind, processInstanceId, incidentId };
     }
+    case "releaseHeldStep":
+      requireExactKeys(value, label, ["heldStepId", "kind"]);
+      return { kind, heldStepId: decodePublicHeldStepId(readOwn(value, "heldStepId"), `${label}.heldStepId`) };
     default:
       throw new TypeError(`${label}.kind is not a public incident action`);
   }
@@ -221,7 +225,9 @@ export function decodePublicIncidentSnapshot(
   requireObject(value, "public incident snapshot");
   const hasUnsupported = Object.hasOwn(value, "unsupportedIncidents");
   const hasUnread = Object.hasOwn(value, "unread");
+  const hasHeldSteps = Object.hasOwn(value, "heldSteps");
   requireExactKeys(value, "public incident snapshot", [
+    ...(hasHeldSteps ? ["heldSteps"] : []),
     "incidents",
     ...(hasUnread ? ["unread"] : []),
     ...(hasUnsupported ? ["unsupportedIncidents"] : []),
@@ -254,6 +260,9 @@ export function decodePublicIncidentSnapshot(
           decodeUnsupportedIncident,
         ) }
       : {}),
+    ...(hasHeldSteps
+      ? { heldSteps: decodePublicHeldSteps(readOwn(value, "heldSteps"), "public incident snapshot.heldSteps") }
+      : {}),
     ...(hasUnread
       ? { unread: decodePublicUnreadInstances(readOwn(value, "unread"), "public incident snapshot.unread") }
       : {}),
@@ -283,25 +292,31 @@ export function decodeIncidentActionResult(value: unknown): IncidentActionResult
           "incident action result.interaction",
         ),
       };
-    case "rejected":
+    case "rejected": {
       requireExactKeys(value, "incident action result", [
         "actionId",
         "engineResult",
         "interaction",
         "state",
       ]);
+      const interaction = decodeIncidentActionRequest(
+        readOwn(value, "interaction"),
+        "incident action result.interaction",
+      );
+      const engineResult = decodeRejectedEngineResult(readOwn(value, "engineResult"));
+      if (engineResult.kind === "heldStepOver" && interaction.kind !== "releaseHeldStep") {
+        throw new TypeError("incident action engine result.kind tells of a held step the action does not name");
+      }
       return {
         state,
         actionId: requireNonemptyString(
           readOwn(value, "actionId"),
           "incident action result.actionId",
         ),
-        interaction: decodeIncidentActionRequest(
-          readOwn(value, "interaction"),
-          "incident action result.interaction",
-        ),
-        engineResult: decodeRejectedEngineResult(readOwn(value, "engineResult")),
+        interaction,
+        engineResult,
       };
+    }
     default:
       throw new TypeError("incident action result.state is not public");
   }
@@ -385,6 +400,9 @@ function decodeRejectedEngineResult(
           throw new TypeError("incident action engine result.status is not terminal");
       }
     }
+    case "heldStepOver":
+      requireExactKeys(value, "incident action engine result", ["kind"]);
+      return { kind };
     default:
       throw new TypeError("incident action engine result.kind is not public");
   }

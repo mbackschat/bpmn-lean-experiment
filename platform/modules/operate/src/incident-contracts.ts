@@ -1,15 +1,19 @@
 import type {
+  HeldStep,
   IncidentActionRequest,
   IncidentActionResult,
   IncidentAuditEvent,
+  IncidentAuditEventSeed,
   IncidentAuditOutcome,
   PublicCancelIncidentProcessInteraction,
   PublicEffectIncident,
   PublicEffectIncidentId,
   PublicEffectOccurrenceId,
+  PublicHeldStepId,
   PublicIncident,
   PublicIncidentSnapshot,
   PublicProcessInstanceIdentity,
+  PublicReleaseHeldStepInteraction,
   PublicRetryIncidentInteraction,
   UnsupportedIncident,
 } from "@bpmn-lean/platform-contracts";
@@ -19,6 +23,7 @@ export type {
   IncidentActionRequest,
   IncidentActionResult,
   IncidentAuditEvent,
+  IncidentAuditEventSeed,
   IncidentAuditOutcome,
 };
 
@@ -39,6 +44,7 @@ export type IncidentId = PublicEffectIncidentId;
 export type EffectIncident = PublicEffectIncident;
 export type RetryIncidentInteraction = PublicRetryIncidentInteraction;
 export type CancelIncidentProcessInteraction = PublicCancelIncidentProcessInteraction;
+export type ReleaseHeldStepInteraction = PublicReleaseHeldStepInteraction;
 
 export type IncidentPublishedOperations = Readonly<{
   incident: EffectIncident;
@@ -55,6 +61,7 @@ export type IncidentObservationResult =
       status: "observed";
       incidents: readonly IncidentPublishedOperations[];
       unsupportedIncidents: readonly UnsupportedIncident[];
+      heldSteps: readonly HeldStep[];
     }>
   | Readonly<{ status: "unreadable"; cause: unknown }>
   | Readonly<{ status: "closed" | "unknown" | "unavailable" }>;
@@ -66,7 +73,16 @@ export interface IncidentOperationsGateway {
   }>): Promise<unknown>;
   /** Sends nothing any more from `sendBeforeEpochMs` on: somebody else may have settled the action by then. */
   submitIncidentOperation(request: IncidentOperationSubmission, sendBeforeEpochMs: number): Promise<unknown>;
+  /** Allows a held step one more attempt, under the same limit. */
+  releaseHeldStep(request: HeldStepRelease, sendBeforeEpochMs: number): Promise<unknown>;
 }
+
+export type HeldStepRelease = Readonly<{
+  locator: string;
+  hostingProcessInstanceId: string;
+  commandId: string;
+  heldStepId: PublicHeldStepId;
+}>;
 
 export type IncidentOperationStimulus =
   | Readonly<{
@@ -95,22 +111,25 @@ export type IncidentActionState =
   | "indeterminate"
   | "outcomeUnknown";
 
-export type IncidentActionBinding = Readonly<{
+type ActionBindingOf<Subject> = Readonly<{
   actionId: string;
   actorId: string;
   hostingInstance: PublicProcessInstanceIdentity;
   locator: string;
+}> & Readonly<Subject>;
+
+export type BoundIncidentAction = ActionBindingOf<{
   incident: EffectIncident;
-  interaction: IncidentActionRequest;
+  interaction: RetryIncidentInteraction | CancelIncidentProcessInteraction;
 }>;
+export type BoundHeldStepRelease = ActionBindingOf<{ interaction: ReleaseHeldStepInteraction }>;
+export type IncidentActionBinding = BoundIncidentAction | BoundHeldStepRelease;
 
 export type StoredIncidentAction = Readonly<{
   binding: IncidentActionBinding;
   state: IncidentActionState;
   result: IncidentActionResult | null;
 }>;
-
-export type IncidentAuditEventSeed = Omit<IncidentAuditEvent, "eventId" | "recordedAt">;
 
 export interface IncidentAuditEventFactory {
   create(seed: IncidentAuditEventSeed): IncidentAuditEvent;

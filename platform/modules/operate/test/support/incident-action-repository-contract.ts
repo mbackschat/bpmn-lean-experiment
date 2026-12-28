@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type {
+  BoundHeldStepRelease,
+  BoundIncidentAction,
   IncidentActionBinding,
   IncidentActionRepository,
   IncidentActionResult,
   IncidentAuditEvent,
   ProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
+import { incidentAuditSubjectParts } from "@bpmn-lean/platform-contracts";
 import { processPublication } from "./process-instance-repository-contract.ts";
 
 export type IncidentRepositoryContractFixture = Readonly<{
@@ -24,7 +27,7 @@ export function incidentBinding(
   actionId: string,
   actorId = "operator-a",
   generation = 1,
-): IncidentActionBinding {
+): BoundIncidentAction {
   const publication = processPublication("incident-instance", "Incident_Process");
   const effectId = {
     processInstanceId: publication.instance.processInstanceId,
@@ -50,6 +53,13 @@ export function incidentBinding(
   };
 }
 
+/** The release of hold `number` of a job's step in an instance the hosting one called. */
+export function heldStepBinding(actionId: string, number = 1, life = "life-1"): BoundHeldStepRelease {
+  const { instance, locator } = processPublication("incident-instance", "Incident_Process");
+  const occurrence = { processInstanceId: "called-instance", elementId: "Service_Task", activation: 2, role: "job" } as const;
+  return { actionId, actorId: "operator-a", hostingInstance: instance, locator, interaction: { kind: "releaseHeldStep", heldStepId: { life, number, occurrence } } };
+}
+
 export function incidentAudit(
   binding: IncidentActionBinding,
   outcome: IncidentAuditEvent["outcome"],
@@ -62,16 +72,17 @@ export function incidentAudit(
     indeterminate: "004",
     outcomeUnknown: "005",
   }[outcome];
-  return {
+  const common = {
     eventId,
     actorId: binding.actorId,
     recordedAt: `2026-08-17T00:00:00.${milliseconds}Z`,
     hostingProcessInstanceId: binding.hostingInstance.processInstanceId,
-    incidentId: binding.incident.id,
     actionId: binding.actionId,
-    actionKind: binding.interaction.kind,
     outcome,
   };
+  return "incident" in binding
+    ? { ...common, incidentId: binding.incident.id, actionKind: binding.interaction.kind }
+    : { ...common, heldStepId: binding.interaction.heldStepId, actionKind: binding.interaction.kind };
 }
 
 function outcome(binding: IncidentActionBinding, state: IncidentActionResult["state"]): IncidentActionResult {
@@ -201,7 +212,7 @@ export function registerIncidentActionRepositoryContract(
       const reused = incidentBinding("repair-1", "operator-a", 2);
       assert.deepEqual(await fixture.incidents.reserve(reused, incidentAudit(reused, "reserved")), { kind: "conflict" });
       assert.deepEqual(
-        (await fixture.incidents.listUndeliveredAuditEvents()).map(({ ordinal, event }) => [ordinal, event.incidentId.generation]),
+        (await fixture.incidents.listUndeliveredAuditEvents()).map(({ ordinal, event }) => [ordinal, incidentAuditSubjectParts(event).generation]),
         [[1, 1], [2, 2], [3, Number.MAX_SAFE_INTEGER]],
       );
     } finally {
@@ -234,9 +245,40 @@ export function registerIncidentActionRepositoryContract(
       );
       assert.deepEqual(await fixture.incidents.listReconciliableActionIds((error) => { throw error; }), []);
       assert.deepEqual(
-        (await fixture.incidents.listUndeliveredAuditEvents()).map(({ event }) => [event.actionId, event.incidentId.generation, event.outcome]),
+        (await fixture.incidents.listUndeliveredAuditEvents()).map(({ event }) => [event.actionId, incidentAuditSubjectParts(event).generation, event.outcome]),
         ["reserved", "indeterminate", "outcomeUnknown"].map((outcome) => [binding.actionId, 2, outcome]),
       );
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
+  test(`${label} keeps a release whole with its hold, through a lost answer to each end it can have`, async () => {
+    const fixture = await create();
+    try {
+      await fixture.processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+      for (const [number, end] of [
+        { state: "committed" },
+        { state: "rejected", engineResult: { kind: "heldStepOver" } },
+        { state: "outcomeUnknown" },
+      ].entries()) {
+        const binding = heldStepBinding(`release-${number}`, number + 1);
+        const { actionId, interaction } = binding;
+        const last = { ...end, actionId, interaction } as IncidentActionResult;
+        await fixture.incidents.reserve(binding, incidentAudit(binding, "reserved"));
+        for (const other of [heldStepBinding(actionId, number + 2), heldStepBinding(actionId, number + 1, "life-2"), incidentBinding(actionId)]) {
+          assert.deepEqual(await fixture.incidents.reserve(other, incidentAudit(other, "reserved")), { kind: "conflict" });
+        }
+        await fixture.incidents.beginSubmission(actionId, binding);
+        await fixture.incidents.recordOutcome(binding, outcome(binding, "indeterminate"), incidentAudit(binding, "indeterminate"));
+        assert.equal((await fixture.incidents.beginSubmission(actionId, binding)).kind, "acquired");
+        await fixture.incidents.recordOutcome(binding, last, incidentAudit(binding, last.state));
+        assert.deepEqual(await fixture.incidents.get(actionId), { binding, state: last.state, result: last });
+        assert.deepEqual(
+          (await fixture.incidents.listUndeliveredAuditEvents()).map(({ event }) => event).filter((event) => event.actionId === actionId),
+          (["reserved", "indeterminate", last.state] as const).map((state) => incidentAudit(binding, state)),
+        );
+      }
     } finally {
       await fixture.dispose();
     }

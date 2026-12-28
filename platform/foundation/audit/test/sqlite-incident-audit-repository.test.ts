@@ -23,9 +23,8 @@ const incidentId = {
   generation: 1,
 } as const;
 
-const event = (
-  overrides: Partial<IncidentAuditEvent> = {},
-): IncidentAuditEvent => ({
+type IncidentEvent = Extract<IncidentAuditEvent, Readonly<{ incidentId: unknown }>>;
+const event = (overrides: Partial<IncidentEvent> = {}): IncidentEvent => ({
   eventId: "event-1",
   actorId: "operator-1",
   recordedAt: "2026-08-14T10:00:00.000Z",
@@ -232,6 +231,65 @@ test("rejects malformed or equivalent noncanonical cursors before search", async
     }
   });
 });
+
+test("opens a store whose events all name an incident, keeps each of them, and takes a release", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "bpmn-incident-audit-"));
+  const databaseFile = join(directory, "incident-audit.sqlite");
+  const earlier = [event(), event({ eventId: "event-2", actionId: "action-2", outcome: "outcomeUnknown" })];
+  const { incidentId: _, ...common } = event({ eventId: "event-3", actionId: "action-3" });
+  const release = {
+    ...common, actionKind: "releaseHeldStep", heldStepId: { life: "life-1", number: 1, occurrence: incidentId.effectId },
+  } as const;
+  try {
+    const writer = new SqliteIncidentAuditRepository(databaseFile);
+    for (const [index, item] of earlier.entries()) await writer.record({ ordinal: index + 1, event: item });
+    writer.close();
+    narrowEvents(databaseFile);
+    for (let opened = 0; opened < 2; opened += 1) {
+      const repository = new SqliteIncidentAuditRepository(databaseFile);
+      await repository.record({ ordinal: 3, event: release });
+      assert.deepEqual((await repository.search({ limit: 50 })).map(({ event: stored }) => stored), [...earlier, release]);
+      repository.close();
+    }
+    const { DatabaseSync } = requireSqlite();
+    const database = new DatabaseSync(databaseFile);
+    assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 5);
+    database.close();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+/** Gives the store the event table of epoch 4, with the events it holds. */
+function narrowEvents(databaseFile: string): void {
+  const columns = `ordinal, event_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
+    incident_activation, incident_generation, action_kind, action_id, outcome, event_json`;
+  const { DatabaseSync } = requireSqlite();
+  const database = new DatabaseSync(databaseFile);
+  database.exec(`
+    ALTER TABLE incident_audit_events RENAME TO later_incident_audit_events;
+    CREATE TABLE incident_audit_events (
+      ordinal INTEGER PRIMARY KEY,
+      event_id TEXT NOT NULL UNIQUE,
+      actor_id TEXT NOT NULL,
+      hosting_process_instance_id TEXT NOT NULL,
+      incident_process_instance_id TEXT NOT NULL,
+      incident_element_id TEXT NOT NULL,
+      incident_activation INTEGER NOT NULL,
+      incident_generation INTEGER NOT NULL,
+      action_kind TEXT NOT NULL CHECK (action_kind IN ('retryIncident', 'cancelIncidentProcess')),
+      action_id TEXT NOT NULL,
+      outcome TEXT NOT NULL,
+      event_json TEXT NOT NULL,
+      UNIQUE (action_id, outcome)
+    ) STRICT;
+    INSERT INTO incident_audit_events (${columns}) SELECT ${columns} FROM later_incident_audit_events;
+    DROP TABLE later_incident_audit_events;
+    CREATE INDEX incident_audit_host_ordinal ON incident_audit_events (hosting_process_instance_id, ordinal);
+    PRAGMA user_version = 4;
+  `);
+  database.close();
+}
 
 test("rejects a divergent extra schema object", () => {
   const directory = mkdtempSync(join(tmpdir(), "bpmn-incident-audit-"));

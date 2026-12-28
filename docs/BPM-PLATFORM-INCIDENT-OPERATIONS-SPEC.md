@@ -72,6 +72,7 @@ type EngineIncidentObservationResult =
           | [RetryIncidentInteraction]
           | [RetryIncidentInteraction, CancelIncidentProcessInteraction];
       }>;
+      heldSteps: HeldStep[];
     }>
   | DeepReadonly<{ status: "closed" }>
   | DeepReadonly<{ status: "unknown" }>
@@ -131,6 +132,7 @@ type PublicIncident = DeepReadonly<{
 type PublicIncidentSnapshot = DeepReadonly<{
   incidents: PublicIncident[];
   unsupportedIncidents?: [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]];
+  heldSteps?: [PublicHeldStep, ...PublicHeldStep[]];
 }>;
 ```
 
@@ -181,6 +183,57 @@ The engine admits incidents this contract cannot carry: of an asynchronous job, 
 
 The gateway's [entry-facts.ts](../platform/foundation/engine-gateway/src/entry-facts.ts) alone decides what is presented, for incidents and for User Tasks. A test holds it to the engine's published schema, so a new kind of incident fails the test until it has a reason. Notices count toward the incident ceiling, and in shared mode toward the ceiling of their hosting instance, for the reader as for the writer. A notice is told only of an entry that follows the engine's published schema: the engine API reads each task and incident whole, and every other wait by its identity and form, before anything is decided about it ([open-waits.ts](../packages/engine-api/src/open-waits.ts)). A state that does not follow the schema is `unreadable`, for the work list as for the incident list, and never a notice, an empty list or a closed instance. The list goes on without that instance and [says so](#instances-a-list-could-not-read); the operator log of the local server names the instance and the damaged place once, when the instance begins to be missing. An engine that does not answer is `unavailable` instead.
 
+### Held steps
+
+A held step waits because the engine could not use what its last attempt brought, for example an answer that is too large, while every other path of its instance goes on ([rule](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md)). It is not an incident: the Process knows nothing of it, and it has no Retry, no generation and no CIB job behind it. CIB Seven has no counterpart to a held step. It shares the page, the action route and the audit of the incidents because the same operations group looks after both.
+
+```ts
+type PublicHeldStepId = DeepReadonly<{
+  /** The life of the instance in which the engine numbered the hold. */
+  life: string;
+  /** No other hold of that life has it; a step that is held again gets another one. */
+  number: number;
+  occurrence: PublicEffectOccurrenceId & { role?: "errorExit" | "job" | "multiInstanceBody" };
+}>;
+
+type PublicHeldStep = DeepReadonly<{
+  hostingInstance: PublicProcessInstanceIdentity;
+  heldStep: {
+    id: PublicHeldStepId;
+    heldAt: string;
+    reason:
+      | "answerRefused" | "answerTooLarge" | "answerUnreadable" | "limitReached"
+      | "scriptLanguage" | "stepFailed" | "unknown";
+    received: "answer" | "failure" | "none" | "unknown";
+  };
+}>;
+
+type PublicReleaseHeldStepInteraction = DeepReadonly<{
+  kind: "releaseHeldStep";
+  heldStepId: PublicHeldStepId;
+}>;
+```
+
+The snapshot carries `heldSteps` exactly when a step is held, ordered by hosting Process-instance ID and number. Each entry tells the Process, the step, since when, the reason and what had arrived; it never holds a value or a text of the step's handler. Held steps count toward the ceilings of the incidents, in all and per instance. Whoever may not read the incidents may not read or release a held step either, and receives the same 403.
+
+The one operation is to allow the step one more attempt. It calls the handler again, so a write outside the Process can happen again; the button's text, the note beside it and the confirmation say so, in the words used for a [repeated repair](#repeated-repairs). The call has the same idempotency key, so the note also says that a handler which keeps its answers under that key brings the same unusable answer until the kept one is repaired too. If the engine cannot use that attempt either, the step is held again under a new number.
+
+The release is an action like Retry and Cancel: it is stored and audited before it is sent, and an answer says only what it proves.
+
+| Answer of the engine | Stored |
+|---|---|
+| the attempt is allowed | `committed` |
+| the hold is over | `rejected` with `heldStepOver` |
+| the engine refused the request and took nothing | `rejected` with `semantic` and `rejected` |
+| the instance has ended | `rejected` with `processClosed` and its status |
+| no answer, no room, an unknown instance, or an answer that is not understood | `indeterminate`; the action is sent again under its own ID |
+
+After an earlier submission without a certain end, each of the three refusals becomes `outcomeUnknown`: the earlier one may have used the permission. The page then reads the list again. If the same hold still stands, with the same life and number, the operator can allow one more attempt under a new action ID; if not, the page says that the attempt was allowed or the step went on or ended. An ended action is never sent again.
+
+A new release is checked against the held steps Product 2 reads at that moment: 409 when a complete reading does not show the hold, 503 when the reading is incomplete.
+
+Migration 0028 brings a shared database there and keeps its records. The Operate store (epoch 7) and the incident-audit store (epoch 5) of a local data directory widen the tables of the epoch before at their first opening and keep every action and event.
+
 ## Authorization
 
 The existing actor resolver supplies the immutable actor ID and exact group set. A new `OperationsAuthorizationPolicy` permits the incident list, detail, actions, and audit only when the actor belongs to the one configured exact operations group. `PLATFORM_OPERATIONS_GROUP_ID` defaults to `operators`; the development fake actor defaults to groups `reviewers` and `operators` so M3 and M4 are both demonstrable.
@@ -194,7 +247,8 @@ The public action request is the exact selected interaction:
 ```ts
 type IncidentActionRequest =
   | PublicRetryIncidentInteraction
-  | PublicCancelIncidentProcessInteraction;
+  | PublicCancelIncidentProcessInteraction
+  | PublicReleaseHeldStepInteraction;
 
 type IncidentActionResult =
   | DeepReadonly<{
@@ -214,7 +268,8 @@ type IncidentActionResult =
         | {
             kind: "processClosed";
             status: "completed" | "cancelled" | "failed" | "terminated";
-          };
+          }
+        | { kind: "heldStepOver" };
     }>
   | DeepReadonly<{
       state: "indeterminate" | "outcomeUnknown";
@@ -263,16 +318,19 @@ A repeated Retry calls the step's handler again under a new idempotency key, so 
 Operate owns a same-transaction audit outbox beside its action state. The audit foundation owns a separate append-only incident-action repository rather than widening the Work task event or `work_audit_events` schema.
 
 ```ts
+type IncidentAuditSubject = DeepReadonly<
+  | { incidentId: PublicEffectIncidentId; actionKind: "retryIncident" | "cancelIncidentProcess" }
+  | { heldStepId: PublicHeldStepId; actionKind: "releaseHeldStep" }
+>;
+
 type IncidentAuditEvent = DeepReadonly<{
   eventId: string;
   actorId: string;
   recordedAt: string;
   hostingProcessInstanceId: string;
-  incidentId: PublicEffectIncidentId;
   actionId: string;
-  actionKind: "retryIncident" | "cancelIncidentProcess";
   outcome: "reserved" | "committed" | "rejected" | "indeterminate" | "outcomeUnknown";
-}>;
+}> & IncidentAuditSubject;
 ```
 
 Action transition and exact event snapshot commit in one `BEGIN IMMEDIATE` transaction. A globally unique `eventId` makes sink insertion idempotent and changed content under the same ID an integrity failure. Unique `(actionId, outcome)` prevents equivalent retries or repeated indeterminate reconciliation from adding another logical event, while a later terminal outcome remains distinct. The reserved event is delivered and acknowledged before the first Product 1 call; a sink failure therefore suppresses the call and public reservation success. Startup and every incident or audit handler reconcile pending events before exposing success or current state. Authorization denial and pre-reservation conflict create no event.
@@ -287,7 +345,7 @@ type IncidentAuditRequest = DeepReadonly<{
   incidentElementId?: string;
   incidentActivation?: number;
   incidentGeneration?: number;
-  actionKind?: "retryIncident" | "cancelIncidentProcess";
+  actionKind?: "retryIncident" | "cancelIncidentProcess" | "releaseHeldStep";
   cursor?: string;
   limit?: number;
 }>;

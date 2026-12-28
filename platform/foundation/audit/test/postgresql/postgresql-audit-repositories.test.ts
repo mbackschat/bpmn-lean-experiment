@@ -9,6 +9,8 @@ import {
   PostgresqlAuditRepository,
   PostgresqlIncidentAuditRepository,
 } from "@bpmn-lean/platform-audit";
+import type { StoredIncidentAuditEvent } from "@bpmn-lean/platform-audit";
+import { incidentAuditSubjectParts } from "@bpmn-lean/platform-contracts";
 import {
   createPostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
@@ -523,10 +525,11 @@ async function publishWork(
 
 async function publishIncident(
   runtime: PostgresqlRuntime,
-  item: ReturnType<typeof incidentItem>,
+  item: StoredIncidentAuditEvent,
 ): Promise<void> {
   await runtime.transaction(async (session) => {
     const event = item.event;
+    const { occurrence, generation, life, number } = incidentAuditSubjectParts(event);
     const control = await session.query({
       text: `
         SELECT population_head
@@ -572,18 +575,20 @@ async function publishIncident(
         INSERT INTO bpmn_platform.operate_incident_actions (
           action_id, actor_id, hosting_process_instance_id,
           incident_process_instance_id, incident_element_id,
-          incident_activation, incident_generation, action_kind,
+          incident_activation, incident_generation, held_step_life, held_step_number, action_kind,
           binding_json, state, result_json
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '{}', 'reserved', NULL)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, '{}', 'reserved', NULL)
       `,
       values: [
         Buffer.from(event.actionId),
         Buffer.from(event.actorId),
         Buffer.from(event.hostingProcessInstanceId),
-        Buffer.from(event.incidentId.effectId.processInstanceId),
-        Buffer.from(event.incidentId.effectId.elementId),
-        event.incidentId.effectId.activation,
-        event.incidentId.generation,
+        Buffer.from(occurrence.processInstanceId),
+        Buffer.from(occurrence.elementId),
+        occurrence.activation,
+        generation,
+        life === null ? null : Buffer.from(life),
+        number,
         event.actionKind,
       ],
     });

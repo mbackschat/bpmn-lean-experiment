@@ -13,6 +13,7 @@ export enum FixtureIncidentCollectionState {
   Error = "error",
   Unavailable = "unavailable",
   Unsupported = "unsupported",
+  Held = "held",
   Incomplete = "incomplete",
 }
 
@@ -198,6 +199,13 @@ async function fulfillIncidentCollection(
       const { hostingInstance, incident: { id: { effectId: { processInstanceId, elementId } } } } = primaryIncident;
       return json(route, { incidents: [], unsupportedIncidents: [{ hostingInstance, entry: { processInstanceId, elementId, reason: "timer" } }] });
     }
+    case FixtureIncidentCollectionState.Held: {
+      const { hostingInstance, incident: { id: { effectId } } } = primaryIncident;
+      return json(route, { incidents: [], heldSteps: [{ hostingInstance, heldStep: {
+        id: { life: "life-000001", number: 1, occurrence: effectId },
+        heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer",
+      } }] });
+    }
     case FixtureIncidentCollectionState.Incomplete: {
       const sinceEpochMs = 1_798_372_800_000;
       const unread = {
@@ -226,7 +234,7 @@ async function fulfillIncidentAction(
   attempt: number,
 ): Promise<void> {
   const request = JSON.parse(body) as Readonly<{
-    kind: "cancelIncidentProcess" | "retryIncident";
+    kind: "cancelIncidentProcess" | "releaseHeldStep" | "retryIncident";
   }>;
   const actionId = decodeURIComponent(
     new URL(route.request().url()).pathname.slice("/api/v1/incident-actions/".length),

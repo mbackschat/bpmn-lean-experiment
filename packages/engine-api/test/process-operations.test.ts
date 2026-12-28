@@ -170,7 +170,7 @@ async function held() {
   if (observed.status !== EngineIncidentObservationStatus.Observed) throw new Error(observed.status);
   const [step, ...others] = observed.holds;
   assert.deepEqual([observed.incidents, others], [[], []]);
-  const release = (hold: EngineHoldId, commandId = "release", at: EngineHost = host, hostingProcessInstanceId = "incident-instance", sendBeforeEpochMs: number | null = null) =>
+  const release = (hold: EngineHoldId, commandId = "release", at: EngineHost = host, hostingProcessInstanceId = "incident-instance", sendBeforeEpochMs = Infinity) =>
     releaseEngineHold({ host: at, locator, hostingProcessInstanceId, commandId, hold }, sendBeforeEpochMs);
   return { host, step: step!, release, answers };
 }

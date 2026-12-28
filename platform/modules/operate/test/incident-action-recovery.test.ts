@@ -15,6 +15,7 @@ import {
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 import type {
+  HeldStepRelease,
   IncidentActionBinding,
   IncidentActionRecoveryRepository,
   IncidentActionResult,
@@ -24,6 +25,7 @@ import type {
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
 import {
+  heldStepBinding,
   incidentAudit,
   incidentBinding,
 } from "./support/incident-action-repository-contract.ts";
@@ -390,6 +392,26 @@ for (const [first, answer] of [
   });
 });
 
+test("recovery sends an open release again, of the same hold and until the attempt stops waiting, and tells no refusal of it", async (context) => {
+  await withStore(async ({ processes, incidents }) => {
+    await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+    const binding = heldStepBinding("open-release", 4);
+    await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+    await incidents.acknowledgeAuditEvent(incidentAudit(binding, "reserved").eventId);
+    await incidents.beginSubmission(binding.actionId, binding);
+    const fixture = recoveryFixture(processes, incidents);
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+    const answered = await fixture.reconciliation.reconcileAction(binding.actionId, { deadlineEpochMs: 1_000 });
+    if (answered.kind !== "complete") assert.fail("the release did not end");
+    await answered.apply(unusedSession);
+    const { locator, interaction: { heldStepId } } = binding;
+    assert.deepEqual(fixture.gatewayCalls, [{
+      locator, hostingProcessInstanceId: "incident-instance", commandId: "open-release", heldStepId, sendBeforeEpochMs: 750,
+    }]);
+    assert.equal((await incidents.get(binding.actionId))?.state, "outcomeUnknown");
+  });
+});
+
 test("a stale terminal candidate is complete without touching another action", async () => {
   await withStore(async ({ processes, incidents }) => {
     await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
@@ -417,7 +439,7 @@ test("a stale terminal candidate is complete without touching another action", a
 function recoveryFixture(
   processes: SqliteProcessInstanceRepository,
   incidents: SqliteIncidentActionRepository,
-  answer?: (commandId: string, sendBeforeEpochMs?: number) => Promise<unknown>,
+  answer?: (commandId: string, sendBeforeEpochMs: number) => Promise<unknown>,
 ) {
   const delivered: IncidentAuditOutboxItem[] = [];
   const gatewayCalls: unknown[] = [];
@@ -428,12 +450,16 @@ function recoveryFixture(
     },
   });
   const gateway = {
-    observeIncidents: async () => ({ status: "observed", incidents: [], unsupportedIncidents: [] }),
-    submitIncidentOperation: async (request: unknown, sendBeforeEpochMs?: number) => {
+    observeIncidents: async () => ({ status: "observed", incidents: [], heldSteps: [], unsupportedIncidents: [] }),
+    submitIncidentOperation: async (request: unknown, sendBeforeEpochMs: number) => {
       gatewayCalls.push(structuredClone(request));
       const commandId = (request as { stimulus: { commandId: string } }).stimulus.commandId;
       if (answer !== undefined) return answer(commandId, sendBeforeEpochMs);
       return { kind: "semantic", commandId, outcome: "committed", code: null };
+    },
+    releaseHeldStep: async (request: HeldStepRelease, sendBeforeEpochMs: number) => {
+      gatewayCalls.push({ ...structuredClone(request), sendBeforeEpochMs });
+      return { kind: "over", commandId: request.commandId };
     },
   };
   const mutations = new IncidentMutationService({

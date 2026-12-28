@@ -62,8 +62,6 @@ export const chainCapacity = {
   effectResultBytes: 64 * KiB,
   /** The whole Continue-As-New argument of a process chain or of the population ingress. */
   continuationBytes: 448 * KiB,
-  /** The steps held in an instance's life: each has a number of its own, and this is the last a number tells from the one before it. */
-  holds: Number.MAX_SAFE_INTEGER,
 } as const;
 
 /** The refused bounds; each value is its refusal code's last segment. */
@@ -80,7 +78,6 @@ export enum CapacityBound {
   PendingTimers = "pendingTimers",
   EffectResult = "effectResult",
   Continuation = "continuation",
-  Holds = "holds",
   History = "history",
   Updates = "updates",
   UpdatesInFlight = "updatesInFlight",
@@ -119,7 +116,6 @@ export const passingRefuser: Readonly<Record<CapacityBound, Refuser | null>> = {
   [CapacityBound.PendingTimers]: null,
   [CapacityBound.EffectResult]: null,
   [CapacityBound.Continuation]: Refuser.Ingress,
-  [CapacityBound.Holds]: null,
   [CapacityBound.History]: Refuser.Chain,
   [CapacityBound.Updates]: Refuser.Chain,
   [CapacityBound.UpdatesInFlight]: Refuser.Chain,

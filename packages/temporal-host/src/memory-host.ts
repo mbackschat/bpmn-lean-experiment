@@ -478,11 +478,9 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       : this.#hold(chain, wait, arrivalCause(arrival, judged.capacity));
   }
 
-  /** Holds the step whose work `wait` asks for. The numbers do not run out here, where a test makes each hold. */
+  /** Holds the step whose work `wait` asks for. */
   #hold(chain: Chain<P, S>, wait: WaitView, cause: HoldCause): CommandResult {
-    const next = withHold(chain.holds, wait, hostWork(wait)!, cause, this.now());
-    if (!("open" in next)) throw new RangeError(next.code);
-    chain.holds = next;
+    chain.holds = withHold(chain.holds, wait, hostWork(wait)!, cause, this.now());
     return { outcome: "held", code: cause.reason, revision: chain.log.cursor.revision };
   }
 

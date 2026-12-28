@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { IncidentAuditEventFactory, SqliteIncidentAuditRepository } from "@bpmn-lean/platform-audit";
+import { incidentAuditSubjectParts } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 import {
   BpmnEngineGateway,
@@ -244,6 +245,7 @@ async function startPlatform(directory: string) {
   let intercepted: (request: IncidentOperationSubmission, submit: Submit) => Promise<unknown> = (request) => submit(request);
   const gateway = {
     observeIncidents: (request: Parameters<typeof engine.observeIncidents>[0]) => engine.observeIncidents(request),
+    releaseHeldStep: async () => assert.fail("an incident is no held step"),
     submitIncidentOperation: (request: IncidentOperationSubmission) => {
       submitted.push(request.stimulus.commandId);
       return intercepted(request, submit);
@@ -302,7 +304,7 @@ async function startPlatform(directory: string) {
     recorded: async () => {
       assert.deepEqual(await services.actions.listUndeliveredAuditEvents(), []);
       return (await services.audit.search({ limit: 100 }))
-        .map(({ event }) => [event.actionId, event.actionKind, event.incidentId.generation, event.outcome]);
+        .map(({ event }) => [event.actionId, event.actionKind, incidentAuditSubjectParts(event).generation, event.outcome]);
     },
     restart: () => {
       services.close();

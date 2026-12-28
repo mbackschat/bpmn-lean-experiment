@@ -4,6 +4,7 @@ import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
 import {
   decodeIncidentAuditEvent,
   decodePublicEffectIncidentId,
+  incidentAuditSubjectParts,
 } from "@bpmn-lean/platform-contracts";
 import type { IncidentAuditEvent } from "@bpmn-lean/platform-contracts";
 
@@ -32,11 +33,13 @@ import type {
   AuditStreamSnapshot,
 } from "./bounded-audit-snapshot.js";
 
-const schemaEpoch = 4;
+const schemaEpoch = 5;
+/** The epoch whose events all name an incident: it is opened by widening its table, which keeps every event. */
+const incidentOnlySchemaEpoch = 4;
 
 /** What this release can open of an earlier incident audit store, and how it refuses another. */
 export const incidentAuditSqliteStore = Object.freeze({
-  readableEpochs: Object.freeze([schemaEpoch]),
+  readableEpochs: Object.freeze([incidentOnlySchemaEpoch, schemaEpoch]),
   resetRequired: () => new IncidentAuditSchemaResetRequiredError(),
 });
 const defaultBusyTimeoutMs = 5_000;
@@ -47,7 +50,7 @@ const expectedSchemaObjects = [
   ["table", "incident_audit_events", "incident_audit_events"],
   ["table", "incident_audit_sink_head", "incident_audit_sink_head"],
 ] as const;
-const tableSql = `
+const eventTableSql = `
   CREATE TABLE incident_audit_events (
     ordinal INTEGER PRIMARY KEY CHECK (
       ordinal > 0 AND ordinal <= 9007199254740991
@@ -60,19 +63,31 @@ const tableSql = `
     incident_activation INTEGER NOT NULL CHECK (
       incident_activation > 0 AND incident_activation <= 9007199254740991
     ),
-    incident_generation INTEGER NOT NULL CHECK (
+    incident_generation INTEGER CHECK (
       incident_generation > 0 AND incident_generation <= 9007199254740991
     ),
     action_kind TEXT NOT NULL CHECK (
-      action_kind IN ('retryIncident', 'cancelIncidentProcess')
+      action_kind IN ('retryIncident', 'cancelIncidentProcess', 'releaseHeldStep')
+    ),
+    held_step_life TEXT,
+    held_step_number INTEGER CHECK (
+      held_step_number > 0 AND held_step_number <= 9007199254740991
     ),
     action_id TEXT NOT NULL,
     outcome TEXT NOT NULL CHECK (
       outcome IN ('reserved', 'committed', 'rejected', 'indeterminate', 'outcomeUnknown')
     ),
     event_json TEXT NOT NULL CHECK (length(event_json) > 0),
-    UNIQUE (action_id, outcome)
-  ) STRICT;
+    UNIQUE (action_id, outcome),
+    CHECK (
+      (incident_generation IS NULL) = (action_kind = 'releaseHeldStep')
+      AND (held_step_life IS NULL) = (action_kind <> 'releaseHeldStep')
+      AND (held_step_number IS NULL) = (action_kind <> 'releaseHeldStep')
+    )
+  ) STRICT
+`;
+const hostIndexSql = "CREATE INDEX incident_audit_host_ordinal ON incident_audit_events (hosting_process_instance_id, ordinal)";
+const sinkHeadSql = `
   CREATE TABLE incident_audit_sink_head (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     head INTEGER NOT NULL CHECK (head >= 0 AND head <= 9007199254740991)
@@ -113,7 +128,7 @@ export class SqliteIncidentAuditRepository implements IncidentAuditRepository {
         const retained = this.#database.prepare(`
         SELECT ordinal, event_id, actor_id, hosting_process_instance_id,
           incident_process_instance_id, incident_element_id,
-          incident_activation, incident_generation, action_kind,
+          incident_activation, incident_generation, held_step_life, held_step_number, action_kind,
           action_id, outcome, event_json
         FROM incident_audit_events WHERE ordinal = ?
         `).get(ordinal);
@@ -133,23 +148,26 @@ export class SqliteIncidentAuditRepository implements IncidentAuditRepository {
       if (occupied !== undefined) {
         throw new IncidentAuditEventIntegrityError(exact.eventId);
       }
+      const subject = incidentAuditSubjectParts(exact);
       const result = this.#database.prepare(`
         INSERT INTO incident_audit_events (
           ordinal,
           event_id, actor_id, hosting_process_instance_id,
           incident_process_instance_id, incident_element_id,
-          incident_activation, incident_generation, action_kind,
+          incident_activation, incident_generation, held_step_life, held_step_number, action_kind,
           action_id, outcome, event_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         ordinal,
         exact.eventId,
         exact.actorId,
         exact.hostingProcessInstanceId,
-        exact.incidentId.effectId.processInstanceId,
-        exact.incidentId.effectId.elementId,
-        exact.incidentId.effectId.activation,
-        exact.incidentId.generation,
+        subject.occurrence.processInstanceId,
+        subject.occurrence.elementId,
+        subject.occurrence.activation,
+        subject.generation,
+        subject.life,
+        subject.number,
         exact.actionKind,
         exact.actionId,
         exact.outcome,
@@ -188,7 +206,7 @@ export class SqliteIncidentAuditRepository implements IncidentAuditRepository {
       const rows = this.#database.prepare(`
       SELECT ordinal, event_id, actor_id, hosting_process_instance_id,
         incident_process_instance_id, incident_element_id,
-        incident_activation, incident_generation, action_kind,
+        incident_activation, incident_generation, held_step_life, held_step_number, action_kind,
         action_id, outcome, event_json
       FROM incident_audit_events
       WHERE ${selects} AND ordinal > ?
@@ -227,7 +245,7 @@ export class SqliteIncidentAuditRepository implements IncidentAuditRepository {
         rowsSql: `
           SELECT ordinal, event_id, actor_id, hosting_process_instance_id,
             incident_process_instance_id, incident_element_id,
-            incident_activation, incident_generation, action_kind,
+            incident_activation, incident_generation, held_step_life, held_step_number, action_kind,
             action_id, outcome, event_json
           FROM incident_audit_events
           WHERE hosting_process_instance_id = ? AND ordinal <= ?
@@ -256,14 +274,15 @@ function initializeSchema(database: DatabaseSync): void {
       ORDER BY name
     `).all().map((row) => row.name);
     if (tables.length === 0 && version === 0) {
-      database.exec(tableSql);
-      database.exec(`CREATE INDEX incident_audit_host_ordinal ON incident_audit_events (hosting_process_instance_id, ordinal)`);
+      database.exec(eventTableSql);
+      database.exec(sinkHeadSql);
+      database.exec(hostIndexSql);
       database.exec(`PRAGMA user_version = ${schemaEpoch}`);
       database.exec("COMMIT");
       return;
     }
     if (
-      version !== schemaEpoch ||
+      (version !== schemaEpoch && version !== incidentOnlySchemaEpoch) ||
       JSON.stringify(tables) !== JSON.stringify([
         "incident_audit_events",
         "incident_audit_sink_head",
@@ -271,13 +290,50 @@ function initializeSchema(database: DatabaseSync): void {
     ) {
       throw new IncidentAuditSchemaResetRequiredError();
     }
-    requireCurrentSchema(database);
+    requireSchema(database, version === schemaEpoch ? currentEventColumns : incidentOnlyEventColumns);
+    if (version === incidentOnlySchemaEpoch) widenEvents(database);
     database.exec("COMMIT");
   } catch (error: unknown) {
     if (database.isTransaction) database.exec("ROLLBACK");
     throw error;
   }
 }
+
+/** Takes every event of the earlier epoch over as it is, into the table whose events may also name a held step. */
+function widenEvents(database: DatabaseSync): void {
+  const taken = incidentOnlyEventColumns.map(([name]) => name).join(", ");
+  database.exec("ALTER TABLE incident_audit_events RENAME TO earlier_incident_audit_events");
+  database.exec(eventTableSql);
+  database.exec(`INSERT INTO incident_audit_events (${taken}) SELECT ${taken} FROM earlier_incident_audit_events ORDER BY ordinal`);
+  database.exec("DROP TABLE earlier_incident_audit_events");
+  database.exec(hostIndexSql);
+  requireSchema(database, currentEventColumns);
+  database.exec(`PRAGMA user_version = ${schemaEpoch}`);
+}
+
+type EventColumn = readonly [name: string, type: string, notNull: 0 | 1, primaryKey: 0 | 1];
+
+const identityColumns: readonly EventColumn[] = [
+  ["ordinal", "INTEGER", 0, 1],
+  ["event_id", "TEXT", 1, 0],
+  ["actor_id", "TEXT", 1, 0],
+  ["hosting_process_instance_id", "TEXT", 1, 0],
+  ["incident_process_instance_id", "TEXT", 1, 0],
+  ["incident_element_id", "TEXT", 1, 0],
+  ["incident_activation", "INTEGER", 1, 0],
+];
+const outcomeColumns: readonly EventColumn[] = [
+  ["action_id", "TEXT", 1, 0],
+  ["outcome", "TEXT", 1, 0],
+  ["event_json", "TEXT", 1, 0],
+];
+const incidentOnlyEventColumns: readonly EventColumn[] = [
+  ...identityColumns, ["incident_generation", "INTEGER", 1, 0], ["action_kind", "TEXT", 1, 0], ...outcomeColumns,
+];
+const currentEventColumns: readonly EventColumn[] = [
+  ...identityColumns, ["incident_generation", "INTEGER", 0, 0], ["action_kind", "TEXT", 1, 0],
+  ["held_step_life", "TEXT", 0, 0], ["held_step_number", "INTEGER", 0, 0], ...outcomeColumns,
+];
 
 function requireCompleteStream(database: DatabaseSync): void {
   const row = database.prepare(`
@@ -305,21 +361,7 @@ function requireCompleteStream(database: DatabaseSync): void {
   }
 }
 
-function requireCurrentSchema(database: DatabaseSync): void {
-  const expected = [
-    ["ordinal", "INTEGER", 0, 1],
-    ["event_id", "TEXT", 1, 0],
-    ["actor_id", "TEXT", 1, 0],
-    ["hosting_process_instance_id", "TEXT", 1, 0],
-    ["incident_process_instance_id", "TEXT", 1, 0],
-    ["incident_element_id", "TEXT", 1, 0],
-    ["incident_activation", "INTEGER", 1, 0],
-    ["incident_generation", "INTEGER", 1, 0],
-    ["action_kind", "TEXT", 1, 0],
-    ["action_id", "TEXT", 1, 0],
-    ["outcome", "TEXT", 1, 0],
-    ["event_json", "TEXT", 1, 0],
-  ];
+function requireSchema(database: DatabaseSync, expected: readonly EventColumn[]): void {
   const actual = database.prepare(`
     SELECT name, type, "notnull", pk
     FROM pragma_table_info('incident_audit_events') ORDER BY cid
@@ -367,6 +409,7 @@ function decodeRow(row: Record<string, SQLOutputValue>): StoredIncidentAuditEven
     );
     const encoded = requireString(row.event_json, "event_json");
     const event = decodeIncidentAuditEvent(JSON.parse(encoded));
+    const subject = incidentAuditSubjectParts(event);
     if (
       JSON.stringify(event) !== encoded ||
       event.eventId !== requireString(row.event_id, "event_id") ||
@@ -375,22 +418,21 @@ function decodeRow(row: Record<string, SQLOutputValue>): StoredIncidentAuditEven
         row.hosting_process_instance_id,
         "hosting_process_instance_id",
       ) ||
-      event.incidentId.effectId.processInstanceId !== requireString(
+      subject.occurrence.processInstanceId !== requireString(
         row.incident_process_instance_id,
         "incident_process_instance_id",
       ) ||
-      event.incidentId.effectId.elementId !== requireString(
+      subject.occurrence.elementId !== requireString(
         row.incident_element_id,
         "incident_element_id",
       ) ||
-      event.incidentId.effectId.activation !== requirePositiveSafeInteger(
+      subject.occurrence.activation !== requirePositiveSafeInteger(
         row.incident_activation,
         "incident_activation",
       ) ||
-      event.incidentId.generation !== requirePositiveSafeInteger(
-        row.incident_generation,
-        "incident_generation",
-      ) ||
+      subject.generation !== nullableNumber(row.incident_generation, "incident_generation") ||
+      subject.life !== row.held_step_life ||
+      subject.number !== nullableNumber(row.held_step_number, "held_step_number") ||
       event.actionKind !== requireString(row.action_kind, "action_kind") ||
       event.actionId !== requireString(row.action_id, "action_id") ||
       event.outcome !== requireString(row.outcome, "outcome")
@@ -436,6 +478,7 @@ function requireQuery(query: IncidentAuditRepositoryQuery): void {
     case undefined:
     case "retryIncident":
     case "cancelIncidentProcess":
+    case "releaseHeldStep":
       break;
     default:
       throw new TypeError("incident audit actionKind is not public");
@@ -471,6 +514,10 @@ function requireDatabaseInteger(
     throw new TypeError(`${label} must be a nonnegative safe integer`);
   }
   return value;
+}
+
+function nullableNumber(value: unknown, label: string): number | null {
+  return value === null ? null : requirePositiveSafeInteger(value, label);
 }
 
 function requirePositiveSafeInteger(value: unknown, label: string): number {

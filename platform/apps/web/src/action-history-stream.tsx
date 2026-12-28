@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
+import { incidentAuditSubjectParts } from "@bpmn-lean/platform-contracts";
 import type { IncidentAuditEvent, WorkAuditEvent } from "@bpmn-lean/platform-contracts";
 import { Button, DataTable, DataTableResponsiveMode, InlineDisclosure } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
@@ -84,7 +85,7 @@ export function ActionHistoryStream({ kind, read }: Props) {
     {loaded && !loading && error === null && events.length === 0 ? <div>
       <p>No {kind} actions match these filters.</p>
       {kind === "task" ? <p>Claim, release or complete a task, then refresh this history. <Link className={styles.link} to="/work" search={{}}>Open task inbox</Link></p>
-        : <p>Incident actions appear after someone retries a failed service or cancels a process through its incident.</p>}
+        : <p>Incident actions appear after someone retries a failed service, cancels a process through its incident or allows a held step one more attempt.</p>}
     </div> : null}
     {cursor === null || error !== null ? null : <Button isPending={loading} onPress={() => { void load(cursor, true); }}>Load more {kind} actions</Button>}
   </section>;
@@ -102,12 +103,13 @@ const columns: readonly DataTableColumn<HistoryRow>[] = [
 ];
 
 function ActionDetails({ event }: Readonly<{ event: WorkAuditEvent | IncidentAuditEvent }>) {
-  const occurrence = "taskId" in event ? event.taskId : event.incidentId.effectId;
+  const occurrence = "taskId" in event ? event.taskId : incidentAuditSubjectParts(event).occurrence;
   return <>
     <dl className={styles.facts}>
-      <div><dt>{"taskId" in event ? "Task" : "Service task"}</dt><dd>{occurrence.elementId}</dd></div>
+      <div><dt>{"taskId" in event ? "Task" : "heldStepId" in event ? "Held step" : "Service task"}</dt><dd>{occurrence.elementId}</dd></div>
       <div><dt>Occurrence</dt><dd>{occurrence.activation}</dd></div>
       {"incidentId" in event ? <div><dt>Generation</dt><dd>{event.incidentId.generation}</dd></div> : null}
+      {"heldStepId" in event ? <div><dt>Hold</dt><dd>{event.heldStepId.number}</dd></div> : null}
       <div><dt>Action ID</dt><dd>{"action" in event ? event.action.actionId : event.actionId}</dd></div>
       <div><dt>Event ID</dt><dd>{event.eventId}</dd></div>
     </dl>
@@ -126,7 +128,13 @@ export function taskHistoryRow(event: WorkAuditEvent): HistoryRow {
 }
 
 export function incidentHistoryRow(event: IncidentAuditEvent): HistoryRow {
-  return { ...event, action: event.actionKind === "retryIncident" ? "Retry service" : "Cancel process",
+  let action: string;
+  switch (event.actionKind) {
+    case "retryIncident": action = "Retry service"; break;
+    case "cancelIncidentProcess": action = "Cancel process"; break;
+    case "releaseHeldStep": action = "Allow one more attempt"; break;
+  }
+  return { ...event, action,
     outcome: outcomeLabel(event.outcome), technical: event };
 }
 

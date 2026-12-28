@@ -451,12 +451,13 @@ function gatewayFor(
     },
     observeIncidents: async () => {
       observationCalls += 1;
-      return { status: "observed", incidents: structuredClone(incidents), unsupportedIncidents: [] };
+      return { status: "observed", incidents: structuredClone(incidents), heldSteps: [], unsupportedIncidents: [] };
     },
     submitIncidentOperation: async (request: Readonly<{ stimulus: IncidentActionRequest & { commandId: string } }>) => {
       actionCalls.push(structuredClone(request));
       return submit(request);
     },
+    releaseHeldStep: async () => assert.fail("an incident is no held step"),
   };
 }
 

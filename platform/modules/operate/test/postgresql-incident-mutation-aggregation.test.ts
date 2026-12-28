@@ -72,6 +72,7 @@ test("prepares one exact shared incident action without fleet observation", asyn
           code: null,
         };
       },
+      releaseHeldStep: async () => assert.fail("an incident is no held step"),
     };
     const aggregation = new PostgresqlIncidentMutationAggregation({
       reader: {
@@ -126,6 +127,7 @@ test("fails mutation integrity when the exact projected registration is missing 
         submitIncidentOperation: async () => {
           throw new Error("mutation must fail before Product 1 submission");
         },
+        releaseHeldStep: async () => assert.fail("an incident is no held step"),
       });
 
       await assert.rejects(
@@ -135,7 +137,7 @@ test("fails mutation integrity when the exact projected registration is missing 
           current.availableInteractions[0],
         ),
         (error: unknown) => error instanceof OperateIncidentIntegrityError &&
-          error.message === "current incident has no exact registration",
+          error.message === "the subject of the action has no exact registration",
       );
     }
   });
@@ -146,6 +148,7 @@ function mutationService(
   repository: SqliteIncidentActionRepository,
   gateway: Readonly<{
     submitIncidentOperation(request: IncidentOperationSubmission): Promise<unknown>;
+    releaseHeldStep(): Promise<unknown>;
   }>,
 ): IncidentMutationService {
   return new IncidentMutationService({

@@ -1,4 +1,4 @@
-/** Migration 0023 over a database whose actions an earlier worker left open, and what the engine's refusal then makes of them. */
+/** Migrations 0023 to 0028 over a database whose actions an earlier worker left open: what the engine's refusal then makes of them, and a release beside them. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
@@ -19,7 +19,7 @@ import {
 import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 
-import { incidentAudit, incidentBinding } from "../../../../modules/operate/test/support/incident-action-repository-contract.ts";
+import { heldStepBinding, incidentAudit, incidentBinding } from "../../../../modules/operate/test/support/incident-action-repository-contract.ts";
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -68,6 +68,12 @@ if (baseUrl === undefined) {
       await runtime.transaction(prepared.apply);
     };
 
+    // The present repositories write the earlier rows, so the columns they fill stand here while they write.
+    const heldStepColumns = async (change: "ADD COLUMN held_step_life bytea, ADD COLUMN held_step_number bigint" | "DROP COLUMN held_step_life, DROP COLUMN held_step_number") => {
+      for (const table of ["operate_incident_actions", "audit_incident_events"]) await runtime.query({ text: `ALTER TABLE bpmn_platform.${table} ${change}` });
+    };
+    await heldStepColumns("ADD COLUMN held_step_life bytea, ADD COLUMN held_step_number bigint");
+
     const uncertain = incidentBinding("uncertain-before", "operator-a", 1);
     const sending = incidentBinding("sending-before", "operator-a", 2);
     const unsent = incidentBinding("unsent-before", "operator-a", 3);
@@ -85,12 +91,13 @@ if (baseUrl === undefined) {
       "the store before the upgrade knows no such outcome",
     );
 
+    const auditBefore = await sink.search({ limit: 100 });
+    await heldStepColumns("DROP COLUMN held_step_life, DROP COLUMN held_step_number");
     const stored = async () => (await runtime.query({ text: "SELECT * FROM bpmn_platform.operate_incident_actions ORDER BY action_id" })).rows;
     const storedBefore = await stored();
-    const auditBefore = await sink.search({ limit: 100 });
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
-    assert.deepEqual((await runtime.query({ text: "SELECT epoch FROM bpmn_platform_meta.schema_epoch" })).rows, [{ epoch: 27 }]);
-    assert.deepEqual(await stored(), storedBefore);
+    assert.deepEqual((await runtime.query({ text: "SELECT epoch FROM bpmn_platform_meta.schema_epoch" })).rows, [{ epoch: 28 }]);
+    assert.deepEqual(await stored(), storedBefore.map((row) => ({ ...row, held_step_life: null, held_step_number: null })));
     assert.deepEqual(await sink.search({ limit: 100 }), auditBefore);
 
     const mutations = new IncidentMutationService({
@@ -100,7 +107,10 @@ if (baseUrl === undefined) {
         registration: async () => assert.fail("recovery asks for no registration"),
       },
       repository: actions,
-      gateway: { submitIncidentOperation: async ({ stimulus: { commandId } }) => ({ kind: "semantic", commandId, outcome: "rejected", code: "incident-generation-stale" }) },
+      gateway: {
+        submitIncidentOperation: async ({ stimulus: { commandId } }) => ({ kind: "semantic", commandId, outcome: "rejected", code: "incident-generation-stale" }),
+        releaseHeldStep: async () => assert.fail("an incident is no held step"),
+      },
       outbox: new IncidentActionAuditOutboxService(actions, sink),
       auditEvents: { create: (seed) => ({ ...structuredClone(seed), eventId: `after-${seed.actionId}`, recordedAt: "2026-08-18T00:00:00.000Z" }) },
       recovery: actions,
@@ -118,7 +128,7 @@ if (baseUrl === undefined) {
     await deliver();
     assert.deepEqual((await actions.get(uncertain.actionId))?.result, unknown);
     assert.deepEqual(
-      (await sink.search({ limit: 100 })).map(({ event }) => [event.actionId, event.incidentId.generation, event.outcome]),
+      (await sink.search({ limit: 100 })).map(({ event }) => [event.actionId, event.actionKind === "releaseHeldStep" ? null : event.incidentId.generation, event.outcome]),
       [
         ["uncertain-before", 1, "reserved"],
         ["sending-before", 2, "reserved"],
@@ -130,5 +140,17 @@ if (baseUrl === undefined) {
       ],
     );
     assert.deepEqual(await actions.listReconciliableActionIds((error) => { throw error; }), []);
+
+    const release = heldStepBinding("release-after");
+    await actions.reserve(release, incidentAudit(release, "reserved"));
+    await deliver();
+    assert.deepEqual((await actions.get(release.actionId))?.binding, release);
+    assert.deepEqual((await sink.search({ actionKind: "releaseHeldStep", limit: 100 })).map(({ event }) => event), [incidentAudit(release, "reserved")]);
+    for (const [table, damage] of [
+      ["operate_incident_actions", "incident_generation = 1"], ["operate_incident_actions", "held_step_number = NULL"],
+      ["audit_incident_events", "held_step_life = NULL"], ["audit_incident_events", "action_kind = 'retryIncident'"],
+    ]) {
+      await assert.rejects(runtime.query({ text: `UPDATE bpmn_platform.${table} SET ${damage} WHERE action_kind = 'releaseHeldStep'` }), { code: "23514" });
+    }
   });
 }

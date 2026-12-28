@@ -4,15 +4,20 @@ import {
   EngineIncidentOperationKind,
   observeEngineProcessIncidents,
   parseEngineProcessLocator,
+  releaseEngineHold,
   submitEngineIncidentOperation,
+  type EngineHeldStep,
+  type EngineHoldReleaseResult,
   type EngineHost,
   type EngineIncidentWait,
   type EngineObservationIntegrityError,
   type EngineOccurrenceId,
 } from "@bpmn-lean/engine-api";
 import type {
+  HeldStep,
   PublicCancelIncidentProcessInteraction,
   PublicEffectIncident,
+  PublicHeldStepId,
   PublicRetryIncidentInteraction,
   UnsupportedIncident,
 } from "@bpmn-lean/platform-contracts";
@@ -36,6 +41,7 @@ export type ProcessIncidentObservationResult =
       status: EngineIncidentObservationStatus.Observed;
       incidents: readonly ProcessIncident[];
       unsupportedIncidents: readonly UnsupportedIncident[];
+      heldSteps: readonly HeldStep[];
     }>
   | Readonly<{ status: EngineIncidentObservationStatus.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{
@@ -62,6 +68,16 @@ export type ProcessIncidentOperationRequest = ProcessIncidentObservationRequest 
 }>;
 
 export type ProcessIncidentOperationResult = ProcessCommandResult;
+
+export type ProcessHeldStepReleaseRequest = ProcessIncidentObservationRequest & Readonly<{
+  commandId: string;
+  heldStepId: PublicHeldStepId;
+}>;
+
+/** The step of one hold as the engine tells it, which is all of it: no value and no text of its handler reaches Product 2. */
+export function processHeldStep({ id: { life, number, occurrence }, atMs, reason, received }: EngineHeldStep): HeldStep {
+  return { id: { life, number, occurrence: occurrenceId(occurrence) }, heldAt: new Date(atMs).toISOString(), reason, received };
+}
 
 /** The incident of one open incident wait, or the notice of one Product 2 cannot present (`entry-facts.ts`). */
 export function processIncident(wait: EngineIncidentWait, hostingProcessInstanceId: string): ProcessIncident | UnsupportedIncident {
@@ -108,7 +124,8 @@ export class BpmnProcessOperationsGateway {
       if ("reason" in incident) unsupportedIncidents.push(incident);
       else incidents.push(incident);
     }
-    return { status: result.status, incidents, unsupportedIncidents };
+    const heldSteps = result.holds.map(processHeldStep).toSorted((left, right) => left.id.number - right.id.number);
+    return { status: result.status, incidents, unsupportedIncidents, heldSteps };
   }
 
   /** From `sendBeforeEpochMs` on nothing is sent any more; `Infinity` for a caller that never gives up (`submitCommand`). */
@@ -124,6 +141,17 @@ export class BpmnProcessOperationsGateway {
         incident: { occurrence: stimulus.incidentId.effectId, generation: stimulus.incidentId.generation },
       },
     }, sendBeforeEpochMs));
+  }
+
+  /** Allows a held step one more attempt, sent before `sendBeforeEpochMs` or not at all. A lost answer is thrown. */
+  async releaseHeldStep(request: ProcessHeldStepReleaseRequest, sendBeforeEpochMs: number): Promise<EngineHoldReleaseResult> {
+    return await releaseEngineHold({
+      host: this.#host,
+      locator: parseEngineProcessLocator(request.locator),
+      hostingProcessInstanceId: request.hostingProcessInstanceId,
+      commandId: request.commandId,
+      hold: request.heldStepId,
+    }, sendBeforeEpochMs);
   }
 }
 
