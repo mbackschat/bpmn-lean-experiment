@@ -315,14 +315,14 @@ test("top history filtering and paging preserve incident context @responsive", a
   await openOperations(page, { audit: FixtureIncidentAuditState.Loading });
   await page.getByRole("tab", { name: "Action history" }).click();
   const audit = page.getByRole("region", { name: "Action history", exact: true });
-  const incidents = audit.getByRole("region", { name: "Incident actions", exact: true });
-  await expect(incidents.getByRole("status")).toHaveText("Loading incident actions…");
-  await expect(incidents).toContainText("Recorded incident actions do not indicate whether an incident is still current.");
-  await expect(incidents.getByRole("table", { name: "Incident actions" })).toBeVisible();
+  const incidents = audit.getByRole("region", { name: "Operator actions", exact: true });
+  await expect(incidents.getByRole("status")).toHaveText("Loading operator actions…");
+  await expect(incidents).toContainText("Recorded operator actions do not indicate whether an incident is still current.");
+  await expect(incidents.getByRole("table", { name: "Operator actions" })).toBeVisible();
   await audit.getByLabel("Activity type").selectOption("incidents");
   await audit.getByLabel("Process instance ID", { exact: true }).fill(operationsFixtureLabels.process);
   await audit.getByRole("button", { name: "Apply filters" }).click();
-  await incidents.getByRole("button", { name: "Load more incident actions" }).click();
+  await incidents.getByRole("button", { name: "Load more operator actions" }).click();
   await expect(incidents.getByRole("status")).toBeFocused();
   await expect(incidents.getByRole("status")).toHaveText("2 recorded events shown.");
   await assertNoOverflow(audit, "top history");
@@ -371,7 +371,7 @@ test("empty and error audit states are explicit", async ({ browser }) => {
   for (const stateCase of [{
     state: FixtureIncidentAuditState.Empty,
     role: null,
-    message: "No incident actions match these filters.",
+    message: "No operator actions match these filters.",
   }, {
     state: FixtureIncidentAuditState.Error,
     role: "alert",

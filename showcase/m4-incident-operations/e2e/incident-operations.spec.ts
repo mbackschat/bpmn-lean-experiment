@@ -204,7 +204,7 @@ test("operates both graduated current incidents through the production boundary"
   await expect(actionHistory).toBeVisible();
   await actionHistory.getByLabel("Activity type", { exact: true }).selectOption("incidents");
   await actionHistory.getByRole("button", { name: "Apply filters", exact: true }).click();
-  const topAudit = actionHistory.getByRole("table", { name: "Incident actions", exact: true });
+  const topAudit = actionHistory.getByRole("table", { name: "Operator actions", exact: true });
   await expect(topAudit).toContainText("Retry service");
   await expect(topAudit).toContainText("Cancel process");
   await expect(topAudit).toContainText("demo-user");

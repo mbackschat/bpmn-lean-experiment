@@ -124,9 +124,9 @@ test("renders two labelled source-local collections without a merged chronology"
   assert.match(html, /Work actions \(2\)/u);
   assert.match(html, /Captured head <code>work-2<\/code>/u);
   assert.match(html, /aria-label="Work actions"/u);
-  assert.match(html, /Incident actions \(2\)/u);
+  assert.match(html, /Operator actions \(2\)/u);
   assert.match(html, /Captured head <code>incident-2<\/code>/u);
-  assert.match(html, /aria-label="Incident actions"/u);
+  assert.match(html, /aria-label="Operator actions"/u);
   assert.ok(html.indexOf("<code>work-1</code>") < html.lastIndexOf("<code>work-2</code>"));
   assert.ok(html.indexOf("<code>incident-1</code>") < html.lastIndexOf("<code>incident-2</code>"));
   assert.ok(html.lastIndexOf("<code>work-2</code>") < html.indexOf("<code>incident-1</code>"));
@@ -154,7 +154,7 @@ test("states an independent empty stream and its null head exactly", () => {
   empty.incidentActions = { headEventId: null, events: [] };
   const html = renderToStaticMarkup(createElement(module.OperatorAuditCollections, { value: empty }));
 
-  assert.match(html, /Incident actions \(0\)/u);
+  assert.match(html, /Operator actions \(0\)/u);
   assert.match(html, /Captured head: empty/u);
-  assert.match(html, /No incident actions were captured/u);
+  assert.match(html, /No operator actions were captured/u);
 });

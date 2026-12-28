@@ -33,7 +33,7 @@ Camunda 8 independently exposes an authorization-controlled audit log and offers
 | Boundary | Adopt | Deliberately change | Exclude | Project fact that decides |
 |---|---|---|---|---|
 | Placement | Exact Process-instance operations context | Add `Operator history` beside Overview, History, and Diagram and keep it available when execution publication is unavailable | New primary navigation or dashboard | Confirmed Process identity exists independently of committed execution projection |
-| Categories | Separate task-worker and operator action families | Name the collections `Work actions` and `Incident actions` using project terminology | Vendor categories, entities, or property-entry model | Existing event unions already define two distinct action families |
+| Categories | Separate task-worker and operator action families | Name the collections `Work actions` and `Operator actions` using project terminology | Vendor categories, entities, or property-entry model | Existing event unions already define two distinct action families |
 | Ordering | Source-local ascending audit order | Show two independent heads and no merged chronology | Timestamp or cross-repository ordinal merge | Repositories share no ordering or snapshot primitive |
 | Completeness | Reconcile before read and fail closed | Take two independent atomic bounded snapshots instead of claiming one common cut | Partial or cached fallback | Outboxes and sinks are separate databases and transactions |
 | Authorization | Operations-group access for per-instance cross-actor inspection and export | Leave Work self-audit and incident audit unchanged | Authentication provider, tenant, or administrator role | Existing exact Operations policy already protects cross-actor operational surfaces |
@@ -137,7 +137,7 @@ When committed execution publication is available, the detail tabs are Overview,
 `Operator history` loads the canonical attachment through the HTTP-only client. It shows one scope statement and two separately labelled sections:
 
 - `Work actions` shows recorded time, actor, complete task occurrence, action kind, action ID, and outcome;
-- `Incident actions` shows recorded time, actor, complete incident occurrence, action kind, action ID, and outcome.
+- `Operator actions` shows recorded time, actor, complete incident occurrence, action kind, action ID, and outcome.
 
 The sections never interleave rows and never show a global sequence number. Each heading states its event count and whether the captured head is empty or names the last event ID. Empty streams have independent empty states. Equal or regressing cross-stream times do not change presentation order. Existing source-local order is rendered exactly.
 

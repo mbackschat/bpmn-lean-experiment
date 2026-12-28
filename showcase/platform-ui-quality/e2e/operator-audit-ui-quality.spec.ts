@@ -28,12 +28,12 @@ test("Operator history preserves two source-local arrays and downloads retained 
   await expect(history.getByText("Action history", { exact: true })).toBeVisible();
   await expect(history).toContainText("Who performed which actions, and their recorded outcomes.");
   await expect(history.getByRole("heading", { name: "Work actions (2)" })).toBeVisible();
-  await expect(history.getByRole("heading", { name: "Incident actions (2)" })).toBeVisible();
+  await expect(history.getByRole("heading", { name: "Operator actions (2)" })).toBeVisible();
   await expect(history).toContainText(`Captured head ${operatorAuditLabels.workHeadEventId}`);
   await expect(history).toContainText(`Captured head ${operatorAuditLabels.incidentHeadEventId}`);
 
   const work = history.getByRole("table", { name: "Work actions" });
-  const incidents = history.getByRole("table", { name: "Incident actions" });
+  const incidents = history.getByRole("table", { name: "Operator actions" });
   await expect(work.getByRole("row")).toHaveCount(3);
   await expect(incidents.getByRole("row")).toHaveCount(3);
   expect(await eventIds(work)).toEqual(operatorAuditLabels.workEventIds);
@@ -77,7 +77,7 @@ test("execution unavailability leaves the independently usable operator audit", 
   await expect(tabs.getByRole("tab")).toHaveCount(1);
   await expect(tabs.getByRole("tab", { name: "Operator history" })).toHaveAttribute("aria-selected", "true");
   await expect(detail.getByRole("table", { name: "Work actions" })).toBeVisible();
-  await expect(detail.getByRole("table", { name: "Incident actions" })).toBeVisible();
+  await expect(detail.getByRole("table", { name: "Operator actions" })).toBeVisible();
   await expect(detail.getByRole("button", { name: "Download operator audit" })).toBeVisible();
 });
 
@@ -125,10 +125,10 @@ test("empty source streams remain independently disclosed", async ({ page }) => 
   const history = page.locator('[data-ui="operator-history"]');
 
   await expect(history.getByRole("heading", { name: "Work actions (0)" })).toBeVisible();
-  await expect(history.getByRole("heading", { name: "Incident actions (0)" })).toBeVisible();
+  await expect(history.getByRole("heading", { name: "Operator actions (0)" })).toBeVisible();
   await expect(history.getByText("Captured head: empty", { exact: true })).toHaveCount(2);
   await expect(history.getByText("No Work actions were captured through this empty head.", { exact: true })).toBeVisible();
-  await expect(history.getByText("No incident actions were captured through this empty head.", { exact: true })).toBeVisible();
+  await expect(history.getByText("No operator actions were captured through this empty head.", { exact: true })).toBeVisible();
   await expect(history.getByRole("table")).toHaveCount(0);
   await expect(history.getByRole("button", { name: "Download operator audit" })).toBeVisible();
 });

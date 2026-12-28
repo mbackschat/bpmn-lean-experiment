@@ -81,7 +81,7 @@ export function ProcessOperatorHistory({ api, instance, isActive }: ProcessOpera
           <p className={styles.eyebrow}>Action history</p>
           <h3 id="operator-history-heading">Operator history</h3>
           <p>Who performed which actions, and their recorded outcomes.</p>
-          <p>Task actions and incident actions are listed separately. Their timestamps do not establish a shared order across the two lists.</p>
+          <p>Task actions and operator actions are listed separately. Their timestamps do not establish a shared order across the two lists.</p>
         </div>
         {state.kind === OperatorHistoryLoadKind.Current ? (
           <Button onPress={() => { downloadOperatorAudit(state.download); }}>
@@ -134,10 +134,10 @@ export function OperatorAuditCollections({ value }: Readonly<{ value: OperatorAu
         count={value.incidentActions.events.length}
         headEventId={value.incidentActions.headEventId}
         id="incident-actions-heading"
-        label="Incident actions"
+        label="Operator actions"
       />
       {value.incidentActions.events.length === 0 ? (
-        <p className={styles.empty}>No incident actions were captured through this empty head.</p>
+        <p className={styles.empty}>No operator actions were captured through this empty head.</p>
       ) : (
         <IncidentActionsTable events={value.incidentActions.events} />
       )}
@@ -217,7 +217,7 @@ const workColumns: readonly DataTableColumn<WorkAuditEvent>[] = [{
 function IncidentActionsTable({ events }: Readonly<{ events: readonly IncidentAuditEvent[] }>) {
   return (
     <DataTable
-      aria-label="Incident actions"
+      aria-label="Operator actions"
       columns={incidentColumns}
       responsiveMode={DataTableResponsiveMode.Cards}
       rowId={(event) => event.eventId}

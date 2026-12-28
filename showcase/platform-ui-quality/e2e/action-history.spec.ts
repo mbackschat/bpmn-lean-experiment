@@ -34,13 +34,13 @@ async function fixtures(page: Page, options: { empty?: boolean; failWork?: boole
   return requests;
 }
 
-test("Action history includes task and incident actions with independent paging and process links @responsive", async ({ page }) => {
+test("Action history includes task and operator actions with independent paging and process links @responsive", async ({ page }) => {
   const requests = await fixtures(page);
   await page.goto("/#/operations?tab=audit&view=overview");
   await expect(page.getByRole("tab", { name: "Action history", exact: true })).toHaveAttribute("aria-selected", "true");
   const history = page.getByRole("region", { name: "Action history", exact: true });
   await expect(history.getByRole("table", { name: "Your task actions" })).toContainText("Claim task");
-  await expect(history.getByRole("table", { name: "Incident actions" })).toContainText("Retry service");
+  await expect(history.getByRole("table", { name: "Operator actions" })).toContainText("Retry service");
   await history.getByRole("button", { name: "Load more task actions" }).click();
   const tasks = history.getByRole("table", { name: "Your task actions" });
   await expect(tasks).toContainText("Complete task");
@@ -59,22 +59,22 @@ test("history filters survive reload and browser history without sharing cursors
   await page.getByLabel("Process instance ID", { exact: true }).fill(instance);
   await page.getByRole("button", { name: "Apply filters", exact: true }).click();
   await expect(page).toHaveURL(/auditType=tasks/);
-  await expect(page.getByRole("table", { name: "Incident actions" })).toHaveCount(0);
+  await expect(page.getByRole("table", { name: "Operator actions" })).toHaveCount(0);
   await page.reload();
   await expect(page.getByLabel("Process instance ID", { exact: true })).toHaveValue(instance);
   await expect(page.getByRole("table", { name: "Your task actions" })).toBeVisible();
   expect(requests.at(-1)?.searchParams.get("hostingProcessInstanceId")).toBe(instance);
   await page.goBack();
-  await expect(page.getByRole("table", { name: "Incident actions" })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Operator actions" })).toBeVisible();
   await page.goForward();
-  await expect(page.getByRole("table", { name: "Incident actions" })).toHaveCount(0);
+  await expect(page.getByRole("table", { name: "Operator actions" })).toHaveCount(0);
 });
 
 test("unavailable task history is not an empty history and leaves incident history usable", async ({ page }) => {
   await fixtures(page, { failWork: true });
   await page.goto("/#/operations?tab=audit");
   await expect(page.getByRole("alert")).toContainText("Task history unavailable");
-  await expect(page.getByRole("table", { name: "Incident actions" })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Operator actions" })).toBeVisible();
   await expect(page.getByText("No task actions match these filters.", { exact: true })).toHaveCount(0);
 });
 
@@ -83,13 +83,13 @@ test("empty history explains which ordinary actions will appear", async ({ page 
   await page.goto("/#/operations?tab=audit");
   await expect(page.getByText("No task actions match these filters.", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Open task inbox", exact: true })).toBeVisible();
-  await expect(page.getByText("No incident actions match these filters.", { exact: true })).toBeVisible();
+  await expect(page.getByText("No operator actions match these filters.", { exact: true })).toBeVisible();
 });
 
 test("expanded action details use the record width without stretching its summary @responsive", async ({ page }) => {
   await fixtures(page);
   await page.goto("/#/operations?tab=audit");
-  for (const name of ["Your task actions", "Incident actions"]) {
+  for (const name of ["Your task actions", "Operator actions"]) {
     const table = page.getByRole("table", { name, exact: true });
     const row = table.locator("tbody tr").first();
     const before = (await row.boundingBox())!;

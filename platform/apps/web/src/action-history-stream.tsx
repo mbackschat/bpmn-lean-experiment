@@ -31,7 +31,8 @@ export function ActionHistoryStream({ kind, read }: Props) {
   const busy = useRef(false);
   const cursors = useRef(new Set<string>());
   const status = useRef<HTMLParagraphElement>(null);
-  const title = kind === "task" ? "Your task actions" : "Incident actions";
+  const title = kind === "task" ? "Your task actions" : "Operator actions";
+  const family = kind === "task" ? "task" : "operator";
   const headingId = `${kind}-action-history-heading`;
 
   async function load(next?: string, focus = false) {
@@ -73,21 +74,21 @@ export function ActionHistoryStream({ kind, read }: Props) {
   return <section className={styles.stream} aria-labelledby={headingId}>
     <h3 id={headingId}>{title}</h3>
     <p>{kind === "task" ? "Only your task actions are shown here. Open a process to inspect its full action history."
-      : "Recorded incident actions do not indicate whether an incident is still current."}</p>
-    <p ref={status} tabIndex={-1} role="status">{loading ? `Loading ${kind} actions…` : recordedEventCountText(events.length)}</p>
+      : "Recorded operator actions do not indicate whether an incident is still current."}</p>
+    <p ref={status} tabIndex={-1} role="status">{loading ? `Loading ${family} actions…` : recordedEventCountText(events.length)}</p>
     {error === null ? null : <div className={styles.error}>
-      <p role="alert">{kind === "task" ? "Task" : "Incident"} history unavailable. {error}</p>
-      <Button onPress={() => { void load(loaded && cursor !== null ? cursor : undefined, true); }}>Retry {kind} history</Button>
+      <p role="alert">{kind === "task" ? "Task" : "Operator"} history unavailable. {error}</p>
+      <Button onPress={() => { void load(loaded && cursor !== null ? cursor : undefined, true); }}>Retry {family} history</Button>
     </div>}
     {loaded && events.length > 0 ? <DataTable aria-label={title} columns={columns}
       rows={events} rowId={(event) => event.eventId} responsiveMode={DataTableResponsiveMode.Cards}
       rowDetails={{ title: "details", content: (row) => <ActionDetails event={row.technical} /> }} /> : null}
     {loaded && !loading && error === null && events.length === 0 ? <div>
-      <p>No {kind} actions match these filters.</p>
+      <p>No {family} actions match these filters.</p>
       {kind === "task" ? <p>Claim, release or complete a task, then refresh this history. <Link className={styles.link} to="/work" search={{}}>Open task inbox</Link></p>
-        : <p>Incident actions appear after someone retries a failed service, cancels a process or allows a held step one more attempt.</p>}
+        : <p>Operator actions appear after someone retries a failed service, cancels a process or allows a held step one more attempt.</p>}
     </div> : null}
-    {cursor === null || error !== null ? null : <Button isPending={loading} onPress={() => { void load(cursor, true); }}>Load more {kind} actions</Button>}
+    {cursor === null || error !== null ? null : <Button isPending={loading} onPress={() => { void load(cursor, true); }}>Load more {family} actions</Button>}
   </section>;
 }
 

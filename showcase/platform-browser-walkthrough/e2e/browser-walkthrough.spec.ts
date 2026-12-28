@@ -205,8 +205,8 @@ test("captures the ordered text-first platform walkthrough landmarks", async ({ 
   await page.getByRole("button", { name: "Apply filters", exact: true }).click();
   const auditHeading = page.getByRole("heading", { name: "Action history", level: 2 });
   await expect(auditHeading).toBeVisible();
-  const auditPanel = page.getByRole("region", { name: "Incident actions", exact: true });
-  const audit = auditPanel.getByRole("table", { name: "Incident actions" });
+  const auditPanel = page.getByRole("region", { name: "Operator actions", exact: true });
+  const audit = auditPanel.getByRole("table", { name: "Operator actions" });
   await refreshAuditUntilActionsCommitted(page, auditPanel, audit);
   await expect(audit).toContainText("demo-user");
   await audit.getByRole("button", { name: "Show details", exact: true }).last().click();
