@@ -51,8 +51,8 @@ export class SqliteInstanceSearchRepository implements InstanceSearchRepository 
           VALUES (?, ?, ?, 'unasked', ?) ON CONFLICT (process_instance_id) DO NOTHING
         `);
         for (const { processInstanceId, definition, deploymentId, asksAtEpochMs } of found) add.run(processInstanceId, definitionText(definition), deploymentId, asksAtEpochMs);
-        const answer = this.#database.prepare("UPDATE unrecorded_instances SET start_state = ?, asks_at_epoch_ms = ? WHERE process_instance_id = ?");
-        for (const { processInstanceId, committed, asksAtEpochMs } of answered) answer.run(committed ? "committed" : "undecided", asksAtEpochMs, processInstanceId);
+        const answer = this.#database.prepare("UPDATE unrecorded_instances SET start_state = coalesce(?, start_state), asks_at_epoch_ms = ? WHERE process_instance_id = ?");
+        for (const { processInstanceId, committed, asksAtEpochMs } of answered) answer.run(committed === null ? null : committed ? "committed" : "undecided", asksAtEpochMs, processInstanceId);
         const remove = this.#database.prepare("DELETE FROM unrecorded_instances WHERE process_instance_id = ?");
         for (const processInstanceId of settled) remove.run(processInstanceId);
       }

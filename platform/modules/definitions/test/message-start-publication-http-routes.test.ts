@@ -193,7 +193,7 @@ test("rejects malformed, unsupported, and query PUT input before service entry",
 test("maps changed-target conflict and all private failures without evidence leakage", async () => {
   const cases = [
     {
-      error: new MessageStartPublicationConflictError(HeldStartAddress.OtherValues),
+      error: new MessageStartPublicationConflictError(HeldStartAddress.OtherStart),
       status: 409,
       code: PublicApiErrorCode.Conflict,
     },
@@ -254,8 +254,8 @@ test("maps changed-target conflict and all private failures without evidence lea
 
 test("a conflict says what the identity names and what to do about it", async () => {
   for (const [held, told] of [
-    [HeldStartAddress.OtherValues, /conflicts with an existing immutable request/u],
-    [HeldStartAddress.OtherFile, /when the definition version was another file.*Use a new publication identity/u],
+    [HeldStartAddress.OtherStart, /already belongs to another start\. Nothing was started now/u],
+    [HeldStartAddress.OtherDefinition, /belongs to a start made when the definition version had another file, semantic profile or overlay\. .*Use a new publication identity/u],
     [HeldStartAddress.Gone, /that the engine no longer keeps.*Use a new publication identity/u],
   ] as const) {
     const response = await createFixture({ putError: new MessageStartPublicationConflictError(held) }).routes.handle(validPutRequest());
