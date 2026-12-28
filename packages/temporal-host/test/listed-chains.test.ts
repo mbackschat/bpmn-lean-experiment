@@ -6,7 +6,7 @@ import type { Client } from "@temporalio/client";
 
 const { listChains } = await import(new URL("../dist/listed-chains.js", import.meta.url).href) as typeof import("../src/listed-chains.ts");
 
-type Execution = Readonly<{ id: string; seconds: number; memo?: Readonly<Record<string, string>> }>;
+type Execution = Readonly<{ id: string; seconds: number; taskQueue: string; memo?: Readonly<Record<string, string>> }>;
 
 /** A server that keeps `executions` in pages of two, whose tokens are the number of the next one; a memo's payload is JSON text turned round by a codec. */
 function server(executions: readonly Execution[]) {
@@ -22,8 +22,8 @@ function server(executions: readonly Execution[]) {
       asked.push({ query, pageSize, token: nextPageToken === null ? null : [...nextPageToken] });
       const from = nextPageToken?.[0] ?? 0;
       return {
-        executions: executions.slice(from, from + 2).map(({ id, seconds, memo }) => ({
-          execution: { workflowId: id }, startTime: { seconds: { toNumber: () => seconds }, nanos: 7_000_000 },
+        executions: executions.slice(from, from + 2).map(({ id, seconds, taskQueue, memo }) => ({
+          execution: { workflowId: id }, taskQueue, startTime: { seconds: { toNumber: () => seconds }, nanos: 7_000_000 },
           memo: memo === undefined ? null : { fields: Object.fromEntries(Object.entries(memo).map(([name, text]) => [name, turned(text)])) },
         })),
         nextPageToken: from + 2 < executions.length ? Uint8Array.of(from + 2) : new Uint8Array(),
@@ -33,13 +33,17 @@ function server(executions: readonly Execution[]) {
   return { asked, client: client as unknown as Client };
 }
 
-test("the chains are listed page by page with their memos, and one whose memo does not decode without it", async () => {
-  const { asked, client } = server([{ id: "a", seconds: 10, memo: { of: '"a"', nested: '{"n":1}' } }, { id: "b", seconds: 11 }, { id: "c", seconds: 12, memo: { of: "no JSON" } }]);
-  const first = await listChains(client, 'bpmn"\\', 1_000, null);
+test("the chains of a queue are listed page by page with their memos, one whose memo does not decode without it, and those of another queue not", async () => {
+  const taskQueue = 'bpmn"\\';
+  const { asked, client } = server([
+    { id: "a", seconds: 10, taskQueue, memo: { of: '"a"', nested: '{"n":1}' } }, { id: "b", seconds: 11, taskQueue },
+    { id: "of a queue that begins alike", seconds: 12, taskQueue: "bpmn-other" }, { id: "c", seconds: 12, taskQueue: "bpmn", memo: { of: "no JSON" } },
+  ]);
+  const first = await listChains(client, taskQueue, 1_000, null);
   assert.deepEqual(first.chains, [{ workflowId: "a", startedMs: 10_007, memo: { of: "a", nested: { n: 1 } } }, { workflowId: "b", startedMs: 11_007, memo: null }]);
   assert.deepEqual(await listChains(client, "bpmn", null, first.next), { chains: [{ workflowId: "c", startedMs: 12_007, memo: null }], next: null });
   assert.deepEqual(asked, [
-    { query: 'TaskQueue = "bpmn\\"\\\\" AND WorkflowType = "runProcess" AND ExecutionStatus != "ContinuedAsNew" AND StartTime >= "1970-01-01T00:00:01.000Z"', pageSize: 500, token: null },
+    { query: 'TaskQueue STARTS_WITH "bpmn" AND WorkflowType = "runProcess" AND ExecutionStatus != "ContinuedAsNew" AND StartTime >= "1970-01-01T00:00:01.000Z"', pageSize: 500, token: null },
     { query: 'TaskQueue = "bpmn" AND WorkflowType = "runProcess" AND ExecutionStatus != "ContinuedAsNew"', pageSize: 500, token: [2] },
   ]);
 });
