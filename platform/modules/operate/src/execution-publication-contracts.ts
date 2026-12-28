@@ -44,7 +44,12 @@ export interface ExecutionPublicationRepository {
     pages: readonly ExecutionPublicationPage[],
   ): Promise<ExecutionPublicationProjectionImage>;
   /** Classifies the retained row by `markedExecutionPublication`. */
-  mark(registration: OperateProcessRegistration, status: ExecutionPublicationMark): Promise<void>;
+  /**
+   * Classifies the retained image, and answers whether the classification applies to it. With `askedFrom` it applies only to
+   * an image still at that head: an answer to a question from there says nothing about one that another call has brought
+   * further. It never applies to an image that holds all of an instance that is over (`isFinal`).
+   */
+  mark(registration: OperateProcessRegistration, status: ExecutionPublicationMark, askedFrom?: number): Promise<boolean>;
   page(
     processInstanceId: string,
     request: ExecutionPublicationRequest,

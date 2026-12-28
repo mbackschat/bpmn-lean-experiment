@@ -61,8 +61,8 @@ export function registerExecutionPublicationRepositoryContract(
         await assert.rejects(fixture.executions.applyPage(exact, substituted),
           { name: "ExecutionPublicationIntegrityError" });
         assert.deepEqual(serializeCanonicalExecutionPublicationValue(await fixture.executions.export("Instance_1")), bytes);
-        await fixture.executions.mark(exact, ExecutionPublicationProjectionStatus.Gap);
-        assert.equal(await fixture.executions.export("Instance_1"), null);
+        assert.equal(await fixture.executions.mark(exact, ExecutionPublicationProjectionStatus.Gap), false, "it is over and whole");
+        assert.deepEqual(serializeCanonicalExecutionPublicationValue(await fixture.executions.export("Instance_1")), bytes);
         await fixture.executions.replaceFromPages(exact, [firstPage(3), suffix]);
         assert.deepEqual(serializeCanonicalExecutionPublicationValue(await fixture.executions.export("Instance_1")), bytes);
       } finally {

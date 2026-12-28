@@ -44,20 +44,25 @@ export function isFinal(image: ExecutionPublicationProjectionImage): boolean {
 }
 
 /**
- * `image` after a reading without a page. That the engine has no answer at the moment, or none any more, says nothing
- * against an instance known to have ended outside it. That an instance can be read no more says nothing against one that is
- * retained to its end, and settles no contradiction.
+ * `image` after a reading without a page. No such reading says anything against an instance that is retained to its end:
+ * the engine forgets it some time later, and then nothing could take the mark away. That the engine has no answer at the
+ * moment, or none any more, says nothing against an instance known to have ended outside it. That an instance can be read no
+ * more settles no contradiction.
  */
 export function markedExecutionPublication(
   image: ExecutionPublicationProjectionImage, status: ExecutionPublicationMark,
 ): ExecutionPublicationProjectionImage {
   const { EndedOutside, Gap, Unavailable } = ExecutionPublicationProjectionStatus;
-  const stays = image.status === EndedOutside ? status === Unavailable
-    : status === EndedOutside && (image.status === Gap || isFinal(image));
+  const stays = isFinal(image) || (image.status === EndedOutside ? status === Unavailable
+    : status === EndedOutside && image.status === Gap);
   return stays ? image : { ...image, status };
 }
 
-/** Validates one complete authoritative page against the retained prefix before advancing. */
+/**
+ * Validates one complete authoritative page against the retained prefix before advancing. A page asked for before the
+ * retained head was reached is a late answer: another call has brought the image further meanwhile. It is no contradiction
+ * as long as each of its batches equals the retained one, and it takes neither the head nor the producer's head back.
+ */
 export function applyExecutionPublicationPage(
   priorValue: ExecutionPublicationProjectionImage,
   pageValue: ExecutionPublicationPage,
@@ -65,11 +70,11 @@ export function applyExecutionPublicationPage(
   const prior = structuredClone(priorValue);
   const page = structuredClone(pageValue);
   requireSameIdentity(prior.identity, page);
+  const producerHeadRevision = Math.max(prior.producerHeadRevision ?? 0, page.headRevision);
+  const late = page.requestedAfterRevision < prior.headRevision;
   if (
     page.requestedAfterRevision > prior.headRevision ||
-    page.pageThroughRevision < prior.headRevision ||
-    (prior.producerHeadRevision !== null &&
-      page.headRevision < prior.producerHeadRevision)
+    (!late && (page.pageThroughRevision < prior.headRevision || page.headRevision < producerHeadRevision))
   ) {
     throw integrity("publication cursor or producer head is not monotonic");
   }
@@ -100,7 +105,7 @@ export function applyExecutionPublicationPage(
     }
     batches.push(batch);
   }
-  if (headRevision !== page.pageThroughRevision) {
+  if (headRevision !== Math.max(prior.headRevision, page.pageThroughRevision)) {
     throw integrity("publication page does not end at the projected head");
   }
   if (page.headRevision > headRevision && page.batches.length === 0) {
@@ -110,12 +115,13 @@ export function applyExecutionPublicationPage(
   // A head page may carry no `current` when the engine's head moved while it read the state; the state already
   // retained at this same revision is still the state committed there, so it is kept rather than discarded. A page that
   // ends before its producer's head shows that the retained state is an earlier one.
-  const retainedCurrent = headRevision === page.headRevision && prior.current?.revision === headRevision
+  const retainedCurrent = headRevision === producerHeadRevision && prior.current?.revision === headRevision
     ? prior.current
     : null;
-  const current = page.current === null || retainedCurrent === null
-    ? page.current ?? retainedCurrent
-    : withBothReadings(retainedCurrent, page.current);
+  const readCurrent = page.headRevision === producerHeadRevision ? page.current : null;
+  const current = readCurrent === null || retainedCurrent === null
+    ? readCurrent ?? retainedCurrent
+    : withBothReadings(retainedCurrent, readCurrent);
   if (current !== null) {
     if (current.revision !== headRevision) {
       throw integrity("publication current is not the projected head");
@@ -125,7 +131,7 @@ export function applyExecutionPublicationPage(
     identity: prior.identity,
     status: ExecutionPublicationProjectionStatus.Healthy,
     headRevision,
-    producerHeadRevision: page.headRevision,
+    producerHeadRevision,
     batches,
     current,
   };

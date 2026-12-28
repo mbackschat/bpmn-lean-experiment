@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
+import type { ExecutionPublicationPage } from "@bpmn-lean/platform-contracts";
 import {
+  PostgresqlOperateRecoveryFenceError,
   PostgresqlOperateRecoveryStepKind,
 } from "@bpmn-lean/platform-operate";
+import type { ExecutionPublicationProjectionImage } from "@bpmn-lean/platform-operate";
 import {
   decodeOperateRecoveryCandidateKey,
 } from "@bpmn-lean/platform-operate";
@@ -13,6 +17,9 @@ import {
 import {
   PostgresqlFlowNodeOccurrenceRecoveryStep,
 } from "@bpmn-lean/platform-operate";
+
+import { current, firstPage, registration, secondPage } from "./execution-publication-fixture.ts";
+import { storedExecution } from "./stored-occurrence-pair-fixture.ts";
 
 test("PostgreSQL Operate recovery exposes one erasable closed step result", () => {
   assert.deepEqual(Object.values(PostgresqlOperateRecoveryStepKind), [
@@ -91,4 +98,67 @@ test("database Error and TypeError failures stay outside recovery outcomes", asy
     }
   }
   assert.equal(gatewayCount, 0);
+});
+
+const canonical = (value: unknown) => new TextDecoder().decode(serializeCanonicalExecutionPublicationValue(value));
+
+/** The rows in which one statement reads the registration and `image`. */
+function executionRows(image: ExecutionPublicationProjectionImage | null): readonly Readonly<Record<string, unknown>>[] {
+  const { instance, locator, observation, ordinal } = registration;
+  const header = {
+    registration_ordinal: String(ordinal),
+    registration_process_instance_id: Buffer.from(instance.processInstanceId),
+    registration_process_id: Buffer.from(instance.definition.processId),
+    registration_definition_version: String(instance.definition.version),
+    registration_source_sha256: instance.definition.source.sha256,
+    registration_identity_json: JSON.stringify(instance),
+    registration_locator: Buffer.from(locator),
+    registration_observation: observation,
+    identity_json: image === null ? null : canonical(image.identity),
+    status: image?.status ?? null,
+    head_revision: image === null ? null : String(image.headRevision),
+    producer_head_revision: image === null ? null : String(image.producerHeadRevision),
+    current_json: image === null || image.current === null ? null : canonical(image.current),
+  };
+  const none = {
+    from_revision: null, through_revision: null, command_id: null, batch_json: null,
+    revision: null, batch_from_revision: null, record_json: null,
+  };
+  return image === null ? [{ ...header, ...none }] : image.batches.flatMap((batch) => batch.transitions.map((record) => ({
+    ...header,
+    from_revision: String(batch.fromRevision),
+    through_revision: String(batch.throughRevision),
+    command_id: Buffer.from(batch.commandId),
+    batch_json: canonical(batch),
+    revision: String(record.revision),
+    batch_from_revision: String(batch.fromRevision),
+    record_json: canonical(record),
+  })));
+}
+
+test("a late answer of a worker writes nothing over what another one has stored meanwhile", async () => {
+  const goesOn = [firstPage(3), secondPage()];
+  const over = [firstPage(3), {
+    ...secondPage(),
+    current: { revision: 3, state: { ...current(3).state, status: "completed", openWaits: [] } },
+  } as ExecutionPublicationPage];
+  for (const pages of [goesOn, over]) {
+    for (const late of [{ kind: "available", page: firstPage() }, { kind: "unavailable", stopped: "endedOutsideEngine" }]) {
+      let stored: ExecutionPublicationProjectionImage | null = null;
+      const written: string[] = [];
+      const query = async ({ text }: Readonly<{ text: string }>) => {
+        if (/^\s*(?:INSERT|UPDATE|DELETE)/u.test(text)) written.push(text);
+        return /^\s*WITH registration/u.test(text) ? { rows: executionRows(stored) } : { rows: [] };
+      };
+      const step = new PostgresqlExecutionRecoveryStep({ runtime: { query } as never, gateway: { observe: async () => late } });
+      const prepared = await step.prepare(new TextEncoder().encode(registration.instance.processInstanceId));
+      if (!("apply" in prepared) || prepared.apply === undefined) return assert.fail(prepared.kind);
+      stored = storedExecution(...pages);
+      await assert.rejects(prepared.apply({ query } as never), PostgresqlOperateRecoveryFenceError);
+      assert.deepEqual(written, []);
+      stored = null;
+      await prepared.apply({ query } as never);
+      assert.notEqual(written.length, 0, "the same answer is written where nothing changed");
+    }
+  }
 });

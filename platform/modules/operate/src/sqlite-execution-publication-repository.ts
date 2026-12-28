@@ -31,6 +31,7 @@ import type {
 import {
   applyExecutionPublicationPage,
   createEmptyExecutionPublicationProjection,
+  isFinal,
   markedExecutionPublication,
   projectionIdentityFromRegistration,
 } from "./execution-publication-projection.js";
@@ -122,14 +123,17 @@ export class SqliteExecutionPublicationRepository
   async mark(
     registration: OperateProcessRegistration,
     status: ExecutionPublicationMark,
-  ): Promise<void> {
-    this.#transaction(() => {
+    askedFrom?: number,
+  ): Promise<boolean> {
+    return this.#transaction(() => {
       this.#requireRegistration(registration);
       const identity = projectionIdentityFromRegistration(registration);
       const prior = this.#read(registration.instance.processInstanceId) ??
         createEmptyExecutionPublicationProjection(identity);
+      if (isFinal(prior) || (askedFrom !== undefined && askedFrom !== prior.headRevision)) return false;
       const marked = markedExecutionPublication(prior, status);
       if (marked !== prior) this.#writeHeader(marked);
+      return true;
     });
   }
 
