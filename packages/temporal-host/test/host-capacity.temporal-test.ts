@@ -789,17 +789,20 @@ test("a registry shard an operator terminated: the ingress stands, takes nothing
   await assert.rejects(within("the first command", ingress.command("publish", orderPublication(0))),
     (error: unknown) => error instanceof PopulationStandsError && error.code === code);
   const written = async (): Promise<number> => (await fetchRunHistory(environment.client, populationIngressWorkflowId(population))).events.length;
-  // The look for the shard may still be written.
-  const [taken] = await until("a history at rest", async () => {
-    const before = await written();
-    await sleep(1_000);
-    return [before, await written()] as const;
-  }, ([before, after]) => before === after);
+  // The server discards the Workflow Task of a refused Update, except while it records an attempt of a pending Activity: that
+  // stores the instance, the Task included, as three Events (1.31.2, `mutable_state_impl.go`,
+  // `closeTransactionHandleSpeculativeWorkflowTask`; Verify job 161619454288). The third attempt has four seconds behind it.
+  const looks = async (): Promise<number> => (await environment.client.workflow.getHandle(populationIngressWorkflowId(population)).describe())
+    .raw.pendingActivities?.find(({ activityType }) => activityType?.name === "findShard")?.attempt ?? 0;
+  const tried = await until("a long pause between two looks for the shard", looks, (attempt) => attempt >= 4);
+  const taken = await written();
   await assert.rejects(within("a command while it stands", ingress.command("publish", orderPublication(2))),
     (error: unknown) => error instanceof NotTakenError && error.code === code);
   await assert.rejects(within("a deployment while it stands", ingress.registerDeployment({ deploymentRequestId: "second", digest: "e", program })),
     (error: unknown) => error instanceof NotTakenError && error.code === code);
-  assert.equal(await written(), taken);
+  const left = await written();
+  assert.equal(await looks(), tried, "no look for the shard meanwhile");
+  assert.equal(left, taken);
   const last = (await shard.fetchHistory()).events?.findLast((event) => event.workflowTaskCompletedEventAttributes != null) ?? assert.fail("the shard completed no Workflow Task");
   await environment.client.workflowService.resetWorkflowExecution({
     namespace: environment.client.options.namespace, workflowExecution: { workflowId: shard.workflowId }, requestId: randomUUID(),
@@ -825,13 +828,13 @@ test("instances their Worker cannot replay: the commands that ask them are refus
   };
   const ingress = await createdPopulation(environment.client, queue, population, config);
   const processes = new ProcessClient(environment.client, queue);
-  const [silent, alsoSilent] = [workflowId("silent"), workflowId("silent")];
+  const [silent, alsoSilent, beside] = [workflowId("silent"), workflowId("silent"), workflowId("beside")];
   const refusal = { kind: "rejected", code: receiverUnansweredCode };
   const resolutionOf = (answer: Awaited<ReturnType<typeof ingress.command>>): unknown => "resolution" in answer ? answer.resolution : answer;
   const [forMessage, forSignal] = orderInstances(1, 1);
   await served(await loadWorkflowBundle(), async () => {
     for (const [index, [id, program, start]] of ([[silent, await orderProgram(Order.GoesOn), forMessage!.start], [alsoSilent, await orderProgram(Order.Recalled), forSignal!.start],
-      [workflowId("beside"), listener, { kind: "start", commandId: "start-beside", instanceId: "beside", variables: [] }]] as const).entries()) {
+      [beside, listener, { kind: "start", commandId: "start-beside", instanceId: "beside", variables: [] }]] as const).entries()) {
       const deployed = await within("a deployment", ingress.registerDeployment({ deploymentRequestId: String(index), digest: String(index), program }));
       assert.equal("deploymentId" in deployed && deployed.deploymentId, index + 1);
       const started = await within("a start", processes.start({ workflowId: id, program, config, population: { population, deploymentId: index + 1 }, start }));
@@ -856,7 +859,8 @@ test("instances their Worker cannot replay: the commands that ask them are refus
       const waited = performance.now() - asked;
       context.diagnostic(`the first command is refused after ${String(Math.round(waited))} ms`);
       assert.ok(waited >= silenceLimit.ms);
-      assert.equal(inAWord(await within("the command behind it", behind)), "committed", "it reaches the other instance");
+      assert.deepEqual(reachedBy(await within("the command behind it", behind)), ["delivered"], "it reaches the other instance");
+      assert.deepEqual((await processes.hostView(beside)).view?.openWaits.map((wait) => wait.id.elementId), ["Last"], "which went on");
       for (const [what, send] of [["another instance", () => ingress.command("broadcast", recall)], ["the same", () => ingress.command("publish", orderPublication(0, "second"))]] as const) {
         const began = performance.now();
         assert.deepEqual(resolutionOf(await within(what, send())), refusal);
@@ -870,7 +874,7 @@ test("instances their Worker cannot replay: the commands that ask them are refus
   }
   await served(await loadWorkflowBundle(), async () => {
     assert.equal(inAWord(await within("a third command", ingress.command("publish", orderPublication(0, "third")))), "committed", "it still waits");
-    assert.equal(inAWord(await within("a second recall", ingress.command("broadcast", { ...recall, commandId: "recalled again" }))), "committed", "so does the other");
+    assert.deepEqual(reachedBy(await within("a second recall", ingress.command("broadcast", { ...recall, commandId: "recalled again" }))), ["delivered"], "so does the other");
   });
 });
 
