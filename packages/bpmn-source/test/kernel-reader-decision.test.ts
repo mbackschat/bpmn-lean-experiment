@@ -331,6 +331,17 @@ test("definitions, an input, an output and a rule need an id, as in CIB", async 
   }
 });
 
+test("an empty id is no id, and a column without one is named by its position", async () => {
+  const ok = dmn(scoreTable(["-"]));
+  for (const id of ["Defs", "d", "I1", "O1", "R0"]) {
+    assert.ok(ok.includes(`id="${id}"`), id);
+    assert.equal((await refused(ok.replace(`id="${id}"`, `id=""`))).code, ReadRefusalCode.DecisionSchema, id);
+  }
+  const second = `</input><input><inputExpression id="IE2" typeRef="integer"><text>x</text></inputExpression></input>`;
+  assert.equal((await refused(ok.replace("</input>", second))).evidence, `rules-1.dmn: decision "d": input 2 without an id`);
+  assert.equal((await refused(ok.replace(`<output id="O1" `, "<output "))).evidence, `rules-1.dmn: decision "d": output 1 without an id`);
+});
+
 test("two files with one definitions id are refused where each holds more than one decision", async () => {
   const file = (...ids: string[]) => dmn("").replace(/<decision [^]*<\/decision>/u, ids.map((id) => `<decision id="${id}" name="D"><decisionTable id="T_${id}">
     <output id="O_${id}" name="o" typeRef="string"/></decisionTable></decision>`).join(""));

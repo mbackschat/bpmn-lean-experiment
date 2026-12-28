@@ -44,7 +44,7 @@ const aggregators: ReadonlyMap<string, string> = new Map([["SUM", "sum"], ["MIN"
 const typeRefs: ReadonlySet<string> = new Set(["string", "integer", "boolean", "long", "double", "date"]);
 
 const schema = (element: ElementRecord | undefined, evidence: string): never => {
-  throw new ReadRefusal(ReadRefusalCode.DecisionSchema, typeof element?.id === "string" ? element.id : null, evidence);
+  throw new ReadRefusal(ReadRefusalCode.DecisionSchema, typeof element?.id === "string" && element.id !== "" ? element.id : null, evidence);
 };
 
 /** The one value of a property, `undefined` without any; `requireSingle` has refused a second child of one name. */
@@ -58,7 +58,8 @@ const textOf = (element: ElementRecord, key: string): string | null => {
 };
 const childOf = (element: ElementRecord, key: string): ElementRecord | undefined => asElement(single(element, key));
 const children = (element: ElementRecord, key: string): readonly ElementRecord[] => asElementArray(element[key]) ?? [];
-const idOf = (element: ElementRecord, what: string): string => textOf(element, "id") ?? schema(element, `${what} without an id`);
+/** An empty id is none, as the XSD's `xs:ID` has it. */
+const idOf = (element: ElementRecord, what: string): string => textOf(element, "id") || schema(element, `${what} without an id`);
 
 /** Puts `place` before the evidence of every refusal `read` throws, so that it names the file, the decision and the rule. */
 function inside<T>(place: string | null, read: () => T): T {
@@ -71,7 +72,7 @@ function inside<T>(place: string | null, read: () => T): T {
 
 /** What a user finds an element by, `null` for one its decision or rule already places. */
 function placeOf(element: ElementRecord, index: number): string | null {
-  const id = textOf(element, "id");
+  const id = textOf(element, "id") || null;
   switch (element.$type) {
     case "dmn:Decision":
       return `decision ${id === null ? index + 1 : `"${id}"`}`;
@@ -176,9 +177,9 @@ function table(ctx: ReadContext, element: ElementRecord): KernelJson {
     : aggregators.get(declaredAggregation) ?? schema(element, `aggregation ${declaredAggregation}`);
   const outputs = children(element, "output");
   if (outputs.length === 0) schema(element, "a decision table without an output");
-  for (const [what, columns] of [["an input", children(element, "input")], ["an output", outputs]] as const) {
-    for (const column of columns) {
-      idOf(column, what);
+  for (const [what, columns] of [["input", children(element, "input")], ["output", outputs]] as const) {
+    for (const [index, column] of columns.entries()) {
+      idOf(column, `${what} ${index + 1}`);
       requireReadColumn(ctx, column);
     }
   }
