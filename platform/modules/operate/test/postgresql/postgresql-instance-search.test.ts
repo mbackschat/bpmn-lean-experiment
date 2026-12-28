@@ -55,7 +55,7 @@ if (baseUrl === undefined) {
     await resetOperateDatabase(runtime);
     for (const deploymentId of [7, null]) {
       const definition = deploymentId === null ? null : orderVersion(1);
-      await assert.rejects(repository.write(0, { state: state(1), found: [{ processInstanceId: "a", definition, deploymentId, asksAtEpochMs: 1 }] }), /check constraint/u);
+      await assert.rejects(repository.write(0, { state: state(1), found: [{ processInstanceId: "a", definition, deploymentId, asksAtEpochMs: 1 }] }), { code: "23514" });
     }
     assert.equal((await repository.read()).revision, 0, "the whole change is undone");
   });
