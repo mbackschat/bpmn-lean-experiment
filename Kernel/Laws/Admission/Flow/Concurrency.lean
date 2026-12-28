@@ -1727,9 +1727,7 @@ theorem armedOn_own {program : Program} {element : Element} (seated : element �
     · obtain ⟨boundary, listed, rfl⟩ := List.mem_map.mp boundaries
       exact .fires seated (List.mem_filter.mp listed).1
     · obtain ⟨start, listed, rfl⟩ := List.mem_map.mp fired
-      refine enteredVisits_own (element := element) _ ?_
-      unfold Kernel.Admission.Flow.enteredVisits
-      exact List.mem_map.mpr ⟨start, List.mem_append_right _ listed, rfl⟩
+      exact levelFired_own listed
 
 theorem closureStarts_own {reading : Reading} {program : Program} :
     ∀ begun ∈ Kernel.Admission.Flow.Concurrency.closureStarts reading program, ∀ visit ∈ begun, Owned program visit := fun begun listed visit inside => by

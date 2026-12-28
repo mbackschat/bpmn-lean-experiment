@@ -1875,6 +1875,13 @@ theorem enteredVisits_own {program : Program} {element : Element} :
     exact (List.mem_append.mp held).elim (fun begun => calledLevel_own child (List.mem_filter.mp begun).1)
       fun fired => calledLevel_own child (starting_own child fired)
 
+/-- An Event Sub-Process an entry fires is the program's own, for a module that does not see `enteredVisits`' body. -/
+theorem levelFired_own {program : Program} {element start : Element}
+    (fired : start ∈ (Kernel.Admission.Flow.levelEntry program element).fired) : Owned program (.enters start) := by
+  refine enteredVisits_own (element := element) _ ?_
+  unfold Kernel.Admission.Flow.enteredVisits
+  exact List.mem_map.mpr ⟨start, List.mem_append_right _ fired, rfl⟩
+
 theorem calledEntry_own {program : Program} {element : Element} :
     ∀ visit ∈ Kernel.Admission.Flow.calledEntry program element, Owned program visit := fun visit inside => by
   unfold Kernel.Admission.Flow.calledEntry at inside
