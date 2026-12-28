@@ -20,7 +20,7 @@ Required scope is one current incident snapshot over Product 2-confirmed Process
 
 Optional scope is an explicit manual refresh control. It may be omitted without changing the contract. The exact actor filter on the authorized audit collection is required.
 
-Excluded scope includes general BPMN cancellation, causes, stack traces, retry or attempt counts, arbitrary effect repair, job editing, token movement, general variable editing, migration, Event History rendering, Temporal Workflow control, Process instances not confirmed by Product 2, and every M5 history or mining surface.
+Excluded scope includes causes, stack traces, retry or attempt counts, arbitrary effect repair, job editing, token movement, general variable editing, migration, ending one called instance alone, Event History rendering, Temporal Workflow control, Process instances not confirmed by Product 2, and every M5 history or mining surface.
 
 ## Selected decisions
 
@@ -234,6 +234,38 @@ A new release is checked against the held steps Product 2 reads at that moment: 
 
 Migration 0028 brings a shared database there and keeps its records. The Operate store (epoch 7) and the incident-audit store (epoch 5) of a local data directory widen the tables of the epoch before at their first opening and keep every action and event.
 
+### Cancelling an instance
+
+The operations group can end any running instance that Product 2 started, whether something is wrong with it or not. The page of the instance offers **Cancel Process** while its last read status is `running` and it has not stopped.
+
+```ts
+type PublicCancelInstanceInteraction = DeepReadonly<{
+  kind: "cancelInstance";
+  processInstanceId: string;
+}>;
+```
+
+It ends the root instance with everything in it and every instance it called; the engine's [`cancelInstance`](kernel/semantics/WORK-SEMANTICS-SPEC.md) owns that meaning, and [CIB-EXT-0077](CIB-BPMN-RELATION-REGISTER.md#cib-ext-0077--an-operator-ends-one-running-root-process-instance) its relation to CIB Seven. One called instance cannot be ended alone, here or in the engine, so the request always names the hosting instance.
+
+The two Cancels stay apart. That of an incident names the incident's generation and is refused when somebody repaired the step meanwhile; that of the instance names no step and ends a repaired instance too. No page offers both, both ask with the same dialog, and an incident without a Cancel of its own leads to the page of its instance.
+
+The action is stored, audited, sent and recovered like the others, under one action ID. Its subject is the confirmed registration and not a list of incidents, so an instance whose incidents cannot be read can be cancelled. A registration that is missing or closed receives 409 and stores nothing.
+
+| Answer of the engine | Stored | The page says |
+|---|---|---|
+| the instance is cancelled, also as the answer to a repeat | `committed` | The instance is cancelled. |
+| the instance had been cancelled | `rejected` with `processClosed` and `cancelled` | The instance was already cancelled by another request. |
+| the instance had ended in another way | `rejected` with `processClosed` and its status | The instance had already ended, and how |
+| too much is open in it to publish its end at once (`host.capacity.publicationBatch`) | `rejected` with `tooManyOpenSteps` | Too many steps are open, nothing was changed; complete some and cancel again |
+| another refusal | `rejected` with `semantic` | The engine refused, nothing was changed |
+| no answer, no room, an unknown instance, or an answer that is not understood | `indeterminate` | Not known yet; submit it again, it is never cancelled twice |
+
+Each refusal after an earlier submission without a certain end becomes `outcomeUnknown`, as for the other actions, that of an instance cancelled meanwhile included: the end may be this action's own. The page then tells the status as read afterwards. The page can be older than the end of its instance, so neither 409 nor `processClosed` reads as an error.
+
+The limit on open steps depends on the lengths of the identifiers, so no text names a number. The platform asks for no reason, as CIB Seven's Cockpit does not. It cancels one instance at a time and offers none of CIB Seven's skip options.
+
+Migration 0029 brings a shared database there and keeps its records: the columns of a step are empty exactly for this action. The Operate store (epoch 8) and the incident-audit store (epoch 6) of a local data directory widen the tables of the two epochs before in the same way.
+
 ## Authorization
 
 The existing actor resolver supplies the immutable actor ID and exact group set. A new `OperationsAuthorizationPolicy` permits the incident list, detail, actions, and audit only when the actor belongs to the one configured exact operations group. `PLATFORM_OPERATIONS_GROUP_ID` defaults to `operators`; the development fake actor defaults to groups `reviewers` and `operators` so M3 and M4 are both demonstrable.
@@ -248,6 +280,7 @@ The public action request is the exact selected interaction:
 type IncidentActionRequest =
   | PublicRetryIncidentInteraction
   | PublicCancelIncidentProcessInteraction
+  | PublicCancelInstanceInteraction
   | PublicReleaseHeldStepInteraction;
 
 type IncidentActionResult =
@@ -269,7 +302,7 @@ type IncidentActionResult =
             kind: "processClosed";
             status: "completed" | "cancelled" | "failed" | "terminated";
           }
-        | { kind: "heldStepOver" };
+        | { kind: "heldStepOver" | "tooManyOpenSteps" };
     }>
   | DeepReadonly<{
       state: "indeterminate" | "outcomeUnknown";
@@ -278,7 +311,7 @@ type IncidentActionResult =
     }>;
 ```
 
-The nonempty caller-generated `actionId` becomes the semantic command ID. Retry copies `{ kind, commandId, incidentId }`; Cancel copies `{ kind, commandId, processInstanceId, incidentId }`. An unseen action requires a fresh authorized snapshot containing the byte-equivalent interaction. Retained lookup precedes that fresh snapshot only for the exact bound actor and content, allowing response recovery after Retry removes the incident or Cancel closes the Process.
+The nonempty caller-generated `actionId` becomes the semantic command ID. Retry copies `{ kind, commandId, incidentId }`; Cancel copies `{ kind, commandId, processInstanceId, incidentId }`. An unseen action requires a fresh authorized snapshot containing the byte-equivalent interaction, except the [cancellation of an instance](#cancelling-an-instance), which requires its open registration. Retained lookup precedes that fresh snapshot only for the exact bound actor and content, allowing response recovery after Retry removes the incident or Cancel closes the Process.
 
 Semantic `committed` maps only to `committed`. For the first and only submission of an action, all of whose transmissions [meet the same Run](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#repeated-inputs), other semantic outcomes preserve their exact outcome as `rejected`, and a matching `processClosed` receipt is preserved as `rejected` with its exact terminal status because closure alone does not prove that this action committed. `processUnknown`, retention-indistinguishable absence, infrastructure loss after possible transmission, a refusal that came while an earlier transmission of the action [may still be taken](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#repeated-inputs), or a chain that had no room for the action at that moment or moved on to a new Run each time it was sent (`notTaken`: `host.capacity.updatesInFlight`, `host.capacity.updates`, `host.capacity.history`, `host.chain.movedOn`) maps to `indeterminate`. An action that was not taken is not ended as a Work completion is, because it keeps no other action from the incident and recovery submits it again without the operator, which also finds the commit of a copy that was still on its way, in shared mode after a delay that [grows with every attempt](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#claiming-work). The [failed-Process addendum](BPM-PLATFORM-FAILED-PROCESS-SPEC.md#public-contract) includes exact failed closure after response loss or restart; mismatched Process identity remains indeterminate. Product 2 never promotes absence or a terminal receipt to action success.
 
@@ -321,6 +354,7 @@ Operate owns a same-transaction audit outbox beside its action state. The audit 
 type IncidentAuditSubject = DeepReadonly<
   | { incidentId: PublicEffectIncidentId; actionKind: "retryIncident" | "cancelIncidentProcess" }
   | { heldStepId: PublicHeldStepId; actionKind: "releaseHeldStep" }
+  | { actionKind: "cancelInstance" }
 >;
 
 type IncidentAuditEvent = DeepReadonly<{
@@ -345,7 +379,7 @@ type IncidentAuditRequest = DeepReadonly<{
   incidentElementId?: string;
   incidentActivation?: number;
   incidentGeneration?: number;
-  actionKind?: "retryIncident" | "cancelIncidentProcess" | "releaseHeldStep";
+  actionKind?: "retryIncident" | "cancelIncidentProcess" | "cancelInstance" | "releaseHeldStep";
   cursor?: string;
   limit?: number;
 }>;
@@ -412,7 +446,7 @@ The Incidents tab opens on the responsive collection. A row contains Process ID,
 
 The top-level Audit tab is a paged platform-event collection, not an incident-state view. It shows Recorded at, actor, hosting Process instance, complete incident occurrence, action kind, and outcome; it offers the exact audit request filters, loading, empty, error, and next-page states. Its copy states that rows record platform actions and do not prove that an incident is currently open. Applying filters moves focus to the results heading or empty/error status. Paging appends in insertion order and moves focus to the first newly appended row; if no row is added, focus moves to the collection status. It reuses the shared responsive collection/card contract with no horizontal scrolling at the two governed desktop widths.
 
-Retry is the primary action. Cancel uses the shared destructive button and an explicit React Aria confirmation dialog stating that it cancels the hosting root Process, removes its remaining live work, and preserves already committed Process data. Opening the dialog initially focuses its non-destructive `Keep Process running` action; Escape or dismissal returns focus to Cancel. Confirming Cancel or submitting Retry synchronously mints and retains one action ID and exact request before transport. Pending and indeterminate retries resubmit that same action ID and request. A later new user intent mints a new ID only after the earlier action reached a terminal result or was refused, and the interaction is still freshly published. An action is refused when its first submission is answered with 400, 403, 405, 409, 413 or 415, or with 503 `incidentSnapshotUnavailable`: this submission has then sent nothing new, although 403 and 409 can name an ID that is already bound. A second submission while the first is on its way shares its answer. Every other error, and every error answer to a repeat, leaves the action uncertain, because it does not prove what became of an earlier submission.
+Retry is the primary action. Cancel uses the shared destructive button and an explicit React Aria confirmation dialog stating that the instance and every instance it called end for good, that work under way outside is not told and its answer dropped, that Signals already thrown are still delivered, and that nothing is compensated or rolled back while stored data stays. Opening the dialog initially focuses its non-destructive `Keep Process running` action; Escape or dismissal returns focus to Cancel. Confirming Cancel or submitting Retry synchronously mints and retains one action ID and exact request before transport. Pending and indeterminate retries resubmit that same action ID and request. A later new user intent mints a new ID only after the earlier action reached a terminal result or was refused, and the interaction is still freshly published. An action is refused when its first submission is answered with 400, 403, 405, 409, 413 or 415, or with 503 `incidentSnapshotUnavailable`: this submission has then sent nothing new, although 403 and 409 can name an ID that is already bound. A second submission while the first is on its way shares its answer. Every other error, and every error answer to a repeat, leaves the action uncertain, because it does not prove what became of an earlier submission.
 
 Pending and indeterminate state stays in detail and focuses its explicit status region. That region stands above the tabs, with the exact resubmission of an uncertain action, so that no tab hides either. An ordinary semantic rejection stays in detail and focuses its status only while a fresh snapshot still publishes that exact incident; otherwise it uses the retained-action disposition below. A `processClosed` rejection replaces the current detail with a focused persistent retained-action status explicitly labelled rejected and no longer current, removes current-interaction controls, and offers return to the incident collection. A refused action releases the detail and shows at once the server's reason and what the operator can do; new actions stay withheld, and the current interactions are shown as being checked, until the incident has been read afresh, as after an ordinary rejection. A committed Retry or Cancel returns to the incident collection heading, announces the exact action and committed result, refreshes the current snapshot, and leaves no stale detail labelled current.
 
@@ -464,6 +498,7 @@ Required:
 - one dedicated current-incident Product 1 Query and cohesive engine operation over the existing opaque locator;
 - complete confirmed registration delivery to Operate and current aggregation that tells what it lacks;
 - the exact incident of any generation and engine-published Retry/Cancel interactions;
+- the [cancellation of a running instance](#cancelling-an-instance) on its own page;
 - configured operator-group authorization, durable content-bound actions, and incident-action audit;
 - Operations tabs, responsive collection, full-width detail, diagram highlight, confirmation, and live browser evidence.
 
@@ -477,7 +512,7 @@ Excluded:
 - cached or persisted incident rows as current authority;
 - cause, exception, stack, retry count, Activity attempt, host retry, raw engine identity, or private locator exposure;
 - platform-created occurrence identity, Cancel interaction, action priority, semantic result, or success from absence;
-- arbitrary Process cancellation, nested-scope selection, compensation, variable repair, token movement, job editing, or incident migration;
+- cancelling several instances at once, ending one called instance alone, nested-scope selection, compensation, variable repair, token movement, job editing, or incident migration;
 - authentication providers, tenancy, production security, external starts, M5 history/mining, and Temporal operator-console replacement.
 
 ## Versioning and implementation boundary
