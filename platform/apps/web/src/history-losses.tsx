@@ -53,7 +53,7 @@ export function HistoryLossesSection({ view, openInstance }: Readonly<{ view: Hi
   }
   if (view === null) return null;
   const { withGap, recovery, retentionMs } = view;
-  const { unknown, givenUp } = recovery ?? { unknown: nobody, givenUp: nobody };
+  const { unknown, givenUp } = recovery ?? { unknown: { ...nobody, since: null }, givenUp: nobody };
   if (!mayLoseSteps(view) && unknown.count + givenUp.count + withGap.count === 0) return null;
   return (
     <section className={styles.losses} data-ui="history-losses" aria-label={heading}>
