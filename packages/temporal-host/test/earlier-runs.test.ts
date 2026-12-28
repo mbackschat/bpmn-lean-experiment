@@ -445,6 +445,16 @@ test("a Run removed before the first look, between the two or after the second l
   }
 });
 
+test("a gap covers an older Run that Temporal still holds before one that is gone, since only its successor's beginning names it", async () => {
+  const server = temporal(threeRuns);
+  server.state.removed.add("W#2");
+  const runs = server.reader();
+  assert.deepEqual(await runs.read("W", 0, 100), paused);
+  server.state.now += minute;
+  assert.deepEqual(await runs.read("W", 0, 100), { kind: PageKind.Gap, retainedAfterRevision: 180, headRevision: 200, early: false });
+  assert.equal(server.count("beginning W#1"), 0);
+});
+
 test("only the server's typed detail says that it holds no such Run", () => {
   const field = (number: number, content: Uint8Array): Uint8Array => Buffer.concat([Buffer.of(number << 3 | 2, content.length), content]);
   const status = (code: number, name: string, value?: Uint8Array): Uint8Array => Buffer.concat([Buffer.of(8, code), field(3, Buffer.concat([

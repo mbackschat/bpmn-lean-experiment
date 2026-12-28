@@ -20,12 +20,15 @@ import {
   closeFinishedRegistration,
   lockProjectedInstance,
   noteHistoryRead,
+  noteKnownToEngine,
+  noteUnknownToEngine,
   readStoredExecutionPublication,
   sameCanonicalValue,
   sameRegistration,
   writeAppliedExecutionPublication,
   writeExecutionPublicationHeader,
 } from "./execution-publication-storage.js";
+import type { StoredExecutionPublication } from "./execution-publication-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { loseFlowNodeOccurrences } from "./postgresql-flow-node-occurrence-recovery-storage.js";
 import { PostgresqlOperateRecoveryFenceError } from "./postgresql-operate-recovery-step.js";
@@ -54,7 +57,7 @@ export async function applyPreparedExecutionPublicationPage(
   page: ExecutionPublicationPage,
   gap: PreparedExecutionGap | null = null,
 ): Promise<void> {
-  await requirePreparedExecution(session, expectedRegistration, expectedImage);
+  const { unknownToEngine } = await requirePreparedExecution(session, expectedRegistration, expectedImage);
   const prior = expectedImage ?? createEmptyExecutionPublicationProjection(
     projectionIdentityFromRegistration(expectedRegistration),
   );
@@ -63,6 +66,7 @@ export async function applyPreparedExecutionPublicationPage(
   if (gap !== null) await loseFlowNodeOccurrences(session, expectedRegistration);
   if (isFinal(next)) await closeFinishedRegistration(session, next.identity.processInstanceId);
   else await noteHistoryRead(session, next);
+  if (unknownToEngine) await noteKnownToEngine(session, next.identity.processInstanceId);
   // The reason of a stop, or an end without a new step, can arrive after the last occurrences, which nothing writes again then.
   if (gap !== null || isOverForGood(prior) || isOverForGood(next)) await settleStoredStepContribution(session, expectedRegistration);
 }
@@ -89,10 +93,21 @@ export async function applyPreparedExecutionPublicationMark(
   expectedImage: ExecutionPublicationProjectionImage | null,
   marked: ExecutionPublicationProjectionImage,
 ): Promise<void> {
-  await requirePreparedExecution(session, expectedRegistration, expectedImage);
+  const { unknownToEngine } = await requirePreparedExecution(session, expectedRegistration, expectedImage);
   await writeExecutionPublicationHeader(session, marked);
   await noteHistoryRead(session, marked);
+  if (unknownToEngine) await noteKnownToEngine(session, marked.identity.processInstanceId);
   await settleStoredStepContribution(session, expectedRegistration);
+}
+
+/** Notes that the engine did not know the instance when it was asked for what follows the retained image. */
+export async function applyPreparedUnknownToEngine(
+  session: PostgresqlSession,
+  expectedRegistration: OperateProcessRegistration,
+  expectedImage: ExecutionPublicationProjectionImage | null,
+): Promise<void> {
+  await requirePreparedExecution(session, expectedRegistration, expectedImage);
+  await noteUnknownToEngine(session, expectedRegistration.instance.processInstanceId);
 }
 
 /** Whether the instance can have a final contribution. That of a running one follows its occurrences alone. */
@@ -105,7 +120,7 @@ async function requirePreparedExecution(
   session: PostgresqlSession,
   expectedRegistration: OperateProcessRegistration,
   expectedImage: ExecutionPublicationProjectionImage | null,
-): Promise<void> {
+): Promise<StoredExecutionPublication> {
   const { processInstanceId } = expectedRegistration.instance;
   await lockProjectedInstance(session, processInstanceId);
   const stored = await readStoredExecutionPublication(session, processInstanceId);
@@ -116,4 +131,5 @@ async function requirePreparedExecution(
   ) {
     throw new PostgresqlOperateRecoveryFenceError();
   }
+  return stored;
 }

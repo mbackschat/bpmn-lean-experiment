@@ -116,7 +116,8 @@ test("the step marks, once, that the steps of an ended instance can be read no m
   assert.deepEqual(await attempt(marked, ended), ["undecided", []]);
   assert.deepEqual(await attempt(marked, { kind: "notFound" }), ["undecided", []], "Temporal deleted it since");
   assert.deepEqual(await attempt(marked, { kind: "unavailable" }), ["retry", []]);
-  assert.deepEqual(await attempt(retained, { kind: "notFound" }), ["fail", []]);
+  assert.deepEqual(await attempt(retained, { kind: "notFound" }), ["undecided", []], "the engine may know it again");
+  assert.deepEqual(await attempt(retained, { kind: "integrityFailure" }), ["fail", []]);
   // All the steps of an instance that is over are no less whole for an engine that can tell them no more.
   const over = storedExecution({ ...firstPage(), current: { ...firstPage().current!, stopped: "endedOutsideEngine" } });
   assert.deepEqual(await attempt(retained, ended, over), ["undecided", []]);

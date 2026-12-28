@@ -1,6 +1,8 @@
 import {
   decodeExecutionPublicationResult,
+  DiagnosedFailure,
   ExecutionPublicationResultKind,
+  FailureDiagnosis,
 } from "@bpmn-lean/platform-contracts";
 import type {
   ExecutionPublicationPage,
@@ -28,12 +30,14 @@ import {
 import {
   readStoredExecutionPublication,
 } from "./execution-publication-storage.js";
+import type { StoredExecutionPublication } from "./execution-publication-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { decodeOperateRecoveryCandidateKey } from "./postgresql-operate-recovery-candidates.js";
 import {
   applyPreparedExecutionPublicationEnd,
   applyPreparedExecutionPublicationMark,
   applyPreparedExecutionPublicationPage,
+  applyPreparedUnknownToEngine,
   pastPreparedGap,
 } from "./postgresql-execution-recovery-storage.js";
 import type { PreparedExecutionGap } from "./postgresql-execution-recovery-storage.js";
@@ -69,7 +73,8 @@ export type PostgresqlExecutionRecoveryStepOptions = Readonly<{
  * gateway availability and a head page whose committed state the engine could not read at a moving head are retryable.
  * Where the engine pauses before it tries to read an earlier part of the history again, it is asked again at growing
  * intervals too. An instance that was ended outside the engine and can be read no more is marked so and asked for again at
- * growing intervals.
+ * growing intervals. So is one that the engine does not know, which is noted without a mark: a server that lost its data and
+ * a wrong address say the same, and after the address is put right the history goes on.
  */
 export class PostgresqlExecutionRecoveryStep {
   readonly #options: PostgresqlExecutionRecoveryStepOptions;
@@ -108,15 +113,11 @@ export class PostgresqlExecutionRecoveryStep {
         null,
       );
     }
-    return await this.#preparePage(stored.registration, stored.image);
+    return await this.#preparePage(stored);
   }
 
-  async #preparePage(
-    registrationValue: OperateProcessRegistration,
-    imageValue: ExecutionPublicationProjectionImage | null,
-  ): Promise<PostgresqlOperateRecoveryStepResult> {
-    const registration = structuredClone(registrationValue);
-    const image = imageValue === null ? null : structuredClone(imageValue);
+  async #preparePage(stored: StoredExecutionPublication): Promise<PostgresqlOperateRecoveryStepResult> {
+    const { registration, image, unknownToEngine } = structuredClone(stored);
     const first = await this.#observe(registration, image?.headRevision ?? 0);
     if ("step" in first) return first.step;
     const { result } = first;
@@ -131,11 +132,10 @@ export class PostgresqlExecutionRecoveryStep {
       case ExecutionPublicationResultKind.NotFound:
         // Temporal deletes an instance some time after its end, which is known of an ended one and of one retained to its end.
         if (image !== null && isFinal(image)) return finished(registration, image);
-        if (image?.status === ExecutionPublicationProjectionStatus.EndedOutside) return undecided(null);
-        return fail(
-          PostgresqlOperateRecoveryFailureCode.ImpossibleAuthority,
-          PostgresqlOperateRecoveryFailureEvidence.ProducerResult,
-          null,
+        if (unknownToEngine || image?.status === ExecutionPublicationProjectionStatus.EndedOutside) return undecided(null);
+        return undecided(
+          { error: new DiagnosedFailure(FailureDiagnosis.ExecutionHistoryUnknown, { processInstanceId: registration.instance.processInstanceId }) },
+          async (session) => { await applyPreparedUnknownToEngine(session, registration, image); },
         );
       case ExecutionPublicationResultKind.IntegrityFailure:
         return fail(

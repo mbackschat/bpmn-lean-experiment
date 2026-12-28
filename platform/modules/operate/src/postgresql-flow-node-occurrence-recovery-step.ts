@@ -168,12 +168,8 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
           },
         };
       case FlowNodeOccurrencePublicationResultKind.NotFound:
-        if (settled) return undecided(null);
-        return fail(
-          PostgresqlOperateRecoveryFailureCode.ImpossibleAuthority,
-          PostgresqlOperateRecoveryFailureEvidence.ProducerResult,
-          null,
-        );
+        // The execution's step notes it and tells it.
+        return undecided(null);
       case FlowNodeOccurrencePublicationResultKind.IntegrityFailure:
         return fail(
           PostgresqlOperateRecoveryFailureCode.ImpossibleAuthority,

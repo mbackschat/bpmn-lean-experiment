@@ -61,10 +61,10 @@ if (baseUrl === undefined) {
     text: "SELECT family, convert_from(item_key, 'UTF8') AS item, failure_code FROM bpmn_platform.recovery_leases ORDER BY family, item",
   })).rows.map((row) => Object.values(row));
 
-  test("a history given up over a gap is read once more and gets its gap, and a contradicted one stays given up", async () => {
+  test("a history given up over a gap or an unknown instance is read once more, the one with the gap gets it, and a contradicted one stays given up", async () => {
     const id = registration.instance.processInstanceId;
     await new PostgresqlProcessInstanceRepository(runtime).recordConfirmed({ instance: registration.instance, locator: registration.locator });
-    for (const family of families) for (const [item, code] of [[id, "producerGap"], ["contradicted", "producerDivergence"]] as const) {
+    for (const family of families) for (const [item, code] of [[id, "producerGap"], ["contradicted", "producerDivergence"], ["unknown", "impossibleAuthority"]] as const) {
       await runtime.query({
         text: `
           INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, attempt_count, failure_code, failure_evidence)
@@ -81,10 +81,11 @@ if (baseUrl === undefined) {
       values: [randomUUID()],
     });
     await assert.rejects(runPostgresqlMigrations({ connectionString, migrationDirectories }), /still holds a history item/u);
+    assert.equal((await runtime.query({ text: "SELECT to_regclass('bpmn_platform.operate_execution_history_gaps') AS made" })).rows[0]?.made, null);
     await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases WHERE state = 'leased'" });
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
     assert.deepEqual(await leases(), families.flatMap((family) => [
-      [family, "contradicted", "producerDivergence"], [`${family}.before-epoch-34`, id, "producerGap"],
+      [family, "contradicted", "producerDivergence"], [`${family}.before-epoch-34`, id, "producerGap"], [`${family}.before-epoch-34`, "unknown", "impossibleAuthority"],
     ]).toSorted(([left], [right]) => left! < right! ? -1 : 1));
 
     const { rows: [read] } = await runtime.query({

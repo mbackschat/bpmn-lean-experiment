@@ -1,3 +1,19 @@
+-- Asked first, since what follows keeps every reader out until the end.
+DO $migration$
+BEGIN
+  -- An earlier worker that still runs would fail such items anew. One it holds now gives it away.
+  IF EXISTS (
+    SELECT 1
+    FROM bpmn_platform.recovery_leases
+    WHERE family IN ('operate.committed-execution', 'operate.flow-node-occurrence')
+      AND state = 'leased'
+      AND lease_expires_at > clock_timestamp()
+  ) THEN
+    RAISE EXCEPTION 'a recovery worker still holds a history item before migration 0034: stop every earlier worker, wait for its leases to expire and migrate again';
+  END IF;
+END
+$migration$;
+
 -- What the engine could no longer reach of an instance when the platform came to read it. The batches after a gap follow on
 -- `through_revision`, and the occurrences of that instance stop before its first gap for good (`lost`).
 CREATE TABLE bpmn_platform.operate_execution_history_gaps (
@@ -10,6 +26,10 @@ CREATE TABLE bpmn_platform.operate_execution_history_gaps (
   PRIMARY KEY (process_instance_id, after_revision),
   CHECK (through_revision > after_revision)
 );
+
+-- Lists the gaps noticed last first.
+CREATE INDEX operate_execution_history_gaps_noticed_at_idx
+  ON bpmn_platform.operate_execution_history_gaps (noticed_at_epoch_ms);
 
 ALTER TABLE bpmn_platform.operate_flow_node_occurrence_publications
   DROP CONSTRAINT operate_flow_node_occurrence_publications_status_check;
@@ -52,37 +72,28 @@ WHERE NOT EXISTS (
 ALTER TABLE bpmn_platform.operate_process_instances
   ALTER COLUMN history_read_at_epoch_ms SET DEFAULT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint;
 
+-- Since when the engine does not know the instance, `NULL` while it does. It is asked for again and again: Temporal may have
+-- deleted the instance after its end, but a Worker may as well have been connected to another server.
+ALTER TABLE bpmn_platform.operate_process_instances
+  ADD COLUMN unknown_to_engine_since_epoch_ms bigint CHECK (unknown_to_engine_since_epoch_ms BETWEEN 0 AND 9007199254740991);
+
 CREATE INDEX operate_process_instances_history_read_at_idx
   ON bpmn_platform.operate_process_instances (history_read_at_epoch_ms)
-  WHERE history_read_at_epoch_ms IS NOT NULL;
+  WHERE history_read_at_epoch_ms IS NOT NULL AND unknown_to_engine_since_epoch_ms IS NULL;
 
-CREATE INDEX operate_flow_node_occurrence_publications_lost_idx
-  ON bpmn_platform.operate_flow_node_occurrence_publications (process_instance_id)
-  WHERE status = 'lost';
+CREATE INDEX operate_process_instances_unknown_to_engine_idx
+  ON bpmn_platform.operate_process_instances (unknown_to_engine_since_epoch_ms)
+  WHERE unknown_to_engine_since_epoch_ms IS NOT NULL;
 
--- An earlier worker failed the history of such an instance for good, which the failed item alone tells. The failed items
--- move to a family no worker claims, where their diagnoses stay as they are, and each history is read once more: what is
--- retained of it is whole up to its head, so that the gap can be entered there.
-DO $migration$
-BEGIN
-  -- An earlier worker that still runs would fail such items anew. One it holds now gives it away.
-  IF EXISTS (
-    SELECT 1
-    FROM bpmn_platform.recovery_leases
-    WHERE family IN ('operate.committed-execution', 'operate.flow-node-occurrence')
-      AND state = 'leased'
-      AND lease_expires_at > clock_timestamp()
-  ) THEN
-    RAISE EXCEPTION 'a recovery worker still holds a history item before migration 0034: stop every earlier worker, wait for its leases to expire and migrate again';
-  END IF;
-END
-$migration$;
-
+-- An earlier worker failed the history of an instance for good where steps were gone, and under one other code where the
+-- engine did not know the instance or refused its history. The failed items move to a family no worker claims, where their
+-- diagnoses stay as they are, and each history is read once more: what is retained of it is whole up to its head, so that
+-- the gap can be entered there, and a history that is still refused is given up again.
 UPDATE bpmn_platform.recovery_leases
 SET family = family || '.before-epoch-34'
 WHERE family IN ('operate.committed-execution', 'operate.flow-node-occurrence')
   AND state = 'failed'
-  AND failure_code = 'producerGap';
+  AND failure_code IN ('producerGap', 'impossibleAuthority');
 
 ALTER TABLE bpmn_platform_meta.schema_epoch
   DROP CONSTRAINT schema_epoch_epoch_check;

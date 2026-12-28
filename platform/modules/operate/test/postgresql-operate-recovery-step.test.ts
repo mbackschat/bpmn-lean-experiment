@@ -104,7 +104,7 @@ const canonical = (value: unknown) => new TextDecoder().decode(serializeCanonica
 
 /** The rows in which one statement reads the registration and `image`. */
 function executionRows(
-  image: ExecutionPublicationProjectionImage | null, observation: string = registration.observation,
+  image: ExecutionPublicationProjectionImage | null, observation: string = registration.observation, unknownSince: string | null = null,
 ): readonly Readonly<Record<string, unknown>>[] {
   const { instance, locator, ordinal } = registration;
   const header = {
@@ -116,6 +116,7 @@ function executionRows(
     registration_identity_json: JSON.stringify(instance),
     registration_locator: Buffer.from(locator),
     registration_observation: observation,
+    registration_unknown_since: unknownSince,
     identity_json: image === null ? null : canonical(image.identity),
     status: image?.status ?? null,
     head_revision: image === null ? null : String(image.headRevision),
@@ -222,17 +223,58 @@ test("a gap is written with the page after it, ends the occurrences and is judge
   }
 });
 
-test("a gap without a page after it, and an instance that Temporal does not know, leave nothing behind", async () => {
+test("a gap without a page after it leaves nothing behind, and an answer that does not go beyond its question is refused", async () => {
   for (const [answers, kind] of [
     [[missing, { kind: "unavailable" }], "retry"],
     [[missing, { kind: "unavailable", paused: true }], "undecided"],
     [[missing, { ...missing, retainedAfterRevision: 5 }], "undecided"],
     [[missing, { kind: "available", page: { ...afterGap, current: null } }], "retry"],
     [[missing, { kind: "available", page: firstPage() }], "fail"],
-    [[{ kind: "notFound" }], "fail"],
+    [[missing, missing], "fail"],
+    [[{ kind: "unavailable", paused: true }], "undecided"],
   ] as const) {
     const { prepared } = await prepareStep(storedExecution(firstPage()), answers);
     assert.equal(prepared.kind, kind, JSON.stringify(answers));
     assert.equal("apply" in prepared && prepared.apply !== undefined, false);
+  }
+});
+
+test("an instance the engine does not know is noted and told once, asked for again, and no longer noted once the engine knows it", async () => {
+  const observed = async (unknownSince: string | null, answer: unknown, stored = storedExecution(firstPage())) => {
+    const written: string[] = [];
+    const query = async ({ text }: Readonly<{ text: string }>) => {
+      if (/^\s*UPDATE/u.test(text) && text.includes("unknown_to_engine_since_epoch_ms")) {
+        written.push(/unknown_to_engine_since_epoch_ms = NULL/u.test(text) ? "known" : "unknown");
+      }
+      return /^\s*WITH registration/u.test(text) ? { rows: executionRows(stored, "active", unknownSince) } : { rows: [], rowCount: 1 };
+    };
+    const step = new PostgresqlExecutionRecoveryStep({ runtime: { query } as never, gateway: { observe: async () => answer } });
+    const prepared = await step.prepare(new TextEncoder().encode(registration.instance.processInstanceId));
+    if ("apply" in prepared) await prepared.apply?.({ query } as never);
+    return [prepared.kind, written, prepared.cause === null ? null : (prepared.cause.error as Error).name];
+  };
+  const unknown = { kind: "notFound" };
+  assert.deepEqual(await observed(null, unknown), ["undecided", ["unknown"], "DiagnosedFailure"]);
+  assert.deepEqual(await observed("1000", unknown), ["undecided", [], null]);
+  assert.deepEqual(await observed(null, { kind: "available", page: secondPage() }, storedExecution(firstPage(3))), ["complete", [], null]);
+  assert.deepEqual(await observed("1000", { kind: "available", page: secondPage() }, storedExecution(firstPage(3))), ["complete", ["known"], null]);
+  assert.deepEqual(await observed("1000", { kind: "unavailable", stopped: "endedOutsideEngine" }), ["undecided", ["known"], null]);
+  assert.deepEqual(await observed("1000", { kind: "integrityFailure" }), ["fail", [], null]);
+});
+
+test("a gap up to the end of a finished or a terminated instance closes its registration with the gap", async () => {
+  const end = current(4);
+  for (const last of [{ ...end, state: { ...end.state, status: "completed", openWaits: [] } }, { ...end, stopped: "endedOutsideEngine" }]) {
+    const { prepared } = await prepareStep(storedExecution(firstPage()), [missing, { kind: "available", page: { ...afterGap, current: last } }]);
+    if (prepared.kind !== "complete") return assert.fail(prepared.kind);
+    const written: (string | undefined)[] = [];
+    await prepared.apply({ query: async ({ text }: Readonly<{ text: string }>) => {
+      if (text.includes("clock_timestamp") && text.trimStart().startsWith("SELECT")) return { rows: [{ now_epoch_ms: "7000" }] };
+      if (/^\s*INSERT/u.test(text)) written.push(/bpmn_platform\.(\w+)/u.exec(text)?.[1]);
+      if (text.includes("SET observation = 'closed'")) written.push("closed");
+      return { rows: /^\s*WITH registration/u.test(text) ? executionRows(storedExecution(firstPage())) : [], rowCount: 1 };
+    } } as never);
+    assert.deepEqual(written.slice(0, 4),
+      ["operate_execution_publications", "operate_execution_history_gaps", "operate_flow_node_occurrence_publications", "closed"]);
   }
 });

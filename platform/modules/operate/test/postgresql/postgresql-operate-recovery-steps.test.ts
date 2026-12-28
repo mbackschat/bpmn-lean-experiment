@@ -256,14 +256,15 @@ if (baseUrl === undefined) {
         detail: null,
       },
       {
-        value: { kind: ExecutionPublicationResultKind.Gap, retainedAfterRevision: 4, early: false },
+        // The gap has grown by the time the page after it is asked for.
+        value: (afterRevision: number) => ({ kind: ExecutionPublicationResultKind.Gap, retainedAfterRevision: afterRevision + 4, early: false }),
         kind: PostgresqlOperateRecoveryStepKind.Undecided,
         detail: null,
       },
       {
-        value: { kind: ExecutionPublicationResultKind.NotFound },
+        value: { kind: ExecutionPublicationResultKind.Gap, retainedAfterRevision: 4, early: false },
         kind: PostgresqlOperateRecoveryStepKind.Fail,
-        detail: PostgresqlOperateRecoveryFailureCode.ImpossibleAuthority,
+        detail: PostgresqlOperateRecoveryFailureCode.DecoderDivergence,
       },
       {
         value: { kind: "future" },
@@ -282,7 +283,7 @@ if (baseUrl === undefined) {
     for (const expected of outcomes) {
       const result = await new PostgresqlExecutionRecoveryStep({
         runtime,
-        gateway: { observe: async () => expected.value },
+        gateway: { observe: async ({ afterRevision }) => typeof expected.value === "function" ? expected.value(afterRevision) : expected.value },
       }).prepare(candidateKey(active));
       assert.equal(result.kind, expected.kind);
       assert.equal("apply" in result, false);

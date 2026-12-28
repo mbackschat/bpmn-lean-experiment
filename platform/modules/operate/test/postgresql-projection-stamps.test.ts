@@ -42,7 +42,7 @@ test("recovery stamps exactly a whole execution", async () => {
   const registered = {
     registration_ordinal: 1, registration_process_instance_id: Buffer.from(instance.processInstanceId),
     registration_process_id: Buffer.from(instance.definition.processId), registration_definition_version: 1, registration_source_sha256: digest,
-    registration_identity_json: JSON.stringify(instance), registration_locator: Buffer.from(registration.locator), registration_observation: "active",
+    registration_identity_json: JSON.stringify(instance), registration_locator: Buffer.from(registration.locator), registration_observation: "active", registration_unknown_since: null,
     identity_json: null, status: null, head_revision: null, producer_head_revision: null, current_json: null, from_revision: null,
     through_revision: null, command_id: null, batch_json: null, revision: null, batch_from_revision: null, record_json: null,
   };
@@ -64,7 +64,7 @@ test("recovery marks, once, that an instance was ended outside and can be read n
   const registered = {
     registration_ordinal: 1, registration_process_instance_id: Buffer.from(instance.processInstanceId),
     registration_process_id: Buffer.from(instance.definition.processId), registration_definition_version: 1, registration_source_sha256: digest,
-    registration_identity_json: JSON.stringify(instance), registration_locator: Buffer.from(registration.locator), registration_observation: "active", execution_gaps: [],
+    registration_identity_json: JSON.stringify(instance), registration_locator: Buffer.from(registration.locator), registration_observation: "active", registration_unknown_since: null, execution_gaps: [],
   };
   const rows = (status: string, state: object = current!) => batch!.transitions.map((record) => ({
     ...registered, identity_json: canonical(identity), status, head_revision: 2, producer_head_revision: 2, current_json: canonical(state),
@@ -110,7 +110,7 @@ test("recovery marks, once, that an instance was ended outside and can be read n
   assert.deepEqual(await attempt(rows("endedOutside"), ended), ["undecided", []]);
   assert.deepEqual(await attempt(rows("endedOutside"), { kind: "notFound" }), ["undecided", []], "Temporal deleted it since");
   assert.deepEqual(await attempt(rows("endedOutside"), { kind: "unavailable" }), ["retry", []]);
-  assert.deepEqual(await attempt(rows("healthy"), { kind: "notFound" }), ["fail", []]);
+  assert.deepEqual(await attempt(rows("healthy"), { kind: "notFound" }), ["undecided", []], "no mark: the engine may know it again");
   assert.deepEqual(await attempt(rows("endedOutside"), { kind: "available", page: headOnlyPage(2, true) }),
     ["complete", [["healthy", 2, true, null]]], "a page answers it again");
 });

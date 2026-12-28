@@ -36,6 +36,8 @@ import {
 export type StoredExecutionPublication = Readonly<{
   registration: OperateProcessRegistration;
   image: ExecutionPublicationProjectionImage | null;
+  /** Whether the engine did not know the instance when it was last asked (`noteUnknownToEngine`). */
+  unknownToEngine: boolean;
 }>;
 
 /** Reads one registration and its complete publication prefix from one MVCC snapshot. */
@@ -79,7 +81,7 @@ export async function closeFinishedRegistration(session: PostgresqlSession, proc
   await session.query({
     text: `
       UPDATE bpmn_platform.operate_process_instances
-      SET observation = 'closed', history_read_at_epoch_ms = NULL
+      SET observation = 'closed', history_read_at_epoch_ms = NULL, unknown_to_engine_since_epoch_ms = NULL
       WHERE process_instance_id = $1 AND (observation <> 'closed' OR history_read_at_epoch_ms IS NOT NULL)
     `,
     values: [encodeByteText(processInstanceId)],
@@ -105,6 +107,26 @@ export async function noteHistoryRead(session: PostgresqlSession, image: Executi
         AND history_read_at_epoch_ms < floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint - 600000
     `,
     values: [encodeByteText(image.identity.processInstanceId)],
+  });
+}
+
+/** Notes since when the engine does not know the instance, under the caller's `lockProjectedInstance`. */
+export async function noteUnknownToEngine(session: PostgresqlSession, processInstanceId: string): Promise<void> {
+  await session.query({
+    text: `
+      UPDATE bpmn_platform.operate_process_instances
+      SET unknown_to_engine_since_epoch_ms = floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint
+      WHERE process_instance_id = $1 AND unknown_to_engine_since_epoch_ms IS NULL
+    `,
+    values: [encodeByteText(processInstanceId)],
+  });
+}
+
+/** Notes that the engine knows the instance again, under the caller's `lockProjectedInstance`. */
+export async function noteKnownToEngine(session: PostgresqlSession, processInstanceId: string): Promise<void> {
+  await session.query({
+    text: "UPDATE bpmn_platform.operate_process_instances SET unknown_to_engine_since_epoch_ms = NULL WHERE process_instance_id = $1",
+    values: [encodeByteText(processInstanceId)],
   });
 }
 
@@ -273,7 +295,8 @@ const publicationReadSql = `
         source_sha256,
         public_identity_json,
         process_locator,
-        observation
+        observation,
+        unknown_to_engine_since_epoch_ms
       FROM bpmn_platform.operate_process_instances
       WHERE process_instance_id = $1
     )
@@ -286,6 +309,7 @@ const publicationReadSql = `
       r.public_identity_json AS registration_identity_json,
       r.process_locator AS registration_locator,
       r.observation AS registration_observation,
+      r.unknown_to_engine_since_epoch_ms::text AS registration_unknown_since,
       e.identity_json,
       e.status,
       e.head_revision,
@@ -316,15 +340,16 @@ function decodeStoredPublication(
   const first = rows[0];
   if (first === undefined) return null;
   const registration = decodeRegistration(first);
+  const unknownToEngine = first.registration_unknown_since !== null;
   if (first.identity_json === null) {
     requireAllNull(first, [
       "status", "head_revision", "producer_head_revision", "current_json", "from_revision",
       "through_revision", "command_id", "batch_json", "revision",
       "batch_from_revision", "record_json",
     ]);
-    return { registration, image: null };
+    return { registration, image: null, unknownToEngine };
   }
-  return { registration, image: decodeImage(rows, registration) };
+  return { registration, image: decodeImage(rows, registration), unknownToEngine };
 }
 
 function decodeRegistration(row: PostgresqlRow): OperateProcessRegistration {

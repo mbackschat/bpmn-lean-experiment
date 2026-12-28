@@ -66,8 +66,9 @@ export async function markFlowNodeOccurrences(
 }
 
 /**
- * Ends the occurrences at what is stored of them, in the transaction that enters a gap into the execution: every step they
- * lack lies in the gap or after it. The caller holds the instance's lock and settles its contribution.
+ * Ends the occurrences at what is stored of them, in the transaction that enters a gap into the execution. They can stand
+ * before the gap, since they are read only once the execution is whole, and the steps between are then left out with it. The
+ * caller holds the instance's lock and settles its contribution.
  */
 export async function loseFlowNodeOccurrences(session: PostgresqlSession, registration: OperateProcessRegistration): Promise<void> {
   const identity = occurrenceIdentityFromRegistration(registration);
