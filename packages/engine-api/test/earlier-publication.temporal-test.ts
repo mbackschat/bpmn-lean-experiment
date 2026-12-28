@@ -164,8 +164,9 @@ test("both observations read a chain of several Runs from revision 0, and a remo
     namespace: environment.namespace ?? "default", workflowExecution: { workflowId, runId } });
   const removed = await untilNoPage(() => observeEngineProcessExecution({ ...request, host: engine(), afterRevision: 0 }));
   assert.deepEqual(removed, { status: EnginePublicationStatus.Unavailable, paused: true }, "it is looked for again before it counts as gone");
-  const later = await read(() => observeEngineProcessExecution({ ...request, host: engine(), afterRevision: firstEnd }));
-  assert.ok(later.status === EnginePublicationStatus.Available && later.batches[0]?.commandId === afterFirst);
+  const another = engine();
+  const later = await read(() => observeEngineProcessExecution({ ...request, host: another, afterRevision: firstEnd }));
+  assert.equal(later.status === EnginePublicationStatus.Available ? later.batches[0]?.commandId : later.status, afterFirst);
   // The same client where a Run counts as gone at the second look, however soon that is.
   const hasty = new ProcessClient(environment.client, taskQueue, { secondLookMs: 0, goneEarlyMs: 0 });
   assert.deepEqual(await hasty.publication(workflowId, 0), { kind: "pending", paused: true });
