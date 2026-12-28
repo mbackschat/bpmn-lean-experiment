@@ -64,7 +64,7 @@ export async function hosted() {
     if (told.error !== undefined) throw told.error;
     return told.answer as T;
   };
-  const deploying = (request: string, deployed = program) => calling(() => population.registerDeployment({ deploymentRequestId: request, digest: request, program: deployed }));
+  const deploying = (request: string, deployed = program) => calling(() => population.registerDeployment({ deploymentRequestId: request, label: null, digest: request, program: deployed }));
   const publishing = (commandId: string, name = "M") => calling(() => population.command("publish", { commandId, address: { name }, criteria: [], variables: [], mode: "any" }));
   const starting = (workflowId = "One", started = program, deploymentId = 1) => calling(() => processes.start({ workflowId, program: started, config, population: { population: "P", deploymentId },
     start: { kind: "start", commandId: "start", instanceId: workflowId, variables: [] } }));

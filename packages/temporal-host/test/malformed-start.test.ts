@@ -95,7 +95,7 @@ type Published = Readonly<{ resolution: JsonValue }>;
 /** The identity the first deployment's Message start gives the instance `commandId` starts. */
 async function startedBy(commandId: string): Promise<string> {
   const { population } = inMemory();
-  await population.registerDeployment({ deploymentRequestId: "D", digest: "digest", program: readable });
+  await population.registerDeployment({ deploymentRequestId: "D", label: null, digest: "digest", program: readable });
   const { resolution } = await population.command("publish", publication(commandId)) as Published;
   const found = /"instanceId":"([^"]+)"/u.exec(JSON.stringify(resolution));
   if (found === null) throw new Error(`no instance started: ${JSON.stringify(resolution)}`);
@@ -121,7 +121,7 @@ for (const { what, program, start, outcome, code } of refusedStarts) {
 
     test(`${what}: a population whose start derives the refused start's identity is told so and serves on, ${where}`, async () => {
       const { processes, population, ask } = host();
-      await ask(() => population.registerDeployment({ deploymentRequestId: "D", digest: "digest", program: readable }));
+      await ask(() => population.registerDeployment({ deploymentRequestId: "D", label: null, digest: "digest", program: readable }));
       const identity = processInstanceWorkflowId("P", await startedBy("taken"));
       await ask(() => processes.start({ workflowId: identity, program, config, start }));
       const taken = await ask(() => population.command("publish", publication("taken"))) as Published;
@@ -135,7 +135,7 @@ for (const { what, program, start, outcome, code } of refusedStarts) {
 for (const [where, host] of hosts) {
   test(`a publication whose instance identity a refused start holds is answered so again, and its result is that answer, ${where}`, async () => {
     const { processes, population, ask } = host();
-    await ask(() => population.registerDeployment({ deploymentRequestId: "D", digest: "digest", program: readable }));
+    await ask(() => population.registerDeployment({ deploymentRequestId: "D", label: null, digest: "digest", program: readable }));
     await ask(async () => processes.start({ workflowId: processInstanceWorkflowId("P", await startedBy("taken")), program: unreadable, config, start: starting([]) }));
     const first = await ask(() => population.command("publish", publication("taken")));
     assert.match(JSON.stringify(first), /host\.population\.instanceIdentityInUse/u);
@@ -174,8 +174,8 @@ for (const [where, host] of hosts) {
   test(`a population refuses a deployment and a command the codec cannot read, and serves on, ${where}`, async () => {
     const { population, ask } = host();
     const refusal = async (call: () => Promise<unknown>) => (await ask(call) as { readonly refused?: string }).refused ?? "";
-    assert.match(await refusal(() => population.registerDeployment({ deploymentRequestId: "bad", digest: "bad", program: unreadable })), /^malformed-program: program: codec\.malformed/u);
-    assert.deepEqual(await ask(() => population.registerDeployment({ deploymentRequestId: "D", digest: "digest", program: readable })).then((answer) =>
+    assert.match(await refusal(() => population.registerDeployment({ deploymentRequestId: "bad", label: null, digest: "bad", program: unreadable })), /^malformed-program: program: codec\.malformed/u);
+    assert.deepEqual(await ask(() => population.registerDeployment({ deploymentRequestId: "D", label: null, digest: "digest", program: readable })).then((answer) =>
       "deploymentId" in answer ? answer.deploymentId : answer), 1, "the refused request took no ordinal");
     assert.match(await refusal(() => population.command("publish", { ...publication("bad"), variables: [{ name: "x", value: unreadableValue }] })), /^malformed-command: .*Integer expected/u);
     assert.match(JSON.stringify(await ask(() => population.command("publish", publication("next")))), new RegExp(await startedBy("next"), "u"));
@@ -185,7 +185,7 @@ for (const [where, host] of hosts) {
 for (const [where, host] of hosts) {
   test(`a command with a number no value can hold is refused, whether its identifier is free, in flight or settled, ${where}`, async () => {
     const { population, ask } = host();
-    await ask(() => population.registerDeployment({ deploymentRequestId: "D", digest: "digest", program: readable }));
+    await ask(() => population.registerDeployment({ deploymentRequestId: "D", label: null, digest: "digest", program: readable }));
     const outside = { kind: "double", bits: "9223372036854775808" };
     const sent = (commandId: string, over: Readonly<Record<string, JsonValue>>) =>
       population.command("publish", { ...publication(commandId), ...over }) as Promise<{ readonly refused?: string }>;

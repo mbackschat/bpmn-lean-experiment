@@ -375,7 +375,7 @@ test("start barrier: a start whose Signal the full ingress defers answers after 
   const ingress = await createdPopulation(environment.client, taskQueue, population, config, { continuationBytes: bound });
   assert.ok(await fx.handoffPopulation(client, ingress, config, chains, "thrower"));
   // The same request answers its recorded deployment again and takes no room.
-  const deployed = await ingress.registerDeployment({ deploymentRequestId: "emitter", digest: "emitter", program: programs.thrower });
+  const deployed = await ingress.registerDeployment({ deploymentRequestId: "emitter", label: null, digest: "emitter", program: programs.thrower });
   assert.ok("deploymentId" in deployed);
   assert.equal(deployed.deploymentId, 1);
   const started = await within("the late start", lateStart(client, deployed.deploymentId));
@@ -439,7 +439,7 @@ test("the ingress's Runs end though three deployers register without a pause, an
   const rolloverEvents = 100;
   const ingress = await createdPopulation(environment.client, taskQueue, population, config, { rolloverEvents });
   const program = await orderProgram(Order.GoesOn);
-  assert.ok("deploymentId" in await ingress.registerDeployment({ deploymentRequestId: `${population}:first`, digest: "d", program }));
+  assert.ok("deploymentId" in await ingress.registerDeployment({ deploymentRequestId: `${population}:first`, label: null, digest: "d", program }));
   // A forced rollover waits for the Run's first action.
   assert.equal(inAWord(await ingress.command("publish", orderPublication(0))), "noMatch");
   const id = populationIngressWorkflowId(population);
@@ -447,7 +447,7 @@ test("the ingress's Runs end though three deployers register without a pause, an
   const deployers = Array.from({ length: 3 }, async (_, deployer) => {
     let deployed = 0;
     for (; !stop; deployed += 1) {
-      const answer = await ingress.registerDeployment({ deploymentRequestId: `${population}:${String(deployer)}:${String(deployed)}`, digest: "d", program });
+      const answer = await ingress.registerDeployment({ deploymentRequestId: `${population}:${String(deployer)}:${String(deployed)}`, label: null, digest: "d", program });
       assert.ok("deploymentId" in answer, JSON.stringify(answer));
     }
     return deployed;
@@ -560,7 +560,7 @@ async function budgetedPopulation(label: string, historyBytes: number, program: 
   const population = `capacity-history-${label}-${randomUUID()}`;
   const config = external(null);
   const ingress = await createdPopulation(environment.client, taskQueue, population, config, { historyBytes });
-  const deployed = await ingress.registerDeployment({ deploymentRequestId: label, digest: label, program });
+  const deployed = await ingress.registerDeployment({ deploymentRequestId: label, label: null, digest: label, program });
   assert.ok("deploymentId" in deployed, JSON.stringify(deployed));
   const chain = workflowId(`history-${label}`);
   const started = await client.start({ workflowId: chain, program, config, population: { population, deploymentId: deployed.deploymentId },
@@ -629,7 +629,7 @@ async function slowPages(clock: () => number, wait: (name: PageName, attempt: nu
     return chain;
   };
   const deploy = async (label: "collector" | "emitter") => {
-    const deployed = await ingress.registerDeployment({ deploymentRequestId: label, digest: label, program: programs[label] });
+    const deployed = await ingress.registerDeployment({ deploymentRequestId: label, label: null, digest: label, program: programs[label] });
     return "deploymentId" in deployed ? deployed.deploymentId : assert.fail(JSON.stringify(deployed));
   };
   const collector = await deploy("collector");
@@ -750,7 +750,7 @@ test("standing: Temporal repeats a call the service refuses as invalid without a
     ?.find(({ activityType }) => activityType?.name === "registerAtShard")?.attempt ?? 0;
   await engine.runUntil(waiting.runUntil(async () => {
     const program = await orderProgram(Order.GoesOn);
-    assert.ok("deploymentId" in await within("the deployment", ingress.registerDeployment({ deploymentRequestId: "first", digest: "d", program })));
+    assert.ok("deploymentId" in await within("the deployment", ingress.registerDeployment({ deploymentRequestId: "first", label: null, digest: "d", program })));
     refused = true;
     const { start } = orderInstances(1, 0)[0]!;
     const started = new ProcessClient(environment.client, queue).start({ workflowId: workflowId("standing"), program, config,
@@ -775,7 +775,7 @@ test("a registry shard an operator terminated: the ingress stands, takes nothing
   const [population, config, code] = [`capacity-lost-shard-${randomUUID()}`, external(null), "host.population.shardLost"];
   const ingress = await createdPopulation(environment.client, taskQueue, population, config);
   const program = await orderProgram(Order.GoesOn);
-  assert.ok("deploymentId" in await within("the deployment", ingress.registerDeployment({ deploymentRequestId: "first", digest: "d", program })));
+  assert.ok("deploymentId" in await within("the deployment", ingress.registerDeployment({ deploymentRequestId: "first", label: null, digest: "d", program })));
   const shardOf = (id: string): number => registryShardOf(id, registryCapacity.shards);
   const first = workflowId("lost-shard");
   const beside = Array.from({ length: 10_000 }, () => workflowId("lost-shard")).find((id) => shardOf(id) === shardOf(first)) ?? assert.fail("no chain of the same shard");
@@ -799,7 +799,7 @@ test("a registry shard an operator terminated: the ingress stands, takes nothing
   const taken = await written();
   await assert.rejects(within("a command while it stands", ingress.command("publish", orderPublication(2))),
     (error: unknown) => error instanceof NotTakenError && error.code === code);
-  await assert.rejects(within("a deployment while it stands", ingress.registerDeployment({ deploymentRequestId: "second", digest: "e", program })),
+  await assert.rejects(within("a deployment while it stands", ingress.registerDeployment({ deploymentRequestId: "second", label: null, digest: "e", program })),
     (error: unknown) => error instanceof NotTakenError && error.code === code);
   const left = await written();
   assert.equal(await looks(), tried, "no look for the shard meanwhile");
@@ -812,7 +812,7 @@ test("a registry shard an operator terminated: the ingress stands, takes nothing
   const settled = await until("the first command's answer", () => ingress.result(orderPublication(0).commandId), ({ kind }) => kind === "settled");
   assert.equal(settled.kind === "settled" && inAWord(settled.answer), "committed");
   assert.equal(inAWord(await within("the second command", ingress.command("publish", orderPublication(2)))), "committed", "the shard still holds the other instance");
-  assert.ok("deploymentId" in await within("the second deployment", ingress.registerDeployment({ deploymentRequestId: "second", digest: "e", program })));
+  assert.ok("deploymentId" in await within("the second deployment", ingress.registerDeployment({ deploymentRequestId: "second", label: null, digest: "e", program })));
 });
 
 // What a Query of such an instance fails with, and how soon, only the server and its Worker show; the stand-in's fails at
@@ -837,7 +837,7 @@ test("instances their Worker cannot replay: the commands that ask them are refus
   await served(await loadWorkflowBundle(), async () => {
     for (const [index, [id, program, start]] of ([[silent, await orderProgram(Order.GoesOn), forMessage!.start], [alsoSilent, await orderProgram(Order.Recalled), forSignal!.start],
       [beside, listener, { kind: "start", commandId: "start-beside", instanceId: "beside", variables: [] }]] as const).entries()) {
-      const deployed = await within("a deployment", ingress.registerDeployment({ deploymentRequestId: String(index), digest: String(index), program }));
+      const deployed = await within("a deployment", ingress.registerDeployment({ deploymentRequestId: String(index), label: null, digest: String(index), program }));
       assert.equal("deploymentId" in deployed && deployed.deploymentId, index + 1);
       const started = await within("a start", processes.start({ workflowId: id, program, config, population: { population, deploymentId: index + 1 }, start }));
       assert.equal(started.outcome, "committed");
@@ -887,7 +887,7 @@ test("a burst of thirty commands, past the ten unfinished Updates Temporal allow
   const deployed = new Map<Order, Readonly<{ deploymentId: number; program: JsonValue }>>();
   for (const order of Object.values(Order)) {
     const program = await orderProgram(order);
-    const answer = await ingress.registerDeployment({ deploymentRequestId: `${population}:${order}`, digest: order, program });
+    const answer = await ingress.registerDeployment({ deploymentRequestId: `${population}:${order}`, label: null, digest: order, program });
     assert.ok("deploymentId" in answer, JSON.stringify(answer));
     deployed.set(order, { deploymentId: answer.deploymentId, program });
   }
@@ -945,7 +945,7 @@ async function forgetful(label: string, ledger: number, rolloverEvents: number) 
   const ingress = await createdPopulation(environment.client, taskQueue, population, config,
     { rolloverEvents, continuationBytes: restingIngressBytes(frame, emptyIngress) + answerReserve(frame) + ledger });
   const program = await orderProgram(Order.GoesOn);
-  const deployed = await ingress.registerDeployment({ deploymentRequestId: "orders", digest: "d", program });
+  const deployed = await ingress.registerDeployment({ deploymentRequestId: "orders", label: null, digest: "d", program });
   assert.ok("deploymentId" in deployed, JSON.stringify(deployed));
   const { deploymentId } = deployed;
   /** Starts an instance that waits for the Message of order 0. */

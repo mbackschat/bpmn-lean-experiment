@@ -182,6 +182,7 @@ import { RegistrationOrder } from "./registration-order.js";
 import {
   deploymentConditionalStartsQuery,
   deploymentMessageStartsQuery,
+  deploymentLabelQuery,
   deploymentProgramQuery,
   deploymentSignalStartsQuery,
   deploymentSummaryQuery,
@@ -610,7 +611,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
         const { deploymentId } = settled.answer;
         admission = holdingRoom(frame, state, settled.state);
         try {
-          await activities.startDeployment({ population: args.population, deploymentId, program: request.program, summary: settled.summary });
+          await activities.startDeployment({ population: args.population, deploymentId, label: request.label, program: request.program, summary: settled.summary });
         } finally {
           admission = frame;
         }
@@ -661,6 +662,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       const conflict = configurationConflict(args.config, request.config);
       if (conflict !== null) throw rejection(conflict);
       if (canonicalBytes(request.program) > chainCapacity.programBytes) throw rejection(capacityCode(CapacityBound.Program));
+      if (canonicalBytes(request.label) > chainCapacity.stimulusBytes) throw rejection(capacityCode(CapacityBound.Stimulus));
       const received = readOrRefusal("malformed-program", () => kernel.decodeProgram(request.program));
       if ("refused" in received) throw rejection(received.refused);
       if (!port.publishedWithinBound(received.read)) {
@@ -962,6 +964,7 @@ export function createRunDeployment<P, S, I, M>(
   return async (args) => {
     const program = kernel.decodeProgram(args.program);
     setHandler(deploymentProgramQuery, (): JsonValue => args.program);
+    setHandler(deploymentLabelQuery, () => args.label);
     setHandler(deploymentSummaryQuery, () => args.summary);
     setHandler(deploymentSignalStartsQuery, (address, variables) => ({
       receivers: port.signalStartReceivers(program, args.deploymentId, address, variables),

@@ -12,6 +12,7 @@ import type {
   PopulationRefusal,
   PopulationResult,
   PopulationScope,
+  LabelledDeployment,
   RegisteredDeployment,
   RegistrationAnswer,
 } from "./population-contract.js";
@@ -231,6 +232,10 @@ export interface PopulationHost {
    * registration's answer: the Workflow alone does not tell a deployment from one refused after its Workflow started.
    */
   registered(deploymentId: number): Promise<RegisteredDeployment | null>;
+  /** The ordinals of every registered deployment in deploy order, a lost one included: the ingress alone tells them. */
+  deploymentIds(): Promise<readonly number[]>;
+  /** As `registered`, with the label in place of the program. */
+  labelled(deploymentId: number): Promise<LabelledDeployment | null>;
   /**
    * Submits a command in the population scenario contract's form, `kind` its step kind; its answer once it settled, or
    * the ingress's refusal before acceptance. Refused for good while an earlier sending could not be looked for, it fails

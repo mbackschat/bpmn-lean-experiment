@@ -50,7 +50,7 @@ async function timed(cycle: string) {
   let name: TimerName = { population: queue, deploymentId: 0, startEvent: "Start" };
   let deployedAtMs = 0;
   const deploy = async (request: string): Promise<void> => {
-    const answer = await population.registerDeployment({ deploymentRequestId: request, digest: request, program });
+    const answer = await population.registerDeployment({ deploymentRequestId: request, label: null, digest: request, program });
     if (!("deploymentId" in answer)) throw new Error(`deployment refused: ${answer.refused}`);
     if (request === "v1") {
       name = { ...name, deploymentId: answer.deploymentId };

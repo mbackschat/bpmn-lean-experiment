@@ -45,7 +45,7 @@ const program = await model(user("U"), flows(["Start", "U"], ["U", "End"]));
 /** The population `name` on `queue` with one deployment, and its ingress. */
 async function begun(queue: string, name: string) {
   const population = await createdPopulation(environment.client, queue, name, config);
-  const deploy = (id: string) => population.registerDeployment({ deploymentRequestId: id, digest: id, program });
+  const deploy = (id: string) => population.registerDeployment({ deploymentRequestId: id, label: null, digest: id, program });
   assert.ok("deploymentId" in await deploy("first"));
   return { population, deploy, ingress: environment.client.workflow.getHandle(populationIngressWorkflowId(name)) };
 }
@@ -104,7 +104,7 @@ test("a deployment that nobody can replay carries no mark, and the ingress tells
   const processes = new ProcessClient(environment.client, queue);
   const population = await createdPopulation(environment.client, queue, `standing-mute-${randomUUID()}`, config);
   await servedBy(environment.nativeConnection, queue, [], async () => {
-    assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "receiver", digest: "receiver", program: await startedBy("message", "N") }));
+    assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "receiver", label: null, digest: "receiver", program: await startedBy("message", "N") }));
     assert.deepEqual(await population.standing(), []);
   });
   // A step counts as standing after one and a half times as long, fifteen minutes in earnest.
@@ -156,7 +156,7 @@ test("an Update a standing ingress never accepted is taken once it goes on, and 
       // The server refuses an Update from the third attempt on; this one comes during the second. A caller that waits on would
       // send it again to whatever Run there is, so this one gives up.
       const failure = await environment.client.withDeadline(Date.now() + 5_000, () => ingress.executeUpdate(registerDeploymentUpdate, {
-        updateId: "abandoned", args: [{ config, deploymentRequestId: "abandoned", digest: "abandoned", program }],
+        updateId: "abandoned", args: [{ config, deploymentRequestId: "abandoned", label: null, digest: "abandoned", program }],
       })).then(() => null, (error: unknown) => error);
       assert.ok(failure instanceof WorkflowUpdateRPCTimeoutOrCancelledError, `the caller gave up, and nobody refused it: ${String(failure)}`);
       assert.equal(await stageOf(ingress.workflowId, "abandoned"), admitted, "the server holds the Update, and the ingress did not accept it");
@@ -194,7 +194,7 @@ test("a population is known by its ingress's first Run over a Continue-as-New, a
   const first = await seen();
   assert.equal(first.firstRunId, firstRunId);
   await servedBy(environment.nativeConnection, queue, [], async () => {
-    assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "receiver", digest: "receiver", program: await startedBy("message", "N") }));
+    assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "receiver", label: null, digest: "receiver", program: await startedBy("message", "N") }));
     // A deployment alone never ends a Run by the override; reaching an instance does.
     await population.command("publish", { commandId: "m1", address: { name: "N" }, criteria: [], variables: [], mode: "any" });
     await until("the next Run", async () => (await ingress.describe()).runId, (runId) => runId !== firstRunId);

@@ -29,6 +29,8 @@ export function diagnosedPopulation(population: Population, reportFailure: (erro
     deployment: (deploymentRequestId) => diagnosed(() => population.deployment(deploymentRequestId)),
     deployments: () => diagnosed(() => population.deployments()),
     registered: (deploymentId) => diagnosed(() => population.registered(deploymentId)),
+    deploymentIds: () => diagnosed(() => population.deploymentIds()),
+    labelled: (deploymentId) => diagnosed(() => population.labelled(deploymentId)),
     command: (kind, command) => diagnosed(() => population.command(kind, command)),
     result: (commandId) => diagnosed(() => population.result(commandId)),
     standing: () => diagnosed(() => population.standing()),

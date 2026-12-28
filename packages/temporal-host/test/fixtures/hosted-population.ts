@@ -88,7 +88,7 @@ export async function hosted(asReceiver: JsonValue = receiver, { config = extern
   };
   for (const role of ["R", "L"] as const) {
     const [deploymentId, program] = programs[role];
-    const deployed = await answer(calling(() => population.registerDeployment({ deploymentRequestId: role, digest: role, program })));
+    const deployed = await answer(calling(() => population.registerDeployment({ deploymentRequestId: role, label: null, digest: role, program })));
     assert.equal("deploymentId" in deployed && deployed.deploymentId, deploymentId);
     await start(role, role);
   }
@@ -122,7 +122,7 @@ export async function hosted(asReceiver: JsonValue = receiver, { config = extern
   /** Deploys a Process that the Message `N` starts. */
   const deployStarted = async (program?: JsonValue) => {
     program ??= await startedBy("message", "N");
-    const deployed = await answer(calling(() => population.registerDeployment({ deploymentRequestId: "D", digest: "D", program })));
+    const deployed = await answer(calling(() => population.registerDeployment({ deploymentRequestId: "D", label: null, digest: "D", program })));
     assert.equal("deploymentId" in deployed ? deployed.deploymentId : deployed.refused, 3);
   };
   return { atShard, temporal, publish, broadcast, deliver, answer, start, startUntasked, closeUntasked, rollOver, touch, deployStarted,

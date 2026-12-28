@@ -116,7 +116,7 @@ async function replay(relativePath: string, document: PopulationScenarioDocument
     const program = sources[next] as JsonValue;
     const definitionRef = order[next] as string;
     const deploymentRequestId = `${name}:${String(next)}`;
-    const answer = await population.registerDeployment({ deploymentRequestId, digest: definitionRef, program });
+    const answer = await population.registerDeployment({ deploymentRequestId, label: null, digest: definitionRef, program });
     // The registry records the digest and the answer the caller received, deploy time included, across the start Activity's await.
     assert.deepEqual(await population.deployment(deploymentRequestId), { deploymentRequestId, digest: definitionRef, answer }, `${relativePath}: deployment ${deploymentRequestId}`);
     if ("deploymentId" in answer) deployed.set(definitionRef, { deploymentId: answer.deploymentId, program });
@@ -213,7 +213,7 @@ test("a population start onto a directly started chain of its instance identity 
   const program = JSON.parse(JSON.stringify(input.program)) as JsonValue;
   const name = `population-${randomUUID()}`;
   const population = await createdPopulation(environment.client, taskQueue, name, config);
-  const deployed = await population.registerDeployment({ deploymentRequestId: name, digest: "timer-start-event", program });
+  const deployed = await population.registerDeployment({ deploymentRequestId: name, label: null, digest: "timer-start-event", program });
   if (!("deploymentId" in deployed)) throw new Error(`deployment refused: ${deployed.refused}`);
   const startEvent = "TimerStart_PT1S";
   const dueMs = deployed.deployedAtMs + 1_000;

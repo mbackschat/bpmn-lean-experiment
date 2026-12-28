@@ -22,7 +22,7 @@ const { populationIngressWorkflowId } = await load("population-address") as type
 const config: HostConfig = { scheduling: "durable" as HostConfig["scheduling"], historyEventBudget: null };
 const ingressId = populationIngressWorkflowId("P");
 const program = await startedBy("message", "S");
-const request = { deploymentRequestId: "r", digest: "d", program };
+const request = { deploymentRequestId: "r", label: null, digest: "d", program };
 const message = (commandId: string) => ({ commandId, address: { name: "Nobody" }, criteria: [], variables: [], mode: "executionsOnly" });
 
 /** The host on the stand-in; `scheduler` decides which answers are lost. */

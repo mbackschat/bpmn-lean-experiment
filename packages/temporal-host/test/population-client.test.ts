@@ -74,7 +74,7 @@ const rejected = (code: string): Error =>
 const conflict = "host.population.configurationConflict";
 /** What the ingress refuses only for the moment: its queue, waiting hand-offs or its room at rest or while it rolls over. */
 const passing = ["host.population.queueFull", "host.population.handOffsWaiting", "host.capacity.continuation"];
-const deployment = { deploymentRequestId: "d", digest: "d", program: {} };
+const deployment = { deploymentRequestId: "d", label: null, digest: "d", program: {} };
 
 const notTaken = (code: string) => (error: unknown): boolean => error instanceof NotTakenError && error.code === code;
 

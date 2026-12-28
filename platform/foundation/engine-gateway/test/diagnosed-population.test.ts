@@ -23,7 +23,7 @@ test("every call of a population that nobody created says so", async () => {
   await assert.rejects(population.deployment("request"), gone);
   await assert.rejects(population.command("publish", command), gone);
   await assert.rejects(population.result("c"), gone);
-  await assert.rejects(population.registerDeployment({ deploymentRequestId: "request", digest: "digest", program: {} }), gone);
+  await assert.rejects(population.registerDeployment({ deploymentRequestId: "request", label: null, digest: "digest", program: {} }), gone);
   assert.deepEqual(reported, [], "who made the call reports its failure");
 });
 

@@ -382,10 +382,12 @@ test("a population refuses a deployment program or a command past its byte bound
   const population = host.createPopulation("P", external);
   const programOf = async (pad: number) => fx.cibProgram(fx.sizingModel(1, [], pad));
   const base = canonicalBytes(await programOf(0));
-  assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "fits", digest: "fits",
+  assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "fits", label: null, digest: "fits",
     program: await programOf(chainCapacity.programBytes - base) }));
-  assert.deepEqual(await population.registerDeployment({ deploymentRequestId: "over", digest: "over",
+  assert.deepEqual(await population.registerDeployment({ deploymentRequestId: "over", label: null, digest: "over",
     program: await programOf(chainCapacity.programBytes - base + 1) }), { refused: "host.capacity.program" });
+  assert.deepEqual(await population.registerDeployment({ deploymentRequestId: "named", label: "l".repeat(chainCapacity.stimulusBytes), digest: "named",
+    program: await programOf(0) }), { refused: "host.capacity.stimulus" });
   const broadcast = (characters: number, top: number) => ({
     kind: "broadcast", commandId: "b", address: { kind: "named", name: "S" },
     variables: [...["v1", "v2", "v3", "v4"].map((name) => ({ name, value: fx.pad(fx.padLengths(characters), name) })),
@@ -422,10 +424,10 @@ test("a deployment or start whose element identifier passes its byte bound is re
     { outcome: "rejected", code: "host.capacity.elementIdentifier", revision: null });
   assert.equal(await refused.observation(workflowId), null);
   const population = fresh().createPopulation("P", external);
-  assert.deepEqual(await population.registerDeployment({ deploymentRequestId: "over", digest: "over", program: over }),
+  assert.deepEqual(await population.registerDeployment({ deploymentRequestId: "over", label: null, digest: "over", program: over }),
     { refused: "host.capacity.elementIdentifier" });
   assert.equal(await population.deployment("over"), null, "the refusal recorded nothing");
-  const deployed = await population.registerDeployment({ deploymentRequestId: "fits", digest: "fits", program: fits });
+  const deployed = await population.registerDeployment({ deploymentRequestId: "fits", label: null, digest: "fits", program: fits });
   assert.ok("deploymentId" in deployed && deployed.deploymentId === 1, "the refusal took no ordinal");
 });
 
@@ -644,7 +646,7 @@ test("an instance that a deferred hand-off starts of the very deployment that fr
   const last = (knob: number) => fill(6, [...fx.sizingVariables(["fixed"], 15_000), { name: "last", value: fx.pad(fx.padLengths(knob), "last") }]);
   const throwing = async (host: MemoryProcessHost) => assert.equal((await host.command(workflowId, thrown)).outcome, "committed");
   const deploying = async (population: PopulationHost) => {
-    const deployed = await population.registerDeployment({ deploymentRequestId: "fillable", digest: "fillable", program });
+    const deployed = await population.registerDeployment({ deploymentRequestId: "fillable", label: null, digest: "fillable", program });
     assert.equal("deploymentId" in deployed ? deployed.deploymentId : deployed.refused, deploymentId);
   };
   const filled = async (host: MemoryProcessHost) => {

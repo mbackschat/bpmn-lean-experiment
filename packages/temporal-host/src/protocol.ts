@@ -126,6 +126,8 @@ export const populationStandingQuery = defineQuery<IngressStanding | null>("popu
 export const populationBacklogQuery = defineQuery<number | null>("populationBacklog");
 
 export const deploymentProgramQuery = defineQuery<JsonValue>("program");
+/** What the deployment was registered with to be told by (`DeploymentArgs.label`), which spares a reader the program. */
+export const deploymentLabelQuery = defineQuery<JsonValue>("label");
 /** The deployment's registered summary (`DeploymentArgs.summary`). */
 export const deploymentSummaryQuery = defineQuery<Wire>("summary");
 /** An order to a Timer start's driver, answered at once whether it is taken or not. */

@@ -63,6 +63,7 @@ import type {
   PopulationResult,
   PopulationScope,
   RegisteredAnswer,
+  LabelledDeployment,
   RegisteredDeployment,
   UnsettledEmit,
 } from "./population-contract.js";
@@ -102,11 +103,11 @@ interface Chain<P, S> {
   carry: HeldCarry;
 }
 
-/** One population of the memory host: its chain configuration, its driver and each registered deployment's wire program. */
+/** One population of the memory host: its chain configuration, its driver and each registered deployment's wire program and label. */
 interface HeldPopulation<P, S, M> {
   readonly config: HostConfig;
   readonly driver: MemoryPopulation<P, S, M>;
-  readonly programs: Map<number, { readonly wire: JsonValue; readonly bytes: number }>;
+  readonly programs: Map<number, { readonly wire: JsonValue; readonly bytes: number; readonly label: JsonValue }>;
 }
 
 export interface MemoryProcessHostOptions {
@@ -282,6 +283,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         const conflict = conflicting(recorded);
         if (conflict !== null) return conflict;
         if (canonicalBytes(request.program) > chainCapacity.programBytes) return { refused: capacityCode(CapacityBound.Program) };
+        if (canonicalBytes(request.label) > chainCapacity.stimulusBytes) return { refused: capacityCode(CapacityBound.Stimulus) };
         const received = readOrRefusal("malformed-program", () => this.port.decodeProgram(request.program));
         if ("refused" in received) return received;
         const program = received.read;
@@ -291,7 +293,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
         const refusal = this.port.admit(program);
         const answer = driver.deploy(request.deploymentRequestId, request.digest,
           refusal === null ? program : { refused: refusal }, this.now(),
-          (deploymentId) => { programs.set(deploymentId, { wire: request.program, bytes: canonicalBytes(request.program) }); });
+          (deploymentId) => { programs.set(deploymentId, { wire: request.program, bytes: canonicalBytes(request.program), label: request.label }); });
         if (!("refused" in answer)) return answer;
         const known = recorded();
         return unlessNotTaken<RegisteredAnswer>(Refuser.Ingress, { ...answer, ...(known === null ? {} : { earlier: known }) });
@@ -307,6 +309,11 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       registered: async (deploymentId): Promise<RegisteredDeployment | null> => {
         const program = this.#populations.get(name)?.programs.get(deploymentId);
         return program === undefined ? null : { deploymentId, program: program.wire };
+      },
+      deploymentIds: async (): Promise<readonly number[]> => registeredDeploymentIds(held().driver.ingress),
+      labelled: async (deploymentId): Promise<LabelledDeployment | null> => {
+        const deployment = this.#populations.get(name)?.programs.get(deploymentId);
+        return deployment === undefined ? null : { deploymentId, label: deployment.label };
       },
       command: async (kind, command): Promise<CommandAnswer | PopulationRefusal> => {
         const { driver } = held();

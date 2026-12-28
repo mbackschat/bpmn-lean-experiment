@@ -83,7 +83,7 @@ test(`${String(size)} instances that start at once in one process all register, 
   const population = `crowd-${randomUUID()}`;
   const ingress = await createdPopulation(environment.client, taskQueue, population, config);
   const program = await orderProgram(Order.Recalled);
-  const deployed = await ingress.registerDeployment({ deploymentRequestId: "orders", digest: "orders", program });
+  const deployed = await ingress.registerDeployment({ deploymentRequestId: "orders", label: null, digest: "orders", program });
   assert.ok("deploymentId" in deployed, JSON.stringify(deployed));
   const { deploymentId } = deployed;
   const orders = orderInstances(0, size).map((order) => ({ ...order, id: `crowded-start-${order.instanceId}-${randomUUID()}` }));
