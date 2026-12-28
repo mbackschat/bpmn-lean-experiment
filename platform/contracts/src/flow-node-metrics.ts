@@ -36,6 +36,11 @@ export type FlowNodeMetricsSnapshot = DeepReadonly<{
      * state and the engine can tell no more. While it is not 0, every count in `flowNodes` is incomplete.
      */
     withoutSteps: number;
+    /**
+     * How many of the instances were started a short time ago and add no steps, because these were never read yet. They
+     * are not among the `stopped` ones, since nobody knows. While it is not 0, every count in `flowNodes` is incomplete.
+     */
+    notYetCounted: number;
   };
   flowNodes: FlowNodeMetric[];
 }>;

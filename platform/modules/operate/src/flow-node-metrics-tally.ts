@@ -31,6 +31,7 @@ export class FlowNodeMetricsTally {
   readonly #stopped: Record<ProcessStop, number>;
   #instances: number;
   #withoutSteps: number;
+  #notYetCounted = 0;
 
   constructor(totals: StepTotals = noStepTotals) {
     this.#instances = totals.instances;
@@ -47,6 +48,12 @@ export class FlowNodeMetricsTally {
     else this.#addSteps(steps, stopped === null ? "running" : "stopped");
   }
 
+  /** Adds an instance whose steps nobody has read yet: it is one of the population and adds nothing else. */
+  addUnread(): void {
+    this.#instances += 1;
+    this.#notYetCounted += 1;
+  }
+
   result(definition: DeployedDefinitionVersion): Extract<FlowNodeMetricsResult, { kind: typeof FlowNodeMetricsResultKind.Available }> {
     const result = decodeFlowNodeMetricsResult({
       kind: FlowNodeMetricsResultKind.Available,
@@ -57,6 +64,7 @@ export class FlowNodeMetricsTally {
           label: "allRetainedEvidence",
           stopped: { ...this.#stopped },
           withoutSteps: this.#withoutSteps,
+          notYetCounted: this.#notYetCounted,
         },
         flowNodes: publicMetrics(this.#metrics),
       },

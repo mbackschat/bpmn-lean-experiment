@@ -22,6 +22,8 @@ The ordinal-0023 migration admits the projection status `endedOutside`, for an i
 
 The ordinal-0032 migration adds the [stored sums of the step metrics](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#stored-sums-of-the-step-metrics), so that finished instances cost an answer nothing. Local databases take the same tables with their epoch 9; those of epochs 6 to 8 are upgraded when they are opened. `replaceStepContribution` holds the arithmetic for both stores.
 
+The ordinal-0033 migration stores when an instance is registered, by the database's clock. The metrics need it to tell an instance that is [not counted yet](../../../docs/kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#platform-consumption) from one that recovery cannot read.
+
 ## Quick start
 
 ```sh

@@ -52,8 +52,11 @@ export function stoppedInstanceTexts({ population: { stopped } }: FlowNodeMetric
 }
 
 /** That every step number leaves instances out, `null` while none does. */
-export function missingStepsText({ population: { withoutSteps } }: FlowNodeMetricsSnapshot): string | null {
-  if (withoutSteps === 0) return null;
-  const instances = withoutSteps === 1 ? "1 stopped Process instance" : `${withoutSteps} stopped Process instances`;
-  return `Every number below is incomplete: it leaves out ${instances}, whose steps could not be read in full before the end.`;
+export function missingStepsText({ population: { withoutSteps, notYetCounted } }: FlowNodeMetricsSnapshot): string | null {
+  const instances = (count: number, which: string) => `${count} ${which} Process instance${count === 1 ? "" : "s"}`;
+  const leftOut = [
+    ...(withoutSteps === 0 ? [] : [`${instances(withoutSteps, "stopped")}, whose steps could not be read in full before the end`]),
+    ...(notYetCounted === 0 ? [] : [`${instances(notYetCounted, "new")}, whose steps have not been read yet`]),
+  ];
+  return leftOut.length === 0 ? null : `Every number below is incomplete: it leaves out ${leftOut.join(", and ")}.`;
 }

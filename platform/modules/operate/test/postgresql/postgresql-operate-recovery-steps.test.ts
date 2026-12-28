@@ -403,7 +403,7 @@ if (baseUrl === undefined) {
     assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence), []);
 
     await observeExecution(runtime, exact, firstPage());
-    assert.equal(await counted(), "unavailable", "it can be read again, and its steps were not yet");
+    assert.deepEqual(await counted(), [0, 0, 0], "it can be read again, and its steps were not yet");
     await observeOccurrence(runtime, exact, occurrenceFirstPage());
     assert.deepEqual(await counted(), [0, 0, 2]);
 
@@ -445,7 +445,10 @@ if (baseUrl === undefined) {
         textKeys(await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, 10)),
       ];
     };
-    const metrics = async () => (await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 60_000 }).read(definition)).kind;
+    const notYetCounted = async () => {
+      const answer = await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 60_000 }).read(definition);
+      return answer.kind === "available" && answer.read.value.kind === "available" ? answer.read.value.snapshot.population.notYetCounted : answer.kind;
+    };
     await observeExecution(runtime, exact, firstPage());
     const read = await prepareOccurrence(runtime, exact, occurrenceFirstPage());
     assert.equal(await observationOf(exact), "active");
@@ -453,10 +456,10 @@ if (baseUrl === undefined) {
     await observeExecution(runtime, exact, { ...headOnlyPage(2, false), current: { ...current(2), stopped: "stoppedByEngine" } });
     assert.equal(await observationOf(exact), "closed");
     assert.deepEqual(await candidates(), [[], [processInstanceId]]);
-    assert.equal(await metrics(), "unavailable");
+    assert.equal(await notYetCounted(), 1);
     await runtime.transaction(read);
     assert.deepEqual(await candidates(), [[], []]);
-    assert.equal(await metrics(), "available");
+    assert.equal(await notYetCounted(), 0);
 
     await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET observation = 'active'" });
     assert.deepEqual(await candidates(), [[processInstanceId], [processInstanceId]]);

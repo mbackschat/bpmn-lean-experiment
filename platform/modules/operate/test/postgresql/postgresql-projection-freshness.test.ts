@@ -144,7 +144,7 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("one metrics statement includes a registration committed after cut H and fails closed", async () => {
+  test("one metrics statement includes a registration committed after cut H and says that its steps are not counted yet", async () => {
     await resetOperateDatabase(runtime);
     const first = await register(runtime, registration.instance.processInstanceId);
     await observeComplete(runtime, first);
@@ -159,10 +159,18 @@ if (baseUrl === undefined) {
 
     await register(runtime, "Instance_H_plus_1");
     const afterRegistration = await reader.read(registration.instance.definition);
-    assert.equal(afterRegistration.kind, PostgresqlProjectionReadKind.Unavailable);
+    assert.deepEqual(notYetCounted(afterRegistration), [2, 1, 2], "the steps of the first one stay");
+
+    for (const [registeredAt, why] of [["0", "it is not new any more"], ["NULL", "it is from before the time was stored"]] as const) {
+      await runtime.query({
+        text: `UPDATE bpmn_platform.operate_process_instances SET registered_at_epoch_ms = ${registeredAt} WHERE process_instance_id = $1`,
+        values: [new TextEncoder().encode("Instance_H_plus_1")],
+      });
+      assert.equal((await reader.read(registration.instance.definition)).kind, PostgresqlProjectionReadKind.Unavailable, why);
+    }
   });
 
-  test("metrics uses one query and refuses missing publications or expired active evidence", async () => {
+  test("metrics uses one query, leaves out a closed instance that nobody read, and refuses expired active evidence", async () => {
     await resetOperateDatabase(runtime);
     const definition = {
       ...structuredClone(registration.instance.definition),
@@ -180,7 +188,7 @@ if (baseUrl === undefined) {
       maxAgeMs: 60_000,
     });
     const allTerminal = await reader.read(definition);
-    assert.equal(allTerminal.kind, PostgresqlProjectionReadKind.Unavailable);
+    assert.deepEqual(notYetCounted(allTerminal), [1, 1, 0]);
     assert.equal(queryCount, 1);
     assert.equal((await runtime.query({ text: "SELECT 1 AS value" })).rows[0]?.value, 1);
 
@@ -395,7 +403,7 @@ if (baseUrl === undefined) {
       return read.read.value.snapshot.flowNodes.map(({ elementId, running, completed }) => [elementId, running, completed]);
     };
     await observeExecution(runtime, exact, firstPage());
-    assert.equal(await metrics(), PostgresqlProjectionReadKind.Unavailable, "nothing is known of its steps");
+    assert.deepEqual(await metrics(), [], "nothing is known of its steps");
     await observeOccurrence(runtime, exact, occurrenceFirstPage());
     const before = [["StartEvent_1", 0, 1], ["Task_1", 1, 0]];
     assert.deepEqual(await metrics(), before);
@@ -614,6 +622,13 @@ async function registerDefinition(
   const ordinal = await new PostgresqlProcessInstanceRepository(runtime)
     .recordConfirmed({ instance, locator });
   return { ordinal, instance, locator, observation: "active" };
+}
+
+/** The population, how many of it are not counted yet, and the number of steps, or why there is no answer. */
+function notYetCounted(read: Awaited<ReturnType<PostgresqlFlowNodeMetricsReader["read"]>>) {
+  if (read.kind !== PostgresqlProjectionReadKind.Available || read.read.value.kind !== FlowNodeMetricsResultKind.Available) return read.kind;
+  const { population, flowNodes } = read.read.value.snapshot;
+  return [population.processInstances, population.notYetCounted, flowNodes.length];
 }
 
 /** The statistics without the time they were read at. */
