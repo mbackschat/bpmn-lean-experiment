@@ -278,17 +278,19 @@ export const framesModel = growing("Frames", `<bpmn:userTask id="Spawn">
 
 /**
  * Members: Parallel Multi-Instance Sub-Process instances, each holding a Conditional Intermediate Catch Event on the
- * instance's own `loopCounter` that never becomes true, so the one element `SWait` has an open item in each instance's
- * scope occurrence. The probe writes `loopCounter` from the first member's catch: the write belongs to that instance's
- * scope occurrence, whose one item the element index's key range for it finds among the N of the element.
+ * instance's own Property that never becomes true, so the one element `SWait` has an open item in each instance's scope
+ * occurrence. The probe writes the Property from the first member's catch: the Sub-Process declares it, so the write
+ * belongs to that instance's scope occurrence, whose one item the element index's key range for it finds among the N of
+ * the element.
  */
 export const elementsModel = growing("Elements",
   `<bpmn:subProcess id="Spawn">
+      <bpmn:property id="Property_Own" />
       ${parallel(members)}
       <bpmn:startEvent id="SStart" />
       <bpmn:intermediateCatchEvent id="SWait">
-        <bpmn:conditionalEventDefinition camunda:variableName="loopCounter">
-          <bpmn:condition xsi:type="bpmn:tFormalExpression">\${loopCounter == 1000}</bpmn:condition>
+        <bpmn:conditionalEventDefinition camunda:variableName="Property_Own">
+          <bpmn:condition xsi:type="bpmn:tFormalExpression">\${Property_Own == 1000}</bpmn:condition>
         </bpmn:conditionalEventDefinition>
       </bpmn:intermediateCatchEvent>
       <bpmn:endEvent id="SEnd" />

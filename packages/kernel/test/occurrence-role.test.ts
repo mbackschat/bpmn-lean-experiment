@@ -53,8 +53,8 @@ const succeed = (commandId: string, occurrence: Json): Json =>
   ({ kind: "effectResult", commandId, occurrence, outcome: { kind: "success", outputs: [] } });
 const retry = (commandId: string, occurrence: Json): Json =>
   ({ kind: "command", commandId, occurrence, action: { kind: "retryIncident", generation: 1 } });
-const setLoopCounter = (commandId: string, occurrence: Json): Json => ({
-  kind: "command", commandId, occurrence, action: { kind: "setVariables", values: [{ name: "loopCounter", value: { kind: "integer", value: 7 } }] },
+const setItem = (commandId: string, occurrence: Json): Json => ({
+  kind: "command", commandId, occurrence, action: { kind: "setVariables", values: [{ name: "item", value: { kind: "string", value: "z" } }] },
 });
 
 type Trace = ReadonlyArray<Json>;
@@ -104,18 +104,18 @@ test("an instance's incident is retried by the instance's identity and never by 
 });
 
 test("a variable command addressed to the body acts from the body's scope, one addressed to an instance from the instance's", () => {
-  const toInstance = run([start, setLoopCounter("to-instance", instance)]);
+  const toInstance = run([start, setItem("to-instance", instance)]);
   assert.deepEqual(rootVariables(toInstance), ["items=a,b"]);
   assert.deepEqual(scopes(toInstance), [
     "multiInstanceBody:1 nrOfActiveInstances=2 nrOfCompletedInstances=0 nrOfInstances=2",
-    "multiInstanceInstance:1 item=a loopCounter=7",
+    "multiInstanceInstance:1 item=z loopCounter=0",
     "multiInstanceInstance:2 item=b loopCounter=1",
   ]);
-  const toBody = run([start, setLoopCounter("to-body", body)]);
+  const toBody = run([start, setItem("to-body", body)]);
   assert.deepEqual(outcomes(toBody), ["start:committed", "to-body:committed"]);
-  // The body's scope holds no `loopCounter`, so the write goes outward to the instance root (`undeclaredWrite =
-  // atInstanceRoot`, `cibseven-2.2.0`'s reading), and no instance's own counter changes.
-  assert.deepEqual(rootVariables(toBody), ["items=a,b", "loopCounter=7"]);
+  // The body's scope holds no `item`, so the write goes outward to the instance root (`undeclaredWrite =
+  // atInstanceRoot`, `cibseven-2.2.0`'s reading), and no instance's own item changes.
+  assert.deepEqual(rootVariables(toBody), ["item=z", "items=a,b"]);
   assert.deepEqual(scopes(toBody), [
     "multiInstanceBody:1 nrOfActiveInstances=2 nrOfCompletedInstances=0 nrOfInstances=2",
     "multiInstanceInstance:1 item=a loopCounter=0",
