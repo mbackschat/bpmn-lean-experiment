@@ -419,7 +419,7 @@ type PublicInstanceSearch = DeepReadonly<{
   startedByEngine: number;
   /** Instances that could not be asked yet whether their start went through; they stand in no other number. */
   undecided: number;
-  /** What else stands at the engine's address and is no instance of it, of the last day that was searched. */
+  /** What else stands at the engine's address and is no instance of it, of the last two days that were searched. */
   foreign: number;
 }>;
 ```
@@ -438,7 +438,7 @@ Instances that a Timer start or a signal of the engine began have no record here
 
 How far the search came stands in the same database. A restored database therefore goes on from its own older time and finds what began since; a database without that time, as after the update that brings the search, searches everything that Temporal still keeps.
 
-- In shared mode the recovery Workers begin a round every ten minutes. A round looks ten minutes behind the one before, because Temporal's list can lack what began just now, and one round a day looks back a whole day.
+- In shared mode the recovery Workers begin a round every ten minutes. A round looks ten minutes behind the one before, because Temporal's list can lack what began just now. One round a day looks back two days, twice the time between two of them, so that a list or a clock that is up to a day behind hides nothing.
 - An instance that began less than ten minutes ago is neither asked nor told until then, so that a start whose record is just being written is no alarm.
 - An instance whose start cannot be told, as while no engine Worker runs it, is asked again in every round. It holds back neither the round nor the time.
 - `looking` is true until the first round came through, after a round without an answer or at another engine, and when no round came through for 30 minutes, as right after a restore or while no recovery Worker runs.

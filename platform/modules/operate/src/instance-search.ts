@@ -8,8 +8,14 @@ import type { EnginePopulationService } from "./engine-population.js";
 /** How often a round begins, and how far it looks back behind the one before, since Temporal's list may lack what began just now. */
 export const instanceSearchEveryMs = 600_000;
 
-/** Once in this time a round looks back as far, for a list that was behind for longer and for clocks that differ. */
+/** Once in this time a round looks back further, and so late the engine is asked again for an instance that is told. */
 const dailyMs = 86_400_000;
+
+/**
+ * How far that round looks back, for a list that was behind and for clocks that differ. Twice the time between two of them, or
+ * what is listed late and began shortly before one of them would be left out by it and by the next.
+ */
+const dailyBackMs = 2 * dailyMs;
 
 /** After this time without a completed round the search is behind, as after the store was restored or while no recovery Worker runs. */
 const behindMs = 3 * instanceSearchEveryMs;
@@ -33,7 +39,7 @@ export type InstanceSearchState = Readonly<{
   /** The beginning of the last round that came through: each instance that began before is recorded or has a row here. */
   searchedToEpochMs: number | null;
   dailyAtEpochMs: number | null;
-  /** Of the last round that looked back a day or further. */
+  /** Of the last round that looked back two days or further. */
   foreign: number;
   /** No round came through since the search began, or since the engine was not the known one or gave no answer. */
   away: boolean;
@@ -178,7 +184,7 @@ export class InstanceSearchService {
       found.push({ processInstanceId, definition, deploymentId, asksAtEpochMs: young ? Math.min(startedAtEpochMs, nowEpochMs) + instanceSearchEveryMs : nowEpochMs });
     }
     if (next !== null) return { found, state: { ...state, round: { ...round, page: next, foreign }, restsUntilEpochMs: nowEpochMs } };
-    const daily = round.fromEpochMs === null || round.fromEpochMs <= round.beganAtEpochMs - dailyMs;
+    const daily = round.fromEpochMs === null || round.fromEpochMs <= round.beganAtEpochMs - dailyBackMs;
     return { found, state: {
       ...state, searchedToEpochMs: round.beganAtEpochMs, away: false, round: null, restsUntilEpochMs: nowEpochMs,
       ...daily ? { dailyAtEpochMs: round.beganAtEpochMs, foreign } : {},
@@ -241,7 +247,7 @@ function roundIsDue({ round, away, searchedToEpochMs }: InstanceSearchState, now
 function begunRound({ searchedToEpochMs, dailyAtEpochMs }: InstanceSearchState, nowEpochMs: number): InstanceSearchRound {
   const back = searchedToEpochMs === null ? null : Math.min(searchedToEpochMs, nowEpochMs) - instanceSearchEveryMs;
   const daily = dailyAtEpochMs === null || nowEpochMs - dailyAtEpochMs >= dailyMs;
-  return { beganAtEpochMs: nowEpochMs, fromEpochMs: back === null ? null : Math.max(0, daily ? Math.min(back, nowEpochMs - dailyMs) : back), page: null, foreign: 0 };
+  return { beganAtEpochMs: nowEpochMs, fromEpochMs: back === null ? null : Math.max(0, daily ? Math.min(back, nowEpochMs - dailyBackMs) : back), page: null, foreign: 0 };
 }
 
 /** The definition a start retains, `null` for one of another form, which another client's Workflow may have. */

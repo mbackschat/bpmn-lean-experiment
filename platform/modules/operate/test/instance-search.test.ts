@@ -84,7 +84,7 @@ test("an installation without a time searches everything, and each instance with
   assert.deepEqual([(await state())?.searchedToEpochMs, (await state())?.restsUntilEpochMs], [at.now, at.now + 10 * minute]);
 });
 
-test("a time that a backup put back finds what began since, and the rounds look back ten minutes, one a day a whole day", async () => {
+test("a time that a backup put back finds what began since, and the rounds look back ten minutes, one a day two whole days", async () => {
   const { at, repository, round, told, state } = platform();
   await round();
   const backup = (await state())!;
@@ -105,7 +105,19 @@ test("a time that a backup put back finds what began since, and the rounds look 
   at.listed.length = 0;
   await repository.write((await repository.read()).revision, { state: { ...(await state())!, searchedToEpochMs: at.now - 10 * minute } });
   await round();
-  assert.deepEqual(at.listed, [at.now - day]);
+  assert.deepEqual(at.listed, [at.now - 2 * day]);
+});
+
+test("an instance that Temporal lists hours late is found, whenever in the day it began", async () => {
+  const { at, round, told } = platform();
+  const all: Listed[] = [];
+  for (let rounds = 0; rounds < 3 * 24 * 6 + 1; rounds += 1) {
+    if (rounds < 2 * 24 * 6) all.push(direct(`began-${String(rounds)}`, at.now - minute));
+    at.held = all.filter(({ startedAtEpochMs }) => startedAtEpochMs <= at.now - 6 * 60 * minute);
+    await round();
+    at.now += 10 * minute;
+  }
+  assert.deepEqual((await told()).versions.map(({ instances }) => instances), [all.length]);
 });
 
 test("a round moves no time where Temporal shows another engine, before it or before its end, and none where it gives no answer", async () => {

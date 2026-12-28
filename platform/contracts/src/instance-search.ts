@@ -33,7 +33,7 @@ export type PublicInstanceSearch = DeepReadonly<{
   startedByEngine: number;
   /** Instances that could not be asked yet whether their start went through; they stand in no other number. */
   undecided: number;
-  /** What else stands at the engine's address and is no instance of it, of the last day that was searched. */
+  /** What else stands at the engine's address and is no instance of it, of the last two days that were searched. */
   foreign: number;
 }>;
 
