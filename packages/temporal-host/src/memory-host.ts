@@ -18,9 +18,10 @@
  * waits for one, a deferral included. It
  * drives no timers or Activities; a test that needs them uses the hosted witnesses. It has no Runs and answers every call
  * before the next, so it never refuses one for the Updates or the Event History of a Run (`host.capacity.updates`,
- * `host.capacity.updatesInFlight`, `host.capacity.history`). Nor does it join a repeat that a Run of Temporal joins by its
- * Update ID alone: it remembers a committed input only under a name of the form `inputUpdateId` makes of its content, and judges one
- * sent again under any other ID as a new input. A continuation drops the answers of refused
+ * `host.capacity.updatesInFlight`, `host.capacity.history`), nor does it need the Workflow's exception for an input that
+ * ends its instance, which it judges by the same bounds as every other. Nor does it join a repeat that a Run of Temporal
+ * joins by its Update ID alone: it remembers a committed input only under a name of the form `inputUpdateId` makes of its
+ * content, and judges one sent again under any other ID as a new input. A continuation drops the answers of refused
  * deliveries it has no room for; this host never continues, so once a chain answered more than the ledger's 1,024
  * deliveries, most of them refusals, it can hold fewer committed ones than the Workflow and take a larger input.
  */

@@ -102,6 +102,16 @@ test("a caller's input is fenced by the Run's history once the Run took somethin
   }
 });
 
+test("a Run is full for a caller's new input at its accepted count or at its history, not at the places its Updates take", () => {
+  const { callerHistoryEvents: events, updatesPerRun: updates } = chainCapacity;
+  assert.equal(capacity.fullRun(1, { ...quiet, updates: updates - 1, historyEvents: events - 1 }), null);
+  assert.equal(capacity.fullRun(1, { ...quiet, updates }), CapacityBound.Updates);
+  assert.equal(capacity.fullRun(1, { ...quiet, historyEvents: events }), CapacityBound.History);
+  assert.equal(capacity.fullRun(0, { ...quiet, historyEvents: events }), null, "a Run's first input is taken");
+  assert.equal(capacity.placeFence(chainCapacity.updatesInFlight - 1), null);
+  assert.equal(capacity.placeFence(chainCapacity.updatesInFlight), CapacityBound.UpdatesInFlight);
+});
+
 test("a text is cut to the bytes it takes in JSON, never inside a character", () => {
   assert.equal(capacity.textWithin("ab\"é😀", 100), "ab\"é😀");
   assert.equal(capacity.textWithin("ab\"é😀", 9), "ab\"é");

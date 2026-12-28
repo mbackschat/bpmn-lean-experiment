@@ -25,8 +25,9 @@
  * Runs; the next Run re-arms them from the carried state at their remaining logical delay. The wait of a failed effect
  * for its next run's due time is such a timer, not an Activity in flight, so it holds no draining Run. An Activity whose
  * transport fails is in flight for as long as Temporal retries it; meanwhile the Run fills, and past a mark it turns
- * callers' new inputs away (`historyFence`). A chain has as many Runs as it needs; each continues as new only once it
- * took something (`chainRolloverDue`), and everything it must carry was judged beforehand.
+ * callers' new inputs away (`fullRun`), but for one that ends the instance and so withdraws that Activity. A chain has as
+ * many Runs as it needs; each continues as new only once it took something (`chainRolloverDue`), and everything it must
+ * carry was judged beforehand.
  *
  * Every committed candidate is first judged against the chain's capacity bounds (`chain-candidate.ts`), so an overflow
  * commits, publishes and starts nothing: a caller's Update is refused in its validator, a population delivery or start
@@ -117,7 +118,9 @@ import {
   chainCapacity,
   eventBudget,
   chainRolloverDue,
+  fullRun,
   historyFence,
+  placeFence,
   textPage,
   updateFence,
   type RunUsage,
@@ -208,6 +211,8 @@ const transportRetry = {
   backoffCoefficient: 2,
   maximumInterval: "1m",
 } satisfies NonNullable<ActivityOptions["retry"]>;
+
+const hasEnded = (view: HostView): boolean => view.status !== running;
 
 function rejection(code: string): ApplicationFailure {
   return ApplicationFailure.create({ message: code, type: rejectionType, nonRetryable: true });
@@ -329,7 +334,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   let registry: Registry = { kind: "acknowledged", addresses: canonicalJson(carried === null ? [] : carried.registeredAddresses) };
   /** What a population start is answered: what the chain holds, or why this Run's committed nothing. */
   let startOutcome: ReachOutcome | null = held.startOutcome;
-  const ended = (): boolean => instance === null || instance.view.status !== running;
+  const ended = (): boolean => instance === null || hasEnded(instance.view);
   /**
    * Whether the instance took its last input. Its Workflow may run on for the Signals it owes, which changes no answer:
    * a new input is told that the instance is closed, and a scan or a delivery finds nobody.
@@ -592,6 +597,21 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const judged = judge(commandId, input);
     return judged.committed && changesHeld(holds, judged.view) ? heldStepChanged : judged;
   };
+  /**
+   * Refuses a caller's new input as its handler would, which judges it by the same `judgeCallers`, and changes nothing. A
+   * full Run takes only an input that ends its instance, whatever its kind, since that withdraws the Activity the Run
+   * waits for. The state cannot change between this and the handler: the SDK runs the handler up to its first `await` in
+   * the job that ran the validator (1.27.0, `internals.ts`, `doUpdate`). So a chain takes one input past the marks. It
+   * adds one Update to a Run in which callers otherwise use 1,500 of the 2,000 Temporal takes (`history.maxTotalUpdates`),
+   * and one Event for each Activity and Timer it withdraws, at most 32 and 96, and a few more to one past 16,000, which
+   * Temporal ends at 51,200 (`limit.historyCount.error`; Server 1.31.2, `common/dynamicconfig/constants.go`).
+   */
+  const takes = (route: Route, stimulus: JsonValue): void => {
+    const full = fullRun(taken, usage());
+    const verdict = judgeCallers(admitted(route, stimulus));
+    if (!verdict.committed && (verdict.capacity || (verdict.rejected && full === null))) throw rejection(verdict.code);
+    if (!verdict.committed || !hasEnded(verdict.view)) refuseBeyond(full);
+  };
   const submitted = (route: Route, stimulus: JsonValue): CommandResult => {
     const judged = judgeCallers(admitted(route, stimulus));
     if (judged.committed) commitJudged(judged);
@@ -608,13 +628,11 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
         const known = answeredBefore() !== null;
         // Before the fences, which say that the instance would take the input later.
         if (!known && over()) throw rejection(workflowClosed);
-        fence();
         // A repeat gets its answer from any Run that has a place for it. Temporal records each remembered input at most
         // once in a Run, so repeats are bounded by the ledger, not by the history mark.
-        if (known) return;
-        refuseBeyond(historyFence(taken, usage()));
-        const verdict = judgeCallers(admitted(route, stimulus));
-        if (!verdict.committed && (verdict.rejected || verdict.capacity)) throw rejection(verdict.code);
+        if (known) return fence();
+        refuseBeyond(placeFence(inFlight));
+        takes(route, stimulus);
       },
     });
   }

@@ -95,6 +95,22 @@ function fill(run: Run, { bytes, events }: { readonly bytes: number; readonly ev
 const isTurnedAway = (answer: unknown): boolean => answer instanceof NotTakenError && answer.code === turnedAway;
 const outcome = (answer: CommandResult | Error | null): string | null => answer === null || answer instanceof Error ? null : answer.outcome;
 
+const cancelling: JsonValue = { kind: "cancelInstance", commandId: "cancel", processInstanceId: "I", externallyTerminated: true };
+/** A small command for `U` that the kernel answers `unsupported`. */
+const small = (index: number): JsonValue => ({ kind: "command", commandId: `small-${String(index)}`, occurrence: occurrence("U"),
+  action: { kind: "setVariables", local: true, values: [{ name: "a", value: { kind: "stringList", value: ["x"] } }] } });
+/** Beside an Activity that never answers, each mark past which a Run takes no ordinary new input, and what brings `chain` there. */
+const marks: readonly (readonly [code: string, reach: (chain: Chain) => Promise<void>])[] = [
+  [turnedAway, async (chain) => {
+    assert.equal(outcome(await chain.send(small(0))), "unsupported");
+    fill(chain.run(), { bytes: 0, events: cut.events });
+  }],
+  ["host.capacity.updates", async (chain) => {
+    for (let sent = 0; sent < chainCapacity.updatesPerRun; sent += 1) assert.equal(outcome(await chain.send(small(sent))), "unsupported", String(sent));
+  }],
+];
+const refusedWith = (answer: unknown): string | null => answer instanceof NotTakenError ? answer.code : null;
+
 /** The User Task `B`, then `U` beside the Service Task `S`. */
 const beside = (): Promise<JsonValue> => model(user("B"), user("U"), service("S"),
   '<bpmn:parallelGateway id="Split"/><bpmn:parallelGateway id="Join"/>',
@@ -102,8 +118,8 @@ const beside = (): Promise<JsonValue> => model(user("B"), user("U"), service("S"
 const alone = (): Promise<JsonValue> => model(user("U"), flows(["Start", "U"], ["U", "End"]));
 
 /** An instance in its second Run, which `B`'s completion led to, and whose Activity for `S` does not answer. */
-async function hanging(): Promise<Chain & { readonly first: CommandResult | Error | null }> {
-  const chain = await open(await beside());
+async function hanging(program = beside()): Promise<Chain & { readonly first: CommandResult | Error | null }> {
+  const chain = await open(await program);
   chain.settings.suggests = true;
   const first = await chain.send(completing("B"));
   assert.equal(outcome(first), "committed");
@@ -207,4 +223,50 @@ test("an ended instance past the cut calls itself closed, answers what it rememb
   assert.deepEqual(await chain.send(completing("U")), { outcome: "rejected", code: "workflow-closed", revision: null });
   assert.deepEqual(await chain.send(completing("B")), first);
   assert.equal(chain.run().ordinal, 3);
+});
+
+for (const [mark, reach] of marks) {
+  test(`past ${mark} a cancellation is taken and ends the instance beside an Activity that never answers, and an ordinary input is not`, async () => {
+    const chain = await hanging();
+    await reach(chain);
+    assert.equal(refusedWith(await chain.send(completing("U"))), mark);
+    const cancelled = await chain.send(cancelling);
+    assert.equal(outcome(cancelled), "committed");
+    const { revision, view } = chain.snapshot();
+    assert.deepEqual([view?.status, chain.run().ordinal, chain.run().closed], ["cancelled", 2, { value: { kind: "ended", status: "cancelled", revision } }]);
+    assert.deepEqual(await chain.send(cancelling), cancelled, "sent again, it is told its commit");
+    chain.asked[0]!.answer();
+    await chain.quiet();
+    assert.deepEqual([chain.snapshot().revision, chain.asked.length], [revision, 1], "the late answer is dropped");
+  });
+}
+
+test("past the cut any input that ends its instance is taken, a completion too, since it withdraws what the Run waits for", async () => {
+  const chain = await hanging(model(user("B"), user("U"), service("S"),
+    '<bpmn:parallelGateway id="Split"/><bpmn:endEvent id="Stop"><bpmn:terminateEventDefinition/></bpmn:endEvent>',
+    flows(["Start", "B"], ["B", "Split"], ["Split", "U"], ["Split", "S"], ["U", "Stop"], ["S", "End"])));
+  await marks[0]![1](chain);
+  assert.equal(refusedWith(await chain.send(small(1))), turnedAway);
+  assert.equal(outcome(await chain.send(completing("U"))), "committed");
+  assert.deepEqual(chain.run().closed, { value: { kind: "ended", status: "completed", revision: chain.snapshot().revision } });
+});
+
+test("past the cut a cancellation whose publication is too large is refused for that each time, and leaves nothing behind", async () => {
+  const chain = await hanging();
+  await marks[0]![1](chain);
+  const left = () => ({ state: chain.temporal.peek("W", "state", 0), view: chain.temporal.peek("W", "hostView", 0), publication: chain.temporal.peek("W", "publication", 0, 100),
+    updates: [...chain.run().updates.keys()], sleeping: chain.temporal.sleeping("W") });
+  const before = left();
+  const table = chainCapacity as { publicationBatchBytes: number };
+  const bound = table.publicationBatchBytes;
+  try {
+    table.publicationBatchBytes = 100;
+    for (const _time of ["first", "again"]) {
+      assert.deepEqual(await chain.send(cancelling), { outcome: "rejected", code: "host.capacity.publicationBatch", revision: null });
+      assert.deepEqual(left(), before);
+    }
+  } finally {
+    table.publicationBatchBytes = bound;
+  }
+  assert.equal(outcome(await chain.send(cancelling)), "committed");
 });
