@@ -28,7 +28,7 @@ import {
 } from "./common.js";
 import type { CompiledDefinition } from "./definition.js";
 import { engineHostRefusal, engineHostRefusalCodes, engineRequestLoopCode, readingLimitCodes } from "./definition.js";
-import { engineDefinitionNotDeployedCode, engineDeploymentScope, programChanged, programSha256, scopeIssuedBy, type EngineDeploymentScope } from "./definition-deployment.js";
+import { engineDefinitionNotDeployedCode, engineDeploymentScope, programCapacityRefusal, programChanged, programSha256, scopeIssuedBy, type EngineDeploymentScope } from "./definition-deployment.js";
 import { engineDeploymentRequestId, engineHostConfig, engineProcessWorkflowId, reportUnanswered, type EngineHost } from "./host.js";
 
 export type PreparedStart = Readonly<{
@@ -52,10 +52,8 @@ export type EngineStartMemo = Readonly<{
  * refused here before any Workflow starts; the Workflow measures both again at its start.
  */
 export function startCapacityRefusal(program: JsonValue, stimulus: JsonValue): EngineFailure | null {
-  if (canonicalBytes(program) > chainCapacity.programBytes) {
-    const code = capacityCode(CapacityBound.Program);
-    return { code, evidence: `The program exceeds the host's ${String(chainCapacity.programBytes)}-byte bound (${code}).` };
-  }
+  const oversized = programCapacityRefusal(program);
+  if (oversized !== null) return oversized;
   if (canonicalBytes(stimulus) > chainCapacity.startBytes) {
     const code = capacityCode(CapacityBound.Start);
     return { code, evidence: `The start exceeds the host's ${String(chainCapacity.startBytes)}-byte bound (${code}).` };

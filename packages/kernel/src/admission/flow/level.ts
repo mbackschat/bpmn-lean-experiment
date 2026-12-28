@@ -31,6 +31,7 @@ import {
   programChildren,
   programElement,
   programSiblings,
+  programSource,
   programTarget,
   scopeKindStart,
   type Element,
@@ -165,7 +166,7 @@ function closingJoin(program: Program, fuel: number, anchor: Element, outs: read
     const id = elementHeader(join).id;
     const regions = firsts.map((first) => spread(program, [origin, id], [first]));
     const inside = (target: ElementId): boolean => regions.some((region) => region.includes(target));
-    const sources = (elementGateway(join)?.[1].incoming ?? []).map((flow) => program.flows.find((entry) => entry.id === flow)?.source ?? null);
+    const sources = (elementGateway(join)?.[1].incoming ?? []).map((flow) => programSource(program, flow));
     const reachesJoin = (flow: FlowId): boolean => {
       const next = programTarget(program, flow);
       return next !== null && (next === id || mayReach(program, [next], id));
@@ -207,10 +208,36 @@ function closingJoin(program: Program, fuel: number, anchor: Element, outs: read
 }
 
 /**
+ * The answer `find` gives for `key` of `program`, found once per program object: a program is immutable, so an answer
+ * read from it alone never changes, and the answers of a program nothing holds go with it. The concurrency checks ask
+ * again for every pair of elements they compare, and a search at each grows with the cube of the model
+ * (`admission-cost.test.ts`). Lean keeps none: its functions answer alike however often they search.
+ */
+export function kept<Key, Answer>(answers: WeakMap<Program, Map<Key, Answer>>, program: Program, key: Key, find: () => Answer): Answer {
+  let held = answers.get(program);
+  if (held === undefined) {
+    held = new Map();
+    answers.set(program, held);
+  }
+  const answer = held.get(key);
+  if (answer !== undefined) return answer;
+  const found = find();
+  held.set(key, found);
+  return found;
+}
+
+/** The blocks `sourceBlock` found, `null` for a source that begins none. */
+const sourceBlocks = new WeakMap<Program, Map<ElementId, Block | null>>();
+
+/**
  * The block a split from `source` begins: a Parallel or Inclusive Gateway, another element with two or more outgoing
  * flows, or an interrupting boundary with two or more flows (`Kernel.Laws.Flow.Forks`).
  */
 export function sourceBlock(program: Program, source: ElementId): Block | null {
+  return kept(sourceBlocks, program, source, () => searchedBlock(program, source));
+}
+
+function searchedBlock(program: Program, source: ElementId): Block | null {
   const fuel = program.elements.length + 1;
   const element = programElement(program, source);
   if (element !== null) {

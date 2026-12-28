@@ -154,7 +154,7 @@ The owner-approved table of 2026-08-17 ([archived proposal](https://github.com/m
 | Service steps with an Activity at a time | 32 (raised 2026-11-13) | further steps wait for a slot (OD11, 2026-11-17; [slots](#slots-for-service-steps)) | — |
 | Pending durable Timers: the Timers that are due at a time and the jobs of asynchronous continuations that a firing runs, a Timer or job whose incident is open left out. The delayed next runs of failed effects sleep beside them, only the 32 due earliest, so up to 96 durable timers stand in one Run | 64 | candidate refused | `host.capacity.pendingTimers` |
 | Pending Child Workflows, external Signals and external cancellation requests | 0 | the host emits none | — |
-| Program | 192 KiB | start or deployment refused before any Workflow starts | `host.capacity.program` |
+| Program | 192 KiB | start or deployment refused before any Workflow starts, a deployment also before kernel admission | `host.capacity.program` |
 | Element identifier, the longest of a program, in UTF-8 bytes; flows and referenced Messages, Interfaces, Operations and Signals included (added 2026-12-09, widened 2026-12-10, CIB-LIM-0142) | 255 bytes | deployment refused before it takes an ordinal; start refused at its Workflow before it commits | `host.capacity.elementIdentifier` |
 | Start stimulus | 64 KiB | start refused before any Workflow starts | `host.capacity.start` |
 | Caller, population or derived stimulus | 64 KiB | refused before it is applied | `host.capacity.stimulus` |

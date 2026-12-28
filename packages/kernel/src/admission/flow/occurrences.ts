@@ -57,7 +57,7 @@ import {
   type Withdrawal,
 } from "./closure.js";
 import { reaches, routing } from "../flow.js";
-import { besideIn, entryBlock, sourceBlock } from "./level.js";
+import { besideIn, entryBlock, kept, sourceBlock } from "./level.js";
 
 /** The element a resumption's subscription hangs on: a catch, a boundary's host, an Event Sub-Process. */
 export function anchorOf(program: Program, visit: Visit): Element | null {
@@ -316,6 +316,10 @@ export function preempts(reading: Reading, program: Program, visit: Visit, eleme
     withdrawal.root !== elementHeader(element).id && removesEvery(reading, program, withdrawal, element));
 }
 
+/** The answers of `arrivesTwice`, those with `joined` apart. */
+const twiceArrived = new WeakMap<Program, Map<Element, boolean>>();
+const twiceArrivedJoined = new WeakMap<Program, Map<Element, boolean>>();
+
 /**
  * Whether two tokens may arrive at `element` within one occurrence of its level, each beginning an occurrence while the
  * other may still be open: two flows of one split lead to it, a boundary that does not interrupt, and so may fire beside
@@ -325,6 +329,10 @@ export function preempts(reading: Reading, program: Program, visit: Visit, eleme
  * whose block a Parallel join closes (`sourceBlock`, `entryBlock`): each region holds one token and the join emits one.
  */
 export function arrivesTwice(program: Program, element: Element, joined = false): boolean {
+  return kept(joined ? twiceArrivedJoined : twiceArrived, program, element, () => searchedArrivals(program, element, joined));
+}
+
+function searchedArrivals(program: Program, element: Element, joined: boolean): boolean {
   const id = elementHeader(element).id;
   const arrives = (source: Element): boolean => elementHeader(source).id === id ||
     leadsTo(program, source, id);

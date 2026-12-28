@@ -39,7 +39,6 @@ import {
 import {
   admitDefinition,
   atVersion,
-  compileProgram,
   readDefinition,
   readingLimitCodes,
   rejected,
@@ -182,11 +181,23 @@ function decided(answer: DeploymentAnswer): EngineDeploymentResult {
 }
 
 /**
- * Compiles a document for deployment to `host`'s population, as `compileBpmnDefinition` does, except that a document
- * kernel admission refuses as `work.call.calledProcessMissing` is refused as `host.call.crossDeployment` when admission
- * accepts it assembled with the registered deployments' processes (`assembleProgram`). Only an admitted assembly shows
- * that the missing assembly is the one obstacle, so any other answer keeps the kernel's refusal. The assembled program
- * only classifies the refusal: it is never registered or run, and kernel admission stays the one owner of Call resolution.
+ * The refusal of a program past the host's byte bound (`host.capacity.program`). A deployment asks it before kernel
+ * admission, whose work grows faster than the program does: a program no population takes is not worth admitting, and its
+ * size is the refusal it gets whatever admission would say of it.
+ */
+export function programCapacityRefusal(program: JsonValue): EngineFailure | null {
+  if (canonicalBytes(program) <= chainCapacity.programBytes) return null;
+  const code = capacityCode(CapacityBound.Program);
+  return { code, evidence: `The program exceeds the host's ${String(chainCapacity.programBytes)}-byte bound (${code}).` };
+}
+
+/**
+ * Compiles a document for deployment to `host`'s population, as `compileBpmnDefinition` does, with two exceptions. A
+ * program over the host's byte bound is refused before admission (`programCapacityRefusal`). A document kernel admission
+ * refuses as `work.call.calledProcessMissing` is refused as `host.call.crossDeployment` when admission accepts it
+ * assembled with the registered deployments' processes (`assembleProgram`). Only an admitted assembly shows that the
+ * missing assembly is the one obstacle, so any other answer keeps the kernel's refusal. The assembled program only
+ * classifies the refusal: it is never registered or run, and kernel admission stays the one owner of Call resolution.
  */
 export async function compileDefinitionForDeployment(
   request: EngineDefinitionCompilationRequest & Readonly<{ host: EngineHost }>,
@@ -194,6 +205,8 @@ export async function compileDefinitionForDeployment(
   const { host } = request;
   const read = await readDefinition(request);
   if (!("decoded" in read)) return read;
+  const oversized = programCapacityRefusal(read.program);
+  if (oversized !== null) return rejected(read.source, oversized.code, null, oversized.evidence);
   const admitted = admitDefinition(read);
   if ("program" in admitted) return admitted.compilation;
   if (admitted.diagnostics[0].code !== calledProcessMissingCode || !await admittedWithRegistered(host, read.program)) {
@@ -328,21 +341,20 @@ function damagedArtifact({ bytes, expectedSha256, sourceOverlay }: StoredVersion
 
 async function compileStored(stored: StoredVersion): Promise<CompiledDefinition | Failed> {
   const { sourceId, expectedSha256, profile, expectedProcessId, version } = stored;
-  const read = await compileProgram(stored);
-  if (!("program" in read)) {
-    const failure = storedCompilationFailure(read, EngineDeploymentIntegrityCode.CompilationRejected);
+  const read = await readDefinition(stored);
+  const oversized = "decoded" in read ? programCapacityRefusal(read.program) : null;
+  if (oversized !== null) return unproducible(oversized.code, oversized.evidence);
+  const admitted = "decoded" in read ? admitDefinition(read) : read;
+  if (!("program" in admitted)) {
+    const failure = storedCompilationFailure(admitted, EngineDeploymentIntegrityCode.CompilationRejected);
     return { status: readingLimitCodes.has(failure.code) ? EngineDeploymentStatus.Undecided : EngineDeploymentStatus.Unproducible, failure };
   }
-  const compiled = atVersion(read, version);
+  const compiled = atVersion(admitted, version);
   const { source, definition } = compiled.compilation;
   if (source.id !== sourceId || source.sha256 !== expectedSha256 || definition.ref.definitionKey !== expectedProcessId ||
       definition.profile !== profile.id) {
     return unproducible(EngineDeploymentIntegrityCode.IdentityDrift,
       "Compiled source and definition identity did not match the stored definition version.");
-  }
-  if (canonicalBytes(compiled.program) > chainCapacity.programBytes) {
-    const code = capacityCode(CapacityBound.Program);
-    return unproducible(code, `The program exceeds the host's byte bound (${code}).`);
   }
   return compiled;
 }
