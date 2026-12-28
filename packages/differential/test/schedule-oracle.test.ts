@@ -39,6 +39,7 @@ import { seededPick } from "./schedule-agreement.ts";
 import { chainShapes, undoing } from "./schedule-oracle-chains.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
 import { exitPlaces, exitShapes } from "./schedule-oracle-exits.ts";
+import { outlivingPlaces, outlivingShapes } from "./schedule-oracle-outliving.ts";
 import { coverageOf, emptyFamilies, hunt, type Family } from "./schedule-oracle-families.ts";
 import { mergeKinds, meets, mergeShapes, type MergeShape } from "./schedule-oracle-merges.ts";
 import { readinessShapes } from "./schedule-oracle-readiness.ts";
@@ -610,6 +611,15 @@ for (const runSeed of [6, 17]) {
   });
 }
 
+/** Holds that each of the `places` of the generator `name` has an admitted model with a choice of orders and a refused one that races. */
+function holdEachPlace(all: readonly Judged<Shape>[], name: string, places: readonly string[]): void {
+  for (const place of places) {
+    const from = ({ shape }: Judged<Shape>): boolean => shape.tag.startsWith(`${name} ${place}:`);
+    assert.ok(counted(all, true, (one) => from(one) && one.verdict.chosen.size > 0) >= 1, `no admitted model with a choice in ${name} ${place}`);
+    assert.ok(counted(all, false, (one) => from(one) && [RaceTier.Data, RaceTier.Journal].some((tier) => tier === one.verdict.tier)) >= 1, `no refused model races in ${name} ${place}`);
+  }
+}
+
 /**
  * The fast lane's shapes in which a raise leaves a handler, an Event Sub-Process or a Scope: a fixed seed, so a failure replays, which
  * draws races of five places admission let through while it trusted a catcher the run does not offer (2026-12-28).
@@ -619,11 +629,20 @@ const exitCount = 60;
 
 test(`schedule oracle: ${String(exitCount)} shapes of seed ${String(exitSeed)} whose raise leaves the place it is made in hold no admitted race`, (t) => {
   const all = holdNoAdmittedRace(t, exitShapes(exitSeed, exitCount), exitCount / 2, checkedCodes, fastOccurrenceBounds);
-  for (const place of exitPlaces) {
-    const from = ({ shape }: Judged<Shape>): boolean => shape.tag.startsWith(`exits ${place}:`);
-    assert.ok(counted(all, true, (one) => from(one) && one.verdict.chosen.size > 0) >= 1, `no admitted model with a choice raises in ${place}`);
-    assert.ok(counted(all, false, (one) => from(one) && [RaceTier.Data, RaceTier.Journal].some((tier) => tier === one.verdict.tier)) >= 1, `no refused model races in ${place}`);
-  }
+  holdEachPlace(all, "exits", exitPlaces);
+});
+
+/**
+ * The fast lane's shapes in which a compensation handler runs on after its Sub-Process has completed: a fixed seed, so a failure
+ * replays, which draws a race in each of the six places admission let one through while it took a handler to run where it is declared
+ * (2026-12-28).
+ */
+const outlivingSeed = 7;
+const outlivingCount = 40;
+
+test(`schedule oracle: ${String(outlivingCount)} shapes of seed ${String(outlivingSeed)} whose handler outlives its Sub-Process hold no admitted race`, (t) => {
+  const all = holdNoAdmittedRace(t, outlivingShapes(outlivingSeed, outlivingCount), outlivingCount / 2, checkedCodes, fastOccurrenceBounds);
+  holdEachPlace(all, "outliving", outlivingPlaces);
 });
 
 /** The draws only the hosted hunt makes (`Drawing.seldom`), a few of each generator that has them. */

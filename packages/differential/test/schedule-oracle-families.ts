@@ -10,6 +10,7 @@ import { Action, admissionOf, checkedCodes, classify } from "./schedule-oracle-g
 import { mergeShapes } from "./schedule-oracle-merges.ts";
 import { occurrenceBounds, occurrenceShapes } from "./schedule-oracle-occurrences.ts";
 import { readinessShapes } from "./schedule-oracle-readiness.ts";
+import { outlivingShapes } from "./schedule-oracle-outliving.ts";
 import { Reached, runReach } from "./schedule-oracle-reach.ts";
 import { recordShapes } from "./schedule-oracle-records.ts";
 import { restShapes } from "./schedule-oracle-rests.ts";
@@ -67,6 +68,7 @@ export const families: readonly Family[] = [
   { name: "merges", share: 2, perSeed: 20, draw: mergeShapes, bounds: occurrenceBounds },
   { name: "rests", share: 1, perSeed: 20, draw: restShapes, bounds: occurrenceBounds },
   { name: "exits", share: 1, perSeed: 40, draw: exitShapes, bounds: occurrenceBounds },
+  { name: "outliving", share: 1, perSeed: 40, draw: outlivingShapes, bounds: occurrenceBounds },
 ];
 
 /**
