@@ -26,7 +26,8 @@ import styles from "./definition-workspace.module.css";
 export type DeferredDefinitionWorkspaceProps = Readonly<{
   navigation?: WorkspaceNavigation<DefinitionSearch>;
   origin: string;
-  onOpenInstance?: (instance: PublicProcessInstanceIdentity) => void;
+  /** `found` tells that the start was answered from an instance that the platform found in the engine. */
+  onOpenInstance?: (instance: PublicProcessInstanceIdentity, found: boolean) => void;
 }>;
 
 export function DeferredDefinitionWorkspace({
