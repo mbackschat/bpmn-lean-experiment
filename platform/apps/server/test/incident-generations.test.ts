@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { IncidentAuditEventFactory, SqliteIncidentAuditRepository } from "@bpmn-lean/platform-audit";
-import { incidentAuditSubjectParts } from "@bpmn-lean/platform-contracts";
+import { incidentAuditSubjectColumns } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 import {
   BpmnEngineGateway,
@@ -305,7 +305,7 @@ async function startPlatform(directory: string) {
     recorded: async () => {
       assert.deepEqual(await services.actions.listUndeliveredAuditEvents(), []);
       return (await services.audit.search({ limit: 100 }))
-        .map(({ event }) => [event.actionId, event.actionKind, incidentAuditSubjectParts(event).generation, event.outcome]);
+        .map(({ event }) => [event.actionId, event.actionKind, incidentAuditSubjectColumns(event).incident_generation, event.outcome]);
     },
     restart: () => {
       services.close();

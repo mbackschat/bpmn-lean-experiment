@@ -11,7 +11,7 @@ import type {
   IncidentAuditEvent,
   ProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
-import { incidentAuditSubjectParts } from "@bpmn-lean/platform-contracts";
+import { incidentAuditSubjectColumns } from "@bpmn-lean/platform-contracts";
 import { processPublication } from "./process-instance-repository-contract.ts";
 
 export type IncidentRepositoryContractFixture = Readonly<{
@@ -225,7 +225,7 @@ export function registerIncidentActionRepositoryContract(
       const reused = incidentBinding("repair-1", "operator-a", 2);
       assert.deepEqual(await fixture.incidents.reserve(reused, incidentAudit(reused, "reserved")), { kind: "conflict" });
       assert.deepEqual(
-        (await fixture.incidents.listUndeliveredAuditEvents()).map(({ ordinal, event }) => [ordinal, incidentAuditSubjectParts(event).generation]),
+        (await fixture.incidents.listUndeliveredAuditEvents()).map(({ ordinal, event }) => [ordinal, incidentAuditSubjectColumns(event).incident_generation]),
         [[1, 1], [2, 2], [3, Number.MAX_SAFE_INTEGER]],
       );
     } finally {
@@ -258,7 +258,7 @@ export function registerIncidentActionRepositoryContract(
       );
       assert.deepEqual(await fixture.incidents.listReconciliableActionIds((error) => { throw error; }), []);
       assert.deepEqual(
-        (await fixture.incidents.listUndeliveredAuditEvents()).map(({ event }) => [event.actionId, incidentAuditSubjectParts(event).generation, event.outcome]),
+        (await fixture.incidents.listUndeliveredAuditEvents()).map(({ event }) => [event.actionId, incidentAuditSubjectColumns(event).incident_generation, event.outcome]),
         ["reserved", "indeterminate", "outcomeUnknown"].map((outcome) => [binding.actionId, 2, outcome]),
       );
     } finally {

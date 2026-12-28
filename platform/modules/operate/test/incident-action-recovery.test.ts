@@ -416,9 +416,9 @@ test("recovery sends an open release again, of the same hold and until the attem
 
 test("recovery sends an open cancellation again as the same, and proves its commit but nothing of another's end", async (context) => {
   for (const [answer, stored] of [
-    [(commandId: string) => ({ kind: "semantic", commandId, outcome: "committed", code: null }), "committed"],
-    [(commandId: string) => ({ kind: "processClosed", commandId, receipt: { processInstanceId: "incident-instance", status: "cancelled" } }), "outcomeUnknown"],
-    [(commandId: string) => ({ kind: "semantic", commandId, outcome: "rejected", code: "host.capacity.publicationBatch" }), "outcomeUnknown"],
+    [async (commandId: string) => ({ kind: "semantic", commandId, outcome: "committed", code: null }), "committed"],
+    [async (commandId: string) => ({ kind: "processClosed", commandId, receipt: { processInstanceId: "incident-instance", status: "cancelled" } }), "outcomeUnknown"],
+    [async (commandId: string) => ({ kind: "semantic", commandId, outcome: "rejected", code: "host.capacity.publicationBatch" }), "outcomeUnknown"],
   ] as const) await withStore(async ({ processes, incidents }) => {
     await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
     const binding = cancellationBinding("open-cancellation");
