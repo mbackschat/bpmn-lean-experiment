@@ -324,10 +324,13 @@ export const bindingOrder = "codec.bindingOrder";
  */
 export const valueOutsideDomain = "codec.valueOutsideDomain";
 
-/** An Integer value's number: a whole one beyond the range a value may hold is refused as such, apart from the malformed. */
+/**
+ * An Integer value's number: one beyond the range a value may hold is refused as such, apart from the malformed, with or
+ * without a fraction, since `JSON.parse` has rounded the fraction away. For the same reason the text names no number.
+ */
 const integerNumber = (json: unknown): Decoded<number> =>
-  typeof json === "number" && Number.isInteger(json) && !Number.isSafeInteger(json)
-    ? refuseDecoding(`${valueOutsideDomain}: the integer ${String(json)} cannot be represented; sending it again fails again`)
+  typeof json === "number" && Math.abs(json) > Number.MAX_SAFE_INTEGER
+    ? refuseDecoding(`${valueOutsideDomain}: the integer cannot be represented; sending it again fails again`)
     : int.decode(json);
 
 export function entriesFromJson(json: unknown): Decoded<readonly Binding[]> {

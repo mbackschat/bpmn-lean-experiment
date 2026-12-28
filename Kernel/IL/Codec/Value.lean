@@ -106,13 +106,20 @@ def bindingOrder : String := "codec.bindingOrder"
 refuses; its own code and text only say that sending it again fails again. -/
 def valueOutsideDomain : String := "codec.valueOutsideDomain"
 
-/-- An Integer value's number: a whole one beyond the range a value may hold is refused as such, apart from the
-malformed. -/
+/-- Whether a JSON number lies beyond ±`maxSafeInteger`. A scale above the mantissa's binary logarithm leaves less than one,
+so `10 ^ exponent` is computed only where the number's own text is about as long. -/
+def beyondSafeInteger (number : Lean.JsonNumber) : Bool :=
+  let magnitude := number.mantissa.natAbs
+  decide (number.exponent ≤ magnitude.log2) && decide (magnitude > maxSafeInteger * 10 ^ number.exponent)
+
+/-- An Integer value's number: one beyond the range a value may hold is refused as such, apart from the malformed, with
+or without a fraction, since the TypeScript reader sees it rounded. For the same reason the text names no number. -/
 def integerNumber (json : Json) : Except String Int := do
+  if let .num number := json then
+    if beyondSafeInteger number then
+      throw s!"{valueOutsideDomain}: the integer cannot be represented; sending it again fails again"
   -- guard-exception(11): the bounded decoder of an Integer value reads the raw number.
-  let value ← json.getInt?
-  if value.natAbs ≤ maxSafeInteger then pure value
-  else throw s!"{valueOutsideDomain}: the integer {value} cannot be represented; sending it again fails again"
+  json.getInt?
 
 /-- Whether `names` strictly ascend. -/
 def namesAscend : List String → Bool

@@ -87,13 +87,16 @@ function batchAnswer(batchCase: Json): Json {
   }
 }
 
-/** Record `batchCase` once per process when recording is on. */
+/**
+ * Record `batchCase` once per process when recording is on. The TypeScript answer is the one to the case as written, which
+ * Lean reads too: an infinite number, as `1e400` parses, is written as `null`.
+ */
 function record(batchCase: Json): void {
   if (sink === undefined) return;
   const text = JSON.stringify(batchCase);
   if (recorded.has(text)) return;
   recorded.add(text);
-  const line = { file: path.basename(process.argv[1] ?? "unknown"), test: currentTest, case: batchCase, expected: batchAnswer(batchCase) };
+  const line = { file: path.basename(process.argv[1] ?? "unknown"), test: currentTest, case: batchCase, expected: batchAnswer(JSON.parse(text) as Json) };
   appendFileSync(path.join(sink, `${String(process.pid)}.jsonl`), `${JSON.stringify(line)}\n`, "utf8");
 }
 

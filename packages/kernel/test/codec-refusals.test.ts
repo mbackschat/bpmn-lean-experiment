@@ -151,6 +151,20 @@ for (const [description, stimulus, expected] of stimuli) {
   test(`stimulus codec: ${description} is ${expected}`, () => assert.equal(stimulusCode(stimulus), expected));
 }
 
+// A recorded case is written out again, which loses the spelling; the differential's strict-decoding comparison asks both
+// kernels for these.
+test("stimulus codec: an Integer beyond the range is one refusal however it is spelled, with no number in its text", () => {
+  const refusal = (spelled: string): string => {
+    const text = JSON.stringify(start({ variables: [binding("x", { kind: "integer", value: 7 })] })).replace("7", spelled);
+    const decoded = stimulusFromJson(JSON.parse(text));
+    return decoded.ok ? "accepted" : decoded.refusal;
+  };
+  assert.equal(refusal("9007199254740991"), "accepted");
+  for (const spelled of ["9007199254740992", "9007199254740992.0", "9007199254740992.5", "1e400", "-9007199254740993", "-1e400"]) {
+    assert.match(refusal(spelled), /^codec\.valueOutsideDomain: \[0\]: the integer cannot be represented;[^0-9]*$/u, spelled);
+  }
+});
+
 const formFields = (fields: unknown): Json => replace(base(), "T", activity("T", userWork({ form: { key: null, fields, ref: null } })));
 const elements = (element: unknown): Json => ({ ...base(), elements: [element] });
 
