@@ -14,8 +14,8 @@ const multipartMediaType = /^multipart\/form-data(?:[ \t]*;|[ \t]*$)/iu;
 const partNames = new Set(["bpmn", "sourceOverlay", "sourceOverlayId", "sourceOverlaySha256"]);
 /** The one part that may come more than once, each with its own file name. */
 const decisionFilePart = "dmn";
-/** Browsers and curl know no media type for `.dmn` and send the general one. */
-const decisionFileMediaType = /^(?:application\/dmn\+xml|application\/octet-stream)?$/iu;
+/** Browsers and curl know no media type for `.dmn` and send the general one; for a part that names none the multipart parser gives `text/plain`. */
+const decisionFileMediaType = /^(?:application\/dmn\+xml|application\/octet-stream|text\/plain)?$/iu;
 
 /** Bounds received bytes before the native multipart parser can allocate part values. */
 export async function readDefinitionDeploymentBody(request: Request, maxSourceBytes: number): Promise<Readonly<{
@@ -127,7 +127,7 @@ function requireDecisionFilePart(part: string | File): File {
   if (!(part instanceof File)) throw failure(400, PublicApiErrorCode.InvalidRequest, "A DMN part must be a file with its name.");
   if (part.name.includes("\uFFFD")) throw failure(400, PublicApiErrorCode.InvalidRequest, "The name of a DMN file is not valid UTF-8.");
   if (!decisionFileMediaType.test(part.type) && !deploymentMediaType.test(part.type)) {
-    throw unsupportedMedia("A DMN file must use an XML media type, application/dmn+xml or application/octet-stream.");
+    throw unsupportedMedia("A DMN file must use an XML media type, application/dmn+xml, application/octet-stream, text/plain or none.");
   }
   if (part.size === 0) throw failure(400, PublicApiErrorCode.InvalidRequest, "Deployment files must not be empty.");
   return part;

@@ -36,7 +36,7 @@ function upload(bpmn: Uint8Array, sent: readonly Sent[]): FormData {
 
 test("DMN files sent with the BPMN file are deployed under their names, whatever media type a browser gives them", async () => {
   const { deploy, ask } = server();
-  const sent: Sent[] = [{ ...files[0], name: "Rabatt '\u00fc\u{1f680}'.dmn" }, { ...files[1], type: "application/dmn+xml" }];
+  const sent: Sent[] = [{ ...files[0], name: "Rabatt '\u00fc\u{1f680}'.dmn" }, { ...files[1], type: "text/plain" }];
   const response = await deploy("P", sent);
   assert.equal(response.status, 201, await response.clone().text());
   assert.equal(decodeDefinitionDeployResult(await response.json()).status, DefinitionDeployStatus.Deployed);
