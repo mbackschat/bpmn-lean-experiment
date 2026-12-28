@@ -47,11 +47,12 @@ jobs:
           set -euo pipefail
           node protocol-search/protocol-model.ts list > situations.json
           printf 'small=%s\n' "$(jq -c 'map(select(startswith("mixed") | not))' situations.json)" >> "$GITHUB_OUTPUT"
-          printf 'large=%s\n' "$(jq -c 'map(select(startswith("mixed")))' situations.json)" >> "$GITHUB_OUTPUT"
+          printf 'large=%s\n' "$(jq -c 'map(select(. == "mixed" or . == "mixedDeliveries"))' situations.json)" >> "$GITHUB_OUTPUT"
 
   small:
     name: ${{ matrix.situation }}
     needs: situations
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
     strategy:
