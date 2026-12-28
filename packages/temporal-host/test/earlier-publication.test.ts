@@ -12,6 +12,7 @@ import { chainOf, hosted } from "./fixtures/hosted-population.ts";
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { ProcessClient } = await load("client") as typeof import("../src/client.ts");
 
+const { EndedUnreadableError } = await load("process-port") as typeof import("../src/process-port.ts");
 const { PageKind } = await load("publication") as typeof import("../src/publication.ts");
 
 type World = Awaited<ReturnType<typeof hosted>>;
@@ -82,4 +83,11 @@ test("a terminated chain whose last Run answers is read through its earlier Runs
   const world = await fourRuns();
   world.temporal.terminate(chain);
   assert.deepEqual((await readAll(world)).batches.map(({ commandId }) => commandId), ["start", "deliver-First"]);
+});
+
+test("a terminated chain is not told as ended unreadable where only an earlier Run answers no Query", async () => {
+  const world = await fourRuns();
+  world.temporal.terminate(chain);
+  world.temporal.executions.get(chain)![0]!.taskFailure = new Error("the Worker cannot run it");
+  await assert.rejects(readAll(world), (error: unknown) => !(error instanceof EndedUnreadableError) && /Workflow Task in failed state/u.test(String(error)));
 });

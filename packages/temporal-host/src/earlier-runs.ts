@@ -45,11 +45,17 @@ export interface RunReads {
 export interface EarlierRunTerms {
   /** How long a reader waits for a part that is being read before it is told to ask again. */
   readonly waitMs: number;
-  /** The longest one Query of a closed Run may take. A Run of 14,500 Events took up to 13.4 s (measured 2026-12-28). */
+  /**
+   * The longest one Query of a closed Run may take, for which it holds up the others. A Run of 14,500 Events took up to
+   * 13.4 s (measured 2026-12-28).
+   */
   readonly partMs: number;
   /** The parts kept, of at most `chainCapacity.queryBytes` each. */
   readonly partsKept: number;
-  /** The parts that wait to be read, fewer than are kept, so that a part is still there when its reader comes back. */
+  /** How long a part is held for its reader at first, and the longest that readers who come back later can make it. */
+  readonly partHeldMs: number;
+  readonly longestHeldMs: number;
+  /** The parts that wait to be read. */
   readonly partsWaiting: number;
   /** The Runs whose beginning is kept, a few hundred bytes each. */
   readonly runsKept: number;
@@ -58,6 +64,10 @@ export interface EarlierRunTerms {
   /** The pause after a Run could not be read, which doubles each time up to `longestPauseMs`. */
   readonly shortestPauseMs: number;
   readonly longestPauseMs: number;
+  /** The rest of a pause from which on a reader is told of it, and not to ask again as for a part that is being read. */
+  readonly toldPauseMs: number;
+  /** The Runs whose last failure is kept. */
+  readonly failuresKept: number;
   /** How long after Temporal first said that it holds no such Run it is asked again before that is believed. */
   readonly secondLookMs: number;
   /** How long a Run is still looked for that is gone though the retention period since its end has not passed. */
@@ -65,16 +75,19 @@ export interface EarlierRunTerms {
 }
 
 export const earlierRunTerms: EarlierRunTerms = {
-  waitMs: 0, partMs: 60_000, partsKept: 64, partsWaiting: 32, runsKept: 50_000, beginningsPerReading: 100,
-  shortestPauseMs: 1_000, longestPauseMs: 300_000, secondLookMs: 60_000, goneEarlyMs: 86_400_000,
+  waitMs: 0, partMs: 30_000, partsKept: 64, partHeldMs: 900_000, longestHeldMs: 14_400_000, partsWaiting: 32, runsKept: 50_000,
+  beginningsPerReading: 100, shortestPauseMs: 1_000, longestPauseMs: 300_000, toldPauseMs: 60_000, failuresKept: 1_000, secondLookMs: 60_000, goneEarlyMs: 86_400_000,
 };
 
 /** One Query's answer from a closed Run: the inputs after `after`, through the revision `through`. */
 interface Part {
+  readonly workflowId: string;
   readonly runId: string;
   readonly after: number;
   readonly through: number;
   readonly page: AvailablePage;
+  /** Since when it is held for its reader, `null` once a reader was told its end or stands there. */
+  readonly heldSinceMs: number | null;
 }
 
 /** A part of the Run `runId`, which ends at the revision `end`, that a reader asked for. */
@@ -98,6 +111,15 @@ interface Neighbour extends RunBeginning {
   readonly runId: string;
 }
 
+/** That a Run is gone can then be told by the time alone that it was looked for. */
+export class RetentionUnreadableError extends Error {
+  override readonly name = "RetentionUnreadableError";
+
+  constructor(cause: unknown) {
+    super("Temporal does not tell how long the Namespace keeps closed Runs; the connection needs the right to call DescribeNamespace", { cause });
+  }
+}
+
 const unread = (paused: boolean): PublicationReading => ({ kind: "pending", paused });
 
 export class EarlierRuns {
@@ -111,11 +133,16 @@ export class EarlierRuns {
   readonly #failures = new Map<string, Failure>();
   /** When Temporal first said of a Run that it holds none such. */
   readonly #missing = new Map<string, number>();
+  /** By their names, the parts that were dropped before their reader came back, with the time since when they had been held. */
+  readonly #lost = new Map<string, number>();
+  #heldMs: number;
   #reading = false;
+  #toldRetention = false;
 
   constructor(reads: RunReads, terms: Partial<EarlierRunTerms> = {}, now: () => number = Date.now) {
     this.#reads = reads;
     this.#terms = { ...earlierRunTerms, ...terms };
+    this.#heldMs = this.#terms.partHeldMs;
     this.#now = now;
   }
 
@@ -125,6 +152,7 @@ export class EarlierRuns {
    * later revision takes the end of an earlier Run for a head that moved back.
    */
   async read(workflowId: string, afterRevision: number, limit: number): Promise<PublicationReading> {
+    this.release(workflowId, afterRevision);
     const runId = await this.#reads.current(workflowId);
     const beginning = await this.#beginning(workflowId, runId);
     if (beginning === null) throw new Error(`Temporal removed the latest Run of ${workflowId} while its publication was read`);
@@ -164,7 +192,7 @@ export class EarlierRuns {
    * Whether the Run `runId`, which `successor` names and Temporal did not find, is gone for good: a reader is told so once
    * and then gives the steps up. So it is looked for again some time later, with the successor read anew in between. One
    * that is gone before the retention period since its end has passed was deleted by somebody, or this server is not the
-   * one that held it, so it is looked for much longer.
+   * one that held it, so it is looked for much longer; and so is one whose retention period nobody can tell.
    */
   async #isGone(workflowId: string, successor: Neighbour, runId: string): Promise<boolean> {
     const sinceMs = this.#missing.get(runId);
@@ -177,22 +205,38 @@ export class EarlierRuns {
     }
     if (await this.#beginning(workflowId, runId) !== null) return false;
     // A Run begins when the one before it closes.
-    const retentionMs = await this.#reads.retentionMs();
+    const retentionMs = await this.#retentionMs();
     const expected = retentionMs !== null && successor.startedAtMs !== null && this.#now() - successor.startedAtMs >= retentionMs;
     return expected || this.#now() - sinceMs >= this.#terms.goneEarlyMs;
+  }
+
+  /** `null` too where Temporal refuses to tell it, as without the right to; the first reader is told why. */
+  async #retentionMs(): Promise<number | null> {
+    try {
+      return await this.#reads.retentionMs();
+    } catch (error) {
+      if (this.#toldRetention) return null;
+      this.#toldRetention = true;
+      throw new RetentionUnreadableError(error);
+    }
   }
 
   /** The page after `after` of the closed Run `runId`, which ends where its successor begins, at `end`. */
   async #fromRun(workflowId: string, runId: string, end: number, after: number, limit: number, headRevision: number): Promise<PublicationReading> {
     for (let waited = false; ; waited = true) {
       const part = this.#partWith(runId, after);
-      if (part !== null) return cut(part.page, after, limit, headRevision);
+      if (part !== null) {
+        const page = cut(part.page, after, limit, headRevision);
+        this.release(workflowId, page.execution.at(-1)!.throughRevision);
+        return page;
+      }
       const failure = this.#failures.get(runId);
       if (failure?.untold != null) {
         this.#failures.set(runId, { ...failure, untold: null });
         throw failure.untold.error;
       }
-      if (failure !== undefined && this.#now() < failure.untilMs) return unread(true);
+      const pauseMs = failure === undefined ? 0 : failure.untilMs - this.#now();
+      if (pauseMs > 0) return unread(pauseMs >= this.#terms.toldPauseMs);
       const wanted = this.#want(workflowId, runId, end, after);
       if (waited || wanted === null || this.#terms.waitMs === 0) return unread(false);
       await within(this.#terms.waitMs, wanted.read);
@@ -208,26 +252,60 @@ export class EarlierRuns {
     return null;
   }
 
-  /** Puts the part in the line, where it stands once however many ask for it; `null` when the line is full. */
-  #want(workflowId: string, runId: string, end: number, after: number): Wanted | null {
-    const name = partName(runId, after);
-    const standing = this.#wanted.get(name);
-    if (standing !== undefined) return standing;
-    if (this.#wanted.size >= this.#terms.partsWaiting) return null;
-    const { promise: read, resolve: settle } = Promise.withResolvers<void>();
-    const wanted: Wanted = { workflowId, runId, after, end, read, settle };
-    this.#wanted.set(name, wanted);
-    void this.#readWanted();
-    return wanted;
+  /** Holds no part any longer that ends at or before `revision`, where a reader of the chain stands, wherever it read so far. */
+  release(workflowId: string, revision: number): void {
+    for (const [name, part] of this.#parts) {
+      if (part.workflowId === workflowId && part.through <= revision && part.heldSinceMs !== null) this.#parts.set(name, { ...part, heldSinceMs: null });
+    }
   }
 
-  /** Reads the parts of the line, one at a time and in their order. It never rejects: a failure is kept for the reader. */
+  /**
+   * Puts the part in the line, where it stands once however many ask for it; `null` when the line is full. The line goes on
+   * with every reader that asks, since it stands still while there is no place for another part.
+   */
+  #want(workflowId: string, runId: string, end: number, after: number): Wanted | null {
+    const name = partName(runId, after);
+    const lostMs = this.#lost.get(name);
+    if (lostMs !== undefined) {
+      this.#lost.delete(name);
+      this.#heldMs = Math.min(this.#terms.longestHeldMs, Math.max(this.#heldMs, 2 * (this.#now() - lostMs)));
+    }
+    if (!this.#wanted.has(name) && this.#wanted.size < this.#terms.partsWaiting) {
+      const { promise: read, resolve: settle } = Promise.withResolvers<void>();
+      this.#wanted.set(name, { workflowId, runId, after, end, read, settle });
+    }
+    void this.#readWanted();
+    return this.#wanted.get(name) ?? null;
+  }
+
+  /**
+   * Whether there is a place for another part. One that is held for its reader is not dropped for a newer one: with more
+   * readers than places each would find its part gone and have it read again, all of them without end. Who does not come
+   * back would stop the line, so a part is held for a time only, which runs out for all places together. That time cannot be
+   * right for every number of readers, whose turn comes the later the more they are. So one that comes back for a part it
+   * lost makes it twice as long as it was away: from then on its like are in time, and each part read is a part told.
+   */
+  #hasPlace(): boolean {
+    if (this.#parts.size < this.#terms.partsKept) return true;
+    const longestUnused = [...this.#parts];
+    const [name, part] = longestUnused.find(([, { heldSinceMs }]) => heldSinceMs === null)
+      ?? longestUnused.find(([, { heldSinceMs }]) => this.#now() - heldSinceMs! >= this.#heldMs) ?? [];
+    if (name === undefined) return false;
+    if (part!.heldSinceMs !== null) keep(this.#lost, name, part!.heldSinceMs, this.#terms.runsKept);
+    this.#parts.delete(name);
+    return true;
+  }
+
+  /**
+   * Reads the parts of the line, one at a time and in their order, as long as there is a place for them. It never rejects: a
+   * failure is kept for the reader.
+   */
   async #readWanted(): Promise<void> {
     if (this.#reading) return;
     this.#reading = true;
     for (;;) {
       const [next] = this.#wanted;
-      if (next === undefined) break;
+      if (next === undefined || !this.#hasPlace()) break;
       const [name, wanted] = next;
       try {
         keep(this.#parts, name, await this.#part(wanted), this.#terms.partsKept);
@@ -235,7 +313,7 @@ export class EarlierRuns {
       } catch (error) {
         const times = (this.#failures.get(wanted.runId)?.times ?? 0) + 1;
         const pauseMs = Math.min(this.#terms.longestPauseMs, this.#terms.shortestPauseMs * 2 ** Math.min(times - 1, 30));
-        keep(this.#failures, wanted.runId, { times, untilMs: this.#now() + pauseMs, untold: { error } }, this.#terms.runsKept);
+        keep(this.#failures, wanted.runId, { times, untilMs: this.#now() + pauseMs, untold: { error } }, this.#terms.failuresKept);
         // Temporal may have removed the Run, which only its first Event tells: a Query says the same of other failures.
         this.#beginnings.delete(wanted.runId);
       }
@@ -252,7 +330,7 @@ export class EarlierRuns {
     if (page.kind !== PageKind.Available || page.headRevision !== end || through === undefined || through <= after) {
       throw new Error(`an earlier Run of ${workflowId} does not publish the revisions after ${String(after)} to ${String(end)}, where the next one begins`);
     }
-    return { runId, after, through, page };
+    return { workflowId, runId, after, through, page, heldSinceMs: this.#now() };
   }
 }
 

@@ -104,8 +104,8 @@ export interface ProcessDescription {
  * whole chain at this reading, also beside what an earlier Run published, and never less than what an earlier reading told.
  *
  * `pending`: an earlier Run holds what was asked for and is being read, so the same request is answered a little later.
- * `paused` says that this Run could not be read or found, and is tried again after a growing pause; how a Run failed is
- * thrown to one caller.
+ * `paused` says that this Run was not found, or could not be read several times, and is tried again only after a minute or
+ * more; how a Run failed is thrown to one caller.
  */
 export type PublicationReading =
   | Extract<PublicationPage, { readonly kind: PageKind.Available }>

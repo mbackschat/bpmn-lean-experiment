@@ -50,8 +50,8 @@ export type EnginePublicationResult<B, Head = Readonly<Record<never, never>>> =
    * all there is; without it another reading may tell more. One that closed in another way has no `stopped`: its instance
    * may have ended.
    *
-   * `paused` where an earlier part of the history could not be read, which the engine tries again after a pause that grows,
-   * so asking sooner is of no use. While such a part is being read the answer has neither.
+   * `paused` where an earlier part of the history could not be read and the engine tries again only after a minute or more,
+   * so asking sooner is of no use. While such a part is being read, or after a shorter pause, the answer has neither.
    */
   | Readonly<{ status: EnginePublicationStatus.Unavailable; stopped?: EngineStop.EndedOutsideEngine; paused?: true }>
   | Readonly<{ status: EnginePublicationStatus.IntegrityFailure; evidence: string }>;

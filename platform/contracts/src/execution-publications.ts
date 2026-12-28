@@ -208,7 +208,7 @@ export const ExecutionPublicationResultKind = {
  * revisions; `integrityFailure`: the instance's chain runs another definition or instance than expected; `unavailable`
  * with `stopped`: the instance was ended outside the engine and can be read no more, so what is retained of it is all
  * there is, unless a later reading succeeds; with `paused`: the engine could not read an earlier part of the history back
- * and tries again only after a pause that grows.
+ * and tries again only after a minute or more.
  */
 export type ExecutionPublicationResult =
   | Readonly<{ kind: typeof ExecutionPublicationResultKind.Available; page: ExecutionPublicationPage }>
