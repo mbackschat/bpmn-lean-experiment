@@ -14,7 +14,7 @@ type Step = readonly [elementId: string, terminal: string | null];
 function store() {
   const database = new DatabaseSync(":memory:");
   database.exec(`
-    CREATE TABLE contributions (process_instance_id BLOB PRIMARY KEY, final INTEGER, contribution_json TEXT);
+    CREATE TABLE contributions (process_instance_id BLOB PRIMARY KEY, contribution_json TEXT);
     CREATE TABLE population (process_id BLOB, definition_version INTEGER, source_sha256 TEXT, instances INTEGER, stopped_by_engine INTEGER,
       ended_outside_engine INTEGER, stopped_unknown INTEGER, without_steps INTEGER, PRIMARY KEY (process_id, definition_version, source_sha256));
     CREATE TABLE steps (process_id BLOB, definition_version INTEGER, source_sha256 TEXT, element_id BLOB, open_count INTEGER,
@@ -28,9 +28,9 @@ function store() {
         prior === undefined ? null : String(prior.contribution_json), next);
       for (const { text, values } of statements) {
         database.prepare(text).run(Object.fromEntries(values.map((value, index) =>
-          [`$${String(index + 1)}`, (typeof value === "boolean" ? Number(value) : value) as string])));
+          [`$${String(index + 1)}`, value as string])));
       }
-      return statements.length;
+      return statements.map(({ text }) => /(?:INTO|FROM) (\w+)/u.exec(text)?.[1]);
     },
     /** How many instances, for each reason and without steps, and the steps that count for anything. */
     totals: () => {
@@ -77,13 +77,25 @@ test("an instance contributes while both projections are whole together, and fin
   for (const [why, projections] of Object.entries<Pair>({
     "nothing is stored": [null, null],
     "no steps are stored": [pair(2, "running", open)[0], null],
-    "the execution is ahead": pair(3, "completed", ended, { occurrences: { headRevision: 2, producerHeadRevision: 2 } }),
+    "the execution is ahead, and the engine has more steps": pair(4, "completed", ended, { occurrences: { headRevision: 2, producerHeadRevision: 3 } }),
+    "the execution is ahead and contradicts the engine": pair(3, "running", open, { execution: { status: "gap" }, occurrences: { headRevision: 2, producerHeadRevision: 2 } }),
     "the engine has more": pair(3, "completed", ended, { execution: { producerHeadRevision: 4 } }),
     "no state was read": pair(3, "completed", ended, { execution: { current: null } }),
     "the execution contradicts the engine": pair(3, "completed", ended, { execution: { status: "gap" } }),
     "the steps contradict the engine": pair(3, "completed", ended, { occurrences: { status: "gap" } }),
     "the steps can be read no more, though the instance ended itself": pair(3, "completed", ended, { occurrences: { status: "endedOutside" } }),
   })) assert.equal(contributed(projections), null, why);
+});
+
+test("while its steps are behind the execution, an instance counts as it was at their revision, where it still ran", () => {
+  const behind = { headRevision: 2, producerHeadRevision: 2 };
+  const asItWas = { headRevision: 2, final: false, stopped: null, steps: [["Start", 0, 1, 0], ["Task", 1, 0, 0]] };
+  for (const [why, projections] of Object.entries<Pair>({
+    "it goes on": pair(3, "running", open, { occurrences: behind }),
+    "it goes on, and its state was not read": pair(3, "running", open, { execution: { current: null }, occurrences: behind }),
+    "it completed": pair(3, "completed", open, { occurrences: behind }),
+    "the engine stopped it": pair(3, "running", open, { stopped: "stoppedByEngine", occurrences: behind }),
+  })) assert.deepEqual(contributed(projections), asItWas, why);
 });
 
 test("a contribution counts the steps of the instance's own diagram alone", () => {
@@ -104,9 +116,9 @@ test("the totals hold a finished instance once, however often and in whichever w
   settle("one", contributed(pair(3, "completed", ended, { occurrences: { headRevision: 2, producerHeadRevision: 2 } })));
   assert.deepEqual(totals(), none);
   const once = [[1, 0, 0, 0], { Start: [0, 1, 0], Task: [0, 1, 0] }];
-  assert.ok(settle("one", contributed(pair(3, "completed", ended))) > 0);
+  assert.deepEqual(settle("one", contributed(pair(3, "completed", ended))), ["contributions", "population", "steps"]);
   assert.deepEqual(totals(), once);
-  assert.equal(settle("one", contributed(pair(3, "completed", ended))), 0, "a page read again writes nothing");
+  assert.deepEqual(settle("one", contributed(pair(3, "completed", ended))), [], "a page read again writes nothing");
   // Replaced by a rebuilt history, marked as a gap, and whole again.
   settle("one", contributed(pair(3, "completed", [["Start", "completed"], ["Other", "cancelled"]])));
   assert.deepEqual(totals(), [[1, 0, 0, 0], { Other: [0, 0, 1], Start: [0, 1, 0] }]);
@@ -152,7 +164,8 @@ test("ids of any characters and more steps than one statement takes are counted 
   const { settle, totals } = store();
   const odd = ["\u0000", "\u0000\u0001", "\"terminal\":null", "\u2028", "\u{1F600}", "__proto__"];
   const steps = [...odd, ...Array.from({ length: 2_500 }, (_, index) => `Step_${String(index).padStart(4, "0")}`)];
-  settle("one\u0000", contributed(pair(3, "completed", steps.map((elementId) => [elementId, "completed"] as const))));
+  assert.deepEqual(settle("one\u0000", contributed(pair(3, "completed", steps.map((elementId) => [elementId, "completed"] as const)))),
+    ["contributions", "population", "steps", "steps", "steps"], "whoever has the row of the version waits for nobody at its steps");
   settle("two\u0000", contributed(pair(3, "completed", odd.map((elementId) => [elementId, "cancelled"] as const))));
   const [instances, counted] = totals() as [number[], Record<string, number[]>];
   assert.equal(instances[0], 2);

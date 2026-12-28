@@ -17,7 +17,7 @@ export type StepCounts = readonly [elementId: string, open: number, completed: n
 
 /** What one instance adds to the statistics of its definition version. */
 export type StepContribution = Readonly<{
-  /** The head of the execution that both projections were counted at. */
+  /** The revision of the instance that it was counted at: that of its steps, which the execution may have left behind. */
   headRevision: number;
   /** Whether the engine can add nothing, so that the totals of the version hold the instance. */
   final: boolean;
@@ -28,7 +28,8 @@ export type StepContribution = Readonly<{
 
 /**
  * The contribution of an instance, from its two stored projections and nothing else, or `null` while they are not whole
- * together. An instance that was ended outside the engine and can be read no more counts as final with what is retained of
+ * together. While the steps are behind the execution, the instance counts as it was at the steps' own revision, where it had
+ * not ended. An instance that was ended outside the engine and can be read no more counts as final with what is retained of
  * it; a page that the engine answers later all the same makes another contribution.
  */
 export function stepContribution(
@@ -42,6 +43,9 @@ export function stepContribution(
   if (execution.status === ExecutionPublicationProjectionStatus.EndedOutside) {
     return { headRevision, final: true, stopped: ProcessStop.EndedOutsideEngine, steps: retained };
   }
+  if (occurrences !== null && isBehind(occurrences, execution)) {
+    return { headRevision: occurrences.headRevision, final: false, stopped: null, steps: stepCounts(processInstanceId, occurrences.occurrences) };
+  }
   if (!isCompleteExecution(execution)) return null;
   const stopped = execution.current?.stopped ?? null;
   if (stopped !== null && occurrences?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside) {
@@ -50,6 +54,13 @@ export function stepContribution(
   if (occurrences?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside || !areWholeAt(occurrences, headRevision)) return null;
   const final = isFinal(execution) && (stopped !== null || occurrences.occurrences.every(({ terminal }) => terminal !== null));
   return { headRevision, final, stopped, steps: retained };
+}
+
+/** Whether `occurrences` are whole at a revision after which `execution` retains more. */
+function isBehind(occurrences: FlowNodeOccurrenceProjectionImage, execution: ExecutionPublicationProjectionImage): boolean {
+  return execution.status === ExecutionPublicationProjectionStatus.Healthy &&
+    occurrences.status !== FlowNodeOccurrenceProjectionStatus.EndedOutside &&
+    occurrences.headRevision < execution.headRevision && areWholeAt(occurrences, occurrences.headRevision);
 }
 
 /**
@@ -108,7 +119,7 @@ function isCount(value: unknown): value is number {
 
 /** The tables of one store. */
 export type StepStatisticsTables = Readonly<{
-  /** One row for each instance: `process_instance_id`, `final`, `contribution_json`. */
+  /** One row for each instance: `process_instance_id`, `contribution_json`. */
   contributions: string;
   /** One row for each definition version: how many final instances it has, and how many of them stopped for which reason. */
   population: string;
@@ -149,10 +160,10 @@ export function replaceStepContribution(
     ? { text: `DELETE FROM ${tables.contributions} WHERE process_instance_id = $1`, values: [id] }
     : {
         text: `
-          INSERT INTO ${tables.contributions} (process_instance_id, final, contribution_json) VALUES ($1, $2, $3)
-          ON CONFLICT (process_instance_id) DO UPDATE SET final = excluded.final, contribution_json = excluded.contribution_json
+          INSERT INTO ${tables.contributions} (process_instance_id, contribution_json) VALUES ($1, $2)
+          ON CONFLICT (process_instance_id) DO UPDATE SET contribution_json = excluded.contribution_json
         `,
-        values: [id, next!.final, encoded],
+        values: [id, encoded],
       }];
   const removed = finalOnly(prior === null ? null : decodeStepContribution(prior));
   const added = finalOnly(next);

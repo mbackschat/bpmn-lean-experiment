@@ -185,7 +185,7 @@ test("replaced snapshots are deleted within the attempt, where a failure is only
 test("one instance is counted within the attempt, and only damage in what is stored of it fails it for good", async () => {
   const damage = new FlowNodeOccurrenceStoredValueError(new TypeError("unreadable"));
   const failed = await handleStepStatistics(encoder.encode("one"), handlerContext(async () => { throw damage; }));
-  assert.ok(failed.kind === RecoveryHandlerOutcomeKind.PermanentFailure);
+  assert.ok(failed.kind === RecoveryHandlerOutcomeKind.Fail);
   assert.deepEqual([failed.failureCode, failed.cause], ["storedCorruption", { error: damage }]);
   const lost = await handleStepStatistics(encoder.encode("one"), handlerContext(async () => LeaseMutationResult.LeaseLost));
   assert.equal(lost.kind, RecoveryHandlerOutcomeKind.Complete);

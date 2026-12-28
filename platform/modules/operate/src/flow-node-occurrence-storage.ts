@@ -150,12 +150,12 @@ export function decodePostgresqlOccurrenceSnapshotRow(
 }
 
 /**
- * Whether the stored occurrence `row` has not ended. The text is canonical, and a quotation mark within an id is escaped, so
- * that nothing else in it reads like this. PostgreSQL cannot be asked for the member itself: `jsonb` refuses a text with an
+ * Whether the stored occurrence `row` does not say how it ended, which a damaged one does not either. The text is canonical,
+ * and a quotation mark within an id is escaped, so that nothing else in it reads like this. PostgreSQL cannot be asked for the member itself: `jsonb` refuses a text with an
  * escaped U+0000, which an id may hold.
  */
 export function isOpenOccurrenceSql(row: string): string {
-  return `position('"terminal":null' in ${row}.occurrence_json) > 0`;
+  return `position('"terminal":"' in ${row}.occurrence_json) = 0`;
 }
 
 export function encodePostgresqlText(value: string): Buffer {

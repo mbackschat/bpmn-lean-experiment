@@ -6,7 +6,7 @@ import { FlowNodeOccurrenceStoredValueError } from "./flow-node-occurrence-proje
 import { readPostgresqlOccurrenceSnapshot } from "./flow-node-occurrence-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { encodePostgresqlByteText } from "./process-instance-values.js";
-import { replaceStepContribution, stepContribution } from "./step-contribution.js";
+import { decodeStepContribution, replaceStepContribution, stepContribution } from "./step-contribution.js";
 import type { StepContribution, StepStatisticsTables } from "./step-contribution.js";
 
 export const postgresqlStepStatisticsTables: StepStatisticsTables = {
@@ -19,6 +19,11 @@ export const postgresqlStepStatisticsTables: StepStatisticsTables = {
 /** Where `stepContribution` of the stored headers `execution` and `occurrence`, the aliases of a statement, is not `null`. */
 export const countableHeadersSql = `(
   execution.status = 'endedOutside'
+  OR (
+    execution.status = 'healthy' AND occurrence.status IN ('healthy', 'unavailable')
+    AND occurrence.head_revision < execution.head_revision
+    AND occurrence.producer_head_revision = occurrence.head_revision
+  )
   OR (
     execution.status = 'healthy' AND execution.current_json IS NOT NULL
     AND execution.head_revision = execution.producer_head_revision
@@ -33,7 +38,10 @@ export const countableHeadersSql = `(
 
 type Instance = Readonly<{ processInstanceId: string; definition: DeployedDefinitionVersion }>;
 
-/** Makes the stored contribution of an instance `next`, in the transaction that writes a projection, under the instance's lock. */
+/**
+ * Makes the stored contribution of an instance `next`, in the transaction that writes a projection, under the instance's lock.
+ * The registration says whether the totals hold the instance, for an index of those they do not.
+ */
 export async function settleStepContribution(
   session: PostgresqlSession,
   instance: Instance,
@@ -44,6 +52,12 @@ export async function settleStepContribution(
     values: [encodePostgresqlByteText(instance.processInstanceId)],
   });
   const prior = stored === undefined ? null : String(stored.contribution_json);
+  if (next?.final !== (prior === null ? undefined : decodeStepContribution(prior).final)) {
+    await session.query({
+      text: "UPDATE bpmn_platform.operate_process_instances SET counted = $2 WHERE process_instance_id = $1 AND counted <> $2",
+      values: [encodePostgresqlByteText(instance.processInstanceId), next?.final === true],
+    });
+  }
   for (const statement of replaceStepContribution(postgresqlStepStatisticsTables, instance, prior, next)) {
     await session.query(statement);
   }

@@ -106,7 +106,6 @@ const stepStatisticsObjects: ReadonlyArray<readonly [string, string]> = [
   ["step_contributions", `
     CREATE TABLE step_contributions (
       process_instance_id TEXT PRIMARY KEY NOT NULL,
-      final INTEGER NOT NULL CHECK (final = 1),
       contribution_json TEXT NOT NULL CHECK (length(contribution_json) > 0)
     ) STRICT
   `],

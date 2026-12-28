@@ -62,8 +62,8 @@ export type PostgresqlFlowNodeMetricsReaderOptions = Readonly<{
  * Answers the statistics of one exact definition version from one SQL statement, and so from one PostgreSQL snapshot.
  *
  * The final instances come as stored totals, so that how many there are does not matter. Every other one, at most 1,000,
- * comes with its stored contribution, whose projections must be whole, aligned and younger than the maximum age, or, where it
- * was stored before the statistics were, with its history. An instance that was ended outside the engine and can be read no
+ * comes with its stored contribution, whose steps must be whole at its revision and seen there within the maximum age, or,
+ * where it was stored before the statistics were, with its history. So each counts at one moment of its own. An instance that was ended outside the engine and can be read no
  * more counts with what is retained of it, however old. An empty exact population is available with empty metrics.
  * Missing, stale, future-dated, incomplete, corrupt, or over-limit retained facts fail
  * closed as `Unavailable`; a database query failure still propagates as infrastructure failure. The result carries the
@@ -136,10 +136,7 @@ const metricsReadSql = `
       AND p.process_id = $1
       AND p.definition_version = $2
       AND p.source_sha256 = $3
-      AND NOT EXISTS (
-        SELECT 1 FROM ${contributions} AS counted
-        WHERE counted.process_instance_id = p.process_instance_id AND counted.final
-      )
+      AND NOT p.counted
     ORDER BY p.population_ordinal
     LIMIT ${String(maximumOpenStoredInstances + 1)}
   ),
@@ -147,8 +144,8 @@ const metricsReadSql = `
     SELECT
       p.*,
       row_number() OVER (ORDER BY p.population_ordinal) AS place,
-      counted.contribution_json,
-      (counted.process_instance_id IS NULL AND ${countableHeadersSql}) IS TRUE AS uncounted,
+      contribution.contribution_json,
+      (contribution.process_instance_id IS NULL AND ${countableHeadersSql}) IS TRUE AS uncounted,
       execution.identity_json AS execution_identity_json,
       execution.status AS execution_status,
       execution.head_revision AS execution_head_revision,
@@ -163,8 +160,8 @@ const metricsReadSql = `
       occurrence.producer_head_revision AS occurrence_producer_head_revision,
       occurrence.last_complete_observed_at_epoch_ms AS occurrence_observed_at_epoch_ms
     FROM open_population AS p
-    LEFT JOIN ${contributions} AS counted
-      ON counted.process_instance_id = p.process_instance_id
+    LEFT JOIN ${contributions} AS contribution
+      ON contribution.process_instance_id = p.process_instance_id
     LEFT JOIN bpmn_platform.operate_execution_publications AS execution
       ON execution.process_instance_id = p.process_instance_id
     LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
@@ -213,15 +210,15 @@ const metricsReadSql = `
     p.process_locator,
     p.observation,
     p.contribution_json,
-    p.execution_identity_json,
+    CASE WHEN history.process_instance_id IS NOT NULL THEN p.execution_identity_json END AS execution_identity_json,
     p.execution_status,
     p.execution_head_revision::text,
     p.execution_producer_head_revision::text,
-    p.execution_current_json,
+    CASE WHEN history.process_instance_id IS NOT NULL THEN p.execution_current_json END AS execution_current_json,
     p.execution_observed_at_epoch_ms::text,
     p.current_process_status,
     p.current_stopped,
-    p.occurrence_identity_json,
+    CASE WHEN history.process_instance_id IS NOT NULL THEN p.occurrence_identity_json END AS occurrence_identity_json,
     p.occurrence_status,
     p.occurrence_head_revision::text,
     p.occurrence_producer_head_revision::text,
@@ -306,7 +303,7 @@ function decodeMetricsRead(
     if (contribution === null) throw new ProjectionNotCurrentError("metrics projection pair is not complete and aligned");
     // Nothing can be added to a final instance, and rows older than the stamps have none (`PostgresqlExecutionProjectionReader`).
     if (!contribution.final) {
-      observedAfterEpochMs = Math.min(observedAfterEpochMs, requireCurrentPair(row, registration, contribution, nowEpochMs));
+      observedAfterEpochMs = Math.min(observedAfterEpochMs, requireCurrentSteps(row, registration, contribution, nowEpochMs));
     }
     tally.add(contribution);
   }
@@ -354,28 +351,31 @@ function decodeMember(row: MetricsReadRow): Readonly<{ registration: OperateProc
   return { registration, contribution: stepContribution(registration.instance.processInstanceId, execution, occurrence) };
 }
 
-/** When both projections of a running instance were last seen whole, at the head that `contribution` was counted at. */
-function requireCurrentPair(
+/**
+ * When a running instance was last seen at the revision that `contribution` was counted at, which its steps still stand at.
+ * The execution may have gone on since, even to its end: the instance then counts as it was, no longer ago than any other.
+ */
+function requireCurrentSteps(
   row: MetricsReadRow,
   registration: OperateProcessRegistration,
   { headRevision }: StepContribution,
   nowEpochMs: number,
 ): number {
-  if (registration.observation === "closed") throw new ProjectionNotCurrentError("closed metrics projection pair is not terminal");
   if (
     row.execution_status !== ExecutionPublicationProjectionStatus.Healthy ||
     row.occurrence_status !== FlowNodeOccurrenceProjectionStatus.Healthy ||
-    [row.execution_head_revision, row.execution_producer_head_revision, row.occurrence_head_revision, row.occurrence_producer_head_revision]
-      .some((head) => head === null || nonnegative(head) !== headRevision)
+    row.execution_head_revision === null || nonnegative(row.execution_head_revision) < headRevision ||
+    [row.occurrence_head_revision, row.occurrence_producer_head_revision].some((head) => head === null || nonnegative(head) !== headRevision)
   ) {
-    throw new ProjectionNotCurrentError("metrics projection pair is not complete and aligned");
+    throw new ProjectionNotCurrentError("metrics steps are not whole at the revision they were counted at");
   }
-  const stamps = [row.execution_observed_at_epoch_ms, row.occurrence_observed_at_epoch_ms].map((stamp) => {
-    if (stamp === null) throw new ProjectionNotCurrentError("metrics projection was never observed whole");
-    return nonnegative(stamp);
-  });
-  if (stamps.some((stamp) => stamp > nowEpochMs)) throw new ProjectionNotCurrentError("metrics projection is from the future");
-  return Math.min(...stamps);
+  if (registration.observation === "closed" && nonnegative(row.execution_head_revision) === headRevision) {
+    throw new ProjectionNotCurrentError("closed metrics projection pair is not terminal");
+  }
+  if (row.occurrence_observed_at_epoch_ms === null) throw new ProjectionNotCurrentError("metrics steps were never observed whole");
+  const observedAtEpochMs = nonnegative(row.occurrence_observed_at_epoch_ms);
+  if (observedAtEpochMs > nowEpochMs) throw new ProjectionNotCurrentError("metrics steps are from the future");
+  return observedAtEpochMs;
 }
 
 function requireExactRegistration(

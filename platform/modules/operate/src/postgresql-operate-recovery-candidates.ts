@@ -122,13 +122,15 @@ export class PostgresqlOperateRecoveryCandidateSource {
         return await this.#pager.page(this.runtime, {
           family,
           text: `
-            SELECT execution.process_instance_id AS candidate_key
-            FROM bpmn_platform.operate_execution_publications AS execution
+            SELECT process.process_instance_id AS candidate_key
+            FROM bpmn_platform.operate_process_instances AS process
+            INNER JOIN bpmn_platform.operate_execution_publications AS execution
+              ON execution.process_instance_id = process.process_instance_id
             LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
-              ON occurrence.process_instance_id = execution.process_instance_id
-            WHERE NOT EXISTS (
-              SELECT 1 FROM ${postgresqlStepStatisticsTables.contributions} AS counted
-              WHERE counted.process_instance_id = execution.process_instance_id
+              ON occurrence.process_instance_id = process.process_instance_id
+            WHERE NOT process.counted AND NOT EXISTS (
+              SELECT 1 FROM ${postgresqlStepStatisticsTables.contributions} AS contribution
+              WHERE contribution.process_instance_id = process.process_instance_id
             ) AND ${countableHeadersSql}
           `,
           key: columnKey("candidate_key"),

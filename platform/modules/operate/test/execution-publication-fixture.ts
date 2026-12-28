@@ -104,7 +104,6 @@ export function secondPage(): ExecutionPublicationPage {
   };
 }
 
-/** The head page the engine answers when its head moved while it read the state: positioned, without `current`. */
 /** The second page, with which the instance completes. */
 export function completedPage(): ExecutionPublicationPage {
   const page = secondPage();
@@ -116,6 +115,7 @@ export function pageOf<Page extends ExecutionPublicationPage | FlowNodeOccurrenc
   return JSON.parse(JSON.stringify(page).replaceAll(JSON.stringify(identity.processInstanceId), JSON.stringify(processInstanceId))) as Page;
 }
 
+/** The head page the engine answers when its head moved while it read the state: positioned, without `current`. */
 export function headPageWithoutCurrent(page: ExecutionPublicationPage): ExecutionPublicationPage {
   return { ...page, current: null };
 }

@@ -4,13 +4,15 @@ import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
 
 import {
+  countStoredInstance,
   OperatePostgresqlRecoveryFamily,
   PostgresqlFlowNodeMetricsReader,
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 import type { OperateProcessRegistration } from "@bpmn-lean/platform-operate";
-import { PostgresqlRecoveryLeaseStore, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
+import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+import { PostgresqlRecoveryLeaseStore, RecoveryCandidatePager, RecoveryHandlerOutcomeKind, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
 
 import { completedPage, firstPage, pageOf, registration } from "../../../../modules/operate/test/execution-publication-fixture.ts";
 import { occurrenceFirstPage, occurrenceSecondPage } from "../../../../modules/operate/test/flow-node-occurrence-fixture.ts";
@@ -78,7 +80,10 @@ if (baseUrl === undefined) {
   /** What the migration leaves of the statistics of instances that were stored before it. */
   const forget = async () => {
     await runtime.query({
-      text: "TRUNCATE bpmn_platform.operate_step_contributions, bpmn_platform.operate_step_population_totals, bpmn_platform.operate_step_totals",
+      text: `
+        TRUNCATE bpmn_platform.operate_step_contributions, bpmn_platform.operate_step_population_totals, bpmn_platform.operate_step_totals;
+        UPDATE bpmn_platform.operate_process_instances SET counted = false
+      `,
     });
   };
   /** How many instances the totals of all versions hold. */
@@ -110,7 +115,91 @@ if (baseUrl === undefined) {
       await running;
     }
     assert.equal(await held(), 3);
-    assert.equal(await read(), "unavailable", "the one that was rolled back is over, and its last step is not stored");
+    assert.deepEqual(await read(), [4, { StartEvent_1: 4, Task_1: 3 }], "the one that was rolled back counts as it was before its last step");
+  });
+
+  test("a write that waits too long for the totals is rolled back whole and tried again, and nothing is counted twice", async () => {
+    const [first, second] = [await almostFinished("first"), await almostFinished("second")];
+    const loop = new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
+      family: "test.finishing", workerId: Uint8Array.of(1), batchSize: 1, leaseDurationMs: 30_000, itemDeadlineMs: 29_999,
+      retryDelayMs: 0, concurrency: 1, pollingDelayMs: 1, createLeaseToken: randomUUID, listCandidateKeys: async () => await new RecoveryCandidatePager().singleton(runtime, Uint8Array.of(1), "SELECT 1"),
+      handle: async () => ({ kind: RecoveryHandlerOutcomeKind.Complete, apply: second, cause: null }),
+      reportFailure: (error) => { failures.push(error); },
+    });
+    const none = { claimed: 1, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 };
+    await runtime.transaction(async (session) => {
+      await first(session);
+      const waiting = loop.runOnce();
+      let over = false;
+      const settled = waiting.then(() => { over = true; }, () => { over = true; });
+      // The session that holds the totals stays in use, since the database ends one that idles in a transaction.
+      for (let turn = 0; !over && turn < 40; turn += 1) await session.query({ text: "SELECT pg_sleep(0.1)" });
+      await settled;
+      assert.deepEqual(await waiting, { ...none, retried: 1 });
+    });
+    assert.deepEqual(failures.splice(0).map((error) => (error as { code?: unknown }).code), ["55P03"]);
+    assert.equal(await held(), 1);
+    assert.deepEqual(await loop.runOnce(), { ...none, completed: 1 });
+    assert.deepEqual([await held(), await read()], [2, [2, { StartEvent_1: 2, Task_1: 2 }]]);
+  });
+
+  test("the family and the writer of the last page meet at one instance, and whichever comes second finds it counted", async () => {
+    for (const order of ["the page first", "the family first"] as const) {
+      const page = await almostFinished(order);
+      const count = async (session: PostgresqlSession) => { await countStoredInstance(session, order); };
+      await runtime.query({ text: "DELETE FROM bpmn_platform.operate_step_contributions WHERE process_instance_id = convert_to($1, 'UTF8')", values: [order] });
+      const [first, second] = order === "the page first" ? [page, count] : [count, page];
+      let secondDone = false;
+      let running: Promise<void> | undefined;
+      await runtime.transaction(async (session) => {
+        await first(session);
+        running = runtime.transaction(second).then(() => { secondDone = true; });
+        await session.query({ text: "SELECT pg_sleep(0.3)" });
+        assert.equal(secondDone, false, order);
+      });
+      await running;
+    }
+    assert.deepEqual([await held(), await read()], [2, [2, { StartEvent_1: 2, Task_1: 2 }]]);
+  });
+
+  test("migration 0032 keeps what is stored, and the family counts it afterwards", async () => {
+    await finish("finished\u0000");
+    const earlier = snapshotDatabase(baseUrl, "step-statistics-upgrade");
+    try {
+      await earlier.create();
+      await earlier.migrate(31);
+      await earlier.runtime.query({ text: "UPDATE bpmn_platform.operate_incident_snapshot_control SET population_head = 1" });
+      for (const table of ["process_instances", "execution_publications", "execution_publication_batches", "execution_publication_records",
+        "flow_node_occurrence_publications", "flow_node_occurrence_batches", "flow_node_occurrences"]) {
+        const rows = (await runtime.query({ text: `SELECT to_jsonb(stored)::text AS row FROM bpmn_platform.operate_${table} AS stored` })).rows;
+        assert.ok(rows.length > 0, table);
+        for (const { row } of rows) {
+          await earlier.runtime.query({
+            text: `INSERT INTO bpmn_platform.operate_${table} OVERRIDING SYSTEM VALUE SELECT * FROM jsonb_populate_record(NULL::bpmn_platform.operate_${table}, $1::jsonb)`,
+            values: [row],
+          });
+        }
+      }
+      await earlier.migrate();
+      const answer = async () => {
+        const read = await new PostgresqlFlowNodeMetricsReader({ runtime: earlier.runtime, maxAgeMs: 600_000 }).read(definition);
+        return read.kind === "available" && read.read.value.kind === "available" ? read.read.value.snapshot : read.kind;
+      };
+      const before = await answer();
+      assert.ok(typeof before !== "string" && before.population.processInstances === 1);
+      const stored = async () => (await earlier.runtime.query({ text: `
+        SELECT counted, (SELECT count(*)::int FROM bpmn_platform.operate_step_population_totals) AS versions FROM bpmn_platform.operate_process_instances
+      ` })).rows;
+      assert.deepEqual(await stored(), [{ counted: false, versions: 0 }]);
+      const [key, ...others] = await new PostgresqlOperateRecoveryCandidateSource(earlier.runtime)
+        .listCandidateKeys(OperatePostgresqlRecoveryFamily.StepStatistics, 10);
+      assert.ok(key !== undefined && others.length === 0);
+      await earlier.runtime.transaction(async (session) => { await countStoredInstance(session, new TextDecoder().decode(key)); });
+      assert.deepEqual(await stored(), [{ counted: true, versions: 1 }]);
+      assert.deepEqual(await answer(), before);
+    } finally {
+      await earlier.drop();
+    }
   });
 
   test("instances stored before the statistics are counted one by one, whatever their ids, and a damaged one fails alone", async () => {
@@ -163,6 +252,12 @@ if (baseUrl === undefined) {
     }
     assert.deepEqual(await read(), [count, { StartEvent_1: count, Task_1: count }]);
     assert.equal(await held(), 2 * count);
+
+    // Of instances from before the statistics an answer reads the histories of 100, and the family counts the rest.
+    await forget();
+    assert.equal(await read(), "unavailable");
+    for (let round = 0; round < 4; round += 1) await counter().runOnce();
+    assert.deepEqual([await held(), await read()], [2 * count, [count, { StartEvent_1: count, Task_1: count }]]);
   });
 
   test("100,000 finished and 1,000 running instances of one version are read and searched within the time of a statement", async (context) => {

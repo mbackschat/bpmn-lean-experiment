@@ -3,13 +3,15 @@
 -- already, one in each transaction, and a reader counts those still missing from their histories.
 CREATE TABLE bpmn_platform.operate_step_contributions (
   process_instance_id bytea PRIMARY KEY REFERENCES bpmn_platform.operate_process_instances (process_instance_id),
-  final boolean NOT NULL,
   contribution_json text NOT NULL CHECK (length(contribution_json) > 0)
 );
 
--- A reader looks for the instances of a version that are not final, by leaving out these.
-CREATE INDEX operate_step_contributions_final_idx
-  ON bpmn_platform.operate_step_contributions (process_instance_id) WHERE final;
+-- Whether the sums hold the instance. A reader looks for the others of one version and recovery for those among them that
+-- were never counted, so neither passes over the finished ones.
+ALTER TABLE bpmn_platform.operate_process_instances ADD COLUMN counted boolean NOT NULL DEFAULT false;
+CREATE INDEX operate_process_instances_not_counted_idx
+  ON bpmn_platform.operate_process_instances (process_id, definition_version, source_sha256, population_ordinal)
+  WHERE NOT counted;
 
 -- The sums have no CHECK against negative values: an upsert that takes an instance out proposes a negative row, which
 -- PostgreSQL would check before it finds the stored one. A reader refuses a negative sum.

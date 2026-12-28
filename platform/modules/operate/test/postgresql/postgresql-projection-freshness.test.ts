@@ -386,6 +386,27 @@ if (baseUrl === undefined) {
       PostgresqlProjectionReadKind.Available);
   });
 
+  test("while an instance goes on, the metrics count it as its steps were last seen, until they follow", async () => {
+    await resetOperateDatabase(runtime);
+    const exact = await register(runtime, registration.instance.processInstanceId);
+    const metrics = async () => {
+      const read = await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 60_000 }).read(exact.instance.definition);
+      if (read.kind !== PostgresqlProjectionReadKind.Available || read.read.value.kind !== FlowNodeMetricsResultKind.Available) return read.kind;
+      return read.read.value.snapshot.flowNodes.map(({ elementId, running, completed }) => [elementId, running, completed]);
+    };
+    await observeExecution(runtime, exact, firstPage());
+    assert.equal(await metrics(), PostgresqlProjectionReadKind.Unavailable, "nothing is known of its steps");
+    await observeOccurrence(runtime, exact, occurrenceFirstPage());
+    const before = [["StartEvent_1", 0, 1], ["Task_1", 1, 0]];
+    assert.deepEqual(await metrics(), before);
+    await observeExecution(runtime, exact, completedPage());
+    assert.deepEqual(await metrics(), before, "it is over, and its last step is not stored");
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_flow_node_occurrence_publications SET last_complete_observed_at_epoch_ms = 0" });
+    assert.equal(await metrics(), PostgresqlProjectionReadKind.Unavailable, "seen too long ago");
+    await observeOccurrence(runtime, exact, occurrenceSecondPage());
+    assert.deepEqual(await metrics(), [["StartEvent_1", 0, 1], ["Task_1", 0, 1]]);
+  });
+
   test("an instance whose id has characters that jsonb refuses or that look like an open step is read and searched like any other", async () => {
     await resetOperateDatabase(runtime);
     const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 60_000 });

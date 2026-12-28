@@ -33,6 +33,6 @@ export function settleSqliteStepContribution(
   const prior = stored === undefined ? null : String(stored.contribution_json);
   for (const { text, values } of replaceStepContribution(sqliteStepStatisticsTables, instance, prior, whole?.final === true ? whole : null)) {
     database.prepare(text).run(Object.fromEntries(values.map((value, index) =>
-      [`$${String(index + 1)}`, (typeof value === "boolean" ? Number(value) : value) as SQLInputValue])));
+      [`$${String(index + 1)}`, value as SQLInputValue])));
   }
 }
