@@ -20,9 +20,15 @@ import {
   incidentActionView,
   refusedIncidentActionMessage,
   retainedIncidentActionLabel,
+  rootProcessOverMessage,
   unknownIncidentActionMessage,
 } from "../src/incident-action-operation.ts";
 import { IncidentOperationsApiClient, IncidentOperationsApiError } from "../src/incident-operations-api.ts";
+
+test("an action on a step whose instance was over tells how it ended, and of one that stopped without an end that it stopped", () => {
+  assert.equal(rootProcessOverMessage("completed"), "Rejected, no longer current. The root Process is completed.");
+  assert.equal(rootProcessOverMessage(null), "Rejected, no longer current. The root Process has stopped.");
+});
 
 const incidentId = {
   effectId: {

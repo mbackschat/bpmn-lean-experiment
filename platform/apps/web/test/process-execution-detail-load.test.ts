@@ -8,6 +8,7 @@ import { ProcessExecutionApiClient, ProcessExecutionApiError, ProcessExecutionPr
 import type { ProcessExecutionApi } from "../src/process-execution-api.ts";
 import { failedLoad, ProcessExecutionDetailLoader, ProcessExecutionDetailLoadKind, rereadDelay } from "../src/process-execution-detail-load.ts";
 import type { ProcessExecutionDetailSelection } from "../src/process-execution-detail-load.ts";
+import type { ProcessInstanceExecutionDetailBoundaryProps } from "../src/process-instance-execution-detail.tsx";
 
 const instance = { processInstanceId: "instance", definition: { processId: "Process" } } as unknown as PublicProcessInstanceIdentity;
 
@@ -103,6 +104,9 @@ test("a read under way says nothing any more once the page shows another failure
   assert.deepEqual(states, []);
 });
 
+/** All the page can do with the API, which the type check compares: it has no way to end the reading of its loader. */
+const reachOfPage: Readonly<Record<keyof ProcessInstanceExecutionDetailBoundaryProps["api"], true>> = { getExport: true };
+
 test("the end of the page's download leaves the reading of the instance alone, and leaving the page ends it", async () => {
   const selected: PublicProcessInstanceIdentity = { processInstanceId: "instance", definition: {
     processId: "Process", version: 1, semanticProfile: "profile", sourceOverlay: null, startCapabilities: { messageStarts: [], timerStarts: [] },
@@ -119,6 +123,7 @@ test("the end of the page's download leaves the reading of the instance alone, a
   const publish = (state: ProcessExecutionDetailSelection): void => { states.push(state); };
   const unavailable = () => Response.json({ error: { code: "executionPublicationUnavailable", message: ExecutionPublicationUnavailableMessage } }, { status: 503 });
   const reading = loader.load(selected, api, publish);
+  assert.deepEqual(Object.keys(reachOfPage), ["getExport"]);
   const download = api.getExport(selected);
   void download.catch(() => undefined);
   asked[1]!.reject(new TypeError("the download was given up"));

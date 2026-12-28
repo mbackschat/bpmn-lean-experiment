@@ -23,7 +23,7 @@ import {
 } from "@bpmn-lean/engine-api";
 
 import {
-  ChainState, NotTakenError, PendingStand, untakenAfterMs, type PendingStep, type ProcessDescription,
+  ChainState, NotTakenError, PendingStand, populationCapacity, untakenAfterMs, type PendingStep, type ProcessDescription,
 } from "@bpmn-lean/temporal-host/host";
 
 import { deployed, incidentProfile, limits, sha256, testHost, testPopulation, type TestHost } from "./support.ts";
@@ -49,9 +49,8 @@ const effectProcess = new TextEncoder().encode(`<?xml version="1.0" encoding="UT
   </bpmn:process>
 </bpmn:definitions>`);
 
-async function begun(): Promise<TestHost> {
+async function begun(bytes = effectProcess): Promise<TestHost> {
   const host = testHost();
-  const bytes = effectProcess;
   const start = await startBpmnDefinitionVersion(await deployed({
     host,
     bytes,
@@ -225,6 +224,27 @@ test("a running instance is cancelled without an incident, once: sent again it i
   assert.deepEqual(await cancelInstance(host, "cancel-1"), committed);
   assert.deepEqual(await cancelInstance(host, "cancel-2"),
     { kind: "processClosed", commandId: "cancel-2", receipt: { processInstanceId: "incident-instance", status: "cancelled" } });
+});
+
+test("a halted instance is closed to every operation, and its last status stays running", async (t) => {
+  // An instance that waits for a Message registers with its population, which has room for none.
+  const room: { registrations: number } = populationCapacity;
+  t.mock.property(room, "registrations", 0);
+  const host = await begun(new TextEncoder().encode(new TextDecoder().decode(effectProcess)
+    .replace("<bpmn:process ", '<bpmn:message id="Message_1" name="Paid"/><bpmn:process ')
+    .replace("</bpmn:process>", `<bpmn:receiveTask id="Receive" messageRef="Message_1"/>
+      <bpmn:sequenceFlow id="Flow_StartToReceive" sourceRef="StartEvent_1" targetRef="Receive"/>
+      <bpmn:sequenceFlow id="Flow_ReceiveToEnd" sourceRef="Receive" targetRef="EndEvent_1"/></bpmn:process>`)));
+  const { halt, view, firstRunId } = await host.processes.hostView(workflowId);
+  assert.deepEqual([halt?.code, view?.status], ["host.population.registrationCapacity", "running"]);
+  const closed = (commandId: string) => ({ kind: "processClosed", commandId, receipt: { processInstanceId: "incident-instance", status: "running" } });
+  assert.deepEqual(await cancelInstance(host, "cancel"), closed("cancel"));
+  for (const kind of [EngineIncidentOperationKind.RetryIncident, EngineIncidentOperationKind.CancelIncidentProcess]) {
+    assert.deepEqual(await submitEngineIncidentOperation({ host, locator, hostingProcessInstanceId: "incident-instance",
+      operation: { kind, commandId: kind, incident: { occurrence, generation: 1 } } }, Infinity), closed(kind));
+  }
+  assert.deepEqual(await releaseEngineHold({ host, locator, hostingProcessInstanceId: "incident-instance", commandId: "release",
+    hold: { life: firstRunId, number: 1, occurrence } }, Infinity), closed("release"));
 });
 
 test("a cancellation finds an instance that ended by itself completed, and sends nothing to an address of another or of none", async () => {

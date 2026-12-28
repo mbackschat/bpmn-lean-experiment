@@ -65,6 +65,8 @@ export function ProcessInstanceSearchPanel({
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<ProcessExecutionDetailSelection>(null);
   const detailLoader = useRef(new ProcessExecutionDetailLoader());
+  const shownDetail = useRef(detail);
+  useEffect(() => { shownDetail.current = detail; });
   const returnFocusKey = useRef<string | null>(null);
   const restoreFocus = useRef(false);
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
@@ -113,6 +115,13 @@ export function ProcessInstanceSearchPanel({
 
   useEffect(() => {
     if (!routed || !isActive) return;
+    const shown = shownDetail.current;
+    if (shown !== null && shown.kind !== ProcessExecutionDetailLoadKind.Pending
+      && (shown.kind === ProcessExecutionDetailLoadKind.Current ? shown.instance : shown.requested).processInstanceId === routeInstance) {
+      // The reader is back from another tab: the page stands, and with it a cancellation whose outcome is still open.
+      void detailLoader.current.refresh(shown, executionApi, setDetail);
+      return () => { detailLoader.current.invalidate(executionApi); };
+    }
     let current = true;
     detailLoader.current.clear(executionApi, setDetail);
     setLookupError(null);
@@ -215,6 +224,7 @@ export function ProcessInstanceSearchPanel({
         api={executionApi}
         definitionApi={definitionApi}
         incidentApi={incidentApi}
+        isActive={isActive}
         operatorAuditApi={operatorAuditApi}
         onBack={backToCollection}
         onReadAgain={(shown) => {

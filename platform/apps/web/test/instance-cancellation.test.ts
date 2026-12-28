@@ -20,7 +20,7 @@ import {
   auditedSubjectLabel,
 } from "../src/incident-action-operation.ts";
 import { IncidentOperationsApiError } from "../src/incident-operations-api.ts";
-import { behindRereadDelay, isCancellable, noticeBeside, submitCancellation } from "../src/instance-cancellation.ts";
+import { awaitedEndRereadDelay, isCancellable, noticeBeside, submitCancellation } from "../src/instance-cancellation.ts";
 import type { InstanceCancellationNotice } from "../src/instance-cancellation.ts";
 import type { InstanceCancellation } from "../src/use-instance-cancellation.ts";
 
@@ -43,12 +43,12 @@ test("a cancellation is offered while the instance runs, and not once it has end
 test("without a status the button is hidden where it stood, so that an open dialog and the way back to the button remain", () => {
   assert.match(offered(null), /^<span hidden=""><button[^>]*>Cancel Process<\/button><\/span>$/u);
   assert.doesNotMatch(offered(running), /hidden/u);
-  assert.equal(offered(null, { notice: { message: "Told.", tone: "status", resubmit: false, over: true } }), "");
+  assert.equal(offered(null, { notice: { message: "Told.", tone: "status", resubmit: false, end: "known" } }), "");
 });
 
 test("a known end offers no second cancellation though the page still shows an older status, and an uncertain one closes the button", () => {
-  const notice = { message: "Told.", tone: "status", resubmit: false, over: false } as const;
-  assert.equal(offered(running, { notice: { ...notice, over: true } }), "");
+  const notice = { message: "Told.", tone: "status", resubmit: false, end: "open" } as const;
+  assert.equal(offered(running, { notice: { ...notice, end: "known" } }), "");
   assert.match(offered(running, { notice }), /<button(?![^>]* disabled=)[^>]*>Cancel Process</u);
   for (const closed of [{ notice: { ...notice, resubmit: true } }, { notice, busy: true }]) {
     assert.match(offered(running, closed), /<button[^>]* disabled=""[^>]*>Cancel Process</u);
@@ -61,29 +61,29 @@ test("a known end offers no second cancellation though the page still shows an o
 test("each answer is told for what it proves", async () => {
   const closed = (status: string) => async () => answered({ state: "rejected", engineResult: { kind: "processClosed", status } });
   const refusal = (status: number, code: IncidentOperationsApiError["code"]) => async () => { throw new IncidentOperationsApiError(status, code, "The incident text of the server."); };
-  const ends: readonly (readonly [answer: () => Promise<IncidentActionResult>, tone: InstanceCancellationNotice["tone"], over: boolean, message: string])[] = [
-    [async () => answered({ state: "committed" }), "success", true, "The instance is cancelled."],
-    [closed("cancelled"), "status", true, "The instance was already cancelled by another request."],
+  const ends: readonly (readonly [answer: () => Promise<IncidentActionResult>, tone: InstanceCancellationNotice["tone"], end: InstanceCancellationNotice["end"], message: string])[] = [
+    [async () => answered({ state: "committed" }), "success", "known", "The instance is cancelled."],
+    [closed("cancelled"), "status", "known", "The instance was already cancelled by another request."],
     ...["completed", "failed", "terminated"].map((status) =>
-      [closed(status), "status", true, `The instance had already ended: ${status}.`] as const),
-    [async () => answered({ state: "rejected", engineResult: { kind: "processStopped" } }), "status", true, "The instance had already stopped."],
-    [refusal(409, "conflict"), "status", true, "The instance had already ended."],
-    [refusal(403, "forbidden"), "error", false,
+      [closed(status), "status", "known", `The instance had already ended: ${status}.`] as const),
+    [async () => answered({ state: "rejected", engineResult: { kind: "processStopped" } }), "status", "known", "The instance had already stopped."],
+    [refusal(409, "conflict"), "status", "known", "The instance had already ended."],
+    [refusal(403, "forbidden"), "error", "none",
       "The cancellation was refused, and this submission sent nothing to the Process. You may not cancel this instance. Ask someone who may operate it."],
-    [refusal(400, "invalidRequest"), "error", false,
+    [refusal(400, "invalidRequest"), "error", "none",
       "The cancellation was refused, and this submission sent nothing to the Process. Reload the page before you cancel again."],
-    [async () => answered({ state: "rejected", engineResult: { kind: "tooManyOpenSteps" } }), "error", false,
+    [async () => answered({ state: "rejected", engineResult: { kind: "tooManyOpenSteps" } }), "error", "none",
       "Too many steps are open to end the instance at once. Nothing was changed. Complete some of them, then cancel again."],
-    [async () => answered({ state: "rejected", engineResult: { kind: "semantic", outcome: "rejected" } }), "error", false,
+    [async () => answered({ state: "rejected", engineResult: { kind: "semantic", outcome: "rejected" } }), "error", "none",
       "The engine refused to cancel the instance. Nothing was changed."],
-    [async () => answered({ state: "outcomeUnknown" }), "status", false,
+    [async () => answered({ state: "outcomeUnknown" }), "status", "open",
       "The outcome of Cancel Process action cancel on instance order-1 is unknown. The engine's answer was lost and is no longer held, so the action may have taken effect. Look at the instance's current status."],
   ];
-  for (const [answer, tone, over, message] of ends) {
+  for (const [answer, tone, end, message] of ends) {
     const operation = new IncidentActionOperation({ submitAction: answer });
     operation.begin("cancel", interaction);
     const told = await submitCancellation(operation);
-    assert.deepEqual(told, { message, tone, resubmit: false, over });
+    assert.deepEqual(told, { message, tone, resubmit: false, end });
     assert.doesNotMatch(told.message, /incident/iu);
     assert.equal(operation.hasRetainedAction, false, message);
   }
@@ -109,19 +109,23 @@ test("an uncertain cancellation says that the platform sends it by itself and it
     "The cancellation is recorded, and the platform goes on sending it by itself, at the latest after its next start,",
   ]) {
     assert.deepEqual(await submitCancellation(operation),
-      { message: `It is not known yet whether the instance is cancelled. ${known} ${later}`, tone: "status", resubmit: true, over: false });
+      { message: `It is not known yet whether the instance is cancelled. ${known} ${later}`, tone: "status", resubmit: true, end: "open" });
   }
   assert.equal((await submitCancellation(operation)).tone, "success");
   assert.deepEqual([sent.length, new Set(sent).size], [4, 1]);
 });
 
-test("a known end is read again ever less often while the status still says running, and an open question goes once the status shows an end", () => {
-  const told = { message: "Told.", tone: "status", resubmit: false, over: true } as const;
-  assert.deepEqual([0, 1, 2, 5, 6, 60].map((rereads) => behindRereadDelay(told, running, rereads)), [1_000, 2_000, 4_000, 32_000, 60_000, 60_000]);
-  for (const current of [null, executionOf("cancelled"), executionOf("running", "stoppedByEngine")]) assert.equal(behindRereadDelay(told, current, 0), null);
-  for (const notice of [null, { ...told, over: false }]) assert.equal(behindRereadDelay(notice, running, 0), null);
+test("an end that is known or still open is read again ever less often while no status shows it, and an open question goes once one does", () => {
+  const told = { message: "Told.", tone: "status", resubmit: false, end: "known" } as const;
+  const open = { ...told, resubmit: true, end: "open" } as const;
+  for (const notice of [told, open, { ...open, resubmit: false }]) {
+    for (const current of [running, null]) {
+      assert.deepEqual([0, 1, 2, 5, 6, 60].map((rereads) => awaitedEndRereadDelay(notice, current, rereads)), [1_000, 2_000, 4_000, 32_000, 60_000, 60_000]);
+    }
+    for (const current of [executionOf("cancelled"), executionOf("running", "stoppedByEngine")]) assert.equal(awaitedEndRereadDelay(notice, current, 0), null);
+  }
+  for (const notice of [null, { ...told, end: "none" } as const]) assert.equal(awaitedEndRereadDelay(notice, running, 0), null);
 
-  const open = { ...told, over: false, resubmit: true };
   for (const current of [null, running]) assert.equal(noticeBeside(open, current), open);
   for (const current of [executionOf("cancelled"), executionOf("running", "endedOutsideEngine")]) {
     assert.equal(noticeBeside(open, current), null);
@@ -145,16 +149,16 @@ function cancellationOf(over: Partial<InstanceCancellation>): InstanceCancellati
 }
 
 function offered(current: CurrentCommittedExecution | null, over: Partial<InstanceCancellation> = {}): string {
-  return renderToStaticMarkup(createElement(page.CancelInstance, { cancellation: cancellationOf(over), current }));
+  return renderToStaticMarkup(createElement(page.CancelInstance, { cancellation: cancellationOf(over), current, onDialogLost: () => undefined }));
 }
 
 function told(over: Partial<InstanceCancellation>): string {
-  return renderToStaticMarkup(createElement(page.CancellationNotice, { cancellation: cancellationOf(over) }));
+  return renderToStaticMarkup(createElement(page.CancellationNotice, { cancellation: cancellationOf(over), onNoticeLost: () => undefined }));
 }
 
 type Page = Readonly<{
-  CancelInstance: ComponentType<Readonly<{ cancellation: InstanceCancellation; current: CurrentCommittedExecution | null }>>;
-  CancellationNotice: ComponentType<Readonly<{ cancellation: InstanceCancellation }>>;
+  CancelInstance: ComponentType<Readonly<{ cancellation: InstanceCancellation; current: CurrentCommittedExecution | null; onDialogLost: () => void }>>;
+  CancellationNotice: ComponentType<Readonly<{ cancellation: InstanceCancellation; onNoticeLost: () => void }>>;
 }>;
 
 /** Builds the page without the tabs, whose diagram and links need a browser. */
