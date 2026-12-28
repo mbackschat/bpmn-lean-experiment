@@ -13,11 +13,11 @@ import { onTaskQueue } from "./task-queue-query.js";
 
 /**
  * One page of the chains on `taskQueue` whose last Run began at `sinceMs` or later, from the first on with `null`, ended ones
- * included for as long as the server keeps them. A page may be empty and not the last.
+ * included for as long as the server keeps them, or without them where `running` is given. A page may be empty and not the last.
  */
-export async function listChains(client: Client, taskQueue: string, sinceMs: number | null, page: string | null): Promise<ListedChains> {
+export async function listChains(client: Client, taskQueue: string, sinceMs: number | null, page: string | null, running: boolean): Promise<ListedChains> {
   const { namespace } = client.options;
-  const query = onTaskQueue(taskQueue, `WorkflowType = "${workflowType}"`, 'ExecutionStatus != "ContinuedAsNew"',
+  const query = onTaskQueue(taskQueue, `WorkflowType = "${workflowType}"`, running ? 'ExecutionStatus = "Running"' : 'ExecutionStatus != "ContinuedAsNew"',
     ...sinceMs === null ? [] : [`StartTime >= "${new Date(sinceMs).toISOString()}"`]);
   const { executions, nextPageToken } = await client.workflowService.listWorkflowExecutions({
     namespace, query, pageSize: listedChainsAtOnce, nextPageToken: page === null ? null : Buffer.from(page, "base64"),

@@ -45,6 +45,7 @@ import {
   SqliteDefinitionPresentationRepository,
   SqliteMessageStartPublicationRepository,
   definitionSqliteStore,
+  EngineDeploymentVersions,
   storedVersionRegistration,
 } from "@bpmn-lean/platform-definitions";
 import {
@@ -389,6 +390,7 @@ async function createLocalPlatformServer(
       population: enginePopulation,
       recordedInstances: async (ids) => await confirmedRepository.recordedInstances(ids),
       version: async (processId, version) => await storedVersionRegistration(repository, processId, version),
+      deployments: new EngineDeploymentVersions({ repository, engine: engineRuntime.processOperations }),
       takeUp: takingUp({ operate: processInstanceRepository, work, starts: confirmedInstances, locators: engineRuntime.processWork }),
     });
     const service = new DefinitionDeploymentService(

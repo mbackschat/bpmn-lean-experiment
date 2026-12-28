@@ -47,6 +47,19 @@ export const definitionEngineRegistrationsTableSql = `
     ) STRICT
   `;
 
+/** The number of a registered version at an engine, named by its first Run; a version without a row was not asked for there yet. */
+export const definitionEngineDeploymentsTableSql = `
+    CREATE TABLE IF NOT EXISTS definition_engine_deployments (
+      first_run_id TEXT NOT NULL CHECK (length(first_run_id) > 0),
+      process_id TEXT NOT NULL,
+      version INTEGER NOT NULL CHECK (version > 0),
+      deployment_id INTEGER NOT NULL CHECK (deployment_id >= 0),
+      PRIMARY KEY (first_run_id, process_id, version),
+      UNIQUE (first_run_id, deployment_id),
+      FOREIGN KEY (process_id, version) REFERENCES definition_versions (process_id, version)
+    ) STRICT
+  `;
+
 /** The DMN files of the stored versions; a version without a row has none. */
 export const definitionDecisionFilesTableSql = `
     CREATE TABLE IF NOT EXISTS definition_decision_files (

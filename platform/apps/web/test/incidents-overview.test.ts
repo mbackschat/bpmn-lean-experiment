@@ -39,7 +39,7 @@ test("old losses are no incident, and what an operator can still act on is not p
 });
 
 test("instances without a record keep the page from calling itself empty and stand before the incidents", () => {
-  const nothing = { looking: false, searchedAt: "2026-12-28T00:00:00.000Z", versions: [], moreVersions: false, startedByEngine: 2, undecided: 0, takenUp: 4, foreign: 1 };
+  const nothing = { looking: false, searchedAt: "2026-12-28T00:00:00.000Z", versions: [], deployments: [], moreVersions: false, undecided: 0, takenUp: 4, foreign: 1 };
   for (const quiet of [null, "unknown", nothing]) assert.match(render({ search: quiet }), /No current incidents\./u);
   for (const search of [{ ...nothing, looking: true }, { ...nothing, undecided: 1 }]) {
     const html = render({ search, incidents: [incident] });

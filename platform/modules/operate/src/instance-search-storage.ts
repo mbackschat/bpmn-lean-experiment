@@ -1,7 +1,7 @@
 import { requirePublicationDefinitionIdentity } from "@bpmn-lean/platform-contracts";
 import type { PublicationDefinitionIdentity } from "@bpmn-lean/platform-contracts";
 
-import type { InstanceSearchState } from "./instance-search.js";
+import type { InstanceSearchState, UnrecordedInstancesReading } from "./instance-search.js";
 
 /** The columns of the search's row both stores keep, in the order in which `storedInstanceSearch` gives their values. */
 const columns = [
@@ -49,6 +49,19 @@ export function readVersionRow(row: Readonly<Record<string, unknown>>): Readonly
 
 export function readDefinition(text: unknown): PublicationDefinitionIdentity {
   return requirePublicationDefinitionIdentity(JSON.parse(String(text)), "the stored definition of an instance");
+}
+
+/** The versions and deployments of rows that name one each. */
+export function readWaiting(rows: readonly Readonly<Record<string, unknown>>[]): Readonly<{ definitions: readonly PublicationDefinitionIdentity[]; deploymentIds: readonly number[] }> {
+  return {
+    definitions: rows.filter(({ definition_json }) => definition_json !== null).map(({ definition_json }) => readDefinition(definition_json)),
+    deploymentIds: rows.filter(({ deployment_id }) => deployment_id !== null).map(({ deployment_id }) => whole(deployment_id)),
+  };
+}
+
+export function readDeploymentRow(row: Readonly<Record<string, unknown>>): UnrecordedInstancesReading["deployments"][number] {
+  const [processId, sourceSha256] = [textOrNull(row.process_id), textOrNull(row.source_sha256)];
+  return { deploymentId: whole(row.deployment_id), source: processId === null || sourceSha256 === null ? null : { processId, sourceSha256 }, instances: whole(row.instances) };
 }
 
 export function whole(value: unknown): number {

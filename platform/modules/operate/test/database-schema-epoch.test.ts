@@ -23,7 +23,7 @@ test("sets an independent epoch on a fresh Process-instance database", async () 
 
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 13);
+      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 14);
       assert.deepEqual(
         database.prepare(`
           SELECT name FROM sqlite_schema
@@ -43,10 +43,12 @@ test("sets an independent epoch on a fresh Process-instance database", async () 
           { name: "incident_actions" },
           { name: "instance_search" },
           { name: "process_instances" },
+          { name: "short_instance_search" },
           { name: "step_contributions" },
           { name: "step_population_totals" },
           { name: "step_totals" },
           { name: "taken_up_instances" },
+          { name: "unrecorded_deployments" },
           { name: "unrecorded_instances" },
         ],
       );
@@ -151,7 +153,7 @@ test("opens a store of each epoch with narrower actions, keeps each of them, and
     new SqliteProcessInstanceRepository(databaseFile).close();
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 13);
+      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 14);
     } finally {
       database.close();
     }
@@ -218,7 +220,7 @@ test("opens a store of the epoch before gaps with every row, and asks once more 
     new SqliteProcessInstanceRepository(databaseFile).close();
     const opened = new DatabaseSync(databaseFile);
     try {
-      assert.equal(opened.prepare("PRAGMA user_version").get()?.user_version, 13);
+      assert.equal(opened.prepare("PRAGMA user_version").get()?.user_version, 14);
       assert.deepEqual(Object.values(opened.prepare("SELECT * FROM step_population_totals").get()!), ["P", 1, "s", 7, 1, 0, 0, 1, 0]);
       assert.deepEqual(opened.prepare("SELECT process_instance_id, status, head_revision FROM flow_node_occurrence_publications ORDER BY 1").all()
         .map((row) => Object.values(row)), [["a", "unavailable", 2], ["b", "healthy", 4]]);
@@ -264,7 +266,7 @@ test("opens a store of the epoch without the search for instances with every row
     assert.throws(() => new SqliteProcessInstanceRepository(databaseFile), OperateSchemaResetRequiredError, "it has the tables already");
     change(withoutSearch);
     const search = new SqliteInstanceSearchRepository(databaseFile, () => 1);
-    assert.deepEqual(await search.read(), { revision: 0, state: null, nowEpochMs: 1 });
+    assert.deepEqual(await search.read(), { revision: 0, state: null, shortRestsUntilEpochMs: 0, nowEpochMs: 1 });
     search.close();
     const opened = new SqliteProcessInstanceRepository(databaseFile);
     assert.equal((await opened.getRegistration("kept"))?.locator, "locator:kept");
@@ -284,10 +286,32 @@ test("opens a store of the epoch whose search only told what it found, with ever
     before.close();
     change("PRAGMA user_version = 12");
     assert.throws(() => new SqliteProcessInstanceRepository(databaseFile), OperateSchemaResetRequiredError, "it has the table already");
-    change("DROP TABLE taken_up_instances");
+    change(`DROP TABLE taken_up_instances; ${withoutEngineStarts}`);
     const opened = new SqliteProcessInstanceRepository(databaseFile);
-    await opened.takeUp(processPublication("found"), true);
+    await opened.takeUp(processPublication("found"), true, true);
     assert.deepEqual((await opened.search({ limit: 10 })).map(({ instance, takenUp }) => [instance.processInstanceId, takenUp]), [["found", true], ["kept", false]]);
+    opened.close();
+  });
+});
+
+test("opens a store of the epoch that took up callers' starts alone, with every row", async () => {
+  await withDatabaseFile(async (databaseFile) => {
+    const change = (sql: string) => {
+      const database = new DatabaseSync(databaseFile);
+      database.exec(sql);
+      database.close();
+    };
+    const before = new SqliteProcessInstanceRepository(databaseFile);
+    await before.takeUp(processPublication("found"), true, true);
+    before.close();
+    change("PRAGMA user_version = 13");
+    assert.throws(() => new SqliteProcessInstanceRepository(databaseFile), OperateSchemaResetRequiredError, "it has the tables already");
+    change(withoutEngineStarts);
+    const search = new SqliteInstanceSearchRepository(databaseFile, () => 1);
+    assert.deepEqual(await search.read(), { revision: 0, state: null, shortRestsUntilEpochMs: 0, nowEpochMs: 1 });
+    search.close();
+    const opened = new SqliteProcessInstanceRepository(databaseFile);
+    assert.deepEqual((await opened.search({ limit: 10 })).map(({ instance, takenUp }) => [instance.processInstanceId, takenUp]), [["found", true]]);
     opened.close();
   });
 });
@@ -356,7 +380,8 @@ function narrowActions(databaseFile: string, epoch: keyof typeof earlierActionTa
 }
 
 /** Takes the search for instances without a record out, and what it took up. */
-const withoutSearch = "DROP TABLE instance_search; DROP TABLE unrecorded_instances; DROP TABLE taken_up_instances";
+const withoutEngineStarts = "DROP TABLE short_instance_search; DROP TABLE unrecorded_deployments";
+const withoutSearch = `DROP TABLE instance_search; DROP TABLE unrecorded_instances; DROP TABLE taken_up_instances; ${withoutEngineStarts}`;
 
 /** The tables of the epochs without gaps. */
 const withoutGaps = `

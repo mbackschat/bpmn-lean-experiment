@@ -61,7 +61,8 @@ for (const [name, taskQueue] of Object.entries(taskQueues)) {
       const elsewhere = (await listed(other, null)).map(({ workflowId }) => workflowId);
       const settled = await Promise.all(chains.map(async ({ workflowId, startedMs }) =>
         (await environment.client.workflow.getHandle(workflowId).describe()).startTime.getTime() === startedMs));
-      if (chains.length === 3 && settled.every(Boolean) && elsewhere.length > 0 || Date.now() > stop) {
+      const { chains: running } = await processes.instancesSince(taskQueue, null, null, true);
+      if (chains.length === 3 && running.length === 1 && settled.every(Boolean) && elsewhere.length > 0 || Date.now() > stop) {
         assert.deepEqual(chains.map(({ workflowId, memo }) => [workflowId, memo]).sort(),
           ["ended", "rolled", "terminated"].map((kind) => `${kind} on ${taskQueue}`).map((id) => [id, { definition: { of: id } }]));
         assert.deepEqual(settled, [true, true, true]);
@@ -70,6 +71,7 @@ for (const [name, taskQueue] of Object.entries(taskQueues)) {
         const since = async (ms: number) => (await listed(taskQueue, ms)).map(({ workflowId }) => workflowId).sort();
         assert.deepEqual(await since(last), chains.filter(({ startedMs }) => startedMs >= last).map(({ workflowId }) => workflowId).sort());
         assert.deepEqual(await since(last + 60_000), []);
+        assert.deepEqual(running.map(({ workflowId }) => workflowId), [`rolled on ${taskQueue}`]);
         break;
       }
       await delay(100);

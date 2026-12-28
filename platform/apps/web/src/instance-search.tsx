@@ -12,10 +12,11 @@ const heading = "Instances without a record";
 export type InstanceSearchView = PublicInstanceSearch | "unknown" | null;
 
 type UnrecordedVersion = PublicInstanceSearch["versions"][number];
+type UnrecordedDeployment = PublicInstanceSearch["deployments"][number];
 
 /** Whether instances run that the platform cannot show, or may run while it has not looked everywhere. */
 export function tellsUnrecordedInstance(view: InstanceSearchView): boolean {
-  return view !== null && view !== "unknown" && (view.looking || view.undecided > 0 || view.versions.length > 0);
+  return view !== null && view !== "unknown" && (view.looking || view.undecided > 0 || view.versions.length > 0 || view.deployments.length > 0);
 }
 
 /** Asks for the search beside the incidents: neither reading waits for the other or fails with it. */
@@ -49,11 +50,11 @@ export function InstanceSearchSection({ view }: Readonly<{ view: InstanceSearchV
 }
 
 function Found({ view }: Readonly<{ view: PublicInstanceSearch }>) {
-  const { looking, searchedAt, versions, moreVersions, startedByEngine, undecided, takenUp, foreign } = view;
-  const count = (counted: readonly UnrecordedVersion[]): number => counted.reduce((sum, { instances }) => sum + instances, 0);
+  const { looking, searchedAt, versions, deployments, moreVersions, undecided, takenUp, foreign } = view;
+  const count = (counted: readonly Readonly<{ instances: number }>[]): number => counted.reduce((sum, { instances }) => sum + instances, 0);
   // Those whose version is here are recorded one after another, and the others cannot be. While the search looks, others may wait that were not asked for.
   const waiting = count(versions.filter(({ state }) => state === "present"));
-  const found = count(versions);
+  const found = count(versions) + count(deployments);
   const lost = found - waiting;
   return (
     <>
@@ -72,16 +73,14 @@ function Found({ view }: Readonly<{ view: PublicInstanceSearch }>) {
         </p>
       )}
       {versions.length === 0 ? null : <ul>{versions.map((version) => <li key={`${String(version.version)} ${version.sourceSha256} ${version.processId} ${version.state}`}><Version version={version} /></li>)}</ul>}
+      {deployments.length === 0 ? null : <ul>{deployments.map((deployment) => <li key={deployment.number}><Deployment deployment={deployment} /></li>)}</ul>}
       {moreVersions ? <p>There are more versions than are listed here.</p> : null}
-      {versions.some(({ state }) => state === "missing")
-        ? <p>Deploy missing versions in the order of their numbers, before any other file of the same process: each deployment takes the next free number.</p> : null}
+      {versions.some(({ state }) => state === "missing") || deployments.some(({ processId }) => processId !== null)
+        ? <p>Deploy missing versions in the order of their numbers, before any other file of the same process: each deployment takes the next free number.{deployments.length === 0 ? null : <> Where only the engine's number is known, a lower one was deployed earlier.</>}</p> : null}
       {undecided === 0 ? null : <p role="status">{found === 0 ? `${instances(undecided)} without a record` : undecided === 1 ? "One more instance" : `${String(undecided)} more instances`} could not be asked yet whether {undecided === 1 ? "it" : "they"} really began.</p>}
-      {startedByEngine === 0 ? null : (
-        <p>The platform has no record of {among(startedByEngine)} that the engine began by itself, and does not show {startedByEngine === 1 ? "it" : "them"} in its lists.</p>
-      )}
       {foreign === 0 ? null : <p>{foreign === 1 ? "One entry" : `${String(foreign)} entries`} in the engine's list {foreign === 1 ? "is" : "are"} no instance of this platform, or cannot be read by it.</p>}
       {searchedAt === null
-        ? null : <p>{found === 0 && undecided === 0 && !looking ? "The platform has a record of every instance that was started with it" : "The platform has searched for everything that began"} before <time dateTime={searchedAt}>{new Date(searchedAt).toLocaleString()}</time>.</p>}
+        ? null : <p>{found === 0 && undecided === 0 && !looking ? "The platform has a record of every instance that the engine holds and that began" : "The platform has searched for everything that began"} before <time dateTime={searchedAt}>{new Date(searchedAt).toLocaleString()}</time>.</p>}
     </>
   );
 }
@@ -98,6 +97,12 @@ function Version({ version: { processId, version, sourceSha256, state, instances
     case "replaced":
       return <>{run}, but the platform has something else as version {String(version)}: another file, profile or overlay than the one with the checksum <code>{sourceSha256}</code>, or other DMN files with it. It cannot show {count === 1 ? "this instance" : "these instances"}.</>;
   }
+}
+
+/** What the engine began by itself tells its version by the engine's number alone, and only the engine knows the file behind it. */
+function Deployment({ deployment: { number, processId, sourceSha256, instances: count } }: Readonly<{ deployment: UnrecordedDeployment }>) {
+  if (processId === null) return <>{instances(count)} {count === 1 ? "runs" : "run"} a version that the platform does not have, and nobody told yet which file it is. The engine has it under the number {number}.</>;
+  return <>{instances(count)} {count === 1 ? "runs" : "run"} a version of {processId} that the platform does not have. Deploy the file with the checksum <code>{sourceSha256}</code> again, together with the DMN files it had, if any; it must become the version that it was. The engine has it under the number {number}.</>;
 }
 
 /** The count at the beginning of a sentence. */

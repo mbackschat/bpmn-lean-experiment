@@ -46,16 +46,22 @@ Migration 0038 lets the recovery Workers [take up](../../../docs/BPM-PLATFORM-IN
 - The answer of `GET /api/v1/instance-search` has the new required field `takenUp` with their number.
 - `contentCompared` can now be `false`, where a taken-up start is repeated and the engine compiles its version to another program than before.
 
+Migration 0039 adds the table of the [DMN files](../../modules/definitions/README.md) deployed with a version. It changes no row and reads no existing table. A version deployed before lists no file. A server or recovery Worker of the version before that is left running does not notice it: it would register a new version without its DMN files, which can end that version as refused for good. So stop all of them first. A local data directory of the version before is brought there at its first start. Callers of the API meet two changes with it:
+
+- `GET /api/v1/instance-search` can name the state `unconfirmed` for a version, which a strict reader of the former three refuses.
+- `POST /api/v1/definitions` answers 409 `conflict` where the engine holds the version's number with other DMN files, as after a restore. The number is used up then.
+
 A start no longer takes the shared lists of tasks and incidents away until they are read again. No migration belongs to this. While servers of the version before still run, those answer as before. Callers of the API meet three changes with it:
 
 - `unread` in the answers of `GET /api/v1/work-tasks` and `GET /api/v1/incidents` has a new cause, `notReadYet`, for the instances that were registered after the list was read. A caller that took an answer with 200 for a complete list has to look at `unread`, or it takes a new task for absent.
 - The answer of `GET /api/v1/work-tasks` has the new optional field `unrecordedInstances`, always `true`, while the platform knows of instances in the engine that it has not taken up. Their tasks may be missing in the list, and the inbox says so.
 - 503 `workSnapshotUnavailable` for a task that a list with this cause does not hold says to try again in a moment.
 
-Migration 0039 adds the table of the [DMN files](../../modules/definitions/README.md) deployed with a version. It changes no row and reads no existing table. A version deployed before lists no file. A server or recovery Worker of the version before that is left running does not notice it: it would register a new version without its DMN files, which can end that version as refused for good. So stop all of them first. A local data directory of the version before is brought there at its first start. Callers of the API meet two changes with it:
+Migration 0040 brings the instances that [the engine began by itself](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-the-engine-began-by-itself) into the lists, by a Timer, a Signal, a condition or a Message of another instance. It adds three empty tables, changes no row and reads no existing table. From then on the lists show such an instance with its User Tasks about half a minute after it began.
 
-- `GET /api/v1/instance-search` can name the state `unconfirmed` for a version, which a strict reader of the former three refuses.
-- `POST /api/v1/definitions` answers 409 `conflict` where the engine holds the version's number with other DMN files, as after a restore. The number is used up then.
+- After the update every such instance that Temporal still keeps is recorded, ended ones included, up to 100 a step. The lists of instances and tasks and the step metrics of its version therefore grow at once, by what was missing in them before. Where there are many, start the recovery Workers at a quiet time; how long it takes was not measured.
+- The recovery Workers, or the local server, ask Temporal for its list every half minute and no longer only every ten minutes.
+- The answer of `GET /api/v1/instance-search` has the new required field `deployments` and no longer has `startedByEngine`. It names what the engine began by itself in versions that the platform does not have; those it has are in no number any more.
 
 ## Tests
 

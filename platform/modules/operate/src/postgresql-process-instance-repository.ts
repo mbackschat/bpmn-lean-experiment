@@ -179,15 +179,17 @@ export class PostgresqlProcessInstanceRepository
     return retained.ordinal;
   }
 
-  async takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean): Promise<void> {
+  async takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean, lost: boolean): Promise<void> {
     const exact = snapshotConfirmedPublication(publication);
     const processInstanceId = encodePostgresqlByteText(exact.instance.processInstanceId);
     await this.#runtime.transaction(async (session) => {
       await this.#recordConfirmed(session, exact);
-      await session.query({
-        text: "INSERT INTO bpmn_platform.operate_taken_up_instances (process_instance_id) VALUES ($1) ON CONFLICT DO NOTHING",
-        values: [processInstanceId],
-      });
+      if (lost) {
+        await session.query({
+          text: "INSERT INTO bpmn_platform.operate_taken_up_instances (process_instance_id) VALUES ($1) ON CONFLICT DO NOTHING",
+          values: [processInstanceId],
+        });
+      }
       if (!ended) return;
       await session.query({
         text: "UPDATE bpmn_platform.operate_process_instances SET observation = 'closed' WHERE process_instance_id = $1",

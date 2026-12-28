@@ -1,6 +1,7 @@
 import { byDecisionThenProcess, decisionFileSqlColumns, decisionFileSqlValues, decodeDecisionFiles } from "./definition-decision-files.js";
-import { definitionDecisionFilesTableSql, definitionEngineRegistrationsTableSql, definitionVersionsTableSql } from "./definition-sqlite-tables.js";
+import { definitionDecisionFilesTableSql, definitionEngineDeploymentsTableSql, definitionEngineRegistrationsTableSql, definitionVersionsTableSql } from "./definition-sqlite-tables.js";
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
+import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 import { withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
@@ -13,6 +14,7 @@ import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
 
 import type {
   DecisionElsewhere,
+  DefinitionDeploymentNumberRepository,
   DefinitionEngineRegistration,
   DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
@@ -63,6 +65,7 @@ const listedDefinitionsSql = `
 export class SqliteDefinitionRepository implements
   DefinitionRepository,
   DefinitionEngineRegistrationRepository,
+  DefinitionDeploymentNumberRepository,
   HumanTaskCatalogRepository
 {
   readonly #database: DatabaseSync;
@@ -249,6 +252,30 @@ export class SqliteDefinitionRepository implements
     );
   }
 
+  async versionOfDeployment(engineRunId: string, deploymentId: number): Promise<DefinitionReference | null> {
+    const row = this.#database.prepare("SELECT CAST(process_id AS BLOB) AS process_id, version FROM definition_engine_deployments WHERE first_run_id = ? AND deployment_id = ?").get(engineRunId, deploymentId);
+    return row === undefined ? null : { processId: decodeExactText(row.process_id as Uint8Array), version: requirePositiveSafeIntegerField(row, "version") };
+  }
+
+  async listWithoutDeployment(engineRunId: string): Promise<ReadonlyArray<DefinitionMetadata>> {
+    return this.#database.prepare(`
+      SELECT ${metadataColumns} FROM definition_versions AS definition
+      WHERE EXISTS (
+        SELECT 1 FROM definition_engine_registrations AS registration
+        WHERE registration.process_id = definition.process_id AND registration.version = definition.version AND registration.state = 'registered'
+      ) AND NOT EXISTS (
+        SELECT 1 FROM definition_engine_deployments AS deployment
+        WHERE deployment.first_run_id = ? AND deployment.process_id = definition.process_id AND deployment.version = definition.version
+      )
+      ORDER BY definition.version DESC, definition.process_id
+    `).all(engineRunId).map(decodeMetadata);
+  }
+
+  async recordDeployment(engineRunId: string, { processId, version }: DefinitionReference, deploymentId: number): Promise<void> {
+    this.#database.prepare("INSERT INTO definition_engine_deployments (first_run_id, process_id, version, deployment_id) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING")
+      .run(engineRunId, processId, version, deploymentId);
+  }
+
   async get(reference: DefinitionReference): Promise<DefinitionMetadata | null> {
     const row = this.#database.prepare(`
       SELECT
@@ -317,6 +344,7 @@ function initializeSchema(database: DatabaseSync): void {
       database.exec(definitionVersionsTableSql);
     }
     database.exec(definitionEngineRegistrationsTableSql);
+    database.exec(definitionEngineDeploymentsTableSql);
     database.exec(definitionDecisionFilesTableSql);
     database.exec("COMMIT");
   } catch (error: unknown) {

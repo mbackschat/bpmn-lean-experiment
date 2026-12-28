@@ -18,6 +18,7 @@ export type {
   DefinitionDiagnostic,
   DefinitionNotice,
   DefinitionEngineRegistration,
+  DefinitionDeploymentNumberRepository,
   DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
   DefinitionReference,
@@ -259,3 +260,4 @@ export type {
   MessageStartPublicationServiceDependencies,
 } from "./message-start-publication-contracts.js";
 export { storedVersionRegistration } from "./definition-values.js";
+export { EngineDeploymentVersions } from "./engine-deployment-versions.js";

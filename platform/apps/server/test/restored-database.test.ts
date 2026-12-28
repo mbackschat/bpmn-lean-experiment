@@ -1,5 +1,6 @@
 /** What a local platform takes up and tells after its own database was put back from a backup that is older than some of its instances and versions. */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -40,8 +41,8 @@ test("instances that are newer than the backup are taken up, those of a newer ve
     });
     clock.now += 700_000;
     const told = async ({ searched }: Platform) => {
-      const { versions, takenUp, undecided, startedByEngine, foreign } = await searched();
-      assert.deepEqual([undecided, startedByEngine, foreign], [0, 0, 0]);
+      const { versions, deployments, takenUp, undecided, foreign } = await searched();
+      assert.deepEqual([undecided, deployments, foreign], [0, [], 0]);
       return [versions.map(({ version, state, instances }) => [version, state, instances]), takenUp];
     };
     const marked = async ({ listed }: Platform) => {
@@ -63,6 +64,57 @@ test("instances that are newer than the backup are taken up, those of a newer ve
       const { instances } = await platform.listed();
       assert.deepEqual(await Promise.all(instances.map(async ({ processInstanceId }) => await platform.execution(processInstanceId))), [200, 200, 200]);
       assert.deepEqual(answer(await platform.start(2, "since", "one")), started(200));
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+const signalStarted = `<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="Definitions_Sync" targetNamespace="urn:bpmn-lean:sync">
+  <signal id="Signal_Sync" name="sync-requested" />
+  <process id="${processId}" isExecutable="true">
+    <startEvent id="ByHand" />
+    <startEvent id="OnSignal"><signalEventDefinition id="OnSignal_Definition" signalRef="Signal_Sync" /></startEvent>
+    <intermediateThrowEvent id="Request"><signalEventDefinition id="Request_Definition" signalRef="Signal_Sync" /></intermediateThrowEvent>
+    <userTask id="Prepare" name="Prepare the sync" camunda:candidateGroups="operators" />
+    <endEvent id="Requested" />
+    <endEvent id="Prepared" />
+    <sequenceFlow id="F1" sourceRef="ByHand" targetRef="Request" />
+    <sequenceFlow id="F2" sourceRef="Request" targetRef="Requested" />
+    <sequenceFlow id="F3" sourceRef="OnSignal" targetRef="Prepare" />
+    <sequenceFlow id="F4" sourceRef="Prepare" targetRef="Prepared" />
+  </process>
+</definitions>`;
+
+test("an instance that the engine began by itself gets into the lists with its User Task, unmarked, and a lost version of it is told with its file", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "bpmn-lean-engine-started-"));
+  const clock = { now: Date.now() };
+  const memory = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic", now: () => clock.now });
+  const [live, backup] = [join(directory, "live"), join(directory, "backup")];
+  try {
+    await withPlatform(memory, live, clock, async ({ searched }) => { await searched(); });
+    await cp(live, backup, { recursive: true });
+    await withPlatform(memory, live, clock, async ({ deploy, start }) => {
+      await deploy(signalStarted);
+      assert.deepEqual(answer(await start(1, "by-hand", "one")), started(201));
+    });
+    clock.now += 40_000;
+    await withPlatform(memory, live, clock, async ({ listed, tasks, searched }) => {
+      for (let asked = 0; asked < 200 && (await listed()).instances.length < 2; asked += 1) await new Promise((resolve) => { setTimeout(resolve, 10); });
+      const { instances, takenUp } = await listed();
+      assert.deepEqual([instances.length, takenUp], [2, []]);
+      const { tasks: open, unrecordedInstances } = await tasks();
+      assert.deepEqual([open.map(({ task }) => task.name), unrecordedInstances], [["Prepare the sync"], undefined]);
+      const { versions, deployments, takenUp: count } = await searched();
+      assert.deepEqual([versions, deployments, count], [[], [], 0]);
+    });
+    clock.now += 700_000;
+    await withPlatform(memory, backup, clock, async ({ searched }) => {
+      const { versions, deployments } = await searched();
+      const sourceSha256 = createHash("sha256").update(signalStarted).digest("hex");
+      assert.deepEqual(versions.map(({ state, instances, sourceSha256: file }) => [state, instances, file]), [["missing", 1, sourceSha256]]);
+      assert.deepEqual(deployments.map(({ processId: process, sourceSha256: file, instances }) => [process, file, instances]), [[processId, sourceSha256, 1]]);
     });
   } finally {
     await rm(directory, { recursive: true, force: true });

@@ -25,7 +25,7 @@ if (baseUrl === undefined) {
   test("PostgreSQL keeps whole changes of one writer at a time, and tells the instances that Operate does not hold", async () => {
     await resetOperateDatabase(runtime);
     const instances = new PostgresqlProcessInstanceRepository(runtime);
-    await exerciseInstanceSearchRepository(repository, async (id) => { await instances.takeUp(processPublication(id), false); });
+    await exerciseInstanceSearchRepository(repository, async (id, lost) => { await instances.takeUp(processPublication(id), false, lost); });
   });
 
   test("of steps that read the same row at once one writes, and what the others found is not kept", async () => {
@@ -47,7 +47,24 @@ if (baseUrl === undefined) {
     for (const [restMs, expected] of [[0, ["search"]], [540_000, []], [-60_000, ["search"]], [1_200_000, ["search"]]] as const) {
       const { revision, nowEpochMs } = await repository.read();
       assert.equal(await repository.write(revision, { state: state(nowEpochMs + restMs) }), true);
+      await repository.endShortRound(nowEpochMs + 25_000, []);
       assert.deepEqual(await due(), expected, String(restMs));
+    }
+  });
+
+  test("a step is due as well where the short round is, unless no round came through yet", async () => {
+    await resetOperateDatabase(runtime);
+    const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
+    const due = async () => (await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.InstanceSearch, 10)).length;
+    const { nowEpochMs } = await repository.read();
+    const rests = state(nowEpochMs + 540_000);
+    assert.equal(await repository.write(0, { state: { ...rests, searchedToEpochMs: null, away: true } }), true);
+    assert.equal(await due(), 0);
+    assert.equal(await repository.write(1, { state: rests }), true);
+    assert.equal(await due(), 1, "no short round was made yet");
+    for (const [restMs, expected] of [[25_000, 0], [0, 1], [60_000, 1]] as const) {
+      await repository.endShortRound((await repository.read()).nowEpochMs + restMs, []);
+      assert.equal(await due(), expected, String(restMs));
     }
   });
 

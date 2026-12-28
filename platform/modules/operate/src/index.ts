@@ -167,6 +167,8 @@ export { SqliteEnginePopulationRepository } from "./sqlite-engine-population-rep
 export {
   instanceSearchEveryMs,
   InstanceSearchService,
+  shortInstanceSearchEveryMs,
+  type DeploymentVersions,
   type InstanceSearchChange,
   type InstanceSearchEngine,
   type InstanceSearchRepository,

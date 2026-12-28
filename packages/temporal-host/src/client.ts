@@ -457,8 +457,8 @@ export class ProcessClient implements ProcessHost {
     return readFailingChains(this.client, taskQueue);
   }
 
-  instancesSince(taskQueue: string, sinceMs: number | null, page: string | null): Promise<ListedChains> {
-    return listChains(this.client, taskQueue, sinceMs, page);
+  instancesSince(taskQueue: string, sinceMs: number | null, page: string | null, running = false): Promise<ListedChains> {
+    return listChains(this.client, taskQueue, sinceMs, page, running);
   }
 
   retentionMs(): Promise<number | null> {

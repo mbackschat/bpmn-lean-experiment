@@ -33,14 +33,14 @@ async function withSearch(answers: readonly (InstanceSearchStep | Promise<Instan
   }
 }
 
-test("steps follow one another while one is due, and then every ten minutes", async () => {
+test("steps follow one another while one is due, and then every half minute", async () => {
   await withSearch([{ ...done, again: true }, { ...done, again: true }], async ({ steps, pass }) => {
     assert.equal(steps(), 3);
-    await pass(599_999);
+    await pass(29_999);
     assert.equal(steps(), 3);
     await pass(1);
     assert.equal(steps(), 4);
-    await pass(600_000);
+    await pass(30_000);
     assert.equal(steps(), 5);
   });
 });
@@ -53,7 +53,7 @@ test("a step without an answer is told and made again after a minute, so that a 
     assert.deepEqual([steps(), failures], [2, [silent, broken]]);
     await pass(60_000);
     assert.deepEqual([steps(), failures.length], [3, 2]);
-    await pass(60_000);
+    await pass(29_999);
     assert.equal(steps(), 3);
   });
 });

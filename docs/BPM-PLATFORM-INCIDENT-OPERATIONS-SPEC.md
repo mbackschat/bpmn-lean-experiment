@@ -419,9 +419,12 @@ type PublicInstanceSearch = DeepReadonly<{
     state: "present" | "unconfirmed" | "missing" | "replaced";
     instances: number;
   }[];
+  /**
+   * What the engine began by itself in versions that the platform does not have, at most 50 deployments in the order of their numbers;
+   * `moreVersions` tells of others too. Process and file are null where nobody told them yet or the engine no longer holds them.
+   */
+  deployments: { number: number; processId: string | null; sourceSha256: string | null; instances: number }[];
   moreVersions: boolean;
-  /** Instances the engine began by itself, whose version it does not tell. */
-  startedByEngine: number;
   /** Instances that could not be asked yet whether their start went through; they stand in no other number. */
   undecided: number;
   /** Instances that were taken up whole, of all rounds until now. */
@@ -440,13 +443,21 @@ An instance counts as recorded when a confirmed direct start, a Timer start or a
 | the platform does not have it (`missing`) | Deploy the file with the named SHA-256 again, with the same semantic profile and overlay and the DMN files it had. The next round takes its instances up. It must become the same number, and each deployment takes the next free one, so deploy missing versions of one process in the order of their numbers and before any other file of it. Several of them can have the same SHA-256, since it is that of the BPMN file and a changed DMN file is a new version, too. **A deployment with other DMN files than the version had uses up its number for good:** it is answered with 409, the version becomes `replaced`, and its instances can never be shown. |
 | the platform has something else under this number (`replaced`) | Another file, profile or overlay, or the same file with other DMN files, took the number after the restore. Product 2 can never show these instances under it; they run on in the engine. |
 
-Instances that the engine began by itself have no record here either, whether or not the database was restored. The engine names only their deployment and not their version, so they are one number of their own, are no alarm, and stay counted until Temporal removes them.
+#### Instances the engine began by itself
+
+A Timer, a Signal, a condition or a Message that another instance throws starts an instance without a caller, so nobody records it here beforehand, whether or not the database was restored. A round of its own looks for such instances every half minute, in local mode too. It reads the running ones of the last two minutes from Temporal's list and [takes each up](#taking-an-instance-up) at once. So such an instance stands in the lists, with its User Tasks and incidents, about half a minute after it began, plus the time until Temporal lists it, mostly seconds, and in shared mode until the lists are read again. Up to then nothing here tells of it.
+
+- It was never lost, so it is not marked as taken up, is in no number of the instance search and gives no alarm.
+- One that has ended by then, or that this round missed, is found by the next round of [the search](#how-the-search-goes-on) and recorded then, as closed if it has ended.
+- This round reads 500 instances of the list at most, those of callers included. Where more began within two minutes, or went on in a new section (Run), the others wait for the next round of the search too.
+- The engine tells only the number of its deployment. Product 2 asks the engine once for the number of each version it has registered, when a number turns up that it does not know, and keeps it.
+- A number that belongs to no version here is one of a version that was lost with the database, or of another deployer at the same Task Queue. `deployments` tells it, with the process and the SHA-256 of its file where the engine still has them. Deploy that file again as for a `missing` version; its instances then count among the `versions` as `present` and are taken up with the next round.
 
 #### Taking an instance up
 
 An instance is taken up when the engine says that its start went through, Product 2 has its version with the same file, profile and overlay, [the engine has registered that version](#the-dmn-files-of-an-instance-taken-up), and a second look at the engine still finds [the known one](#the-engine-of-this-environment). From then on it is an instance like any other: it stands in the lists, its tasks and incidents are shown, and its history is read from the engine, with a [marked gap](#incomplete-histories) where Temporal has removed steps.
 
-- **It stays recognizable.** The page of the instance says that Product 2 found it in the engine and does not know who started it and when. `takenUp` of the [instance search](BPM-PLATFORM-PROCESS-INSTANCE-SEARCH-SPEC.md#public-contract) names it. The mark is never removed.
+- **It stays recognizable,** unless [the engine began it by itself](#instances-the-engine-began-by-itself). The page of the instance says that Product 2 found it in the engine and does not know who started it and when. `takenUp` of the [instance search](BPM-PLATFORM-PROCESS-INSTANCE-SEARCH-SPEC.md#public-contract) names it. The mark is never removed.
 - **Its start is confirmed without its command.** The engine retained the digest of a direct start and not its values. A [repeat](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-repeated-after-the-database-was-restored) is compared by that digest and brings the values.
 - **One that has ended is recorded as closed** in the lists of tasks and incidents at once, so that neither list waits for an answer about it.
 - **The start's record is written last.** It alone tells the search that the instance is recorded, so after a crash the next round does everything again, and nothing is stored twice. Until then the instance counts as one still to be taken up. If Temporal has removed it by the next round, it is recorded as ended, without the digest of its start.
@@ -465,7 +476,7 @@ One case cannot be told apart. Where Temporal no longer holds the registered pro
 
 The section on the Incidents page tells how many instances were found and not taken up, by version. The inbox tells only that there are some, in one line above the tasks: their tasks may be missing here, and operators find more on the Incidents page. It has no link, since not everyone may open that page. The answer of `GET /api/v1/work-tasks` carries `unrecordedInstances: true` then, for every reader of the list, as the causes of [instances that could not be read](#instances-a-list-could-not-read) are; otherwise the field is absent.
 
-An instance counts from the moment the search finds it until it is taken up: also one that was not asked for yet, whose version is missing or replaced, or that the engine began by itself. An instance whose start is [undecided](#how-the-search-goes-on) does not count, and neither does what is no instance of this platform. So the line stays for as long as a version is missing, and it says "may", because some of these instances have ended or have no open task. After a restore it comes with the first instances found, not before. A task of such an instance is not found by its address (404). Local mode does the same.
+An instance counts from the moment the search finds it until it is taken up: also one that was not asked for yet, whose version is missing or replaced, or that the engine began by itself and a round of the search found. An instance whose start is [undecided](#how-the-search-goes-on) does not count, and neither does what is no instance of this platform. So the line stays for as long as a version is missing, and it says "may", because some of these instances have ended or have no open task. After a restore it comes with the first instances found, not before. A task of such an instance is not found by its address (404). Local mode does the same.
 
 **The step statistics of a version come back later than the lists.** They have a rule of their own and count no instance whose history was not read, and the histories are read one after another once the instances are recorded. Until each is, and at once where more than 1,000 instances of the version (100 in local mode) are not counted yet, the statistics of that version are unavailable.
 
@@ -474,8 +485,9 @@ An instance counts from the moment the search finds it until it is taken up: als
 How far the search came stands in the same database. A restored database therefore goes on from its own older time and finds what began since; a database without that time, as after the update that brings the search, searches everything that Temporal still keeps.
 
 - A round begins every ten minutes, in shared mode by the recovery Workers and in local mode by the server, which begins one at its start too. A round looks ten minutes behind the one before, because Temporal's list can lack what began just now. One round a day looks two days further back than where the search stands, twice the time between two of them, so that a list or a clock that is up to a day behind hides nothing.
-- An instance that began less than ten minutes before its round is asked for with the next round, and told only then. So neither a start whose record is just being written nor an instance that the engine began by itself is an alarm.
+- An instance that a caller started less than ten minutes before its round is asked for with the next round, and told only then. So a start whose record is just being written is no alarm. One that the engine began by itself has nobody else to record it and is taken up at once.
 - An instance whose start cannot be told, as while no engine Worker runs it, is asked again in every round. It holds back neither the round nor the time.
+- The [half-minute round](#instances-the-engine-began-by-itself) begins once a first round came through, and rests while the engine is another one or gives no answer. It moves no time of the search. A failure of it is reported like one of the search, which then pauses as after any other.
 - A look without an answer leaves a round where it is. Another engine, or a list that Temporal does not give, begins it again.
 - `looking` is true while an older instance was found and not asked for yet, until the first round came through, after a round without an answer or at another engine, and when no round came through for 30 minutes, as right after a restore or while no recovery Worker runs.
 

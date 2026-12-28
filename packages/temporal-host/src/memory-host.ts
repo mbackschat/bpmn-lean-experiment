@@ -356,12 +356,17 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     return page.kind === PageKind.Gap ? { ...page, headRevision: log.cursor.revision, early: false } : page;
   }
 
+  /** As on Temporal, a chain whose instance is over still runs while the ingress has Signals of it to take. */
+  #runs(workflowId: string): boolean {
+    const chain = this.#chains.get(workflowId);
+    return chain !== undefined && (this.#open(workflowId, chain) || this.#held(workflowId, chain).length > 0);
+  }
+
   async describe(workflowId: string): Promise<ProcessDescription | null> {
     const chain = this.#chains.get(workflowId);
     if (!this.#taken(workflowId)) return null;
     return { workflowId, firstRunId: workflowId, workflowType, taskQueue: this.taskQueue,
-      // As on Temporal, a chain whose instance is over still runs while the ingress has Signals of it to take.
-      chain: chain !== undefined && (this.#open(workflowId, chain) || this.#held(workflowId, chain).length > 0) ? ChainState.Running : ChainState.Ended,
+      chain: this.#runs(workflowId) ? ChainState.Running : ChainState.Ended,
       memo: chain?.memo ?? this.#unstarted.get(workflowId) ?? null,
       // No step waits for a Worker here: whoever drives this host submits the results.
       pending: [], failing: null };
@@ -372,9 +377,9 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     return { chains: [], more: false, population: { parts: [], more: false } };
   }
 
-  async instancesSince(_taskQueue: string, sinceMs: number | null, page: string | null): Promise<ListedChains> {
+  async instancesSince(_taskQueue: string, sinceMs: number | null, page: string | null, running = false): Promise<ListedChains> {
     const from = Number(page ?? 0);
-    const begun = [...this.#startedMs].filter(([, startedMs]) => sinceMs === null || startedMs >= sinceMs);
+    const begun = [...this.#startedMs].filter(([workflowId, startedMs]) => (sinceMs === null || startedMs >= sinceMs) && (!running || this.#runs(workflowId)));
     const chains = begun.slice(from, from + listedChainsAtOnce).map(([workflowId, startedMs]) =>
       ({ workflowId, startedMs, memo: this.#chains.get(workflowId)?.memo ?? this.#unstarted.get(workflowId) ?? null }));
     return { chains, next: from + chains.length < begun.length ? String(from + chains.length) : null };

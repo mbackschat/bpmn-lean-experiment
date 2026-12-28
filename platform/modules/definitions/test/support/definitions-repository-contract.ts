@@ -18,6 +18,7 @@ import {
 } from "@bpmn-lean/platform-definitions";
 import type {
   ConfirmedProcessInstanceRepository,
+  DefinitionDeploymentNumberRepository,
   DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
   DefinitionPresentationRepository,
@@ -32,7 +33,7 @@ import type {
 import { judgedIn } from "./judged-row.ts";
 
 export type DefinitionsRepositoryContractFixture = Readonly<{
-  definitions: DefinitionRepository & DefinitionEngineRegistrationRepository & HumanTaskCatalogRepository;
+  definitions: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionDeploymentNumberRepository & HumanTaskCatalogRepository;
   presentations: DefinitionPresentationRepository;
   confirmed: ConfirmedProcessInstanceRepository & Readonly<{ recordedInstances(processInstanceIds: readonly string[]): Promise<Readonly<{ recorded: ReadonlySet<string>; open: ReadonlySet<string> }>> }>;
   schedules: DefinitionScheduleRepository;
@@ -202,6 +203,25 @@ export function registerDefinitionsRepositoryContract(
       // A refused version stays stored and readable; only the listings omit it.
       assert.equal((await definitions.get({ processId: "A", version: 3 }))?.version, 3);
       assert.equal((await definitions.allocateNext(metadata("A"), null, [])).version, 4);
+    });
+  });
+
+  test(`${label}: a version keeps the number each engine registered it under, and only registered ones without one are listed`, async () => {
+    await usingFixture(createFixture, async ({ definitions }) => {
+      for (const processId of ["B", "A", "A", "A"]) await definitions.allocateNext(metadata(processId), null, []);
+      const lacking = async (engine = "run-1") => (await definitions.listWithoutDeployment(engine)).map(({ processId, version }) => `${processId}/${version}`);
+      assert.deepEqual(await lacking(), [], "none is registered");
+      for (const [processId, version] of [["A", 1], ["A", 2], ["B", 1]] as const) await definitions.recordEngineRegistration({ processId, version }, { state: "registered" });
+      await definitions.recordEngineRegistration({ processId: "A", version: 3 }, { state: "refused", code: "x" });
+      assert.deepEqual(await lacking(), ["A/2", "A/1", "B/1"]);
+      assert.equal(await definitions.versionOfDeployment("run-1", 0), null);
+      for (const deploymentId of [0, 9]) await definitions.recordDeployment("run-1", { processId: "A", version: 1 }, deploymentId);
+      await definitions.recordDeployment("run-1", { processId: "B", version: 1 }, 0);
+      assert.deepEqual([await definitions.versionOfDeployment("run-1", 0), await definitions.versionOfDeployment("run-1", 9)], [{ processId: "A", version: 1 }, null], "the first one stays");
+      assert.deepEqual(await lacking(), ["A/2", "B/1"]);
+      assert.deepEqual([await lacking("run-2"), await definitions.versionOfDeployment("run-2", 0)], [["A/2", "A/1", "B/1"], null], "another engine counts anew");
+      await definitions.recordDeployment("run-2", { processId: "B", version: 1 }, 0);
+      assert.deepEqual([await definitions.versionOfDeployment("run-1", 0), await definitions.versionOfDeployment("run-2", 0)], [{ processId: "A", version: 1 }, { processId: "B", version: 1 }]);
     });
   });
 

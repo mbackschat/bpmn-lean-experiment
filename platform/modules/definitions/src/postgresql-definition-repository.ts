@@ -6,6 +6,7 @@ import type {
 
 import type {
   DecisionElsewhere,
+  DefinitionDeploymentNumberRepository,
   DefinitionEngineRegistration,
   DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
@@ -44,6 +45,7 @@ const listedDefinitionsSql = `
 export class PostgresqlDefinitionRepository implements
   DefinitionRepository,
   DefinitionEngineRegistrationRepository,
+  DefinitionDeploymentNumberRepository,
   HumanTaskCatalogRepository
 {
   readonly #runtime: PostgresqlRuntime;
@@ -190,6 +192,34 @@ export class PostgresqlDefinitionRepository implements
     registration: DefinitionEngineRegistration,
   ): Promise<void> {
     await recordPostgresqlEngineRegistration(this.#runtime, reference, registration);
+  }
+
+  async versionOfDeployment(engineRunId: string, deploymentId: number): Promise<DefinitionReference | null> {
+    const { rows: [row] } = await this.#runtime.query({ text: "SELECT process_id, version FROM bpmn_platform.definition_engine_deployments WHERE first_run_id = $1 AND deployment_id = $2", values: [engineRunId, deploymentId] });
+    return row === undefined ? null : { processId: requireNonemptyByteText(row, "process_id"), version: requirePositiveSafeInteger(row, "version") };
+  }
+
+  async listWithoutDeployment(engineRunId: string): Promise<ReadonlyArray<DefinitionMetadata>> {
+    const { rows } = await this.#runtime.query({
+      text: `
+        SELECT definition.* FROM bpmn_platform.definition_versions AS definition
+        JOIN bpmn_platform.definition_engine_registrations AS registration USING (process_id, version)
+        WHERE registration.state = 'registered' AND NOT EXISTS (
+          SELECT 1 FROM bpmn_platform.definition_engine_deployments AS deployment
+          WHERE deployment.first_run_id = $1 AND deployment.process_id = definition.process_id AND deployment.version = definition.version
+        )
+        ORDER BY definition.version DESC, definition.process_id
+      `,
+      values: [engineRunId],
+    });
+    return rows.map(decodeDefinitionMetadata);
+  }
+
+  async recordDeployment(engineRunId: string, { processId, version }: DefinitionReference, deploymentId: number): Promise<void> {
+    await this.#runtime.query({
+      text: "INSERT INTO bpmn_platform.definition_engine_deployments (first_run_id, process_id, version, deployment_id) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+      values: [engineRunId, encodePostgresqlText(processId), version, deploymentId],
+    });
   }
 
   async get(reference: DefinitionReference): Promise<DefinitionMetadata | null> {

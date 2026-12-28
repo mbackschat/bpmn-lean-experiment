@@ -18,10 +18,10 @@ type TakingUpOptions = Readonly<{
  * would lack it as not read yet until the engine was asked for it.
  */
 export function takingUp({ operate, work, starts, locators }: TakingUpOptions): (found: InstanceToTakeUp) => Promise<boolean> {
-  return async ({ instance, directIntent, ended }) => {
+  return async ({ instance, directIntent, ended, startedByEngine }) => {
     const { processInstanceId } = instance;
     const publication = { instance, locator: locators.canonicalLocator(processInstanceId) };
-    await operate.takeUp(publication, ended);
+    await operate.takeUp(publication, ended, !startedByEngine);
     await work.recordConfirmedProcessInstance(publication);
     if (ended) await work.recordObservation(processInstanceId, "closed");
     return await starts.takeUp(publication, directIntent);

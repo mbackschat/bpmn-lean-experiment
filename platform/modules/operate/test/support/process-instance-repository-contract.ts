@@ -45,16 +45,17 @@ export function registerProcessInstanceRepositoryContract(
     const fixture = await create();
     try {
       const { repository } = fixture;
-      const [runs, ended, own] = ["runs \u0000", "ended", "own"].map((id) => processPublication(id));
+      const [runs, ended, own, itself] = ["runs \u0000", "ended", "own", "by itself"].map((id) => processPublication(id));
       await repository.recordConfirmed(own!);
+      for (const _ of [1, 2]) await repository.takeUp(itself!, true, false);
       for (const _ of [1, 2]) {
-        await repository.takeUp(runs!, false);
-        await repository.takeUp(ended!, true);
+        await repository.takeUp(runs!, false, true);
+        await repository.takeUp(ended!, true, true);
       }
       await repository.recordConfirmed(runs!);
-      await assert.rejects(repository.takeUp({ ...runs!, locator: "changed" }, false), { name: "ProcessInstanceIdentityIntegrityError" });
+      await assert.rejects(repository.takeUp({ ...runs!, locator: "changed" }, false, true), { name: "ProcessInstanceIdentityIntegrityError" });
       assert.deepEqual((await repository.search({ limit: 10 })).map(({ instance, takenUp }) => [instance.processInstanceId, takenUp]),
-        [["ended", true], ["runs \u0000", true], ["own", false]]);
+        [["ended", true], ["runs \u0000", true], ["by itself", false], ["own", false]]);
       assert.deepEqual((await repository.listNonclosed(10)).map(({ instance }) => instance.processInstanceId), ["own", "runs \u0000"]);
     } finally {
       await fixture.dispose();

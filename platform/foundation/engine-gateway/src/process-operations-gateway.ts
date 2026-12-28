@@ -3,6 +3,8 @@ import {
   EngineIncidentObservationStatus,
   EngineIncidentOperationKind,
   cancelEngineProcess,
+  engineDeployedSource,
+  engineDeploymentNumber,
   engineHistoryRetentionMs,
   engineSighting,
   engineInstanceStart,
@@ -13,6 +15,7 @@ import {
   parseEngineProcessLocator,
   releaseEngineHold,
   submitEngineIncidentOperation,
+  type EngineDeployedSource,
   type EngineFailing,
   type EngineHeldStep,
   type EngineHoldReleaseResult,
@@ -31,13 +34,14 @@ import type {
   PublicEffectIncident,
   PublicHeldStepId,
   PublicRetryIncidentInteraction,
+  PublicationDefinitionIdentity,
   UnsupportedIncident,
   UntakenSteps,
   UntakenStepsReading,
 } from "@bpmn-lean/platform-contracts";
 
 import { unsupportedEntry, unsupportedIncidentReason } from "./entry-facts.js";
-import { occurrenceId } from "./gateway-context.js";
+import { engineDefinitionIdentity, occurrenceId } from "./gateway-context.js";
 import { processCommandResult, type ProcessCommandResult } from "./process-command-result.js";
 
 export const ProcessIncidentObservationStatus = EngineIncidentObservationStatus;
@@ -199,8 +203,18 @@ export class BpmnProcessOperationsGateway {
   }
 
   /** One page of the engine's instances that began at `sinceEpochMs` or later, told without an engine Worker (`engineInstancesSince`). */
-  instancesSince(sinceEpochMs: number | null, page: string | null, sendBeforeEpochMs: number): Promise<EngineListedInstances> {
-    return engineInstancesSince(this.#host, sinceEpochMs, page, sendBeforeEpochMs);
+  instancesSince(sinceEpochMs: number | null, page: string | null, sendBeforeEpochMs: number, running = false): Promise<EngineListedInstances> {
+    return engineInstancesSince(this.#host, sinceEpochMs, page, sendBeforeEpochMs, running);
+  }
+
+  /** The number the engine registered a stored version under (`engineDeploymentNumber`). */
+  deploymentNumber(definition: PublicationDefinitionIdentity, sendBeforeEpochMs: number): Promise<number | null> {
+    return engineDeploymentNumber(this.#host, engineDefinitionIdentity(definition), sendBeforeEpochMs);
+  }
+
+  /** The process and the file behind such a number (`engineDeployedSource`). */
+  deployedSource(deploymentId: number, sendBeforeEpochMs: number): Promise<EngineDeployedSource | null> {
+    return engineDeployedSource(this.#host, deploymentId, sendBeforeEpochMs);
   }
 
   /** What the engine says of the start of one of them (`engineInstanceStart`). */
