@@ -45,7 +45,7 @@ export function arrivalCause(arrival: InputArrival, capacity: boolean): HoldCaus
 
 /** `holds` with one more for the attempt that `work` names, or the halt of an instance that was given every number there is. */
 export function withHold(holds: Holds, { id }: Pick<WaitView, "id">, { kind, key, dueMs }: HostWork, cause: HoldCause, atMs: number): Holds | Halt {
-  if (holds.issued >= Number.MAX_SAFE_INTEGER) return { commandId: arrivalCommandId({ key }), outcome: "unsupported", code: capacityCode(CapacityBound.Holds) };
+  if (holds.issued >= chainCapacity.holds) return { commandId: arrivalCommandId({ key }), outcome: "unsupported", code: capacityCode(CapacityBound.Holds) };
   const number = holds.issued + 1;
   return { issued: number, open: [...holds.open, { number, atMs, ...cause, occurrence: id, work: { kind, key, dueMs } }] };
 }
@@ -142,8 +142,8 @@ const widest = <T extends string>(names: Readonly<Record<string, T>>): T =>
   Object.values(names).reduce((longest, name) => canonicalBytes(name) > canonicalBytes(longest) ? name : longest);
 /** The latest instant a Date holds. */
 const latestMs = 8_640_000_000_000_000;
-const widestFrame = canonicalBytes({ issued: Number.MAX_SAFE_INTEGER, keys: "00000000", open: [] } satisfies CarriedHolds);
-const widestRow = canonicalBytes([chainCapacity.pendingActivities + chainCapacity.pendingTimers - 1, Number.MAX_SAFE_INTEGER, latestMs,
+const widestFrame = canonicalBytes({ issued: chainCapacity.holds, keys: "00000000", open: [] } satisfies CarriedHolds);
+const widestRow = canonicalBytes([chainCapacity.pendingActivities + chainCapacity.pendingTimers - 1, chainCapacity.holds, latestMs,
   widest(HoldReason), widest(HoldReceived)] satisfies CarriedHolds["open"][number]) + 1;
 
 /** The bytes the carried holds take at most when each of `works`, the work a state asks its host for, is held. */
