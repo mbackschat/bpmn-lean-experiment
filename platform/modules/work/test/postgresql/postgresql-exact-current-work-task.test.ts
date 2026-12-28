@@ -138,7 +138,7 @@ if (baseUrl === undefined) {
                 task: structuredClone(current),
                 inputVariables: request.inputVariableNames.length === 0
                   ? []
-                  : [{ name: "approved", value: { kind: "boolean", value: false } }],
+                  : [{ name: "approved", value: { kind: "boolean" as const, value: false } }],
               },
             };
       },

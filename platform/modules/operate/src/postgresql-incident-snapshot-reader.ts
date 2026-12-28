@@ -53,7 +53,8 @@ export type PostgresqlIncidentSnapshotReaderOptions = Readonly<{
  *
  * What is open, and so what is delivered and what the ceilings count, is decided by the registrations as this statement
  * sees them, not as the generation found them: an instance that ended since is neither delivered nor counted. The reverse
- * cannot happen, because closed is final, so an open registration whose item says closed is damage.
+ * cannot happen, because closed is final, so an open registration whose item says closed is damage, and so is one without
+ * an item. Every registration is counted and every open one looked up, so none is left out unnoticed.
  */
 export class PostgresqlIncidentSnapshotReader {
   readonly #options: PostgresqlIncidentSnapshotReaderOptions;
@@ -109,12 +110,21 @@ const incidentSnapshotReadSql = `
       generation.target_population_head,
       generation.materialized_through,
       generation.succeeded_count,
+      generation.closed_count,
       generation.state AS generation_state,
       generation.completed_at,
       generation.observed_after_at,
       (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
         WHERE counted.generation = generation.generation) AS item_count,
       (SELECT count(*) FROM open_items) AS open_item_count,
+      (SELECT count(*) FROM bpmn_platform.operate_process_instances) AS registration_count,
+      (SELECT count(*) FROM bpmn_platform.operate_process_instances AS process
+        WHERE process.observation IN ('active', 'indeterminate') AND NOT EXISTS (
+          SELECT 1 FROM bpmn_platform.operate_incident_snapshot_generation_items AS covering
+          WHERE covering.generation = generation.generation
+            AND covering.population_ordinal = process.population_ordinal
+            AND covering.process_instance_id = process.process_instance_id
+        )) AS uncovered_count,
       (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
         WHERE counted.generation = generation.generation
           AND counted.expected_observation = 'closed'
@@ -145,13 +155,11 @@ const incidentSnapshotReadSql = `
         AND generation.materialized_through = control.population_head
         AND generation.succeeded_count = control.population_head
         AND (SELECT count(*) FROM open_items) <= $2
-        AND (SELECT count(*)
-          FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
-          WHERE counted.generation = generation.generation) = control.population_head
-        AND (SELECT count(*)
-          FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
-          WHERE counted.generation = generation.generation AND counted.state IN ('succeeded', 'unread'))
-          = control.population_head
+        AND (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
+          WHERE counted.generation = generation.generation) + generation.closed_count = control.population_head
+        AND (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
+          WHERE counted.generation = generation.generation
+            AND counted.state IN ('succeeded', 'unread')) + generation.closed_count = control.population_head
         AND (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_incidents AS counted
           JOIN open_items ON open_items.process_instance_id = counted.process_instance_id
           WHERE counted.generation = generation.generation) <= $3
@@ -234,12 +242,16 @@ function decodeRead(
   const populationHead = safeCount(first.population_head);
   const generation = positive(first.completed_generation);
   const incidentCount = safeCount(first.incident_count);
+  // Instances already closed when the generation came to them have no item, only their number.
+  const closedCount = safeCount(first.closed_count);
   if (first.generation_state !== "completed" ||
       safeCount(first.target_population_head) !== populationHead ||
       safeCount(first.materialized_through) !== populationHead ||
       safeCount(first.succeeded_count) !== populationHead ||
-      safeCount(first.item_count) !== populationHead ||
-      safeCount(first.actual_settled_count) !== populationHead ||
+      safeCount(first.item_count) + closedCount !== populationHead ||
+      safeCount(first.actual_settled_count) + closedCount !== populationHead ||
+      safeCount(first.registration_count) !== populationHead ||
+      safeCount(first.uncovered_count) !== 0 ||
       incidentCount > options.maxIncidents) {
     throw new TypeError("snapshot generation is incomplete");
   }
@@ -462,7 +474,10 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   target_population_head: unknown;
   materialized_through: unknown;
   succeeded_count: unknown;
+  closed_count: unknown;
   item_count: unknown;
+  registration_count: unknown;
+  uncovered_count: unknown;
   open_item_count: unknown;
   closed_content_count: unknown;
   actual_settled_count: unknown;

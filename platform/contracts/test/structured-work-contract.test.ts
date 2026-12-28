@@ -137,6 +137,12 @@ test("decodes detached integer and string-list values with generic wire bounds",
     () => decodePublicFormValue({ kind: "stringList", value: Array(33).fill("x") }),
     /at most 32/u,
   );
+  assert.throws(() => decodePublicFormValue({ kind: "stringList", value: ["ä".repeat(513)] }), /at most 1024/u);
+  assert.throws(
+    () => decodePublicFormValue({ kind: "stringList", value: Array(32).fill("x".repeat(1_024)) }),
+    /16384 canonical bytes/u,
+  );
+  assert.throws(() => decodePublicFormValue({ kind: "unsupported", value: "125" }), /exactly/u);
 });
 
 test("decodes exact source-bound structured detail and refuses identity drift", () => {
@@ -190,8 +196,11 @@ test("an Integer outside its field's range is of the field's type, and only anot
     assert.deepEqual(decodePublicTaskDetail(outside), outside);
     assert.throws(() => decodePublicTaskDetail(detail({ kind: "integer", value }, "incompatible")));
   }
-  const text = detail({ kind: "string", value: "-3" }, "incompatible");
-  assert.deepEqual(decodePublicTaskDetail(text), text);
+  for (const other of [{ kind: "string", value: "-3" }, { kind: "unsupported" }]) {
+    const incompatible = detail(other, "incompatible");
+    assert.deepEqual(decodePublicTaskDetail(incompatible), incompatible);
+    assert.throws(() => decodePublicTaskDetail(detail(other, "compatible")), /compatibility/u);
+  }
 });
 
 test("decodes only the issue-first form validation error envelope", () => {

@@ -164,6 +164,7 @@ export class RecoveryLoop {
     const handlerLease = snapshotLease(lease);
     const fencedLease = snapshotLease(lease);
     let outcome: RecoveryHandlerOutcome;
+    let writesUnderWay = 0;
     try {
       outcome = await withDeadline(
         Math.min(Date.now() + this.#options.itemDeadlineMs, endsEpochMs),
@@ -171,12 +172,25 @@ export class RecoveryLoop {
           await this.#options.handle(handlerLease, {
             signal,
             deadlineEpochMs,
-            applyWhileOwned: async (apply) =>
-              await this.#store.applyWhileOwned(fencedLease, apply),
+            applyWhileOwned: async (apply) => {
+              if (signal.aborted) return LeaseMutationResult.LeaseLost;
+              writesUnderWay += 1;
+              try {
+                return await this.#store.applyWhileOwned(fencedLease, apply);
+              } finally {
+                writesUnderWay -= 1;
+              }
+            },
           }),
       );
     } catch (error: unknown) {
       this.#options.reportFailure(error);
+      // A write that outlives its attempt still holds the lease's row. Written now, the retry would wait for that row and
+      // fail at the lock timeout, which ends the Worker with all its families. The lease runs out instead.
+      if (writesUnderWay > 0) {
+        batch.run.retried += 1;
+        return;
+      }
       await this.#applyRetry(fencedLease, { retryDelayMs: this.#options.retryDelayMs }, batch);
       return;
     }

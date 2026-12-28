@@ -351,6 +351,11 @@ test("renders incompatible cross-type form values as non-editable alerts", () =>
     type: "boolean",
     currentValue: { kind: "string", value: "false" },
     compatibility: "incompatible",
+  }, {
+    key: "approved",
+    type: "string",
+    currentValue: { kind: "unsupported" },
+    compatibility: "incompatible",
   }] as const satisfies readonly PublicFormField[];
 
   for (const field of incompatibleFields) {

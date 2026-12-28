@@ -16,6 +16,7 @@ import {
   createRecoveryLoops,
   handleDefinitionsRecoveryStep,
   handleIncidentActionRecovery,
+  handleReplacedSnapshots,
   mapOperateRecoveryStep,
   mapWorkSnapshotRecoveryStep,
   RecoveryWorkerFamily,
@@ -38,23 +39,25 @@ test("declares exactly the closed recovery families", () => {
     RecoveryWorkerFamily.OperateCommittedExecution,
     RecoveryWorkerFamily.OperateFlowNodeOccurrence,
     RecoveryWorkerFamily.OperateIncidentSnapshot,
+    RecoveryWorkerFamily.OperateReplacedSnapshots,
     RecoveryWorkerFamily.WorkAudit,
     RecoveryWorkerFamily.WorkCompletion,
     RecoveryWorkerFamily.WorkSnapshot,
+    RecoveryWorkerFamily.WorkReplacedSnapshots,
   ]);
 });
 
 test("refuses missing, duplicate, and additional bindings", () => {
   const bindings = recoveryWorkerFamilies.map((family) => binding(family));
   const options = loopOptions();
-  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 13);
+  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 15);
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: bindings.slice(1) }),
-    /exactly 13 family bindings/u,
+    /exactly 15 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [...bindings, binding("extra")] }),
-    /exactly 13 family bindings/u,
+    /exactly 15 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [bindings[0]!, ...bindings.slice(0, -1)] }),
@@ -153,6 +156,27 @@ test("an incident action goes to the engine only under its lease, and an undecid
   );
   assert.equal(lost.kind, RecoveryHandlerOutcomeKind.Complete);
   assert.deepEqual(applied, []);
+});
+
+test("replaced snapshots are deleted within the attempt, where a failure is only retried, and never without the lease", async () => {
+  const tables = { control: "control", generations: "generations", items: "items", contents: "contents" };
+  const deletedFrom: string[] = [];
+  const deleting = await handleReplacedSnapshots(tables, handlerContext(async (apply) => {
+    await apply({
+      query: async ({ text }) => {
+        const table = /DELETE FROM (\w+)/u.exec(text)?.[1];
+        if (table !== undefined) deletedFrom.push(table);
+        return { rows: [{ completed_generation: "3" }], rowCount: table === "contents" ? 0 : 1 } as never;
+      },
+    });
+    return LeaseMutationResult.Applied;
+  }));
+  assert.deepEqual([deleting.kind, deletedFrom], [RecoveryHandlerOutcomeKind.Complete, ["contents", "items"]]);
+
+  const lost = await handleReplacedSnapshots(tables, handlerContext(async () => LeaseMutationResult.LeaseLost));
+  assert.equal(lost.kind, RecoveryHandlerOutcomeKind.Complete);
+  const timeout = new Error("canceling statement due to statement timeout");
+  await assert.rejects(handleReplacedSnapshots(tables, handlerContext(async () => { throw timeout; })), (error) => error === timeout);
 });
 
 test("every outcome of a family's step reaches the loop as the same outcome with its apply and its cause", async () => {

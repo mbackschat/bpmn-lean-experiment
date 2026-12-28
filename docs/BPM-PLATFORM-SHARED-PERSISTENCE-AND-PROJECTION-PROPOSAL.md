@@ -9,7 +9,7 @@ Review: approved-with-required-edits
 
 Owner-approved on 2026-08-16 after independent proposal review and one correction round; implemented, context-cold closure-reviewed, and evidence-closed for Horizon 1 on 2026-08-17. The shared PostgreSQL runtime, checksum migration command through ordinal 0009 and epoch 9, exact artifact storage, all twelve business-repository adapters, both Audit sinks, generic bounded recovery lease kernel, all eleven candidate and lease-fenced recovery families, append-only freshness reads, recovery-worker composition, and shared API composition are implemented with separate database-free and PostgreSQL 18 evidence. Two API replicas share exact definition, source, generated presentation, Human Task catalog, start, Schedule, and Message Start state. Two recovery workers claim disjoint bounded work, reclaim one dead lease, and refuse its stale callback without duplicate or lost facts. API and worker readiness remain independent of 5,000 retained registrations. The gate records the required version, epoch, replica, batch, lease, freshness, and wall-time facts. This proposal selects the focused Product 2 architecture required by Horizon 1 of the owner-approved [Temporal BPMN execution scalability roadmap](TEMPORAL-BPMN-EXECUTION-SCALABILITY-PROPOSAL.md#horizon-1-remove-product-2s-single-node-scale-boundary). It changes no BPMN meaning, semantic profile, Product 1 Workflow behavior, public semantic observation, or capacity claim.
 
-The [failed-Process addendum](BPM-PLATFORM-FAILED-PROCESS-SPEC.md#persistence-and-projection-rules) advanced the catalog to ordinal 0012 and epoch 12; the current catalog ends at ordinal 0030 and epoch 30. The addendum requires paired complete terminal publication evidence before age-independent reads; closed registration alone is insufficient. The Horizon 1 receipt below retains its original epoch and review boundary.
+The [failed-Process addendum](BPM-PLATFORM-FAILED-PROCESS-SPEC.md#persistence-and-projection-rules) advanced the catalog to ordinal 0012 and epoch 12; the current catalog ends at ordinal 0031 and epoch 31. The addendum requires paired complete terminal publication evidence before age-independent reads; closed registration alone is insufficient. The Horizon 1 receipt below retains its original epoch and review boundary.
 
 [ARCHITECTURE.md](ARCHITECTURE.md) owns the implemented deployment shape after this proposal closes. [PLAN.md](PLAN.md) owns sequencing, the [`implementation-status-owner:BPM-PLATFORM`](BPM-PLATFORM-IMPLEMENTATION-MAP.md) owns current absences, and the existing Product 2 specifications retain their business and public API contracts except for the bounded projection-freshness rule selected here.
 
@@ -150,6 +150,7 @@ The recovery-worker composition must own all current autonomous repair rather th
 | Flow-node occurrence | pull and apply strict contiguous occurrence suffixes after the corresponding execution head exists |
 | Work snapshot | replace one Process's current open-task snapshot from one exact Product 1 observation |
 | Incident snapshot | replace one Process's current incident snapshot from one exact Product 1 observation |
+| Replaced snapshots of Work, and of incidents | delete the generations nobody needs any more ([contract](#generations-that-are-kept)) |
 
 API readiness checks only configuration, database connectivity, exact schema epoch, and required dependency health. It never scans the Process population. Recovery-worker readiness likewise proves it can claim work and reach required gateways, not that the backlog is empty.
 
@@ -191,6 +192,35 @@ One instance that cannot be read fails neither the Work nor the incident list. I
 | It answers for no instance at all | pending; the generation does not complete | as above; the last complete list is served until its age bound |
 
 The next generation takes over cause and time but starts the item as pending, because an earlier mark is no answer: an outage beside one damaged instance would otherwise mark every instance. A cause the engine told replaces silence, and silence replaces no cause. While the engine has answered nothing, a generation takes in the instances started since; its first answer fixes its population, so starts that come as fast as they are read cannot keep it open. Such starts still leave the list unavailable, because a list never lacks a registration that is visible to its read.
+
+### Generations that are kept
+
+A Worker builds a generation of the Work list and one of the incident list whenever the last complete one is older than `PLATFORM_PROJECTION_REFRESH_AFTER_MS` or an instance was started. Only two generations of a list are of use, and every older one is deleted.
+
+| Who | Uses |
+|---|---|
+| A reader of a list | the complete generation, in one statement; if a deletion commits meanwhile, the statement still sees all it began with |
+| A Worker that writes an answer down | the generation being built, or else the complete one; it compares the number under the control lock and writes nothing when its own was replaced |
+| A Worker that notes that no answer came | the same one; its statement compares the number without a lock |
+| The [mark](#instances-a-snapshot-could-not-read) of an instance that could not be read | the complete generation, from which the next one takes cause and time |
+| The control row's foreign keys | the same two |
+| Leases, actions and audit | none; they name instances and never a generation |
+
+So a generation goes once its number is below that of the complete one. That number only grows, so a stale reading of it deletes too little and never too much. The families `operate.replaced-snapshots` and `work.replaced-snapshots` delete at most 5,000 rows of one table in one transaction and go on at the next poll: entries first, then items, then the generation's own row, as the foreign keys demand. They do not lock the control row, so neither a list nor a start waits for them. One Worker of several cleans a list; if it dies, its portion was not deleted, and another goes on after the lease. A failed deletion is reported and tried again, and one that takes longer than its attempt is only taken up again after its lease; neither ends the Worker or stops a list. A generation can still be replaced while a silence is being noted in it. The deletion then waits for that short statement and leaves the item to a later portion.
+
+An installation from before migration 0031 may hold millions of replaced rows. The migration deletes none of them. The Workers clear them afterwards while the lists are served. PostgreSQL reuses the freed space, but its files do not shrink by themselves.
+
+### Instances without an item
+
+A generation has an item for each instance that was not known as closed when the generation came to it, so its rows follow the open instances and not all that ever ran. An instance passed over as closed is only counted, in `closed_count`. That none is left out by mistake is proved at three places:
+
+| Where | Condition |
+|---|---|
+| Each step that builds a generation | the items written and the instances passed over, each counted by its own condition, fill the step's population ordinals without a gap; the building fails otherwise |
+| Completion | the steps reached the population head, and every item is settled |
+| Each read | items and `closed_count` together make the population head, as many registrations exist, and every registration that is open now has an item |
+
+A generation from before migration 0031 has an item for each closed instance too and a `closed_count` of 0, which meets the same conditions. Counting still reads an index entry for every registration, in a step and in a read, but writes nothing for the closed ones.
 
 The age budget is a correctness configuration, not a measured service level. Shared mode refuses to start without an explicit value. A later public contract may select a different freshness model, but an implementation may not silently omit the headers, return an older generation, or convert unavailability into stale success.
 

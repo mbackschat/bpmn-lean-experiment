@@ -1,4 +1,5 @@
 export * from "./work-contracts.js";
+export type { EngineInputVariable } from "./engine-form-value.js";
 export { SqliteWorkRepository } from "./sqlite-work-repository.js";
 export { workSqliteStore } from "./work-sqlite-schema.js";
 export { PostgresqlWorkRepository } from "./postgresql-work-repository.js";
@@ -18,6 +19,7 @@ export {
   PostgresqlWorkSnapshotGeneration,
   PostgresqlWorkSnapshotStoredValueError,
   unansweredTasksGraceMs,
+  workSnapshotTables,
 } from "./postgresql-work-snapshot-generation.js";
 export {
   PostgresqlWorkSnapshotReader,

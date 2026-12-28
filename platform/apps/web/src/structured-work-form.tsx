@@ -397,6 +397,7 @@ function initialFieldValue(
     case "absent":
       return structuredClone(defaultValue);
     case "null":
+    case "unsupported":
       return null;
     case "string":
     case "boolean":

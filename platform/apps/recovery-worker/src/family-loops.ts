@@ -11,6 +11,7 @@ import {
   PostgresqlOperateRecoveryStepKind,
 } from "@bpmn-lean/platform-operate";
 import {
+  deleteReplacedSnapshots,
   LeaseMutationResult,
   RecoveryHandlerOutcomeKind,
   RecoveryLoop,
@@ -23,6 +24,7 @@ import type {
   RecoveryLeaseStore,
   RecoveryLoopObserver,
   RecoveryLoopOptions,
+  SnapshotTables,
 } from "@bpmn-lean/platform-recovery-runtime";
 import type {
   PostgresqlDefinitionsRecoveryStepResult,
@@ -45,9 +47,11 @@ export const RecoveryWorkerFamily = Object.freeze({
   OperateCommittedExecution: "operate.committed-execution",
   OperateFlowNodeOccurrence: "operate.flow-node-occurrence",
   OperateIncidentSnapshot: "operate.incident-snapshot",
+  OperateReplacedSnapshots: "operate.replaced-snapshots",
   WorkAudit: "work.audit",
   WorkCompletion: "work.completion",
   WorkSnapshot: "work.snapshot",
+  WorkReplacedSnapshots: "work.replaced-snapshots",
 } as const);
 
 export type RecoveryWorkerFamily = typeof RecoveryWorkerFamily[
@@ -65,9 +69,11 @@ export const recoveryWorkerFamilies: readonly RecoveryWorkerFamily[] = Object.fr
   RecoveryWorkerFamily.OperateCommittedExecution,
   RecoveryWorkerFamily.OperateFlowNodeOccurrence,
   RecoveryWorkerFamily.OperateIncidentSnapshot,
+  RecoveryWorkerFamily.OperateReplacedSnapshots,
   RecoveryWorkerFamily.WorkAudit,
   RecoveryWorkerFamily.WorkCompletion,
   RecoveryWorkerFamily.WorkSnapshot,
+  RecoveryWorkerFamily.WorkReplacedSnapshots,
 ]);
 
 export type RecoveryFamilyBinding = Readonly<{
@@ -187,6 +193,15 @@ export async function handleIncidentActionRecovery(
     case "retry":
       return { kind: RecoveryHandlerOutcomeKind.Retry, cause: result.cause };
   }
+}
+
+/**
+ * Deletes one portion of a list's replaced snapshots; the family's next poll goes on. It is done within the attempt, where an
+ * error or a lack of time is retried, and not as its outcome's write, whose error ends the whole worker.
+ */
+export async function handleReplacedSnapshots(tables: SnapshotTables, context: RecoveryHandlerContext): Promise<RecoveryHandlerOutcome> {
+  await context.applyWhileOwned(async (session) => { await deleteReplacedSnapshots(session, tables); });
+  return completeWithoutChange();
 }
 
 export function mapOperateRecoveryStep(

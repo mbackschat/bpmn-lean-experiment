@@ -5,7 +5,7 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { columnKey, noRecoveryCandidates, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
-import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryCandidatePage, SnapshotTables } from "@bpmn-lean/platform-recovery-runtime";
 
 import { OperateIncidentIntegrityError } from "./incident-contracts.js";
 
@@ -13,6 +13,17 @@ const maximumCandidateLimit = 1_000;
 
 /** How long an instance may leave its question unanswered before the list goes on without it, so that a short absence marks nothing. */
 export const unansweredGraceMs = 10_000;
+
+/** The tables of the incident list, whose replaced generations the shared clean-up deletes. */
+export const incidentSnapshotTables: SnapshotTables = {
+  control: "bpmn_platform.operate_incident_snapshot_control",
+  generations: "bpmn_platform.operate_incident_snapshot_generations",
+  items: "bpmn_platform.operate_incident_snapshot_generation_items",
+  contents: "bpmn_platform.operate_incident_snapshot_incidents",
+};
+
+/** So many population ordinals are looked through in one step at most, so that one over closed instances alone stays short. */
+const maximumPassedOrdinals = 50_000;
 
 /** Owns bounded incident generation creation, materialization, and pointer swaps. */
 export class PostgresqlIncidentSnapshotGeneration {
@@ -61,7 +72,8 @@ export class PostgresqlIncidentSnapshotGeneration {
 
 /**
  * Notes that the engine gave no reading of an instance, from the first time on. The item stays a candidate, and silence
- * replaces nothing the engine told of the instance before.
+ * replaces nothing the engine told of the instance before. A question may outlast its generation: into a replaced one nothing
+ * is written, because the clean-up deletes it, and the next question notes the silence in the generation in use.
  */
 export async function recordUnansweredIncidentSnapshotItem(
   session: PostgresqlSession,
@@ -75,6 +87,9 @@ export async function recordUnansweredIncidentSnapshotItem(
       SET unread_cause = CASE WHEN $3::text = 'unanswered' THEN COALESCE(unread_cause, $3::text) ELSE $3::text END,
           unread_since_at = COALESCE(unread_since_at, clock_timestamp())
       WHERE generation = $1 AND population_ordinal = $2 AND state <> 'succeeded' AND observed_at IS NULL
+        AND generation = (
+          SELECT COALESCE(building_generation, completed_generation) FROM bpmn_platform.operate_incident_snapshot_control WHERE singleton = true
+        )
     `,
     values: [generation, populationOrdinal, cause],
   });
@@ -281,7 +296,12 @@ async function settleUnanswered(session: PostgresqlSession, generation: number):
   if (counted.rowCount !== 1) throw new PostgresqlIncidentSnapshotStoredValueError();
 }
 
-/** Every item begins as pending, with the mark its instance has in the last complete generation. */
+/**
+ * Gives the next open instances an item, which begins as pending with the mark its instance has in the last complete
+ * generation. An instance known as closed gets none: it is counted as passed over, by a condition of its own, and what was
+ * written and passed over must fill the ordinals of the step exactly. So an instance is never left out unnoticed, and a
+ * generation costs what is open and not what ever ran.
+ */
 async function materializeNextBatch(
   session: PostgresqlSession,
   generation: number,
@@ -304,53 +324,67 @@ async function materializeNextBatch(
   const through = safeCount(row.materialized_through);
   if (through >= target) return;
 
-  const inserted = await session.query<PostgresqlRow>({
+  const step = await session.query<PostgresqlRow>({
     text: `
-      INSERT INTO bpmn_platform.operate_incident_snapshot_generation_items (
-        generation, population_ordinal, process_instance_id,
-        expected_ordinal, expected_process_id, expected_definition_version,
-        expected_source_sha256, expected_public_identity_json,
-        expected_process_locator, expected_observation, state, observed_at,
-        unread_cause, unread_since_at
+      WITH open_registrations AS MATERIALIZED (
+        SELECT process.*, earlier.unread_cause, earlier.unread_since_at
+        FROM bpmn_platform.operate_process_instances AS process
+        LEFT JOIN bpmn_platform.operate_incident_snapshot_generation_items AS earlier
+          ON earlier.population_ordinal = process.population_ordinal AND earlier.generation = (
+            SELECT completed_generation FROM bpmn_platform.operate_incident_snapshot_control WHERE singleton = true
+          )
+        WHERE process.observation IN ('active', 'indeterminate')
+          AND process.population_ordinal > $2::bigint
+          AND process.population_ordinal <= $3::bigint
+        ORDER BY process.population_ordinal ASC
+        LIMIT $4::bigint
+      ), reached AS MATERIALIZED (
+        SELECT CASE WHEN count(*) = $4::bigint THEN max(population_ordinal) ELSE $3::bigint END AS through
+        FROM open_registrations
+      ), inserted AS (
+        INSERT INTO bpmn_platform.operate_incident_snapshot_generation_items (
+          generation, population_ordinal, process_instance_id,
+          expected_ordinal, expected_process_id, expected_definition_version,
+          expected_source_sha256, expected_public_identity_json,
+          expected_process_locator, expected_observation, state, observed_at,
+          unread_cause, unread_since_at
+        )
+        SELECT
+          $1::bigint, population_ordinal, process_instance_id,
+          ordinal, process_id, definition_version,
+          source_sha256, public_identity_json,
+          process_locator, observation, 'pending', NULL,
+          unread_cause, unread_since_at
+        FROM open_registrations
+        RETURNING population_ordinal
       )
       SELECT
-        $1, process.population_ordinal, process.process_instance_id,
-        process.ordinal, process.process_id, process.definition_version,
-        process.source_sha256, process.public_identity_json,
-        process.process_locator, process.observation,
-        CASE WHEN process.observation = 'closed' THEN 'succeeded' ELSE 'pending' END,
-        NULL,
-        CASE WHEN process.observation <> 'closed' THEN earlier.unread_cause END,
-        CASE WHEN process.observation <> 'closed' THEN earlier.unread_since_at END
-      FROM bpmn_platform.operate_process_instances AS process
-      LEFT JOIN bpmn_platform.operate_incident_snapshot_generation_items AS earlier
-        ON earlier.population_ordinal = process.population_ordinal AND earlier.generation = (
-          SELECT completed_generation FROM bpmn_platform.operate_incident_snapshot_control WHERE singleton = true
-        )
-      WHERE process.population_ordinal > $2 AND process.population_ordinal <= $3
-      ORDER BY process.population_ordinal ASC
-      LIMIT $4
-      RETURNING population_ordinal, state
+        reached.through,
+        (SELECT count(*) FROM inserted) AS inserted_count,
+        (
+          SELECT count(*) FROM bpmn_platform.operate_process_instances AS process
+          WHERE process.observation = 'closed'
+            AND process.population_ordinal > $2::bigint
+            AND process.population_ordinal <= reached.through
+        ) AS closed_count
+      FROM reached
     `,
-    values: [generation, through, target, limit],
+    values: [generation, through, Math.min(target, through + maximumPassedOrdinals), limit],
   });
-  if (inserted.rows.length === 0) throw new PostgresqlIncidentSnapshotStoredValueError();
-  const ordinals = inserted.rows.map(({ population_ordinal: value }) => positive(value));
-  if (ordinals.some((ordinal, index) => ordinal !== through + index + 1)) {
+  const passed = step.rows[0];
+  if (passed === undefined) throw new PostgresqlIncidentSnapshotStoredValueError();
+  const nextThrough = positive(passed.through);
+  const closedCount = safeCount(passed.closed_count);
+  if (nextThrough <= through || safeCount(passed.inserted_count) + closedCount !== nextThrough - through) {
     throw new PostgresqlIncidentSnapshotStoredValueError();
   }
-  const terminalCount = inserted.rows.filter(({ state }) => state === "succeeded").length;
-  if (inserted.rows.some(({ state }) => state !== "pending" && state !== "succeeded")) {
-    throw new PostgresqlIncidentSnapshotStoredValueError();
-  }
-  const nextThrough = ordinals[ordinals.length - 1]!;
   const changed = await session.query({
     text: `
       UPDATE bpmn_platform.operate_incident_snapshot_generations
-      SET materialized_through = $2, succeeded_count = succeeded_count + $3
+      SET materialized_through = $2, succeeded_count = succeeded_count + $3, closed_count = closed_count + $3
       WHERE generation = $1 AND state = 'building' AND materialized_through = $4
     `,
-    values: [generation, nextThrough, terminalCount, through],
+    values: [generation, nextThrough, closedCount, through],
   });
   if (changed.rowCount !== 1) throw new PostgresqlIncidentSnapshotStoredValueError();
 }

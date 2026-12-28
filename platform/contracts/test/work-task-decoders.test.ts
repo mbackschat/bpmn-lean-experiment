@@ -174,6 +174,17 @@ test("preserves absent, null, false, and string false without coercion", () => {
         }],
       },
     },
+    {
+      workTask,
+      form: {
+        fields: [{
+          key: "approved",
+          type: "boolean",
+          currentValue: { kind: "unsupported" },
+          compatibility: "incompatible",
+        }],
+      },
+    },
   ] as const;
 
   for (const detail of details) {

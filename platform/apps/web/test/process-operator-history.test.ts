@@ -19,10 +19,6 @@ const transformed = await transformWithEsbuild(source, "process-operator-history
 });
 let runnable = transformed.code
   .replace(
-    /import \{ LatestRequest \} from "\.\/latest-request\.ts";/u,
-    "class LatestRequest {}",
-  )
-  .replace(
     /import \{\s*downloadOperatorAudit,?\s*\} from "\.\/operator-audit-api\.ts";/u,
     "function downloadOperatorAudit() {}",
   )
@@ -33,6 +29,10 @@ let runnable = transformed.code
   .replaceAll(
     JSON.stringify("./incident-action-operation.ts"),
     JSON.stringify(import.meta.resolve("../src/incident-action-operation.ts")),
+  )
+  .replaceAll(
+    JSON.stringify("./use-operator-history.ts"),
+    JSON.stringify(import.meta.resolve("../src/use-operator-history.ts")),
   );
 for (const dependency of [
   "react/jsx-runtime",

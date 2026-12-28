@@ -35,6 +35,7 @@ import {
   IncidentActionAuditOutboxService,
   IncidentActionReconciliationService,
   IncidentMutationService,
+  incidentSnapshotTables,
   OperatePostgresqlRecoveryFamily,
   PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeOccurrenceRecoveryStep,
@@ -67,6 +68,7 @@ import {
   PostgresqlWorkRepository,
   PostgresqlWorkSnapshotRecoveryStep,
   WorkPostgresqlRecoveryFamily,
+  workSnapshotTables,
 } from "@bpmn-lean/platform-work";
 
 import {
@@ -79,6 +81,7 @@ import {
   createRecoveryLoops,
   handleDefinitionsRecoveryStep,
   handleIncidentActionRecovery,
+  handleReplacedSnapshots,
   mapOperateRecoveryStep,
   mapWorkSnapshotRecoveryStep,
   RecoveryWorkerFamily,
@@ -443,6 +446,14 @@ function createDomainRecoveryBindings(
       config,
     ),
     {
+      family: RecoveryWorkerFamily.OperateReplacedSnapshots,
+      listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
+        OperatePostgresqlRecoveryFamily.ReplacedSnapshots,
+        config.candidateLimit,
+      ),
+      handle: async (_lease, context) => await handleReplacedSnapshots(incidentSnapshotTables, context),
+    },
+    {
       family: RecoveryWorkerFamily.WorkAudit,
       listCandidateKeys: async () => await workCandidates.listCandidateKeys(
         WorkPostgresqlRecoveryFamily.WorkAudit,
@@ -471,6 +482,14 @@ function createDomainRecoveryBindings(
       handle: async (lease, context) => mapWorkSnapshotRecoveryStep(
         await workSnapshot.prepare(lease.itemKey, context),
       ),
+    },
+    {
+      family: RecoveryWorkerFamily.WorkReplacedSnapshots,
+      listCandidateKeys: async () => await workCandidates.listCandidateKeys(
+        WorkPostgresqlRecoveryFamily.ReplacedSnapshots,
+        config.candidateLimit,
+      ),
+      handle: async (_lease, context) => await handleReplacedSnapshots(workSnapshotTables, context),
     },
   ];
 }

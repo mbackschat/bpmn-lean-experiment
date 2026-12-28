@@ -119,6 +119,11 @@ function unknownSubject(interaction: IncidentActionRequest): string {
   }
 }
 
+/** What an operator who acted on a step is told where its whole instance was over; `ended` is `null` where it stopped without a BPMN end. */
+export function rootProcessOverMessage(ended: string | null): string {
+  return `Rejected, no longer current. The root Process ${ended === null ? "has stopped" : `is ${ended}`}.`;
+}
+
 export function auditedIncidentActionLabel(kind: IncidentAuditActionKind): string {
   return kind === "releaseHeldStep" ? "Allow one more attempt" : incidentActionLabel(kind);
 }

@@ -236,16 +236,17 @@ test("keeps the server's field issues in sight while the form waits for the task
   assert.ok(buttons.length > 0 && buttons.every((button) => button.includes(' disabled=""')));
 });
 
-for (const key of ["notifySubmitter", "resolutionReason"] as const) {
-  test(`makes the complete form unavailable for incompatible ${key}, including a hidden field`, () => {
+for (const [key, currentValue] of [
+  ["notifySubmitter", { kind: "string", value: "false" }], ["resolutionReason", { kind: "boolean", value: false }],
+  ["notifySubmitter", { kind: "unsupported" }], ["resolutionReason", { kind: "unsupported" }],
+] as const) {
+  test(`makes the complete form unavailable for ${key} with a ${currentValue.kind} value, including a hidden field`, () => {
     const incompatible: PublicStructuredTaskFormV1 = {
       ...form,
       fields: form.fields.map((field) => field.key === key ? {
         ...field,
         compatibility: "incompatible",
-        currentValue: key === "notifySubmitter"
-          ? { kind: "string", value: "false" }
-          : { kind: "boolean", value: false },
+        currentValue,
       } : field),
     };
     const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, {

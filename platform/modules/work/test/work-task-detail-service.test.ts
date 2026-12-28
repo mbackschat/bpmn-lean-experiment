@@ -15,6 +15,7 @@ import {
   WorkSnapshotUnavailableError,
   WorkTaskDetailService,
 } from "@bpmn-lean/platform-work";
+import type { EngineInputVariable } from "@bpmn-lean/platform-work";
 
 const definition = {
   processId: "Review_Process",
@@ -68,7 +69,7 @@ test("preserves absent, null, Boolean false, and string false without coercion",
 
 test("keeps why a current value could not be read as the cause", async () => {
   const { service } = createDetailService([
-    { name: "approved", value: { kind: "decimal", coefficient: "125", scale: 1 } },
+    { name: "approved", value: { kind: "integer", value: "125" } },
   ]);
   await assert.rejects(service.getTaskDetail(task.id), (error: unknown) => {
     assert.ok(error instanceof WorkSnapshotUnavailableError);
@@ -185,7 +186,7 @@ test("projects exact catalog-ordered structured current values without applying 
     }],
   };
   const requestedNames: string[][] = [];
-  let flags: unknown = { kind: "stringList", value: ["low", "high"] };
+  let flags: EngineInputVariable["value"] = { kind: "stringList", value: ["low", "high"] };
   const registration = {
     instance: { processInstanceId: "host-1", definition },
     locator: "private:host-1",
@@ -239,7 +240,7 @@ test("projects exact catalog-ordered structured current values without applying 
   }]);
   assert.deepEqual(detail.form.taskDefinition, catalog.tasks[0]);
 
-  flags = { kind: "decimal", coefficient: "125", scale: 1 };
+  flags = { kind: "stringList", value: "high" };
   await assert.rejects(service.getTaskDetail(task.id), (error: unknown) => {
     assert.ok(error instanceof WorkSnapshotUnavailableError);
     assert.ok(error.cause instanceof TypeError);
@@ -342,7 +343,7 @@ function createDetailService(
           status: "found",
           detail: {
             task: structuredClone(detailTask),
-            inputVariables: structuredClone(inputVariables),
+            inputVariables: structuredClone(inputVariables) as readonly EngineInputVariable[],
           },
         }),
       },

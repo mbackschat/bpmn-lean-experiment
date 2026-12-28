@@ -552,8 +552,8 @@ function classifyReleaseResult(value: unknown, binding: IncidentActionBinding): 
 
 /**
  * What the end of the instance proves. The engine gives this answer only for good: of an instance that ended or was halted,
- * neither of which it takes back, and of a chain whose last Run closed without a successor. So a last status of `running`
- * says that the instance stopped without a BPMN end. A status that could not be read may be told to a later sending.
+ * neither of which it takes back, and of a chain whose last Run closed without a successor; only a Temporal Reset,
+ * which the host does not support, could revive one. So a last status of `running` says that the instance stopped without a BPMN end. A status that could not be read may be told to a later sending.
  */
 function classifyClosedProcess(value: Record<string, unknown>, binding: IncidentActionBinding): IncidentActionResult {
   if (!hasOnlyKeys(value, ["kind", "commandId", "receipt"]) ||

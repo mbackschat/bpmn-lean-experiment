@@ -121,7 +121,7 @@ export type LegacyWorkCompletionBinding = DeepReadonly<{
 
 export type WorkComputedSubmittedValue = Exclude<
   PublicFormValue,
-  Readonly<{ kind: "absent" }>
+  Readonly<{ kind: "absent" | "unsupported" }>
 >;
 
 export type WorkComputedSubmittedBinding = DeepReadonly<{

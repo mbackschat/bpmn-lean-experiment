@@ -1,12 +1,13 @@
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import { columnKey, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
+import { columnKey, RecoveryCandidatePager, replacedSnapshotsPending } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
 
-import { PostgresqlWorkSnapshotGeneration } from "./postgresql-work-snapshot-generation.js";
+import { PostgresqlWorkSnapshotGeneration, workSnapshotTables } from "./postgresql-work-snapshot-generation.js";
 import { submissionOwnedMs } from "./work-contracts.js";
 
 const maximumCandidateLimit = 1_000;
 const auditStreamKey = new TextEncoder().encode("stream");
+const replacedSnapshotsKey = new TextEncoder().encode("replaced");
 
 /**
  * The actions recovery may send, with an engine's answer known to be lost or with nobody left to wait for it.
@@ -36,6 +37,7 @@ export enum WorkPostgresqlRecoveryFamily {
   WorkAudit = "work.audit",
   WorkCompletion = "work.completion",
   WorkSnapshot = "work.snapshot",
+  ReplacedSnapshots = "work.replaced-snapshots",
 }
 
 /** Bounded candidate discovery over a caller-owned PostgreSQL runtime; one source keeps the place of every family. */
@@ -71,6 +73,8 @@ export class PostgresqlWorkRecoveryCandidateSource {
           throw new TypeError("Work snapshot maximum age is required");
         }
         return await this.#snapshots.listCandidateKeys(limit, snapshotMaxAgeMs);
+      case WorkPostgresqlRecoveryFamily.ReplacedSnapshots:
+        return await this.#pager.singleton(this.runtime, replacedSnapshotsKey, replacedSnapshotsPending(workSnapshotTables));
       default:
         throw new TypeError(`unknown Work PostgreSQL recovery family: ${String(family)}`);
     }

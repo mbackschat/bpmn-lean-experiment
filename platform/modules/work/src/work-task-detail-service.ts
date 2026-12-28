@@ -1,5 +1,4 @@
 import {
-  decodePublicFormValue,
   structuredTaskFormSchemaVersion,
   type PublicFormField,
   type PublicFormValue,
@@ -8,6 +7,8 @@ import {
   type PublicWorkTaskId,
 } from "@bpmn-lean/platform-contracts";
 
+import { publicFormValueOf } from "./engine-form-value.js";
+import type { EngineInputVariable } from "./engine-form-value.js";
 import {
   readStructuredCurrentFieldValues,
 } from "./structured-form-computation.js";
@@ -31,7 +32,7 @@ type WorkDetailGatewayPort = Readonly<{
         status: "found";
         detail: Readonly<{
           task: PublicWorkTask["task"];
-          inputVariables: readonly unknown[];
+          inputVariables: readonly EngineInputVariable[];
         }>;
       }>
     | Readonly<{ status: "unreadable"; cause: unknown }>
@@ -192,6 +193,7 @@ function projectField(
         case "boolean":
         case "integer":
         case "stringList":
+        case "unsupported":
           return { ...exact, currentValue: value, compatibility: "incompatible" };
       }
     }
@@ -205,6 +207,7 @@ function projectField(
         case "string":
         case "integer":
         case "stringList":
+        case "unsupported":
           return { ...exact, currentValue: value, compatibility: "incompatible" };
       }
     }
@@ -216,9 +219,7 @@ function decodeVariable(value: unknown, expectedName: string): PublicFormValue {
     if (!isExactRecord(value, ["name", "value"]) || value.name !== expectedName) {
       throw new TypeError("the input variable is not the form field's");
     }
-    const decoded = decodePublicFormValue(value.value, "Work task detail input variable value");
-    if (decoded.kind === "absent") throw new TypeError("engine variable cannot be absent");
-    return decoded;
+    return publicFormValueOf(value.value);
   });
 }
 

@@ -63,6 +63,22 @@ test("Operator history preserves two source-local arrays and downloads retained 
   })).toEqual([]);
 });
 
+test("the Operator history is read anew when the reader returns from another tab of Operations", async ({ page }) => {
+  await openProcessDetail(page);
+  await selectOperatorHistoryWithKeyboard(page);
+  const history = page.locator('[data-ui="operator-history"]');
+  await expect(history.getByRole("heading", { name: "Operator actions (2)" })).toBeVisible();
+  let readings = 0;
+  page.on("request", (request) => { if (request.url().endsWith("/operator-audit/export")) readings += 1; });
+  const tabs = page.getByRole("tablist", { name: "Operations" });
+  await tabs.getByRole("tab", { name: "Incidents", exact: true }).click();
+  await expect(history).toBeHidden();
+  expect(readings).toBe(0);
+  await tabs.getByRole("tab", { name: "Process instances", exact: true }).click();
+  await expect(history.getByRole("heading", { name: "Operator actions (2)" })).toBeVisible();
+  await expect.poll(() => readings).toBe(1);
+});
+
 test("execution unavailability leaves the independently usable operator audit", async ({ page }) => {
   await openProcessDetail(page, {
     execution: OperatorAuditExecutionState.Unavailable,

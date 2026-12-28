@@ -186,6 +186,7 @@ export {
   PostgresqlOperateRecoveryCandidateSource,
 } from "./postgresql-operate-recovery-candidates.js";
 export {
+  incidentSnapshotTables,
   PostgresqlIncidentSnapshotGeneration,
   PostgresqlIncidentSnapshotStoredValueError,
   unansweredGraceMs,
