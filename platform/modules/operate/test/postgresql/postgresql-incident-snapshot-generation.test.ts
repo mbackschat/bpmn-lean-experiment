@@ -218,9 +218,9 @@ if (baseUrl === undefined) {
     const forget = "UPDATE bpmn_platform.operate_incident_snapshot_generation_items SET untaken_steps_json = NULL";
     const incident = operationsIncident("damaged", "Task");
     for (const [incidents, unsupportedIncidents, damages, unavailable] of [
-      [[], [], [markClosed], true],
-      // Even the reading that every step was taken is content; the rows after it forget it, so that each fails by its own.
+      // Even the reading that every step was taken is content; the rows that forget it fail by what they name besides.
       [[], [], [markClosed, close], true],
+      [[], [], [markClosed, forget], true],
       [[], [], [markClosed, close, forget], false],
       [[], [notice("damaged")], [], false],
       [[], [notice("damaged")], [markClosed], true],
