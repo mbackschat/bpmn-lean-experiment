@@ -17,6 +17,7 @@ import type {
   PublicReleaseHeldStepInteraction,
   PublicRetryIncidentInteraction,
   UnsupportedIncident,
+  UntakenStepsReading,
 } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
@@ -64,6 +65,7 @@ export type IncidentObservationResult =
       incidents: readonly IncidentPublishedOperations[];
       unsupportedIncidents: readonly UnsupportedIncident[];
       heldSteps: readonly HeldStep[];
+      untakenSteps: UntakenStepsReading;
     }>
   | Readonly<{ status: "unreadable"; cause: unknown }>
   | Readonly<{ status: "closed" | "unknown" | "unavailable" }>;

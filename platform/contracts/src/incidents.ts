@@ -12,6 +12,7 @@ import type {
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import type { PublicUnreadInstances } from "./unread-instances.js";
 import type { PublicUnsupportedIncident } from "./unsupported-entries.js";
+import type { PublicUntakenSteps } from "./untaken-steps.js";
 
 /** Exact semantic identity of one engine-published effect occurrence. */
 export type PublicEffectOccurrenceId = DeepReadonly<{
@@ -73,12 +74,14 @@ export type PublicIncident = DeepReadonly<{
 /**
  * `unsupportedIncidents` is present exactly when an open incident cannot be presented; `incidents` never holds it.
  * `heldSteps` is present exactly when an open instance has a held step.
- * `unread` is present exactly when an open instance could not be read, so its incidents and held steps are missing here.
+ * `untakenSteps` is present exactly when no Worker has taken a step of an open instance, or when that is not known of one that was read.
+ * `unread` is present exactly when an open instance could not be read, so its incidents, held steps and untaken steps are missing here.
  */
 export type PublicIncidentSnapshot = DeepReadonly<{
   incidents: PublicIncident[];
   unsupportedIncidents?: [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]];
   heldSteps?: [PublicHeldStep, ...PublicHeldStep[]];
+  untakenSteps?: PublicUntakenSteps;
   unread?: PublicUnreadInstances;
 }>;
 

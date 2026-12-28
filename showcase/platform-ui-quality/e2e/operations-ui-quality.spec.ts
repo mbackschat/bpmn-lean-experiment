@@ -79,10 +79,20 @@ test("a held step is told with its reason and takes one more attempt after a war
   ]);
 });
 
+test("steps no Worker has taken are told by handler as a minimum, and what is not known is said @responsive", async ({ page }) => {
+  await openIncidents(page, { incidents: FixtureIncidentCollectionState.Untaken });
+  const untaken = page.getByRole("table", { name: "Steps no Worker has taken" });
+  await expect(untaken).toContainText(operationsFixtureLabels.element);
+  await expect(untaken).toContainText("At least 4 steps in at least 2 Process instances");
+  await expect(page.getByText("Whether a Worker has taken every step is not known for 1 Process instance")).toBeVisible();
+  await expect(page.getByText("No current incidents.")).toHaveCount(0);
+  await assertNoOverflow(page.locator('[data-ui="incident-collection"]'), "incident collection with untaken steps");
+});
+
 test("an incomplete incident list names the instance it could not read and is not called empty @responsive", async ({ page }) => {
   await openIncidents(page, { incidents: FixtureIncidentCollectionState.Incomplete });
   const note = page.getByRole("region", { name: "This list is incomplete" });
-  await expect(note).toContainText("Incidents and held steps of these Process instances may be missing:");
+  await expect(note).toContainText("Incidents, held steps and untaken steps of these Process instances may be missing:");
   await expect(note).toContainText("The state of 1 Process instance cannot be read, since");
   await expect(note.getByRole("table", { name: "Process instances that could not be read" })).toContainText("Its state cannot be read");
   await expect(page.getByText("No current incidents.")).toHaveCount(0);

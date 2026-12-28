@@ -20,6 +20,8 @@ Across migration 0028 all of them must stop as well. An earlier recovery Worker 
 
 Across migration 0029 all of them must stop too: an earlier recovery Worker cannot read the [cancellation of an instance](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#cancelling-an-instance) and fails that action for good.
 
+After migration 0030 the incident list says for every open instance that it is not known whether a Worker has taken its steps, until the recovery Workers have read the instance again. That is no failure and passes with the next generation.
+
 ## Tests
 
 The ordinary package loop is database-free:

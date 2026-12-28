@@ -3,6 +3,7 @@ import {
   decodePublicHeldStepId,
   decodeUnsupportedEntries,
   decodeUnsupportedIncident,
+  decodeUntakenStepsReading,
   incidentAuditSubjectColumns,
   incidentAuditSubjectKeys,
   isEngineResultOf,
@@ -63,7 +64,7 @@ export function snapshotObservationResult(
     case "unreadable":
       return { status: value.status, cause: value.cause };
     case "observed": {
-      if (!hasOnlyKeys(value, ["status", "incidents", "unsupportedIncidents", "heldSteps"]) || !Array.isArray(value.incidents)) {
+      if (!hasOnlyKeys(value, ["status", "incidents", "unsupportedIncidents", "heldSteps", "untakenSteps"]) || !Array.isArray(value.incidents)) {
         throw new TypeError("incident observation is malformed");
       }
       const incidents = value.incidents.map((candidate) =>
@@ -83,6 +84,7 @@ export function snapshotObservationResult(
           decodeUnsupportedIncident,
         ),
         heldSteps: decodeHeldSteps(value.heldSteps, "heldSteps"),
+        untakenSteps: decodeUntakenStepsReading(value.untakenSteps, "untakenSteps"),
       };
     }
     default:

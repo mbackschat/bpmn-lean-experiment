@@ -9,7 +9,7 @@
  * command, so no check here can go stale between a read and the command's arrival. The Workflow judges a release the same
  * way, by the life, the number and the occurrence it names.
  */
-import { CapacityBound, NotTakenError, capacityCode, workflowClosed, workflowUnknown, type ReleaseReceipt } from "@bpmn-lean/temporal-host/host";
+import { CapacityBound, NotTakenError, capacityCode, workflowClosed, workflowUnknown, type ReleaseReceipt, type UntakenReading } from "@bpmn-lean/temporal-host/host";
 
 import { requireWireString, type EngineOccurrenceId } from "./common.js";
 import { engineProcessWorkflowId, type EngineHost } from "./host.js";
@@ -19,6 +19,7 @@ import {
   observeProcess,
   requireOccurrence,
   submitCommand,
+  untakenSteps,
   type EngineCommandResult,
   type EngineHeldStep,
   type EngineHoldId,
@@ -35,7 +36,7 @@ export enum EngineIncidentObservationStatus {
 }
 
 export type EngineIncidentObservationResult =
-  | Readonly<{ status: EngineIncidentObservationStatus.Observed; incidents: readonly EngineIncidentWait[]; holds: readonly EngineHeldStep[] }>
+  | Readonly<{ status: EngineIncidentObservationStatus.Observed; incidents: readonly EngineIncidentWait[]; holds: readonly EngineHeldStep[]; untaken: UntakenReading }>
   | Readonly<{ status: EngineIncidentObservationStatus.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{
       status: EngineIncidentObservationStatus.Closed | EngineIncidentObservationStatus.Unknown |
@@ -63,13 +64,16 @@ export type EngineIncidentOperation = Readonly<{
 
 export type EngineIncidentOperationRequest = EngineIncidentObservationRequest & Readonly<{ operation: EngineIncidentOperation }>;
 
+/** Everything that wants somebody's attention in one open instance; `nowEpochMs` decides how long a step has waited for a Worker. */
 export async function observeEngineProcessIncidents(
   request: EngineIncidentObservationRequest,
+  nowEpochMs: number = Date.now(),
 ): Promise<EngineIncidentObservationResult> {
   const observed = await observeProcess(request.host, parseEngineProcessLocator(request.locator), request.hostingProcessInstanceId);
   switch (observed.kind) {
     case ObservedKind.Running:
-      return { status: EngineIncidentObservationStatus.Observed, incidents: observed.waits.incidents, holds: observed.holds };
+      return { status: EngineIncidentObservationStatus.Observed, incidents: observed.waits.incidents, holds: observed.holds,
+        untaken: await untakenSteps(request.host, observed, nowEpochMs) };
     case ObservedKind.Closed:
       return { status: EngineIncidentObservationStatus.Closed };
     case ObservedKind.Unknown:

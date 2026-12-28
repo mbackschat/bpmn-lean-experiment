@@ -31,7 +31,7 @@ const publication = processPublication("incident-instance", "Incident_Process");
 const cancel = { kind: "cancelInstance", processInstanceId: "incident-instance" } as const;
 const { incident, interaction: retry } = incidentBinding("incident");
 const { interaction: release } = heldStepBinding("release");
-const noStep = { status: "observed", incidents: [], unsupportedIncidents: [], heldSteps: [] };
+const noStep = { status: "observed", incidents: [], unsupportedIncidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] } };
 
 type Lost = "before" | "after";
 

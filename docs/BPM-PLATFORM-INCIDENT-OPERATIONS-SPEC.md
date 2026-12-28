@@ -133,6 +133,7 @@ type PublicIncidentSnapshot = DeepReadonly<{
   incidents: PublicIncident[];
   unsupportedIncidents?: [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]];
   heldSteps?: [PublicHeldStep, ...PublicHeldStep[]];
+  untakenSteps?: PublicUntakenSteps;
 }>;
 ```
 
@@ -238,6 +239,43 @@ Migration 0028 brings a shared database there and keeps its records. The Operate
 ### An instance that stopped without an end
 
 The engine halts an instance it cannot go on with, and somebody can end one outside the engine. Such an instance keeps its last status, `running`, and the engine answers every action on it as closed with that status. The answer is final: a halt is never taken back and goes along when a chain continues as new, and a chain counts as closed only when its last Run closed without a successor. So Retry, both Cancels and the release end as `rejected` with `processStopped`, or as `outcomeUnknown` after an earlier submission without a certain end. A closed instance whose status could not be read leaves the action `indeterminate`, since a later submission may be told it.
+
+### Steps no Worker has taken
+
+A step whose handler no Worker serves waits without an error: nothing refuses it, and its instance shows it like a step in a Worker's hands. The snapshot therefore tells the steps that have waited for five minutes or longer ([rule](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#untaken-steps)). They are no incidents and no failures, there is no operation on them, and they go on by themselves once a Worker takes them. CIB Seven's counterpart and the reasons for this form are in the [UI preflight](BPM-PLATFORM-UI-DESIGN-SPEC.md#untaken-steps-preflight).
+
+```ts
+type PublicUntakenSteps = DeepReadonly<{
+  /** At most 100, the longest wait first. */
+  handlers: PublicUntakenHandler[];
+  moreHandlers: number;
+  unknownInstances: number;
+}>;
+
+type PublicUntakenHandler = DeepReadonly<{
+  /** `null` for Scripts, which the engine's own Worker evaluates. */
+  handler: { protocol: string; operation: string } | null;
+  reason: "notTaken" | "nextAttemptNotTaken";
+  steps: number;
+  instances: number;
+  since: string;
+  /** The first three; `among` says that only some of the open steps it is told with wait. */
+  places: [PublicUntakenPlace, ...PublicUntakenPlace[]];
+  morePlaces: number;
+  /** The instance whose step waits longest. */
+  example: PublicProcessInstanceIdentity;
+}>;
+
+type PublicUntakenPlace = DeepReadonly<{ processId: string; version: number; calledProcessId: string | null; elementId: string; among: boolean }>;
+```
+
+One missing Worker can stop thousands of steps, so there is one line for each handler and reason and not one for each step. The number of lines is bounded, and they do not count toward the ceiling of the incidents, so that untaken steps never crowd incidents out. The [ceiling of the open instances](#registrations-that-count-toward-the-ceiling) stays: an untaken step keeps its instance open, and more than 100 open instances make the list unavailable, these lines included. Every number of steps and instances is told as "at least", since a step the engine has not handed out yet is not seen.
+
+A place names the Process and version of the hosting instance. For a step of a Process that instance called, `calledProcessId` names that Process, since the step stands in its model and not in the hosting one.
+
+What is not known never passes for none. `unknownInstances` counts the instances that were read while the engine could not tell of every step: Temporal gave no usable answer, somebody paused the Activity of a step there, or the stored reading is older than this feature. The snapshot carries `untakenSteps` exactly when it has a line or such an instance, and the page says for how many instances it is not known. An instance that could not be read at all stands in `unread` instead.
+
+A local list asks when it is read. A shared list tells what the instance's last observation found, five minutes counted at that moment, and `untaken_steps_json` of the generation item keeps it. Migration 0030 adds that column without a value for the items stored before, which therefore read as not known until their instances are read again.
 
 ### Cancelling an instance
 

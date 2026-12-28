@@ -6,9 +6,11 @@ import {
   decodeUnreadCause,
   decodeUnsupportedEntries,
   decodeUnsupportedIncident,
+  decodeUntakenStepsReading,
   publicHeldSteps,
   publicUnreadInstances,
   publicUnsupportedEntries,
+  publicUntakenSteps,
   UnreadCause,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -20,6 +22,7 @@ import type {
   PublicUnreadInstance,
   PublicUnsupportedIncident,
   UnsupportedIncident,
+  UntakenStepsReading,
 } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -115,7 +118,8 @@ const incidentSnapshotReadSql = `
       (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_generation_items AS counted
         WHERE counted.generation = generation.generation
           AND counted.expected_observation = 'closed'
-          AND (counted.unsupported_incidents_json <> '[]' OR counted.held_steps_json <> '[]'))
+          AND (counted.unsupported_incidents_json <> '[]' OR counted.held_steps_json <> '[]'
+            OR counted.untaken_steps_json IS NOT NULL))
         + (SELECT count(*) FROM bpmn_platform.operate_incident_snapshot_incidents AS counted
           JOIN bpmn_platform.operate_incident_snapshot_generation_items AS emptied
             ON emptied.generation = counted.generation
@@ -183,6 +187,7 @@ const incidentSnapshotReadSql = `
     item.observed_at AS item_observed_at,
     item.unsupported_incidents_json,
     item.held_steps_json,
+    item.untaken_steps_json,
     item.unread_cause,
     item.unread_since_at,
     process.ordinal,
@@ -271,6 +276,7 @@ function decodeRead(
   const incidents: PublicIncident[] = [];
   const unsupported: PublicUnsupportedIncident[] = [];
   const held: PublicHeldStep[] = [];
+  const readings: { hostingInstance: PublicUnreadInstance["hostingInstance"]; reading: UntakenStepsReading | null }[] = [];
   const unread: PublicUnreadInstance[] = [];
   for (const row of rows) {
     if (positive(row.completed_generation) !== generation || (row.item_state !== "succeeded" && row.item_state !== "unread")) {
@@ -308,6 +314,7 @@ function decodeRead(
       countOfProcess(ordinal, notices.length + heldSteps.length);
       for (const entry of notices) unsupported.push({ hostingInstance: current.instance, entry });
       for (const heldStep of heldSteps) held.push({ hostingInstance: current.instance, heldStep });
+      readings.push({ hostingInstance: current.instance, reading: decodeStoredUntakenSteps(row.untaken_steps_json) });
     }
     registrations.set(ordinal, registrationKey);
 
@@ -336,11 +343,13 @@ function decodeRead(
   incidents.sort(comparePublicIncidents);
   const unsupportedIncidents = publicUnsupportedEntries(unsupported);
   const heldSteps = publicHeldSteps(held);
+  const untakenSteps = publicUntakenSteps(readings);
   const missing = publicUnreadInstances(unread);
   const value = decodePublicIncidentSnapshot({
     incidents,
     ...(unsupportedIncidents === null ? {} : { unsupportedIncidents }),
     ...(heldSteps === null ? {} : { heldSteps }),
+    ...(untakenSteps === null ? {} : { untakenSteps }),
     ...(missing === null ? {} : { unread: missing }),
   });
   return {
@@ -357,6 +366,7 @@ function decodeUnread(
   const cause = decodeUnreadCause(row.unread_cause, "stored unread cause");
   const sinceEpochMs = epochMs(row.unread_since_at);
   if (sinceEpochMs > nowEpochMs || row.unsupported_incidents_json !== "[]" || row.held_steps_json !== "[]" ||
+      row.untaken_steps_json !== null ||
       (row.item_observed_at !== null && cause !== UnreadCause.Unreadable)) {
     throw new TypeError("unread snapshot item contradicts itself");
   }
@@ -374,6 +384,15 @@ function decodeStoredHeldSteps(encoded: unknown): readonly HeldStep[] {
   const text = requireString(encoded);
   const decoded = decodeHeldSteps(JSON.parse(text), "stored held steps");
   if (JSON.stringify(decoded) !== text) throw new TypeError("stored held steps are not exact canonical JSON");
+  return decoded;
+}
+
+/** `null` for an item stored before migration 0030, whose observation did not ask for these steps. */
+function decodeStoredUntakenSteps(encoded: unknown): UntakenStepsReading | null {
+  if (encoded === null) return null;
+  const text = requireString(encoded);
+  const decoded = decodeUntakenStepsReading(JSON.parse(text), "stored untaken steps");
+  if (JSON.stringify(decoded) !== text) throw new TypeError("stored untaken steps are not exact canonical JSON");
   return decoded;
 }
 
@@ -455,6 +474,7 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   item_observed_at: unknown;
   unsupported_incidents_json: unknown;
   held_steps_json: unknown;
+  untaken_steps_json: unknown;
   unread_cause: unknown;
   unread_since_at: unknown;
   expected_ordinal: unknown;

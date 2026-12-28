@@ -16,6 +16,7 @@ import type {
 } from "./population-contract.js";
 import type { DeploymentRequestRecord } from "./population-keys.js";
 import type { JsonValue } from "./port.js";
+import type { PendingStep } from "./untaken-steps.js";
 
 export interface StartRequest {
   readonly workflowId: string;
@@ -91,6 +92,8 @@ export interface ProcessDescription {
   readonly taskQueue: string;
   readonly chain: ChainState;
   readonly memo: Readonly<Record<string, JsonValue>> | null;
+  /** The Activities of the chain's current Run that do a step's work, for `readUntakenSteps`; `null` where the server's answer lacked something of one. */
+  readonly pending: readonly PendingStep[] | null;
 }
 
 /** What a release is told: its receipt, or the code its chain refused it with, whose hold it left as it was. */

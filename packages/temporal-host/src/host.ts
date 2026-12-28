@@ -47,6 +47,9 @@ export type { HostView, JsonValue, OccurrenceId, Requirements, WaitView } from "
 export {
   ChainState, EndedUnreadableError, populationStarted, type PopulationHost, type PopulationStarted, type ProcessDescription, type ProcessHost, type ReleaseAnswer, type StartRequest,
 } from "./process-port.js";
+export {
+  PendingStand, UntakenReason, readUntakenSteps, untakenAfterMs, type PendingStep, type UntakenElement, type UntakenReading, type UntakenSteps,
+} from "./untaken-steps.js";
 export { sendLimitEpochMs, sendingBefore } from "./send-limit.js";
 export { PageKind, type Batch, type ExecutionTransition, type OccurrenceTransition, type PublicationPage } from "./publication.js";
 export {

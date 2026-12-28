@@ -4,7 +4,7 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 
-export const SHARED_PLATFORM_SCHEMA_EPOCH = 29;
+export const SHARED_PLATFORM_SCHEMA_EPOCH = 30;
 
 type ReadinessRow = PostgresqlRow & Readonly<{
   server_major: unknown;
