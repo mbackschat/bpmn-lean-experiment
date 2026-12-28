@@ -163,6 +163,22 @@ These constrain K5b's statements beside the [register's constraints](../CONFORMA
 | D7 | Derive a dedicated signal placement view at `signalWork`'s owner; `SignalWork.scopes` does not serve raise, fire and release, and stale-target semantics stay unchanged. |
 | D8 | Generalise the unit lemmas over the actual offer fold and selected listener lists, including the corrected B2 handoff, instead of carrying the draft's `Unoffered` restriction. |
 
+## Open premise of the sure-removal theorems
+
+The order checks excuse a conflict where a removal surely ends every occurrence of an element (`Laws.Flow.RemovesEvery`), and where a holder surely completes after what it holds (`Laws.Flow.Lasts`). [`SureRemoval.lean`](../../../Kernel/Proofs/Concurrency/SureRemoval.lean) proves both of a state (`cleared_every`, `left_every`, `holder_waits`), **under a premise nobody has proved**: `StandsOnItsWay`. Read neither theorem without it. K5b owes its proof.
+
+| Part of the premise | What it says | Proof |
+|---|---|---|
+| The way outward (`Way`) | Outward from a begun occurrence stand the Scopes and Calls the IL names. Work may also have a way past a Scope that no longer stands. | Open, part of K5b's placement (PF7, PF8 in the [findings](PILOT-FINDINGS-LEDGER.md)) |
+| The way of a compensation handler (`Way.begun`) | A handler stands beside a throw or raise that may begin it, or below it in the context of a group of records. The throw itself need not stand. | Open, question C1 in the [checkpoint](#checkpoint-2026-12-22) |
+| One run at a time (`StandsAlone`) | An element that cannot run twice, or runs twice only as the instances of one loop, has no second run beside the one the work stands in, and does not stand where the way passes it as gone. | Open |
+
+The premise speaks of the state alone, so no feature has to prove anything for it here. It counts a scope occurrence as a run of its element only where an occurrence owns it or it is a loop's instance (`Entered`). Without that condition it is false: the context of a loop's handlers may stand beside the loop's next run (TypeScript kernel, 2026-12-28, a sequential loop whose records a non-interrupting boundary's throw compensates while the loop runs again; admission refuses that model today, `compensation.implicit`).
+
+Evidence, sampled and no proof: on 2026-12-28 it held in the 651 states that 146 witness models reach in the kernel's own order. The [place check](../../../packages/differential/test/schedule-oracle-places.ts) and the [together check](../../../packages/differential/test/schedule-oracle-together.ts) of the schedule search hold every state it reaches to closely related rules, not to this statement.
+
+Not covered by the theorems: the host of an interruption itself, a region that is the process level of a called instance, a boundary's own occurrence, and work that is queued and has not begun. The removal of a whole instance (`cleared_whole`) needs no open premise.
+
 ## Calibrations
 
 | Report | Result |
