@@ -6,7 +6,7 @@
  * takes no value in.
  */
 export const FailureDiagnosis = {
-  EngineConnection: "The connection to the engine failed; check PLATFORM_TEMPORAL_ADDRESS, that Temporal is running, and whether it wants another PLATFORM_TEMPORAL_TLS, certificate or API key",
+  EngineConnection: "The connection to the engine failed; check PLATFORM_TEMPORAL_ADDRESS and that Temporal is running, then PLATFORM_TEMPORAL_TLS and what belongs to it: the CA and the name of the server's certificate, the client certificate and the API key; an engine Worker with the same settings says at its start what was refused",
   EnginePopulationGone: "The engine has no population for PLATFORM_TEMPORAL_TASK_QUEUE, or its ingress has ended, so no definition version registers and no Message, Signal or Condition reaches an instance; create one that never was with the engine Worker's command create-population; one that ended does not begin again, so a new one needs another Task Queue or Namespace",
   EnginePopulationStands: "The engine's population stands because one of its Activities failed for good, a Workflow that holds part of its registry is gone, or an instance or a deployment it needs does not answer; it tries again each minute, and what waits is done once that succeeds; see the reason in Temporal, at the pending Activity of the population's Workflow, which must not be completed by hand",
   EngineProfileUnknown: "PLATFORM_ENGINE_DEPLOYMENT_JSON does not hold the profile a pending definition version was deployed under, so the version and the later ones of its Process stay pending; name the profile there again",

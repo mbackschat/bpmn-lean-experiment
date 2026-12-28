@@ -1,3 +1,4 @@
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
   PostgresqlRuntime,
@@ -68,7 +69,9 @@ export async function checkRecoveryWorkerReadiness(
   if (completed !== LeaseMutationResult.Applied) {
     throw new Error("recovery-worker readiness lease was lost");
   }
-  await options.engineRuntime.ensureConnected();
+  await options.engineRuntime.ensureConnected().catch((cause: unknown): never => {
+    throw new DiagnosedFailure(FailureDiagnosis.EngineConnection, { cause });
+  });
 }
 
 function exactlyOne(rows: readonly ReadinessRow[]): ReadinessRow {
