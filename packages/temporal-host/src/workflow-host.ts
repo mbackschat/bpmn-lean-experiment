@@ -201,7 +201,7 @@ import {
   type ReleaseReceipt,
   type RunProcessArgs,
 } from "./protocol.js";
-import { distinctAddresses, type RegistrationVerdict, type WaitAddress } from "./population-registry.js";
+import { distinctAddresses, registrationSupersededCode, type RegistrationVerdict, type WaitAddress } from "./population-registry.js";
 import { packMessageScan, packReceivers } from "./population-scan.js";
 import { initialCursor, openLog, readPage } from "./publication.js";
 import { internStrings } from "./wire-codec.js";
@@ -674,7 +674,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     while (populationOwed() || untold !== null) {
       const populationStart = untold;
       untold = null;
-      const addresses = canonicalJson(addressesDue());
+      const [waits, addresses] = [addressesDue().length > 0, canonicalJson(addressesDue())];
       const before = registry;
       const registration = registrationDue(instance, scope);
       const sent = canonicalJson(registration as unknown as JsonValue);
@@ -691,11 +691,15 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
           haltUnregistered(verdict.code);
           registry = before;
           break;
-        // No answer handed over a later one, so what superseded this one is not of this chain's making: an address used
-        // again or a Reset, which the lifecycle specification excludes.
         case "superseded":
+          if (!undisturbed) break;
+          // Whatever this chain registers later goes through an answer, which disturbs. So what stands is not of its making,
+          // and no command would find its waits. One without a wait misses nothing, and has no later revision to withdraw at.
+          if (waits) haltUnregistered(registrationSupersededCode);
+          registry = { kind: "acknowledged", addresses };
+          break;
         case "current":
-          if (verdict.kind === "current") standing = Math.max(standing, registration.revision);
+          standing = Math.max(standing, registration.revision);
           if (undisturbed) registry = { kind: "acknowledged", addresses };
           break;
         default: assertNever(verdict);

@@ -42,6 +42,12 @@ export const registryShardOf = (workflowId: string, shards: number): number => s
 
 /** A registration its shard has no room for, though the population's count would take it. */
 export const registryShardFullCode = "host.population.registryShardFull";
+
+/**
+ * The halt of a chain whose waits its shard did not take, since it holds a later revision that this chain never registered:
+ * an entry an earlier life of its identity left when it was terminated, or one from before a Reset.
+ */
+export const registrationSupersededCode = "host.population.registrationSuperseded";
 /** A registration that would hold more address keys across the population than `populationCapacity.addressKeys`. */
 export const addressKeyCapacityCode = "host.population.addressKeyCapacity";
 const ingressContinuationCode = capacityCode(CapacityBound.Continuation);
