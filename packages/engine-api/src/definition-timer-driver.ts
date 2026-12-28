@@ -1,6 +1,8 @@
 /**
  * The timer of a definition version: whether its root Timer start begins instances by itself at its due dates. It does so
  * only once its caller made it active, and the engine has no default of its own.
+ * Its dates count from the version's registration: first set `active` later, it begins the oldest that passed at once, where one
+ * that was `held` meanwhile makes up none.
  *
  * Every change names the revision it was made on, 0 for a timer that was never set, and the engine takes only the one on
  * its own revision; sent again, the change that brought the present one is taken as it was. A caller whose records are older
