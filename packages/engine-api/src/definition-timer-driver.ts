@@ -6,7 +6,9 @@
  *
  * Every change names the revision it was made on, 0 for a timer that was never set, and the engine takes only the one on
  * its own revision; sent again, the change that brought the present one is taken as it was. A caller whose records are older
- * than the engine, as after a restored database, is told so and adopts what the engine says.
+ * than the engine, as after a restored database of its own, is told so and adopts what the engine says. A timer that stands on a
+ * revision below the caller's means that the engine lost changes, as after its own database was restored: then the caller orders the
+ * state it wants again, on the timer's revision, and never adopts, which could wake a timer that somebody held.
  */
 import {
   TimerDriverState, type TimerDriverView, type TimerName, type TimerOrderState,
@@ -28,10 +30,13 @@ export type EngineTimerChangeRequest = EngineTimerRequest & Readonly<{
   revision: number;
 }>;
 
-/** The dates that began no instance for one reason, counted from the timer's beginning; `atLeast` when there were more. */
+/**
+ * The dates of which no instance is known for one reason, counted from the timer's beginning; `atLeast` when there were more. Of
+ * `answerLost` it is not known whether an instance began; of every other reason none did.
+ */
 export type EngineTimerNotMade = Readonly<{
   reason: TimerDriverView["notMade"][number]["reason"];
-  /** The code of a refusal, `null` for dates that were passed over. */
+  /** The code of a refusal, `null` for every other reason. */
   refusal: string | null;
   count: number;
   atLeast: boolean;
@@ -55,9 +60,16 @@ export type EngineTimer = Readonly<{
 export enum EngineTimerStatus {
   /** The timer is as the change wants it, or, read, as told. */
   Known = "known",
-  /** The change was made on another revision, or the timer has ended; nothing changed. */
+  /**
+   * The change was not taken now: the timer stands on another revision or has ended. A timer that has ended on the revision
+   * after the change's may have taken it before, when its answer was lost.
+   */
   Conflict = "conflict",
-  /** There is no timer: it was never set, or it ended so long ago that the engine forgot it. */
+  /**
+   * There is no timer: it was never set, it ended so long ago that the engine forgot it, or an operator or a fault ended it in the
+   * engine. A caller that has a revision of it knows that it was set, and sets it anew as `held` on 0 and then `active` on 1:
+   * set `active` at once, it could begin an instance for a date of long ago.
+   */
   Missing = "missing",
   /** The version is not registered. */
   Rejected = "rejected",
