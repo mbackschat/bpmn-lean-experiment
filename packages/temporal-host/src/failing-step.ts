@@ -19,12 +19,14 @@ export interface FailingChain {
   readonly sinceMs: number | null;
 }
 
-/** The population's own Workflows that run for good ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)). */
+/** The population's own Workflows that somebody waits for ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)). */
 export enum PopulationPart {
   Ingress = "ingress",
   RegistryShard = "registryShard",
   KeyShard = "keyShard",
   Deployment = "deployment",
+  /** The firing of one Timer start: its instance does not begin, and nobody else tells of it. */
+  TimerStart = "timerStart",
 }
 
 /** One of them, told as an instance is. Which shard or deployment it is stays with the server, since no caller knows them apart. */

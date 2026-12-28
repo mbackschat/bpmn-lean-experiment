@@ -254,6 +254,7 @@ export function IncidentsPanel({
       {!loading && error === null && incidents.length === 0 && unsupported.length === 0 && held.length === 0 && untaken === null && unread === null && !tellsFailingInstance(failing) && !tellsStandingEngine(failing)
         ? <p className={styles.empty}>No current incidents.</p>
         : null}
+      <StandingEngineSection view={failing} />
       {incidents.length === 0 ? null : (
         <IncidentCollection
           incidents={incidents}
@@ -271,7 +272,6 @@ export function IncidentsPanel({
           }}
         />
       )}
-      <StandingEngineSection view={failing} />
       <FailingInstancesSection
         view={failing}
         {...(navigation === undefined ? {} : { openInstance: (instance: string) => { navigation.navigate({ instance }); } })}

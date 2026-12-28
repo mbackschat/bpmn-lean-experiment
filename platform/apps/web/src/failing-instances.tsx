@@ -48,7 +48,7 @@ export function FailingInstancesSection({ view, openInstance }: Readonly<{ view:
     return (
       <section className={styles.failing} data-ui="failing-instances" aria-label={heading}>
         <h3>{heading}</h3>
-        <p role="status">Whether there are such steps is not known: the engine could not be asked. Reload the page to ask again.</p>
+        <p role="status">Whether there are such steps is not known, nor whether Messages and new starts stand still: the engine could not be asked. Reload the page to ask again.</p>
       </section>
     );
   }

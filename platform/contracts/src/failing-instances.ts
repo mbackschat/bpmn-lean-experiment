@@ -28,6 +28,8 @@ export const EnginePart = {
   KeyShard: "keyShard",
   /** Each holds the program of one deployed version. */
   Deployment: "deployment",
+  /** Each is one Timer start that is due. */
+  TimerStart: "timerStart",
 } as const;
 
 export type EnginePart = typeof EnginePart[keyof typeof EnginePart];

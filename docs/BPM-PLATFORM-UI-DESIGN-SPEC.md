@@ -71,7 +71,7 @@ Pristine CIB Seven `5a45b47` lists the open external tasks of one process instan
 
 CIB Seven has no such state to show: a command that fails is rolled back and its caller gets the error, and a job that fails becomes an incident. Product 2 follows the untaken steps on the Incidents page and deviates in one point: a line is one instance and not one handler, since the engine fails at the instance. The section stands above the held steps, because no operation helps, and offers none. The [incident specification](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#steps-the-engine-fails-to-carry-out) owns the contract and the [rendered section's tests](../platform/apps/web/test/failing-instances.test.ts) lock its words.
 
-What stands of the engine itself has a section of its own above that one, since it holds up more than one instance and no instance names it. Its lines are kinds of parts, each with what waits for it in the operator's words, and no Temporal ID: nobody can act on a single one. [Its tests](../platform/apps/web/test/standing-engine.test.ts) lock its words.
+What stands of the engine itself has a section of its own above the table of incidents, since it concerns the whole environment and no instance names it. Where the engine could not be asked, one sentence says it for both sections. Its lines are kinds of parts, each with what waits for it in the operator's words, and no Temporal ID: nobody can act on a single one. [Its tests](../platform/apps/web/test/standing-engine.test.ts) lock its words.
 
 ## Technology and ownership
 

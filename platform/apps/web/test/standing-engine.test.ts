@@ -21,9 +21,9 @@ const render = (view: View): string => renderToStaticMarkup(createElement(Standi
 
 test("a standing ingress is told in plain words, with the reason, since when, and what an operator can and must not do", () => {
   const html = render(standing([part()]));
-  for (const text of ["Messages and new starts stand still", "The entrance for Messages, Signals, Timer starts and new deployments", "None of these is taken.",
+  for (const text of ["Messages and new starts stand still", "The entrance for Messages, Signals, Timer starts and new deployments", "Every Message, Signal, Timer start and new deployment.",
     "The engine failed at this step at least five times in a row.", "2026-12-28T00:00:00.000Z", "tries again by itself", "The log of the engine Worker tells the cause",
-    "run the engine Workers of the earlier release again", "Do not end any of this in Temporal", "Nobody has tried yet whether a Reset in Temporal helps"]) {
+    "first stop all engine Workers of the present one. Then start", "Never run both at once", "Do not end or reset any of this in Temporal", "loses what was not taken yet"]) {
     assert.ok(html.replaceAll(/\s+/gu, " ").includes(text), text);
   }
   assert.doesNotMatch(html, /There are more|of its kind|<button/u);
@@ -40,13 +40,11 @@ test("each part has its own words for what waits for it, and many of a kind are 
   assert.match(html, /There are more than these/u);
 });
 
-test("an engine that goes on shows nothing, and a question without an answer is no such answer", () => {
-  for (const view of [null, standing([])]) {
+test("an engine that goes on shows nothing, and of a question without an answer the section of the instances tells", () => {
+  for (const view of [null, "unknown" as const, standing([])]) {
     assert.equal(render(view), "");
     assert.equal(tellsStandingEngine(view), false);
   }
-  assert.match(render("unknown"), /Whether they stand still is not known: the engine could not be asked/u);
-  assert.equal(tellsStandingEngine("unknown"), false);
 });
 
 async function loadSection(): Promise<Readonly<{ StandingEngineSection: ComponentType<Readonly<{ view: View }>>; tellsStandingEngine: (view: View) => boolean }>> {
