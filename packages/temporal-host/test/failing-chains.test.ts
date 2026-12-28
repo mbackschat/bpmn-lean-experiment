@@ -87,7 +87,7 @@ test("one question finds the running instances of this engine alone, and each te
     more: false,
     population: { parts: [], more: false },
   });
-  assert.deepEqual(asked.queries, ['"runProcess"', '"runPopulationIngress"', '"runRegistryShard","runKeyShard","runDeployment","runTimerStartFiring"'].map((types) =>
+  assert.deepEqual(asked.queries, ['"runProcess"', '"runPopulationIngress"', '"runRegistryShard","runKeyShard","runDeployment","runTimerStartFiring","runTimerDriver"'].map((types) =>
     `TaskQueue = "queue \\"a\\"" AND WorkflowType IN (${types}) AND ExecutionStatus = "Running" AND ` +
     'TemporalReportedProblems IN ("category=WorkflowTaskFailed", "category=WorkflowTaskTimedOut")'));
 });

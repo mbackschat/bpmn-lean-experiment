@@ -12,7 +12,7 @@ import type {
   IngressState,
 } from "./population.js";
 import type { ChainRegistration, DeploymentAnswer } from "./population-registration.js";
-import type { JsonValue, ReachOutcome, Wire } from "./port.js";
+import type { JsonValue, ReachOutcome, TimerVerdict, Wire } from "./port.js";
 import type { DeploymentRequestRecord, KeyShardState, KeyWrites, RegistryAsk, RegistryRecords } from "./population-keys.js";
 import type { CommandAnswer, CommandRecord } from "./population-record.js";
 import type { KeyedRegistration, RegistrationVerdict, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
@@ -20,6 +20,7 @@ import type { PackedReceivers, ScanCursor, ScanPage } from "./population-scan.js
 import type { AtShard, ShardName } from "./population-shards.js";
 import type { ClosingAnswer, ClosingRequest } from "./population-closing.js";
 import type { SnapshotCursor, SnapshotPage } from "./population-snapshot.js";
+import type { TimerDates, TimerDriver, TimerLook, TimerName } from "./timer-driver.js";
 
 /** The Workflow type of the one population ingress of an engine population. */
 export const populationIngressWorkflowType = "runPopulationIngress";
@@ -34,6 +35,8 @@ export const commandRecordWorkflowType = "runCommandRecord";
 export const settledRecordWorkflowType = "runSettledRecord";
 /** The Workflow type a Timer start's Schedule action starts: it fires one occurrence through the population. */
 export const timerFiringWorkflowType = "runTimerStartFiring";
+/** The Workflow type of a Timer start's driver, which goes through its due dates (`timer-driver.ts`). */
+export const timerDriverWorkflowType = "runTimerDriver";
 
 /** The population a process chain belongs to, and the deployment it runs. */
 export interface PopulationScope {
@@ -428,6 +431,19 @@ export interface TimerFiringRead extends TimerFiringRequest {
   readonly reads: number;
 }
 
+/** `driver` is its state across Continue-As-New, and at its start what its first order made of it (`beginDriver`). */
+export interface TimerDriverArgs extends TimerName {
+  readonly config: HostConfig;
+  readonly driver: TimerDriver;
+}
+
+export interface TimerLookRequest extends TimerName {
+  readonly look: TimerLook;
+}
+
+/** What came of a driver's date so far. */
+export type TimerAsked = TimerVerdict | { readonly kind: "pending" };
+
 export interface CommandRecordRead {
   readonly population: string;
   readonly commandId: string;
@@ -505,13 +521,19 @@ export interface PopulationActivities {
   readonly fireTimerStart: (request: TimerFiringRequest) => Promise<PopulationCommandOutcome>;
   /** One read of a pending firing's answer, which fails for good once none can come. */
   readonly readTimerStart: (request: TimerFiringRead) => Promise<PopulationCommandOutcome>;
+  /** The next date of a driver, by the kernel. The driver's Workflow computes none, so no release changes what its history says. */
+  readonly lookForTimerDate: (request: TimerLookRequest) => Promise<TimerDates>;
+  /** `fireTimerStart` for a driver, which goes on whatever the answer is: a refusal is one of its verdicts. */
+  readonly askForTimerDate: (request: TimerFiringRequest) => Promise<TimerAsked>;
+  /** `readTimerStart` for a driver, to which an answer that can no longer come is a verdict. */
+  readonly readTimerDate: (request: TimerFiringRead) => Promise<TimerAsked>;
 }
 
 /**
  * The Activities that send the population ingress an Update, and so wait until it has a place for one and answers. They run
  * on a Task Queue of their own (`waitingQueue`); the ingress schedules none of them.
  */
-export type WaitingActivity = Extract<keyof PopulationActivities, "registerPopulation" | "offerEmit" | "fireTimerStart">;
+export type WaitingActivity = Extract<keyof PopulationActivities, "registerPopulation" | "offerEmit" | "fireTimerStart" | "askForTimerDate">;
 
 /** The answer a chain's population start leaves for a repeated start of the same instance identity. */
 export type PopulationStartOutcome = ReachOutcome;

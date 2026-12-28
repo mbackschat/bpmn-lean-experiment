@@ -42,6 +42,11 @@ export function timerFiringWorkflowId(population: string, deploymentId: number, 
   return `bpmn-timer-firing-sha256:${sha256(canonicalJson(["timerStartFiring", population, deploymentId, startEvent, dueMs]))}`;
 }
 
+/** The Workflow ID of the driver of a deployment's Timer start (`timer-driving.ts`): one Timer start has one driver. */
+export function timerDriverWorkflowId(population: string, deploymentId: number, startEvent: string): string {
+  return `bpmn-timer-driver-sha256:${sha256(canonicalJson(["timerDriver", population, deploymentId, startEvent]))}`;
+}
+
 /**
  * The Update ID of a caller's input to an instance, `stimulus` sent by `route`: the digest of its content, its command
  * identifier included. A sender that uses it says that equal content is one input, however often it is sent, and gets the

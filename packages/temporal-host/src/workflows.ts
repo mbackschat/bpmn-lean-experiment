@@ -3,16 +3,19 @@
  * exactly the process Workflow, under `protocol.workflowType`, the population ingress, under
  * `populationIngressWorkflowType`, the deployment Workflow, under `deploymentWorkflowType`, a registry shard, under
  * `registryShardWorkflowType`, a key shard, under `keyShardWorkflowType`, a command's record, under
- * `commandRecordWorkflowType`, the record of a settled hand-off, under `settledRecordWorkflowType`, and a Timer start's firing Workflow, under `timerFiringWorkflowType`.
+ * `commandRecordWorkflowType`, the record of a settled hand-off, under `settledRecordWorkflowType`, a Timer start's firing Workflow, under
+ * `timerFiringWorkflowType`, and a Timer start's driver, under `timerDriverWorkflowType`.
  */
 import { kernelPort } from "./kernel-port.js";
 import type {
   CommandAnswer, CommandRecordArgs, DeploymentArgs, KeyShardArgs, PopulationIngressArgs, RegistryShardArgs, SettledRecordArgs,
-  TimerFiringArgs,
+  TimerDriverArgs, TimerFiringArgs,
 } from "./population-contract.js";
 import { createRunDeployment, createRunKeyShard, createRunPopulationIngress, createRunRegistryShard } from "./population-ingress.js";
 import { populationPort } from "./population-port.js";
 import type { ProcessResult, ProgramVerdict, RunProcessArgs } from "./protocol.js";
+import type { TimerDriverView } from "./timer-driver.js";
+import { driveTimer } from "./timer-driving.js";
 import { fireTimerStart } from "./timer-firing.js";
 import { createRunProcess } from "./workflow-host.js";
 
@@ -46,6 +49,10 @@ export async function runSettledRecord(_args: SettledRecordArgs): Promise<void> 
 
 export async function runTimerStartFiring(args: TimerFiringArgs): Promise<CommandAnswer> {
   return fireTimerStart(args);
+}
+
+export async function runTimerDriver(args: TimerDriverArgs): Promise<TimerDriverView> {
+  return driveTimer(args);
 }
 
 /** Whoever starts it sends `args` alone: the Worker adds the verdict (`ProgramVerdict`). */

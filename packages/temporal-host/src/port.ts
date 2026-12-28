@@ -309,6 +309,25 @@ export type FanOutStep =
   | { readonly kind: "snapshot"; readonly address: JsonValue; readonly emission: Wire; readonly emitter: string | null }
   | { readonly kind: "done"; readonly entries: readonly Wire[]; readonly stopped: boolean };
 
+/** What became of a due date of a Timer start that the population was asked to start. */
+export enum TimerVerdictKind {
+  Started = "started",
+  /** The clock that judged it had not reached the date. */
+  TooEarly = "tooEarly",
+  /** It started an instance before, or an earlier one was passed over so long ago that nobody can tell. */
+  Used = "used",
+  /** Another version of the process is current. */
+  Superseded = "superseded",
+  /** The population holds no such deployment, or nobody can read it any more. */
+  Undeployed = "undeployed",
+  Refused = "refused",
+}
+
+export type TimerVerdict =
+  | { readonly kind: TimerVerdictKind.Started; readonly processInstanceId: string }
+  | { readonly kind: TimerVerdictKind.TooEarly | TimerVerdictKind.Used | TimerVerdictKind.Superseded }
+  | { readonly kind: TimerVerdictKind.Undeployed | TimerVerdictKind.Refused; readonly code: string };
+
 /** A resolution the driver reached, in parts the binding renders (`Kernel.Run.resolutionJson`). */
 export type ResolutionParts =
   | { readonly kind: "committed"; readonly target: Wire; readonly cascade: readonly Wire[] }
@@ -429,6 +448,8 @@ export interface PopulationPort<P, S, M> {
     consumed: boolean) => string | null;
   readonly startedInstanceId: (commandId: string, deploymentId: number, startEvent: string) => string;
   readonly timerInstanceId: (deploymentId: number, startEvent: string, dueMs: number) => string;
+  /** What the rendered resolution of a `timerStart` command says of its date. */
+  readonly timerVerdict: (resolution: JsonValue) => TimerVerdict;
   /**
    * The next due instant of the registered deployment `summary`'s root Timer start strictly after `afterMs`, its first
    * when `afterMs` is `null`, or `null` when it has none (`timerOccurrences`).

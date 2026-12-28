@@ -79,6 +79,7 @@ export type { HostView, JsonValue, OccurrenceId, Requirements, WaitView } from "
 export type { PopulationHost, ProcessDescription, ProcessHost, StartRequest } from "./process-port.js";
 export { EarlierUnreadError, NotTakenError } from "./not-taken.js";
 export { ScheduleClient } from "./schedule-client.js";
+export { TimerClient } from "./timer-client.js";
 export { PopulationClient } from "./population-client.js";
 export { setUpEnginePopulation } from "./population-setup.js";
 export { PopulationGoneError, PopulationStandsError } from "./population-gone.js";

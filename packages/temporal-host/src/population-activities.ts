@@ -85,10 +85,14 @@ import { PageFill, type Gathered, type PackedChainSignals, type ScanCursor, type
 import { isSnapshotPlace, snapshotPage, type SnapshotPage, type SnapshotPlace } from "./population-snapshot.js";
 import { instanceTaskTimeout, readPages } from "./capacity.js";
 import { answerIn } from "./chain-candidate.js";
-import type { JsonValue, ReachOutcome } from "./port.js";
+import { deploymentLostCode } from "./population-lost.js";
+import { populationPort } from "./population-port.js";
+import { TimerVerdictKind, type JsonValue, type ReachOutcome } from "./port.js";
 import { populationStartMemo } from "./process-port.js";
 import type { ReadPlaces } from "./run-history.js";
 import { judgedDeployment } from "./run-verdict.js";
+import { timerDates } from "./timer-dates.js";
+import { timerAnswerLostCode } from "./timer-driver.js";
 import {
   deploymentConditionalStartsQuery,
   deploymentMessageStartsQuery,
@@ -677,6 +681,9 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
     startDeployment: settling(activities.startDeployment),
     fireTimerStart: settling(activities.fireTimerStart),
     readTimerStart: settling(activities.readTimerStart),
+    lookForTimerDate: settling(activities.lookForTimerDate),
+    askForTimerDate: settling(activities.askForTimerDate),
+    readTimerDate: settling(activities.readTimerDate),
     startShard: settling(activities.startShard),
     openShard: settling(activities.openShard),
     findShard: settling(activities.findShard),
@@ -917,6 +924,25 @@ export function createPopulationActivities(clock: () => number = () => performan
       } catch (error) {
         if (!(error instanceof AnswerLostError)) throw error;
         throw ApplicationFailure.create({ message: error.message, type: "PopulationAnswerLost", nonRetryable: true });
+      }
+    },
+    lookForTimerDate: async ({ look, ...name }) => {
+      const read = await answeredBy(deploymentWorkflowId(name.population, name.deploymentId), () =>
+        askDeployment(Context.current().client, name.population, name.deploymentId, (deployment) => deployment.query(deploymentSummaryQuery)));
+      return read === null ? { lacks: deploymentLostCode } : timerDates(populationPort, read.answer, name, look);
+    },
+    askForTimerDate: async (request) => {
+      const outcome = await firingPopulation(request).submit("timerStart", firingCommand(request));
+      if ("refused" in outcome) return { kind: TimerVerdictKind.Refused, code: outcome.refused };
+      return outcome.kind === "pending" ? outcome : populationPort.timerVerdict(outcome.answer.resolution);
+    },
+    readTimerDate: async (request) => {
+      try {
+        const answer = await firingPopulation(request).answered("timerStart", firingCommand(request), request.reads);
+        return answer === null ? { kind: "pending" } : populationPort.timerVerdict(answer.resolution);
+      } catch (error) {
+        if (!(error instanceof AnswerLostError)) throw error;
+        return { kind: TimerVerdictKind.Refused, code: timerAnswerLostCode };
       }
     },
   });
