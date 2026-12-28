@@ -1,0 +1,54 @@
+/** What an operator is told of an engine population that nobody created or that stands, from the first call that meets it. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { NotTakenError, PopulationStandsError, enginePopulationStandsCode, type EngineHost } from "@bpmn-lean/engine-api";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { createBpmnEngineGatewayRuntime } from "@bpmn-lean/platform-engine-gateway";
+import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
+
+import { limits, profileRelations, scenarioBytes, sha256, standardProfile } from "./support.ts";
+
+const { diagnosedPopulation } = await import(new URL("../dist/diagnosed-population.js", import.meta.url).href) as typeof import("../src/diagnosed-population.ts");
+
+const command = { commandId: "c", address: { name: "M" }, criteria: [], variables: [], mode: "any" };
+const diagnosis = (expected: string) => (error: unknown): boolean => error instanceof DiagnosedFailure && error.diagnosis === expected;
+
+test("every call of a population that nobody created says so", async () => {
+  const reported: unknown[] = [];
+  const { host } = createMemoryEngineHostRuntime({ created: false });
+  const population = diagnosedPopulation(host.population, (error) => { reported.push(error); });
+  const gone = diagnosis(FailureDiagnosis.EnginePopulationGone);
+  await assert.rejects(population.deployments(), gone);
+  await assert.rejects(population.deployment("request"), gone);
+  await assert.rejects(population.command("publish", command), gone);
+  await assert.rejects(population.result("c"), gone);
+  await assert.rejects(population.registerDeployment({ deploymentRequestId: "request", digest: "digest", program: {} }), gone);
+  assert.deepEqual(reported, [], "who made the call reports its failure");
+});
+
+test("the platform's own registration of a version with a population that nobody created says so", async () => {
+  const runtime = createBpmnEngineGatewayRuntime({
+    ...limits, profileRelations, effectStartToCloseMs: 1_000, reportFailure: () => undefined,
+    servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
+    temporalAddress: "unused", temporalNamespace: "unused", temporalTaskQueue: "gateway-test", temporalConnectTimeoutMs: 1,
+    engineHostRuntime: createMemoryEngineHostRuntime({ taskQueue: "gateway-test", created: false }),
+  });
+  const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");
+  await assert.rejects(runtime.gateway.registerDefinitionVersion({ bytes, sourceId: "approval", semanticProfile: standardProfile,
+    expectedSha256: await sha256(bytes), expectedProcessId: "Process_SequentialUserTask", version: 1 }), diagnosis(FailureDiagnosis.EnginePopulationGone));
+});
+
+test("a population that stands is told as such, with a command it took and with one it did not take", async () => {
+  const reported: unknown[] = [];
+  const failing = (error: Error): EngineHost["population"] =>
+    diagnosedPopulation({ ...createMemoryEngineHostRuntime().host.population, command: () => Promise.reject(error) }, (told) => { reported.push(told); });
+  await assert.rejects(failing(new PopulationStandsError(enginePopulationStandsCode, "p")).command("publish", command), diagnosis(FailureDiagnosis.EnginePopulationStands));
+  assert.equal(reported.length, 0);
+  const refused = new NotTakenError(enginePopulationStandsCode);
+  await assert.rejects(failing(refused).command("publish", command), (error: unknown) => error === refused);
+  assert.ok(reported.length === 1 && diagnosis(FailureDiagnosis.EnginePopulationStands)(reported[0]));
+  const full = new NotTakenError("host.population.queueFull");
+  await assert.rejects(failing(full).command("publish", command), (error: unknown) => error === full);
+  assert.equal(reported.length, 1, "what ends by itself is no matter for an operator");
+});

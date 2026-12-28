@@ -49,6 +49,7 @@ import {
   type GatewayLimits,
   type ProfileRelations,
 } from "./gateway-context.js";
+import { diagnosedPopulation } from "./diagnosed-population.js";
 import { BpmnProcessOperationsGateway } from "./process-operations-gateway.js";
 import {
   BpmnProcessExecutionPublicationGateway,
@@ -353,7 +354,7 @@ export class BpmnEngineGatewayRuntime {
       effectStartToCloseMs: options.effectStartToCloseMs,
       reportFailure: options.reportFailure,
     });
-    const host = this.#runtime.host;
+    const host = { ...this.#runtime.host, population: diagnosedPopulation(this.#runtime.host.population, options.reportFailure) };
     const context = gatewayContext(options, host, options.profileRelations);
     this.gateway = new BpmnEngineGateway({ ...options, host });
     this.scheduleHost = new BpmnDefinitionScheduleGateway(context);
