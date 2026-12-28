@@ -19,6 +19,9 @@ const admitted = withRule({});
 const withEnvelope = (env: Json) => (_program: Json): Json => ruleProgram({}, [resource([grades("d", "unique")])], env);
 /** A program carrying the one decision `d` with `logic`. */
 const withLogic = (logic: Json) => withRule({}, [resource([decision("d", logic)])]);
+/** The decision task writing `grade` from a table whose only output has no name. */
+const nameless = (work: Json) =>
+  withRule({ resultVariable: "grade", ...work }, [resource([decision("d", table("unique", [input("score")], [output(null)], []))])]);
 const oneRule = (inputs: Json[], outputs: Json[], entries: Array<Json | string>, results: Array<Json | string>, hitPolicy = "unique") =>
   withLogic(table(hitPolicy, inputs, outputs, [rule("r1", entries, results)]));
 const integerTest = (entry: Json | string) => oneRule([input("score")], [output("grade")], [entry], [lit.str("x")]);
@@ -79,6 +82,12 @@ const rows: Row[] = [
     mutate: inCalled(true), control: inCalled(false) },
   { code: "work.rule.resultVariable", description: "a result variable named decisionResult",
     mutate: withRule({ resultVariable: "decisionResult" }), control: withRule({ resultVariable: "grade" }) },
+  { code: "work.rule.outputName", description: "a map of a nameless output",
+    mutate: nameless({ resultMapping: "singleResult" }), control: nameless({ resultMapping: "singleEntry" }) },
+  { code: "work.rule.outputName", description: "a list of maps of a nameless output",
+    mutate: nameless({ resultMapping: "resultList" }), control: nameless({ resultMapping: "collectEntries" }) },
+  { code: "work.rule.outputName", description: "a map of a nameless output into a variable",
+    mutate: nameless({ resultMapping: "singleResult" }), control: nameless({ resultMapping: "singleResult", resultVariable: null }) },
   { code: "process.definition.binding", description: "a DMN resource bound to a tenant",
     mutate: withRule({}, [resource([grades("d", "unique")], { tenant: "t" })]),
     control: withRule({}, [resource([grades("d", "unique")], { tenant: null })]) },
@@ -138,7 +147,9 @@ const rows: Row[] = [
   ...["string", "integer", "long", "double", "boolean", null].map((typeRef): Row => (
     { code: "decision.date", description: `a date output under ${typeRef ?? "no type"}`, mutate: stringOutput(lit.at("2026-01-01T00:00:00Z"), typeRef),
       control: stringOutput(lit.at("2026-01-01T00:00:00Z"), "date") })),
-  { code: "decision.outputName", description: "a nameless output", mutate: withLogic(table("unique", [input("score")], [output(null)], [])) },
+  { code: "decision.outputName", description: "a nameless output beside another",
+    mutate: withLogic(table("unique", [input("score")], [output("grade"), output(null)], [])),
+    control: withLogic(table("unique", [input("score")], [output(null)], [])) },
   { code: "decision.outputName", description: "two outputs of one name",
     mutate: withLogic(table("unique", [input("score")], [output("grade"), output("grade")], [])),
     control: withLogic(table("unique", [input("score")], [output("grade"), output("label")], [])) },

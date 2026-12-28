@@ -184,6 +184,21 @@ test("a refused table names every wrong cell with its file, decision, rule and c
   ]);
 });
 
+test("an output without a name is refused only where the task's variable would hold it under one, and the refusal says what helps", async () => {
+  const resources = [await file("t.dmn", dmn(decision({}).replace(` name="o"`, "")))];
+  const compiled = async (mapping: string) => compileBpmnDefinition({
+    bytes: encoded(new TextDecoder().decode(ruleProcess(["d"])).replace(` camunda:mapDecisionResult="singleEntry"`, mapping)), sourceId: "s", profile, resources, limits });
+  for (const mapping of ["singleEntry", "collectEntries"]) {
+    assert.equal((await compiled(` camunda:mapDecisionResult="${mapping}"`)).status, EngineDefinitionCompilationStatus.Accepted, mapping);
+  }
+  for (const mapping of ["", ` camunda:mapDecisionResult="singleResult"`]) {
+    const result = await compiled(mapping);
+    assert.deepEqual(result.status === EngineDefinitionCompilationStatus.Rejected && result.diagnostics, [{ code: "work.rule.outputName", element: "R0",
+      evidence: "Kernel admission refused the definition: work.rule.outputName; the decision's only output has no name, and the variable would hold it under one; "
+        + "give the output a name, or store the result as singleEntry or collectEntries." }]);
+  }
+});
+
 test("a refused column, table, decision, file and pair of decisions is named as such", async () => {
   const one = async (decisions: string, id?: string, namespace?: string) => refusals([await file("t.dmn", dmn(decisions, id, namespace))]);
   assert.deepEqual(await one(decision({ type: "money", rules: [["-", ""]] })),
@@ -191,6 +206,7 @@ test("a refused column, table, decision, file and pair of decisions is named as 
   assert.deepEqual(await one(decision({}).replace("FIRST", "PRIORITY")), [`decision.hitPolicy| t.dmn: decision "d".`]);
   const output = `<output id="O_d" name="o" typeRef="integer"/>`;
   assert.deepEqual(await one(decision({}).replace(output, `${output}<output id="O2" name="o" typeRef="integer"/>`)), [`decision.outputName| t.dmn: decision "d".`]);
+  assert.deepEqual(await one(decision({}).replace(output, `${output}<output id="O2" typeRef="integer"/>`)), [`decision.outputName| t.dmn: decision "d".`]);
   assert.deepEqual(await one(decision({}).replace(output, `${output}<output id="O2" name="p" typeRef="integer"/>`)), [`decision.schema| t.dmn: decision "d": rule 1 (Rule_d_0), output 2.`]);
   assert.deepEqual(await one(decision({}).replace("</rule>", `<outputEntry id="More"><text>1</text></outputEntry></rule>`)), [`decision.schema| t.dmn: decision "d": rule 1 (Rule_d_0).`]);
   assert.deepEqual(await one(decision({ logic: `<variable id="V" name="v"/><literalExpression id="L"><text>1</text></literalExpression>` })), [`decision.literalExpression| t.dmn: decision "d".`]);

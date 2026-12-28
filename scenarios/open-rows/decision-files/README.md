@@ -23,7 +23,7 @@ Answer-free schedules for what a DMN 1.3 file holds beside its rules, and for wh
 
 ## A single output without a name
 
-[nameless-output.dmn](nameless-output.dmn) is [reduced-to-the-table.dmn](reduced-to-the-table.dmn) without the `name` of its only output, as the table editor leaves it when nobody fills it in. CIB asks for a name only where a table has several outputs (`DefaultDmnTransform.java:300-315`), and keeps the value of a nameless one under the key `null`. Every schedule starts with `gold`, and the kernel refuses each file (`decision.outputName`).
+[nameless-output.dmn](nameless-output.dmn) is [reduced-to-the-table.dmn](reduced-to-the-table.dmn) without the `name` of its only output, as the table editor leaves it when nobody fills it in. CIB asks for a name only where a table has several outputs (`DefaultDmnTransform.java:300-315`), and keeps the value of a nameless one under the key `null`. Every schedule starts with `gold`. The kernel agrees with the first four predictions and refuses the last two processes (`work.rule.outputName`).
 
 | Schedule | Process | Case it separates |
 |---|---|---|

@@ -591,7 +591,11 @@ function outputLiteral(entry: OutputEntry): Result<Value> {
   return assertNever(entry);
 }
 
-/** One matching rule's entry map, each output entry converted by its output's `typeRef`, in output order. */
+/**
+ * One matching rule's entry map, each output entry converted by its output's `typeRef`, in output order. An output
+ * without a name is the only one and gets the empty name, which no value shows: admission refuses the mappings that would
+ * make a map of it (`work.rule.outputName`).
+ */
 function ruleEntries(outputs: readonly DecisionOutput[], rule: DecisionRule): Result<Entries> {
   const entries: Binding[] = [];
   for (const [index, output] of outputs.entries()) {

@@ -236,7 +236,9 @@ def ruleMatches (values : List Value) (rule : DecisionRule) : Except Failure Boo
   let held ← (values.zip rule.inputs).mapM fun (value, entry) => entryHolds value entry
   .ok (held.all id)
 
-/-- One matching rule's entry map, each output entry converted by its output's `typeRef`, in output order. -/
+/-- One matching rule's entry map, each output entry converted by its output's `typeRef`, in output order. An output
+without a name is the only one and gets the empty name, which no value shows: admission refuses the mappings that would
+make a map of it (`work.rule.outputName`). -/
 def ruleEntries (outputs : List DecisionOutput) (rule : DecisionRule) : Except Failure (List (String × Value)) :=
   (outputs.zip rule.outputs).mapM fun (output, entry) => do
     let literal ← match entry with

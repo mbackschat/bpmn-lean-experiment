@@ -39,6 +39,11 @@ export function resourcesRefusal(resources: readonly EngineResourceSelection[], 
     : { code: sizeCode, evidence: `The BPMN file and its DMN files have ${String(bytes)} bytes together, more than the ${String(maxBytes)} allowed.` };
 }
 
+/** What helps against a refusal of a task whose cause stands in a DMN file, by the refusal's code. */
+export const taskRemedies: ReadonlyMap<string, string> = new Map([
+  ["work.rule.outputName", "the decision's only output has no name, and the variable would hold it under one; give the output a name, or store the result as singleEntry or collectEntries"],
+]);
+
 /** The kernel's refusal of two decisions with one id, which no file shows alone. */
 const duplicateDecisionCode = "decision.duplicateId";
 
@@ -96,7 +101,7 @@ function decisionPlaces(check: (decision: Decision) => string | null, decision: 
     const found = sound.flatMap((column) => refusal({ ...column.only, rules: [column.cell(rule)] }, `${place}, ${column.place}`));
     return found.length > 0 || refusedColumns.length > 0 ? found : refusal({ rules: [rule] }, place);
   });
-  // Two outputs of one name are refused only side by side, and every rule beside them.
+  // Two outputs of one name, and one without a name beside others, are refused only side by side, and every rule beside them.
   const together = refusedColumns.length > 0 ? [] : refusal({ rules: [] }, "");
   return together.length > 0 ? together : [...refusedColumns, ...cells];
 }

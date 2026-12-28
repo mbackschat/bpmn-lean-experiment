@@ -41,7 +41,7 @@ Every `gap`, `excluded` and refused `mapped` row of the [shape ledger](../shape-
 | d5 | 581 | 387 | 15 | 179 | 0 |
 | all | 3,205 | 1,341 | 392 | 994 | 478 |
 
-Of the 478 `gap`, 994 `excluded` and 173 refused `mapped` rows, 478 resolve to Verdicts rows, 497 to Out rows, 2 to permanent classes, 464 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 409 admission codes, 168 resolve to Verdicts rows, 72 to Out rows and 169 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
+Of the 478 `gap`, 994 `excluded` and 173 refused `mapped` rows, 478 resolve to Verdicts rows, 497 to Out rows, 2 to permanent classes, 464 to classes outside conformance and 204 to their stage; 0 resolve to none. Of the 410 admission codes, 169 resolve to Verdicts rows, 72 to Out rows and 169 to permanent classes; 0 resolve to none. A row or code reaching several Verdicts rows counts under each below; "other" counts the `mapped` and `derived` rows outside the denominator that cite the row.
 
 | Disposition | gap | excluded | refused | codes | other |
 |---|---:|---:|---:|---:|---:|
@@ -108,7 +108,7 @@ Of the 478 `gap`, 994 `excluded` and 173 refused `mapped` rows, 478 resolve to V
 | Verdicts R-44 | 0 | 0 | 0 | 3 | 3 |
 | Verdicts R-45 | 0 | 0 | 0 | 1 | 0 |
 | Verdicts R-46 | 0 | 0 | 0 | 0 | 0 |
-| Verdicts R-47 | 0 | 0 | 0 | 17 | 0 |
+| Verdicts R-47 | 0 | 0 | 0 | 18 | 0 |
 | Verdicts R-48 | 0 | 0 | 0 | 0 | 0 |
 | Verdicts R-49 | 0 | 2 | 0 | 3 | 0 |
 | Verdicts R-50 | 0 | 0 | 0 | 1 | 0 |
@@ -332,7 +332,7 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `work.call.propagateAll` | R-34 |
 | `work.receive.dataOutputs` | R-P1: BPMN 2.0.2 §10.4.1 allows a Receive Task at most one Data Output and one OutputSet; CIB never reads them (`BpmnParse.java:2745-2765`) |
 | `work.rule.acrossDeployments`, `work.rule.binding`, `work.rule.decisionExpression`, `work.rule.decisionMissing`, `work.rule.tenant` | R-38 |
-| `work.rule.resultVariable` | R-47 |
+| `work.rule.outputName`, `work.rule.resultVariable` | R-47 |
 | `work.script.source`, `work.service.blankImplementation`, `work.service.resultVariable` | R-P1: `work.script.source` `ScriptUtil.java:68`, `BpmnParse.java:2214-2218`; `work.service.blankImplementation` `BpmnParse.java:2286-2304`; `work.service.resultVariable` `BpmnParse.java:2288-2289,2294-2295` |
 | `work.service.externalOutflows` | R-70 |
 | `work.service.implementationTooLong` | R-P4: `Bounds.textBytes` (`Kernel/IL/Types/Options.lean:543`), refused at `Kernel/Admission/Work.lean:471` |

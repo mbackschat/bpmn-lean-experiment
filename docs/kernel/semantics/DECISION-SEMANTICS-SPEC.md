@@ -66,7 +66,7 @@ The admitted Business Rule Task has:
 - a literal `camunda:decisionRef` naming a decision the program carries;
 - the default (latest) binding and no tenant;
 - `camunda:resultVariable` absent, or a name other than `decisionResult`;
-- an absent `mapDecisionResult` (meaning `resultList`) or one of the four mapper names;
+- an absent `mapDecisionResult` (meaning `resultList`) or one of the four mapper names; with a result variable, `singleResult` and `resultList` only over a decision whose outputs have names (`work.rule.outputName`), since CIB gives a nameless output the key `null`, which no Map value has;
 - `ioParameter` input and output mappings (PC-AUTO-08, [below](#mappings-on-a-decision-task)), no Data Association (`work.rule.dataAssociation`), and no Multi-Instance body. CIB's parser reads no Data Association (pinned `BpmnParse.java` has no such parse), and no item here gives a DataOutput a source.
 
 A `decisionRef` takes precedence over a delegate, as in CIB, and the delegate attribute CIB ignores is refused as `reader.unknownExtension`. The legacy `resultVariableName` alias is refused as `reader.unknownExtension`, like every Camunda attribute the reader declares but does not carry.
@@ -98,7 +98,9 @@ A `decisionRef` takes precedence over a delegate, as in CIB, and the delegate at
   - a text with a character beyond ASCII is refused under `integer`, `long` and `boolean`, since Java reads Unicode digits there and folds letters such as `ſ`, which the kernel does not decide. Under `double` it names no number in Java either. Any other text its `typeRef` does not read fails when its rule matches, as in CIB;
   - under `string` or no `typeRef`, no String over `Bounds.textBytes`, since the written value would lie outside the value domain (CIB-LIM-0140).
 
-Untyped inputs, untyped number outputs, blank outputs and nameless outputs are refused. Their CIB results (identity conversion, `Long` or `Double` values, entries missing from the map, a `null` key) have no witness, and refusing them settles mismatched-kind tests statically.
+Two or more outputs each need a name of their own. A single output may have none: its value is what `singleEntry` and `collectEntries` give, and without a result variable nothing reads the name (item 1 says which mappings need it).
+
+Untyped inputs, untyped number outputs and blank outputs are refused. Their CIB results (identity conversion, `Long` or `Double` values, entries missing from the map) have no witness, and refusing them settles mismatched-kind tests statically.
 
 ### 4. FEEL subset (lexical and syntactic)
 
@@ -278,7 +280,7 @@ structure DecisionInput where
   expression : InputExpression
   typeRef : Option TypeRef                       -- none refused `decision.inputType`
 structure DecisionOutput where
-  name : Option String                           -- none or duplicate refused `decision.outputName`
+  name : Option String                           -- of several, none or duplicate refused `decision.outputName`
   typeRef : Option TypeRef
 structure DecisionRule where
   id : String
@@ -335,6 +337,7 @@ Admission reports the first refusal of all DMN files together, without a place. 
 | `work.rule.binding`, `work.rule.tenant` | a binding other than latest; a tenant |
 | `work.rule.decisionMissing` | a `decisionRef` that no carried resource declares |
 | `work.rule.resultVariable` | `resultVariable="decisionResult"`, which CIB writes onto the transient task-local |
+| `work.rule.outputName` | a result variable that `singleResult` or `resultList` fills from a decision whose only output has no name |
 | `reader.unknownAttributeValue` (existing) | an unknown `mapDecisionResult`, which is a deployment error in CIB |
 | `reader.unknownExtension` (existing) | `resultVariableName` |
 | `reader.unknownAttribute` (existing) | an attribute in a foreign namespace on a DMN element; an undeclared unprefixed one is a parser warning |
@@ -350,7 +353,7 @@ Admission reports the first refusal of all DMN files together, without a place. 
 | `decision.hitPolicy` | PRIORITY, OUTPUT ORDER, or an aggregator |
 | `decision.inputExpression`, `decision.inputType` | an input expression other than a bare name; an input without a `typeRef` |
 | `decision.typeRef` | a `typeRef` other than lower-case `string`, `integer`, `long`, `double`, `boolean`, `date` |
-| `decision.outputName` | a nameless or duplicate output name |
+| `decision.outputName` | of two or more outputs, one without a name or two of one name |
 | `decision.feel` | an entry outside the grammar, or with an element-level language |
 | `decision.testKind` | a test whose literal kind disagrees with its input's `typeRef`, a text under `date` included |
 | `decision.number` | a number literal outside the portable domain; a number output beyond what its `typeRef` admits (item 3), without a `typeRef`, or under `boolean`; a text output that reads as a number no value may hold, or that has a character beyond ASCII under `integer` or `long` |
